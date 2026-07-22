@@ -3,13 +3,14 @@ import '../../../core/models/trade_mode.dart';
 import '../../../core/network/connection_status.dart';
 
 /// Live state shown on the dashboard: connection health, account snapshot,
-/// and the trader's current mode/profile/risk selections.
+/// and the trader's current mode/risk selections.
 class DashboardState {
   const DashboardState({
     this.connectionStatus = WebSocketConnectionStatus.disconnected,
     this.mode = TradeMode.manualExecution,
-    this.brokerProfile = BrokerProfile.exness,
     this.riskPresetPercent = defaultRiskPreset,
+    this.detectedBrokerProfile,
+    this.brokerCompanyRaw,
     this.balance,
     this.equity,
     this.spread,
@@ -21,8 +22,15 @@ class DashboardState {
 
   final WebSocketConnectionStatus connectionStatus;
   final TradeMode mode;
-  final BrokerProfile brokerProfile;
   final double riskPresetPercent;
+
+  /// Null until the first ACCOUNT_INFO broadcast arrives from the bridge --
+  /// there is no manual broker selection, only auto-detection.
+  final BrokerProfile? detectedBrokerProfile;
+
+  /// The EA's raw `AccountInfoString(ACCOUNT_COMPANY)` value, used for
+  /// display when [detectedBrokerProfile] is [BrokerProfile.unknown].
+  final String? brokerCompanyRaw;
 
   /// Null until the first ACCOUNT_INFO broadcast arrives from the bridge.
   final double? balance;
@@ -33,8 +41,9 @@ class DashboardState {
   DashboardState copyWith({
     WebSocketConnectionStatus? connectionStatus,
     TradeMode? mode,
-    BrokerProfile? brokerProfile,
     double? riskPresetPercent,
+    BrokerProfile? detectedBrokerProfile,
+    String? brokerCompanyRaw,
     double? balance,
     double? equity,
     double? spread,
@@ -43,8 +52,9 @@ class DashboardState {
     return DashboardState(
       connectionStatus: connectionStatus ?? this.connectionStatus,
       mode: mode ?? this.mode,
-      brokerProfile: brokerProfile ?? this.brokerProfile,
       riskPresetPercent: riskPresetPercent ?? this.riskPresetPercent,
+      detectedBrokerProfile: detectedBrokerProfile ?? this.detectedBrokerProfile,
+      brokerCompanyRaw: brokerCompanyRaw ?? this.brokerCompanyRaw,
       balance: balance ?? this.balance,
       equity: equity ?? this.equity,
       spread: spread ?? this.spread,

@@ -17,11 +17,14 @@ class WebSocketService {
   WebSocketService({
     String? url,
     String? hmacSecret,
+    bool? allowInsecureCertificates,
     HmacSigner? signer,
   })  : _url = url ?? AppConfig.wssUrl,
+        _allowInsecureCertificates = allowInsecureCertificates ?? AppConfig.allowInsecureCertificates,
         _signer = signer ?? HmacSigner(secret: hmacSecret ?? AppConfig.hmacSecret);
 
   final String _url;
+  final bool _allowInsecureCertificates;
   final HmacSigner _signer;
 
   WebSocketChannel? _channel;
@@ -84,7 +87,7 @@ class WebSocketService {
     );
 
     final client = HttpClient();
-    if (AppConfig.allowInsecureCertificates) {
+    if (_allowInsecureCertificates) {
       client.badCertificateCallback = (cert, host, port) => true;
     }
 

@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../onboarding/screens/setup_screen.dart';
 import '../providers/dashboard_providers.dart';
-import '../widgets/account_profile_selector.dart';
+import '../widgets/broker_profile_badge.dart';
 import '../widgets/connection_status_badge.dart';
 import '../widgets/live_metrics_panel.dart';
 import '../widgets/mode_toggle.dart';
@@ -20,7 +21,18 @@ class DashboardScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('MetaTraderX'),
-        actions: [ConnectionStatusBadge(status: state.connectionStatus)],
+        actions: [
+          ConnectionStatusBadge(status: state.connectionStatus),
+          IconButton(
+            icon: const Icon(Icons.settings),
+            tooltip: 'Bridge settings',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const SetupScreen(isReconfigure: true)),
+              );
+            },
+          ),
+        ],
       ),
       body: SafeArea(
         child: ListView(
@@ -40,9 +52,9 @@ class DashboardScreen extends ConsumerWidget {
             const SizedBox(height: 16),
             _SectionCard(
               title: 'Account Profile',
-              child: AccountProfileSelector(
-                selected: state.brokerProfile,
-                onChanged: notifier.setBrokerProfile,
+              child: BrokerProfileBadge(
+                detected: state.detectedBrokerProfile,
+                rawLabel: state.brokerCompanyRaw,
               ),
             ),
             const SizedBox(height: 16),

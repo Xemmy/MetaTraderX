@@ -1,12 +1,22 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/websocket_service.dart';
+import '../../../core/settings/settings_providers.dart';
 import '../state/dashboard_notifier.dart';
 import '../state/dashboard_state.dart';
 
-/// Single shared connection to vps_bridge for the app's lifetime.
+/// Single shared connection to vps_bridge for the app's lifetime, rebuilt
+/// (old connection disposed, new one opened) whenever bridge settings
+/// change. Only ever read once `settingsProvider` has resolved to a
+/// non-null value -- the app router (see app.dart) doesn't build anything
+/// that reads this provider until then, so `requireValue!` is safe here.
 final webSocketServiceProvider = Provider<WebSocketService>((ref) {
-  final service = WebSocketService();
+  final settings = ref.watch(settingsProvider).requireValue!;
+  final service = WebSocketService(
+    url: settings.wssUrl,
+    hmacSecret: settings.hmacSecret,
+    allowInsecureCertificates: settings.allowInsecureCertificates,
+  );
   service.connect();
   ref.onDispose(service.dispose);
   return service;

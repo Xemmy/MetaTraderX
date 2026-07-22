@@ -9,22 +9,42 @@ lot sizing before an order is sent.
 ```
 lib/
   core/
-    config/      # AppConfig (dart-define driven, no hardcoded secrets)
+    config/      # AppConfig (dart-define driven dev defaults, no hardcoded secrets)
+    settings/    # BridgeSettings + SettingsRepository (secure on-device storage)
     security/    # canonical JSON + HMAC signer + nonce generator
     network/     # WebSocketService (connect/reconnect/heartbeat, signed sends)
     models/      # wire types mirroring vps_bridge's JSON schemas
     utils/       # RiskCalculator, TrancheSplitter
   features/
+    onboarding/
+      screens/     # SetupScreen (first-run + reconfigure)
     dashboard/
       state/       # DashboardState + DashboardNotifier (Riverpod)
       providers/   # wires WebSocketService into the notifier
       screens/     # DashboardScreen
-      widgets/     # mode toggle, profile/risk selectors, tranche preview
+      widgets/     # mode toggle, broker badge, risk selector, tranche preview
 ```
 
-## Running
+## Account setup
 
-Secrets are never hardcoded — pass them at run/build time:
+On first launch (no bridge settings saved yet), the app shows a setup screen
+where the user enters their `vps_bridge` WSS URL and shared HMAC secret once
+-- stored in Android Keystore-backed secure storage via
+`flutter_secure_storage`, not `--dart-define` (see `core/settings/`). This is
+what makes a built release APK actually configurable by an end user, since
+`--dart-define` flags only exist at compile time. Reconfigure later via the
+settings icon on the dashboard's app bar; saving reconnects the socket
+automatically.
+
+The broker profile (Exness/FTMO/JustMarkets) is *not* selected manually --
+it's auto-detected from the MT5 EA's `ACCOUNT_INFO.broker` field once
+connected (`BrokerProfile.fromAccountCompany`), shown as "Waiting for
+account..." until then.
+
+## Running (development)
+
+`--dart-define` values are dev-convenience fallbacks/pre-fill values for the
+setup screen, not secrets baked into a shipped build:
 
 ```bash
 flutter run \

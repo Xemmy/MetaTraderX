@@ -11,7 +11,8 @@ import '../../../core/network/websocket_service.dart';
 import 'dashboard_state.dart';
 
 /// Bridges the raw WebSocketService streams into UI-friendly dashboard
-/// state, and exposes the user-driven selections (mode, broker, risk).
+/// state, and exposes the user-driven selections (mode, risk). The broker
+/// profile is auto-detected from ACCOUNT_INFO broadcasts, not user-driven.
 class DashboardNotifier extends StateNotifier<DashboardState> {
   DashboardNotifier(this._webSocketService) : super(const DashboardState()) {
     _statusSubscription = _webSocketService.statusStream.listen((status) {
@@ -26,8 +27,6 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
 
   void setMode(TradeMode mode) => state = state.copyWith(mode: mode);
 
-  void setBrokerProfile(BrokerProfile profile) => state = state.copyWith(brokerProfile: profile);
-
   void setRiskPreset(double percent) => state = state.copyWith(riskPresetPercent: percent);
 
   void _handleMessage(BridgeInboundMessage message) {
@@ -38,6 +37,8 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         equity: info.equity,
         spread: info.spread,
         currency: info.currency,
+        detectedBrokerProfile: BrokerProfile.fromAccountCompany(info.broker),
+        brokerCompanyRaw: info.broker,
       );
     }
   }
