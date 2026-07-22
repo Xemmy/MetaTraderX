@@ -8,6 +8,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../config/app_config.dart';
 import '../models/bridge_inbound_message.dart';
 import '../security/hmac_signer.dart';
+import 'connection_error_formatter.dart';
 import 'connection_status.dart';
 
 /// Owns the WSS connection to vps_bridge: connects, signs every outgoing
@@ -34,12 +35,21 @@ class WebSocketService {
   bool _manuallyClosed = true;
 
   final _statusController = StreamController<WebSocketConnectionStatus>.broadcast();
+  final _errorController = StreamController<String?>.broadcast();
   final _messageController = StreamController<BridgeInboundMessage>.broadcast();
 
   WebSocketConnectionStatus _status = WebSocketConnectionStatus.disconnected;
+  String? _lastError;
 
   WebSocketConnectionStatus get status => _status;
+  String? get lastError => _lastError;
   Stream<WebSocketConnectionStatus> get statusStream => _statusController.stream;
+
+  /// The most recent connection failure, formatted for display. Sticky
+  /// across reconnect attempts (not cleared just because a new attempt
+  /// started) so the UI keeps showing "why it failed last time" while it
+  /// retries; cleared only once a connection actually succeeds.
+  Stream<String?> get errorStream => _errorController.stream;
   Stream<BridgeInboundMessage> get messages => _messageController.stream;
 
   void connect() {
@@ -60,6 +70,7 @@ class WebSocketService {
   void dispose() {
     disconnect();
     _statusController.close();
+    _errorController.close();
     _messageController.close();
   }
 
@@ -100,8 +111,8 @@ class WebSocketService {
     _channel = channel;
     _subscription = channel.stream.listen(
       _handleData,
-      onDone: _handleDisconnect,
-      onError: (Object _) => _handleDisconnect(),
+      onDone: () => _handleDisconnect(describeCloseEvent(channel.closeCode, channel.closeReason)),
+      onError: (Object error) => _handleDisconnect(formatConnectionError(error)),
       cancelOnError: true,
     );
 
@@ -109,8 +120,8 @@ class WebSocketService {
       if (_manuallyClosed) return;
       _reconnectDelay = AppConfig.initialReconnectDelay;
       _setStatus(WebSocketConnectionStatus.connected);
-    }).catchError((Object _) {
-      _handleDisconnect();
+    }).catchError((Object error) {
+      _handleDisconnect(formatConnectionError(error));
     });
   }
 
@@ -126,14 +137,14 @@ class WebSocketService {
     }
   }
 
-  void _handleDisconnect() {
+  void _handleDisconnect([String? error]) {
     _subscription?.cancel();
     _channel = null;
     if (_manuallyClosed) {
       _setStatus(WebSocketConnectionStatus.disconnected);
       return;
     }
-    _setStatus(WebSocketConnectionStatus.reconnecting);
+    _setStatus(WebSocketConnectionStatus.reconnecting, error: error);
     _scheduleReconnect();
   }
 
@@ -149,8 +160,15 @@ class WebSocketService {
     );
   }
 
-  void _setStatus(WebSocketConnectionStatus status) {
+  void _setStatus(WebSocketConnectionStatus status, {String? error}) {
     _status = status;
     _statusController.add(status);
+    if (status == WebSocketConnectionStatus.connected) {
+      _lastError = null;
+      _errorController.add(null);
+    } else if (error != null) {
+      _lastError = error;
+      _errorController.add(error);
+    }
   }
 }

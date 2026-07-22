@@ -18,11 +18,15 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     _statusSubscription = _webSocketService.statusStream.listen((status) {
       state = state.copyWith(connectionStatus: status);
     });
+    _errorSubscription = _webSocketService.errorStream.listen((error) {
+      state = state.copyWith(lastConnectionError: error);
+    });
     _messageSubscription = _webSocketService.messages.listen(_handleMessage);
   }
 
   final WebSocketService _webSocketService;
   late final StreamSubscription<dynamic> _statusSubscription;
+  late final StreamSubscription<dynamic> _errorSubscription;
   late final StreamSubscription<dynamic> _messageSubscription;
 
   void setMode(TradeMode mode) => state = state.copyWith(mode: mode);
@@ -46,6 +50,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   @override
   void dispose() {
     _statusSubscription.cancel();
+    _errorSubscription.cancel();
     _messageSubscription.cancel();
     super.dispose();
   }

@@ -22,7 +22,7 @@ class DashboardScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('MetaTraderX'),
         actions: [
-          ConnectionStatusBadge(status: state.connectionStatus),
+          ConnectionStatusBadge(status: state.connectionStatus, lastError: state.lastConnectionError),
           IconButton(
             icon: const Icon(Icons.settings),
             tooltip: 'Bridge settings',
