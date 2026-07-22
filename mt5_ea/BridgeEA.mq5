@@ -1,0 +1,1041 @@
+//+------------------------------------------------------------------+
+//|                                                     BridgeEA.mq5 |
+//|                                          Trade Manager Ecosystem |
+//+------------------------------------------------------------------+
+//
+// Connects to the vps_bridge TCP relay (default 127.0.0.1:5555) and executes
+// EXECUTE_ORDER instructions as multi-tranche positions.
+//
+// Wire protocol (must stay in sync with vps_bridge/src/tcp/tcpBridge.ts,
+// vps_bridge/src/relay.ts and vps_bridge/src/schemas/*.ts):
+//   - Newline-delimited JSON objects, shape {"type": "...", "payload": {...}}.
+//   - This hop is loopback-only and is NOT HMAC-signed or TLS-wrapped; the
+//     bridge signs/verifies HMAC only on the WSS hop to the Android client.
+//   - Outbound  : ACCOUNT_INFO (on connect), TICK (per changed quote),
+//                 TRADE_UPDATE (fill/partial/close/reject/modify).
+//   - Inbound   : EXECUTE_ORDER, forwarded here from Android by the bridge.
+//
+// EXECUTE_ORDER.volume is treated as Risk % of account balance (0-100), not
+// a raw lot size (matches the schema's `maximum: 100` bound and the "dynamic
+// lot size calculation based on risk % and tick value" requirement). Set
+// InpVolumeIsRiskPercent = false to instead treat it as a literal lot size.
+//
+// Each order is split into up to three simultaneous tranches (Lot Splitting
+// per CLAUDE.md): A-Scalp (TP1), B-Structure (TP2), C-Runner (Chandelier
+// trail, no fixed TP). When tranche A closes on its take-profit, the
+// Fee-Inclusive Breakeven Lock (FIBL) module moves the SL of the surviving
+// tranches to Entry + Spread + Commission + Swap + buffer.
+//
+// Requirements to run:
+//   - Tools > Options > Expert Advisors > "Allow Algo Trading".
+//   - Tools > Options > Expert Advisors > "Allow WebRequest for listed URL"
+//     must include 127.0.0.1 (native Socket* calls are gated by this list).
+//   - A hedging-mode account is required to hold independent same-symbol
+//     tranches; on a netting account the broker merges them into one net
+//     position and per-tranche SL/TP tracking will not behave as designed.
+//
+#property copyright "Trade Manager Ecosystem"
+#property version   "1.00"
+#property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner."
+
+//--- inputs -----------------------------------------------------------------
+input group "=== Bridge Connection ==="
+input string InpBridgeHost          = "127.0.0.1"; // vps_bridge TCP host
+input int    InpBridgePort          = 5555;         // vps_bridge TCP port
+input int    InpSocketPollMs        = 100;          // OnTimer poll interval (ms)
+input int    InpSocketTimeoutMs     = 1000;         // SocketConnect/SocketRead timeout (ms)
+input int    InpReconnectBaseMs     = 1000;         // reconnect backoff start (ms)
+input int    InpReconnectMaxMs      = 15000;        // reconnect backoff cap (ms)
+
+input group "=== Risk & Position Sizing ==="
+input bool   InpVolumeIsRiskPercent = true;         // EXECUTE_ORDER.volume is Risk % (else literal lots)
+input double InpMaxLotCap           = 5.0;           // hard position-size cap enforced locally (CLAUDE.md)
+input int    InpSlippagePoints      = 20;            // OrderSendAsync deviation
+
+input group "=== Multi-Tranche Split ==="
+input double InpTrancheA_Pct        = 40.0;          // Scalp / TP1
+input double InpTrancheB_Pct        = 30.0;          // Structure / TP2
+input double InpTrancheC_Pct        = 30.0;          // Runner / Chandelier trail
+input double InpTrancheB_RMultiple  = 2.0;           // TP2 = entry +/- slDistance * this
+input int    InpMagicBase           = 900000;        // magic = base + groupId*10 + trancheIdx
+
+input group "=== Fee-Inclusive Breakeven Lock ==="
+input double InpFIBL_BufferPips     = 1.0;           // buffer added on top of spread+commission+swap
+
+input group "=== Chandelier Trail (Runner tranche) ==="
+input ENUM_TIMEFRAMES InpChandelierTimeframe = PERIOD_H1;
+input int    InpChandelierATRPeriod = 22;
+input double InpChandelierATRMult   = 3.0;
+input int    InpChandelierLookback  = 22;
+input int    InpChandelierCheckSec  = 5;             // wall-clock cadence for trail recompute
+
+//--- wire-protocol / tranche bookkeeping -------------------------------------
+struct GroupInfo
+{
+   int    groupId;
+   string orderId;
+};
+
+struct TrancheInfo
+{
+   int    groupId;
+   int    trancheIdx;   // 0=A-Scalp, 1=B-Structure, 2=C-Runner
+   ulong  ticket;        // position ticket
+   bool   fiblApplied;
+};
+
+GroupInfo   g_groups[];
+TrancheInfo g_tranches[];
+int         g_groupSeq = 0;
+
+double g_pctA = 40.0, g_pctB = 30.0, g_pctC = 30.0;
+
+//--- socket state -------------------------------------------------------------
+int    g_socket = INVALID_HANDLE;
+string g_rxBuffer = "";
+int    g_reconnectDelayMs = 1000;
+uint   g_lastConnectAttemptTick = 0;
+uint   g_lastChandelierCheckTick = 0;
+
+double g_lastBid = 0.0, g_lastAsk = 0.0;
+
+//--- ATR handle cache (per symbol, for the Chandelier trail) -----------------
+string g_atrSymbols[];
+int    g_atrHandles[];
+
+//+------------------------------------------------------------------+
+//| Event handlers                                                    |
+//+------------------------------------------------------------------+
+int OnInit()
+{
+   NormalizeTranchePercents();
+
+   if(!MQLInfoInteger(MQL_TRADE_ALLOWED) || !TerminalInfoInteger(TERMINAL_TRADE_ALLOWED))
+      Print("BridgeEA: WARNING - Algo trading is disabled. Enable AutoTrading before EXECUTE_ORDER can be processed.");
+
+   ENUM_ACCOUNT_MARGIN_MODE marginMode = (ENUM_ACCOUNT_MARGIN_MODE)AccountInfoInteger(ACCOUNT_MARGIN_MODE);
+   if(marginMode == ACCOUNT_MARGIN_MODE_RETAIL_NETTING)
+      Print("BridgeEA: WARNING - account is in netting mode; independent per-tranche SL/TP requires a hedging account. Same-symbol tranches will be merged by the broker.");
+
+   g_socket = INVALID_HANDLE;
+   g_reconnectDelayMs = InpReconnectBaseMs;
+   g_lastConnectAttemptTick = 0;
+   g_lastChandelierCheckTick = GetTickCount();
+   g_lastBid = 0.0;
+   g_lastAsk = 0.0;
+
+   if(ConnectBridge())
+      SendAccountInfo();
+
+   EventSetMillisecondTimer(MathMax(InpSocketPollMs, 10));
+
+   return(INIT_SUCCEEDED);
+}
+
+void OnDeinit(const int reason)
+{
+   EventKillTimer();
+   if(g_socket != INVALID_HANDLE)
+   {
+      SocketClose(g_socket);
+      g_socket = INVALID_HANDLE;
+   }
+   for(int i = 0; i < ArraySize(g_atrHandles); i++)
+      IndicatorRelease(g_atrHandles[i]);
+   ArrayFree(g_atrHandles);
+   ArrayFree(g_atrSymbols);
+}
+
+// Kept lean per CLAUDE.md's <10ms tick-loop budget: only pushes a quote when
+// price actually changed, and does no trading/indicator work here.
+void OnTick()
+{
+   MqlTick tick;
+   if(!SymbolInfoTick(_Symbol, tick))
+      return;
+   if(tick.bid == g_lastBid && tick.ask == g_lastAsk)
+      return;
+   g_lastBid = tick.bid;
+   g_lastAsk = tick.ask;
+
+   double point = SymbolInfoDouble(_Symbol, SYMBOL_POINT);
+   int spreadPoints = (point > 0) ? (int)MathRound((tick.ask - tick.bid) / point) : 0;
+   SendTickUpdate(_Symbol, tick.bid, tick.ask, spreadPoints);
+}
+
+void OnTimer()
+{
+   PollSocket();
+
+   uint now = GetTickCount();
+   if(now - g_lastChandelierCheckTick >= (uint)(InpChandelierCheckSec * 1000))
+   {
+      g_lastChandelierCheckTick = now;
+      UpdateChandelierTrail();
+   }
+}
+
+void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request, const MqlTradeResult &result)
+{
+   if(trans.type != TRADE_TRANSACTION_DEAL_ADD)
+      return;
+   if(!HistoryDealSelect(trans.deal))
+      return;
+
+   long magic = (long)HistoryDealGetInteger(trans.deal, DEAL_MAGIC);
+   if(!IsOurMagic(magic))
+      return;
+
+   int groupId, trancheIdx;
+   ParseMagic(magic, groupId, trancheIdx);
+   int gi = FindGroup(groupId);
+   if(gi < 0)
+      return;
+
+   string orderId   = g_groups[gi].orderId;
+   ulong  positionId = (ulong)HistoryDealGetInteger(trans.deal, DEAL_POSITION_ID);
+   long   entry      = HistoryDealGetInteger(trans.deal, DEAL_ENTRY);
+   double price       = HistoryDealGetDouble(trans.deal, DEAL_PRICE);
+   double volume       = HistoryDealGetDouble(trans.deal, DEAL_VOLUME);
+   long   reason      = HistoryDealGetInteger(trans.deal, DEAL_REASON);
+
+   if(entry == DEAL_ENTRY_IN)
+   {
+      AddTranche(groupId, trancheIdx, positionId);
+      SendTradeUpdate(orderId, (long)positionId, "FILLED", price, volume);
+   }
+   else if(entry == DEAL_ENTRY_OUT || entry == DEAL_ENTRY_OUT_BY)
+   {
+      bool stillOpen = PositionSelectByTicket(positionId);
+      SendTradeUpdate(orderId, (long)positionId, stillOpen ? "PARTIAL" : "CLOSED", price, volume);
+
+      // FIBL trigger: tranche A (Scalp/TP1) hit its take-profit.
+      if(trancheIdx == 0 && reason == DEAL_REASON_TP)
+         ArmFIBL(groupId);
+
+      if(!stillOpen)
+      {
+         int ti = FindTrancheByTicket(positionId);
+         if(ti >= 0)
+            RemoveTrancheAt(ti);
+      }
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Bridge socket transport                                          |
+//+------------------------------------------------------------------+
+bool ConnectBridge()
+{
+   if(g_socket != INVALID_HANDLE)
+   {
+      SocketClose(g_socket);
+      g_socket = INVALID_HANDLE;
+   }
+   g_rxBuffer = "";
+
+   g_socket = SocketCreate();
+   if(g_socket == INVALID_HANDLE)
+   {
+      PrintFormat("BridgeEA: SocketCreate failed, err=%d", GetLastError());
+      return false;
+   }
+   if(!SocketConnect(g_socket, InpBridgeHost, (uint)InpBridgePort, InpSocketTimeoutMs))
+   {
+      PrintFormat("BridgeEA: SocketConnect to %s:%d failed, err=%d (check vps_bridge is running and 127.0.0.1 is in Allow WebRequest for listed URL)",
+                  InpBridgeHost, InpBridgePort, GetLastError());
+      SocketClose(g_socket);
+      g_socket = INVALID_HANDLE;
+      return false;
+   }
+
+   PrintFormat("BridgeEA: connected to vps_bridge at %s:%d", InpBridgeHost, InpBridgePort);
+   return true;
+}
+
+void TryReconnect()
+{
+   uint now = GetTickCount();
+   if(now - g_lastConnectAttemptTick < (uint)g_reconnectDelayMs)
+      return;
+   g_lastConnectAttemptTick = now;
+
+   if(ConnectBridge())
+   {
+      g_reconnectDelayMs = InpReconnectBaseMs;
+      SendAccountInfo();
+   }
+   else
+   {
+      g_reconnectDelayMs = (int)MathMin(g_reconnectDelayMs * 2, InpReconnectMaxMs);
+   }
+}
+
+void PollSocket()
+{
+   if(g_socket == INVALID_HANDLE || !SocketIsConnected(g_socket))
+   {
+      TryReconnect();
+      return;
+   }
+
+   uint avail = SocketIsReadable(g_socket);
+   if(avail == 0)
+      return;
+
+   uchar buf[];
+   int got = SocketRead(g_socket, buf, avail, InpSocketTimeoutMs);
+   if(got <= 0)
+      return;
+
+   g_rxBuffer += CharArrayToString(buf, 0, got, CP_UTF8);
+
+   int nl;
+   while((nl = StringFind(g_rxBuffer, "\n")) >= 0)
+   {
+      string line = StringSubstr(g_rxBuffer, 0, nl);
+      g_rxBuffer = StringSubstr(g_rxBuffer, nl + 1);
+      StringTrimLeft(line);
+      StringTrimRight(line);
+      if(StringLen(line) > 0)
+         HandleIncomingMessage(line);
+   }
+}
+
+bool SendLine(const string json)
+{
+   if(g_socket == INVALID_HANDLE || !SocketIsConnected(g_socket))
+      return false;
+
+   string line = json + "\n";
+   uchar buf[];
+   int n = StringToCharArray(line, buf, 0, WHOLE_ARRAY, CP_UTF8);
+   if(n <= 0)
+      return false;
+   if(buf[n - 1] == 0)
+      n--; // drop the implicit null terminator StringToCharArray appends
+
+   int sent = SocketSend(g_socket, buf, n);
+   return sent == n;
+}
+
+//+------------------------------------------------------------------+
+//| Inbound message dispatch                                         |
+//+------------------------------------------------------------------+
+void HandleIncomingMessage(const string &line)
+{
+   string type;
+   if(!JsonExtractString(line, "type", type))
+   {
+      Print("BridgeEA: discarding message with no type: ", line);
+      return;
+   }
+
+   if(type == "EXECUTE_ORDER")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: EXECUTE_ORDER missing payload object: ", line);
+         return;
+      }
+      HandleExecuteOrder(payload);
+   }
+   // Other message types are not consumed by the EA and are ignored.
+}
+
+void HandleExecuteOrder(const string &payloadJson)
+{
+   string orderId, symbolName, side, comment;
+   double volumeField, stopLoss, takeProfit;
+
+   bool hasOrderId = JsonExtractString(payloadJson, "orderId", orderId);
+   bool hasSymbol  = JsonExtractString(payloadJson, "symbol", symbolName);
+   bool hasSide    = JsonExtractString(payloadJson, "side", side);
+   bool hasVolume  = JsonExtractNumber(payloadJson, "volume", volumeField);
+   bool hasSL      = JsonExtractNumber(payloadJson, "stopLoss", stopLoss);
+   bool hasTP      = JsonExtractNumber(payloadJson, "takeProfit", takeProfit);
+   if(!JsonExtractString(payloadJson, "comment", comment))
+      comment = "";
+
+   if(!hasOrderId)
+   {
+      Print("BridgeEA: EXECUTE_ORDER missing orderId, cannot report status, discarding: ", payloadJson);
+      return;
+   }
+   if(!hasSymbol || !hasSide || !hasVolume)
+   {
+      Print("BridgeEA: rejecting ", orderId, " - missing required field(s)");
+      SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
+      return;
+   }
+   if(side != "BUY" && side != "SELL")
+   {
+      Print("BridgeEA: rejecting ", orderId, " - invalid side '", side, "'");
+      SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
+      return;
+   }
+   // Hard safety rule (CLAUDE.md): the EA must reject any order without a Stop Loss,
+   // independent of the bridge already enforcing this at the schema level.
+   if(!hasSL || stopLoss <= 0.0)
+   {
+      Print("BridgeEA: rejecting ", orderId, " - missing/invalid Stop Loss");
+      SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
+      return;
+   }
+
+   OpenTrancheGroup(orderId, symbolName, side, volumeField, stopLoss, hasTP, takeProfit, comment);
+}
+
+//+------------------------------------------------------------------+
+//| Multi-tranche async execution                                    |
+//+------------------------------------------------------------------+
+void OpenTrancheGroup(string orderId, string symbolName, string side, double riskInput, double stopLoss,
+                       bool hasTP, double takeProfit, string comment)
+{
+   if(!MQLInfoInteger(MQL_TRADE_ALLOWED))
+   {
+      Print("BridgeEA: rejecting ", orderId, " - AutoTrading disabled");
+      SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
+      return;
+   }
+   if(!SymbolSelect(symbolName, true))
+   {
+      Print("BridgeEA: rejecting ", orderId, " - unknown symbol ", symbolName);
+      SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
+      return;
+   }
+
+   ENUM_ORDER_TYPE orderType = (side == "BUY") ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+
+   MqlTick tick;
+   if(!SymbolInfoTick(symbolName, tick))
+   {
+      Print("BridgeEA: rejecting ", orderId, " - no tick data for ", symbolName);
+      SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
+      return;
+   }
+   double entryPrice = (orderType == ORDER_TYPE_BUY) ? tick.ask : tick.bid;
+   double slDistance = MathAbs(entryPrice - stopLoss);
+   if(slDistance <= 0)
+   {
+      Print("BridgeEA: rejecting ", orderId, " - stopLoss does not make sense vs current price");
+      SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
+      return;
+   }
+
+   double totalLots = InpVolumeIsRiskPercent ? CalculateLotSize(symbolName, riskInput, slDistance) : riskInput;
+   totalLots = MathMin(totalLots, InpMaxLotCap); // hard position-size cap (CLAUDE.md)
+
+   double minVol = SymbolInfoDouble(symbolName, SYMBOL_VOLUME_MIN);
+   double lotsA = NormalizeVolume(symbolName, totalLots * g_pctA / 100.0);
+   double lotsB = NormalizeVolume(symbolName, totalLots * g_pctB / 100.0);
+   double lotsC = NormalizeVolume(symbolName, totalLots * g_pctC / 100.0);
+
+   if(lotsA < minVol && lotsB < minVol && lotsC < minVol)
+   {
+      Print("BridgeEA: rejecting ", orderId, " - computed lot size below broker minimum for ", symbolName);
+      SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
+      return;
+   }
+
+   int groupId = ++g_groupSeq;
+   RegisterGroup(groupId, orderId);
+
+   double tp1 = hasTP ? takeProfit : (orderType == ORDER_TYPE_BUY ? entryPrice + slDistance : entryPrice - slDistance);
+   double tp2 = (orderType == ORDER_TYPE_BUY)
+                   ? entryPrice + slDistance * InpTrancheB_RMultiple
+                   : entryPrice - slDistance * InpTrancheB_RMultiple;
+
+   // Fired back-to-back via OrderSendAsync (non-blocking) so all tranches reach
+   // the trade server as close to simultaneously as the API allows.
+   if(lotsA >= minVol)
+      SendTrancheAsync(groupId, 0, symbolName, orderType, lotsA, stopLoss, tp1, "A-Scalp", comment, orderId);
+   if(lotsB >= minVol)
+      SendTrancheAsync(groupId, 1, symbolName, orderType, lotsB, stopLoss, tp2, "B-Structure", comment, orderId);
+   if(lotsC >= minVol)
+      SendTrancheAsync(groupId, 2, symbolName, orderType, lotsC, stopLoss, 0.0, "C-Runner", comment, orderId);
+}
+
+bool SendTrancheAsync(int groupId, int trancheIdx, string symbolName, ENUM_ORDER_TYPE type, double lots,
+                       double sl, double tp, string label, string userComment, string orderId)
+{
+   MqlTradeRequest req;
+   MqlTradeResult  res;
+   ZeroMemory(req);
+   ZeroMemory(res);
+
+   req.action       = TRADE_ACTION_DEAL;
+   req.symbol       = symbolName;
+   req.volume       = lots;
+   req.type         = type;
+   req.price        = (type == ORDER_TYPE_BUY) ? SymbolInfoDouble(symbolName, SYMBOL_ASK) : SymbolInfoDouble(symbolName, SYMBOL_BID);
+   req.sl           = NormalizePrice(symbolName, sl);
+   if(tp > 0)
+      req.tp = NormalizePrice(symbolName, tp);
+   req.deviation    = InpSlippagePoints;
+   req.magic        = (ulong)MagicForTranche(groupId, trancheIdx);
+   string tag       = label + (StringLen(userComment) > 0 ? (":" + userComment) : "");
+   req.comment      = StringSubstr(tag, 0, MathMin(31, StringLen(tag)));
+   req.type_filling = GetFillingMode(symbolName);
+   req.type_time    = ORDER_TIME_GTC;
+
+   if(!OrderSendAsync(req, res))
+   {
+      PrintFormat("BridgeEA: tranche %s submit failed for %s, err=%d", label, orderId, GetLastError());
+      SendTradeUpdate(orderId, 0, "REJECTED", 0, lots);
+      return false;
+   }
+   return true;
+}
+
+//+------------------------------------------------------------------+
+//| Fee-Inclusive Breakeven Lock (FIBL)                               |
+//+------------------------------------------------------------------+
+void ArmFIBL(int groupId)
+{
+   for(int i = 0; i < ArraySize(g_tranches); i++)
+   {
+      if(g_tranches[i].groupId != groupId)
+         continue;
+      if(g_tranches[i].trancheIdx == 0 || g_tranches[i].fiblApplied)
+         continue;
+
+      double be = ComputeFeeInclusiveBreakeven(g_tranches[i].ticket);
+      if(be <= 0)
+         continue;
+
+      ModifyStopLossAsync(g_tranches[i].ticket, be);
+      g_tranches[i].fiblApplied = true;
+   }
+}
+
+// Entry + Spread + Commission + Swap + buffer (CLAUDE.md FIBL formula).
+double ComputeFeeInclusiveBreakeven(ulong ticket)
+{
+   if(!PositionSelectByTicket(ticket))
+      return 0;
+
+   string symbol    = PositionGetString(POSITION_SYMBOL);
+   long   type       = PositionGetInteger(POSITION_TYPE);
+   double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
+   double volume     = PositionGetDouble(POSITION_VOLUME);
+   double swapMoney       = MathAbs(PositionGetDouble(POSITION_SWAP));
+   double commissionMoney = MathAbs(GetPositionCommission(ticket));
+
+   double tickValue = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE);
+   double tickSize   = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE);
+   double point       = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   if(tickValue <= 0 || tickSize <= 0 || volume <= 0)
+      return 0;
+
+   double moneyToPrice   = tickSize / (tickValue * volume); // price units per account-currency unit, for this position size
+   double spreadPrice     = SymbolInfoInteger(symbol, SYMBOL_SPREAD) * point;
+   double commissionPrice = commissionMoney * moneyToPrice;
+   double swapPrice        = swapMoney * moneyToPrice;
+   double buffer            = InpFIBL_BufferPips * PipSize(symbol);
+
+   double totalOffset = spreadPrice + commissionPrice + swapPrice + buffer;
+   double be = (type == POSITION_TYPE_BUY) ? openPrice + totalOffset : openPrice - totalOffset;
+   return NormalizePrice(symbol, be);
+}
+
+double GetPositionCommission(ulong positionId)
+{
+   double total = 0;
+   if(HistorySelectByPosition(positionId))
+   {
+      int totalDeals = HistoryDealsTotal();
+      for(int i = 0; i < totalDeals; i++)
+      {
+         ulong dealTicket = HistoryDealGetTicket(i);
+         total += HistoryDealGetDouble(dealTicket, DEAL_COMMISSION);
+      }
+   }
+   return total;
+}
+
+void ModifyStopLossAsync(ulong ticket, double newSL)
+{
+   if(!PositionSelectByTicket(ticket))
+      return;
+
+   string symbol = PositionGetString(POSITION_SYMBOL);
+   double curSL   = PositionGetDouble(POSITION_SL);
+   double point    = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   if(curSL != 0 && MathAbs(newSL - curSL) < point)
+      return; // no meaningful change, avoid spamming the trade server
+
+   MqlTradeRequest req;
+   MqlTradeResult  res;
+   ZeroMemory(req);
+   ZeroMemory(res);
+   req.action   = TRADE_ACTION_SLTP;
+   req.position = ticket;
+   req.symbol   = symbol;
+   req.sl       = newSL;
+   req.tp       = PositionGetDouble(POSITION_TP);
+
+   if(!OrderSendAsync(req, res))
+      PrintFormat("BridgeEA: SL modify submit failed for #%d, err=%d", ticket, GetLastError());
+}
+
+//+------------------------------------------------------------------+
+//| Chandelier trail for the Runner tranche (C)                       |
+//+------------------------------------------------------------------+
+void UpdateChandelierTrail()
+{
+   for(int i = ArraySize(g_tranches) - 1; i >= 0; i--)
+   {
+      if(g_tranches[i].trancheIdx != 2)
+         continue;
+
+      ulong ticket = g_tranches[i].ticket;
+      if(!PositionSelectByTicket(ticket))
+      {
+         RemoveTrancheAt(i);
+         continue;
+      }
+
+      string symbol = PositionGetString(POSITION_SYMBOL);
+      long   type    = PositionGetInteger(POSITION_TYPE);
+      double curSL   = PositionGetDouble(POSITION_SL);
+
+      int atrHandle = GetOrCreateATRHandle(symbol);
+      if(atrHandle == INVALID_HANDLE)
+         continue;
+
+      double atrBuf[];
+      ArraySetAsSeries(atrBuf, true);
+      if(CopyBuffer(atrHandle, 0, 0, 1, atrBuf) <= 0)
+         continue;
+      double atr = atrBuf[0];
+
+      if(type == POSITION_TYPE_BUY)
+      {
+         double hh[];
+         ArraySetAsSeries(hh, true);
+         if(CopyHigh(symbol, InpChandelierTimeframe, 0, InpChandelierLookback, hh) <= 0)
+            continue;
+         double highest = hh[ArrayMaximum(hh)];
+         double newSL = highest - atr * InpChandelierATRMult;
+         if(curSL == 0 || newSL > curSL) // trail upward only, never loosen
+            ModifyStopLossAsync(ticket, NormalizePrice(symbol, newSL));
+      }
+      else
+      {
+         double ll[];
+         ArraySetAsSeries(ll, true);
+         if(CopyLow(symbol, InpChandelierTimeframe, 0, InpChandelierLookback, ll) <= 0)
+            continue;
+         double lowest = ll[ArrayMinimum(ll)];
+         double newSL = lowest + atr * InpChandelierATRMult;
+         if(curSL == 0 || newSL < curSL) // trail downward only, never loosen
+            ModifyStopLossAsync(ticket, NormalizePrice(symbol, newSL));
+      }
+   }
+}
+
+int GetOrCreateATRHandle(string symbol)
+{
+   for(int i = 0; i < ArraySize(g_atrSymbols); i++)
+      if(g_atrSymbols[i] == symbol)
+         return g_atrHandles[i];
+
+   int h = iATR(symbol, InpChandelierTimeframe, InpChandelierATRPeriod);
+   if(h == INVALID_HANDLE)
+      return INVALID_HANDLE;
+
+   int n = ArraySize(g_atrSymbols);
+   ArrayResize(g_atrSymbols, n + 1);
+   ArrayResize(g_atrHandles, n + 1);
+   g_atrSymbols[n] = symbol;
+   g_atrHandles[n] = h;
+   return h;
+}
+
+//+------------------------------------------------------------------+
+//| Dynamic lot sizing (risk % + tick value)                          |
+//+------------------------------------------------------------------+
+double CalculateLotSize(string symbol, double riskPercent, double slDistancePrice)
+{
+   double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+   double riskMoney = balance * (riskPercent / 100.0);
+
+   double tickValue = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE);
+   double tickSize   = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE);
+   if(tickValue <= 0 || tickSize <= 0)
+      return 0;
+
+   double moneyPerLot = (slDistancePrice / tickSize) * tickValue; // loss in account currency for 1.0 lot if SL is hit
+   if(moneyPerLot <= 0)
+      return 0;
+
+   return riskMoney / moneyPerLot;
+}
+
+double NormalizeVolume(string symbol, double vol)
+{
+   double step = SymbolInfoDouble(symbol, SYMBOL_VOLUME_STEP);
+   double minV  = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+   double maxV  = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MAX);
+   if(step <= 0)
+      step = 0.01;
+
+   double steps = MathFloor(vol / step + 1e-8);
+   double normalized = NormalizeDouble(steps * step, CountDecimals(step));
+   if(normalized < minV)
+      return 0; // caller treats this as "tranche skipped"
+   if(normalized > maxV)
+      normalized = maxV;
+   return normalized;
+}
+
+double NormalizePrice(string symbol, double price)
+{
+   int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   return NormalizeDouble(price, digits);
+}
+
+double PipSize(string symbol)
+{
+   int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   return (digits == 3 || digits == 5) ? point * 10 : point;
+}
+
+ENUM_ORDER_TYPE_FILLING GetFillingMode(string symbol)
+{
+   int filling = (int)SymbolInfoInteger(symbol, SYMBOL_FILLING_MODE);
+   if((filling & SYMBOL_FILLING_FOK) != 0)
+      return ORDER_FILLING_FOK;
+   if((filling & SYMBOL_FILLING_IOC) != 0)
+      return ORDER_FILLING_IOC;
+   return ORDER_FILLING_RETURN;
+}
+
+int CountDecimals(double step)
+{
+   if(step <= 0)
+      return 2;
+   string s = DoubleToString(step, 8);
+   int dot = StringFind(s, ".");
+   if(dot < 0)
+      return 0;
+   int last = StringLen(s) - 1;
+   while(last > dot && StringGetCharacter(s, last) == '0')
+      last--;
+   return (last == dot) ? 0 : (last - dot);
+}
+
+void NormalizeTranchePercents()
+{
+   double sum = InpTrancheA_Pct + InpTrancheB_Pct + InpTrancheC_Pct;
+   if(sum <= 0)
+   {
+      g_pctA = 33.34;
+      g_pctB = 33.33;
+      g_pctC = 33.33;
+      return;
+   }
+   g_pctA = InpTrancheA_Pct / sum * 100.0;
+   g_pctB = InpTrancheB_Pct / sum * 100.0;
+   g_pctC = InpTrancheC_Pct / sum * 100.0;
+}
+
+//+------------------------------------------------------------------+
+//| Group / tranche bookkeeping                                       |
+//+------------------------------------------------------------------+
+int FindGroup(int groupId)
+{
+   for(int i = 0; i < ArraySize(g_groups); i++)
+      if(g_groups[i].groupId == groupId)
+         return i;
+   return -1;
+}
+
+void RegisterGroup(int groupId, string orderId)
+{
+   int n = ArraySize(g_groups);
+   ArrayResize(g_groups, n + 1);
+   g_groups[n].groupId = groupId;
+   g_groups[n].orderId = orderId;
+}
+
+int FindTrancheByTicket(ulong ticket)
+{
+   for(int i = 0; i < ArraySize(g_tranches); i++)
+      if(g_tranches[i].ticket == ticket)
+         return i;
+   return -1;
+}
+
+void AddTranche(int groupId, int trancheIdx, ulong ticket)
+{
+   int n = ArraySize(g_tranches);
+   ArrayResize(g_tranches, n + 1);
+   g_tranches[n].groupId     = groupId;
+   g_tranches[n].trancheIdx  = trancheIdx;
+   g_tranches[n].ticket       = ticket;
+   g_tranches[n].fiblApplied = false;
+}
+
+void RemoveTrancheAt(int idx)
+{
+   int groupId = g_tranches[idx].groupId;
+   int last = ArraySize(g_tranches) - 1;
+   for(int i = idx; i < last; i++)
+      g_tranches[i] = g_tranches[i + 1];
+   ArrayResize(g_tranches, last);
+
+   bool any = false;
+   for(int i = 0; i < ArraySize(g_tranches); i++)
+      if(g_tranches[i].groupId == groupId)
+      {
+         any = true;
+         break;
+      }
+   if(!any)
+   {
+      int gi = FindGroup(groupId);
+      if(gi >= 0)
+      {
+         int glast = ArraySize(g_groups) - 1;
+         for(int i = gi; i < glast; i++)
+            g_groups[i] = g_groups[i + 1];
+         ArrayResize(g_groups, glast);
+      }
+   }
+}
+
+long MagicForTranche(int groupId, int trancheIdx)
+{
+   return InpMagicBase + (long)groupId * 10 + trancheIdx;
+}
+
+void ParseMagic(long magic, int &groupId, int &trancheIdx)
+{
+   long rel = magic - InpMagicBase;
+   groupId    = (int)(rel / 10);
+   trancheIdx = (int)(rel % 10);
+}
+
+bool IsOurMagic(long magic)
+{
+   return magic >= InpMagicBase;
+}
+
+//+------------------------------------------------------------------+
+//| Outbound message builders                                         |
+//+------------------------------------------------------------------+
+string BuildEnvelope(string type, string payloadJson)
+{
+   return "{\"type\":\"" + type + "\",\"payload\":" + payloadJson + "}";
+}
+
+void SendAccountInfo()
+{
+   SendLine(BuildEnvelope("ACCOUNT_INFO", BuildAccountInfoJson()));
+}
+
+void SendTickUpdate(string symbol, double bid, double ask, int spreadPoints)
+{
+   string payload = StringFormat(
+      "{\"symbol\":\"%s\",\"bid\":%s,\"ask\":%s,\"spreadPoints\":%d,\"timestamp\":%d}",
+      JsonEscape(symbol), DoubleToString(bid, 8), DoubleToString(ask, 8), spreadPoints, EpochMillis());
+   SendLine(BuildEnvelope("TICK", payload));
+}
+
+void SendTradeUpdate(string orderId, long ticket, string status, double price, double volume)
+{
+   SendLine(BuildEnvelope("TRADE_UPDATE", BuildTradeUpdateJson(orderId, ticket, status, price, volume)));
+}
+
+string BuildTradeUpdateJson(string orderId, long ticket, string status, double price, double volume)
+{
+   return StringFormat(
+      "{\"orderId\":\"%s\",\"ticket\":%d,\"status\":\"%s\",\"price\":%s,\"volume\":%s,\"timestamp\":%d}",
+      JsonEscape(orderId), ticket, status, DoubleToString(price, 8), DoubleToString(volume, 8), EpochMillis());
+}
+
+string BuildAccountInfoJson()
+{
+   string symbolBlock = StringFormat(
+      "{\"name\":\"%s\",\"digits\":%d,\"point\":%s,\"tickValue\":%s,\"tickSize\":%s,\"volumeMin\":%s,\"volumeMax\":%s,\"volumeStep\":%s,\"spreadPoints\":%d,\"contractSize\":%s}",
+      JsonEscape(_Symbol),
+      (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS),
+      DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_POINT), 8),
+      DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE), 8),
+      DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE), 8),
+      DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN), 8),
+      DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX), 8),
+      DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP), 8),
+      (int)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD),
+      DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_TRADE_CONTRACT_SIZE), 8));
+
+   return StringFormat(
+      "{\"broker\":\"%s\",\"accountId\":\"%s\",\"balance\":%s,\"equity\":%s,\"currency\":\"%s\",\"leverage\":%d,\"server\":\"%s\",\"symbol\":%s}",
+      JsonEscape(AccountInfoString(ACCOUNT_COMPANY)),
+      JsonEscape(IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN))),
+      DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2),
+      DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2),
+      JsonEscape(AccountInfoString(ACCOUNT_CURRENCY)),
+      (int)AccountInfoInteger(ACCOUNT_LEVERAGE),
+      JsonEscape(AccountInfoString(ACCOUNT_SERVER)),
+      symbolBlock);
+}
+
+long EpochMillis()
+{
+   return (long)TimeGMT() * 1000;
+}
+
+//+------------------------------------------------------------------+
+//| Minimal JSON helpers (flat objects only - sufficient for our      |
+//| own well-known payload shapes; not a general-purpose parser)      |
+//+------------------------------------------------------------------+
+string JsonEscape(string s)
+{
+   string r = s;
+   StringReplace(r, "\\", "\\\\");
+   StringReplace(r, "\"", "\\\"");
+   StringReplace(r, "\n", "\\n");
+   StringReplace(r, "\r", "\\r");
+   StringReplace(r, "\t", "\\t");
+   return r;
+}
+
+bool JsonExtractString(const string json, const string key, string &out)
+{
+   string pattern = "\"" + key + "\"";
+   int pos = StringFind(json, pattern);
+   if(pos < 0)
+      return false;
+   int colon = StringFind(json, ":", pos + StringLen(pattern));
+   if(colon < 0)
+      return false;
+
+   int i = colon + 1;
+   int len = StringLen(json);
+   while(i < len && (StringGetCharacter(json, i) == ' ' || StringGetCharacter(json, i) == '\t'))
+      i++;
+   if(i >= len || StringGetCharacter(json, i) != '"')
+      return false;
+   i++; // skip opening quote
+
+   string result = "";
+   while(i < len)
+   {
+      ushort c = StringGetCharacter(json, i);
+      if(c == '\\' && i + 1 < len)
+      {
+         ushort n = StringGetCharacter(json, i + 1);
+         switch(n)
+         {
+            case 'n':  result += "\n"; break;
+            case 't':  result += "\t"; break;
+            case 'r':  result += "\r"; break;
+            case '"':  result += "\""; break;
+            case '\\': result += "\\"; break;
+            default:   result += ShortToString(n); break;
+         }
+         i += 2;
+         continue;
+      }
+      if(c == '"')
+      {
+         out = result;
+         return true;
+      }
+      result += ShortToString(c);
+      i++;
+   }
+   return false;
+}
+
+bool JsonExtractNumber(const string json, const string key, double &out)
+{
+   string pattern = "\"" + key + "\"";
+   int pos = StringFind(json, pattern);
+   if(pos < 0)
+      return false;
+   int colon = StringFind(json, ":", pos + StringLen(pattern));
+   if(colon < 0)
+      return false;
+
+   int i = colon + 1;
+   int len = StringLen(json);
+   while(i < len && (StringGetCharacter(json, i) == ' ' || StringGetCharacter(json, i) == '\t'))
+      i++;
+   int start = i;
+   while(i < len)
+   {
+      ushort c = StringGetCharacter(json, i);
+      if(c == ',' || c == '}' || c == ' ' || c == '\n' || c == '\r' || c == '\t')
+         break;
+      i++;
+   }
+   string numStr = StringSubstr(json, start, i - start);
+   if(StringLen(numStr) == 0)
+      return false;
+   out = StringToDouble(numStr);
+   return true;
+}
+
+// Extracts the raw substring of a nested {..} object value for `key`,
+// respecting brace/string nesting so a payload with its own nested objects
+// (none of ours currently have any) would still be sliced correctly.
+bool JsonExtractObject(const string json, const string key, string &out)
+{
+   string pattern = "\"" + key + "\"";
+   int pos = StringFind(json, pattern);
+   if(pos < 0)
+      return false;
+   int colon = StringFind(json, ":", pos + StringLen(pattern));
+   if(colon < 0)
+      return false;
+
+   int i = colon + 1;
+   int len = StringLen(json);
+   while(i < len && StringGetCharacter(json, i) != '{')
+      i++;
+   if(i >= len)
+      return false;
+
+   int start = i;
+   int depth = 0;
+   bool inStr = false;
+   for(; i < len; i++)
+   {
+      ushort c = StringGetCharacter(json, i);
+      if(inStr)
+      {
+         if(c == '\\')
+         {
+            i++;
+            continue;
+         }
+         if(c == '"')
+            inStr = false;
+         continue;
+      }
+      if(c == '"')
+      {
+         inStr = true;
+         continue;
+      }
+      if(c == '{')
+         depth++;
+      else if(c == '}')
+      {
+         depth--;
+         if(depth == 0)
+         {
+            out = StringSubstr(json, start, i - start + 1);
+            return true;
+         }
+      }
+   }
+   return false;
+}
+//+------------------------------------------------------------------+
