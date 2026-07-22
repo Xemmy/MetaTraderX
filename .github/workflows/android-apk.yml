@@ -9,6 +9,9 @@ on:
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 env:
   FLUTTER_VERSION: "3.35.5"
 
@@ -63,8 +66,18 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android_app-release-apk
-          path: android_app/build/app/outputs/flutter-apk/app-release.apk
-          retention-days: 30
+      - name: Publish APK to a GitHub Release
+        # Actions artifact storage has its own (separate, easily exhausted)
+        # quota; release assets are billed differently, so this is used
+        # instead of actions/upload-artifact to make sure the APK is
+        # actually retrievable.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="android-apk-${{ github.run_number }}"
+          gh release create "$tag" \
+            build/app/outputs/flutter-apk/app-release.apk \
+            --repo "${{ github.repository }}" \
+            --title "Android APK build #${{ github.run_number }}" \
+            --notes "Automated release build from commit ${{ github.sha }} on \`${{ github.ref_name }}\`." \
+            --prerelease

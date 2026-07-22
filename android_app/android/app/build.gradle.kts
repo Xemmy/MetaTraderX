@@ -8,7 +8,8 @@ plugins {
 android {
     namespace = "com.metatraderx.android_app"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    // No plugin in this project uses native/NDK code; omitting ndkVersion
+    // avoids Gradle installing the NDK + CMake toolchain on every build.
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
