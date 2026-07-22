@@ -1,0 +1,63 @@
+import 'message_type.dart';
+
+/// Everything vps_bridge can send down the WSS connection: an ACK/ERROR
+/// reply to a message we sent, or an unsolicited broadcast
+/// (ACCOUNT_INFO / TRADE_UPDATE) relayed from the EA.
+sealed class BridgeInboundMessage {
+  const BridgeInboundMessage();
+
+  factory BridgeInboundMessage.fromJson(Map<String, dynamic> json) {
+    switch (json['type']) {
+      case 'ACK':
+        return AckMessage(
+          ackType: json['ackType'] as String?,
+          timestamp: json['timestamp'] as int,
+        );
+      case 'ERROR':
+        return BridgeErrorMessage(
+          code: json['code'] as String? ?? 'UNKNOWN',
+          detail: json['detail'] as String?,
+          timestamp: json['timestamp'] as int,
+        );
+      default:
+        final type = MessageType.fromWireValue(json['type'] as String?);
+        if (type != null && json['payload'] is Map) {
+          return BridgeBroadcastMessage(
+            type: type,
+            payload: (json['payload'] as Map).cast<String, dynamic>(),
+            timestamp: json['timestamp'] as int? ?? 0,
+          );
+        }
+        return UnknownBridgeMessage(raw: json);
+    }
+  }
+}
+
+class AckMessage extends BridgeInboundMessage {
+  const AckMessage({required this.ackType, required this.timestamp});
+
+  final String? ackType;
+  final int timestamp;
+}
+
+class BridgeErrorMessage extends BridgeInboundMessage {
+  const BridgeErrorMessage({required this.code, this.detail, required this.timestamp});
+
+  final String code;
+  final String? detail;
+  final int timestamp;
+}
+
+class BridgeBroadcastMessage extends BridgeInboundMessage {
+  const BridgeBroadcastMessage({required this.type, required this.payload, required this.timestamp});
+
+  final MessageType type;
+  final Map<String, dynamic> payload;
+  final int timestamp;
+}
+
+class UnknownBridgeMessage extends BridgeInboundMessage {
+  const UnknownBridgeMessage({required this.raw});
+
+  final Map<String, dynamic> raw;
+}
