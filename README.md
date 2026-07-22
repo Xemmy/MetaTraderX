@@ -38,20 +38,23 @@ this repo is involved yet.
 
 ### 3. Install the EA — `mt5_ea/BridgeEA.mq5`
 
-Follow [mt5_ea/README.md](mt5_ea/README.md#setup): copy the file into `MQL5/Experts`, compile in
-MetaEditor, enable "Allow Algo Trading" and allow-list `127.0.0.1`, attach to any chart. Use a
-**hedging-mode** account — multi-tranche positions need it (the EA warns on `OnInit` if the
-account is netting-mode instead).
+Run `mt5_ea\scripts\install-ea.ps1` — it finds your terminal's data folder, copies the file into
+`MQL5/Experts`, and prints the remaining GUI-only steps (enable "Allow Algo Trading", allow-list
+`127.0.0.1`, attach to a chart). See [mt5_ea/README.md](mt5_ea/README.md#setup) for the manual
+steps if you'd rather not run a script, and for why the account needs to be in **hedging mode**
+(the EA warns on `OnInit` if it isn't — multi-tranche positions require it).
 
 **Expect:** an `OnInit` log line in the terminal's "Experts" tab with no netting-mode warning.
 It'll keep retrying its connection every few seconds until step 4 is running.
 
 ### 4. Deploy `vps_bridge`
 
-Follow [vps_bridge/README.md](vps_bridge/README.md#setup): `npm install`, copy `.env.example` to
-`.env`, generate an `HMAC_SECRET` (`openssl rand -hex 32`) and a TLS cert, `npm run build && npm
-start`. In production, put it behind Nginx reverse-proxying port 443 → the bridge's WSS port
-(per `CLAUDE.md`'s stated protocol) instead of exposing the dev port directly.
+Run `vps_bridge\scripts\setup-windows.ps1` — it checks for Node.js, runs `npm install`, creates
+`.env` with a freshly generated `HMAC_SECRET`, generates a self-signed dev TLS cert if `openssl`
+is available, and builds. Add `-RegisterStartupTask` to have it auto-start at logon. See
+[vps_bridge/README.md](vps_bridge/README.md#setup) for the manual steps, and for production, put
+it behind Nginx reverse-proxying port 443 → the bridge's WSS port (per `CLAUDE.md`'s stated
+protocol) instead of exposing the dev port directly.
 
 **Expect:** log lines for "TCP bridge listening" and "WSS server listening", then shortly after,
 "EA connected" once the EA from step 3 finds it.

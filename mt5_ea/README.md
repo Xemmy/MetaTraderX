@@ -9,6 +9,20 @@ vps_bridge  <--TCP (127.0.0.1:5555, loopback, newline-JSON)-->  BridgeEA.mq5  <-
 
 ## Setup
 
+### Windows install script
+
+```powershell
+.\scripts\install-ea.ps1
+```
+
+Auto-detects your MetaTrader 5 terminal's data folder (asks you to pick if more than one is
+installed) and copies `BridgeEA.mq5` into its `MQL5/Experts/` folder. Pass `-MetaEditorPath` to
+also have it compile the EA for you via MetaEditor's command line; otherwise open MetaEditor and
+press F7 yourself. It prints the remaining GUI-only steps (Algo Trading, allow-list, attach to
+chart, hedging mode) at the end -- see `scripts/install-ea.ps1 -?` for all parameters.
+
+### Manual steps (or what the script above automates)
+
 1. Copy `BridgeEA.mq5` into `MQL5/Experts/` in your terminal's data folder and compile it in
    MetaEditor.
 2. In the terminal: **Tools > Options > Expert Advisors**

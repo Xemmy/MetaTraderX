@@ -8,6 +8,21 @@ Android client  <--WSS/TLS + HMAC-SHA256-->  vps_bridge  <--TCP (loopback, newli
 
 ## Setup
 
+### Windows (production -- same machine as MetaTrader 5)
+
+```powershell
+.\scripts\setup-windows.ps1
+```
+
+Checks for Node.js (offers to install via winget if missing), runs `npm install`, creates `.env`
+with a freshly generated `HMAC_SECRET` (only if you haven't customized it already), generates a
+self-signed dev TLS certificate if `openssl` can be found, and builds. Pass
+`-RegisterStartupTask` to also register a Scheduled Task that starts the bridge at logon. See
+`scripts/setup-windows.ps1 -?` for details, and the root [README.md](../README.md) for how this
+fits into the full setup (EA + bridge + app).
+
+### Manual / other platforms
+
 ```bash
 npm install
 cp .env.example .env   # fill in HMAC_SECRET and TLS paths
