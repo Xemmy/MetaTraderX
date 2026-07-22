@@ -1,0 +1,103 @@
+# MetaTraderX
+
+A high-frequency trade position manager and execution ecosystem: an Android phone app talks to a
+VPS-hosted relay, which talks to a MetaTrader 5 Expert Advisor over loopback TCP. See
+[`CLAUDE.md`](CLAUDE.md) for the full architecture and security rules this repo follows.
+
+```
+Android app  <--WSS/TLS + HMAC-SHA256-->  vps_bridge  <--TCP (loopback, newline-JSON)-->  BridgeEA.mq5 (MT5 terminal)
+```
+
+## Repository layout
+
+| Path | What it is | Docs |
+|---|---|---|
+| `mt5_ea/` | MQL5 Expert Advisor — lot splitting, FIBL, Chandelier trail, risk-based sizing | [mt5_ea/README.md](mt5_ea/README.md) |
+| `vps_bridge/` | Node.js/TypeScript relay: WSS ↔ TCP, HMAC verification, heartbeats | [vps_bridge/README.md](vps_bridge/README.md) |
+| `android_app/` | Flutter dashboard: account setup, risk presets, tranche preview | [android_app/README.md](android_app/README.md) |
+
+## Setup, step by step
+
+Each step says what you actually do, and what to expect if it worked.
+
+### 1. Get a machine to run MetaTrader 5 + the bridge
+
+Run MT5 and `vps_bridge` on the **same machine** — the bridge talks to the EA over `127.0.0.1`,
+so they can't be on separate hosts (see step 4). MetaTrader 5 is Windows-native (it also has a
+macOS build, and runs under Wine on Linux); most people use a Windows VPS. `vps_bridge` is
+Node.js and runs the same way on any of those.
+
+**Expect:** a machine with internet access, reachable from your phone, that stays running 24/7.
+
+### 2. Log into MetaTrader 5 with your real broker account
+
+Install MT5, log in with your Exness/FTMO/JustMarkets credentials — plain MT5 login, nothing in
+this repo is involved yet.
+
+**Expect:** the terminal's "Trade" tab shows your live balance/equity.
+
+### 3. Install the EA — `mt5_ea/BridgeEA.mq5`
+
+Follow [mt5_ea/README.md](mt5_ea/README.md#setup): copy the file into `MQL5/Experts`, compile in
+MetaEditor, enable "Allow Algo Trading" and allow-list `127.0.0.1`, attach to any chart. Use a
+**hedging-mode** account — multi-tranche positions need it (the EA warns on `OnInit` if the
+account is netting-mode instead).
+
+**Expect:** an `OnInit` log line in the terminal's "Experts" tab with no netting-mode warning.
+It'll keep retrying its connection every few seconds until step 4 is running.
+
+### 4. Deploy `vps_bridge`
+
+Follow [vps_bridge/README.md](vps_bridge/README.md#setup): `npm install`, copy `.env.example` to
+`.env`, generate an `HMAC_SECRET` (`openssl rand -hex 32`) and a TLS cert, `npm run build && npm
+start`. In production, put it behind Nginx reverse-proxying port 443 → the bridge's WSS port
+(per `CLAUDE.md`'s stated protocol) instead of exposing the dev port directly.
+
+**Expect:** log lines for "TCP bridge listening" and "WSS server listening", then shortly after,
+"EA connected" once the EA from step 3 finds it.
+
+### 5. Get the Android app
+
+Either build it yourself (`cd android_app && flutter build apk --release`) or grab the latest
+prebuilt APK from this repo's **Releases** page — auto-published by
+`.github/workflows/android-apk.yml` on every push to `android_app/**`. Look for the newest
+`android-apk-N` tag (it's marked prerelease, so make sure "Show pre-releases" isn't filtered out
+on the Releases page). Install it on your phone (you'll need to allow "install from unknown
+sources" since it's not from the Play Store).
+
+**Expect:** on first launch, a "Connect to your bridge" setup screen — not the dashboard yet.
+
+### 6. Connect the app to your bridge
+
+On that setup screen, enter the bridge's `wss://your-vps:8443`-style URL and the exact
+`HMAC_SECRET` from step 4's `.env`. This is the only "account pairing" step in the whole
+system — broker login and account/symbol detection all happen automatically once this is set.
+
+**Expect:** the dashboard appears, the connection badge turns green ("Connected"), and within a
+few seconds the account profile badge shows your real broker name (auto-detected from the EA,
+never chosen manually) along with live balance/equity.
+
+## Reconfiguring later
+
+Tap the settings icon on the dashboard's app bar to re-enter the bridge URL/secret (e.g. after
+moving to a new VPS) — saving reconnects automatically, no reinstall needed.
+
+## Security notes (see `CLAUDE.md` for the full rules)
+
+- Secrets live in `vps_bridge/.env` (never committed) and the Android app's secure on-device
+  storage (never hardcoded, never baked into a shipped build) — never in source.
+- Every WSS message is HMAC-SHA256 signed with a 3-second freshness window and replay protection.
+- The EA and bridge both independently reject any order without a Stop Loss.
+- The loopback TCP hop (bridge ↔ EA) has no TLS/HMAC by design — its trust boundary is "same
+  machine," which is why steps 1/3/4 all happen on one host.
+
+## Troubleshooting
+
+- **Can't find the APK** — Releases are marked prerelease; check the Releases page's prerelease
+  filter, or use the direct release URL. The Actions "Artifacts" tab won't have it (avoided
+  because of Actions storage-quota limits — the APK is published as a Release asset instead).
+- **EA won't connect** — confirm "Allow Algo Trading" is on and `127.0.0.1` is allow-listed
+  (Tools > Options > Expert Advisors), and that `vps_bridge` is actually running (check its logs
+  for "TCP bridge listening").
+- **App stuck on "Disconnected"** — double-check the WSS URL uses `wss://` (not `ws://`) and the
+  HMAC secret matches `vps_bridge`'s `.env` exactly, character for character.
