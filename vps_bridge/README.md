@@ -78,11 +78,17 @@ connection that misses a pong.
 
 Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
 
-- `ACCOUNT_INFO` — broker/account snapshot (`accountInfo.schema.ts`)
+- `ACCOUNT_INFO` — broker/account snapshot (`accountInfo.schema.ts`). The EA only sends this once
+  per TCP connection (on connect, and again on its own reconnects) -- not periodically. The bridge
+  caches the latest one and replays it immediately to every newly-connected Android client, so a
+  client that connects *after* the EA's one-shot broadcast (e.g. reinstalling the app, or
+  reconnecting after the EA has already been up for a while) still gets the current snapshot
+  instead of waiting indefinitely for the EA to happen to reconnect.
 - `EXECUTE_ORDER` — order request; `stopLoss` is a required field, rejected by the bridge before
   it ever reaches the EA (`executeOrder.schema.ts`)
 - `TRADE_UPDATE` — fill/close/modify events relayed from the EA back to Android
-  (`tradeUpdate.schema.ts`)
+  (`tradeUpdate.schema.ts`). Not cached/replayed -- it's a one-off event log, so replaying an old
+  one on connect would misleadingly look like a brand new fill/close.
 
 ### TCP bridge (bridge <-> MT5 EA)
 

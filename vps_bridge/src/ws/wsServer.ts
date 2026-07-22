@@ -30,6 +30,19 @@ export class WsRelayServer {
   private heartbeatTimer?: NodeJS.Timeout;
   private messageHandler?: MessageHandler;
 
+  /**
+   * The EA only sends ACCOUNT_INFO once, right when it connects (and again
+   * on its own reconnects) -- not periodically. Without caching it, a
+   * client that connects *after* that one-shot broadcast (e.g. the app
+   * reconnecting, or a fresh install, while the EA's session is already
+   * up) would never see any account data until the EA itself happens to
+   * reconnect. Cache the latest snapshot and replay it to every new
+   * client instead. Not done for TICK (arrives constantly, no need) or
+   * TRADE_UPDATE (a one-off event log -- replaying an old one on connect
+   * would misleadingly look like a brand new fill/close).
+   */
+  private lastAccountInfo?: { payload: unknown };
+
   constructor() {
     this.httpsServer = createHttpsServer({
       cert: readFileSync(config.wss.tlsCertPath),
@@ -62,6 +75,9 @@ export class WsRelayServer {
 
   /** Push a message down to every connected Android client (e.g. TRADE_UPDATE from the EA). */
   broadcast(type: MessageType, payload: unknown): void {
+    if (type === "ACCOUNT_INFO") {
+      this.lastAccountInfo = { payload };
+    }
     const message = JSON.stringify({ type, payload, timestamp: Date.now() });
     for (const socket of this.clients.keys()) {
       if (socket.readyState === WebSocket.OPEN) {
@@ -74,6 +90,10 @@ export class WsRelayServer {
     const id = randomUUID();
     this.clients.set(socket, { id, isAlive: true });
     logger.info("Client connected", { clientId: id });
+
+    if (this.lastAccountInfo) {
+      socket.send(JSON.stringify({ type: "ACCOUNT_INFO", payload: this.lastAccountInfo.payload, timestamp: Date.now() }));
+    }
 
     socket.on("pong", () => {
       const state = this.clients.get(socket);
