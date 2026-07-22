@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+*.log
+npm-debug.log*
+
+# TLS material must never be committed
+certs/*.pem
+certs/*.crt
+certs/*.key
+!certs/.gitkeep

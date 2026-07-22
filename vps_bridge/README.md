@@ -1,0 +1,80 @@
+# vps_bridge
+
+Secure relay between the Android client and the MT5 EA.
+
+```
+Android client  <--WSS/TLS + HMAC-SHA256-->  vps_bridge  <--TCP (loopback, newline-JSON)-->  MT5 EA
+```
+
+## Setup
+
+```bash
+npm install
+cp .env.example .env   # fill in HMAC_SECRET and TLS paths
+```
+
+For local development, generate a self-signed cert:
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes \
+  -keyout certs/server.key -out certs/server.crt \
+  -days 365 -subj "/CN=localhost"
+```
+
+## Scripts
+
+- `npm run dev` — run with ts-node-dev (auto-restart on change)
+- `npm run build` — compile TypeScript to `dist/`
+- `npm start` — run the compiled build
+- `npm run typecheck` — type-check without emitting
+
+## Protocol
+
+### WSS envelope (Android -> bridge)
+
+Every message is a signed envelope:
+
+```json
+{
+  "type": "EXECUTE_ORDER",
+  "timestamp": 1732000000000,
+  "nonce": "a1b2c3d4e5f6",
+  "signature": "<hex hmac-sha256>",
+  "payload": { "...": "..." }
+}
+```
+
+- `timestamp` is epoch milliseconds and must be within `HMAC_MAX_SKEW_MS` (default 3000ms) of the
+  server clock, in either direction. Older (or future-dated) payloads are discarded.
+- `nonce` must be unique per signed message; replays within the freshness window are rejected.
+- `signature` is `HMAC-SHA256(secret, "${type}.${timestamp}.${nonce}.${canonicalPayload}")`, hex
+  encoded. `canonicalPayload` is `JSON.stringify(payload)` with object keys sorted recursively
+  (see `src/security/canonicalJson.ts`) — clients must serialize the payload with the same key
+  ordering before signing.
+
+The bridge replies with `{"type":"ACK","ackType":"...","timestamp":...}` on success or
+`{"type":"ERROR","code":"...","detail":"...","timestamp":...}` on rejection (`INVALID_JSON`,
+`INVALID_ENVELOPE`, `REPLAY_DETECTED`, `SIGNATURE_INVALID`, `INVALID_PAYLOAD`).
+
+The server pings each client every `HEARTBEAT_INTERVAL_MS` (default 3000ms) and terminates any
+connection that misses a pong.
+
+### Message payloads
+
+Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
+
+- `ACCOUNT_INFO` — broker/account snapshot (`accountInfo.schema.ts`)
+- `EXECUTE_ORDER` — order request; `stopLoss` is a required field, rejected by the bridge before
+  it ever reaches the EA (`executeOrder.schema.ts`)
+- `TRADE_UPDATE` — fill/close/modify events relayed from the EA back to Android
+  (`tradeUpdate.schema.ts`)
+
+### TCP bridge (bridge <-> MT5 EA)
+
+The bridge listens on `127.0.0.1:5555` (loopback only, no TLS/HMAC — trust boundary is the local
+host) and accepts a connection from the EA. Messages are newline-delimited JSON objects of the
+shape `{"type": "...", "payload": {...}}`. `EXECUTE_ORDER` messages received over WSS are forwarded
+here; anything the EA sends is broadcast back out to connected Android clients as `TRADE_UPDATE`.
+
+If the listener fails to bind it retries with exponential backoff (1s up to 15s). If the EA
+disconnects, the bridge simply accepts its next reconnection.
