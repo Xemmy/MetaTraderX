@@ -20,6 +20,18 @@ void main() {
       };
       expect(canonicalize(value), '{"a":"first","z":[{"x":2,"y":1}]}');
     });
+
+    test('renders a whole-number double without a trailing ".0", matching JS JSON.stringify', () {
+      // Dart's jsonEncode alone would produce '{"stopLoss":150.0}' here, but
+      // vps_bridge's Node canonicalize renders the same value as "150" after
+      // a JSON.parse round-trip (JS has no int/double distinction). Without
+      // normalizing this, an exact-price order with a round stop loss (e.g.
+      // typing "150") fails signature verification -- see canonical_json.dart.
+      expect(canonicalize({'stopLoss': 150.0}), '{"stopLoss":150}');
+      expect(canonicalize({'volume': 1.0}), '{"volume":1}');
+      // A genuine fractional value is untouched.
+      expect(canonicalize({'stopLoss': 150.5}), '{"stopLoss":150.5}');
+    });
   });
 
   group('HmacSigner.computeSignature', () {
