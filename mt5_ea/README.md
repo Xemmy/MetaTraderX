@@ -16,15 +16,19 @@ vps_bridge  <--TCP (127.0.0.1:5555, loopback, newline-JSON)-->  BridgeEA.mq5  <-
 ```
 
 Auto-detects your MetaTrader 5 terminal's data folder (asks you to pick if more than one is
-installed) and copies `BridgeEA.mq5` into its `MQL5/Experts/` folder. Pass `-MetaEditorPath` to
-also have it compile the EA for you via MetaEditor's command line; otherwise open MetaEditor and
-press F7 yourself. It prints the remaining GUI-only steps (Algo Trading, allow-list, attach to
-chart, hedging mode) at the end -- see `scripts/install-ea.ps1 -?` for all parameters.
+installed) and copies both `BridgeEA.mq5` and `StrategyXGrid.mqh` (which it `#include`s -- the
+compile fails without it sitting alongside `BridgeEA.mq5`) into its `MQL5/Experts/` folder. Pass
+`-MetaEditorPath` to also have it compile the EA for you via MetaEditor's command line; otherwise
+open MetaEditor and press F7 yourself -- **on `BridgeEA.mq5`, not `StrategyXGrid.mqh`**: the
+header has no standalone program of its own, so compiling it directly fails with a wall of
+"undeclared identifier" errors for every helper (`SendTradeUpdate`, `InpMagicBase`, ...) that
+actually lives in `BridgeEA.mq5`. It prints the remaining GUI-only steps (Algo Trading, allow-list,
+attach to chart, hedging mode) at the end -- see `scripts/install-ea.ps1 -?` for all parameters.
 
 ### Manual steps (or what the script above automates)
 
-1. Copy `BridgeEA.mq5` into `MQL5/Experts/` in your terminal's data folder and compile it in
-   MetaEditor.
+1. Copy both `BridgeEA.mq5` and `StrategyXGrid.mqh` into `MQL5/Experts/` in your terminal's data
+   folder, then compile **`BridgeEA.mq5`** in MetaEditor (not the `.mqh` file -- see above).
 2. In the terminal: **Tools > Options > Expert Advisors**
    - Enable "Allow Algo Trading".
    - Enable "Allow WebRequest for listed URL" and add `127.0.0.1` — the native `Socket*`
