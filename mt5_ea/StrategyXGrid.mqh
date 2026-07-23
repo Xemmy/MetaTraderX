@@ -4,18 +4,32 @@
 //+------------------------------------------------------------------+
 //
 // DEPLOY_STRATEGY_X handling for BridgeEA.mq5. Splits [rangeStart, rangeEnd]
-// into `gridLevels` evenly spaced legs, sizes each leg from an even split of
-// `totalRiskPercent` (risk, not lots, is split evenly -- each level's SL
-// distance to `outerSL` differs, so an even lot split would give each level
-// a different actual risk), and submits each leg via OrderSendAsync: a
-// market order for whichever level sits within one spread of the current
-// price, pending BUY_LIMIT/SELL_LIMIT orders for the rest. Every leg carries
-// `outerSL` as its stop loss (CLAUDE.md: "the EA must reject any order sent
-// without a Stop Loss").
+// into `gridLevels` evenly spaced legs, all on the side given by `direction`
+// (every leg BUY, or every leg SELL -- never mixed), sizes each leg from an
+// even split of `totalRiskPercent` (risk, not lots, is split evenly -- each
+// level's SL distance to `outerSL` differs, so an even lot split would give
+// each level a different actual risk), and submits each leg via
+// OrderSendAsync: a market order for whichever level sits within one spread
+// of the current price, pending BUY_LIMIT/SELL_LIMIT orders for the rest.
+// Every leg carries `outerSL` as its stop loss (CLAUDE.md: "the EA must
+// reject any order sent without a Stop Loss").
+//
+// `direction` is not optional and is never inferred from the range: a BUY
+// leg's stop must sit below its entry price and a SELL leg's must sit above
+// it, so a single shared `outerSL` can only ever be valid for one side.
+// (An earlier version of this file inferred BUY/SELL per level from which
+// half of the range it fell in -- that mixed BUY and SELL legs under one
+// shared outerSL, which is invalid for whichever side outerSL wasn't set up
+// for and would have had those legs rejected by the trade server, or worse,
+// accepted with a stop that can never trigger. Fixed by requiring an
+// explicit, uniform direction instead.) HandleDeployStrategyX rejects any
+// deploy whose outerSL isn't strictly beyond the *whole* range on the
+// correct side for `direction`.
 //
 // Wire format (matches vps_bridge/src/schemas/deployStrategyX.schema.ts):
 //   {"type":"DEPLOY_STRATEGY_X","payload":{"deployId":"...","symbol":"...",
-//    "rangeStart":N,"rangeEnd":N,"gridLevels":N,"outerSL":N,"totalRiskPercent":N}}
+//    "direction":"BUY"|"SELL","rangeStart":N,"rangeEnd":N,"gridLevels":N,
+//    "outerSL":N,"totalRiskPercent":N}}
 //
 // Grid legs are assigned magic numbers under the same InpMagicBase scheme as
 // tranche groups (InpMagicBase + InpGridMagicOffset + gridId*100 + level),
@@ -39,6 +53,7 @@
 input group "=== Strategy X Grid ==="
 input int    InpGridMagicOffset     = 500000;      // offset added to InpMagicBase so grid magics never collide with tranche groups
 input int    InpGridSlippagePoints  = 20;           // OrderSendAsync deviation for grid legs
+input int    InpMaxGridLevels       = 10;           // hard local ceiling on gridLevels per deploy (CLAUDE.md-style position-size cap)
 
 //--- grid deploy bookkeeping (mirrors GroupInfo for tranche groups) ---------
 struct GridDeployInfo
@@ -56,11 +71,12 @@ int            g_gridSeq = 0;
 //+------------------------------------------------------------------+
 void HandleDeployStrategyX(const string &payloadJson)
 {
-   string deployId, symbolName;
+   string deployId, symbolName, direction;
    double rangeStart, rangeEnd, gridLevelsField, outerSL, totalRiskPercent;
 
    bool hasDeployId = JsonExtractString(payloadJson, "deployId", deployId);
    bool hasSymbol   = JsonExtractString(payloadJson, "symbol", symbolName);
+   bool hasDir      = JsonExtractString(payloadJson, "direction", direction);
    bool hasStart    = JsonExtractNumber(payloadJson, "rangeStart", rangeStart);
    bool hasEnd      = JsonExtractNumber(payloadJson, "rangeEnd", rangeEnd);
    bool hasLevels   = JsonExtractNumber(payloadJson, "gridLevels", gridLevelsField);
@@ -72,17 +88,23 @@ void HandleDeployStrategyX(const string &payloadJson)
       Print("BridgeEA: DEPLOY_STRATEGY_X missing deployId, cannot report status, discarding: ", payloadJson);
       return;
    }
-   if(!hasSymbol || !hasStart || !hasEnd || !hasLevels || !hasOuterSL || !hasRisk)
+   if(!hasSymbol || !hasDir || !hasStart || !hasEnd || !hasLevels || !hasOuterSL || !hasRisk)
    {
       Print("BridgeEA: rejecting grid deploy ", deployId, " - missing required field(s)");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
+   if(direction != "BUY" && direction != "SELL")
+   {
+      Print("BridgeEA: rejecting grid deploy ", deployId, " - invalid direction '", direction, "'");
+      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      return;
+   }
 
    int gridLevels = (int)MathRound(gridLevelsField);
-   if(gridLevels < 2)
+   if(gridLevels < 2 || gridLevels > InpMaxGridLevels)
    {
-      Print("BridgeEA: rejecting grid deploy ", deployId, " - gridLevels must be >= 2");
+      Print("BridgeEA: rejecting grid deploy ", deployId, " - gridLevels must be between 2 and ", InpMaxGridLevels);
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -102,6 +124,29 @@ void HandleDeployStrategyX(const string &payloadJson)
    if(totalRiskPercent <= 0 || totalRiskPercent > 100)
    {
       Print("BridgeEA: rejecting grid deploy ", deployId, " - invalid totalRiskPercent");
+      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      return;
+   }
+
+   double lo = MathMin(rangeStart, rangeEnd);
+   double hi = MathMax(rangeStart, rangeEnd);
+   bool isBuySide = (direction == "BUY");
+
+   // Every leg shares one SL, so it can only ever be valid for one side: a
+   // BUY's stop must sit below its entry, a SELL's must sit above it. This
+   // requires outerSL to clear the *entire* range, not just the nearest
+   // level -- otherwise some legs would get a stop on the wrong side of
+   // their own entry price (invalid at the broker, or worse, a stop that
+   // can never trigger).
+   if(isBuySide && outerSL >= lo)
+   {
+      Print("BridgeEA: rejecting grid deploy ", deployId, " - outerSL must be below the entire range for a BUY grid");
+      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      return;
+   }
+   if(!isBuySide && outerSL <= hi)
+   {
+      Print("BridgeEA: rejecting grid deploy ", deployId, " - outerSL must be above the entire range for a SELL grid");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -126,9 +171,6 @@ void HandleDeployStrategyX(const string &payloadJson)
       return;
    }
 
-   double lo = MathMin(rangeStart, rangeEnd);
-   double hi = MathMax(rangeStart, rangeEnd);
-   double mid = (lo + hi) / 2.0;
    double step = (hi - lo) / (gridLevels - 1);
 
    // Even split of the requested total account risk across every level.
@@ -143,7 +185,6 @@ void HandleDeployStrategyX(const string &payloadJson)
    for(int level = 0; level < gridLevels; level++)
    {
       double levelPrice = NormalizePrice(symbolName, lo + step * level);
-      bool isBuySide = levelPrice <= mid;
 
       double slDistance = MathAbs(levelPrice - outerSL);
       if(slDistance <= 0)

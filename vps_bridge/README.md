@@ -90,12 +90,15 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
 - `TRADE_UPDATE` — fill/close/modify events relayed from the EA back to Android
   (`tradeUpdate.schema.ts`). Not cached/replayed -- it's a one-off event log, so replaying an old
   one on connect would misleadingly look like a brand new fill/close.
-- `DEPLOY_STRATEGY_X` — deploys a price-range grid (`deployStrategyX.schema.ts`): `rangeStart`,
-  `rangeEnd`, `gridLevels`, `outerSL` (required, same "no SL, no order" rule as `EXECUTE_ORDER`),
-  and `totalRiskPercent`. Before being forwarded to the EA, `totalRiskPercent` is checked against
-  `MAX_GRID_RISK_PERCENT` by `src/risk/gridRiskGuard.ts` — both as a flat percent cap and, once an
-  `ACCOUNT_INFO` balance has been seen, as the resulting cash-at-risk — and rejected with
-  `GRID_RISK_EXCEEDED` if it exceeds either.
+- `DEPLOY_STRATEGY_X` — deploys a price-range grid (`deployStrategyX.schema.ts`): `direction`
+  (`BUY` or `SELL` -- applies to every grid level uniformly, never mixed), `rangeStart`,
+  `rangeEnd`, `gridLevels`, `outerSL` (required, same "no SL, no order" rule as `EXECUTE_ORDER`,
+  and must clear the entire range on the side implied by `direction` -- every level shares this
+  one stop, and a stop can only ever be valid on one side of an entry), and `totalRiskPercent`.
+  Before being forwarded to the EA, `totalRiskPercent` is checked against `MAX_GRID_RISK_PERCENT`
+  by `src/risk/gridRiskGuard.ts` — both as a flat percent cap and, once an `ACCOUNT_INFO` balance
+  has been seen, as the resulting cash-at-risk — and rejected with `GRID_RISK_EXCEEDED` if it
+  exceeds either.
 
 ### TCP bridge (bridge <-> MT5 EA)
 

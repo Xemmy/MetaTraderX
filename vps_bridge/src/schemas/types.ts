@@ -52,6 +52,7 @@ export interface SetGlobalBreakevenPayload {
 export interface DeployStrategyXPayload {
   deployId: string;
   symbol: string;
+  direction: "BUY" | "SELL";
   rangeStart: number;
   rangeEnd: number;
   gridLevels: number;

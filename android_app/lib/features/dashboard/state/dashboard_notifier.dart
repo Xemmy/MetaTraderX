@@ -108,6 +108,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// TRADE_UPDATE messages, or null if there is no live connection.
   String? deployStrategyXGrid({
     required String symbol,
+    required OrderSide direction,
     required double rangeStart,
     required double rangeEnd,
     required int gridLevels,
@@ -118,6 +119,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     final payload = DeployStrategyXPayload(
       deployId: deployId,
       symbol: symbol,
+      direction: direction,
       rangeStart: rangeStart,
       rangeEnd: rangeEnd,
       gridLevels: gridLevels,

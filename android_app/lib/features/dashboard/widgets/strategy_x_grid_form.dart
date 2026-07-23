@@ -1,16 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/models/execute_order.dart';
 import '../../../core/network/connection_status.dart';
+import '../../../core/utils/grid_calculator.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
 
-/// Strategy X Grid tab: deploys a price-range grid (Range Start, Range End,
-/// Grid Levels, Outer SL, Total Risk %) via DEPLOY_STRATEGY_X. Unlike the
-/// Market Order tab this doesn't need a live tick to submit -- the EA
-/// resolves market-vs-pending per level against its own current price at
-/// deploy time -- but it still requires a live balance to show the
-/// risk-per-level preview and a connected bridge to submit.
+/// Strategy X Grid tab: deploys a price-range grid (Direction, Range Start,
+/// Range End, Grid Levels, Outer SL, Total Risk %) via DEPLOY_STRATEGY_X.
+/// Every level shares the same direction and the one outer SL -- a BUY
+/// leg's stop must sit below its entry and a SELL leg's must sit above it,
+/// so the direction is never inferred and the outer SL must clear the
+/// *entire* range on the correct side (see grid_calculator.dart's
+/// validateGridOuterStopLoss). Unlike the Market Order tab this doesn't
+/// need a live tick to submit -- the EA resolves market-vs-pending per
+/// level against its own current price at deploy time -- but the
+/// per-level lot size preview needs the live symbol specs (tick
+/// value/size, volume step/min/max), which only exist for the EA's own
+/// attached chart symbol.
 class StrategyXGridForm extends ConsumerStatefulWidget {
   const StrategyXGridForm({super.key});
 
@@ -26,6 +34,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   final _gridLevelsController = TextEditingController(text: '5');
   final _outerSlController = TextEditingController();
 
+  OrderSide _direction = OrderSide.buy;
   double _totalRiskPercent = 2.0;
   String? _submitError;
   bool _submitting = false;
@@ -35,7 +44,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     super.initState();
     final state = ref.read(dashboardProvider);
     _symbolController = TextEditingController(text: state.symbolInfo?.name ?? '');
-    for (final controller in [_rangeStartController, _rangeEndController, _gridLevelsController, _outerSlController]) {
+    for (final controller in [_symbolController, _rangeStartController, _rangeEndController, _gridLevelsController, _outerSlController]) {
       controller.addListener(() => setState(() {}));
     }
   }
@@ -51,22 +60,66 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   }
 
   int? get _gridLevels => int.tryParse(_gridLevelsController.text.trim());
+  double? get _rangeStart => double.tryParse(_rangeStartController.text.trim());
+  double? get _rangeEnd => double.tryParse(_rangeEndController.text.trim());
+  double? get _outerSl => double.tryParse(_outerSlController.text.trim());
 
-  /// Total cash at risk across the whole grid, and the even risk-per-level
-  /// split -- null whenever there's no live balance yet or gridLevels isn't
-  /// a usable positive integer.
-  ({double totalCashAtRisk, double cashPerLevel})? _computeRiskPreview(double? balance) {
+  /// Live tick-value/tick-size/volume specs for the typed symbol -- only
+  /// ever available when it matches the EA's own attached chart symbol,
+  /// same limitation as PlaceOrderScreen's points-distance mode.
+  ({double tickValue, double tickSize, double lotStep, double minLot, double maxLot})? _liveSymbolSpecs() {
+    final symbolInfo = ref.read(dashboardProvider).symbolInfo;
+    final typed = _symbolController.text.trim();
+    if (symbolInfo == null || typed.isEmpty) return null;
+    if (symbolInfo.name.toUpperCase() != typed.toUpperCase()) return null;
+    return (
+      tickValue: symbolInfo.tickValue,
+      tickSize: symbolInfo.tickSize,
+      lotStep: symbolInfo.volumeStep,
+      minLot: symbolInfo.volumeMin,
+      maxLot: symbolInfo.volumeMax,
+    );
+  }
+
+  GridPlan? _computeGridPlan(double? balance) {
+    final specs = _liveSymbolSpecs();
     final levels = _gridLevels;
-    if (balance == null || balance <= 0 || levels == null || levels < 2) return null;
-    final totalCashAtRisk = balance * (_totalRiskPercent / 100);
-    return (totalCashAtRisk: totalCashAtRisk, cashPerLevel: totalCashAtRisk / levels);
+    final start = _rangeStart;
+    final end = _rangeEnd;
+    final outerSl = _outerSl;
+    if (specs == null || balance == null || balance <= 0) return null;
+    if (levels == null || levels < 2 || start == null || end == null || start == end || outerSl == null || outerSl <= 0) {
+      return null;
+    }
+    if (validateGridOuterStopLoss(direction: _direction, outerStopLoss: outerSl, rangeStart: start, rangeEnd: end) != null) {
+      return null;
+    }
+
+    try {
+      return calculateGridPlan(
+        balance: balance,
+        totalRiskPercent: _totalRiskPercent,
+        rangeStart: start,
+        rangeEnd: end,
+        gridLevels: levels,
+        outerStopLoss: outerSl,
+        tickValue: specs.tickValue,
+        tickSize: specs.tickSize,
+        lotStep: specs.lotStep,
+        minLot: specs.minLot,
+        maxLot: specs.maxLot,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(dashboardProvider);
     final notifier = ref.read(dashboardProvider.notifier);
-    final riskPreview = _computeRiskPreview(state.balance);
+    final plan = _computeGridPlan(state.balance);
+    final blockedByEmptyPlan = plan != null && plan.levels.isEmpty;
 
     return SafeArea(
       child: Form(
@@ -79,6 +132,20 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               textCapitalization: TextCapitalization.characters,
               decoration: const InputDecoration(labelText: 'Symbol', hintText: 'e.g. EURUSD'),
               validator: (value) => (value == null || value.trim().isEmpty) ? 'Symbol is required' : null,
+            ),
+            const SizedBox(height: 16),
+            SegmentedButton<OrderSide>(
+              segments: const [
+                ButtonSegment(value: OrderSide.buy, label: Text('BUY')),
+                ButtonSegment(value: OrderSide.sell, label: Text('SELL')),
+              ],
+              selected: {_direction},
+              onSelectionChanged: (selection) => setState(() => _direction = selection.first),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Every level in the grid is a $_directionLabel order -- a shared outer SL can only be valid on one side.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
             ),
             const SizedBox(height: 16),
             Row(
@@ -117,7 +184,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               validator: (value) {
                 if (value == null || value.trim().isEmpty) return 'Grid Levels is required';
                 final parsed = int.tryParse(value.trim());
-                if (parsed == null || parsed < 2 || parsed > 100) return 'Must be a whole number between 2 and 100';
+                if (parsed == null || parsed < 2 || parsed > 20) return 'Must be a whole number between 2 and 20';
                 return null;
               },
             ),
@@ -126,7 +193,19 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               controller: _outerSlController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(labelText: 'Outer SL (price)'),
-              validator: (value) => _validateRequiredNumber(value, 'Outer SL'),
+              validator: (value) {
+                final requiredError = _validateRequiredNumber(value, 'Outer SL');
+                if (requiredError != null) return requiredError;
+                final start = _rangeStart;
+                final end = _rangeEnd;
+                if (start == null || end == null) return null;
+                return validateGridOuterStopLoss(
+                  direction: _direction,
+                  outerStopLoss: double.parse(value!.trim()),
+                  rangeStart: start,
+                  rangeEnd: end,
+                );
+              },
             ),
             const SizedBox(height: 16),
             Text('Total Risk: ${_totalRiskPercent.toStringAsFixed(1)}%', style: Theme.of(context).textTheme.titleMedium),
@@ -139,7 +218,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               onChanged: (value) => setState(() => _totalRiskPercent = value),
             ),
             const SizedBox(height: 16),
-            _GridSummaryCard(preview: riskPreview, gridLevels: _gridLevels),
+            _GridSummaryCard(plan: plan, requestedLevels: _gridLevels),
             const SizedBox(height: 24),
             if (_submitError != null)
               Padding(
@@ -147,16 +226,22 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 child: Text(_submitError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
               ),
             FilledButton(
-              onPressed: state.connectionStatus == WebSocketConnectionStatus.connected && !_submitting
+              onPressed: state.connectionStatus == WebSocketConnectionStatus.connected && !_submitting && !blockedByEmptyPlan
                   ? () => _onDeployPressed(context, notifier)
                   : null,
-              child: Text(state.connectionStatus == WebSocketConnectionStatus.connected ? 'Deploy Grid' : 'Not connected'),
+              child: Text(
+                blockedByEmptyPlan
+                    ? 'Risk/SL ratio yields no valid levels'
+                    : (state.connectionStatus == WebSocketConnectionStatus.connected ? 'Deploy Grid' : 'Not connected'),
+              ),
             ),
           ],
         ),
       ),
     );
   }
+
+  String get _directionLabel => _direction == OrderSide.buy ? 'BUY' : 'SELL';
 
   String? _validateRequiredNumber(String? value, String label) {
     if (value == null || value.trim().isEmpty) return '$label is required';
@@ -178,6 +263,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     final confirmed = await _showConfirmationDialog(
       context,
       symbol: symbol,
+      direction: _direction,
       rangeStart: rangeStart,
       rangeEnd: rangeEnd,
       gridLevels: gridLevels,
@@ -189,6 +275,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     setState(() => _submitting = true);
     final deployId = notifier.deployStrategyXGrid(
       symbol: symbol,
+      direction: _direction,
       rangeStart: rangeStart,
       rangeEnd: rangeEnd,
       gridLevels: gridLevels,
@@ -208,6 +295,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   Future<bool?> _showConfirmationDialog(
     BuildContext context, {
     required String symbol,
+    required OrderSide direction,
     required double rangeStart,
     required double rangeEnd,
     required int gridLevels,
@@ -222,7 +310,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(symbol),
+            Text('${direction.wireValue} $symbol'),
             Text('Range: $rangeStart -- $rangeEnd'),
             Text('Grid Levels: $gridLevels'),
             Text('Outer SL: $outerSL'),
@@ -239,15 +327,15 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
 }
 
 class _GridSummaryCard extends StatelessWidget {
-  const _GridSummaryCard({required this.preview, required this.gridLevels});
+  const _GridSummaryCard({required this.plan, required this.requestedLevels});
 
-  final ({double totalCashAtRisk, double cashPerLevel})? preview;
-  final int? gridLevels;
+  final GridPlan? plan;
+  final int? requestedLevels;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final data = preview;
+    final data = plan;
 
     return Card(
       child: Padding(
@@ -259,7 +347,7 @@ class _GridSummaryCard extends StatelessWidget {
             const SizedBox(height: 12),
             if (data == null)
               Text(
-                'Enter a valid grid level count to see the calculated risk split.',
+                'Enter the range, grid levels, and a valid outer SL for the EA\'s attached symbol to see the calculated position size.',
                 style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
               )
             else ...[
@@ -267,17 +355,52 @@ class _GridSummaryCard extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text('Total Cash at Risk'),
-                  Text('\$${data.totalCashAtRisk.toStringAsFixed(2)}', style: theme.textTheme.titleSmall),
+                  Text('\$${data.totalRiskMoney.toStringAsFixed(2)}', style: theme.textTheme.titleSmall),
                 ],
               ),
               const SizedBox(height: 4),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Risk per Level ($gridLevels levels)'),
-                  Text('\$${data.cashPerLevel.toStringAsFixed(2)}', style: theme.textTheme.titleSmall),
+                  const Text('Total Volume'),
+                  Text('${data.totalLots.toStringAsFixed(2)} Lots', style: theme.textTheme.titleSmall),
                 ],
               ),
+              const SizedBox(height: 8),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: 8),
+                title: Text('Level Breakdown (${data.levels.length} of $requestedLevels)'),
+                children: [
+                  for (final level in data.levels)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(level.price.toStringAsFixed(5)),
+                          Text('${level.lots.toStringAsFixed(2)} Lots'),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+              if (data.levels.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Risk/SL ratio yields lot size below broker minimum for every level.',
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                )
+              else if (data.skippedLevels > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '${data.skippedLevels} level(s) skipped -- computed lot size was below the broker minimum.',
+                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
+                  ),
+                ),
             ],
           ],
         ),

@@ -85,9 +85,10 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
 - `SET_GLOBAL_BREAKEVEN` — `{ enabled }`. Toggles `GlobalBreakevenManager` on/off at runtime;
   see below for what it does. Persists only for the EA's current run (not written back to
   inputs), so it resets to `InpGlobalBEEnabledDefault` on EA restart.
-- `DEPLOY_STRATEGY_X` — matches `deployStrategyX.schema.ts` (`deployId`, `symbol`, `rangeStart`,
-  `rangeEnd`, `gridLevels`, `outerSL`, `totalRiskPercent`). Handled by `StrategyXGrid.mqh` (see
-  below); `outerSL` is required, same "no SL, no order" rule as `EXECUTE_ORDER`.
+- `DEPLOY_STRATEGY_X` — matches `deployStrategyX.schema.ts` (`deployId`, `symbol`, `direction`,
+  `rangeStart`, `rangeEnd`, `gridLevels`, `outerSL`, `totalRiskPercent`). Handled by
+  `StrategyXGrid.mqh` (see below); `outerSL` is required, same "no SL, no order" rule as
+  `EXECUTE_ORDER`, and must clear the entire range on the side implied by `direction`.
 
 ## Trading model
 
@@ -125,14 +126,23 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   doc comment in `BridgeEA.mq5` for why an exact guarantee isn't attempted. The lock re-arms
   (allowed to trigger again) once total profit gives back more than half the threshold.
 - **Strategy X Grid** (`StrategyXGrid.mqh`, `#include`d into `BridgeEA.mq5`): `DEPLOY_STRATEGY_X`
-  splits `[rangeStart, rangeEnd]` into `gridLevels` evenly spaced legs and submits each one via
-  `OrderSendAsync` -- a market order for whichever level sits within one spread of the current
-  price, pending `BUY_LIMIT`/`SELL_LIMIT` orders for the rest. `totalRiskPercent` is split evenly
-  across levels by *risk*, not lots (each level's SL distance to `outerSL` differs, so an even
-  lot split would give each level a different actual risk), reusing the same
-  risk/tick-value lot-size formula as `EXECUTE_ORDER`, then normalized to the symbol's volume
-  step/min/max and clamped to `InpMaxLotCap`. Every leg carries `outerSL` as its stop loss. Grid
-  legs are tracked under their own magic-number range (`InpMagicBase + InpGridMagicOffset +
+  splits `[rangeStart, rangeEnd]` into `gridLevels` evenly spaced legs, all on the side given by
+  the required `direction` field (every leg `BUY`, or every leg `SELL` -- never mixed), and
+  submits each one via `OrderSendAsync` -- a market order for whichever level sits within one
+  spread of the current price, pending `BUY_LIMIT`/`SELL_LIMIT` orders for the rest.
+  `totalRiskPercent` is split evenly across levels by *risk*, not lots (each level's SL distance
+  to `outerSL` differs, so an even lot split would give each level a different actual risk),
+  reusing the same risk/tick-value lot-size formula as `EXECUTE_ORDER`, then normalized to the
+  symbol's volume step/min/max and clamped to `InpMaxLotCap`. `gridLevels` is additionally capped
+  at `InpMaxGridLevels` (default 10), a hard local ceiling independent of the bridge schema's own
+  looser bound.
+  Every leg carries `outerSL` as its stop loss -- and because every leg shares that *one* stop,
+  `direction` isn't optional or inferred: a `BUY` leg's stop must sit below its entry price and a
+  `SELL` leg's must sit above it, so a single shared `outerSL` can only ever be valid for one
+  side. The EA rejects any deploy whose `outerSL` isn't strictly beyond the *whole* range on the
+  correct side for `direction` (below the range for `BUY`, above it for `SELL`) -- otherwise some
+  legs would end up with a stop on the wrong side of their own entry price.
+  Grid legs are tracked under their own magic-number range (`InpMagicBase + InpGridMagicOffset +
   gridId*100 + level`) so they don't collide with tranche-group magics, but they still satisfy
   `IsOurMagic()` -- `GlobalBreakevenManager`'s basket-wide profit sweep therefore already includes
   open grid legs automatically, tracking total net grid profit alongside every tranche group with
