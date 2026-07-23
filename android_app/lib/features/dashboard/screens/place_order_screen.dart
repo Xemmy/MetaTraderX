@@ -4,9 +4,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/utils/order_validation.dart';
+import '../../../core/utils/price_points_converter.dart';
+import '../../../core/utils/risk_calculator.dart';
+import '../../../core/utils/tranche_splitter.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
+import '../state/dashboard_state.dart';
 import '../widgets/price_points_calculator.dart';
+
+typedef _OrderBreakdown = ({double cashAtRisk, double lotSize, bool isBelowMinimum, TrancheBreakdown tranches});
 
 /// How the trader is entering the stop-loss/take-profit: as a distance in
 /// points from the live price, or as an exact price level. Points mode
@@ -42,6 +48,8 @@ class _PlaceOrderScreenState extends ConsumerState<PlaceOrderScreen> {
     _symbolController = TextEditingController(text: state.symbolInfo?.name ?? '');
     _riskPercent = state.riskPresetPercent;
     _symbolController.addListener(() => setState(() {}));
+    // Drives the Order Breakdown card's real-time recompute as the trader types.
+    _slController.addListener(() => setState(() {}));
   }
 
   @override
@@ -66,12 +74,75 @@ class _PlaceOrderScreenState extends ConsumerState<PlaceOrderScreen> {
     return (bid: tick.bid, ask: tick.ask, point: symbolInfo.point, digits: symbolInfo.digits);
   }
 
+  /// Cash-at-risk, calculated lot size, and the tranche split for the
+  /// current symbol/side/mode/risk/stop-loss inputs. Null whenever there
+  /// isn't enough live data (no matching market/symbol specs, no balance
+  /// yet) or the stop-loss field doesn't hold a usable value yet.
+  _OrderBreakdown? _computeOrderBreakdown(
+    DashboardState state,
+    ({double bid, double ask, double point, int digits})? market,
+  ) {
+    final balance = state.balance;
+    final symbolInfo = state.symbolInfo;
+    if (balance == null || balance <= 0 || market == null || symbolInfo == null) return null;
+
+    final stopLossPoints = _resolveStopLossPoints(market);
+    if (stopLossPoints == null || stopLossPoints <= 0) return null;
+
+    final RiskCalculationResult risk;
+    try {
+      risk = RiskCalculator.calculateLotSize(
+        accountValue: balance,
+        riskPercent: _riskPercent,
+        stopLossPoints: stopLossPoints,
+        tickValue: symbolInfo.tickValue,
+        lotStep: symbolInfo.volumeStep,
+        minLot: symbolInfo.volumeMin,
+        maxLot: symbolInfo.volumeMax,
+      );
+    } catch (_) {
+      return null;
+    }
+
+    final tranches = TrancheSplitter.split(
+      totalLots: risk.lotSize,
+      lotStep: symbolInfo.volumeStep,
+      minLot: symbolInfo.volumeMin,
+      labels: const ['Tranche A', 'Tranche B', 'Tranche C'],
+    );
+
+    return (
+      cashAtRisk: balance * (_riskPercent / 100),
+      lotSize: risk.lotSize,
+      isBelowMinimum: risk.isBelowBrokerMinimum,
+      tranches: tranches,
+    );
+  }
+
+  /// The SL field holds a points distance in Points mode, or an absolute
+  /// price in Price mode -- normalizes either to a points distance from the
+  /// side's reference price (ask for BUY, bid for SELL), matching the same
+  /// reference the actual order submission uses.
+  double? _resolveStopLossPoints(({double bid, double ask, double point, int digits}) market) {
+    final text = _slController.text.trim();
+    if (text.isEmpty) return null;
+    final parsed = double.tryParse(text);
+    if (parsed == null || parsed <= 0) return null;
+    if (_mode == _DistanceMode.points) return parsed;
+
+    final reference = _side == OrderSide.buy ? market.ask : market.bid;
+    return pointsBetween(priceA: reference, priceB: parsed, point: market.point);
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(dashboardProvider);
     final notifier = ref.read(dashboardProvider.notifier);
     final market = _liveMarket();
     final canUsePointsMode = market != null;
+    final breakdown = _computeOrderBreakdown(state, market);
+    final lotDecimals = state.symbolInfo != null ? _decimalsForStep(state.symbolInfo!.volumeStep) : 2;
+    final blockedByLotSize = breakdown?.isBelowMinimum ?? false;
 
     if (!canUsePointsMode && _mode == _DistanceMode.points) {
       // Typed symbol has no live tick (or was just changed) -- fall back
@@ -161,7 +232,9 @@ class _PlaceOrderScreenState extends ConsumerState<PlaceOrderScreen> {
                 label: '${_riskPercent.toStringAsFixed(1)}%',
                 onChanged: (value) => setState(() => _riskPercent = value),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 16),
+              _OrderBreakdownCard(breakdown: breakdown, lotDecimals: lotDecimals),
+              const SizedBox(height: 16),
               TextFormField(
                 controller: _commentController,
                 decoration: const InputDecoration(labelText: 'Comment (optional)'),
@@ -173,11 +246,13 @@ class _PlaceOrderScreenState extends ConsumerState<PlaceOrderScreen> {
                   child: Text(_submitError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
                 ),
               FilledButton(
-                onPressed: state.connectionStatus == WebSocketConnectionStatus.connected && !_submitting
+                onPressed: state.connectionStatus == WebSocketConnectionStatus.connected && !_submitting && !blockedByLotSize
                     ? () => _onSubmitPressed(context, notifier, market)
                     : null,
                 child: Text(
-                  state.connectionStatus == WebSocketConnectionStatus.connected ? 'Review Order' : 'Not connected',
+                  blockedByLotSize
+                      ? 'Lot size below minimum'
+                      : (state.connectionStatus == WebSocketConnectionStatus.connected ? 'Review Order' : 'Not connected'),
                 ),
               ),
             ],
@@ -294,6 +369,92 @@ class _PlaceOrderScreenState extends ConsumerState<PlaceOrderScreen> {
           TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Place Order')),
         ],
+      ),
+    );
+  }
+}
+
+/// Decimal places implied by a lot step (e.g. 0.01 -> 2, 0.1 -> 1, 1.0 -> 0).
+int _decimalsForStep(double step) {
+  if (step <= 0) return 2;
+  var text = step.toStringAsFixed(8);
+  if (text.contains('.')) {
+    text = text.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+  }
+  final dot = text.indexOf('.');
+  return dot < 0 ? 0 : text.length - dot - 1;
+}
+
+class _OrderBreakdownCard extends StatelessWidget {
+  const _OrderBreakdownCard({required this.breakdown, required this.lotDecimals});
+
+  final _OrderBreakdown? breakdown;
+  final int lotDecimals;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final data = breakdown;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Order Breakdown', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 12),
+            if (data == null)
+              Text(
+                'Enter a stop loss to see the calculated position size.',
+                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+              )
+            else ...[
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Total Cash at Risk'),
+                  Text('\$${data.cashAtRisk.toStringAsFixed(2)}', style: theme.textTheme.titleSmall),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Total Calculated Volume'),
+                  Text('${data.lotSize.toStringAsFixed(lotDecimals)} Lots', style: theme.textTheme.titleSmall),
+                ],
+              ),
+              const SizedBox(height: 4),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: 8),
+                title: const Text('Tranche Breakdown'),
+                children: [
+                  for (final tranche in data.tranches.tranches)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('${tranche.label} (${(tranche.percent * 100).toStringAsFixed(0)}%)'),
+                          Text('${tranche.lots.toStringAsFixed(lotDecimals)} Lots'),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+              if (data.isBelowMinimum)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Risk/SL ratio yields lot size below broker minimum.',
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ),
+            ],
+          ],
+        ),
       ),
     );
   }
