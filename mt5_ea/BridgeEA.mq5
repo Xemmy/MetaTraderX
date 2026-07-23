@@ -16,7 +16,8 @@
 //                 tranche/profit/commission/swap/latencyMs), BASKET_STATUS
 //                 (periodic floating P&L snapshot while positions are open).
 //   - Inbound   : EXECUTE_ORDER, CLOSE_POSITION (manual force-close by
-//                 ticket), SET_GLOBAL_BREAKEVEN (toggle) -- all forwarded
+//                 ticket), SET_GLOBAL_BREAKEVEN (toggle), DEPLOY_STRATEGY_X
+//                 (price-range grid, see StrategyXGrid.mqh) -- all forwarded
 //                 here from Android by the bridge.
 //
 // EXECUTE_ORDER.volume is treated as Risk % of account balance (0-100), not
@@ -54,7 +55,9 @@
 //
 #property copyright "Trade Manager Ecosystem"
 #property version   "1.00"
-#property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner."
+#property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
+
+#include "StrategyXGrid.mqh"
 
 //--- inputs -----------------------------------------------------------------
 input group "=== Bridge Connection ==="
@@ -145,9 +148,11 @@ double g_lastBid = 0.0, g_lastAsk = 0.0;
 //| GlobalBreakevenManager                                            |
 //|                                                                    |
 //| Tracks total floating profit across every position this EA owns   |
-//| (any magic >= InpMagicBase, i.e. every group/tranche combined) and,|
-//| once armed and that total crosses a money threshold, locks each    |
-//| currently-winning leg's SL to its own fee-inclusive breakeven      |
+//| (any magic >= InpMagicBase -- every tranche group AND every        |
+//| Strategy X grid leg combined, since both schemes live under the    |
+//| same magic base; see StrategyXGrid.mqh's IsGridMagic/IsOurMagic)   |
+//| and, once armed and that total crosses a money threshold, locks    |
+//| each currently-winning leg's SL to its own fee-inclusive breakeven |
 //| (spread + commission + swap + buffer -- the same FIBL formula,     |
 //| applied basket-wide).                                              |
 //|                                                                    |
@@ -362,6 +367,12 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
    if(!IsOurMagic(magic))
       return;
 
+   if(IsGridMagic(magic))
+   {
+      HandleGridDealTransaction(magic, trans.deal);
+      return;
+   }
+
    int groupId, trancheIdx;
    ParseMagic(magic, groupId, trancheIdx);
    int gi = FindGroup(groupId);
@@ -553,6 +564,16 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleSetGlobalBreakeven(payload);
+   }
+   else if(type == "DEPLOY_STRATEGY_X")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: DEPLOY_STRATEGY_X missing payload object: ", line);
+         return;
+      }
+      HandleDeployStrategyX(payload);
    }
    // Other message types are not consumed by the EA and are ignored.
 }

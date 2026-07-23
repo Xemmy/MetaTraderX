@@ -11,6 +11,7 @@ import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
 import '../state/dashboard_state.dart';
 import '../widgets/price_points_calculator.dart';
+import '../widgets/strategy_x_grid_form.dart';
 
 typedef _OrderBreakdown = ({double cashAtRisk, double lotSize, bool isBelowMinimum, TrancheBreakdown tranches});
 
@@ -21,14 +22,45 @@ typedef _OrderBreakdown = ({double cashAtRisk, double lotSize, bool isBelowMinim
 /// exact-price mode whenever the typed symbol doesn't match.
 enum _DistanceMode { points, price }
 
-class PlaceOrderScreen extends ConsumerStatefulWidget {
+/// Hosts the two ways to open a position: a single discretionary market
+/// order (Market Order tab) or a Strategy X price-range grid deploy
+/// (Strategy X Grid tab).
+class PlaceOrderScreen extends StatelessWidget {
   const PlaceOrderScreen({super.key});
 
   @override
-  ConsumerState<PlaceOrderScreen> createState() => _PlaceOrderScreenState();
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('New Order'),
+          bottom: const TabBar(
+            tabs: [
+              Tab(text: 'Market Order'),
+              Tab(text: 'Strategy X Grid'),
+            ],
+          ),
+        ),
+        body: const TabBarView(
+          children: [
+            _MarketOrderTab(),
+            StrategyXGridForm(),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
-class _PlaceOrderScreenState extends ConsumerState<PlaceOrderScreen> {
+class _MarketOrderTab extends ConsumerStatefulWidget {
+  const _MarketOrderTab();
+
+  @override
+  ConsumerState<_MarketOrderTab> createState() => _MarketOrderTabState();
+}
+
+class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _symbolController;
   final _slController = TextEditingController();
@@ -48,7 +80,7 @@ class _PlaceOrderScreenState extends ConsumerState<PlaceOrderScreen> {
     _symbolController = TextEditingController(text: state.symbolInfo?.name ?? '');
     _riskPercent = state.riskPresetPercent;
     _symbolController.addListener(() => setState(() {}));
-    // Drives the Order Breakdown card's real-time recompute as the trader types.
+    // Drives the Order Summary card's real-time recompute as the trader types.
     _slController.addListener(() => setState(() {}));
   }
 
@@ -81,12 +113,11 @@ class _PlaceOrderScreenState extends ConsumerState<PlaceOrderScreen> {
   _OrderBreakdown? _computeOrderBreakdown(
     DashboardState state,
     ({double bid, double ask, double point, int digits})? market,
+    double? stopLossPoints,
   ) {
     final balance = state.balance;
     final symbolInfo = state.symbolInfo;
     if (balance == null || balance <= 0 || market == null || symbolInfo == null) return null;
-
-    final stopLossPoints = _resolveStopLossPoints(market);
     if (stopLossPoints == null || stopLossPoints <= 0) return null;
 
     final RiskCalculationResult risk;
@@ -140,7 +171,8 @@ class _PlaceOrderScreenState extends ConsumerState<PlaceOrderScreen> {
     final notifier = ref.read(dashboardProvider.notifier);
     final market = _liveMarket();
     final canUsePointsMode = market != null;
-    final breakdown = _computeOrderBreakdown(state, market);
+    final slPoints = market != null ? _resolveStopLossPoints(market) : null;
+    final breakdown = _computeOrderBreakdown(state, market, slPoints);
     final lotDecimals = state.symbolInfo != null ? _decimalsForStep(state.symbolInfo!.volumeStep) : 2;
     final blockedByLotSize = breakdown?.isBelowMinimum ?? false;
 
@@ -153,112 +185,136 @@ class _PlaceOrderScreenState extends ConsumerState<PlaceOrderScreen> {
       });
     }
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('New Order')),
-      body: SafeArea(
-        child: Form(
-          key: _formKey,
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              if (market != null) _MarketPreview(bid: market.bid, ask: market.ask),
-              if (market == null)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 12),
-                  child: Text(
-                    'No live price for this symbol -- enter an exact stop-loss/take-profit price.',
-                    style: TextStyle(fontStyle: FontStyle.italic),
-                  ),
-                ),
-              TextFormField(
-                controller: _symbolController,
-                textCapitalization: TextCapitalization.characters,
-                decoration: const InputDecoration(labelText: 'Symbol', hintText: 'e.g. EURUSD'),
-                validator: (value) => (value == null || value.trim().isEmpty) ? 'Symbol is required' : null,
-              ),
-              const SizedBox(height: 16),
-              SegmentedButton<OrderSide>(
-                segments: const [
-                  ButtonSegment(value: OrderSide.buy, label: Text('BUY')),
-                  ButtonSegment(value: OrderSide.sell, label: Text('SELL')),
-                ],
-                selected: {_side},
-                onSelectionChanged: (selection) => setState(() => _side = selection.first),
-              ),
-              const SizedBox(height: 16),
-              if (canUsePointsMode)
-                SegmentedButton<_DistanceMode>(
-                  segments: const [
-                    ButtonSegment(value: _DistanceMode.points, label: Text('Distance (points)')),
-                    ButtonSegment(value: _DistanceMode.price, label: Text('Exact price')),
-                  ],
-                  selected: {_mode},
-                  onSelectionChanged: (selection) => setState(() => _mode = selection.first),
-                ),
-              if (market != null) ...[
-                const SizedBox(height: 16),
-                PricePointsCalculator(
-                  referencePrice: _side == OrderSide.buy ? market.ask : market.bid,
-                  point: market.point,
-                  digits: market.digits,
-                  referenceLabel: _side == OrderSide.buy ? 'Ask' : 'Bid',
-                ),
-              ],
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _slController,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: _mode == _DistanceMode.points ? 'Stop loss (points)' : 'Stop loss (price)',
-                ),
-                validator: (value) => _validateRequiredNumber(value, 'Stop loss'),
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _tpController,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: _mode == _DistanceMode.points ? 'Take profit (points, optional)' : 'Take profit (price, optional)',
-                ),
-                validator: (value) => value == null || value.trim().isEmpty ? null : _validateRequiredNumber(value, 'Take profit'),
-              ),
-              const SizedBox(height: 16),
-              Text('Risk: ${_riskPercent.toStringAsFixed(1)}%', style: Theme.of(context).textTheme.titleMedium),
-              Slider(
-                value: _riskPercent,
-                min: 0.1,
-                max: 10,
-                divisions: 99,
-                label: '${_riskPercent.toStringAsFixed(1)}%',
-                onChanged: (value) => setState(() => _riskPercent = value),
-              ),
-              const SizedBox(height: 16),
-              _OrderBreakdownCard(breakdown: breakdown, lotDecimals: lotDecimals),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _commentController,
-                decoration: const InputDecoration(labelText: 'Comment (optional)'),
-              ),
-              const SizedBox(height: 24),
-              if (_submitError != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Text(_submitError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-                ),
-              FilledButton(
-                onPressed: state.connectionStatus == WebSocketConnectionStatus.connected && !_submitting && !blockedByLotSize
-                    ? () => _onSubmitPressed(context, notifier, market)
-                    : null,
+    return SafeArea(
+      child: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (market != null) _MarketPreview(bid: market.bid, ask: market.ask),
+            if (market == null)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
                 child: Text(
-                  blockedByLotSize
-                      ? 'Lot size below minimum'
-                      : (state.connectionStatus == WebSocketConnectionStatus.connected ? 'Review Order' : 'Not connected'),
+                  'No live price for this symbol -- enter an exact stop-loss/take-profit price.',
+                  style: TextStyle(fontStyle: FontStyle.italic),
                 ),
+              ),
+            TextFormField(
+              controller: _symbolController,
+              textCapitalization: TextCapitalization.characters,
+              decoration: const InputDecoration(labelText: 'Symbol', hintText: 'e.g. EURUSD'),
+              validator: (value) => (value == null || value.trim().isEmpty) ? 'Symbol is required' : null,
+            ),
+            const SizedBox(height: 16),
+            SegmentedButton<OrderSide>(
+              segments: const [
+                ButtonSegment(value: OrderSide.buy, label: Text('BUY')),
+                ButtonSegment(value: OrderSide.sell, label: Text('SELL')),
+              ],
+              selected: {_side},
+              onSelectionChanged: (selection) => setState(() => _side = selection.first),
+            ),
+            const SizedBox(height: 16),
+            if (canUsePointsMode)
+              SegmentedButton<_DistanceMode>(
+                segments: const [
+                  ButtonSegment(value: _DistanceMode.points, label: Text('Distance (points)')),
+                  ButtonSegment(value: _DistanceMode.price, label: Text('Exact price')),
+                ],
+                selected: {_mode},
+                onSelectionChanged: (selection) => setState(() => _mode = selection.first),
+              ),
+            if (market != null) ...[
+              const SizedBox(height: 16),
+              PricePointsCalculator(
+                referencePrice: _side == OrderSide.buy ? market.ask : market.bid,
+                point: market.point,
+                digits: market.digits,
+                referenceLabel: _side == OrderSide.buy ? 'Ask' : 'Bid',
               ),
             ],
-          ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _slController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: _mode == _DistanceMode.points ? 'Stop loss (points)' : 'Stop loss (price)',
+              ),
+              validator: (value) => _validateRequiredNumber(value, 'Stop loss'),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _tpController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: _mode == _DistanceMode.points ? 'Take profit (points, optional)' : 'Take profit (price, optional)',
+              ),
+              validator: (value) => value == null || value.trim().isEmpty ? null : _validateRequiredNumber(value, 'Take profit'),
+            ),
+            const SizedBox(height: 16),
+            Text('Risk: ${_riskPercent.toStringAsFixed(1)}%', style: Theme.of(context).textTheme.titleMedium),
+            Slider(
+              value: _riskPercent,
+              min: 0.1,
+              max: 10,
+              divisions: 99,
+              label: '${_riskPercent.toStringAsFixed(1)}%',
+              onChanged: (value) => setState(() => _riskPercent = value),
+            ),
+            const SizedBox(height: 16),
+            _buildOrderSummaryCard(
+              state: state,
+              breakdown: breakdown,
+              slPoints: slPoints,
+              lotDecimals: lotDecimals,
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _commentController,
+              decoration: const InputDecoration(labelText: 'Comment (optional)'),
+            ),
+            const SizedBox(height: 24),
+            if (_submitError != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(_submitError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ),
+            FilledButton(
+              onPressed: state.connectionStatus == WebSocketConnectionStatus.connected && !_submitting && !blockedByLotSize
+                  ? () => _onSubmitPressed(context, notifier, market)
+                  : null,
+              child: Text(
+                blockedByLotSize
+                    ? 'Lot size below minimum'
+                    : (state.connectionStatus == WebSocketConnectionStatus.connected ? 'Review Order' : 'Not connected'),
+              ),
+            ),
+          ],
         ),
       ),
+    );
+  }
+
+  /// Order Summary card, placed directly above the Review Order/Execute
+  /// button: surfaces the live inputs driving the calculation -- account
+  /// balance, risk %, stop-loss (points), and the symbol's tick value --
+  /// alongside the resulting cash-at-risk/lot-size/tranche breakdown. Backed
+  /// by `ref.watch(dashboardProvider)` and the risk slider/SL field's own
+  /// `setState` listeners, so it recomputes instantly as either changes.
+  Widget _buildOrderSummaryCard({
+    required DashboardState state,
+    required _OrderBreakdown? breakdown,
+    required double? slPoints,
+    required int lotDecimals,
+  }) {
+    return _OrderSummaryCard(
+      balance: state.balance,
+      riskPercent: _riskPercent,
+      slPoints: slPoints,
+      tickValue: state.symbolInfo?.tickValue,
+      breakdown: breakdown,
+      lotDecimals: lotDecimals,
     );
   }
 
@@ -385,9 +441,20 @@ int _decimalsForStep(double step) {
   return dot < 0 ? 0 : text.length - dot - 1;
 }
 
-class _OrderBreakdownCard extends StatelessWidget {
-  const _OrderBreakdownCard({required this.breakdown, required this.lotDecimals});
+class _OrderSummaryCard extends StatelessWidget {
+  const _OrderSummaryCard({
+    required this.balance,
+    required this.riskPercent,
+    required this.slPoints,
+    required this.tickValue,
+    required this.breakdown,
+    required this.lotDecimals,
+  });
 
+  final double? balance;
+  final double riskPercent;
+  final double? slPoints;
+  final double? tickValue;
   final _OrderBreakdown? breakdown;
   final int lotDecimals;
 
@@ -404,6 +471,11 @@ class _OrderBreakdownCard extends StatelessWidget {
           children: [
             Text('Order Breakdown', style: theme.textTheme.titleMedium),
             const SizedBox(height: 12),
+            _SummaryInputRow(label: 'Balance', value: balance == null ? '--' : '\$${balance!.toStringAsFixed(2)}'),
+            _SummaryInputRow(label: 'Risk %', value: '${riskPercent.toStringAsFixed(1)}%'),
+            _SummaryInputRow(label: 'SL (points)', value: slPoints == null ? '--' : slPoints!.toStringAsFixed(1)),
+            _SummaryInputRow(label: 'Tick Value', value: tickValue == null ? '--' : tickValue!.toStringAsFixed(4)),
+            const Divider(height: 20),
             if (data == null)
               Text(
                 'Enter a stop loss to see the calculated position size.',
@@ -455,6 +527,28 @@ class _OrderBreakdownCard extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _SummaryInputRow extends StatelessWidget {
+  const _SummaryInputRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.outline)),
+          Text(value, style: theme.textTheme.bodyMedium),
+        ],
       ),
     );
   }

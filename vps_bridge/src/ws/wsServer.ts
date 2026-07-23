@@ -7,7 +7,8 @@ import { createLogger } from "../logger";
 import { verifySignedEnvelope, type SignedEnvelope } from "../security/hmac";
 import { NonceCache } from "../security/nonceCache";
 import { validateEnvelopeShape, validatePayloadForType } from "../schemas/validator";
-import type { MessageType } from "../schemas/types";
+import type { AccountInfoPayload, DeployStrategyXPayload, MessageType } from "../schemas/types";
+import { checkGridRisk } from "../risk/gridRiskGuard";
 
 const logger = createLogger("wss");
 
@@ -43,6 +44,9 @@ export class WsRelayServer {
    */
   private lastAccountInfo?: { payload: unknown };
 
+  /** Balance from the last cached ACCOUNT_INFO, used by the DEPLOY_STRATEGY_X risk guard. */
+  private lastAccountBalance?: number;
+
   constructor() {
     this.httpsServer = createHttpsServer({
       cert: readFileSync(config.wss.tlsCertPath),
@@ -77,6 +81,7 @@ export class WsRelayServer {
   broadcast(type: MessageType, payload: unknown): void {
     if (type === "ACCOUNT_INFO") {
       this.lastAccountInfo = { payload };
+      this.lastAccountBalance = (payload as Partial<AccountInfoPayload> | undefined)?.balance;
     }
     const message = JSON.stringify({ type, payload, timestamp: Date.now() });
     for (const socket of this.clients.keys()) {
@@ -151,6 +156,22 @@ export class WsRelayServer {
     if (!payloadCheck.valid) {
       this.sendError(socket, "INVALID_PAYLOAD", payloadCheck.errors?.join("; "));
       return;
+    }
+
+    if (type === "DEPLOY_STRATEGY_X") {
+      const gridPayload = envelope.payload as DeployStrategyXPayload;
+      const riskCheck = checkGridRisk({
+        totalRiskPercent: gridPayload.totalRiskPercent,
+        accountBalance: this.lastAccountBalance,
+      });
+      if (!riskCheck.allowed) {
+        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
+        logger.warn("Rejected DEPLOY_STRATEGY_X: grid risk guard tripped", {
+          clientId,
+          reason: riskCheck.reason,
+        });
+        return;
+      }
     }
 
     this.sendAck(socket, type);

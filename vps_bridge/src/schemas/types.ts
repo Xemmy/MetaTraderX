@@ -1,4 +1,10 @@
-export type MessageType = "ACCOUNT_INFO" | "EXECUTE_ORDER" | "TRADE_UPDATE" | "CLOSE_POSITION" | "SET_GLOBAL_BREAKEVEN";
+export type MessageType =
+  | "ACCOUNT_INFO"
+  | "EXECUTE_ORDER"
+  | "TRADE_UPDATE"
+  | "CLOSE_POSITION"
+  | "SET_GLOBAL_BREAKEVEN"
+  | "DEPLOY_STRATEGY_X";
 
 export interface AccountInfoPayload {
   broker: string;
@@ -41,4 +47,14 @@ export interface ClosePositionPayload {
 
 export interface SetGlobalBreakevenPayload {
   enabled: boolean;
+}
+
+export interface DeployStrategyXPayload {
+  deployId: string;
+  symbol: string;
+  rangeStart: number;
+  rangeEnd: number;
+  gridLevels: number;
+  outerSL: number;
+  totalRiskPercent: number;
 }

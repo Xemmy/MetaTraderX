@@ -7,6 +7,7 @@ import '../../../core/models/basket_status.dart';
 import '../../../core/models/bridge_inbound_message.dart';
 import '../../../core/models/broker_profile.dart';
 import '../../../core/models/close_position.dart';
+import '../../../core/models/deploy_strategy_x.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/message_type.dart';
 import '../../../core/models/set_global_breakeven.dart';
@@ -100,6 +101,37 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       return null;
     }
     return orderId;
+  }
+
+  /// Signs and sends a DEPLOY_STRATEGY_X envelope. Returns the generated
+  /// deployId so the caller can correlate it against later ACK/ERROR/
+  /// TRADE_UPDATE messages, or null if there is no live connection.
+  String? deployStrategyXGrid({
+    required String symbol,
+    required double rangeStart,
+    required double rangeEnd,
+    required int gridLevels,
+    required double outerSL,
+    required double totalRiskPercent,
+  }) {
+    final deployId = _nonceGenerator.generate();
+    final payload = DeployStrategyXPayload(
+      deployId: deployId,
+      symbol: symbol,
+      rangeStart: rangeStart,
+      rangeEnd: rangeEnd,
+      gridLevels: gridLevels,
+      outerSL: outerSL,
+      totalRiskPercent: totalRiskPercent,
+    );
+    final sent = _webSocketService.sendDeployStrategyX(payload.toJson());
+    if (!sent) {
+      state = state.copyWith(
+        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
+      );
+      return null;
+    }
+    return deployId;
   }
 
   void _handleMessage(BridgeInboundMessage message) {

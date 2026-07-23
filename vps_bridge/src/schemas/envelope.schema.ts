@@ -7,7 +7,14 @@ export const envelopeSchema = {
   properties: {
     type: {
       type: "string",
-      enum: ["ACCOUNT_INFO", "EXECUTE_ORDER", "TRADE_UPDATE", "CLOSE_POSITION", "SET_GLOBAL_BREAKEVEN"],
+      enum: [
+        "ACCOUNT_INFO",
+        "EXECUTE_ORDER",
+        "TRADE_UPDATE",
+        "CLOSE_POSITION",
+        "SET_GLOBAL_BREAKEVEN",
+        "DEPLOY_STRATEGY_X",
+      ],
     },
     timestamp: { type: "integer" },
     nonce: { type: "string", minLength: 8, maxLength: 128 },

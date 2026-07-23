@@ -5,6 +5,7 @@ import { executeOrderSchema } from "./executeOrder.schema";
 import { tradeUpdateSchema } from "./tradeUpdate.schema";
 import { closePositionSchema } from "./closePosition.schema";
 import { setGlobalBreakevenSchema } from "./setGlobalBreakeven.schema";
+import { deployStrategyXSchema } from "./deployStrategyX.schema";
 import type { MessageType } from "./types";
 
 const ajv = new Ajv({ allErrors: true, strict: true });
@@ -17,6 +18,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   TRADE_UPDATE: ajv.compile(tradeUpdateSchema),
   CLOSE_POSITION: ajv.compile(closePositionSchema),
   SET_GLOBAL_BREAKEVEN: ajv.compile(setGlobalBreakevenSchema),
+  DEPLOY_STRATEGY_X: ajv.compile(deployStrategyXSchema),
 };
 
 export interface ValidationResult {

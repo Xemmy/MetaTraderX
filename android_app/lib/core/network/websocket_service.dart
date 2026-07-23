@@ -90,6 +90,11 @@ class WebSocketService {
     return _sendSigned('SET_GLOBAL_BREAKEVEN', payloadJson);
   }
 
+  /// Signs and sends a DEPLOY_STRATEGY_X envelope (Strategy X grid deploy).
+  bool sendDeployStrategyX(Map<String, Object?> payloadJson) {
+    return _sendSigned('DEPLOY_STRATEGY_X', payloadJson);
+  }
+
   bool _sendSigned(String type, Object? payload) {
     final channel = _channel;
     if (channel == null || _status != WebSocketConnectionStatus.connected) {

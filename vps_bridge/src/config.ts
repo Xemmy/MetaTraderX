@@ -32,4 +32,11 @@ export const config = {
   heartbeat: {
     intervalMs: Number(process.env.HEARTBEAT_INTERVAL_MS ?? 3000),
   },
+  risk: {
+    // Hard ceiling on DEPLOY_STRATEGY_X's totalRiskPercent, enforced by the
+    // bridge independent of (and in addition to) the EA's own hard lot cap
+    // (CLAUDE.md: "Enforce hard position-size limits ... inside the MQL5 EA
+    // directly" -- this is the bridge-side layer of that same defense).
+    maxGridRiskPercent: Number(process.env.MAX_GRID_RISK_PERCENT ?? 15),
+  },
 } as const;
