@@ -12,3 +12,8 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+
+# Exception: a deliberately non-production, non-secret keystore committed so
+# every CI build is signed identically (see app/build.gradle.kts's
+# signingConfigs.release comment for why). Not a real/Play Store key.
+!app/ci-release.keystore

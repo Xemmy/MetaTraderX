@@ -31,11 +31,30 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("release") {
+            // NOT a production/Play Store key -- just a stable substitute for
+            // AGP's implicit "debug" signingConfig, which auto-generates a
+            // brand-new random keystore whenever ~/.android/debug.keystore
+            // doesn't already exist. On GitHub Actions every run is a fresh
+            // VM, so each CI build was getting signed with a *different*
+            // random key -- Android refuses to install an "update" whose
+            // signature doesn't match what's already installed, forcing an
+            // uninstall (and losing saved settings) before every single
+            // install. Committing this fixed keystore keeps every build
+            // signed identically so updates install cleanly. Real Play
+            // Store distribution would need a proper managed release key
+            // instead (out of scope while distributing via GitHub Releases).
+            storeFile = file("ci-release.keystore")
+            storePassword = "metatraderx-ci-debug-signing"
+            keyAlias = "metatraderx-ci"
+            keyPassword = "metatraderx-ci-debug-signing"
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }
