@@ -3,10 +3,13 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/account_info.dart';
+import '../../../core/models/basket_status.dart';
 import '../../../core/models/bridge_inbound_message.dart';
 import '../../../core/models/broker_profile.dart';
+import '../../../core/models/close_position.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/message_type.dart';
+import '../../../core/models/set_global_breakeven.dart';
 import '../../../core/models/tick.dart';
 import '../../../core/models/trade_mode.dart';
 import '../../../core/models/trade_update.dart';
@@ -41,6 +44,32 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   void setRiskPreset(double percent) => state = state.copyWith(riskPresetPercent: percent);
 
   void dismissOrderFeedback() => state = state.copyWith(lastOrderFeedback: null);
+
+  /// Force-closes a position this EA owns (used for the "Close Runner"
+  /// action -- restricted to tranche C rows at the UI level, not the wire
+  /// level). Returns false without sending if there is no live connection.
+  bool closeRunner(int ticket) {
+    final sent = _webSocketService.sendClosePosition(ClosePositionPayload(ticket: ticket).toJson());
+    if (!sent) {
+      state = state.copyWith(
+        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
+      );
+    }
+    return sent;
+  }
+
+  /// Toggles the EA's GlobalBreakevenManager. Updates state optimistically;
+  /// the next BASKET_STATUS broadcast reconciles it with the EA's actual state.
+  void setGlobalBreakeven(bool enabled) {
+    final sent = _webSocketService.sendSetGlobalBreakeven(SetGlobalBreakevenPayload(enabled: enabled).toJson());
+    if (!sent) {
+      state = state.copyWith(
+        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
+      );
+      return;
+    }
+    state = state.copyWith(globalBreakevenEnabled: enabled);
+  }
 
   /// Signs and sends an EXECUTE_ORDER envelope. Returns the generated
   /// orderId so the caller can correlate it against later ACK/ERROR/
@@ -96,6 +125,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
               ? updated.sublist(0, DashboardState.maxRecentTradeUpdates)
               : updated,
         );
+      case BridgeBroadcastMessage(:final type, :final payload) when type == MessageType.basketStatus:
+        final basketStatus = BasketStatusPayload.fromJson(payload);
+        state = state.copyWith(basketStatus: basketStatus, globalBreakevenEnabled: basketStatus.breakevenEnabled);
       case AckMessage(:final ackType):
         state = state.copyWith(
           lastOrderFeedback: OrderFeedback(success: true, message: ackType == null ? 'Order accepted' : '$ackType accepted'),

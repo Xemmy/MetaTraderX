@@ -12,8 +12,12 @@
 //   - This hop is loopback-only and is NOT HMAC-signed or TLS-wrapped; the
 //     bridge signs/verifies HMAC only on the WSS hop to the Android client.
 //   - Outbound  : ACCOUNT_INFO (on connect), TICK (per changed quote),
-//                 TRADE_UPDATE (fill/partial/close/reject/modify).
-//   - Inbound   : EXECUTE_ORDER, forwarded here from Android by the bridge.
+//                 TRADE_UPDATE (fill/partial/close/reject/modify, with
+//                 tranche/profit/commission/swap/latencyMs), BASKET_STATUS
+//                 (periodic floating P&L snapshot while positions are open).
+//   - Inbound   : EXECUTE_ORDER, CLOSE_POSITION (manual force-close by
+//                 ticket), SET_GLOBAL_BREAKEVEN (toggle) -- all forwarded
+//                 here from Android by the bridge.
 //
 // EXECUTE_ORDER.volume is treated as Risk % of account balance (0-100), not
 // a raw lot size (matches the schema's `maximum: 100` bound and the "dynamic
@@ -25,6 +29,20 @@
 // trail, no fixed TP). When tranche A closes on its take-profit, the
 // Fee-Inclusive Breakeven Lock (FIBL) module moves the SL of the surviving
 // tranches to Entry + Spread + Commission + Swap + buffer.
+//
+// Two independent ways a Runner (tranche C) position can be closed:
+//   (A) Autonomous -- the existing Chandelier ATR trailing stop tightens its
+//       SL every InpChandelierCheckSec until the market stops it out.
+//   (B) Manual -- a CLOSE_POSITION command from Android force-closes it (or
+//       any position this EA owns) immediately via OrderSendAsync.
+//
+// GlobalBreakevenManager tracks total floating profit across *all* of this
+// EA's open positions (every group/tranche, i.e. every magic number >=
+// InpMagicBase) and, once armed and that total crosses
+// InpGlobalBEThresholdMoney, moves every winning leg's SL to its own
+// fee-inclusive breakeven -- the same FIBL formula, applied basket-wide
+// instead of per-group. See the class below for the precise (best-effort,
+// documented) semantics.
 //
 // Requirements to run:
 //   - Tools > Options > Expert Advisors > "Allow Algo Trading".
@@ -69,6 +87,13 @@ input double InpChandelierATRMult   = 3.0;
 input int    InpChandelierLookback  = 22;
 input int    InpChandelierCheckSec  = 5;             // wall-clock cadence for trail recompute
 
+input group "=== Global Basket Breakeven ==="
+input bool   InpGlobalBEEnabledDefault  = false;      // initial state; toggle at runtime via SET_GLOBAL_BREAKEVEN
+input double InpGlobalBEThresholdMoney  = 50.0;        // total basket floating profit (account currency) that arms the lock
+
+input group "=== Basket Status Broadcast ==="
+input int    InpBasketStatusIntervalSec = 3;          // wall-clock cadence for BASKET_STATUS (only sent while positions are open)
+
 //--- wire-protocol / tranche bookkeeping -------------------------------------
 struct GroupInfo
 {
@@ -90,14 +115,155 @@ int         g_groupSeq = 0;
 
 double g_pctA = 40.0, g_pctB = 30.0, g_pctC = 30.0;
 
+//--- execution-latency bookkeeping (for TRADE_UPDATE.latencyMs) --------------
+// Correlates an EA-initiated OrderSendAsync submit with the deal it produces:
+// entries are keyed by magic (unique per tranche within a group, known at
+// submit time, ticket isn't); manual closes are keyed by ticket (known
+// synchronously, unlike entries). Broker/server-triggered events (TP/SL
+// hits, Chandelier trail modifications) have no corresponding submit here,
+// so latency is naturally absent for those.
+struct PendingSubmit
+{
+   long  key;
+   uint  submitMs;
+};
+PendingSubmit g_pendingEntrySubmits[];
+PendingSubmit g_pendingCloseSubmits[];
+#define PENDING_SUBMIT_STALE_MS 30000
+
 //--- socket state -------------------------------------------------------------
 int    g_socket = INVALID_HANDLE;
 string g_rxBuffer = "";
 int    g_reconnectDelayMs = 1000;
 uint   g_lastConnectAttemptTick = 0;
 uint   g_lastChandelierCheckTick = 0;
+uint   g_lastBasketStatusTick = 0;
 
 double g_lastBid = 0.0, g_lastAsk = 0.0;
+
+//+------------------------------------------------------------------+
+//| GlobalBreakevenManager                                            |
+//|                                                                    |
+//| Tracks total floating profit across every position this EA owns   |
+//| (any magic >= InpMagicBase, i.e. every group/tranche combined) and,|
+//| once armed and that total crosses a money threshold, locks each    |
+//| currently-winning leg's SL to its own fee-inclusive breakeven      |
+//| (spread + commission + swap + buffer -- the same FIBL formula,     |
+//| applied basket-wide).                                              |
+//|                                                                    |
+//| This is a best-effort, documented approximation of "net zero plus  |
+//| commission/swap", not an exact guarantee: it locks every leg that  |
+//| CAN reach its own breakeven without an immediate stop-out, and     |
+//| leaves legs that are currently underwater alone (they're the ones  |
+//| the basket's aggregate profit is currently carrying). An exact     |
+//| "the whole basket always nets to >= 0 no matter which stops fire   |
+//| first" guarantee would require continuously re-solving a           |
+//| proportional SL redistribution across every open leg, which is a   |
+//| much larger and more fragile computation for comparatively little  |
+//| practical benefit over locking winners at their own breakeven.     |
+//+------------------------------------------------------------------+
+class GlobalBreakevenManager
+{
+private:
+   bool   m_enabled;
+   double m_thresholdMoney;
+   bool   m_locked;   // true once winners have been locked for the current arming cycle
+
+public:
+   void Init(bool enabledDefault, double thresholdMoney)
+   {
+      m_enabled = enabledDefault;
+      m_thresholdMoney = thresholdMoney;
+      m_locked = false;
+   }
+
+   void SetEnabled(bool enabled)
+   {
+      m_enabled = enabled;
+      if(!m_enabled)
+         m_locked = false; // re-arm for next time it's turned back on
+   }
+
+   bool IsEnabled() const { return m_enabled; }
+   bool IsLocked() const  { return m_locked; }
+
+   // Sums POSITION_PROFIT + POSITION_SWAP + accrued commission across every
+   // position carrying one of our magic numbers, regardless of group.
+   double ComputeTotalBasketProfit()
+   {
+      double total = 0.0;
+      int totalPositions = PositionsTotal();
+      for(int i = 0; i < totalPositions; i++)
+      {
+         ulong ticket = PositionGetTicket(i);
+         if(ticket == 0)
+            continue;
+         if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+            continue;
+         total += PositionGetDouble(POSITION_PROFIT);
+         total += PositionGetDouble(POSITION_SWAP);
+         total += GetPositionCommission(ticket);
+      }
+      return total;
+   }
+
+   // Called from OnTimer. Re-evaluates the threshold and, once crossed,
+   // locks every winning leg exactly once per arming cycle (cheap to call
+   // repeatedly afterward: ModifyStopLossAsync no-ops on an unchanged SL).
+   void Update()
+   {
+      if(!m_enabled)
+         return;
+
+      double totalProfit = ComputeTotalBasketProfit();
+      if(totalProfit >= m_thresholdMoney)
+      {
+         LockWinningLegsToBreakeven();
+         m_locked = true;
+      }
+      else if(m_locked && totalProfit < m_thresholdMoney * 0.5)
+      {
+         // Profit gave back more than half the threshold -- allow the lock
+         // to re-arm so a later crossing re-evaluates from scratch.
+         m_locked = false;
+      }
+   }
+
+private:
+   void LockWinningLegsToBreakeven()
+   {
+      int totalPositions = PositionsTotal();
+      for(int i = 0; i < totalPositions; i++)
+      {
+         ulong ticket = PositionGetTicket(i);
+         if(ticket == 0)
+            continue;
+         if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+            continue;
+
+         double be = ComputeFeeInclusiveBreakeven(ticket);
+         if(be <= 0)
+            continue; // couldn't compute (missing tick value etc.) -- skip, don't guess
+
+         string symbol = PositionGetString(POSITION_SYMBOL);
+         long   type    = PositionGetInteger(POSITION_TYPE);
+         MqlTick tick;
+         if(!SymbolInfoTick(symbol, tick))
+            continue;
+
+         // Only move a leg to its own breakeven if doing so wouldn't
+         // immediately stop it out -- i.e. it's actually in profit past
+         // that level right now. Legs still underwater are left alone.
+         bool reachedBreakeven = (type == POSITION_TYPE_BUY) ? (tick.bid > be) : (tick.ask < be);
+         if(!reachedBreakeven)
+            continue;
+
+         ModifyStopLossAsync(ticket, be);
+      }
+   }
+};
+
+GlobalBreakevenManager g_globalBE;
 
 //--- ATR handle cache (per symbol, for the Chandelier trail) -----------------
 string g_atrSymbols[];
@@ -121,8 +287,11 @@ int OnInit()
    g_reconnectDelayMs = InpReconnectBaseMs;
    g_lastConnectAttemptTick = 0;
    g_lastChandelierCheckTick = GetTickCount();
+   g_lastBasketStatusTick = GetTickCount();
    g_lastBid = 0.0;
    g_lastAsk = 0.0;
+
+   g_globalBE.Init(InpGlobalBEEnabledDefault, InpGlobalBEThresholdMoney);
 
    if(ConnectBridge())
       SendAccountInfo();
@@ -171,7 +340,14 @@ void OnTimer()
    if(now - g_lastChandelierCheckTick >= (uint)(InpChandelierCheckSec * 1000))
    {
       g_lastChandelierCheckTick = now;
-      UpdateChandelierTrail();
+      UpdateChandelierTrail();      // (A) autonomous runner closure via ATR trail
+      g_globalBE.Update();
+   }
+
+   if(now - g_lastBasketStatusTick >= (uint)(InpBasketStatusIntervalSec * 1000))
+   {
+      g_lastBasketStatusTick = now;
+      SendBasketStatus();
    }
 }
 
@@ -198,16 +374,22 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
    double price       = HistoryDealGetDouble(trans.deal, DEAL_PRICE);
    double volume       = HistoryDealGetDouble(trans.deal, DEAL_VOLUME);
    long   reason      = HistoryDealGetInteger(trans.deal, DEAL_REASON);
+   double dealProfit     = HistoryDealGetDouble(trans.deal, DEAL_PROFIT);
+   double dealCommission = HistoryDealGetDouble(trans.deal, DEAL_COMMISSION);
+   double dealSwap        = HistoryDealGetDouble(trans.deal, DEAL_SWAP);
+   string tranche          = TrancheLabel(trancheIdx);
 
    if(entry == DEAL_ENTRY_IN)
    {
       AddTranche(groupId, trancheIdx, positionId);
-      SendTradeUpdate(orderId, (long)positionId, "FILLED", price, volume);
+      long latency = TakePendingEntryLatency(magic, GetTickCount());
+      SendTradeUpdate(orderId, (long)positionId, "FILLED", price, volume, tranche, dealProfit, dealCommission, dealSwap, latency);
    }
    else if(entry == DEAL_ENTRY_OUT || entry == DEAL_ENTRY_OUT_BY)
    {
       bool stillOpen = PositionSelectByTicket(positionId);
-      SendTradeUpdate(orderId, (long)positionId, stillOpen ? "PARTIAL" : "CLOSED", price, volume);
+      long latency = TakePendingCloseLatency((long)positionId, GetTickCount());
+      SendTradeUpdate(orderId, (long)positionId, stillOpen ? "PARTIAL" : "CLOSED", price, volume, tranche, dealProfit, dealCommission, dealSwap, latency);
 
       // FIBL trigger: tranche A (Scalp/TP1) hit its take-profit.
       if(trancheIdx == 0 && reason == DEAL_REASON_TP)
@@ -219,6 +401,17 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
          if(ti >= 0)
             RemoveTrancheAt(ti);
       }
+   }
+}
+
+string TrancheLabel(int trancheIdx)
+{
+   switch(trancheIdx)
+   {
+      case 0: return "A-Scalp";
+      case 1: return "B-Structure";
+      case 2: return "C-Runner";
+      default: return "";
    }
 }
 
@@ -341,7 +534,104 @@ void HandleIncomingMessage(const string &line)
       }
       HandleExecuteOrder(payload);
    }
+   else if(type == "CLOSE_POSITION")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: CLOSE_POSITION missing payload object: ", line);
+         return;
+      }
+      HandleClosePosition(payload);
+   }
+   else if(type == "SET_GLOBAL_BREAKEVEN")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: SET_GLOBAL_BREAKEVEN missing payload object: ", line);
+         return;
+      }
+      HandleSetGlobalBreakeven(payload);
+   }
    // Other message types are not consumed by the EA and are ignored.
+}
+
+//+------------------------------------------------------------------+
+//| Manual force-close (dual runner closure, path B)                  |
+//+------------------------------------------------------------------+
+void HandleClosePosition(const string &payloadJson)
+{
+   double ticketField;
+   if(!JsonExtractNumber(payloadJson, "ticket", ticketField) || ticketField <= 0)
+   {
+      Print("BridgeEA: CLOSE_POSITION missing/invalid ticket: ", payloadJson);
+      return;
+   }
+   ulong ticket = (ulong)ticketField;
+
+   if(!PositionSelectByTicket(ticket))
+   {
+      PrintFormat("BridgeEA: CLOSE_POSITION #%d - position not found (already closed?)", ticket);
+      return;
+   }
+   long magic = (long)PositionGetInteger(POSITION_MAGIC);
+   if(!IsOurMagic(magic))
+   {
+      PrintFormat("BridgeEA: CLOSE_POSITION #%d refused - not managed by this EA (magic %d)", ticket, magic);
+      return;
+   }
+
+   ClosePositionAsync(ticket);
+}
+
+bool ClosePositionAsync(ulong ticket)
+{
+   if(!PositionSelectByTicket(ticket))
+      return false;
+
+   string symbol = PositionGetString(POSITION_SYMBOL);
+   long   type    = PositionGetInteger(POSITION_TYPE);
+   double volume  = PositionGetDouble(POSITION_VOLUME);
+
+   MqlTradeRequest req;
+   MqlTradeResult  res;
+   ZeroMemory(req);
+   ZeroMemory(res);
+
+   req.action       = TRADE_ACTION_DEAL;
+   req.position     = ticket;
+   req.symbol       = symbol;
+   req.volume       = volume;
+   req.type         = (type == POSITION_TYPE_BUY) ? ORDER_TYPE_SELL : ORDER_TYPE_BUY;
+   req.price        = (type == POSITION_TYPE_BUY) ? SymbolInfoDouble(symbol, SYMBOL_BID) : SymbolInfoDouble(symbol, SYMBOL_ASK);
+   req.deviation    = InpSlippagePoints;
+   req.type_filling = GetFillingMode(symbol);
+
+   RecordPendingCloseSubmit(ticket, GetTickCount());
+
+   if(!OrderSendAsync(req, res))
+   {
+      PrintFormat("BridgeEA: manual close submit failed for #%d, err=%d", ticket, GetLastError());
+      return false;
+   }
+   return true;
+}
+
+//+------------------------------------------------------------------+
+//| Global Basket Breakeven toggle                                    |
+//+------------------------------------------------------------------+
+void HandleSetGlobalBreakeven(const string &payloadJson)
+{
+   bool enabled;
+   if(!JsonExtractBool(payloadJson, "enabled", enabled))
+   {
+      Print("BridgeEA: SET_GLOBAL_BREAKEVEN missing enabled flag: ", payloadJson);
+      return;
+   }
+
+   g_globalBE.SetEnabled(enabled);
+   PrintFormat("BridgeEA: Global Basket Breakeven %s", enabled ? "ENABLED" : "disabled");
 }
 
 void HandleExecuteOrder(const string &payloadJson)
@@ -479,6 +769,8 @@ bool SendTrancheAsync(int groupId, int trancheIdx, string symbolName, ENUM_ORDER
    req.comment      = StringSubstr(tag, 0, MathMin(31, StringLen(tag)));
    req.type_filling = GetFillingMode(symbolName);
    req.type_time    = ORDER_TIME_GTC;
+
+   RecordPendingEntrySubmit((long)req.magic, GetTickCount());
 
    if(!OrderSendAsync(req, res))
    {
@@ -826,6 +1118,68 @@ bool IsOurMagic(long magic)
 }
 
 //+------------------------------------------------------------------+
+//| Pending-submit latency tracking (see PendingSubmit struct above)  |
+//+------------------------------------------------------------------+
+void RecordPendingEntrySubmit(long magic, uint nowMs)
+{
+   PruneStalePending(g_pendingEntrySubmits, nowMs);
+   int n = ArraySize(g_pendingEntrySubmits);
+   ArrayResize(g_pendingEntrySubmits, n + 1);
+   g_pendingEntrySubmits[n].key = magic;
+   g_pendingEntrySubmits[n].submitMs = nowMs;
+}
+
+void RecordPendingCloseSubmit(ulong ticket, uint nowMs)
+{
+   PruneStalePending(g_pendingCloseSubmits, nowMs);
+   int n = ArraySize(g_pendingCloseSubmits);
+   ArrayResize(g_pendingCloseSubmits, n + 1);
+   g_pendingCloseSubmits[n].key = (long)ticket;
+   g_pendingCloseSubmits[n].submitMs = nowMs;
+}
+
+// Returns -1 if no matching pending submit is found (e.g. a broker/server-
+// triggered event with no EA-initiated submit behind it).
+long TakePendingEntryLatency(long magic, uint nowMs)
+{
+   return TakePending(g_pendingEntrySubmits, magic, nowMs);
+}
+
+long TakePendingCloseLatency(long ticket, uint nowMs)
+{
+   return TakePending(g_pendingCloseSubmits, ticket, nowMs);
+}
+
+long TakePending(PendingSubmit &arr[], long key, uint nowMs)
+{
+   for(int i = 0; i < ArraySize(arr); i++)
+   {
+      if(arr[i].key == key)
+      {
+         long latency = (long)(nowMs - arr[i].submitMs);
+         int last = ArraySize(arr) - 1;
+         arr[i] = arr[last];
+         ArrayResize(arr, last);
+         return latency;
+      }
+   }
+   return -1;
+}
+
+void PruneStalePending(PendingSubmit &arr[], uint nowMs)
+{
+   for(int i = ArraySize(arr) - 1; i >= 0; i--)
+   {
+      if(nowMs - arr[i].submitMs > PENDING_SUBMIT_STALE_MS)
+      {
+         int last = ArraySize(arr) - 1;
+         arr[i] = arr[last];
+         ArrayResize(arr, last);
+      }
+   }
+}
+
+//+------------------------------------------------------------------+
 //| Outbound message builders                                         |
 //+------------------------------------------------------------------+
 string BuildEnvelope(string type, string payloadJson)
@@ -846,16 +1200,77 @@ void SendTickUpdate(string symbol, double bid, double ask, int spreadPoints)
    SendLine(BuildEnvelope("TICK", payload));
 }
 
-void SendTradeUpdate(string orderId, long ticket, string status, double price, double volume)
+void SendTradeUpdate(string orderId, long ticket, string status, double price, double volume,
+                      string tranche = "", double profit = 0.0, double commission = 0.0, double swap = 0.0, long latencyMs = -1)
 {
-   SendLine(BuildEnvelope("TRADE_UPDATE", BuildTradeUpdateJson(orderId, ticket, status, price, volume)));
+   SendLine(BuildEnvelope("TRADE_UPDATE", BuildTradeUpdateJson(orderId, ticket, status, price, volume, tranche, profit, commission, swap, latencyMs)));
 }
 
-string BuildTradeUpdateJson(string orderId, long ticket, string status, double price, double volume)
+string BuildTradeUpdateJson(string orderId, long ticket, string status, double price, double volume,
+                             string tranche, double profit, double commission, double swap, long latencyMs)
 {
-   return StringFormat(
-      "{\"orderId\":\"%s\",\"ticket\":%d,\"status\":\"%s\",\"price\":%s,\"volume\":%s,\"timestamp\":%d}",
+   string json = StringFormat(
+      "{\"orderId\":\"%s\",\"ticket\":%d,\"status\":\"%s\",\"price\":%s,\"volume\":%s,\"timestamp\":%d",
       JsonEscape(orderId), ticket, status, DoubleToString(price, 8), DoubleToString(volume, 8), EpochMillis());
+
+   if(StringLen(tranche) > 0)
+      json += StringFormat(",\"tranche\":\"%s\"", JsonEscape(tranche));
+   json += StringFormat(",\"profit\":%s,\"commission\":%s,\"swap\":%s",
+                         DoubleToString(profit, 2), DoubleToString(commission, 2), DoubleToString(swap, 2));
+   if(latencyMs >= 0)
+      json += StringFormat(",\"latencyMs\":%d", latencyMs);
+   json += "}";
+   return json;
+}
+
+//+------------------------------------------------------------------+
+//| Basket status (floating P&L, costs, breakeven state)              |
+//+------------------------------------------------------------------+
+void SendBasketStatus()
+{
+   int totalPositions = PositionsTotal();
+   string positionsJson = "";
+   int ourCount = 0;
+
+   for(int i = 0; i < totalPositions; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      long magic = (long)PositionGetInteger(POSITION_MAGIC);
+      if(!IsOurMagic(magic))
+         continue;
+
+      int groupId, trancheIdx;
+      ParseMagic(magic, groupId, trancheIdx);
+      int gi = FindGroup(groupId);
+      string orderId = (gi >= 0) ? g_groups[gi].orderId : "";
+
+      double floatingPnl = PositionGetDouble(POSITION_PROFIT);
+      double swap          = PositionGetDouble(POSITION_SWAP);
+      double commission    = GetPositionCommission(ticket);
+
+      if(ourCount > 0)
+         positionsJson += ",";
+      positionsJson += StringFormat(
+         "{\"ticket\":%d,\"orderId\":\"%s\",\"tranche\":\"%s\",\"symbol\":\"%s\",\"floatingPnl\":%s,\"swap\":%s,\"commission\":%s}",
+         ticket, JsonEscape(orderId), TrancheLabel(trancheIdx), JsonEscape(PositionGetString(POSITION_SYMBOL)),
+         DoubleToString(floatingPnl, 2), DoubleToString(swap, 2), DoubleToString(commission, 2));
+      ourCount++;
+   }
+
+   if(ourCount == 0)
+      return; // nothing open -- no need to spam the wire
+
+   string payload = StringFormat(
+      "{\"totalFloatingPnl\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"timestamp\":%d}",
+      DoubleToString(g_globalBE.ComputeTotalBasketProfit(), 2),
+      g_globalBE.IsEnabled() ? "true" : "false",
+      g_globalBE.IsLocked() ? "true" : "false",
+      positionsJson,
+      EpochMillis());
+
+   SendLine(BuildEnvelope("BASKET_STATUS", payload));
 }
 
 string BuildAccountInfoJson()
@@ -980,6 +1395,34 @@ bool JsonExtractNumber(const string json, const string key, double &out)
       return false;
    out = StringToDouble(numStr);
    return true;
+}
+
+bool JsonExtractBool(const string json, const string key, bool &out)
+{
+   string pattern = "\"" + key + "\"";
+   int pos = StringFind(json, pattern);
+   if(pos < 0)
+      return false;
+   int colon = StringFind(json, ":", pos + StringLen(pattern));
+   if(colon < 0)
+      return false;
+
+   int i = colon + 1;
+   int len = StringLen(json);
+   while(i < len && (StringGetCharacter(json, i) == ' ' || StringGetCharacter(json, i) == '\t'))
+      i++;
+
+   if(i + 4 <= len && StringSubstr(json, i, 4) == "true")
+   {
+      out = true;
+      return true;
+   }
+   if(i + 5 <= len && StringSubstr(json, i, 5) == "false")
+   {
+      out = false;
+      return true;
+   }
+   return false;
 }
 
 // Extracts the raw substring of a nested {..} object value for `key`,

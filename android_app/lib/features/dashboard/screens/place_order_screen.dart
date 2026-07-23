@@ -6,6 +6,7 @@ import '../../../core/network/connection_status.dart';
 import '../../../core/utils/order_validation.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
+import '../widgets/price_points_calculator.dart';
 
 /// How the trader is entering the stop-loss/take-profit: as a distance in
 /// points from the live price, or as an exact price level. Points mode
@@ -54,7 +55,7 @@ class _PlaceOrderScreenState extends ConsumerState<PlaceOrderScreen> {
 
   /// Live tick/symbol specs only ever describe the EA's own attached chart
   /// symbol -- this is null whenever the typed symbol doesn't match it.
-  ({double bid, double ask, double point})? _liveMarket() {
+  ({double bid, double ask, double point, int digits})? _liveMarket() {
     final state = ref.read(dashboardProvider);
     final symbolInfo = state.symbolInfo;
     final tick = state.latestTick;
@@ -62,7 +63,7 @@ class _PlaceOrderScreenState extends ConsumerState<PlaceOrderScreen> {
     if (symbolInfo == null || tick == null || typed.isEmpty) return null;
     if (symbolInfo.name.toUpperCase() != typed.toUpperCase()) return null;
     if (tick.symbol.toUpperCase() != typed.toUpperCase()) return null;
-    return (bid: tick.bid, ask: tick.ask, point: symbolInfo.point);
+    return (bid: tick.bid, ask: tick.ask, point: symbolInfo.point, digits: symbolInfo.digits);
   }
 
   @override
@@ -123,6 +124,15 @@ class _PlaceOrderScreenState extends ConsumerState<PlaceOrderScreen> {
                   selected: {_mode},
                   onSelectionChanged: (selection) => setState(() => _mode = selection.first),
                 ),
+              if (market != null) ...[
+                const SizedBox(height: 16),
+                PricePointsCalculator(
+                  referencePrice: _side == OrderSide.buy ? market.ask : market.bid,
+                  point: market.point,
+                  digits: market.digits,
+                  referenceLabel: _side == OrderSide.buy ? 'Ask' : 'Bid',
+                ),
+              ],
               const SizedBox(height: 16),
               TextFormField(
                 controller: _slController,
@@ -187,7 +197,7 @@ class _PlaceOrderScreenState extends ConsumerState<PlaceOrderScreen> {
   Future<void> _onSubmitPressed(
     BuildContext context,
     DashboardNotifier notifier,
-    ({double bid, double ask, double point})? market,
+    ({double bid, double ask, double point, int digits})? market,
   ) async {
     setState(() => _submitError = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;

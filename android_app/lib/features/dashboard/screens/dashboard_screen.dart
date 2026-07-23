@@ -154,13 +154,69 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with WidgetsB
             const TrancheBreakdownPreview(),
             const SizedBox(height: 16),
             _SectionCard(
+              title: 'Global Basket Breakeven',
+              child: _GlobalBreakevenSection(
+                enabled: state.globalBreakevenEnabled,
+                locked: state.basketStatus?.breakevenLocked ?? false,
+                totalFloatingPnl: state.basketStatus?.totalFloatingPnl,
+                onChanged: state.connectionStatus == WebSocketConnectionStatus.connected
+                    ? notifier.setGlobalBreakeven
+                    : null,
+              ),
+            ),
+            const SizedBox(height: 16),
+            _SectionCard(
               title: 'Recent Activity',
-              child: RecentActivityPanel(updates: state.recentTradeUpdates),
+              child: RecentActivityPanel(
+                updates: state.recentTradeUpdates,
+                basketStatus: state.basketStatus,
+                onCloseRunner: state.connectionStatus == WebSocketConnectionStatus.connected
+                    ? notifier.closeRunner
+                    : null,
+              ),
             ),
             const SizedBox(height: 80),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _GlobalBreakevenSection extends StatelessWidget {
+  const _GlobalBreakevenSection({
+    required this.enabled,
+    required this.locked,
+    required this.totalFloatingPnl,
+    required this.onChanged,
+  });
+
+  final bool enabled;
+  final bool locked;
+  final double? totalFloatingPnl;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Lock winning legs at basket breakeven'),
+          subtitle: Text(
+            enabled && locked ? 'Armed and locked' : (enabled ? 'Armed, watching threshold' : 'Off'),
+          ),
+          value: enabled,
+          onChanged: onChanged,
+        ),
+        if (totalFloatingPnl != null)
+          Text(
+            'Total basket floating P/L: ${totalFloatingPnl!.toStringAsFixed(2)}',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+          ),
+      ],
     );
   }
 }

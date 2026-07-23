@@ -28,6 +28,11 @@ class TradeUpdatePayload {
     required this.timestamp,
     this.price,
     this.volume,
+    this.tranche,
+    this.profit,
+    this.commission,
+    this.swap,
+    this.latencyMs,
   });
 
   factory TradeUpdatePayload.fromJson(Map<String, dynamic> json) {
@@ -38,6 +43,11 @@ class TradeUpdatePayload {
       timestamp: json['timestamp'] as int,
       price: (json['price'] as num?)?.toDouble(),
       volume: (json['volume'] as num?)?.toDouble(),
+      tranche: json['tranche'] as String?,
+      profit: (json['profit'] as num?)?.toDouble(),
+      commission: (json['commission'] as num?)?.toDouble(),
+      swap: (json['swap'] as num?)?.toDouble(),
+      latencyMs: (json['latencyMs'] as num?)?.toInt(),
     );
   }
 
@@ -47,4 +57,18 @@ class TradeUpdatePayload {
   final int timestamp;
   final double? price;
   final double? volume;
+
+  /// "A-Scalp" | "B-Structure" | "C-Runner", null when not known (e.g. an
+  /// early rejection before a tranche was ever assigned).
+  final String? tranche;
+
+  /// Realized P&L for this specific deal; 0 on entry fills.
+  final double? profit;
+  final double? commission;
+  final double? swap;
+
+  /// Ms from the EA's own order submit to this deal. Null for
+  /// broker/server-triggered events (TP/SL hit, Chandelier trail) that have
+  /// no corresponding EA-initiated submit to measure from.
+  final int? latencyMs;
 }

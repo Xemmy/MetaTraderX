@@ -1,4 +1,4 @@
-export type MessageType = "ACCOUNT_INFO" | "EXECUTE_ORDER" | "TRADE_UPDATE";
+export type MessageType = "ACCOUNT_INFO" | "EXECUTE_ORDER" | "TRADE_UPDATE" | "CLOSE_POSITION" | "SET_GLOBAL_BREAKEVEN";
 
 export interface AccountInfoPayload {
   broker: string;
@@ -27,4 +27,18 @@ export interface TradeUpdatePayload {
   price?: number;
   volume?: number;
   timestamp: number;
+  tranche?: string;
+  profit?: number;
+  commission?: number;
+  swap?: number;
+  latencyMs?: number;
+}
+
+export interface ClosePositionPayload {
+  ticket: number;
+  reason?: string;
+}
+
+export interface SetGlobalBreakevenPayload {
+  enabled: boolean;
 }

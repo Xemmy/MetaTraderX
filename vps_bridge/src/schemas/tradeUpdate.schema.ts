@@ -10,5 +10,13 @@ export const tradeUpdateSchema = {
     price: { type: "number" },
     volume: { type: "number" },
     timestamp: { type: "integer" },
+    /** "A-Scalp" | "B-Structure" | "C-Runner", omitted when not known (e.g. an early rejection). */
+    tranche: { type: "string", maxLength: 32 },
+    /** Realized P&L for this specific deal; 0 on entry fills. */
+    profit: { type: "number" },
+    commission: { type: "number" },
+    swap: { type: "number" },
+    /** Ms from the EA's own OrderSendAsync submit to this deal, when the EA initiated it (order entry or manual close). Omitted for broker/server-triggered events (TP/SL/trail). */
+    latencyMs: { type: "integer", minimum: 0 },
   },
 } as const;

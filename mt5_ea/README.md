@@ -50,11 +50,23 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   specs (`SymbolInfoDouble`: point, tick value/size, volume min/max/step, contract size) and
   current spread. The bridge doesn't schema-validate this direction, so the extra field is safe.
 - `TICK` — pushed from `OnTick()` whenever bid/ask actually changes: `symbol`, `bid`, `ask`,
-  `spreadPoints`, `timestamp`. Not one of the three bridge-defined message types; the relay
-  forwards whatever `type` the EA sends, so this rides the same channel without needing a
-  bridge-side schema change.
-- `TRADE_UPDATE` — one per fill, partial close, full close, rejection, matching
-  `tradeUpdate.schema.ts` (`orderId`, `ticket`, `status`, `price`, `volume`, `timestamp`).
+  `spreadPoints`, `timestamp`. Not one of the bridge-defined message types; the relay forwards
+  whatever `type` the EA sends, so this rides the same channel without needing a bridge-side
+  schema change.
+- `TRADE_UPDATE` — one per fill, partial close, full close, rejection, or SL/TP modification,
+  matching `tradeUpdate.schema.ts`: `orderId`, `ticket`, `status`, `price`, `volume`, `timestamp`,
+  plus `tranche` (`"A-Scalp"`/`"B-Structure"`/`"C-Runner"`, omitted when not known -- e.g. an
+  early rejection), `profit`/`commission`/`swap` (this specific deal's realized numbers, `0` on
+  entry fills), and `latencyMs` (ms from the EA's own `OrderSendAsync` submit to this deal --
+  only present for EA-initiated events, i.e. order entries and manual closes; omitted for
+  broker/server-triggered events like a TP/SL hit or a Chandelier trail modification, which have
+  no corresponding submit to measure from).
+- `BASKET_STATUS` — broadcast every `InpBasketStatusIntervalSec` while at least one of this EA's
+  positions is open (skipped entirely when the basket is flat, to avoid needless traffic):
+  `totalFloatingPnl` (sum of floating P&L + swap + accrued commission across every position this
+  EA owns), `breakevenEnabled`/`breakevenLocked` (GlobalBreakevenManager's current state),
+  `positions` (array of `{ticket, orderId, tranche, symbol, floatingPnl, swap, commission}`),
+  `timestamp`. Like `TICK`, not schema-validated by the bridge.
 
 ### Inbound (bridge -> EA)
 
@@ -65,6 +77,14 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   `InpVolumeIsRiskPercent = false` on the EA if you'd rather send literal lots instead.
   `stopLoss` is required — the EA independently rejects any order missing it, on top of the
   bridge already enforcing that at the schema level (CLAUDE.md safety rule).
+- `CLOSE_POSITION` — `{ ticket, reason? }`. Force-closes any position carrying one of this EA's
+  magic numbers via `OrderSendAsync`, regardless of tranche -- the wire command isn't
+  tranche-restricted, but the reference Android UI only ever sends it for Runner (tranche C)
+  positions via the "Close Runner" button. A ticket that isn't currently open, or doesn't belong
+  to this EA (checked via magic number), is silently refused (logged, no action taken).
+- `SET_GLOBAL_BREAKEVEN` — `{ enabled }`. Toggles `GlobalBreakevenManager` on/off at runtime;
+  see below for what it does. Persists only for the EA's current run (not written back to
+  inputs), so it resets to `InpGlobalBEEnabledDefault` on EA restart.
 
 ## Trading model
 
@@ -83,6 +103,21 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
 - **Chandelier trail**: tranche C's SL trails `Highest High - ATR * mult` (long) / `Lowest Low +
   ATR * mult` (short) over `InpChandelierLookback` bars on `InpChandelierTimeframe`, only ever
   tightening, recomputed every `InpChandelierCheckSec` seconds via the EA's timer (not `OnTick`,
-  so it still applies to runners on symbols other than the chart's own).
+  so it still applies to runners on symbols other than the chart's own). This is the *autonomous*
+  Runner closure path.
+- **Manual force-close**: the *other* Runner closure path -- a `CLOSE_POSITION` command
+  immediately closes any position this EA owns (not just Runners) via `OrderSendAsync`, bypassing
+  the Chandelier trail entirely. The two paths are independent; whichever fires first closes the
+  position.
 - **Position-size cap**: `InpMaxLotCap` is enforced locally regardless of the risk-derived size
   (CLAUDE.md hard limit).
+- **GlobalBreakevenManager**: tracks total floating profit (P&L + swap + accrued commission)
+  across *every* position this EA owns, spanning all groups/tranches/magic numbers. Once enabled
+  (`InpGlobalBEEnabledDefault` or a runtime `SET_GLOBAL_BREAKEVEN`) and that total crosses
+  `InpGlobalBEThresholdMoney`, it moves every currently-winning leg's SL to its own
+  fee-inclusive breakeven (the same formula FIBL uses, applied basket-wide instead of
+  per-group) -- legs still underwater are left alone, since they're what the basket's aggregate
+  profit is currently carrying. This is a best-effort "lock in what's winning" policy, not an
+  exact "the whole basket mathematically nets to zero no matter what" guarantee -- see the class
+  doc comment in `BridgeEA.mq5` for why an exact guarantee isn't attempted. The lock re-arms
+  (allowed to trigger again) once total profit gives back more than half the threshold.

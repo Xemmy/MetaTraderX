@@ -3,6 +3,8 @@ import { envelopeSchema } from "./envelope.schema";
 import { accountInfoSchema } from "./accountInfo.schema";
 import { executeOrderSchema } from "./executeOrder.schema";
 import { tradeUpdateSchema } from "./tradeUpdate.schema";
+import { closePositionSchema } from "./closePosition.schema";
+import { setGlobalBreakevenSchema } from "./setGlobalBreakeven.schema";
 import type { MessageType } from "./types";
 
 const ajv = new Ajv({ allErrors: true, strict: true });
@@ -13,6 +15,8 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   ACCOUNT_INFO: ajv.compile(accountInfoSchema),
   EXECUTE_ORDER: ajv.compile(executeOrderSchema),
   TRADE_UPDATE: ajv.compile(tradeUpdateSchema),
+  CLOSE_POSITION: ajv.compile(closePositionSchema),
+  SET_GLOBAL_BREAKEVEN: ajv.compile(setGlobalBreakevenSchema),
 };
 
 export interface ValidationResult {

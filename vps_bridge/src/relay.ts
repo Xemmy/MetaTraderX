@@ -12,11 +12,13 @@ interface EaEnvelope {
 
 /** Glues the Android-facing WSS server to the EA-facing TCP bridge. */
 export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): void {
+  const forwardedToEa: MessageType[] = ["EXECUTE_ORDER", "CLOSE_POSITION", "SET_GLOBAL_BREAKEVEN"];
+
   wsServer.onMessage((type, payload, meta) => {
-    if (type === "EXECUTE_ORDER") {
+    if (forwardedToEa.includes(type)) {
       const delivered = tcpBridge.send({ type, payload, timestamp: meta.timestamp });
       if (!delivered) {
-        logger.error("Failed to deliver EXECUTE_ORDER: EA not connected", { clientId: meta.clientId });
+        logger.error(`Failed to deliver ${type}: EA not connected`, { clientId: meta.clientId });
       }
     } else {
       logger.debug("Received message not forwarded to EA", { type, clientId: meta.clientId });

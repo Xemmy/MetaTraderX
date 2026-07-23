@@ -1,3 +1,4 @@
+import 'package:android_app/core/models/basket_status.dart';
 import 'package:android_app/features/dashboard/state/dashboard_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -32,6 +33,35 @@ void main() {
 
       final cleared = initial.copyWith(lastConnectionError: null);
       expect(cleared.lastConnectionError, isNull);
+    });
+
+    test('globalBreakevenEnabled defaults to false and is preserved when omitted', () {
+      const initial = DashboardState();
+      expect(initial.globalBreakevenEnabled, isFalse);
+
+      final enabled = initial.copyWith(globalBreakevenEnabled: true);
+      expect(enabled.globalBreakevenEnabled, isTrue);
+
+      final unchanged = enabled.copyWith(balance: 1);
+      expect(unchanged.globalBreakevenEnabled, isTrue);
+    });
+
+    test('basketStatus defaults to null and is preserved when omitted', () {
+      const initial = DashboardState();
+      expect(initial.basketStatus, isNull);
+
+      const status = BasketStatusPayload(
+        totalFloatingPnl: 10,
+        breakevenEnabled: true,
+        breakevenLocked: false,
+        positions: [],
+        timestamp: 1700000000000,
+      );
+      final withStatus = initial.copyWith(basketStatus: status);
+      expect(withStatus.basketStatus, same(status));
+
+      final unchanged = withStatus.copyWith(balance: 5);
+      expect(unchanged.basketStatus, same(status));
     });
   });
 }

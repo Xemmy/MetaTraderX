@@ -80,6 +80,16 @@ class WebSocketService {
     return _sendSigned('EXECUTE_ORDER', payloadJson);
   }
 
+  /// Signs and sends a CLOSE_POSITION envelope (manual force-close).
+  bool sendClosePosition(Map<String, Object?> payloadJson) {
+    return _sendSigned('CLOSE_POSITION', payloadJson);
+  }
+
+  /// Signs and sends a SET_GLOBAL_BREAKEVEN envelope.
+  bool sendSetGlobalBreakeven(Map<String, Object?> payloadJson) {
+    return _sendSigned('SET_GLOBAL_BREAKEVEN', payloadJson);
+  }
+
   bool _sendSigned(String type, Object? payload) {
     final channel = _channel;
     if (channel == null || _status != WebSocketConnectionStatus.connected) {

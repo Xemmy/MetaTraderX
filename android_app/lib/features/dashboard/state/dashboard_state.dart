@@ -1,3 +1,4 @@
+import '../../../core/models/basket_status.dart';
 import '../../../core/models/broker_profile.dart';
 import '../../../core/models/symbol_info.dart';
 import '../../../core/models/tick.dart';
@@ -37,6 +38,8 @@ class DashboardState {
     this.latestTick,
     this.recentTradeUpdates = const [],
     this.lastOrderFeedback,
+    this.basketStatus,
+    this.globalBreakevenEnabled = false,
   });
 
   static const List<double> riskPresets = [0.5, 1.0, 2.0];
@@ -80,6 +83,14 @@ class DashboardState {
 
   final OrderFeedback? lastOrderFeedback;
 
+  /// Null until the first BASKET_STATUS broadcast arrives -- i.e. until at
+  /// least one of the EA's positions has been open at least once.
+  final BasketStatusPayload? basketStatus;
+
+  /// Optimistically set on toggle, then reconciled with
+  /// [basketStatus]'s `breakevenEnabled` once a broadcast confirms it.
+  final bool globalBreakevenEnabled;
+
   DashboardState copyWith({
     WebSocketConnectionStatus? connectionStatus,
     Object? lastConnectionError = _unset,
@@ -95,6 +106,8 @@ class DashboardState {
     TickPayload? latestTick,
     List<TradeUpdatePayload>? recentTradeUpdates,
     Object? lastOrderFeedback = _unset,
+    BasketStatusPayload? basketStatus,
+    bool? globalBreakevenEnabled,
   }) {
     return DashboardState(
       connectionStatus: connectionStatus ?? this.connectionStatus,
@@ -113,6 +126,8 @@ class DashboardState {
       recentTradeUpdates: recentTradeUpdates ?? this.recentTradeUpdates,
       lastOrderFeedback:
           identical(lastOrderFeedback, _unset) ? this.lastOrderFeedback : lastOrderFeedback as OrderFeedback?,
+      basketStatus: basketStatus ?? this.basketStatus,
+      globalBreakevenEnabled: globalBreakevenEnabled ?? this.globalBreakevenEnabled,
     );
   }
 }
