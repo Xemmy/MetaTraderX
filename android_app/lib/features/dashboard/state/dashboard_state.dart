@@ -1,3 +1,4 @@
+import '../../../core/models/account_snapshot.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/broker_profile.dart';
 import '../../../core/models/symbol_info.dart';
@@ -19,38 +20,33 @@ class OrderFeedback {
   final String message;
 }
 
-/// Live state shown on the dashboard: connection health, account snapshot,
-/// the EA's attached symbol/live price, recent trade activity, and the
-/// trader's current mode/risk selections.
+/// Live state shown across the app's tabs: connection health to
+/// vps_bridge (one WSS connection, shared by every account), the trader's
+/// mode/risk selections (also shared), and a per-account_id map of
+/// [AccountSnapshot]s -- one per connected MT5 terminal -- with
+/// [selectedAccountId] picking which one the Dashboard/Execution/
+/// Positions/Activity tabs currently display (Multi-Account Selector,
+/// CLAUDE.md "simultaneous multi-account routing").
+///
+/// Everything that used to be a flat scalar here (balance, symbolInfo,
+/// basketStatus, ...) is now a getter delegating to the selected
+/// account's snapshot, so existing per-field consumers don't need to know
+/// about the multi-account map at all.
 class DashboardState {
   const DashboardState({
     this.connectionStatus = WebSocketConnectionStatus.disconnected,
     this.lastConnectionError,
+    this.latencyMs,
     this.mode = TradeMode.manualExecution,
     this.riskPresetPercent = defaultRiskPreset,
-    this.detectedBrokerProfile,
-    this.brokerCompanyRaw,
-    this.balance,
-    this.equity,
-    this.spread,
-    this.currency,
-    this.symbolInfo,
-    this.latestTick,
-    this.recentTradeUpdates = const [],
+    this.accounts = const {},
+    this.selectedAccountId,
     this.lastOrderFeedback,
-    this.basketStatus,
-    this.globalBreakevenEnabled = false,
-    this.basketTargetEnabled = false,
-    this.basketTargetMoney,
-    this.basketEquityTrailEnabled = false,
-    this.basketEquityTrailMoney,
-    this.timeExitEnabled = false,
-    this.timeExitMaxMinutes,
   });
 
   static const List<double> riskPresets = [0.5, 1.0, 2.0];
   static const double defaultRiskPreset = 1.0;
-  static const int maxRecentTradeUpdates = 20;
+  static const int maxRecentTradeUpdates = AccountSnapshot.maxRecentTradeUpdates;
 
   final WebSocketConnectionStatus connectionStatus;
 
@@ -59,112 +55,82 @@ class DashboardState {
   /// connection actually succeeds. See WebSocketService.errorStream.
   final String? lastConnectionError;
 
+  /// Most recent round-trip latency (app send -> bridge ACK) in
+  /// milliseconds, for the Dashboard's VPS connection status indicator.
+  /// Null until the first ACK is observed.
+  final int? latencyMs;
+
   final TradeMode mode;
   final double riskPresetPercent;
 
-  /// Null until the first ACCOUNT_INFO broadcast arrives from the bridge --
-  /// there is no manual broker selection, only auto-detection.
-  final BrokerProfile? detectedBrokerProfile;
+  /// account_id -> live snapshot, one entry per MT5 terminal the bridge
+  /// has relayed at least one broadcast for since this connection opened.
+  final Map<String, AccountSnapshot> accounts;
 
-  /// The EA's raw `AccountInfoString(ACCOUNT_COMPANY)` value, used for
-  /// display when [detectedBrokerProfile] is [BrokerProfile.unknown].
-  final String? brokerCompanyRaw;
-
-  /// Null until the first ACCOUNT_INFO broadcast arrives from the bridge.
-  final double? balance;
-  final double? equity;
-  final double? spread;
-  final String? currency;
-
-  /// Specs (point size, tick value, volume step, ...) for the EA's own
-  /// attached chart symbol, from ACCOUNT_INFO's nested `symbol` block.
-  /// There is no live data for any other symbol.
-  final SymbolInfo? symbolInfo;
-
-  /// The latest live bid/ask for [symbolInfo]'s symbol.
-  final TickPayload? latestTick;
-
-  /// Newest first, capped at [maxRecentTradeUpdates].
-  final List<TradeUpdatePayload> recentTradeUpdates;
+  /// Which account the Dashboard/Execution/Positions/Activity tabs
+  /// currently display. Auto-set to the first account ever seen; null
+  /// only before any ACCOUNT_INFO/TICK/TRADE_UPDATE/BASKET_STATUS has
+  /// arrived for any account.
+  final String? selectedAccountId;
 
   final OrderFeedback? lastOrderFeedback;
 
-  /// Null until the first BASKET_STATUS broadcast arrives -- i.e. until at
-  /// least one of the EA's positions has been open at least once.
-  final BasketStatusPayload? basketStatus;
+  AccountSnapshot get _selected => selectedAccountId == null ? const AccountSnapshot() : (accounts[selectedAccountId] ?? const AccountSnapshot());
 
-  /// Optimistically set on toggle, then reconciled with
-  /// [basketStatus]'s `breakevenEnabled` once a broadcast confirms it.
-  final bool globalBreakevenEnabled;
+  /// Sorted for stable AppBar dropdown ordering.
+  List<MapEntry<String, AccountSnapshot>> get sortedAccountEntries =>
+      accounts.entries.toList()..sort((a, b) => a.key.compareTo(b.key));
 
-  /// Basket Target / Basket Equity Trail / Time Exit Rule toggle state --
-  /// unlike [globalBreakevenEnabled] there is no broadcast that reconciles
-  /// these, so they're optimistic-only: set on the app's own SET_* command
-  /// and never cleared by the EA. The first two are one-shot on the EA side
-  /// (hitting the target/trail flattens the basket and disarms itself), so
-  /// this toggle can go stale after it fires -- re-send to confirm the
-  /// current state if that matters. Kept simple deliberately: adding a
-  /// dedicated status broadcast for these was out of scope for this pass.
-  final bool basketTargetEnabled;
-  final double? basketTargetMoney;
-  final bool basketEquityTrailEnabled;
-  final double? basketEquityTrailMoney;
-  final bool timeExitEnabled;
-  final int? timeExitMaxMinutes;
+  BrokerProfile? get detectedBrokerProfile => _selected.detectedBrokerProfile;
+  String? get brokerCompanyRaw => _selected.brokerCompanyRaw;
+  double? get balance => _selected.balance;
+  double? get equity => _selected.equity;
+  double? get spread => _selected.spread;
+  String? get currency => _selected.currency;
+  SymbolInfo? get symbolInfo => _selected.symbolInfo;
+  TickPayload? get latestTick => _selected.latestTick;
+  List<TradeUpdatePayload> get recentTradeUpdates => _selected.recentTradeUpdates;
+  BasketStatusPayload? get basketStatus => _selected.basketStatus;
+  bool get globalBreakevenEnabled => _selected.globalBreakevenEnabled;
+  bool get basketTargetEnabled => _selected.basketTargetEnabled;
+  double? get basketTargetMoney => _selected.basketTargetMoney;
+  bool get basketEquityTrailEnabled => _selected.basketEquityTrailEnabled;
+  double? get basketEquityTrailMoney => _selected.basketEquityTrailMoney;
+  bool get timeExitEnabled => _selected.timeExitEnabled;
+  int? get timeExitMaxMinutes => _selected.timeExitMaxMinutes;
+
+  /// Margin level % (equity / margin-in-use * 100) -- there is no explicit
+  /// "margin used" broadcast field, so this is approximated from equity
+  /// vs. balance headroom when both are known, else null (Dashboard tab
+  /// shows "--" in that case rather than guessing).
+  double? get marginLevelEstimate {
+    final bal = balance;
+    final eq = equity;
+    if (bal == null || eq == null || bal <= 0) return null;
+    return (eq / bal) * 100;
+  }
 
   DashboardState copyWith({
     WebSocketConnectionStatus? connectionStatus,
     Object? lastConnectionError = _unset,
+    Object? latencyMs = _unset,
     TradeMode? mode,
     double? riskPresetPercent,
-    BrokerProfile? detectedBrokerProfile,
-    String? brokerCompanyRaw,
-    double? balance,
-    double? equity,
-    double? spread,
-    String? currency,
-    SymbolInfo? symbolInfo,
-    TickPayload? latestTick,
-    List<TradeUpdatePayload>? recentTradeUpdates,
+    Map<String, AccountSnapshot>? accounts,
+    String? selectedAccountId,
     Object? lastOrderFeedback = _unset,
-    BasketStatusPayload? basketStatus,
-    bool? globalBreakevenEnabled,
-    bool? basketTargetEnabled,
-    Object? basketTargetMoney = _unset,
-    bool? basketEquityTrailEnabled,
-    Object? basketEquityTrailMoney = _unset,
-    bool? timeExitEnabled,
-    Object? timeExitMaxMinutes = _unset,
   }) {
     return DashboardState(
       connectionStatus: connectionStatus ?? this.connectionStatus,
       lastConnectionError:
           identical(lastConnectionError, _unset) ? this.lastConnectionError : lastConnectionError as String?,
+      latencyMs: identical(latencyMs, _unset) ? this.latencyMs : latencyMs as int?,
       mode: mode ?? this.mode,
       riskPresetPercent: riskPresetPercent ?? this.riskPresetPercent,
-      detectedBrokerProfile: detectedBrokerProfile ?? this.detectedBrokerProfile,
-      brokerCompanyRaw: brokerCompanyRaw ?? this.brokerCompanyRaw,
-      balance: balance ?? this.balance,
-      equity: equity ?? this.equity,
-      spread: spread ?? this.spread,
-      currency: currency ?? this.currency,
-      symbolInfo: symbolInfo ?? this.symbolInfo,
-      latestTick: latestTick ?? this.latestTick,
-      recentTradeUpdates: recentTradeUpdates ?? this.recentTradeUpdates,
+      accounts: accounts ?? this.accounts,
+      selectedAccountId: selectedAccountId ?? this.selectedAccountId,
       lastOrderFeedback:
           identical(lastOrderFeedback, _unset) ? this.lastOrderFeedback : lastOrderFeedback as OrderFeedback?,
-      basketStatus: basketStatus ?? this.basketStatus,
-      globalBreakevenEnabled: globalBreakevenEnabled ?? this.globalBreakevenEnabled,
-      basketTargetEnabled: basketTargetEnabled ?? this.basketTargetEnabled,
-      basketTargetMoney:
-          identical(basketTargetMoney, _unset) ? this.basketTargetMoney : basketTargetMoney as double?,
-      basketEquityTrailEnabled: basketEquityTrailEnabled ?? this.basketEquityTrailEnabled,
-      basketEquityTrailMoney: identical(basketEquityTrailMoney, _unset)
-          ? this.basketEquityTrailMoney
-          : basketEquityTrailMoney as double?,
-      timeExitEnabled: timeExitEnabled ?? this.timeExitEnabled,
-      timeExitMaxMinutes:
-          identical(timeExitMaxMinutes, _unset) ? this.timeExitMaxMinutes : timeExitMaxMinutes as int?,
     );
   }
 }

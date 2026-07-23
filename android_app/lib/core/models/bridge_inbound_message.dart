@@ -26,6 +26,7 @@ sealed class BridgeInboundMessage {
             type: type,
             payload: (json['payload'] as Map).cast<String, dynamic>(),
             timestamp: json['timestamp'] as int? ?? 0,
+            accountId: json['accountId'] as String?,
           );
         }
         return UnknownBridgeMessage(raw: json);
@@ -49,11 +50,16 @@ class BridgeErrorMessage extends BridgeInboundMessage {
 }
 
 class BridgeBroadcastMessage extends BridgeInboundMessage {
-  const BridgeBroadcastMessage({required this.type, required this.payload, required this.timestamp});
+  const BridgeBroadcastMessage({required this.type, required this.payload, required this.timestamp, this.accountId});
 
   final MessageType type;
   final Map<String, dynamic> payload;
   final int timestamp;
+
+  /// Which MT5 terminal this broadcast originated from (vps_bridge tags
+  /// every relayed broadcast with the sending terminal's account_id). Null
+  /// only for messages relayed by an older bridge build.
+  final String? accountId;
 }
 
 class UnknownBridgeMessage extends BridgeInboundMessage {

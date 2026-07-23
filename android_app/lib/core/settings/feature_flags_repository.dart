@@ -1,0 +1,40 @@
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'feature_flags.dart';
+
+/// Persists [FeatureFlags] to SharedPreferences (CLAUDE.md Phase 2 "read
+/// and write boolean flags to local SharedPreferences or SQLite") --
+/// device-local UI preferences, not sensitive, so plain (non-secure)
+/// storage is appropriate here unlike [SettingsRepository]'s bridge
+/// credentials.
+class FeatureFlagsRepository {
+  static const _showPricePointsCalcKey = 'feature_show_price_points_calc';
+  static const _showStrategyXModeKey = 'feature_show_strategy_x_mode';
+  static const _showDetailedTranchePreviewKey = 'feature_show_detailed_tranche_preview';
+  static const _showEmergencyNukeButtonsKey = 'feature_show_emergency_nuke_buttons';
+  static const _showNetworkLatencyKey = 'feature_show_network_latency';
+  static const _enableTradeCopierBroadcastKey = 'feature_enable_trade_copier_broadcast';
+
+  Future<FeatureFlags> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    const defaults = FeatureFlags();
+    return FeatureFlags(
+      showPricePointsCalc: prefs.getBool(_showPricePointsCalcKey) ?? defaults.showPricePointsCalc,
+      showStrategyXMode: prefs.getBool(_showStrategyXModeKey) ?? defaults.showStrategyXMode,
+      showDetailedTranchePreview: prefs.getBool(_showDetailedTranchePreviewKey) ?? defaults.showDetailedTranchePreview,
+      showEmergencyNukeButtons: prefs.getBool(_showEmergencyNukeButtonsKey) ?? defaults.showEmergencyNukeButtons,
+      showNetworkLatency: prefs.getBool(_showNetworkLatencyKey) ?? defaults.showNetworkLatency,
+      enableTradeCopierBroadcast: prefs.getBool(_enableTradeCopierBroadcastKey) ?? defaults.enableTradeCopierBroadcast,
+    );
+  }
+
+  Future<void> save(FeatureFlags flags) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_showPricePointsCalcKey, flags.showPricePointsCalc);
+    await prefs.setBool(_showStrategyXModeKey, flags.showStrategyXMode);
+    await prefs.setBool(_showDetailedTranchePreviewKey, flags.showDetailedTranchePreview);
+    await prefs.setBool(_showEmergencyNukeButtonsKey, flags.showEmergencyNukeButtons);
+    await prefs.setBool(_showNetworkLatencyKey, flags.showNetworkLatency);
+    await prefs.setBool(_enableTradeCopierBroadcastKey, flags.enableTradeCopierBroadcast);
+  }
+}

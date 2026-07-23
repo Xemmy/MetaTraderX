@@ -7,6 +7,7 @@ import 'package:android_app/features/onboarding/screens/setup_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   const fakeSettings = BridgeSettings(
@@ -14,6 +15,13 @@ void main() {
     hmacSecret: 'test-secret',
     allowInsecureCertificates: false,
   );
+
+  setUp(() {
+    // FeatureFlagsNotifier reads SharedPreferences on first use (Settings
+    // tab / Dynamic Visibility Engine); avoid a MissingPluginException by
+    // giving it an empty (defaults-only) mock store.
+    SharedPreferences.setMockInitialValues(const {});
+  });
 
   // settingsProvider is overridden with resolved fake settings and
   // webSocketServiceProvider with an unconnected instance, so these tests
@@ -28,11 +36,11 @@ void main() {
     );
   }
 
-  testWidgets('Dashboard renders all required sections', (tester) async {
+  testWidgets('Dashboard tab renders all required sections', (tester) async {
     await tester.pumpWidget(appWithFakeSocket());
     await tester.pumpAndSettle();
 
-    expect(find.text('MetaTraderX'), findsOneWidget);
+    expect(find.text('Dashboard'), findsWidgets);
     expect(find.text('Disconnected'), findsOneWidget);
 
     // Mode Toggle
@@ -43,50 +51,47 @@ void main() {
     // arrived yet in this test (no live socket).
     expect(find.text('Waiting for account...'), findsOneWidget);
 
-    // Risk Presets
-    expect(find.text('0.5%'), findsOneWidget);
-    expect(find.text('1.0%'), findsOneWidget);
-    expect(find.text('2.0%'), findsOneWidget);
+    // No accounts known yet -- the AppBar's account selector shows its
+    // empty-state label instead of a dropdown.
+    expect(find.text('No accounts'), findsOneWidget);
 
-    // Tranche Breakdown Preview: no ACCOUNT_INFO has arrived yet (no live
-    // socket in this test), so it should show its waiting state rather
-    // than tranche rows. The 50/30/20 split math itself is covered by
-    // tranche_splitter_test.dart.
-    expect(find.text('Tranche Breakdown Preview'), findsOneWidget);
-    expect(find.text('Waiting for live account data...'), findsOneWidget);
-
-    // New Order FAB is present but disabled while disconnected.
-    expect(find.text('New Order'), findsOneWidget);
-    final fab = tester.widget<FloatingActionButton>(find.byType(FloatingActionButton));
-    expect(fab.onPressed, isNull);
-
-    // Emergency Actions & Basket Control, and Recent Activity below it: no
-    // TRADE_UPDATE has arrived yet (no live socket). Scroll further into the
-    // sliver's cache extent first -- both are below the fold.
-    await tester.drag(find.byType(ListView), const Offset(0, -1200));
+    // Emergency Actions & Basket Control is below the fold.
+    await tester.drag(find.byType(ListView).first, const Offset(0, -1200));
     await tester.pumpAndSettle();
     expect(find.text('Emergency Actions & Basket Control'), findsOneWidget);
     expect(find.text('Cancel Pendings'), findsOneWidget);
-
-    await tester.dragUntilVisible(
-      find.text('Recent Activity'),
-      find.byType(ListView),
-      const Offset(0, -300),
-    );
-    expect(find.text('Recent Activity'), findsOneWidget);
-    expect(find.text('No trade activity yet.'), findsOneWidget);
   });
 
-  testWidgets('Selecting a risk preset keeps the dashboard in a consistent state', (tester) async {
+  testWidgets('Bottom navigation switches between all 5 tabs', (tester) async {
     await tester.pumpWidget(appWithFakeSocket());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('2.0%'));
-    await tester.pump();
+    // The AppBar title tracks the active tab; content assertions use
+    // skipOffstage: false since PageView keeps the outgoing/incoming page
+    // briefly laid out (but geometrically off-canvas) during its
+    // transition animation, which the default offstage heuristic would
+    // otherwise filter out even once fully settled on the new page.
+    expect(find.text('Dashboard', skipOffstage: false), findsWidgets);
 
-    // Still no live balance, so the preview keeps showing its waiting state
-    // rather than crashing or showing stale data.
-    expect(find.text('Waiting for live account data...'), findsOneWidget);
+    await tester.tap(find.text('Execution'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Execution'), findsOneWidget);
+    expect(find.text('Order Breakdown', skipOffstage: false), findsOneWidget);
+
+    await tester.tap(find.text('Positions'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Positions'), findsOneWidget);
+    expect(find.text('No open positions.', skipOffstage: false), findsOneWidget);
+
+    await tester.tap(find.text('Activity'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Activity'), findsOneWidget);
+    expect(find.text('Execution Log', skipOffstage: false), findsOneWidget);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
+    expect(find.text('Trade Copier Broadcast', skipOffstage: false), findsOneWidget);
   });
 
   testWidgets('Shows the setup screen when no bridge settings are saved yet', (tester) async {

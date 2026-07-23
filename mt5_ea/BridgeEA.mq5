@@ -11,7 +11,13 @@
 //   - Newline-delimited JSON objects, shape {"type": "...", "payload": {...}}.
 //   - This hop is loopback-only and is NOT HMAC-signed or TLS-wrapped; the
 //     bridge signs/verifies HMAC only on the WSS hop to the Android client.
-//   - Outbound  : ACCOUNT_INFO (on connect), TICK (per changed quote),
+//   - On every fresh connect (initial or reconnect), the EA first sends a
+//     flat (non-enveloped) INIT handshake --
+//     {"action":"INIT","account_id":<ACCOUNT_LOGIN>,"broker":<TERMINAL_COMPANY>} --
+//     so the bridge's active_terminals registry can key this socket by
+//     account_id for multi-account routing and Trade Copier broadcast mode
+//     (see vps_bridge/src/tcp/tcpBridge.ts). ACCOUNT_INFO follows immediately after.
+//   - Outbound  : INIT (on connect, see above), ACCOUNT_INFO (on connect), TICK (per changed quote),
 //                 TRADE_UPDATE (fill/partial/close/reject/modify, with
 //                 tranche/profit/commission/swap/latencyMs), BASKET_STATUS
 //                 (periodic floating P&L snapshot while positions are open).
@@ -296,7 +302,10 @@ int OnInit()
    g_timeExit.Init(InpTimeExitEnabledDefault, InpTimeExitMaxMinutesDefault);
 
    if(ConnectBridge())
+   {
+      SendInit();
       SendAccountInfo();
+   }
 
    EventSetMillisecondTimer(MathMax(InpSocketPollMs, 10));
 
@@ -467,6 +476,7 @@ void TryReconnect()
    if(ConnectBridge())
    {
       g_reconnectDelayMs = InpReconnectBaseMs;
+      SendInit();
       SendAccountInfo();
    }
    else
@@ -1022,6 +1032,11 @@ int GetOrCreateATRHandle(string symbol)
 //+------------------------------------------------------------------+
 //| Dynamic lot sizing (risk % + tick value)                          |
 //+------------------------------------------------------------------+
+// Always reads THIS terminal's own local balance -- never a value passed in
+// from the bridge -- so a Trade Copier broadcast (CLAUDE.md "ensure the EA
+// handles localized risk calculation based on each account's specific
+// balance") lands each account at the correct lot size for its own equity,
+// even though every terminal received the identical risk_percent payload.
 double CalculateLotSize(string symbol, double riskPercent, double slDistancePrice)
 {
    double balance = AccountInfoDouble(ACCOUNT_BALANCE);
@@ -1263,6 +1278,22 @@ string BuildEnvelope(string type, string payloadJson)
 void SendAccountInfo()
 {
    SendLine(BuildEnvelope("ACCOUNT_INFO", BuildAccountInfoJson()));
+}
+
+// Initialization handshake (CLAUDE.md "multi-account routing"): the very
+// first line sent on a fresh TCP connection, authenticating this EA's
+// identity so vps_bridge's active_terminals registry can key routed
+// commands/broadcasts by account_id. Deliberately a flat {"action":...}
+// object -- not a {"type":...,"payload":...} envelope like every other
+// outbound message here -- since it's the pre-registration handshake the
+// bridge reads before it knows which terminal this socket belongs to.
+void SendInit()
+{
+   string json = StringFormat(
+      "{\"action\":\"INIT\",\"account_id\":%d,\"broker\":\"%s\"}",
+      (long)AccountInfoInteger(ACCOUNT_LOGIN),
+      JsonEscape(TerminalInfoString(TERMINAL_COMPANY)));
+   SendLine(json);
 }
 
 void SendTickUpdate(string symbol, double bid, double ask, int spreadPoints)

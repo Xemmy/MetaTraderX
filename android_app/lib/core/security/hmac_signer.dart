@@ -28,10 +28,16 @@ class HmacSigner {
   }
 
   /// Builds a fully-signed envelope ready to send over the WSS connection.
+  /// `accountId`/`broadcast` are multi-account routing metadata read by
+  /// vps_bridge's relay (src/relay.ts) -- they sit outside the signed
+  /// message (`type.timestamp.nonce.canonicalPayload`) the same way nonce
+  /// itself does, since they're routing instructions, not trade data.
   Map<String, Object?> signEnvelope({
     required String type,
     required Object? payload,
     int? timestamp,
+    String? accountId,
+    bool broadcast = false,
   }) {
     final ts = timestamp ?? DateTime.now().millisecondsSinceEpoch;
     final nonce = _nonceGenerator.generate();
@@ -48,6 +54,8 @@ class HmacSigner {
       'nonce': nonce,
       'signature': signature,
       'payload': payload,
+      if (accountId != null) 'accountId': accountId,
+      if (broadcast) 'broadcast': true,
     };
   }
 }

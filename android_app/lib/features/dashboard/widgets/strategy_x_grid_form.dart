@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/execute_order.dart';
 import '../../../core/network/connection_status.dart';
+import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/utils/grid_calculator.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
@@ -36,6 +37,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
 
   OrderSide _direction = OrderSide.buy;
   double _totalRiskPercent = 2.0;
+  bool _broadcast = false;
   String? _submitError;
   bool _submitting = false;
 
@@ -118,6 +120,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   Widget build(BuildContext context) {
     final state = ref.watch(dashboardProvider);
     final notifier = ref.read(dashboardProvider.notifier);
+    final enableBroadcast = ref.watch(featureFlagsProvider.select((f) => f.enableTradeCopierBroadcast));
     final plan = _computeGridPlan(state.balance);
     final blockedByEmptyPlan = plan != null && plan.levels.isEmpty;
 
@@ -217,8 +220,22 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               label: '${_totalRiskPercent.toStringAsFixed(1)}%',
               onChanged: (value) => setState(() => _totalRiskPercent = value),
             ),
+            if (enableBroadcast) ...[
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Broadcast to all accounts (Trade Copier)'),
+                subtitle: const Text('Deploys this grid to every connected MT5 terminal simultaneously.'),
+                value: _broadcast,
+                onChanged: (value) => setState(() => _broadcast = value),
+              ),
+            ],
             const SizedBox(height: 16),
-            _GridSummaryCard(plan: plan, requestedLevels: _gridLevels),
+            _GridSummaryCard(
+              plan: plan,
+              requestedLevels: _gridLevels,
+              showLevelDetail: ref.watch(featureFlagsProvider.select((f) => f.showDetailedTranchePreview)),
+            ),
             const SizedBox(height: 24),
             if (_submitError != null)
               Padding(
@@ -269,6 +286,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       gridLevels: gridLevels,
       outerSL: outerSL,
       totalRiskPercent: _totalRiskPercent,
+      broadcast: _broadcast,
     );
     if (confirmed != true || !context.mounted) return;
 
@@ -281,6 +299,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       gridLevels: gridLevels,
       outerSL: outerSL,
       totalRiskPercent: _totalRiskPercent,
+      broadcast: _broadcast,
     );
     if (!context.mounted) return;
     setState(() => _submitting = false);
@@ -289,7 +308,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       setState(() => _submitError = 'Grid was not sent -- check the connection.');
       return;
     }
-    Navigator.of(context).pop();
+    _rangeStartController.clear();
+    _rangeEndController.clear();
+    _outerSlController.clear();
   }
 
   Future<bool?> _showConfirmationDialog(
@@ -301,6 +322,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     required int gridLevels,
     required double outerSL,
     required double totalRiskPercent,
+    required bool broadcast,
   }) {
     return showDialog<bool>(
       context: context,
@@ -315,6 +337,14 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
             Text('Grid Levels: $gridLevels'),
             Text('Outer SL: $outerSL'),
             Text('Total Risk: ${totalRiskPercent.toStringAsFixed(1)}%'),
+            if (broadcast)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  'Broadcasting to ALL connected accounts (Trade Copier).',
+                  style: TextStyle(color: Theme.of(dialogContext).colorScheme.error, fontWeight: FontWeight.bold),
+                ),
+              ),
           ],
         ),
         actions: [
@@ -327,10 +357,11 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
 }
 
 class _GridSummaryCard extends StatelessWidget {
-  const _GridSummaryCard({required this.plan, required this.requestedLevels});
+  const _GridSummaryCard({required this.plan, required this.requestedLevels, this.showLevelDetail = true});
 
   final GridPlan? plan;
   final int? requestedLevels;
+  final bool showLevelDetail;
 
   @override
   Widget build(BuildContext context) {
@@ -366,25 +397,27 @@ class _GridSummaryCard extends StatelessWidget {
                   Text('${data.totalLots.toStringAsFixed(2)} Lots', style: theme.textTheme.titleSmall),
                 ],
               ),
-              const SizedBox(height: 8),
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                childrenPadding: const EdgeInsets.only(bottom: 8),
-                title: Text('Level Breakdown (${data.levels.length} of $requestedLevels)'),
-                children: [
-                  for (final level in data.levels)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(level.price.toStringAsFixed(5)),
-                          Text('${level.lots.toStringAsFixed(2)} Lots'),
-                        ],
+              if (showLevelDetail) ...[
+                const SizedBox(height: 8),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(bottom: 8),
+                  title: Text('Level Breakdown (${data.levels.length} of $requestedLevels)'),
+                  children: [
+                    for (final level in data.levels)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(level.price.toStringAsFixed(5)),
+                            Text('${level.lots.toStringAsFixed(2)} Lots'),
+                          ],
+                        ),
                       ),
-                    ),
-                ],
-              ),
+                  ],
+                ),
+              ],
               if (data.levels.isEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),

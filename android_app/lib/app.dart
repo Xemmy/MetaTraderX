@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/settings/settings_providers.dart';
-import 'features/dashboard/screens/dashboard_screen.dart';
+import 'features/main/screens/main_screen.dart';
 import 'features/onboarding/screens/setup_screen.dart';
 
 class MetaTraderXApp extends StatelessWidget {
@@ -38,7 +38,7 @@ class _AppRoot extends ConsumerWidget {
     return settingsAsync.when(
       loading: () => const _LoadingScreen(),
       error: (_, _) => const _LoadingScreen(),
-      data: (settings) => settings == null ? const SetupScreen() : const DashboardScreen(),
+      data: (settings) => settings == null ? const SetupScreen() : const MainScreen(),
     );
   }
 }

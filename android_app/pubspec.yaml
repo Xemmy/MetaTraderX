@@ -52,6 +52,10 @@ dependencies:
   # backgrounded for a configurable grace period
   flutter_foreground_task: ^9.2.2
 
+  # Local persistence for the Dynamic Visibility Engine's feature-flag
+  # switches (Settings tab)
+  shared_preferences: ^2.3.3
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -7,6 +7,10 @@ export interface SignedEnvelope {
   nonce: string;
   signature: string;
   payload: unknown;
+  /** Multi-account routing target; not covered by the signature (routing metadata, not trade data). */
+  accountId?: string;
+  /** Trade Copier mode: fan out to every connected terminal instead of routing to `accountId`. */
+  broadcast?: boolean;
 }
 
 export interface VerifyResult {

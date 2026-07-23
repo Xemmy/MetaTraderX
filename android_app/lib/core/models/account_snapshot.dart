@@ -1,0 +1,113 @@
+import 'basket_status.dart';
+import 'broker_profile.dart';
+import 'symbol_info.dart';
+import 'tick.dart';
+import 'trade_update.dart';
+
+/// Sentinel used by [AccountSnapshot.copyWith] to tell "no value passed,
+/// keep the current one" apart from "explicitly clear this to null".
+const Object _unset = Object();
+
+/// Per-account (per MT5 terminal) live snapshot -- one of these exists per
+/// `account_id` the bridge has ever relayed a broadcast for. The app keeps
+/// one per connected terminal so the Multi-Account Selector can switch the
+/// Dashboard/Positions/Activity tabs between them instantly, without
+/// waiting on a fresh broadcast (CLAUDE.md "simultaneous multi-account
+/// routing").
+class AccountSnapshot {
+  const AccountSnapshot({
+    this.detectedBrokerProfile,
+    this.brokerCompanyRaw,
+    this.balance,
+    this.equity,
+    this.spread,
+    this.currency,
+    this.symbolInfo,
+    this.latestTick,
+    this.recentTradeUpdates = const [],
+    this.basketStatus,
+    this.globalBreakevenEnabled = false,
+    this.basketTargetEnabled = false,
+    this.basketTargetMoney,
+    this.basketEquityTrailEnabled = false,
+    this.basketEquityTrailMoney,
+    this.timeExitEnabled = false,
+    this.timeExitMaxMinutes,
+  });
+
+  static const int maxRecentTradeUpdates = 50;
+
+  final BrokerProfile? detectedBrokerProfile;
+  final String? brokerCompanyRaw;
+  final double? balance;
+  final double? equity;
+  final double? spread;
+  final String? currency;
+  final SymbolInfo? symbolInfo;
+  final TickPayload? latestTick;
+
+  /// Newest first, capped at [maxRecentTradeUpdates]. Backs both the
+  /// Positions tab's fill history and the Activity tab's realized ledger.
+  final List<TradeUpdatePayload> recentTradeUpdates;
+
+  final BasketStatusPayload? basketStatus;
+  final bool globalBreakevenEnabled;
+  final bool basketTargetEnabled;
+  final double? basketTargetMoney;
+  final bool basketEquityTrailEnabled;
+  final double? basketEquityTrailMoney;
+  final bool timeExitEnabled;
+  final int? timeExitMaxMinutes;
+
+  AccountSnapshot copyWith({
+    BrokerProfile? detectedBrokerProfile,
+    String? brokerCompanyRaw,
+    double? balance,
+    double? equity,
+    double? spread,
+    String? currency,
+    SymbolInfo? symbolInfo,
+    TickPayload? latestTick,
+    List<TradeUpdatePayload>? recentTradeUpdates,
+    BasketStatusPayload? basketStatus,
+    bool? globalBreakevenEnabled,
+    bool? basketTargetEnabled,
+    Object? basketTargetMoney = _unset,
+    bool? basketEquityTrailEnabled,
+    Object? basketEquityTrailMoney = _unset,
+    bool? timeExitEnabled,
+    Object? timeExitMaxMinutes = _unset,
+  }) {
+    return AccountSnapshot(
+      detectedBrokerProfile: detectedBrokerProfile ?? this.detectedBrokerProfile,
+      brokerCompanyRaw: brokerCompanyRaw ?? this.brokerCompanyRaw,
+      balance: balance ?? this.balance,
+      equity: equity ?? this.equity,
+      spread: spread ?? this.spread,
+      currency: currency ?? this.currency,
+      symbolInfo: symbolInfo ?? this.symbolInfo,
+      latestTick: latestTick ?? this.latestTick,
+      recentTradeUpdates: recentTradeUpdates ?? this.recentTradeUpdates,
+      basketStatus: basketStatus ?? this.basketStatus,
+      globalBreakevenEnabled: globalBreakevenEnabled ?? this.globalBreakevenEnabled,
+      basketTargetEnabled: basketTargetEnabled ?? this.basketTargetEnabled,
+      basketTargetMoney: identical(basketTargetMoney, _unset) ? this.basketTargetMoney : basketTargetMoney as double?,
+      basketEquityTrailEnabled: basketEquityTrailEnabled ?? this.basketEquityTrailEnabled,
+      basketEquityTrailMoney: identical(basketEquityTrailMoney, _unset)
+          ? this.basketEquityTrailMoney
+          : basketEquityTrailMoney as double?,
+      timeExitEnabled: timeExitEnabled ?? this.timeExitEnabled,
+      timeExitMaxMinutes: identical(timeExitMaxMinutes, _unset) ? this.timeExitMaxMinutes : timeExitMaxMinutes as int?,
+    );
+  }
+
+  /// Label for the AppBar account dropdown: the detected broker name (or
+  /// raw company string when unrecognized), falling back to the
+  /// account_id itself while still waiting for the first ACCOUNT_INFO.
+  String displayLabel(String accountId) {
+    final broker = detectedBrokerProfile == null
+        ? null
+        : (detectedBrokerProfile == BrokerProfile.unknown ? brokerCompanyRaw : detectedBrokerProfile!.displayName);
+    return broker == null ? accountId : '$broker ($accountId)';
+  }
+}

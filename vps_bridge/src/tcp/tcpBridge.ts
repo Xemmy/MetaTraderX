@@ -4,28 +4,57 @@ import { createLogger } from "../logger";
 
 const logger = createLogger("tcp");
 
-export type TcpMessageHandler = (message: unknown) => void;
+export type TcpMessageHandler = (accountId: string, message: unknown) => void;
+export type TerminalConnectedHandler = (accountId: string, broker: string) => void;
+export type TerminalDisconnectedHandler = (accountId: string) => void;
 
 const RECONNECT_BASE_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 15000;
 
+interface TerminalConnection {
+  socket: Socket;
+  buffer: string;
+  accountId?: string;
+  broker?: string;
+}
+
 /**
- * TCP server the MT5 EA connects into as a client (127.0.0.1:5555, loopback
- * only). Messages are newline-delimited JSON. If the listener itself fails
- * (e.g. EADDRINUSE) it retries with exponential backoff; if the EA drops
- * its connection, a new one is simply accepted when the EA reconnects.
+ * TCP server the MT5 EA(s) connect into as clients (127.0.0.1:5555,
+ * loopback only). Messages are newline-delimited JSON. Multiple EA
+ * instances -- one per MT5 terminal/account -- can be connected
+ * simultaneously; each is identified by the `account_id` it sends in its
+ * INIT handshake ({"action":"INIT","account_id":N,"broker":"..."}), which
+ * must be the first message on a new connection. Everything after that is
+ * routed (`sendToAccount`) or fanned out (`broadcastToAll`, Trade Copier
+ * mode) by that account_id.
+ *
+ * If the listener itself fails (e.g. EADDRINUSE) it retries with
+ * exponential backoff; a per-terminal disconnect just removes that one
+ * entry from `active_terminals` and waits for its own reconnect.
  */
 export class TcpBridgeServer {
   private server?: Server;
-  private eaSocket?: Socket;
-  private buffer = "";
+
+  /** account_id -> connection. This is the "active_terminals" registry (CLAUDE.md multi-account routing). */
+  private readonly activeTerminals = new Map<string, TerminalConnection>();
+
   private messageHandler?: TcpMessageHandler;
+  private connectedHandler?: TerminalConnectedHandler;
+  private disconnectedHandler?: TerminalDisconnectedHandler;
   private reconnectDelay = RECONNECT_BASE_DELAY_MS;
   private reconnectTimer?: NodeJS.Timeout;
   private stopped = false;
 
   onMessage(handler: TcpMessageHandler): void {
     this.messageHandler = handler;
+  }
+
+  onTerminalConnected(handler: TerminalConnectedHandler): void {
+    this.connectedHandler = handler;
+  }
+
+  onTerminalDisconnected(handler: TerminalDisconnectedHandler): void {
+    this.disconnectedHandler = handler;
   }
 
   start(): void {
@@ -36,22 +65,49 @@ export class TcpBridgeServer {
   stop(): void {
     this.stopped = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    this.eaSocket?.destroy();
+    for (const conn of this.activeTerminals.values()) conn.socket.destroy();
+    this.activeTerminals.clear();
     this.server?.close();
   }
 
-  /** Forward a message to the connected EA. Returns false if no EA is currently connected. */
-  send(message: unknown): boolean {
-    if (!this.eaSocket || this.eaSocket.destroyed) {
-      logger.warn("Cannot send to EA: no active connection");
+  /** Forward a message to one specific terminal by account_id. Returns false if that terminal isn't connected. */
+  sendToAccount(accountId: string, message: unknown): boolean {
+    const conn = this.activeTerminals.get(accountId);
+    if (!conn || conn.socket.destroyed) {
+      logger.warn("Cannot send: terminal not connected", { accountId });
       return false;
     }
-    this.eaSocket.write(`${JSON.stringify(message)}\n`);
+    conn.socket.write(`${JSON.stringify(message)}\n`);
     return true;
   }
 
-  isConnected(): boolean {
-    return Boolean(this.eaSocket && !this.eaSocket.destroyed);
+  /**
+   * Trade Copier broadcast mode: dispatch the same payload to every
+   * authenticated terminal simultaneously. Each EA recalculates its own
+   * lot size from its own local account balance, so this is safe across
+   * accounts of differing sizes.
+   */
+  broadcastToAll(message: unknown): number {
+    let sent = 0;
+    const line = `${JSON.stringify(message)}\n`;
+    for (const conn of this.activeTerminals.values()) {
+      if (conn.socket.destroyed) continue;
+      conn.socket.write(line);
+      sent++;
+    }
+    return sent;
+  }
+
+  isConnected(accountId?: string): boolean {
+    if (accountId) {
+      const conn = this.activeTerminals.get(accountId);
+      return Boolean(conn && !conn.socket.destroyed);
+    }
+    return this.activeTerminals.size > 0;
+  }
+
+  listAccountIds(): string[] {
+    return [...this.activeTerminals.keys()];
   }
 
   private listen(): void {
@@ -78,45 +134,93 @@ export class TcpBridgeServer {
   }
 
   private handleEaConnection(socket: Socket): void {
-    if (this.eaSocket && !this.eaSocket.destroyed) {
-      logger.warn("Replacing existing EA connection with new one");
-      this.eaSocket.destroy();
-    }
-
-    this.eaSocket = socket;
-    this.buffer = "";
+    const conn: TerminalConnection = { socket, buffer: "" };
     socket.setKeepAlive(true, 5000);
     socket.setNoDelay(true);
-    logger.info("EA connected", { remoteAddress: socket.remoteAddress, remotePort: socket.remotePort });
+    logger.info("EA socket connected, awaiting INIT", {
+      remoteAddress: socket.remoteAddress,
+      remotePort: socket.remotePort,
+    });
 
-    socket.on("data", (chunk) => this.handleData(chunk));
+    socket.on("data", (chunk) => this.handleData(conn, chunk));
 
     socket.on("close", () => {
-      logger.warn("EA disconnected");
-      if (this.eaSocket === socket) this.eaSocket = undefined;
+      if (conn.accountId) {
+        const current = this.activeTerminals.get(conn.accountId);
+        if (current?.socket === socket) {
+          this.activeTerminals.delete(conn.accountId);
+          this.disconnectedHandler?.(conn.accountId);
+        }
+        logger.warn("EA terminal disconnected", { accountId: conn.accountId });
+      } else {
+        logger.warn("EA socket disconnected before INIT");
+      }
     });
 
     socket.on("error", (err) => {
-      logger.warn("EA socket error", { error: err.message });
+      logger.warn("EA socket error", { accountId: conn.accountId, error: err.message });
     });
   }
 
-  private handleData(chunk: Buffer): void {
-    this.buffer += chunk.toString("utf8");
+  private handleData(conn: TerminalConnection, chunk: Buffer): void {
+    conn.buffer += chunk.toString("utf8");
     let newlineIndex: number;
-    while ((newlineIndex = this.buffer.indexOf("\n")) >= 0) {
-      const line = this.buffer.slice(0, newlineIndex).trim();
-      this.buffer = this.buffer.slice(newlineIndex + 1);
-      if (line) this.parseAndEmit(line);
+    while ((newlineIndex = conn.buffer.indexOf("\n")) >= 0) {
+      const line = conn.buffer.slice(0, newlineIndex).trim();
+      conn.buffer = conn.buffer.slice(newlineIndex + 1);
+      if (line) this.parseAndEmit(conn, line);
     }
   }
 
-  private parseAndEmit(line: string): void {
+  private parseAndEmit(conn: TerminalConnection, line: string): void {
+    let message: unknown;
     try {
-      const message = JSON.parse(line);
-      this.messageHandler?.(message);
+      message = JSON.parse(line);
     } catch {
       logger.warn("Discarding malformed message from EA", { raw: line.slice(0, 200) });
+      return;
     }
+
+    if (!conn.accountId) {
+      if (isInitHandshake(message)) {
+        this.registerTerminal(conn, message);
+      } else {
+        logger.warn("Discarding message from unregistered terminal (expected INIT first)", { message });
+      }
+      return;
+    }
+
+    this.messageHandler?.(conn.accountId, message);
   }
+
+  private registerTerminal(conn: TerminalConnection, init: InitHandshake): void {
+    const accountId = String(init.account_id);
+    const existing = this.activeTerminals.get(accountId);
+    if (existing && existing.socket !== conn.socket) {
+      logger.warn("Replacing existing terminal connection with new one", { accountId });
+      existing.socket.destroy();
+    }
+
+    conn.accountId = accountId;
+    conn.broker = init.broker;
+    this.activeTerminals.set(accountId, conn);
+    logger.info("EA terminal authenticated", { accountId, broker: init.broker });
+    this.connectedHandler?.(accountId, init.broker);
+  }
+}
+
+interface InitHandshake {
+  action: "INIT";
+  account_id: number | string;
+  broker: string;
+}
+
+function isInitHandshake(value: unknown): value is InitHandshake {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    candidate.action === "INIT" &&
+    (typeof candidate.account_id === "number" || typeof candidate.account_id === "string") &&
+    typeof candidate.broker === "string"
+  );
 }

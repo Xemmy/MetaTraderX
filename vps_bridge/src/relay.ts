@@ -10,7 +10,16 @@ interface EaEnvelope {
   payload: unknown;
 }
 
-/** Glues the Android-facing WSS server to the EA-facing TCP bridge. */
+/**
+ * Glues the Android-facing WSS server to the EA-facing TCP bridge, with
+ * multi-account routing (CLAUDE.md "simultaneous multi-account routing")
+ * and Trade Copier broadcast mode layered on top:
+ *   - `broadcast: true` on the incoming envelope fans the command out to
+ *     every connected MT5 terminal at once.
+ *   - Otherwise `accountId` picks a single terminal to route to.
+ *   - If neither is present and exactly one terminal is connected, it's
+ *     routed there (single-account setups don't need to specify it).
+ */
 export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): void {
   const forwardedToEa: MessageType[] = [
     "EXECUTE_ORDER",
@@ -27,23 +36,55 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
   ];
 
   wsServer.onMessage((type, payload, meta) => {
-    if (forwardedToEa.includes(type)) {
-      const delivered = tcpBridge.send({ type, payload, timestamp: meta.timestamp });
-      if (!delivered) {
-        logger.error(`Failed to deliver ${type}: EA not connected`, { clientId: meta.clientId });
-      }
-    } else {
+    if (!forwardedToEa.includes(type)) {
       logger.debug("Received message not forwarded to EA", { type, clientId: meta.clientId });
+      return;
+    }
+
+    const message = { type, payload, timestamp: meta.timestamp };
+
+    if (meta.broadcast) {
+      const count = tcpBridge.broadcastToAll(message);
+      logger.info(`Broadcast ${type} to ${count} terminal(s) (Trade Copier)`, { clientId: meta.clientId });
+      return;
+    }
+
+    const accountId = meta.accountId ?? resolveImplicitAccountId(tcpBridge);
+    if (!accountId) {
+      logger.error(`Failed to deliver ${type}: no accountId given and multiple/no terminals connected`, {
+        clientId: meta.clientId,
+        connectedTerminals: tcpBridge.listAccountIds(),
+      });
+      return;
+    }
+
+    const delivered = tcpBridge.sendToAccount(accountId, message);
+    if (!delivered) {
+      logger.error(`Failed to deliver ${type}: terminal ${accountId} not connected`, { clientId: meta.clientId });
     }
   });
 
-  tcpBridge.onMessage((message) => {
+  tcpBridge.onMessage((accountId, message) => {
     if (isEaEnvelope(message)) {
-      wsServer.broadcast(message.type, message.payload);
+      wsServer.broadcast(message.type, message.payload, accountId);
     } else {
-      logger.warn("Discarding malformed EA message", { message });
+      logger.warn("Discarding malformed EA message", { accountId, message });
     }
   });
+
+  tcpBridge.onTerminalConnected((accountId, broker) => {
+    logger.info("Terminal registered", { accountId, broker, activeTerminals: tcpBridge.listAccountIds().length });
+  });
+
+  tcpBridge.onTerminalDisconnected((accountId) => {
+    logger.info("Terminal unregistered", { accountId, activeTerminals: tcpBridge.listAccountIds().length });
+  });
+}
+
+/** Single-terminal convenience: no need for the app to send accountId when there's only one MT5 connected. */
+function resolveImplicitAccountId(tcpBridge: TcpBridgeServer): string | undefined {
+  const ids = tcpBridge.listAccountIds();
+  return ids.length === 1 ? ids[0] : undefined;
 }
 
 function isEaEnvelope(message: unknown): message is EaEnvelope {

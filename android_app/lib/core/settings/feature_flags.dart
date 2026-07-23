@@ -1,0 +1,57 @@
+/// Dynamic Visibility Engine flags (CLAUDE.md Phase 2): reactive boolean
+/// switches, configured on the Settings tab, that show/hide whole widget
+/// blocks on the Dashboard and Execution tabs to reclaim screen real
+/// estate and reduce cognitive load for traders who don't use a given
+/// feature.
+class FeatureFlags {
+  const FeatureFlags({
+    this.showPricePointsCalc = true,
+    this.showStrategyXMode = true,
+    this.showDetailedTranchePreview = true,
+    this.showEmergencyNukeButtons = true,
+    this.showNetworkLatency = true,
+    this.enableTradeCopierBroadcast = false,
+  });
+
+  /// Execution tab: the Price <-> Points calculator card.
+  final bool showPricePointsCalc;
+
+  /// Execution tab: the Manual Order vs. Strategy X Grid toggle and its
+  /// grid-deploy form. Off collapses Execution to manual orders only.
+  final bool showStrategyXMode;
+
+  /// Execution tab: the per-tranche (A/B/C) lot breakdown inside the Order
+  /// Summary / Grid Summary cards.
+  final bool showDetailedTranchePreview;
+
+  /// Dashboard tab: CLOSE_ALL / NUKE_ALL / SCALE_OUT basket controls.
+  final bool showEmergencyNukeButtons;
+
+  /// Dashboard tab: the live latency (ms) figure next to the VPS
+  /// connection status indicator.
+  final bool showNetworkLatency;
+
+  /// Execution tab: shows the "Broadcast to all accounts" switch that
+  /// sends EXECUTE_ORDER/DEPLOY_STRATEGY_X with `broadcast: true` (Trade
+  /// Copier mode, vps_bridge/src/relay.ts) instead of routing to the
+  /// selected account only.
+  final bool enableTradeCopierBroadcast;
+
+  FeatureFlags copyWith({
+    bool? showPricePointsCalc,
+    bool? showStrategyXMode,
+    bool? showDetailedTranchePreview,
+    bool? showEmergencyNukeButtons,
+    bool? showNetworkLatency,
+    bool? enableTradeCopierBroadcast,
+  }) {
+    return FeatureFlags(
+      showPricePointsCalc: showPricePointsCalc ?? this.showPricePointsCalc,
+      showStrategyXMode: showStrategyXMode ?? this.showStrategyXMode,
+      showDetailedTranchePreview: showDetailedTranchePreview ?? this.showDetailedTranchePreview,
+      showEmergencyNukeButtons: showEmergencyNukeButtons ?? this.showEmergencyNukeButtons,
+      showNetworkLatency: showNetworkLatency ?? this.showNetworkLatency,
+      enableTradeCopierBroadcast: enableTradeCopierBroadcast ?? this.enableTradeCopierBroadcast,
+    );
+  }
+}

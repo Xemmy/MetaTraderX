@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/account_info.dart';
+import '../../../core/models/account_snapshot.dart';
 import '../../../core/models/basket_control.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/bridge_inbound_message.dart';
@@ -19,9 +20,14 @@ import '../../../core/network/websocket_service.dart';
 import '../../../core/security/nonce_generator.dart';
 import 'dashboard_state.dart';
 
-/// Bridges the raw WebSocketService streams into UI-friendly dashboard
-/// state, and exposes the user-driven selections (mode, risk). The broker
-/// profile is auto-detected from ACCOUNT_INFO broadcasts, not user-driven.
+/// Bridges the raw WebSocketService streams into UI-friendly, multi-account
+/// dashboard state, and exposes the user-driven selections (mode, risk,
+/// selected account). The broker profile is auto-detected from ACCOUNT_INFO
+/// broadcasts, not user-driven. Every broadcast the bridge relays now
+/// carries an `accountId` tag (see BridgeBroadcastMessage) identifying
+/// which MT5 terminal it came from -- this notifier fans updates out into
+/// [DashboardState.accounts] by that key instead of a single flat snapshot
+/// (CLAUDE.md "simultaneous multi-account routing").
 class DashboardNotifier extends StateNotifier<DashboardState> {
   DashboardNotifier(this._webSocketService, {NonceGenerator? nonceGenerator})
       : _nonceGenerator = nonceGenerator ?? NonceGenerator(),
@@ -33,6 +39,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       state = state.copyWith(lastConnectionError: error);
     });
     _messageSubscription = _webSocketService.messages.listen(_handleMessage);
+    _latencySubscription = _webSocketService.latencyStream.listen((ms) {
+      state = state.copyWith(latencyMs: ms);
+    });
   }
 
   final WebSocketService _webSocketService;
@@ -40,6 +49,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   late final StreamSubscription<dynamic> _statusSubscription;
   late final StreamSubscription<dynamic> _errorSubscription;
   late final StreamSubscription<dynamic> _messageSubscription;
+  late final StreamSubscription<dynamic> _latencySubscription;
 
   void setMode(TradeMode mode) => state = state.copyWith(mode: mode);
 
@@ -47,11 +57,22 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
 
   void dismissOrderFeedback() => state = state.copyWith(lastOrderFeedback: null);
 
-  /// Force-closes a position this EA owns (used for the "Close Runner"
-  /// action -- restricted to tranche C rows at the UI level, not the wire
-  /// level). Returns false without sending if there is no live connection.
-  bool closeRunner(int ticket) {
-    final sent = _webSocketService.sendClosePosition(ClosePositionPayload(ticket: ticket).toJson());
+  /// Switches which account's data the Dashboard/Execution/Positions/
+  /// Activity tabs display (Multi-Account Selector, AppBar dropdown).
+  void selectAccount(String accountId) {
+    if (!state.accounts.containsKey(accountId)) return;
+    state = state.copyWith(selectedAccountId: accountId);
+  }
+
+  /// Force-closes any position this EA owns (CLOSE_POSITION isn't
+  /// tranche-restricted on the wire; see ClosePositionPayload). Used by
+  /// the Positions tab's swipe-to-close for any tranche row. Returns
+  /// false without sending if there is no live connection.
+  bool closePosition(int ticket) {
+    final sent = _webSocketService.sendClosePosition(
+      ClosePositionPayload(ticket: ticket).toJson(),
+      accountId: state.selectedAccountId,
+    );
     if (!sent) {
       state = state.copyWith(
         lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
@@ -60,38 +81,52 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     return sent;
   }
 
+  /// Alias kept for the Dashboard tab's Recent Activity panel, which only
+  /// ever exposes this action for Runner (tranche C) rows at the UI level.
+  bool closeRunner(int ticket) => closePosition(ticket);
+
   /// Toggles the EA's GlobalBreakevenManager. Updates state optimistically;
   /// the next BASKET_STATUS broadcast reconciles it with the EA's actual state.
   void setGlobalBreakeven(bool enabled) {
-    final sent = _webSocketService.sendSetGlobalBreakeven(SetGlobalBreakevenPayload(enabled: enabled).toJson());
+    final accountId = state.selectedAccountId;
+    final sent = _webSocketService.sendSetGlobalBreakeven(
+      SetGlobalBreakevenPayload(enabled: enabled).toJson(),
+      accountId: accountId,
+    );
     if (!sent) {
       state = state.copyWith(
         lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
       );
       return;
     }
-    state = state.copyWith(globalBreakevenEnabled: enabled);
+    if (accountId != null) _updateAccount(accountId, (s) => s.copyWith(globalBreakevenEnabled: enabled));
   }
 
   /// Cancels every pending order this EA owns. Returns false without
   /// sending if there is no live connection.
-  bool cancelPendings() => _sendOrReportDisconnected(_webSocketService.sendCancelPendings);
+  bool cancelPendings() =>
+      _sendOrReportDisconnected(() => _webSocketService.sendCancelPendings(accountId: state.selectedAccountId));
 
   /// Force-closes every open position this EA owns.
-  bool closeAllPositions() => _sendOrReportDisconnected(_webSocketService.sendCloseAll);
+  bool closeAllPositions() =>
+      _sendOrReportDisconnected(() => _webSocketService.sendCloseAll(accountId: state.selectedAccountId));
 
   /// CANCEL_PENDINGS + CLOSE_ALL in one call -- the whole-basket kill switch.
-  bool nukeAll() => _sendOrReportDisconnected(_webSocketService.sendNukeAll);
+  bool nukeAll() => _sendOrReportDisconnected(() => _webSocketService.sendNukeAll(accountId: state.selectedAccountId));
 
   /// Arms/disarms the EA's basket-target auto-flatten rule. Updates state
   /// optimistically -- there is no broadcast that reconciles this back (see
-  /// DashboardState.basketTargetEnabled's doc comment).
+  /// AccountSnapshot.basketTargetEnabled's doc comment).
   bool setBasketTarget({required bool enabled, double? targetMoney}) {
+    final accountId = state.selectedAccountId;
     final sent = _sendOrReportDisconnected(
-      () => _webSocketService.sendSetBasketTarget(SetBasketTargetPayload(enabled: enabled, targetMoney: targetMoney).toJson()),
+      () => _webSocketService.sendSetBasketTarget(
+        SetBasketTargetPayload(enabled: enabled, targetMoney: targetMoney).toJson(),
+        accountId: accountId,
+      ),
     );
-    if (sent) {
-      state = state.copyWith(basketTargetEnabled: enabled, basketTargetMoney: targetMoney);
+    if (sent && accountId != null) {
+      _updateAccount(accountId, (s) => s.copyWith(basketTargetEnabled: enabled, basketTargetMoney: targetMoney));
     }
     return sent;
   }
@@ -99,28 +134,38 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// Arms/disarms the EA's basket equity-trail auto-flatten rule. Same
   /// optimistic-state caveat as [setBasketTarget].
   bool setBasketEquityTrail({required bool enabled, double? trailMoney}) {
+    final accountId = state.selectedAccountId;
     final sent = _sendOrReportDisconnected(
-      () => _webSocketService
-          .sendSetBasketEquityTrail(SetBasketEquityTrailPayload(enabled: enabled, trailMoney: trailMoney).toJson()),
+      () => _webSocketService.sendSetBasketEquityTrail(
+        SetBasketEquityTrailPayload(enabled: enabled, trailMoney: trailMoney).toJson(),
+        accountId: accountId,
+      ),
     );
-    if (sent) {
-      state = state.copyWith(basketEquityTrailEnabled: enabled, basketEquityTrailMoney: trailMoney);
+    if (sent && accountId != null) {
+      _updateAccount(
+        accountId,
+        (s) => s.copyWith(basketEquityTrailEnabled: enabled, basketEquityTrailMoney: trailMoney),
+      );
     }
     return sent;
   }
 
   /// One-shot: partially closes [percent] of every open position's volume.
-  bool scaleOut(double percent) =>
-      _sendOrReportDisconnected(() => _webSocketService.sendScaleOut(ScaleOutPayload(percent: percent).toJson()));
+  bool scaleOut(double percent) => _sendOrReportDisconnected(
+        () => _webSocketService.sendScaleOut(ScaleOutPayload(percent: percent).toJson(), accountId: state.selectedAccountId),
+      );
 
   /// Arms/disarms the EA's per-position max-age auto-close rule.
   bool setTimeExitRule({required bool enabled, int? maxMinutesOpen}) {
+    final accountId = state.selectedAccountId;
     final sent = _sendOrReportDisconnected(
-      () => _webSocketService
-          .sendSetTimeExitRule(SetTimeExitRulePayload(enabled: enabled, maxMinutesOpen: maxMinutesOpen).toJson()),
+      () => _webSocketService.sendSetTimeExitRule(
+        SetTimeExitRulePayload(enabled: enabled, maxMinutesOpen: maxMinutesOpen).toJson(),
+        accountId: accountId,
+      ),
     );
-    if (sent) {
-      state = state.copyWith(timeExitEnabled: enabled, timeExitMaxMinutes: maxMinutesOpen);
+    if (sent && accountId != null) {
+      _updateAccount(accountId, (s) => s.copyWith(timeExitEnabled: enabled, timeExitMaxMinutes: maxMinutesOpen));
     }
     return sent;
   }
@@ -135,9 +180,14 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     return sent;
   }
 
-  /// Signs and sends an EXECUTE_ORDER envelope. Returns the generated
-  /// orderId so the caller can correlate it against later ACK/ERROR/
-  /// TRADE_UPDATE messages, or null if there is no live connection.
+  /// Signs and sends an EXECUTE_ORDER envelope. `broadcast: true` (Trade
+  /// Copier mode, gated by the Settings tab's enableTradeCopierBroadcast
+  /// flag) fans this order out to every connected MT5 terminal instead of
+  /// routing it to the currently selected account -- each EA recalculates
+  /// its own lot size from its own local balance, so this is safe across
+  /// accounts of differing sizes. Returns the generated orderId so the
+  /// caller can correlate it against later ACK/ERROR/TRADE_UPDATE
+  /// messages, or null if there is no live connection.
   String? submitOrder({
     required String symbol,
     required OrderSide side,
@@ -145,6 +195,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     required double stopLoss,
     double? takeProfit,
     String? comment,
+    bool broadcast = false,
   }) {
     final orderId = _nonceGenerator.generate();
     final payload = ExecuteOrderPayload(
@@ -156,7 +207,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       takeProfit: takeProfit,
       comment: comment,
     );
-    final sent = _webSocketService.sendExecuteOrder(payload.toJson());
+    final sent = _webSocketService.sendExecuteOrder(
+      payload.toJson(),
+      accountId: broadcast ? null : state.selectedAccountId,
+      broadcast: broadcast,
+    );
     if (!sent) {
       state = state.copyWith(
         lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
@@ -166,9 +221,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     return orderId;
   }
 
-  /// Signs and sends a DEPLOY_STRATEGY_X envelope. Returns the generated
-  /// deployId so the caller can correlate it against later ACK/ERROR/
-  /// TRADE_UPDATE messages, or null if there is no live connection.
+  /// Signs and sends a DEPLOY_STRATEGY_X envelope. `broadcast: true` fans
+  /// the grid deploy out to every connected terminal, same as
+  /// [submitOrder]. Returns the generated deployId so the caller can
+  /// correlate it against later ACK/ERROR/TRADE_UPDATE messages, or null
+  /// if there is no live connection.
   String? deployStrategyXGrid({
     required String symbol,
     required OrderSide direction,
@@ -177,6 +234,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     required int gridLevels,
     required double outerSL,
     required double totalRiskPercent,
+    bool broadcast = false,
   }) {
     final deployId = _nonceGenerator.generate();
     final payload = DeployStrategyXPayload(
@@ -189,7 +247,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       outerSL: outerSL,
       totalRiskPercent: totalRiskPercent,
     );
-    final sent = _webSocketService.sendDeployStrategyX(payload.toJson());
+    final sent = _webSocketService.sendDeployStrategyX(
+      payload.toJson(),
+      accountId: broadcast ? null : state.selectedAccountId,
+      broadcast: broadcast,
+    );
     if (!sent) {
       state = state.copyWith(
         lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
@@ -201,30 +263,41 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
 
   void _handleMessage(BridgeInboundMessage message) {
     switch (message) {
-      case BridgeBroadcastMessage(:final type, :final payload) when type == MessageType.accountInfo:
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.accountInfo:
         final info = AccountInfoPayload.fromJson(payload);
-        state = state.copyWith(
-          balance: info.balance,
-          equity: info.equity,
-          spread: info.spread,
-          currency: info.currency,
-          symbolInfo: info.symbolInfo,
-          detectedBrokerProfile: BrokerProfile.fromAccountCompany(info.broker),
-          brokerCompanyRaw: info.broker,
+        final id = _resolveAccountId(accountId ?? info.accountId);
+        _updateAccount(
+          id,
+          (s) => s.copyWith(
+            balance: info.balance,
+            equity: info.equity,
+            spread: info.spread,
+            currency: info.currency,
+            symbolInfo: info.symbolInfo,
+            detectedBrokerProfile: BrokerProfile.fromAccountCompany(info.broker),
+            brokerCompanyRaw: info.broker,
+          ),
         );
-      case BridgeBroadcastMessage(:final type, :final payload) when type == MessageType.tick:
-        state = state.copyWith(latestTick: TickPayload.fromJson(payload));
-      case BridgeBroadcastMessage(:final type, :final payload) when type == MessageType.tradeUpdate:
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.tick:
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(latestTick: TickPayload.fromJson(payload)));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.tradeUpdate:
         final update = TradeUpdatePayload.fromJson(payload);
-        final updated = [update, ...state.recentTradeUpdates];
-        state = state.copyWith(
-          recentTradeUpdates: updated.length > DashboardState.maxRecentTradeUpdates
-              ? updated.sublist(0, DashboardState.maxRecentTradeUpdates)
-              : updated,
+        final id = _resolveAccountId(accountId);
+        final current = state.accounts[id] ?? const AccountSnapshot();
+        final updated = [update, ...current.recentTradeUpdates];
+        _updateAccount(
+          id,
+          (s) => s.copyWith(
+            recentTradeUpdates:
+                updated.length > DashboardState.maxRecentTradeUpdates ? updated.sublist(0, DashboardState.maxRecentTradeUpdates) : updated,
+          ),
         );
-      case BridgeBroadcastMessage(:final type, :final payload) when type == MessageType.basketStatus:
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.basketStatus:
         final basketStatus = BasketStatusPayload.fromJson(payload);
-        state = state.copyWith(basketStatus: basketStatus, globalBreakevenEnabled: basketStatus.breakevenEnabled);
+        _updateAccount(
+          _resolveAccountId(accountId),
+          (s) => s.copyWith(basketStatus: basketStatus, globalBreakevenEnabled: basketStatus.breakevenEnabled),
+        );
       case AckMessage(:final ackType):
         state = state.copyWith(
           lastOrderFeedback: OrderFeedback(success: true, message: ackType == null ? 'Order accepted' : '$ackType accepted'),
@@ -239,11 +312,34 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     }
   }
 
+  /// Broadcasts always carry `accountId` from a current-build bridge; the
+  /// fallback path only matters against an older/legacy bridge that
+  /// doesn't tag broadcasts yet, in which case every account's data would
+  /// collapse onto one synthetic key -- correct for the common single-EA
+  /// setup, and at least consistent (not silently dropped) for multi-EA.
+  static const _legacyFallbackAccountId = 'default';
+
+  String _resolveAccountId(String? explicit) => explicit ?? _legacyFallbackAccountId;
+
+  void _updateAccount(String accountId, AccountSnapshot Function(AccountSnapshot) update) {
+    final current = state.accounts[accountId] ?? const AccountSnapshot();
+    final accounts = Map<String, AccountSnapshot>.from(state.accounts);
+    accounts[accountId] = update(current);
+    state = state.copyWith(
+      accounts: accounts,
+      // First account ever seen becomes the initial selection; later
+      // accounts joining (a second MT5 terminal connecting) don't yank
+      // the trader's current view out from under them.
+      selectedAccountId: state.selectedAccountId ?? accountId,
+    );
+  }
+
   @override
   void dispose() {
     _statusSubscription.cancel();
     _errorSubscription.cancel();
     _messageSubscription.cancel();
+    _latencySubscription.cancel();
     super.dispose();
   }
 }

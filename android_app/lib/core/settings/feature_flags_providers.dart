@@ -1,0 +1,40 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'feature_flags.dart';
+import 'feature_flags_repository.dart';
+
+final featureFlagsRepositoryProvider = Provider<FeatureFlagsRepository>((ref) => FeatureFlagsRepository());
+
+/// Reactive Dynamic Visibility Engine state (CLAUDE.md Phase 2). Starts
+/// with defaults and loads the persisted values asynchronously; every
+/// setter both updates state immediately (so the UI reacts instantly) and
+/// persists in the background.
+final featureFlagsProvider = StateNotifierProvider<FeatureFlagsNotifier, FeatureFlags>((ref) {
+  return FeatureFlagsNotifier(ref.watch(featureFlagsRepositoryProvider));
+});
+
+class FeatureFlagsNotifier extends StateNotifier<FeatureFlags> {
+  FeatureFlagsNotifier(this._repository) : super(const FeatureFlags()) {
+    _load();
+  }
+
+  final FeatureFlagsRepository _repository;
+
+  Future<void> _load() async {
+    state = await _repository.load();
+  }
+
+  void setShowPricePointsCalc(bool value) => _update(state.copyWith(showPricePointsCalc: value));
+  void setShowStrategyXMode(bool value) => _update(state.copyWith(showStrategyXMode: value));
+  void setShowDetailedTranchePreview(bool value) => _update(state.copyWith(showDetailedTranchePreview: value));
+  void setShowEmergencyNukeButtons(bool value) => _update(state.copyWith(showEmergencyNukeButtons: value));
+  void setShowNetworkLatency(bool value) => _update(state.copyWith(showNetworkLatency: value));
+  void setEnableTradeCopierBroadcast(bool value) => _update(state.copyWith(enableTradeCopierBroadcast: value));
+
+  void _update(FeatureFlags next) {
+    state = next;
+    unawaited(_repository.save(next));
+  }
+}

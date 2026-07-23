@@ -17,11 +17,16 @@ interface ClientState {
   isAlive: boolean;
 }
 
-export type MessageHandler = (
-  type: MessageType,
-  payload: unknown,
-  meta: { clientId: string; timestamp: number }
-) => void;
+export interface MessageMeta {
+  clientId: string;
+  timestamp: number;
+  /** Which MT5 terminal this command targets; undefined when `broadcast` is true or there's a single terminal. */
+  accountId?: string;
+  /** Trade Copier mode: fan this command out to every connected terminal. */
+  broadcast: boolean;
+}
+
+export type MessageHandler = (type: MessageType, payload: unknown, meta: MessageMeta) => void;
 
 export class WsRelayServer {
   private readonly httpsServer: HttpsServer;
@@ -37,15 +42,16 @@ export class WsRelayServer {
    * client that connects *after* that one-shot broadcast (e.g. the app
    * reconnecting, or a fresh install, while the EA's session is already
    * up) would never see any account data until the EA itself happens to
-   * reconnect. Cache the latest snapshot and replay it to every new
-   * client instead. Not done for TICK (arrives constantly, no need) or
-   * TRADE_UPDATE (a one-off event log -- replaying an old one on connect
-   * would misleadingly look like a brand new fill/close).
+   * reconnect. Cache the latest snapshot per account_id and replay all of
+   * them to every new client instead. Not done for TICK (arrives
+   * constantly, no need) or TRADE_UPDATE (a one-off event log -- replaying
+   * an old one on connect would misleadingly look like a brand new
+   * fill/close).
    */
-  private lastAccountInfo?: { payload: unknown };
+  private readonly lastAccountInfoByAccount = new Map<string, unknown>();
 
-  /** Balance from the last cached ACCOUNT_INFO, used by the DEPLOY_STRATEGY_X risk guard. */
-  private lastAccountBalance?: number;
+  /** Balance from the last cached ACCOUNT_INFO per account_id, used by the DEPLOY_STRATEGY_X risk guard. */
+  private readonly lastBalanceByAccount = new Map<string, number>();
 
   constructor() {
     this.httpsServer = createHttpsServer({
@@ -77,13 +83,19 @@ export class WsRelayServer {
     this.httpsServer.close();
   }
 
-  /** Push a message down to every connected Android client (e.g. TRADE_UPDATE from the EA). */
-  broadcast(type: MessageType, payload: unknown): void {
+  /**
+   * Push a message down to every connected Android client (e.g.
+   * TRADE_UPDATE/ACCOUNT_INFO/TICK/BASKET_STATUS relayed from an EA).
+   * `accountId` tags which terminal the broadcast originated from so
+   * multi-account clients can filter/route it to the right account's UI.
+   */
+  broadcast(type: MessageType, payload: unknown, accountId: string): void {
     if (type === "ACCOUNT_INFO") {
-      this.lastAccountInfo = { payload };
-      this.lastAccountBalance = (payload as Partial<AccountInfoPayload> | undefined)?.balance;
+      this.lastAccountInfoByAccount.set(accountId, payload);
+      const balance = (payload as Partial<AccountInfoPayload> | undefined)?.balance;
+      if (typeof balance === "number") this.lastBalanceByAccount.set(accountId, balance);
     }
-    const message = JSON.stringify({ type, payload, timestamp: Date.now() });
+    const message = JSON.stringify({ type, accountId, payload, timestamp: Date.now() });
     for (const socket of this.clients.keys()) {
       if (socket.readyState === WebSocket.OPEN) {
         socket.send(message);
@@ -96,8 +108,8 @@ export class WsRelayServer {
     this.clients.set(socket, { id, isAlive: true });
     logger.info("Client connected", { clientId: id });
 
-    if (this.lastAccountInfo) {
-      socket.send(JSON.stringify({ type: "ACCOUNT_INFO", payload: this.lastAccountInfo.payload, timestamp: Date.now() }));
+    for (const [accountId, payload] of this.lastAccountInfoByAccount) {
+      socket.send(JSON.stringify({ type: "ACCOUNT_INFO", accountId, payload, timestamp: Date.now() }));
     }
 
     socket.on("pong", () => {
@@ -158,11 +170,14 @@ export class WsRelayServer {
       return;
     }
 
+    const broadcast = envelope.broadcast === true;
+    const accountId = envelope.accountId;
+
     if (type === "DEPLOY_STRATEGY_X") {
       const gridPayload = envelope.payload as DeployStrategyXPayload;
       const riskCheck = checkGridRisk({
         totalRiskPercent: gridPayload.totalRiskPercent,
-        accountBalance: this.lastAccountBalance,
+        accountBalance: accountId ? this.lastBalanceByAccount.get(accountId) : undefined,
       });
       if (!riskCheck.allowed) {
         this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
@@ -175,7 +190,7 @@ export class WsRelayServer {
     }
 
     this.sendAck(socket, type);
-    this.messageHandler?.(type, envelope.payload, { clientId, timestamp: envelope.timestamp });
+    this.messageHandler?.(type, envelope.payload, { clientId, timestamp: envelope.timestamp, accountId, broadcast });
   }
 
   private sendAck(socket: WebSocket, type: MessageType): void {

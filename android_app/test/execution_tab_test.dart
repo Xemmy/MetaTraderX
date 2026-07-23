@@ -1,11 +1,16 @@
 import 'package:android_app/core/network/websocket_service.dart';
 import 'package:android_app/features/dashboard/providers/dashboard_providers.dart';
-import 'package:android_app/features/dashboard/screens/place_order_screen.dart';
+import 'package:android_app/features/execution/screens/execution_tab.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues(const {});
+  });
+
   // No live socket in these tests, so DashboardState never gets a balance or
   // symbolInfo -- the Order Breakdown card can only ever render its "not
   // enough data yet" state here. That's still a useful regression check: it
@@ -14,7 +19,7 @@ void main() {
   Widget appWithFakeSocket() {
     return ProviderScope(
       overrides: [webSocketServiceProvider.overrideWithValue(WebSocketService())],
-      child: const MaterialApp(home: PlaceOrderScreen()),
+      child: const MaterialApp(home: Scaffold(body: ExecutionTab())),
     );
   }
 
@@ -32,7 +37,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // The button is below the fold; scroll it into the sliver's cache extent.
-    await tester.drag(find.byType(ListView), const Offset(0, -600));
+    await tester.drag(find.byType(ListView).first, const Offset(0, -600));
     await tester.pumpAndSettle();
 
     expect(find.text('Not connected'), findsOneWidget);

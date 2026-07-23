@@ -13,7 +13,10 @@ import 'connection_status.dart';
 
 /// Owns the WSS connection to vps_bridge: connects, signs every outgoing
 /// message with HMAC-SHA256, keeps a bidirectional ping/pong heartbeat, and
-/// auto-reconnects with exponential backoff on drop.
+/// auto-reconnects with exponential backoff on drop. One connection is
+/// shared across every MT5 account this app talks to -- multi-account
+/// routing happens per-message via `accountId`/`broadcast` (see
+/// vps_bridge/src/relay.ts), not via separate connections.
 class WebSocketService {
   WebSocketService({
     String? url,
@@ -37,9 +40,16 @@ class WebSocketService {
   final _statusController = StreamController<WebSocketConnectionStatus>.broadcast();
   final _errorController = StreamController<String?>.broadcast();
   final _messageController = StreamController<BridgeInboundMessage>.broadcast();
+  final _latencyController = StreamController<int>.broadcast();
 
   WebSocketConnectionStatus _status = WebSocketConnectionStatus.disconnected;
   String? _lastError;
+
+  /// Timestamp (app clock) of the most recently sent signed message, used
+  /// to approximate round-trip latency off the next ACK's own timestamp.
+  /// Approximate, not per-request-correlated: good enough for a live "ms"
+  /// indicator without adding a dedicated ping/pong app-level message.
+  int? _lastSendTimestamp;
 
   WebSocketConnectionStatus get status => _status;
   String? get lastError => _lastError;
@@ -48,9 +58,13 @@ class WebSocketService {
   /// The most recent connection failure, formatted for display. Sticky
   /// across reconnect attempts (not cleared just because a new attempt
   /// started) so the UI keeps showing "why it failed last time" while it
-  /// retries; cleared only once a connection actually succeeds.
+  /// retries; cleared only once a connection actually succeeds. See
+  /// WebSocketService.errorStream.
   Stream<String?> get errorStream => _errorController.stream;
   Stream<BridgeInboundMessage> get messages => _messageController.stream;
+
+  /// Round-trip ms from send to the bridge's ACK. See [_lastSendTimestamp].
+  Stream<int> get latencyStream => _latencyController.stream;
 
   void connect() {
     _manuallyClosed = false;
@@ -72,64 +86,78 @@ class WebSocketService {
     _statusController.close();
     _errorController.close();
     _messageController.close();
+    _latencyController.close();
   }
 
-  /// Signs and sends an EXECUTE_ORDER envelope. Returns false without
-  /// sending if there is no live connection.
-  bool sendExecuteOrder(Map<String, Object?> payloadJson) {
-    return _sendSigned('EXECUTE_ORDER', payloadJson);
+  /// Signs and sends an EXECUTE_ORDER envelope. `broadcast: true` (Trade
+  /// Copier mode) fans this order out to every connected MT5 terminal
+  /// instead of routing it to `accountId`. Returns false without sending
+  /// if there is no live connection.
+  bool sendExecuteOrder(Map<String, Object?> payloadJson, {String? accountId, bool broadcast = false}) {
+    return _sendSigned('EXECUTE_ORDER', payloadJson, accountId: accountId, broadcast: broadcast);
   }
 
   /// Signs and sends a CLOSE_POSITION envelope (manual force-close).
-  bool sendClosePosition(Map<String, Object?> payloadJson) {
-    return _sendSigned('CLOSE_POSITION', payloadJson);
+  bool sendClosePosition(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('CLOSE_POSITION', payloadJson, accountId: accountId);
   }
 
   /// Signs and sends a SET_GLOBAL_BREAKEVEN envelope.
-  bool sendSetGlobalBreakeven(Map<String, Object?> payloadJson) {
-    return _sendSigned('SET_GLOBAL_BREAKEVEN', payloadJson);
+  bool sendSetGlobalBreakeven(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('SET_GLOBAL_BREAKEVEN', payloadJson, accountId: accountId);
   }
 
   /// Signs and sends a DEPLOY_STRATEGY_X envelope (Strategy X grid deploy).
-  bool sendDeployStrategyX(Map<String, Object?> payloadJson) {
-    return _sendSigned('DEPLOY_STRATEGY_X', payloadJson);
+  /// `broadcast: true` fans this deploy out to every connected terminal
+  /// (Trade Copier mode), same as [sendExecuteOrder].
+  bool sendDeployStrategyX(Map<String, Object?> payloadJson, {String? accountId, bool broadcast = false}) {
+    return _sendSigned('DEPLOY_STRATEGY_X', payloadJson, accountId: accountId, broadcast: broadcast);
   }
 
   /// Signs and sends a CANCEL_PENDINGS envelope (no fields).
-  bool sendCancelPendings() => _sendSigned('CANCEL_PENDINGS', const <String, Object?>{});
+  bool sendCancelPendings({String? accountId}) =>
+      _sendSigned('CANCEL_PENDINGS', const <String, Object?>{}, accountId: accountId);
 
   /// Signs and sends a CLOSE_ALL envelope (no fields).
-  bool sendCloseAll() => _sendSigned('CLOSE_ALL', const <String, Object?>{});
+  bool sendCloseAll({String? accountId}) => _sendSigned('CLOSE_ALL', const <String, Object?>{}, accountId: accountId);
 
   /// Signs and sends a NUKE_ALL envelope (no fields).
-  bool sendNukeAll() => _sendSigned('NUKE_ALL', const <String, Object?>{});
+  bool sendNukeAll({String? accountId}) => _sendSigned('NUKE_ALL', const <String, Object?>{}, accountId: accountId);
 
   /// Signs and sends a SET_BASKET_TARGET envelope.
-  bool sendSetBasketTarget(Map<String, Object?> payloadJson) {
-    return _sendSigned('SET_BASKET_TARGET', payloadJson);
+  bool sendSetBasketTarget(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('SET_BASKET_TARGET', payloadJson, accountId: accountId);
   }
 
   /// Signs and sends a SET_BASKET_EQUITY_TRAIL envelope.
-  bool sendSetBasketEquityTrail(Map<String, Object?> payloadJson) {
-    return _sendSigned('SET_BASKET_EQUITY_TRAIL', payloadJson);
+  bool sendSetBasketEquityTrail(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('SET_BASKET_EQUITY_TRAIL', payloadJson, accountId: accountId);
   }
 
   /// Signs and sends a SCALE_OUT envelope.
-  bool sendScaleOut(Map<String, Object?> payloadJson) {
-    return _sendSigned('SCALE_OUT', payloadJson);
+  bool sendScaleOut(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('SCALE_OUT', payloadJson, accountId: accountId);
   }
 
   /// Signs and sends a SET_TIME_EXIT_RULE envelope.
-  bool sendSetTimeExitRule(Map<String, Object?> payloadJson) {
-    return _sendSigned('SET_TIME_EXIT_RULE', payloadJson);
+  bool sendSetTimeExitRule(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('SET_TIME_EXIT_RULE', payloadJson, accountId: accountId);
   }
 
-  bool _sendSigned(String type, Object? payload) {
+  bool _sendSigned(String type, Object? payload, {String? accountId, bool broadcast = false}) {
     final channel = _channel;
     if (channel == null || _status != WebSocketConnectionStatus.connected) {
       return false;
     }
-    final envelope = _signer.signEnvelope(type: type, payload: payload);
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final envelope = _signer.signEnvelope(
+      type: type,
+      payload: payload,
+      timestamp: ts,
+      accountId: accountId,
+      broadcast: broadcast,
+    );
+    _lastSendTimestamp = ts;
     channel.sink.add(jsonEncode(envelope));
     return true;
   }
@@ -174,11 +202,27 @@ class WebSocketService {
     try {
       final decoded = jsonDecode(data);
       if (decoded is Map<String, dynamic>) {
+        _trackLatency(decoded);
         _messageController.add(BridgeInboundMessage.fromJson(decoded));
       }
     } catch (_) {
       // Malformed frame from the bridge; ignore rather than crash the app.
     }
+  }
+
+  /// Approximates round-trip latency from the most recent send's app-clock
+  /// timestamp to the bridge's own send-time on the resulting ACK. Not
+  /// correlated to a specific request (the bridge's ACK doesn't echo the
+  /// nonce), so this is a best-effort "how responsive does the bridge feel
+  /// right now" figure, not a precise per-order latency measurement.
+  void _trackLatency(Map<String, dynamic> decoded) {
+    if (decoded['type'] != 'ACK') return;
+    final ackTimestamp = decoded['timestamp'];
+    final sentAt = _lastSendTimestamp;
+    if (ackTimestamp is! int || sentAt == null) return;
+    _lastSendTimestamp = null;
+    final latency = ackTimestamp - sentAt;
+    if (latency >= 0) _latencyController.add(latency);
   }
 
   void _handleDisconnect([String? error]) {

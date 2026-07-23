@@ -3,15 +3,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/execute_order.dart';
 import '../../../core/network/connection_status.dart';
+import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/utils/order_validation.dart';
 import '../../../core/utils/price_points_converter.dart';
 import '../../../core/utils/risk_calculator.dart';
 import '../../../core/utils/tranche_splitter.dart';
-import '../providers/dashboard_providers.dart';
-import '../state/dashboard_notifier.dart';
-import '../state/dashboard_state.dart';
-import '../widgets/price_points_calculator.dart';
-import '../widgets/strategy_x_grid_form.dart';
+import '../../dashboard/providers/dashboard_providers.dart';
+import '../../dashboard/state/dashboard_notifier.dart';
+import '../../dashboard/state/dashboard_state.dart';
+import '../../dashboard/widgets/price_points_calculator.dart';
+import '../../dashboard/widgets/risk_preset_selector.dart';
+import '../../dashboard/widgets/strategy_x_grid_form.dart';
 
 typedef _OrderBreakdown = ({double cashAtRisk, double lotSize, bool isBelowMinimum, TrancheBreakdown tranches});
 
@@ -22,32 +24,43 @@ typedef _OrderBreakdown = ({double cashAtRisk, double lotSize, bool isBelowMinim
 /// exact-price mode whenever the typed symbol doesn't match.
 enum _DistanceMode { points, price }
 
-/// Hosts the two ways to open a position: a single discretionary market
-/// order (Market Order tab) or a Strategy X price-range grid deploy
-/// (Strategy X Grid tab).
-class PlaceOrderScreen extends StatelessWidget {
-  const PlaceOrderScreen({super.key});
+/// Execution tab (CLAUDE.md Phase 1): Symbol Selector, live Bid/Ask,
+/// Manual Order vs. Strategy X Grid toggle (hidden entirely when the
+/// Settings tab's showStrategyXMode flag is off -- Phase 2 Dynamic
+/// Visibility Engine), the dynamic Risk Slider, and the persistent Order
+/// Summary Card anchored above the execution button.
+class ExecutionTab extends ConsumerWidget {
+  const ExecutionTab({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final showStrategyX = ref.watch(featureFlagsProvider.select((f) => f.showStrategyXMode));
+
+    if (!showStrategyX) {
+      return const _MarketOrderTab();
+    }
+
     return DefaultTabController(
       length: 2,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('New Order'),
-          bottom: const TabBar(
-            tabs: [
-              Tab(text: 'Market Order'),
-              Tab(text: 'Strategy X Grid'),
-            ],
+      child: Column(
+        children: [
+          const Material(
+            child: TabBar(
+              tabs: [
+                Tab(text: 'Market Order'),
+                Tab(text: 'Strategy X Grid'),
+              ],
+            ),
           ),
-        ),
-        body: const TabBarView(
-          children: [
-            _MarketOrderTab(),
-            StrategyXGridForm(),
-          ],
-        ),
+          const Expanded(
+            child: TabBarView(
+              children: [
+                _MarketOrderTab(),
+                StrategyXGridForm(),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -70,6 +83,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
   OrderSide _side = OrderSide.buy;
   _DistanceMode _mode = _DistanceMode.points;
   late double _riskPercent;
+  bool _broadcast = false;
   String? _submitError;
   bool _submitting = false;
 
@@ -169,6 +183,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
   Widget build(BuildContext context) {
     final state = ref.watch(dashboardProvider);
     final notifier = ref.read(dashboardProvider.notifier);
+    final flags = ref.watch(featureFlagsProvider);
     final market = _liveMarket();
     final canUsePointsMode = market != null;
     final slPoints = market != null ? _resolveStopLossPoints(market) : null;
@@ -225,7 +240,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
                 selected: {_mode},
                 onSelectionChanged: (selection) => setState(() => _mode = selection.first),
               ),
-            if (market != null) ...[
+            if (market != null && flags.showPricePointsCalc) ...[
               const SizedBox(height: 16),
               PricePointsCalculator(
                 referencePrice: _side == OrderSide.buy ? market.ask : market.bid,
@@ -253,6 +268,10 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
               validator: (value) => value == null || value.trim().isEmpty ? null : _validateRequiredNumber(value, 'Take profit'),
             ),
             const SizedBox(height: 16),
+            Text('Risk preset', style: Theme.of(context).textTheme.labelLarge),
+            const SizedBox(height: 8),
+            RiskPresetSelector(selectedPercent: _riskPercent, onChanged: (value) => setState(() => _riskPercent = value)),
+            const SizedBox(height: 8),
             Text('Risk: ${_riskPercent.toStringAsFixed(1)}%', style: Theme.of(context).textTheme.titleMedium),
             Slider(
               value: _riskPercent,
@@ -262,12 +281,23 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
               label: '${_riskPercent.toStringAsFixed(1)}%',
               onChanged: (value) => setState(() => _riskPercent = value),
             ),
+            if (flags.enableTradeCopierBroadcast) ...[
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Broadcast to all accounts (Trade Copier)'),
+                subtitle: const Text('Sends this order to every connected MT5 terminal simultaneously.'),
+                value: _broadcast,
+                onChanged: (value) => setState(() => _broadcast = value),
+              ),
+            ],
             const SizedBox(height: 16),
             _buildOrderSummaryCard(
               state: state,
               breakdown: breakdown,
               slPoints: slPoints,
               lotDecimals: lotDecimals,
+              showTrancheDetail: flags.showDetailedTranchePreview,
             ),
             const SizedBox(height: 16),
             TextFormField(
@@ -290,6 +320,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
                     : (state.connectionStatus == WebSocketConnectionStatus.connected ? 'Review Order' : 'Not connected'),
               ),
             ),
+            const SizedBox(height: 24),
           ],
         ),
       ),
@@ -307,6 +338,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
     required _OrderBreakdown? breakdown,
     required double? slPoints,
     required int lotDecimals,
+    required bool showTrancheDetail,
   }) {
     return _OrderSummaryCard(
       balance: state.balance,
@@ -315,6 +347,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
       tickValue: state.symbolInfo?.tickValue,
       breakdown: breakdown,
       lotDecimals: lotDecimals,
+      showTrancheDetail: showTrancheDetail,
     );
   }
 
@@ -342,13 +375,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
     double? takeProfitPrice;
 
     if (_mode == _DistanceMode.points && market != null) {
-      stopLossPrice = stopLossPriceFromPoints(
-        side: _side,
-        points: slInput,
-        point: market.point,
-        bid: market.bid,
-        ask: market.ask,
-      );
+      stopLossPrice = stopLossPriceFromPoints(side: _side, points: slInput, point: market.point, bid: market.bid, ask: market.ask);
       takeProfitPrice = tpInput == null
           ? null
           : takeProfitPriceFromPoints(side: _side, points: tpInput, point: market.point, bid: market.bid, ask: market.ask);
@@ -377,6 +404,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
       riskPercent: _riskPercent,
       stopLossPrice: stopLossPrice,
       takeProfitPrice: takeProfitPrice,
+      broadcast: _broadcast,
     );
     if (confirmed != true || !context.mounted) return;
 
@@ -388,6 +416,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
       stopLoss: stopLossPrice,
       takeProfit: takeProfitPrice,
       comment: _commentController.text.trim().isEmpty ? null : _commentController.text.trim(),
+      broadcast: _broadcast,
     );
     if (!context.mounted) return;
     setState(() => _submitting = false);
@@ -396,7 +425,9 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
       setState(() => _submitError = 'Order was not sent -- check the connection.');
       return;
     }
-    Navigator.of(context).pop();
+    _slController.clear();
+    _tpController.clear();
+    _commentController.clear();
   }
 
   Future<bool?> _showConfirmationDialog(
@@ -406,6 +437,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
     required double riskPercent,
     required double stopLossPrice,
     required double? takeProfitPrice,
+    required bool broadcast,
   }) {
     return showDialog<bool>(
       context: context,
@@ -419,6 +451,14 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
             Text('Risk: ${riskPercent.toStringAsFixed(1)}%'),
             Text('Stop loss: ${stopLossPrice.toStringAsFixed(5)}'),
             Text('Take profit: ${takeProfitPrice == null ? '--' : takeProfitPrice.toStringAsFixed(5)}'),
+            if (broadcast)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  'Broadcasting to ALL connected accounts (Trade Copier).',
+                  style: TextStyle(color: Theme.of(dialogContext).colorScheme.error, fontWeight: FontWeight.bold),
+                ),
+              ),
           ],
         ),
         actions: [
@@ -449,6 +489,7 @@ class _OrderSummaryCard extends StatelessWidget {
     required this.tickValue,
     required this.breakdown,
     required this.lotDecimals,
+    required this.showTrancheDetail,
   });
 
   final double? balance;
@@ -457,6 +498,7 @@ class _OrderSummaryCard extends StatelessWidget {
   final double? tickValue;
   final _OrderBreakdown? breakdown;
   final int lotDecimals;
+  final bool showTrancheDetail;
 
   @override
   Widget build(BuildContext context) {
@@ -497,25 +539,27 @@ class _OrderSummaryCard extends StatelessWidget {
                   Text('${data.lotSize.toStringAsFixed(lotDecimals)} Lots', style: theme.textTheme.titleSmall),
                 ],
               ),
-              const SizedBox(height: 4),
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                childrenPadding: const EdgeInsets.only(bottom: 8),
-                title: const Text('Tranche Breakdown'),
-                children: [
-                  for (final tranche in data.tranches.tranches)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('${tranche.label} (${(tranche.percent * 100).toStringAsFixed(0)}%)'),
-                          Text('${tranche.lots.toStringAsFixed(lotDecimals)} Lots'),
-                        ],
+              if (showTrancheDetail) ...[
+                const SizedBox(height: 4),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(bottom: 8),
+                  title: const Text('Tranche Breakdown'),
+                  children: [
+                    for (final tranche in data.tranches.tranches)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('${tranche.label} (${(tranche.percent * 100).toStringAsFixed(0)}%)'),
+                            Text('${tranche.lots.toStringAsFixed(lotDecimals)} Lots'),
+                          ],
+                        ),
                       ),
-                    ),
-                ],
-              ),
+                  ],
+                ),
+              ],
               if (data.isBelowMinimum)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
