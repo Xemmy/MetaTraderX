@@ -95,6 +95,35 @@ class WebSocketService {
     return _sendSigned('DEPLOY_STRATEGY_X', payloadJson);
   }
 
+  /// Signs and sends a CANCEL_PENDINGS envelope (no fields).
+  bool sendCancelPendings() => _sendSigned('CANCEL_PENDINGS', const <String, Object?>{});
+
+  /// Signs and sends a CLOSE_ALL envelope (no fields).
+  bool sendCloseAll() => _sendSigned('CLOSE_ALL', const <String, Object?>{});
+
+  /// Signs and sends a NUKE_ALL envelope (no fields).
+  bool sendNukeAll() => _sendSigned('NUKE_ALL', const <String, Object?>{});
+
+  /// Signs and sends a SET_BASKET_TARGET envelope.
+  bool sendSetBasketTarget(Map<String, Object?> payloadJson) {
+    return _sendSigned('SET_BASKET_TARGET', payloadJson);
+  }
+
+  /// Signs and sends a SET_BASKET_EQUITY_TRAIL envelope.
+  bool sendSetBasketEquityTrail(Map<String, Object?> payloadJson) {
+    return _sendSigned('SET_BASKET_EQUITY_TRAIL', payloadJson);
+  }
+
+  /// Signs and sends a SCALE_OUT envelope.
+  bool sendScaleOut(Map<String, Object?> payloadJson) {
+    return _sendSigned('SCALE_OUT', payloadJson);
+  }
+
+  /// Signs and sends a SET_TIME_EXIT_RULE envelope.
+  bool sendSetTimeExitRule(Map<String, Object?> payloadJson) {
+    return _sendSigned('SET_TIME_EXIT_RULE', payloadJson);
+  }
+
   bool _sendSigned(String type, Object? payload) {
     final channel = _channel;
     if (channel == null || _status != WebSocketConnectionStatus.connected) {

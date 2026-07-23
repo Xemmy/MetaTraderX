@@ -60,10 +60,19 @@ void main() {
     final fab = tester.widget<FloatingActionButton>(find.byType(FloatingActionButton));
     expect(fab.onPressed, isNull);
 
-    // Recent Activity: no TRADE_UPDATE has arrived yet (no live socket).
-    // Scroll it into the sliver's cache extent first -- it's below the fold.
-    await tester.drag(find.byType(ListView), const Offset(0, -600));
+    // Emergency Actions & Basket Control, and Recent Activity below it: no
+    // TRADE_UPDATE has arrived yet (no live socket). Scroll further into the
+    // sliver's cache extent first -- both are below the fold.
+    await tester.drag(find.byType(ListView), const Offset(0, -1200));
     await tester.pumpAndSettle();
+    expect(find.text('Emergency Actions & Basket Control'), findsOneWidget);
+    expect(find.text('Cancel Pendings'), findsOneWidget);
+
+    await tester.dragUntilVisible(
+      find.text('Recent Activity'),
+      find.byType(ListView),
+      const Offset(0, -300),
+    );
     expect(find.text('Recent Activity'), findsOneWidget);
     expect(find.text('No trade activity yet.'), findsOneWidget);
   });

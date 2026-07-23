@@ -10,6 +10,7 @@ import '../../onboarding/screens/setup_screen.dart';
 import '../providers/dashboard_providers.dart';
 import '../widgets/broker_profile_badge.dart';
 import '../widgets/connection_status_badge.dart';
+import '../widgets/emergency_actions_panel.dart';
 import '../widgets/live_metrics_panel.dart';
 import '../widgets/mode_toggle.dart';
 import '../widgets/recent_activity_panel.dart';
@@ -162,6 +163,29 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with WidgetsB
                 onChanged: state.connectionStatus == WebSocketConnectionStatus.connected
                     ? notifier.setGlobalBreakeven
                     : null,
+              ),
+            ),
+            const SizedBox(height: 16),
+            _SectionCard(
+              title: 'Emergency Actions & Basket Control',
+              child: EmergencyActionsPanel(
+                connected: state.connectionStatus == WebSocketConnectionStatus.connected,
+                basketTargetEnabled: state.basketTargetEnabled,
+                basketTargetMoney: state.basketTargetMoney,
+                basketEquityTrailEnabled: state.basketEquityTrailEnabled,
+                basketEquityTrailMoney: state.basketEquityTrailMoney,
+                timeExitEnabled: state.timeExitEnabled,
+                timeExitMaxMinutes: state.timeExitMaxMinutes,
+                onCancelPendings: notifier.cancelPendings,
+                onCloseAll: notifier.closeAllPositions,
+                onNukeAll: notifier.nukeAll,
+                onScaleOut: notifier.scaleOut,
+                onSetBasketTarget: (enabled, targetMoney) =>
+                    notifier.setBasketTarget(enabled: enabled, targetMoney: targetMoney),
+                onSetBasketEquityTrail: (enabled, trailMoney) =>
+                    notifier.setBasketEquityTrail(enabled: enabled, trailMoney: trailMoney),
+                onSetTimeExitRule: (enabled, maxMinutesOpen) =>
+                    notifier.setTimeExitRule(enabled: enabled, maxMinutesOpen: maxMinutesOpen),
               ),
             ),
             const SizedBox(height: 16),

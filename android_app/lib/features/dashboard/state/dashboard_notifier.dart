@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/account_info.dart';
+import '../../../core/models/basket_control.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/bridge_inbound_message.dart';
 import '../../../core/models/broker_profile.dart';
@@ -70,6 +71,68 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       return;
     }
     state = state.copyWith(globalBreakevenEnabled: enabled);
+  }
+
+  /// Cancels every pending order this EA owns. Returns false without
+  /// sending if there is no live connection.
+  bool cancelPendings() => _sendOrReportDisconnected(_webSocketService.sendCancelPendings);
+
+  /// Force-closes every open position this EA owns.
+  bool closeAllPositions() => _sendOrReportDisconnected(_webSocketService.sendCloseAll);
+
+  /// CANCEL_PENDINGS + CLOSE_ALL in one call -- the whole-basket kill switch.
+  bool nukeAll() => _sendOrReportDisconnected(_webSocketService.sendNukeAll);
+
+  /// Arms/disarms the EA's basket-target auto-flatten rule. Updates state
+  /// optimistically -- there is no broadcast that reconciles this back (see
+  /// DashboardState.basketTargetEnabled's doc comment).
+  bool setBasketTarget({required bool enabled, double? targetMoney}) {
+    final sent = _sendOrReportDisconnected(
+      () => _webSocketService.sendSetBasketTarget(SetBasketTargetPayload(enabled: enabled, targetMoney: targetMoney).toJson()),
+    );
+    if (sent) {
+      state = state.copyWith(basketTargetEnabled: enabled, basketTargetMoney: targetMoney);
+    }
+    return sent;
+  }
+
+  /// Arms/disarms the EA's basket equity-trail auto-flatten rule. Same
+  /// optimistic-state caveat as [setBasketTarget].
+  bool setBasketEquityTrail({required bool enabled, double? trailMoney}) {
+    final sent = _sendOrReportDisconnected(
+      () => _webSocketService
+          .sendSetBasketEquityTrail(SetBasketEquityTrailPayload(enabled: enabled, trailMoney: trailMoney).toJson()),
+    );
+    if (sent) {
+      state = state.copyWith(basketEquityTrailEnabled: enabled, basketEquityTrailMoney: trailMoney);
+    }
+    return sent;
+  }
+
+  /// One-shot: partially closes [percent] of every open position's volume.
+  bool scaleOut(double percent) =>
+      _sendOrReportDisconnected(() => _webSocketService.sendScaleOut(ScaleOutPayload(percent: percent).toJson()));
+
+  /// Arms/disarms the EA's per-position max-age auto-close rule.
+  bool setTimeExitRule({required bool enabled, int? maxMinutesOpen}) {
+    final sent = _sendOrReportDisconnected(
+      () => _webSocketService
+          .sendSetTimeExitRule(SetTimeExitRulePayload(enabled: enabled, maxMinutesOpen: maxMinutesOpen).toJson()),
+    );
+    if (sent) {
+      state = state.copyWith(timeExitEnabled: enabled, timeExitMaxMinutes: maxMinutesOpen);
+    }
+    return sent;
+  }
+
+  bool _sendOrReportDisconnected(bool Function() send) {
+    final sent = send();
+    if (!sent) {
+      state = state.copyWith(
+        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
+      );
+    }
+    return sent;
   }
 
   /// Signs and sends an EXECUTE_ORDER envelope. Returns the generated

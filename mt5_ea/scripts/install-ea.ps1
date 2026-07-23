@@ -1,18 +1,19 @@
 <#
 .SYNOPSIS
-  Installs BridgeEA.mq5 (and its StrategyXGrid.mqh include) into a
-  MetaTrader 5 terminal's Experts folder, and optionally compiles it via
-  MetaEditor's command line.
+  Installs BridgeEA.mq5 (and its StrategyXGrid.mqh / BasketManager.mqh
+  includes) into a MetaTrader 5 terminal's Experts folder, and optionally
+  compiles it via MetaEditor's command line.
 
 .DESCRIPTION
   Auto-detects installed MetaTrader 5 terminal data folders under
   %APPDATA%\MetaQuotes\Terminal\*\MQL5\Experts and copies BridgeEA.mq5 --
-  plus StrategyXGrid.mqh, which it #includes and will not compile without --
-  into the one you pick (or the only one found). Compilation still requires
-  MetaEditor -- pass -MetaEditorPath to have this script invoke it for you,
-  or leave it out and compile manually (open MetaEditor, find **BridgeEA.mq5**
-  in the Navigator -- not StrategyXGrid.mqh, which is a header with no
-  standalone program of its own and won't compile on its own -- and press F7).
+  plus StrategyXGrid.mqh and BasketManager.mqh, which it #includes and will
+  not compile without -- into the one you pick (or the only one found).
+  Compilation still requires MetaEditor -- pass -MetaEditorPath to have this
+  script invoke it for you, or leave it out and compile manually (open
+  MetaEditor, find **BridgeEA.mq5** in the Navigator -- not the .mqh headers,
+  which have no standalone program of their own and won't compile on their
+  own -- and press F7).
 
   Enabling Algo Trading, allow-listing 127.0.0.1, attaching the EA to a
   chart, and switching to a hedging-mode account are all MT5 GUI-only
@@ -57,16 +58,21 @@ function Write-Warn {
 # mt5_ea/ -- this script lives in mt5_ea/scripts/
 $eaRoot = Split-Path -Parent $PSScriptRoot
 $sourceFile = Join-Path $eaRoot "BridgeEA.mq5"
-# StrategyXGrid.mqh is #include'd by BridgeEA.mq5 -- it has to sit next to it
-# in the terminal's Experts folder too, or the include (and therefore the
-# whole compile) fails.
-$includeFile = Join-Path $eaRoot "StrategyXGrid.mqh"
+# StrategyXGrid.mqh and BasketManager.mqh are #include'd by BridgeEA.mq5 --
+# they have to sit next to it in the terminal's Experts folder too, or the
+# includes (and therefore the whole compile) fail.
+$includeFiles = @(
+    (Join-Path $eaRoot "StrategyXGrid.mqh"),
+    (Join-Path $eaRoot "BasketManager.mqh")
+)
 
 if (-not (Test-Path $sourceFile)) {
     throw "Could not find BridgeEA.mq5 next to this script (expected at $sourceFile)."
 }
-if (-not (Test-Path $includeFile)) {
-    throw "Could not find StrategyXGrid.mqh next to this script (expected at $includeFile)."
+foreach ($includeFile in $includeFiles) {
+    if (-not (Test-Path $includeFile)) {
+        throw "Could not find $(Split-Path -Leaf $includeFile) next to this script (expected at $includeFile)."
+    }
 }
 
 Write-Step "Locating your MetaTrader 5 terminal data folder"
@@ -103,12 +109,16 @@ if (-not (Test-Path $expertsDir)) {
     throw "$expertsDir does not exist. Check -TerminalDataPath."
 }
 
-Write-Step "Copying BridgeEA.mq5 and StrategyXGrid.mqh"
+Write-Step "Copying BridgeEA.mq5 and its includes"
 Copy-Item -Path $sourceFile -Destination $expertsDir -Force
-Copy-Item -Path $includeFile -Destination $expertsDir -Force
+foreach ($includeFile in $includeFiles) {
+    Copy-Item -Path $includeFile -Destination $expertsDir -Force
+}
 $destFile = Join-Path $expertsDir "BridgeEA.mq5"
 Write-Host "Copied to $destFile"
-Write-Host "Copied to $(Join-Path $expertsDir 'StrategyXGrid.mqh')"
+foreach ($includeFile in $includeFiles) {
+    Write-Host "Copied to $(Join-Path $expertsDir (Split-Path -Leaf $includeFile))"
+}
 
 if ($MetaEditorPath) {
     if (-not (Test-Path $MetaEditorPath)) {

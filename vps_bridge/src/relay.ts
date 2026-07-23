@@ -17,6 +17,13 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
     "CLOSE_POSITION",
     "SET_GLOBAL_BREAKEVEN",
     "DEPLOY_STRATEGY_X",
+    "CANCEL_PENDINGS",
+    "CLOSE_ALL",
+    "NUKE_ALL",
+    "SET_BASKET_TARGET",
+    "SET_BASKET_EQUITY_TRAIL",
+    "SCALE_OUT",
+    "SET_TIME_EXIT_RULE",
   ];
 
   wsServer.onMessage((type, payload, meta) => {

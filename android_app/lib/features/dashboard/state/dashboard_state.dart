@@ -40,6 +40,12 @@ class DashboardState {
     this.lastOrderFeedback,
     this.basketStatus,
     this.globalBreakevenEnabled = false,
+    this.basketTargetEnabled = false,
+    this.basketTargetMoney,
+    this.basketEquityTrailEnabled = false,
+    this.basketEquityTrailMoney,
+    this.timeExitEnabled = false,
+    this.timeExitMaxMinutes,
   });
 
   static const List<double> riskPresets = [0.5, 1.0, 2.0];
@@ -91,6 +97,21 @@ class DashboardState {
   /// [basketStatus]'s `breakevenEnabled` once a broadcast confirms it.
   final bool globalBreakevenEnabled;
 
+  /// Basket Target / Basket Equity Trail / Time Exit Rule toggle state --
+  /// unlike [globalBreakevenEnabled] there is no broadcast that reconciles
+  /// these, so they're optimistic-only: set on the app's own SET_* command
+  /// and never cleared by the EA. The first two are one-shot on the EA side
+  /// (hitting the target/trail flattens the basket and disarms itself), so
+  /// this toggle can go stale after it fires -- re-send to confirm the
+  /// current state if that matters. Kept simple deliberately: adding a
+  /// dedicated status broadcast for these was out of scope for this pass.
+  final bool basketTargetEnabled;
+  final double? basketTargetMoney;
+  final bool basketEquityTrailEnabled;
+  final double? basketEquityTrailMoney;
+  final bool timeExitEnabled;
+  final int? timeExitMaxMinutes;
+
   DashboardState copyWith({
     WebSocketConnectionStatus? connectionStatus,
     Object? lastConnectionError = _unset,
@@ -108,6 +129,12 @@ class DashboardState {
     Object? lastOrderFeedback = _unset,
     BasketStatusPayload? basketStatus,
     bool? globalBreakevenEnabled,
+    bool? basketTargetEnabled,
+    Object? basketTargetMoney = _unset,
+    bool? basketEquityTrailEnabled,
+    Object? basketEquityTrailMoney = _unset,
+    bool? timeExitEnabled,
+    Object? timeExitMaxMinutes = _unset,
   }) {
     return DashboardState(
       connectionStatus: connectionStatus ?? this.connectionStatus,
@@ -128,6 +155,16 @@ class DashboardState {
           identical(lastOrderFeedback, _unset) ? this.lastOrderFeedback : lastOrderFeedback as OrderFeedback?,
       basketStatus: basketStatus ?? this.basketStatus,
       globalBreakevenEnabled: globalBreakevenEnabled ?? this.globalBreakevenEnabled,
+      basketTargetEnabled: basketTargetEnabled ?? this.basketTargetEnabled,
+      basketTargetMoney:
+          identical(basketTargetMoney, _unset) ? this.basketTargetMoney : basketTargetMoney as double?,
+      basketEquityTrailEnabled: basketEquityTrailEnabled ?? this.basketEquityTrailEnabled,
+      basketEquityTrailMoney: identical(basketEquityTrailMoney, _unset)
+          ? this.basketEquityTrailMoney
+          : basketEquityTrailMoney as double?,
+      timeExitEnabled: timeExitEnabled ?? this.timeExitEnabled,
+      timeExitMaxMinutes:
+          identical(timeExitMaxMinutes, _unset) ? this.timeExitMaxMinutes : timeExitMaxMinutes as int?,
     );
   }
 }

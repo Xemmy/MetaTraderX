@@ -1,0 +1,300 @@
+import 'package:flutter/material.dart';
+
+/// Basket & Execution Control Tools: one-shot commands (Cancel Pendings,
+/// Close All, Nuke All, Scale Out) plus standing rules armed/disarmed here
+/// (Basket Target, Basket Equity Trail, Time Exit Rule). Every action this
+/// panel sends is magic-number scoped on the EA side -- it only ever touches
+/// positions/orders this EA owns, never the whole account (see
+/// mt5_ea/BasketManager.mqh).
+class EmergencyActionsPanel extends StatefulWidget {
+  const EmergencyActionsPanel({
+    super.key,
+    required this.connected,
+    required this.basketTargetEnabled,
+    required this.basketTargetMoney,
+    required this.basketEquityTrailEnabled,
+    required this.basketEquityTrailMoney,
+    required this.timeExitEnabled,
+    required this.timeExitMaxMinutes,
+    this.onCancelPendings,
+    this.onCloseAll,
+    this.onNukeAll,
+    this.onScaleOut,
+    this.onSetBasketTarget,
+    this.onSetBasketEquityTrail,
+    this.onSetTimeExitRule,
+  });
+
+  final bool connected;
+  final bool basketTargetEnabled;
+  final double? basketTargetMoney;
+  final bool basketEquityTrailEnabled;
+  final double? basketEquityTrailMoney;
+  final bool timeExitEnabled;
+  final int? timeExitMaxMinutes;
+
+  final VoidCallback? onCancelPendings;
+  final VoidCallback? onCloseAll;
+  final VoidCallback? onNukeAll;
+  final ValueChanged<double>? onScaleOut;
+  final void Function(bool enabled, double? targetMoney)? onSetBasketTarget;
+  final void Function(bool enabled, double? trailMoney)? onSetBasketEquityTrail;
+  final void Function(bool enabled, int? maxMinutesOpen)? onSetTimeExitRule;
+
+  @override
+  State<EmergencyActionsPanel> createState() => _EmergencyActionsPanelState();
+}
+
+class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
+  late final TextEditingController _targetController =
+      TextEditingController(text: widget.basketTargetMoney?.toStringAsFixed(2) ?? '');
+  late final TextEditingController _trailController =
+      TextEditingController(text: widget.basketEquityTrailMoney?.toStringAsFixed(2) ?? '');
+  late final TextEditingController _timeExitController =
+      TextEditingController(text: widget.timeExitMaxMinutes?.toString() ?? '');
+  final TextEditingController _scaleOutController = TextEditingController(text: '50');
+
+  String? _targetError;
+  String? _trailError;
+  String? _timeExitError;
+  String? _scaleOutError;
+
+  @override
+  void dispose() {
+    _targetController.dispose();
+    _trailController.dispose();
+    _timeExitController.dispose();
+    _scaleOutController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('One-shot actions', style: theme.textTheme.labelLarge),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton(
+              onPressed: widget.connected ? widget.onCancelPendings : null,
+              child: const Text('Cancel Pendings'),
+            ),
+            OutlinedButton(
+              onPressed: widget.connected ? () => _confirmAndRun(context, 'Close All', 'Force-closes every open position this EA owns at market.', widget.onCloseAll) : null,
+              child: const Text('Close All'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: theme.colorScheme.error),
+              onPressed: widget.connected
+                  ? () => _confirmAndRun(
+                        context,
+                        'Nuke All',
+                        'Cancels every pending order and force-closes every open position this EA owns. This cannot be undone.',
+                        widget.onNukeAll,
+                      )
+                  : null,
+              child: const Text('Nuke All'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _scaleOutController,
+                enabled: widget.connected,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(labelText: 'Scale out %', errorText: _scaleOutError, isDense: true),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: widget.connected ? () => _submitScaleOut(context) : null,
+              child: const Text('Scale Out'),
+            ),
+          ],
+        ),
+        const Divider(height: 32),
+        Text('Standing rules', style: theme.textTheme.labelLarge),
+        const SizedBox(height: 8),
+        _ArmableRule(
+          title: 'Basket Target',
+          subtitle: widget.basketTargetEnabled
+              ? 'Armed at ${widget.basketTargetMoney?.toStringAsFixed(2) ?? '?'} -- flattens the basket once hit, then disarms'
+              : 'Off',
+          enabled: widget.basketTargetEnabled,
+          controller: _targetController,
+          fieldLabel: 'Target (\$)',
+          error: _targetError,
+          canToggle: widget.connected,
+          onToggle: (value) => _toggleMoneyRule(
+            enable: value,
+            controller: _targetController,
+            setError: (e) => setState(() => _targetError = e),
+            apply: (money) => widget.onSetBasketTarget?.call(value, money),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _ArmableRule(
+          title: 'Basket Equity Trail',
+          subtitle: widget.basketEquityTrailEnabled
+              ? 'Armed, trailing by ${widget.basketEquityTrailMoney?.toStringAsFixed(2) ?? '?'} -- flattens on pullback, then disarms'
+              : 'Off',
+          enabled: widget.basketEquityTrailEnabled,
+          controller: _trailController,
+          fieldLabel: 'Trail (\$)',
+          error: _trailError,
+          canToggle: widget.connected,
+          onToggle: (value) => _toggleMoneyRule(
+            enable: value,
+            controller: _trailController,
+            setError: (e) => setState(() => _trailError = e),
+            apply: (money) => widget.onSetBasketEquityTrail?.call(value, money),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _ArmableRule(
+          title: 'Time Exit Rule',
+          subtitle: widget.timeExitEnabled
+              ? 'Armed -- closes any position older than ${widget.timeExitMaxMinutes ?? '?'} min'
+              : 'Off',
+          enabled: widget.timeExitEnabled,
+          controller: _timeExitController,
+          fieldLabel: 'Max age (min)',
+          error: _timeExitError,
+          canToggle: widget.connected,
+          onToggle: (value) => _toggleIntRule(
+            enable: value,
+            controller: _timeExitController,
+            setError: (e) => setState(() => _timeExitError = e),
+            apply: (minutes) => widget.onSetTimeExitRule?.call(value, minutes),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _confirmAndRun(BuildContext context, String title, String body, VoidCallback? action) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('$title?'),
+        content: Text(body),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: Text(title)),
+        ],
+      ),
+    );
+    if (confirmed == true) action?.call();
+  }
+
+  void _submitScaleOut(BuildContext context) {
+    final percent = double.tryParse(_scaleOutController.text);
+    if (percent == null || percent <= 0 || percent > 100) {
+      setState(() => _scaleOutError = 'Enter 1-100');
+      return;
+    }
+    setState(() => _scaleOutError = null);
+    _confirmAndRun(
+      context,
+      'Scale Out',
+      'Partially closes ${percent.toStringAsFixed(1)}% of every open position\'s volume at market.',
+      () => widget.onScaleOut?.call(percent),
+    );
+  }
+
+  void _toggleMoneyRule({
+    required bool enable,
+    required TextEditingController controller,
+    required ValueChanged<String?> setError,
+    required void Function(double? money) apply,
+  }) {
+    if (!enable) {
+      setError(null);
+      apply(null);
+      return;
+    }
+    final money = double.tryParse(controller.text);
+    if (money == null || money <= 0) {
+      setError('Enter a positive amount first');
+      return;
+    }
+    setError(null);
+    apply(money);
+  }
+
+  void _toggleIntRule({
+    required bool enable,
+    required TextEditingController controller,
+    required ValueChanged<String?> setError,
+    required void Function(int? minutes) apply,
+  }) {
+    if (!enable) {
+      setError(null);
+      apply(null);
+      return;
+    }
+    final minutes = int.tryParse(controller.text);
+    if (minutes == null || minutes <= 0) {
+      setError('Enter a positive number first');
+      return;
+    }
+    setError(null);
+    apply(minutes);
+  }
+}
+
+class _ArmableRule extends StatelessWidget {
+  const _ArmableRule({
+    required this.title,
+    required this.subtitle,
+    required this.enabled,
+    required this.controller,
+    required this.fieldLabel,
+    required this.error,
+    required this.canToggle,
+    required this.onToggle,
+  });
+
+  final String title;
+  final String subtitle;
+  final bool enabled;
+  final TextEditingController controller;
+  final String fieldLabel;
+  final String? error;
+  final bool canToggle;
+  final ValueChanged<bool> onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: controller,
+                enabled: canToggle && !enabled,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(labelText: fieldLabel, errorText: error, isDense: true),
+              ),
+            ),
+            Switch(value: enabled, onChanged: canToggle ? onToggle : null),
+          ],
+        ),
+        Text(title, style: theme.textTheme.bodyMedium),
+        Text(subtitle, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+      ],
+    );
+  }
+}

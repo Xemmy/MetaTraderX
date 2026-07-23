@@ -16,19 +16,21 @@ vps_bridge  <--TCP (127.0.0.1:5555, loopback, newline-JSON)-->  BridgeEA.mq5  <-
 ```
 
 Auto-detects your MetaTrader 5 terminal's data folder (asks you to pick if more than one is
-installed) and copies both `BridgeEA.mq5` and `StrategyXGrid.mqh` (which it `#include`s -- the
-compile fails without it sitting alongside `BridgeEA.mq5`) into its `MQL5/Experts/` folder. Pass
-`-MetaEditorPath` to also have it compile the EA for you via MetaEditor's command line; otherwise
-open MetaEditor and press F7 yourself -- **on `BridgeEA.mq5`, not `StrategyXGrid.mqh`**: the
-header has no standalone program of its own, so compiling it directly fails with a wall of
-"undeclared identifier" errors for every helper (`SendTradeUpdate`, `InpMagicBase`, ...) that
-actually lives in `BridgeEA.mq5`. It prints the remaining GUI-only steps (Algo Trading, allow-list,
-attach to chart, hedging mode) at the end -- see `scripts/install-ea.ps1 -?` for all parameters.
+installed) and copies `BridgeEA.mq5` plus its two `#include`d headers -- `StrategyXGrid.mqh` and
+`BasketManager.mqh` (the compile fails without both sitting alongside `BridgeEA.mq5`) -- into its
+`MQL5/Experts/` folder. Pass `-MetaEditorPath` to also have it compile the EA for you via
+MetaEditor's command line; otherwise open MetaEditor and press F7 yourself -- **on `BridgeEA.mq5`,
+not the `.mqh` headers**: they have no standalone program of their own, so compiling one directly
+fails with a wall of "undeclared identifier" errors for every helper (`SendTradeUpdate`,
+`InpMagicBase`, ...) that actually lives in `BridgeEA.mq5`. It prints the remaining GUI-only steps
+(Algo Trading, allow-list, attach to chart, hedging mode) at the end -- see
+`scripts/install-ea.ps1 -?` for all parameters.
 
 ### Manual steps (or what the script above automates)
 
-1. Copy both `BridgeEA.mq5` and `StrategyXGrid.mqh` into `MQL5/Experts/` in your terminal's data
-   folder, then compile **`BridgeEA.mq5`** in MetaEditor (not the `.mqh` file -- see above).
+1. Copy `BridgeEA.mq5`, `StrategyXGrid.mqh`, and `BasketManager.mqh` into `MQL5/Experts/` in your
+   terminal's data folder, then compile **`BridgeEA.mq5`** in MetaEditor (not either `.mqh` file --
+   see above).
 2. In the terminal: **Tools > Options > Expert Advisors**
    - Enable "Allow Algo Trading".
    - Enable "Allow WebRequest for listed URL" and add `127.0.0.1` — the native `Socket*`
@@ -93,6 +95,29 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   `rangeStart`, `rangeEnd`, `gridLevels`, `outerSL`, `totalRiskPercent`). Handled by
   `StrategyXGrid.mqh` (see below); `outerSL` is required, same "no SL, no order" rule as
   `EXECUTE_ORDER`, and must clear the entire range on the side implied by `direction`.
+- `CANCEL_PENDINGS` — `{}`. Cancels every pending order carrying one of this EA's magic numbers via
+  `OrderSendAsync` (`TRADE_ACTION_REMOVE`). Never touches pending orders placed manually or by
+  another EA.
+- `CLOSE_ALL` — `{}`. Force-closes every open position carrying one of this EA's magic numbers,
+  reusing the same `ClosePositionAsync` path as `CLOSE_POSITION`.
+- `NUKE_ALL` — `{}`. `CANCEL_PENDINGS` + `CLOSE_ALL` in one call — the whole-basket kill switch.
+  Scoped to `IsOurMagic()` like every other command here, not the whole account.
+- `SET_BASKET_TARGET` — `{ enabled, targetMoney? }`. Arms/disarms an auto-flatten rule: once the
+  basket's total floating profit (see `BASKET_STATUS`'s `totalFloatingPnl`) reaches `targetMoney`,
+  the EA runs `NUKE_ALL` and disarms itself (one-shot — re-send to arm it again for the next
+  basket). `targetMoney` is required and must be positive when `enabled: true`.
+- `SET_BASKET_EQUITY_TRAIL` — `{ enabled, trailMoney? }`. Tracks the basket's floating-profit
+  high-water mark while armed; once profit has been positive and then gives back `trailMoney` from
+  that peak, runs `NUKE_ALL` and disarms itself (one-shot, same as above). The Chandelier trail's
+  "only ever tighten" logic, applied to basket money instead of one position's price.
+- `SCALE_OUT` — `{ percent }` (0–100]. One-shot: partially closes `percent`% of every open
+  position's volume immediately. A level whose scaled volume would round below the broker's volume
+  minimum is skipped; a level that rounds up to (or past) 100% is closed in full instead of
+  left as a no-op partial.
+- `SET_TIME_EXIT_RULE` — `{ enabled, maxMinutesOpen? }`. A standing rule (not one-shot): every
+  position of ours older than `maxMinutesOpen` gets force-closed on its own, independently of every
+  other position's age or the basket's total profit. `maxMinutesOpen` is required and must be
+  positive when `enabled: true`.
 
 ## Trading model
 
@@ -151,3 +176,18 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   `IsOurMagic()` -- `GlobalBreakevenManager`'s basket-wide profit sweep therefore already includes
   open grid legs automatically, tracking total net grid profit alongside every tranche group with
   no separate mechanism needed.
+- **Basket & Execution Control Tools** (`BasketManager.mqh`, `#include`d into `BridgeEA.mq5`):
+  one-shot commands (`CANCEL_PENDINGS`, `CLOSE_ALL`, `NUKE_ALL`, `SCALE_OUT`) and standing rules
+  evaluated on the same `OnTimer` cadence as `GlobalBreakevenManager` (`SET_BASKET_TARGET`,
+  `SET_BASKET_EQUITY_TRAIL`, `SET_TIME_EXIT_RULE`) -- see the Protocol section above for each
+  command's payload. Every one of them is scoped to `IsOurMagic()`, same as `CLOSE_POSITION` and
+  `GlobalBreakevenManager`: this EA never touches a position or pending order it doesn't own, even
+  under `NUKE_ALL`. `SET_BASKET_TARGET` and `SET_BASKET_EQUITY_TRAIL` both share the exact same
+  basket-profit calculation as `GlobalBreakevenManager` (`ComputeBasketFloatingProfit`, factored out
+  so all three agree on one number) and both flatten the whole basket via `NUKE_ALL` when triggered,
+  then disarm themselves -- re-arm via the same command for the next basket. `SET_TIME_EXIT_RULE` is
+  the one standing rule that acts per-position rather than basket-wide: it doesn't disarm itself, and
+  doesn't wait for a profit condition -- age alone triggers a close.
+  `FLIP_BASKET` from the original design (reversing every position to the opposite side) is **not**
+  implemented -- it needs its own SL/sizing rule for the newly-opened reversed positions that hasn't
+  been specified yet, deferred until that's defined.

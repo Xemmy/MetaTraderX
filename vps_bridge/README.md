@@ -99,6 +99,16 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
   by `src/risk/gridRiskGuard.ts` — both as a flat percent cap and, once an `ACCOUNT_INFO` balance
   has been seen, as the resulting cash-at-risk — and rejected with `GRID_RISK_EXCEEDED` if it
   exceeds either.
+- Basket & Execution Control Tools (all magic-number scoped on the EA side, see
+  `mt5_ea/README.md`'s Protocol section for exactly what each one does):
+  - `CANCEL_PENDINGS`, `CLOSE_ALL`, `NUKE_ALL` — no fields (`cancelPendings.schema.ts`,
+    `closeAll.schema.ts`, `nukeAll.schema.ts`).
+  - `SET_BASKET_TARGET` / `SET_BASKET_EQUITY_TRAIL` — `enabled` (required) plus `targetMoney` /
+    `trailMoney` respectively (optional at the schema level — the EA itself rejects enabling either
+    without a positive value).
+  - `SCALE_OUT` — `percent`, `(0, 100]`.
+  - `SET_TIME_EXIT_RULE` — `enabled` (required) plus `maxMinutesOpen` (optional at the schema level,
+    same EA-side rejection rule as the two above).
 
 ### TCP bridge (bridge <-> MT5 EA)
 

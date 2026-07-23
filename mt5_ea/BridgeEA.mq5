@@ -17,8 +17,11 @@
 //                 (periodic floating P&L snapshot while positions are open).
 //   - Inbound   : EXECUTE_ORDER, CLOSE_POSITION (manual force-close by
 //                 ticket), SET_GLOBAL_BREAKEVEN (toggle), DEPLOY_STRATEGY_X
-//                 (price-range grid, see StrategyXGrid.mqh) -- all forwarded
-//                 here from Android by the bridge.
+//                 (price-range grid, see StrategyXGrid.mqh), and the Basket &
+//                 Execution Control Tools (see BasketManager.mqh):
+//                 CANCEL_PENDINGS, CLOSE_ALL, NUKE_ALL, SET_BASKET_TARGET,
+//                 SET_BASKET_EQUITY_TRAIL, SCALE_OUT, SET_TIME_EXIT_RULE --
+//                 all forwarded here from Android by the bridge.
 //
 // EXECUTE_ORDER.volume is treated as Risk % of account balance (0-100), not
 // a raw lot size (matches the schema's `maximum: 100` bound and the "dynamic
@@ -58,6 +61,7 @@
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
+#include "BasketManager.mqh"
 
 //--- inputs -----------------------------------------------------------------
 input group "=== Bridge Connection ==="
@@ -193,23 +197,13 @@ public:
    bool IsLocked() const  { return m_locked; }
 
    // Sums POSITION_PROFIT + POSITION_SWAP + accrued commission across every
-   // position carrying one of our magic numbers, regardless of group.
+   // position carrying one of our magic numbers, regardless of group. See
+   // ComputeBasketFloatingProfit (BasketManager.mqh), shared with
+   // BasketTargetManager/BasketEquityTrailManager so every "basket profit"
+   // feature agrees on exactly the same number.
    double ComputeTotalBasketProfit()
    {
-      double total = 0.0;
-      int totalPositions = PositionsTotal();
-      for(int i = 0; i < totalPositions; i++)
-      {
-         ulong ticket = PositionGetTicket(i);
-         if(ticket == 0)
-            continue;
-         if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
-            continue;
-         total += PositionGetDouble(POSITION_PROFIT);
-         total += PositionGetDouble(POSITION_SWAP);
-         total += GetPositionCommission(ticket);
-      }
-      return total;
+      return ComputeBasketFloatingProfit();
    }
 
    // Called from OnTimer. Re-evaluates the threshold and, once crossed,
@@ -297,6 +291,9 @@ int OnInit()
    g_lastAsk = 0.0;
 
    g_globalBE.Init(InpGlobalBEEnabledDefault, InpGlobalBEThresholdMoney);
+   g_basketTarget.Init(InpBasketTargetEnabledDefault, InpBasketTargetMoneyDefault);
+   g_basketEquityTrail.Init(InpBasketEquityTrailEnabledDefault, InpBasketEquityTrailMoneyDefault);
+   g_timeExit.Init(InpTimeExitEnabledDefault, InpTimeExitMaxMinutesDefault);
 
    if(ConnectBridge())
       SendAccountInfo();
@@ -347,6 +344,9 @@ void OnTimer()
       g_lastChandelierCheckTick = now;
       UpdateChandelierTrail();      // (A) autonomous runner closure via ATR trail
       g_globalBE.Update();
+      g_basketTarget.Update();
+      g_basketEquityTrail.Update();
+      g_timeExit.Update();
    }
 
    if(now - g_lastBasketStatusTick >= (uint)(InpBasketStatusIntervalSec * 1000))
@@ -574,6 +574,58 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleDeployStrategyX(payload);
+   }
+   else if(type == "CANCEL_PENDINGS")
+   {
+      HandleCancelPendings("{}");
+   }
+   else if(type == "CLOSE_ALL")
+   {
+      HandleCloseAll("{}");
+   }
+   else if(type == "NUKE_ALL")
+   {
+      HandleNukeAll("{}");
+   }
+   else if(type == "SET_BASKET_TARGET")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: SET_BASKET_TARGET missing payload object: ", line);
+         return;
+      }
+      HandleSetBasketTarget(payload);
+   }
+   else if(type == "SET_BASKET_EQUITY_TRAIL")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: SET_BASKET_EQUITY_TRAIL missing payload object: ", line);
+         return;
+      }
+      HandleSetBasketEquityTrail(payload);
+   }
+   else if(type == "SCALE_OUT")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: SCALE_OUT missing payload object: ", line);
+         return;
+      }
+      HandleScaleOut(payload);
+   }
+   else if(type == "SET_TIME_EXIT_RULE")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: SET_TIME_EXIT_RULE missing payload object: ", line);
+         return;
+      }
+      HandleSetTimeExitRule(payload);
    }
    // Other message types are not consumed by the EA and are ignored.
 }

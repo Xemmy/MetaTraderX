@@ -6,6 +6,13 @@ import { tradeUpdateSchema } from "./tradeUpdate.schema";
 import { closePositionSchema } from "./closePosition.schema";
 import { setGlobalBreakevenSchema } from "./setGlobalBreakeven.schema";
 import { deployStrategyXSchema } from "./deployStrategyX.schema";
+import { cancelPendingsSchema } from "./cancelPendings.schema";
+import { closeAllSchema } from "./closeAll.schema";
+import { nukeAllSchema } from "./nukeAll.schema";
+import { setBasketTargetSchema } from "./setBasketTarget.schema";
+import { setBasketEquityTrailSchema } from "./setBasketEquityTrail.schema";
+import { scaleOutSchema } from "./scaleOut.schema";
+import { setTimeExitRuleSchema } from "./setTimeExitRule.schema";
 import type { MessageType } from "./types";
 
 const ajv = new Ajv({ allErrors: true, strict: true });
@@ -19,6 +26,13 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   CLOSE_POSITION: ajv.compile(closePositionSchema),
   SET_GLOBAL_BREAKEVEN: ajv.compile(setGlobalBreakevenSchema),
   DEPLOY_STRATEGY_X: ajv.compile(deployStrategyXSchema),
+  CANCEL_PENDINGS: ajv.compile(cancelPendingsSchema),
+  CLOSE_ALL: ajv.compile(closeAllSchema),
+  NUKE_ALL: ajv.compile(nukeAllSchema),
+  SET_BASKET_TARGET: ajv.compile(setBasketTargetSchema),
+  SET_BASKET_EQUITY_TRAIL: ajv.compile(setBasketEquityTrailSchema),
+  SCALE_OUT: ajv.compile(scaleOutSchema),
+  SET_TIME_EXIT_RULE: ajv.compile(setTimeExitRuleSchema),
 };
 
 export interface ValidationResult {

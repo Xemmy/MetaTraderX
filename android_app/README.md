@@ -23,7 +23,8 @@ lib/
       state/       # DashboardState + DashboardNotifier (Riverpod)
       providers/   # wires WebSocketService into the notifier
       screens/     # DashboardScreen
-      widgets/     # mode toggle, broker badge, risk selector, tranche preview
+      widgets/     # mode toggle, broker badge, risk selector, tranche preview,
+                   # emergency actions & basket control
 ```
 
 ## Account setup
@@ -116,3 +117,13 @@ release key instead -- out of scope while distributing via GitHub Releases.
 - The Tranche Breakdown Preview card takes its stop-loss/tick-value inputs
   locally (order-specific, not part of the account snapshot) purely for
   previewing the split; it doesn't place an order.
+- The dashboard's "Emergency Actions & Basket Control" card
+  (`widgets/emergency_actions_panel.dart`) sends the Basket & Execution
+  Control Tools (see `mt5_ea/README.md`'s Protocol section): one-shot Cancel
+  Pendings / Close All / Nuke All / Scale Out buttons (the latter three
+  behind a confirmation dialog, since they close real positions), plus
+  arm/disarm switches for the Basket Target, Basket Equity Trail, and Time
+  Exit Rule standing rules. Those three switches are optimistic-only --
+  there's no broadcast reconciling them back from the EA, so a one-shot rule
+  (Target/Trail) that fires on its own can leave the switch showing "armed"
+  after it has already disarmed itself; re-arm to confirm current state.

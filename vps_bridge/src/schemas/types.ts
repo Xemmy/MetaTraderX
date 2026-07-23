@@ -4,7 +4,14 @@ export type MessageType =
   | "TRADE_UPDATE"
   | "CLOSE_POSITION"
   | "SET_GLOBAL_BREAKEVEN"
-  | "DEPLOY_STRATEGY_X";
+  | "DEPLOY_STRATEGY_X"
+  | "CANCEL_PENDINGS"
+  | "CLOSE_ALL"
+  | "NUKE_ALL"
+  | "SET_BASKET_TARGET"
+  | "SET_BASKET_EQUITY_TRAIL"
+  | "SCALE_OUT"
+  | "SET_TIME_EXIT_RULE";
 
 export interface AccountInfoPayload {
   broker: string;
@@ -58,4 +65,29 @@ export interface DeployStrategyXPayload {
   gridLevels: number;
   outerSL: number;
   totalRiskPercent: number;
+}
+
+export interface CancelPendingsPayload {}
+
+export interface CloseAllPayload {}
+
+export interface NukeAllPayload {}
+
+export interface SetBasketTargetPayload {
+  enabled: boolean;
+  targetMoney?: number;
+}
+
+export interface SetBasketEquityTrailPayload {
+  enabled: boolean;
+  trailMoney?: number;
+}
+
+export interface ScaleOutPayload {
+  percent: number;
+}
+
+export interface SetTimeExitRulePayload {
+  enabled: boolean;
+  maxMinutesOpen?: number;
 }
