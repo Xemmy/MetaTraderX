@@ -3,7 +3,8 @@
 enum MessageType {
   accountInfo('ACCOUNT_INFO'),
   executeOrder('EXECUTE_ORDER'),
-  tradeUpdate('TRADE_UPDATE');
+  tradeUpdate('TRADE_UPDATE'),
+  tick('TICK');
 
   const MessageType(this.wireValue);
 

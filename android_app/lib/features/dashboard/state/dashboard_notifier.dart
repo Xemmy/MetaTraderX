@@ -5,16 +5,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/models/account_info.dart';
 import '../../../core/models/bridge_inbound_message.dart';
 import '../../../core/models/broker_profile.dart';
+import '../../../core/models/execute_order.dart';
 import '../../../core/models/message_type.dart';
+import '../../../core/models/tick.dart';
 import '../../../core/models/trade_mode.dart';
+import '../../../core/models/trade_update.dart';
 import '../../../core/network/websocket_service.dart';
+import '../../../core/security/nonce_generator.dart';
 import 'dashboard_state.dart';
 
 /// Bridges the raw WebSocketService streams into UI-friendly dashboard
 /// state, and exposes the user-driven selections (mode, risk). The broker
 /// profile is auto-detected from ACCOUNT_INFO broadcasts, not user-driven.
 class DashboardNotifier extends StateNotifier<DashboardState> {
-  DashboardNotifier(this._webSocketService) : super(const DashboardState()) {
+  DashboardNotifier(this._webSocketService, {NonceGenerator? nonceGenerator})
+      : _nonceGenerator = nonceGenerator ?? NonceGenerator(),
+        super(const DashboardState()) {
     _statusSubscription = _webSocketService.statusStream.listen((status) {
       state = state.copyWith(connectionStatus: status);
     });
@@ -25,6 +31,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   }
 
   final WebSocketService _webSocketService;
+  final NonceGenerator _nonceGenerator;
   late final StreamSubscription<dynamic> _statusSubscription;
   late final StreamSubscription<dynamic> _errorSubscription;
   late final StreamSubscription<dynamic> _messageSubscription;
@@ -33,17 +40,73 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
 
   void setRiskPreset(double percent) => state = state.copyWith(riskPresetPercent: percent);
 
-  void _handleMessage(BridgeInboundMessage message) {
-    if (message is BridgeBroadcastMessage && message.type == MessageType.accountInfo) {
-      final info = AccountInfoPayload.fromJson(message.payload);
+  void dismissOrderFeedback() => state = state.copyWith(lastOrderFeedback: null);
+
+  /// Signs and sends an EXECUTE_ORDER envelope. Returns the generated
+  /// orderId so the caller can correlate it against later ACK/ERROR/
+  /// TRADE_UPDATE messages, or null if there is no live connection.
+  String? submitOrder({
+    required String symbol,
+    required OrderSide side,
+    required double volume,
+    required double stopLoss,
+    double? takeProfit,
+    String? comment,
+  }) {
+    final orderId = _nonceGenerator.generate();
+    final payload = ExecuteOrderPayload(
+      orderId: orderId,
+      symbol: symbol,
+      side: side,
+      volume: volume,
+      stopLoss: stopLoss,
+      takeProfit: takeProfit,
+      comment: comment,
+    );
+    final sent = _webSocketService.sendExecuteOrder(payload.toJson());
+    if (!sent) {
       state = state.copyWith(
-        balance: info.balance,
-        equity: info.equity,
-        spread: info.spread,
-        currency: info.currency,
-        detectedBrokerProfile: BrokerProfile.fromAccountCompany(info.broker),
-        brokerCompanyRaw: info.broker,
+        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
       );
+      return null;
+    }
+    return orderId;
+  }
+
+  void _handleMessage(BridgeInboundMessage message) {
+    switch (message) {
+      case BridgeBroadcastMessage(:final type, :final payload) when type == MessageType.accountInfo:
+        final info = AccountInfoPayload.fromJson(payload);
+        state = state.copyWith(
+          balance: info.balance,
+          equity: info.equity,
+          spread: info.spread,
+          currency: info.currency,
+          symbolInfo: info.symbolInfo,
+          detectedBrokerProfile: BrokerProfile.fromAccountCompany(info.broker),
+          brokerCompanyRaw: info.broker,
+        );
+      case BridgeBroadcastMessage(:final type, :final payload) when type == MessageType.tick:
+        state = state.copyWith(latestTick: TickPayload.fromJson(payload));
+      case BridgeBroadcastMessage(:final type, :final payload) when type == MessageType.tradeUpdate:
+        final update = TradeUpdatePayload.fromJson(payload);
+        final updated = [update, ...state.recentTradeUpdates];
+        state = state.copyWith(
+          recentTradeUpdates: updated.length > DashboardState.maxRecentTradeUpdates
+              ? updated.sublist(0, DashboardState.maxRecentTradeUpdates)
+              : updated,
+        );
+      case AckMessage(:final ackType):
+        state = state.copyWith(
+          lastOrderFeedback: OrderFeedback(success: true, message: ackType == null ? 'Order accepted' : '$ackType accepted'),
+        );
+      case BridgeErrorMessage(:final code, :final detail):
+        state = state.copyWith(
+          lastOrderFeedback: OrderFeedback(success: false, message: detail == null ? code : '$code: $detail'),
+        );
+      case BridgeBroadcastMessage():
+      case UnknownBridgeMessage():
+        break;
     }
   }
 

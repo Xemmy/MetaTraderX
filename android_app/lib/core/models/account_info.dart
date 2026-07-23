@@ -1,10 +1,11 @@
+import 'symbol_info.dart';
+
 /// Mirrors vps_bridge's ACCOUNT_INFO JSON schema
-/// (src/schemas/accountInfo.schema.ts).
-///
-/// `spread` is not part of that schema (it's symbol-, not account-level)
-/// but the bridge does not validate its own outbound broadcasts, so it's
-/// read here optionally in anticipation of the EA including current-symbol
-/// spread on future ACCOUNT_INFO updates.
+/// (src/schemas/accountInfo.schema.ts), plus two fields the EA actually
+/// sends that aren't part of that schema (the bridge doesn't validate its
+/// own outbound broadcasts, so extra fields are safe): `spread`, and a
+/// nested `symbol` block with the EA's attached chart symbol's specs
+/// (BridgeEA.mq5's `BuildAccountInfoJson`).
 class AccountInfoPayload {
   const AccountInfoPayload({
     required this.broker,
@@ -15,9 +16,11 @@ class AccountInfoPayload {
     required this.leverage,
     required this.server,
     this.spread,
+    this.symbolInfo,
   });
 
   factory AccountInfoPayload.fromJson(Map<String, dynamic> json) {
+    final symbolJson = json['symbol'];
     return AccountInfoPayload(
       broker: json['broker'] as String,
       accountId: json['accountId'] as String,
@@ -27,6 +30,9 @@ class AccountInfoPayload {
       leverage: json['leverage'] as int,
       server: json['server'] as String,
       spread: (json['spread'] as num?)?.toDouble(),
+      symbolInfo: symbolJson is Map
+          ? SymbolInfo.fromJson(symbolJson.cast<String, dynamic>())
+          : null,
     );
   }
 
@@ -38,6 +44,7 @@ class AccountInfoPayload {
   final int leverage;
   final String server;
   final double? spread;
+  final SymbolInfo? symbolInfo;
 
   Map<String, Object?> toJson() => {
         'broker': broker,

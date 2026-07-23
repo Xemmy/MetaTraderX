@@ -12,8 +12,10 @@ import '../widgets/broker_profile_badge.dart';
 import '../widgets/connection_status_badge.dart';
 import '../widgets/live_metrics_panel.dart';
 import '../widgets/mode_toggle.dart';
+import '../widgets/recent_activity_panel.dart';
 import '../widgets/risk_preset_selector.dart';
 import '../widgets/tranche_breakdown_preview.dart';
+import 'place_order_screen.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
   const DashboardScreen({super.key});
@@ -79,6 +81,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with WidgetsB
     final state = ref.watch(dashboardProvider);
     final notifier = ref.read(dashboardProvider.notifier);
 
+    ref.listen(dashboardProvider.select((s) => s.lastOrderFeedback), (previous, feedback) {
+      if (feedback == null) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(feedback.message),
+            backgroundColor: feedback.success ? Colors.green : Theme.of(context).colorScheme.error,
+          ),
+        );
+      notifier.dismissOrderFeedback();
+    });
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('MetaTraderX'),
@@ -94,6 +109,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with WidgetsB
             },
           ),
         ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: state.connectionStatus == WebSocketConnectionStatus.connected
+            ? () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const PlaceOrderScreen()),
+                )
+            : null,
+        icon: const Icon(Icons.add),
+        label: const Text('New Order'),
       ),
       body: SafeArea(
         child: ListView(
@@ -128,6 +152,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> with WidgetsB
             ),
             const SizedBox(height: 16),
             const TrancheBreakdownPreview(),
+            const SizedBox(height: 16),
+            _SectionCard(
+              title: 'Recent Activity',
+              child: RecentActivityPanel(updates: state.recentTradeUpdates),
+            ),
+            const SizedBox(height: 80),
           ],
         ),
       ),

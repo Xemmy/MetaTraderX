@@ -1,15 +1,26 @@
 import '../../../core/models/broker_profile.dart';
+import '../../../core/models/symbol_info.dart';
+import '../../../core/models/tick.dart';
 import '../../../core/models/trade_mode.dart';
+import '../../../core/models/trade_update.dart';
 import '../../../core/network/connection_status.dart';
 
 /// Sentinel used by [DashboardState.copyWith] to tell "no value passed,
-/// keep the current one" apart from "explicitly clear this to null" --
-/// needed for [DashboardState.lastConnectionError], which really does need
-/// to be reset to null once a connection succeeds.
+/// keep the current one" apart from "explicitly clear this to null".
 const Object _unset = Object();
 
+/// Feedback for the most recently submitted order, from the bridge's
+/// ACK/ERROR reply. Cleared once the user dismisses it.
+class OrderFeedback {
+  const OrderFeedback({required this.success, required this.message});
+
+  final bool success;
+  final String message;
+}
+
 /// Live state shown on the dashboard: connection health, account snapshot,
-/// and the trader's current mode/risk selections.
+/// the EA's attached symbol/live price, recent trade activity, and the
+/// trader's current mode/risk selections.
 class DashboardState {
   const DashboardState({
     this.connectionStatus = WebSocketConnectionStatus.disconnected,
@@ -22,10 +33,15 @@ class DashboardState {
     this.equity,
     this.spread,
     this.currency,
+    this.symbolInfo,
+    this.latestTick,
+    this.recentTradeUpdates = const [],
+    this.lastOrderFeedback,
   });
 
   static const List<double> riskPresets = [0.5, 1.0, 2.0];
   static const double defaultRiskPreset = 1.0;
+  static const int maxRecentTradeUpdates = 20;
 
   final WebSocketConnectionStatus connectionStatus;
 
@@ -51,6 +67,19 @@ class DashboardState {
   final double? spread;
   final String? currency;
 
+  /// Specs (point size, tick value, volume step, ...) for the EA's own
+  /// attached chart symbol, from ACCOUNT_INFO's nested `symbol` block.
+  /// There is no live data for any other symbol.
+  final SymbolInfo? symbolInfo;
+
+  /// The latest live bid/ask for [symbolInfo]'s symbol.
+  final TickPayload? latestTick;
+
+  /// Newest first, capped at [maxRecentTradeUpdates].
+  final List<TradeUpdatePayload> recentTradeUpdates;
+
+  final OrderFeedback? lastOrderFeedback;
+
   DashboardState copyWith({
     WebSocketConnectionStatus? connectionStatus,
     Object? lastConnectionError = _unset,
@@ -62,6 +91,10 @@ class DashboardState {
     double? equity,
     double? spread,
     String? currency,
+    SymbolInfo? symbolInfo,
+    TickPayload? latestTick,
+    List<TradeUpdatePayload>? recentTradeUpdates,
+    Object? lastOrderFeedback = _unset,
   }) {
     return DashboardState(
       connectionStatus: connectionStatus ?? this.connectionStatus,
@@ -75,6 +108,11 @@ class DashboardState {
       equity: equity ?? this.equity,
       spread: spread ?? this.spread,
       currency: currency ?? this.currency,
+      symbolInfo: symbolInfo ?? this.symbolInfo,
+      latestTick: latestTick ?? this.latestTick,
+      recentTradeUpdates: recentTradeUpdates ?? this.recentTradeUpdates,
+      lastOrderFeedback:
+          identical(lastOrderFeedback, _unset) ? this.lastOrderFeedback : lastOrderFeedback as OrderFeedback?,
     );
   }
 }

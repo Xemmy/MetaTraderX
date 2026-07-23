@@ -54,6 +54,18 @@ void main() {
     // tranche_splitter_test.dart.
     expect(find.text('Tranche Breakdown Preview'), findsOneWidget);
     expect(find.text('Waiting for live account data...'), findsOneWidget);
+
+    // New Order FAB is present but disabled while disconnected.
+    expect(find.text('New Order'), findsOneWidget);
+    final fab = tester.widget<FloatingActionButton>(find.byType(FloatingActionButton));
+    expect(fab.onPressed, isNull);
+
+    // Recent Activity: no TRADE_UPDATE has arrived yet (no live socket).
+    // Scroll it into the sliver's cache extent first -- it's below the fold.
+    await tester.drag(find.byType(ListView), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(find.text('Recent Activity'), findsOneWidget);
+    expect(find.text('No trade activity yet.'), findsOneWidget);
   });
 
   testWidgets('Selecting a risk preset keeps the dashboard in a consistent state', (tester) async {
