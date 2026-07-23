@@ -48,6 +48,10 @@ dependencies:
   # bridge WSS URL + HMAC secret
   flutter_secure_storage: ^10.3.1
 
+  # Android foreground service so the bridge connection can survive being
+  # backgrounded for a configurable grace period
+  flutter_foreground_task: ^9.2.2
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -1,6 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/background/background_keepalive_providers.dart';
+import '../../../core/network/connection_status.dart';
+import '../../../core/settings/settings_providers.dart';
 import '../../onboarding/screens/setup_screen.dart';
 import '../providers/dashboard_providers.dart';
 import '../widgets/broker_profile_badge.dart';
@@ -10,11 +15,67 @@ import '../widgets/mode_toggle.dart';
 import '../widgets/risk_preset_selector.dart';
 import '../widgets/tranche_breakdown_preview.dart';
 
-class DashboardScreen extends ConsumerWidget {
+class DashboardScreen extends ConsumerStatefulWidget {
   const DashboardScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+/// Also observes app lifecycle to run the background connection keep-alive
+/// (core/background/): starts a foreground service when backgrounded (if
+/// configured and currently connected), auto-stops it after the user's
+/// configured grace period, and stops it immediately on resume.
+class _DashboardScreenState extends ConsumerState<DashboardScreen> with WidgetsBindingObserver {
+  Timer? _keepAliveStopTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _keepAliveStopTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _startKeepAliveIfConfigured();
+    } else if (state == AppLifecycleState.resumed) {
+      _keepAliveStopTimer?.cancel();
+      _keepAliveStopTimer = null;
+      ref.read(backgroundKeepAliveServiceProvider).stop();
+    }
+  }
+
+  Future<void> _startKeepAliveIfConfigured() async {
+    final minutes = ref.read(settingsProvider).valueOrNull?.backgroundKeepAliveMinutes ?? 0;
+    if (minutes <= 0) return;
+
+    // Only worth keeping alive if there's an actual connection to protect.
+    final status = ref.read(dashboardProvider).connectionStatus;
+    if (status == WebSocketConnectionStatus.disconnected) return;
+
+    final keepAliveService = ref.read(backgroundKeepAliveServiceProvider);
+    final granted = await keepAliveService.ensureNotificationPermission();
+    if (!granted || !mounted) return;
+
+    await keepAliveService.start(
+      notificationText: 'Staying connected for up to $minutes minute${minutes == 1 ? '' : 's'}...',
+    );
+    if (!mounted) return;
+
+    _keepAliveStopTimer?.cancel();
+    _keepAliveStopTimer = Timer(Duration(minutes: minutes), keepAliveService.stop);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(dashboardProvider);
     final notifier = ref.read(dashboardProvider.notifier);
 

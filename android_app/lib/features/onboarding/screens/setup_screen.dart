@@ -23,6 +23,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   late final TextEditingController _urlController;
   late final TextEditingController _secretController;
   bool _allowInsecureCertificates = AppConfig.allowInsecureCertificates;
+  int _backgroundKeepAliveMinutes = BridgeSettings.defaultBackgroundKeepAliveMinutes;
   bool _obscureSecret = true;
   bool _saving = false;
 
@@ -43,6 +44,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
       _urlController.text = settings.wssUrl;
       _secretController.text = settings.hmacSecret;
       _allowInsecureCertificates = settings.allowInsecureCertificates;
+      _backgroundKeepAliveMinutes = settings.backgroundKeepAliveMinutes;
     });
   }
 
@@ -60,6 +62,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
       wssUrl: _urlController.text.trim(),
       hmacSecret: _secretController.text.trim(),
       allowInsecureCertificates: _allowInsecureCertificates,
+      backgroundKeepAliveMinutes: _backgroundKeepAliveMinutes,
     );
     await ref.read(settingsRepositoryProvider).save(settings);
     ref.invalidate(settingsProvider);
@@ -119,6 +122,29 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                   ),
                   value: _allowInsecureCertificates,
                   onChanged: (value) => setState(() => _allowInsecureCertificates = value),
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<int>(
+                  initialValue: _backgroundKeepAliveMinutes,
+                  decoration: const InputDecoration(labelText: 'Keep connected in background for'),
+                  items: [
+                    for (final minutes in BridgeSettings.backgroundKeepAlivePresets)
+                      DropdownMenuItem(
+                        value: minutes,
+                        child: Text(minutes == 0 ? 'Off' : '$minutes minutes'),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => _backgroundKeepAliveMinutes = value);
+                  },
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Shows a notification while active -- Android requires this for any app '
+                    'that stays connected in the background. Set to Off to disable.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ),
                 const SizedBox(height: 24),
                 FilledButton(

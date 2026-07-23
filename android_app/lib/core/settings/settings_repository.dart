@@ -14,6 +14,7 @@ class SettingsRepository {
   static const _wssUrlKey = 'bridge_wss_url';
   static const _hmacSecretKey = 'bridge_hmac_secret';
   static const _allowInsecureKey = 'bridge_allow_insecure_certificates';
+  static const _backgroundKeepAliveMinutesKey = 'bridge_background_keepalive_minutes';
 
   /// True only once the user has actually saved settings at least once.
   Future<bool> hasPersistedConfig() async => (await _store.read(_wssUrlKey)) != null;
@@ -22,11 +23,15 @@ class SettingsRepository {
     final url = await _store.read(_wssUrlKey);
     final secret = await _store.read(_hmacSecretKey);
     final allowInsecureRaw = await _store.read(_allowInsecureKey);
+    final keepAliveRaw = await _store.read(_backgroundKeepAliveMinutesKey);
     return BridgeSettings(
       wssUrl: url ?? AppConfig.wssUrl,
       hmacSecret: secret ?? AppConfig.hmacSecret,
       allowInsecureCertificates:
           url == null ? AppConfig.allowInsecureCertificates : allowInsecureRaw == 'true',
+      backgroundKeepAliveMinutes: url == null
+          ? BridgeSettings.defaultBackgroundKeepAliveMinutes
+          : int.tryParse(keepAliveRaw ?? '') ?? BridgeSettings.defaultBackgroundKeepAliveMinutes,
     );
   }
 
@@ -34,5 +39,6 @@ class SettingsRepository {
     await _store.write(_wssUrlKey, settings.wssUrl);
     await _store.write(_hmacSecretKey, settings.hmacSecret);
     await _store.write(_allowInsecureKey, settings.allowInsecureCertificates.toString());
+    await _store.write(_backgroundKeepAliveMinutesKey, settings.backgroundKeepAliveMinutes.toString());
   }
 }

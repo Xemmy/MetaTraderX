@@ -13,6 +13,7 @@ lib/
     settings/    # BridgeSettings + SettingsRepository (secure on-device storage)
     security/    # canonical JSON + HMAC signer + nonce generator
     network/     # WebSocketService (connect/reconnect/heartbeat, signed sends)
+    background/  # BackgroundKeepAliveService (Android foreground service)
     models/      # wire types mirroring vps_bridge's JSON schemas
     utils/       # RiskCalculator, TrancheSplitter
   features/
@@ -40,6 +41,29 @@ The broker profile (Exness/FTMO/JustMarkets) is *not* selected manually --
 it's auto-detected from the MT5 EA's `ACCOUNT_INFO.broker` field once
 connected (`BrokerProfile.fromAccountCompany`), shown as "Waiting for
 account..." until then.
+
+## Background connection keep-alive
+
+Android tears down the socket almost immediately when the app is
+backgrounded (surfaces as a `SocketException: ... errno = 103` in the
+connection-error dialog) -- this is normal OS battery-saving behavior, not a
+bug. The setup screen's "Keep connected in background for" dropdown
+(defaults to 10 minutes, `0`/"Off" disables it --
+see `BridgeSettings.defaultBackgroundKeepAliveMinutes`) starts a real
+Android foreground service (`core/background/BackgroundKeepAliveService`,
+via `flutter_foreground_task`) when the app is paused and a connection is
+live, which keeps the whole app process -- including `WebSocketService`'s
+own reconnect/heartbeat loop in the main isolate -- from being frozen for
+that long. It stops itself immediately on resume, or automatically once the
+configured duration elapses. Android requires a visible (silent, low
+priority) notification for the entire time the service is running -- this
+cannot be hidden, it's a platform policy, not a setting.
+
+**Not verified on a real device.** This repo's environment has no Android
+SDK/emulator, so this has only been checked via `flutter analyze`/`flutter
+test` and a successful release build -- the actual on-device behavior
+(notification appears correctly, service really prevents freezing, permission
+prompts work as expected on Android 13+) needs hands-on testing.
 
 ## Running (development)
 

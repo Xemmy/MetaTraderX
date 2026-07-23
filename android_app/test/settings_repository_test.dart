@@ -35,6 +35,7 @@ void main() {
     expect(settings.wssUrl, AppConfig.wssUrl);
     expect(settings.hmacSecret, AppConfig.hmacSecret);
     expect(settings.allowInsecureCertificates, AppConfig.allowInsecureCertificates);
+    expect(settings.backgroundKeepAliveMinutes, BridgeSettings.defaultBackgroundKeepAliveMinutes);
   });
 
   test('save then load round-trips exactly what was written', () async {
@@ -42,6 +43,7 @@ void main() {
       wssUrl: 'wss://my-vps.example.com:8443',
       hmacSecret: 'a-real-shared-secret',
       allowInsecureCertificates: true,
+      backgroundKeepAliveMinutes: 30,
     );
 
     await repository.save(saved);
@@ -52,5 +54,20 @@ void main() {
     expect(loaded.wssUrl, saved.wssUrl);
     expect(loaded.hmacSecret, saved.hmacSecret);
     expect(loaded.allowInsecureCertificates, saved.allowInsecureCertificates);
+    expect(loaded.backgroundKeepAliveMinutes, 30);
+  });
+
+  test('round-trips a background keep-alive of 0 (off) correctly', () async {
+    const saved = BridgeSettings(
+      wssUrl: 'wss://my-vps.example.com:8443',
+      hmacSecret: 'a-real-shared-secret',
+      allowInsecureCertificates: false,
+      backgroundKeepAliveMinutes: 0,
+    );
+
+    await repository.save(saved);
+
+    final loaded = await repository.load();
+    expect(loaded.backgroundKeepAliveMinutes, 0);
   });
 }

@@ -1,3 +1,4 @@
+import 'package:android_app/core/settings/bridge_settings.dart';
 import 'package:android_app/core/settings/settings_providers.dart';
 import 'package:android_app/core/settings/settings_repository.dart';
 import 'package:android_app/features/onboarding/screens/setup_screen.dart';
@@ -58,5 +59,24 @@ void main() {
     final saved = await repository.load();
     expect(saved.wssUrl, 'wss://my-vps.example.com:9443');
     expect(saved.hmacSecret, 'a-real-secret');
+    expect(saved.backgroundKeepAliveMinutes, BridgeSettings.defaultBackgroundKeepAliveMinutes);
+  });
+
+  testWidgets('saves the selected background keep-alive duration', (tester) async {
+    await tester.pumpWidget(pumpableSetupScreen());
+
+    await tester.enterText(find.byType(TextFormField).at(0), 'wss://my-vps.example.com:9443');
+    await tester.enterText(find.byType(TextFormField).at(1), 'a-real-secret');
+
+    await tester.tap(find.byType(DropdownButtonFormField<int>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Off').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Save & Connect'));
+    await tester.pumpAndSettle();
+
+    final saved = await repository.load();
+    expect(saved.backgroundKeepAliveMinutes, 0);
   });
 }
