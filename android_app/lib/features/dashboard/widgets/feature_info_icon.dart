@@ -1,0 +1,67 @@
+import 'package:flutter/material.dart';
+
+/// Small info-icon affordance placed next to a complex feature's label.
+/// Tapping it opens a bottom sheet with a plain-language explanation and,
+/// where the feature involves a formula, a worked numeric [example] --
+/// e.g. what "Basket Target" or "Basket Equity Trail" actually does and
+/// when it fires, without cluttering the main UI with that explanation.
+class FeatureInfoIcon extends StatelessWidget {
+  const FeatureInfoIcon({super.key, required this.title, required this.explanation, this.example});
+
+  final String title;
+  final String explanation;
+  final String? example;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: const Icon(Icons.info_outline, size: 18),
+      tooltip: 'About $title',
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(),
+      onPressed: () => _showExplanation(context),
+    );
+  }
+
+  void _showExplanation(BuildContext context) {
+    final theme = Theme.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: theme.textTheme.titleLarge),
+              const SizedBox(height: 12),
+              Text(explanation, style: theme.textTheme.bodyMedium),
+              if (example != null) ...[
+                const SizedBox(height: 16),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Example', style: theme.textTheme.labelLarge),
+                      const SizedBox(height: 6),
+                      Text(example!, style: theme.textTheme.bodyMedium?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

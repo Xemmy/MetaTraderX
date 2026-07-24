@@ -7,6 +7,7 @@ import '../providers/dashboard_providers.dart';
 import '../widgets/broker_profile_badge.dart';
 import '../widgets/connection_status_badge.dart';
 import '../widgets/emergency_actions_panel.dart';
+import '../widgets/feature_info_icon.dart';
 import '../widgets/live_metrics_panel.dart';
 import '../widgets/mode_toggle.dart';
 
@@ -61,6 +62,22 @@ class DashboardTab extends ConsumerWidget {
           const SizedBox(height: 16),
           _SectionCard(
             title: 'Global Basket Breakeven',
+            titleInfo: const FeatureInfoIcon(
+              title: 'Global Basket Breakeven',
+              explanation:
+                  'Tracks total floating profit (P&L + swap + accrued commission) across every '
+                  'position this EA owns, spanning every group and tranche. Once total profit '
+                  'crosses your threshold, every currently-winning leg\'s stop loss moves to its '
+                  'own fee-inclusive breakeven (entry + spread + commission + swap + a small '
+                  'buffer). Legs still underwater are left alone -- they\'re what the basket\'s '
+                  'aggregate profit is currently carrying. The lock re-arms once profit gives '
+                  'back more than half the threshold.',
+              example:
+                  'Threshold \$50. Three legs open: +\$80, +\$20, -\$15 (total +\$85, armed). '
+                  'The two winning legs get their SL moved to breakeven; the -\$15 leg is left '
+                  'alone. If total profit later drops below \$25 (half of \$50), the lock re-arms '
+                  'and can trigger again on the next crossing.',
+            ),
             child: _GlobalBreakevenSection(
               enabled: state.globalBreakevenEnabled,
               locked: state.basketStatus?.breakevenLocked ?? false,
@@ -159,10 +176,11 @@ class _GlobalBreakevenSection extends StatelessWidget {
 }
 
 class _SectionCard extends StatelessWidget {
-  const _SectionCard({required this.title, required this.child});
+  const _SectionCard({required this.title, required this.child, this.titleInfo});
 
   final String title;
   final Widget child;
+  final Widget? titleInfo;
 
   @override
   Widget build(BuildContext context) {
@@ -172,7 +190,12 @@ class _SectionCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            Row(
+              children: [
+                Text(title, style: Theme.of(context).textTheme.titleMedium),
+                if (titleInfo != null) titleInfo!,
+              ],
+            ),
             const SizedBox(height: 12),
             child,
           ],

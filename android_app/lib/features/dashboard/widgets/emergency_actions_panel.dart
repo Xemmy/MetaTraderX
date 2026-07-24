@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'feature_info_icon.dart';
+
 /// Basket & Execution Control Tools: one-shot commands (Cancel Pendings,
 /// Close All, Nuke All, Scale Out) plus standing rules armed/disarmed here
 /// (Basket Target, Basket Equity Trail, Time Exit Rule). Every action this
@@ -140,6 +142,17 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
             setError: (e) => setState(() => _targetError = e),
             apply: (money) => widget.onSetBasketTarget?.call(value, money),
           ),
+          info: const FeatureInfoIcon(
+            title: 'Basket Target',
+            explanation:
+                'Arms an auto-flatten rule: once your basket\'s total floating profit (every '
+                'position this EA owns, across every tranche/group) reaches the target, the EA '
+                'cancels every pending order and closes every open position -- then disarms '
+                'itself. Re-arm it for the next basket.',
+            example: 'Target set to \$100. Basket profit climbs from \$40 -> \$85 -> \$102: at '
+                '\$102 the whole basket is flattened, locking in that profit, and the rule turns '
+                'itself off.',
+          ),
         ),
         const SizedBox(height: 12),
         _ArmableRule(
@@ -158,6 +171,18 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
             setError: (e) => setState(() => _trailError = e),
             apply: (money) => widget.onSetBasketEquityTrail?.call(value, money),
           ),
+          info: const FeatureInfoIcon(
+            title: 'Basket Equity Trail',
+            explanation:
+                'Tracks your basket\'s floating-profit high-water mark while armed. Once profit '
+                'has been positive and then gives back the trail amount from that peak, the EA '
+                'flattens the whole basket and disarms -- the same "only ever tighten" idea as a '
+                'Chandelier trailing stop, applied to total basket money instead of one '
+                'position\'s price.',
+            example: 'Trail set to \$30. Profit rises to a peak of \$120, then pulls back to '
+                '\$90 (120 - 30 = 90): the basket flattens right there, even though it never '
+                'reached your original target.',
+          ),
         ),
         const SizedBox(height: 12),
         _ArmableRule(
@@ -175,6 +200,17 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
             controller: _timeExitController,
             setError: (e) => setState(() => _timeExitError = e),
             apply: (minutes) => widget.onSetTimeExitRule?.call(value, minutes),
+          ),
+          info: const FeatureInfoIcon(
+            title: 'Time Exit Rule',
+            explanation:
+                'A standing rule, not a one-shot event: every position this EA owns that\'s '
+                'older than the configured age gets force-closed on its own, independently of '
+                'every other position\'s age or the basket\'s total profit. Stays armed until '
+                'you turn it off.',
+            example: 'Max age set to 240 minutes. A position opened 4 hours and 5 minutes ago '
+                'gets closed at market on the next check, regardless of whether it\'s currently '
+                'winning or losing.',
           ),
         ),
       ],
@@ -262,6 +298,7 @@ class _ArmableRule extends StatelessWidget {
     required this.error,
     required this.canToggle,
     required this.onToggle,
+    this.info,
   });
 
   final String title;
@@ -272,6 +309,7 @@ class _ArmableRule extends StatelessWidget {
   final String? error;
   final bool canToggle;
   final ValueChanged<bool> onToggle;
+  final Widget? info;
 
   @override
   Widget build(BuildContext context) {
@@ -292,7 +330,12 @@ class _ArmableRule extends StatelessWidget {
             Switch(value: enabled, onChanged: canToggle ? onToggle : null),
           ],
         ),
-        Text(title, style: theme.textTheme.bodyMedium),
+        Row(
+          children: [
+            Text(title, style: theme.textTheme.bodyMedium),
+            if (info != null) info!,
+          ],
+        ),
         Text(subtitle, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
       ],
     );
