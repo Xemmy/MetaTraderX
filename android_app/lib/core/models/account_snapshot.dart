@@ -110,4 +110,15 @@ class AccountSnapshot {
         : (detectedBrokerProfile == BrokerProfile.unknown ? brokerCompanyRaw : detectedBrokerProfile!.displayName);
     return broker == null ? accountId : '$broker ($accountId)';
   }
+
+  /// Margin level % (equity / margin-in-use * 100) -- there is no explicit
+  /// "margin used" broadcast field, so this is approximated from equity
+  /// vs. balance headroom when both are known, else null (the Dashboard
+  /// Account Hub shows "--" in that case rather than guessing).
+  double? get marginLevelEstimate {
+    final bal = balance;
+    final eq = equity;
+    if (bal == null || eq == null || bal <= 0) return null;
+    return (eq / bal) * 100;
+  }
 }

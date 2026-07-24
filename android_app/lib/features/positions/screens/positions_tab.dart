@@ -2,10 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/basket_status.dart';
+import '../../../core/network/connection_status.dart';
+import '../../../core/settings/feature_flags_providers.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
+import '../../dashboard/widgets/emergency_actions_panel.dart';
 
-/// Positions tab (CLAUDE.md Phase 1): an expandable list subscribed to the
-/// WSS trade state stream (via [dashboardProvider]'s BASKET_STATUS-derived
+/// Positions tab (CLAUDE.md Phase 1): the Emergency Actions & Basket
+/// Control panel pinned at the top (moved here from the Dashboard tab,
+/// which is now an Account Hub -- basket-wide controls belong next to the
+/// positions they act on), then an expandable list subscribed to the WSS
+/// trade state stream (via [dashboardProvider]'s BASKET_STATUS-derived
 /// state), grouped by orderId so each pair expands to show Tranche A/B/C
 /// with individual floating P&L. Swipe left to close a leg, swipe right to
 /// inspect/edit it.
@@ -16,11 +22,9 @@ class PositionsTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(dashboardProvider);
     final notifier = ref.read(dashboardProvider.notifier);
+    final flags = ref.watch(featureFlagsProvider);
     final positions = state.basketStatus?.positions ?? const <BasketPosition>[];
-
-    if (positions.isEmpty) {
-      return const Center(child: Text('No open positions.'));
-    }
+    final connected = state.connectionStatus == WebSocketConnectionStatus.connected;
 
     final grouped = <String, List<BasketPosition>>{};
     for (final position in positions) {
@@ -31,12 +35,52 @@ class PositionsTab extends ConsumerWidget {
       child: ListView(
         padding: const EdgeInsets.all(12),
         children: [
-          for (final entry in grouped.entries)
-            _PositionGroupCard(
-              groupKey: entry.key,
-              positions: entry.value,
-              onClose: notifier.closePosition,
+          if (flags.showEmergencyNukeButtons) ...[
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Emergency Actions & Basket Control', style: Theme.of(context).textTheme.titleMedium),
+                    const SizedBox(height: 12),
+                    EmergencyActionsPanel(
+                      connected: connected,
+                      basketTargetEnabled: state.basketTargetEnabled,
+                      basketTargetMoney: state.basketTargetMoney,
+                      basketEquityTrailEnabled: state.basketEquityTrailEnabled,
+                      basketEquityTrailMoney: state.basketEquityTrailMoney,
+                      timeExitEnabled: state.timeExitEnabled,
+                      timeExitMaxMinutes: state.timeExitMaxMinutes,
+                      onCancelPendings: notifier.cancelPendings,
+                      onCloseAll: notifier.closeAllPositions,
+                      onNukeAll: notifier.nukeAll,
+                      onScaleOut: notifier.scaleOut,
+                      onSetBasketTarget: (enabled, targetMoney) =>
+                          notifier.setBasketTarget(enabled: enabled, targetMoney: targetMoney),
+                      onSetBasketEquityTrail: (enabled, trailMoney) =>
+                          notifier.setBasketEquityTrail(enabled: enabled, trailMoney: trailMoney),
+                      onSetTimeExitRule: (enabled, maxMinutesOpen) =>
+                          notifier.setTimeExitRule(enabled: enabled, maxMinutesOpen: maxMinutesOpen),
+                    ),
+                  ],
+                ),
+              ),
             ),
+            const SizedBox(height: 16),
+          ],
+          if (positions.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(child: Text('No open positions.')),
+            )
+          else
+            for (final entry in grouped.entries)
+              _PositionGroupCard(
+                groupKey: entry.key,
+                positions: entry.value,
+                onClose: notifier.closePosition,
+              ),
         ],
       ),
     );

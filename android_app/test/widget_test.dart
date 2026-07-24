@@ -52,14 +52,34 @@ void main() {
     expect(find.text('Waiting for account...'), findsOneWidget);
 
     // No accounts known yet -- the AppBar's account selector shows its
-    // empty-state label instead of a dropdown.
+    // empty-state label, and the Dashboard's Account Hub shows its own
+    // waiting message instead of any account cards.
     expect(find.text('No accounts'), findsOneWidget);
+    expect(find.text('Waiting for a connected account...'), findsOneWidget);
 
-    // Emergency Actions & Basket Control is below the fold.
+    // Global Basket Breakeven is below the fold.
     await tester.drag(find.byType(ListView).first, const Offset(0, -1200));
     await tester.pumpAndSettle();
+    expect(find.text('Global Basket Breakeven'), findsOneWidget);
+  });
+
+  testWidgets('Positions tab shows Emergency Actions & Basket Control at the top', (tester) async {
+    await tester.pumpWidget(appWithFakeSocket());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Positions'));
+    await tester.pumpAndSettle();
+
     expect(find.text('Emergency Actions & Basket Control'), findsOneWidget);
     expect(find.text('Cancel Pendings'), findsOneWidget);
+
+    // "No open positions." is below the Emergency Actions panel.
+    await tester.dragUntilVisible(
+      find.text('No open positions.'),
+      find.byType(ListView),
+      const Offset(0, -300),
+    );
+    expect(find.text('No open positions.'), findsOneWidget);
   });
 
   testWidgets('Bottom navigation switches between all 5 tabs', (tester) async {

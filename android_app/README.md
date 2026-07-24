@@ -117,13 +117,22 @@ release key instead -- out of scope while distributing via GitHub Releases.
 - The Tranche Breakdown Preview card takes its stop-loss/tick-value inputs
   locally (order-specific, not part of the account snapshot) purely for
   previewing the split; it doesn't place an order.
-- The dashboard's "Emergency Actions & Basket Control" card
+- The Positions tab's "Emergency Actions & Basket Control" card
   (`widgets/emergency_actions_panel.dart`) sends the Basket & Execution
   Control Tools (see `mt5_ea/README.md`'s Protocol section): one-shot Cancel
   Pendings / Close All / Nuke All / Scale Out buttons (the latter three
   behind a confirmation dialog, since they close real positions), plus
   arm/disarm switches for the Basket Target, Basket Equity Trail, and Time
-  Exit Rule standing rules. Those three switches are optimistic-only --
-  there's no broadcast reconciling them back from the EA, so a one-shot rule
-  (Target/Trail) that fires on its own can leave the switch showing "armed"
-  after it has already disarmed itself; re-arm to confirm current state.
+  Exit Rule standing rules -- each with a tap-to-explain info icon
+  (`widgets/feature_info_icon.dart`). Those three switches are
+  optimistic-only -- there's no broadcast reconciling them back from the
+  EA, so a one-shot rule (Target/Trail) that fires on its own can leave the
+  switch showing "armed" after it has already disarmed itself; re-arm to
+  confirm current state. Lives on Positions rather than Dashboard since it
+  acts on the positions shown right below it.
+- The Dashboard tab's "Accounts" section (`_AccountHub`/`_AccountCard` in
+  `screens/dashboard_tab.dart`) is a horizontally scrollable card per
+  connected MT5 terminal (Balance/Equity/estimated Margin Level) -- tapping
+  one calls `DashboardNotifier.selectAccount`, the same call the AppBar's
+  `AccountSelector` dropdown makes, so either one changes which account
+  every other tab (Execution/Positions/Activity) reads.

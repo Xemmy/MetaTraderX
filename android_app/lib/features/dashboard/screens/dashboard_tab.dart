@@ -1,21 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/models/account_snapshot.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../providers/dashboard_providers.dart';
 import '../widgets/broker_profile_badge.dart';
 import '../widgets/connection_status_badge.dart';
-import '../widgets/emergency_actions_panel.dart';
 import '../widgets/feature_info_icon.dart';
 import '../widgets/live_metrics_panel.dart';
 import '../widgets/mode_toggle.dart';
 
-/// Dashboard tab (CLAUDE.md Phase 1): high-level account metrics, live VPS
-/// connection status + latency, and the global emergency/basket actions.
-/// Reads the currently selected account's data via [dashboardProvider] --
-/// switching accounts in the AppBar selector (see MainScreen) rebuilds
-/// this tab against the new account automatically.
+/// Dashboard tab (CLAUDE.md Phase 1 + multi-account "Account Hub"): an
+/// Account Hub grid across the top -- one card per connected MT5 terminal
+/// with its Balance/Equity/Margin Level, tap to make it the active account
+/// app-wide -- followed by the selected account's live metrics and
+/// per-account settings (Mode, Account Profile, Global Basket Breakeven).
+/// Emergency Actions & Basket Control lives on the Positions tab instead,
+/// next to the positions it acts on.
 class DashboardTab extends ConsumerWidget {
   const DashboardTab({super.key});
 
@@ -41,6 +43,14 @@ class DashboardTab extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 16),
+          Text('Accounts', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          _AccountHub(
+            accounts: state.sortedAccountEntries,
+            selectedAccountId: state.selectedAccountId,
+            onSelected: notifier.selectAccount,
+          ),
+          const SizedBox(height: 24),
           LiveMetricsPanel(
             balance: state.balance,
             equity: state.equity,
@@ -85,33 +95,120 @@ class DashboardTab extends ConsumerWidget {
               onChanged: state.connectionStatus == WebSocketConnectionStatus.connected ? notifier.setGlobalBreakeven : null,
             ),
           ),
-          if (flags.showEmergencyNukeButtons) ...[
-            const SizedBox(height: 16),
-            _SectionCard(
-              title: 'Emergency Actions & Basket Control',
-              child: EmergencyActionsPanel(
-                connected: state.connectionStatus == WebSocketConnectionStatus.connected,
-                basketTargetEnabled: state.basketTargetEnabled,
-                basketTargetMoney: state.basketTargetMoney,
-                basketEquityTrailEnabled: state.basketEquityTrailEnabled,
-                basketEquityTrailMoney: state.basketEquityTrailMoney,
-                timeExitEnabled: state.timeExitEnabled,
-                timeExitMaxMinutes: state.timeExitMaxMinutes,
-                onCancelPendings: notifier.cancelPendings,
-                onCloseAll: notifier.closeAllPositions,
-                onNukeAll: notifier.nukeAll,
-                onScaleOut: notifier.scaleOut,
-                onSetBasketTarget: (enabled, targetMoney) => notifier.setBasketTarget(enabled: enabled, targetMoney: targetMoney),
-                onSetBasketEquityTrail: (enabled, trailMoney) =>
-                    notifier.setBasketEquityTrail(enabled: enabled, trailMoney: trailMoney),
-                onSetTimeExitRule: (enabled, maxMinutesOpen) =>
-                    notifier.setTimeExitRule(enabled: enabled, maxMinutesOpen: maxMinutesOpen),
-              ),
-            ),
-          ],
           const SizedBox(height: 24),
         ],
       ),
+    );
+  }
+}
+
+/// Scrollable row of per-account cards -- Balance/Equity/Margin Level at a
+/// glance, tap one to make it the active account for every other tab
+/// (Execution/Positions/Activity all read the same [selectedAccountId]).
+class _AccountHub extends StatelessWidget {
+  const _AccountHub({required this.accounts, required this.selectedAccountId, required this.onSelected});
+
+  final List<MapEntry<String, AccountSnapshot>> accounts;
+  final String? selectedAccountId;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    if (accounts.isEmpty) {
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(
+            'Waiting for a connected account...',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.outline),
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: 108,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: accounts.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 10),
+        itemBuilder: (context, index) {
+          final entry = accounts[index];
+          return _AccountCard(
+            accountId: entry.key,
+            snapshot: entry.value,
+            selected: entry.key == selectedAccountId,
+            onTap: () => onSelected(entry.key),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _AccountCard extends StatelessWidget {
+  const _AccountCard({required this.accountId, required this.snapshot, required this.selected, required this.onTap});
+
+  final String accountId;
+  final AccountSnapshot snapshot;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final margin = snapshot.marginLevelEstimate;
+
+    return SizedBox(
+      width: 168,
+      child: Card(
+        color: selected ? theme.colorScheme.primaryContainer : null,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: selected ? BorderSide(color: theme.colorScheme.primary, width: 1.5) : BorderSide.none,
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  snapshot.displayLabel(accountId),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelLarge,
+                ),
+                _AccountCardRow(label: 'Bal', value: snapshot.balance?.toStringAsFixed(2) ?? '--'),
+                _AccountCardRow(label: 'Eq', value: snapshot.equity?.toStringAsFixed(2) ?? '--'),
+                _AccountCardRow(label: 'Mgn', value: margin == null ? '--' : '${margin.toStringAsFixed(0)}%'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AccountCardRow extends StatelessWidget {
+  const _AccountCardRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(label, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+        Text(value, style: theme.textTheme.bodySmall),
+      ],
     );
   }
 }

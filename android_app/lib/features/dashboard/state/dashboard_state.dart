@@ -99,16 +99,9 @@ class DashboardState {
   bool get timeExitEnabled => _selected.timeExitEnabled;
   int? get timeExitMaxMinutes => _selected.timeExitMaxMinutes;
 
-  /// Margin level % (equity / margin-in-use * 100) -- there is no explicit
-  /// "margin used" broadcast field, so this is approximated from equity
-  /// vs. balance headroom when both are known, else null (Dashboard tab
-  /// shows "--" in that case rather than guessing).
-  double? get marginLevelEstimate {
-    final bal = balance;
-    final eq = equity;
-    if (bal == null || eq == null || bal <= 0) return null;
-    return (eq / bal) * 100;
-  }
+  /// See [AccountSnapshot.marginLevelEstimate] -- same formula, for the
+  /// currently selected account.
+  double? get marginLevelEstimate => _selected.marginLevelEstimate;
 
   DashboardState copyWith({
     WebSocketConnectionStatus? connectionStatus,
