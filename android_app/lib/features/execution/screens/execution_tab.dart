@@ -11,9 +11,15 @@ import '../../../core/utils/tranche_splitter.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/state/dashboard_notifier.dart';
 import '../../dashboard/state/dashboard_state.dart';
+import '../../dashboard/widgets/market_preview.dart';
 import '../../dashboard/widgets/price_points_calculator.dart';
+import '../../dashboard/widgets/quick_offset_chips.dart';
 import '../../dashboard/widgets/risk_preset_selector.dart';
 import '../../dashboard/widgets/strategy_x_grid_form.dart';
+
+/// Common quick-set point distances offered under the Stop Loss/Take Profit
+/// fields whenever a live tick is available for the typed symbol.
+const _quickOffsetPresets = [20.0, 50.0, 100.0, 200.0];
 
 typedef _OrderBreakdown = ({double cashAtRisk, double lotSize, bool isBelowMinimum, TrancheBreakdown tranches});
 
@@ -164,6 +170,27 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
     );
   }
 
+  /// Fills [controller] from a tapped quick-offset chip: in Points mode
+  /// that's just the raw points value; in Price mode it's the absolute
+  /// price that distance resolves to (same reference price/formula the
+  /// actual submission uses -- [stopLossPriceFromPoints]/
+  /// [takeProfitPriceFromPoints]), formatted to the symbol's own digits.
+  void _applyQuickOffset(
+    TextEditingController controller,
+    double points,
+    ({double bid, double ask, double point, int digits}) market, {
+    required bool isStopLoss,
+  }) {
+    if (_mode == _DistanceMode.points) {
+      controller.text = points.toStringAsFixed(points % 1 == 0 ? 0 : 1);
+      return;
+    }
+    final price = isStopLoss
+        ? stopLossPriceFromPoints(side: _side, points: points, point: market.point, bid: market.bid, ask: market.ask)
+        : takeProfitPriceFromPoints(side: _side, points: points, point: market.point, bid: market.bid, ask: market.ask);
+    controller.text = price.toStringAsFixed(market.digits);
+  }
+
   /// The SL field holds a points distance in Points mode, or an absolute
   /// price in Price mode -- normalizes either to a points distance from the
   /// side's reference price (ask for BUY, bid for SELL), matching the same
@@ -206,7 +233,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            if (market != null) _MarketPreview(bid: market.bid, ask: market.ask),
+            if (market != null) MarketPreview(bid: market.bid, ask: market.ask),
             if (market == null)
               const Padding(
                 padding: EdgeInsets.only(bottom: 12),
@@ -258,6 +285,13 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
               ),
               validator: (value) => _validateRequiredNumber(value, 'Stop loss'),
             ),
+            if (market != null) ...[
+              const SizedBox(height: 8),
+              QuickOffsetChips(
+                offsets: _quickOffsetPresets,
+                onSelected: (points) => _applyQuickOffset(_slController, points, market, isStopLoss: true),
+              ),
+            ],
             const SizedBox(height: 12),
             TextFormField(
               controller: _tpController,
@@ -267,6 +301,13 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
               ),
               validator: (value) => value == null || value.trim().isEmpty ? null : _validateRequiredNumber(value, 'Take profit'),
             ),
+            if (market != null) ...[
+              const SizedBox(height: 8),
+              QuickOffsetChips(
+                offsets: _quickOffsetPresets,
+                onSelected: (points) => _applyQuickOffset(_tpController, points, market, isStopLoss: false),
+              ),
+            ],
             const SizedBox(height: 16),
             Text('Risk preset', style: Theme.of(context).textTheme.labelLarge),
             const SizedBox(height: 8),
@@ -603,22 +644,3 @@ class _SummaryInputRow extends StatelessWidget {
   }
 }
 
-class _MarketPreview extends StatelessWidget {
-  const _MarketPreview({required this.bid, required this.ask});
-
-  final double bid;
-  final double ask;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        children: [
-          Expanded(child: Text('Bid: ${bid.toStringAsFixed(5)}')),
-          Expanded(child: Text('Ask: ${ask.toStringAsFixed(5)}')),
-        ],
-      ),
-    );
-  }
-}

@@ -5,8 +5,17 @@ import '../../../core/models/execute_order.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/utils/grid_calculator.dart';
+import '../../../core/utils/price_points_converter.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
+import 'market_preview.dart';
+import 'quick_offset_chips.dart';
+
+/// Half-width presets for "center the range around the current price" and
+/// point offsets for "extend the outer SL past the range" -- both quick-set
+/// chip rows below.
+const _rangeHalfWidthPresets = [50.0, 100.0, 200.0, 500.0];
+const _outerSlOffsetPresets = [20.0, 50.0, 100.0];
 
 /// Strategy X Grid tab: deploys a price-range grid (Direction, Range Start,
 /// Range End, Grid Levels, Outer SL, Total Risk %) via DEPLOY_STRATEGY_X.
@@ -83,6 +92,49 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     );
   }
 
+  /// Live bid/ask/point/digits for the typed symbol -- same limitation as
+  /// [_liveSymbolSpecs] (and execution_tab.dart's `_liveMarket`): only
+  /// available when it matches the EA's own attached chart symbol. Powers
+  /// the quick-set chips below, which need an actual current price to
+  /// offset from.
+  ({double bid, double ask, double point, int digits})? _liveMarket() {
+    final state = ref.read(dashboardProvider);
+    final symbolInfo = state.symbolInfo;
+    final tick = state.latestTick;
+    final typed = _symbolController.text.trim();
+    if (symbolInfo == null || tick == null || typed.isEmpty) return null;
+    if (symbolInfo.name.toUpperCase() != typed.toUpperCase()) return null;
+    if (tick.symbol.toUpperCase() != typed.toUpperCase()) return null;
+    return (bid: tick.bid, ask: tick.ask, point: symbolInfo.point, digits: symbolInfo.digits);
+  }
+
+  /// Centers Range Start/Range End symmetrically around the current
+  /// mid-price, [halfWidthPoints] each side.
+  void _applyRangeAroundMid(double halfWidthPoints, ({double bid, double ask, double point, int digits}) market) {
+    final mid = (market.bid + market.ask) / 2;
+    final lo = priceFromPoints(referencePrice: mid, points: halfWidthPoints, point: market.point, above: false);
+    final hi = priceFromPoints(referencePrice: mid, points: halfWidthPoints, point: market.point, above: true);
+    // Both controllers already carry a listener (see initState) that
+    // triggers a rebuild on change, so no explicit setState needed here.
+    _rangeStartController.text = lo.toStringAsFixed(market.digits);
+    _rangeEndController.text = hi.toStringAsFixed(market.digits);
+  }
+
+  /// Extends the Outer SL [offsetPoints] beyond whichever end of the
+  /// currently entered range sits on the stop side for [_direction] --
+  /// below the range for BUY, above it for SELL (see
+  /// grid_calculator.dart's validateGridOuterStopLoss for why only that
+  /// side is ever valid for a shared outer SL).
+  void _applyOuterSlOffset(double offsetPoints, ({double bid, double ask, double point, int digits}) market) {
+    final start = _rangeStart;
+    final end = _rangeEnd;
+    if (start == null || end == null) return;
+    final isBuy = _direction == OrderSide.buy;
+    final edge = isBuy ? (start < end ? start : end) : (start > end ? start : end);
+    final outerSl = priceFromPoints(referencePrice: edge, points: offsetPoints, point: market.point, above: !isBuy);
+    _outerSlController.text = outerSl.toStringAsFixed(market.digits);
+  }
+
   GridPlan? _computeGridPlan(double? balance) {
     final specs = _liveSymbolSpecs();
     final levels = _gridLevels;
@@ -123,6 +175,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     final enableBroadcast = ref.watch(featureFlagsProvider.select((f) => f.enableTradeCopierBroadcast));
     final plan = _computeGridPlan(state.balance);
     final blockedByEmptyPlan = plan != null && plan.levels.isEmpty;
+    final market = _liveMarket();
 
     return SafeArea(
       child: Form(
@@ -130,6 +183,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (market != null) MarketPreview(bid: market.bid, ask: market.ask),
             TextFormField(
               controller: _symbolController,
               textCapitalization: TextCapitalization.characters,
@@ -179,6 +233,14 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 ),
               ],
             ),
+            if (market != null) ...[
+              const SizedBox(height: 8),
+              QuickOffsetChips(
+                label: 'Center range around current price (± half-width)',
+                offsets: _rangeHalfWidthPresets,
+                onSelected: (halfWidth) => _applyRangeAroundMid(halfWidth, market),
+              ),
+            ],
             const SizedBox(height: 16),
             TextFormField(
               controller: _gridLevelsController,
@@ -210,6 +272,14 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 );
               },
             ),
+            if (market != null && _rangeStart != null && _rangeEnd != null) ...[
+              const SizedBox(height: 8),
+              QuickOffsetChips(
+                label: 'Extend beyond the range (${_direction == OrderSide.buy ? 'below' : 'above'})',
+                offsets: _outerSlOffsetPresets,
+                onSelected: (offset) => _applyOuterSlOffset(offset, market),
+              ),
+            ],
             const SizedBox(height: 16),
             Text('Total Risk: ${_totalRiskPercent.toStringAsFixed(1)}%', style: Theme.of(context).textTheme.titleMedium),
             Slider(
