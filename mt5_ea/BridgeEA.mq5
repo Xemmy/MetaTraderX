@@ -81,7 +81,7 @@ input int    InpReconnectMaxMs      = 15000;        // reconnect backoff cap (ms
 input group "=== Risk & Position Sizing ==="
 input bool   InpVolumeIsRiskPercent = true;         // EXECUTE_ORDER.volume is Risk % (else literal lots)
 input double InpMaxLotCap           = 5.0;           // hard position-size cap enforced locally (CLAUDE.md)
-input int    InpSlippagePoints      = 20;            // OrderSendAsync deviation
+input double InpSlippagePips        = 2.0;           // OrderSendAsync deviation tolerance, broker-normalized (see PipsToPoints)
 
 input group "=== Multi-Tranche Split ==="
 input double InpTrancheA_Pct        = 40.0;          // Scalp / TP1
@@ -688,7 +688,7 @@ bool ClosePositionAsync(ulong ticket)
    req.volume       = volume;
    req.type         = (type == POSITION_TYPE_BUY) ? ORDER_TYPE_SELL : ORDER_TYPE_BUY;
    req.price        = (type == POSITION_TYPE_BUY) ? SymbolInfoDouble(symbol, SYMBOL_BID) : SymbolInfoDouble(symbol, SYMBOL_ASK);
-   req.deviation    = InpSlippagePoints;
+   req.deviation    = PipsToPoints(symbol, InpSlippagePips);
    req.type_filling = GetFillingMode(symbol);
 
    RecordPendingCloseSubmit(ticket, GetTickCount());
@@ -846,7 +846,7 @@ bool SendTrancheAsync(int groupId, int trancheIdx, string symbolName, ENUM_ORDER
    req.sl           = NormalizePrice(symbolName, sl);
    if(tp > 0)
       req.tp = NormalizePrice(symbolName, tp);
-   req.deviation    = InpSlippagePoints;
+   req.deviation    = PipsToPoints(symbolName, InpSlippagePips);
    req.magic        = (ulong)MagicForTranche(groupId, trancheIdx);
    string tag       = label + (StringLen(userComment) > 0 ? (":" + userComment) : "");
    req.comment      = StringSubstr(tag, 0, MathMin(31, StringLen(tag)));
@@ -1082,6 +1082,21 @@ double PipSize(string symbol)
    int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
    double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
    return (digits == 3 || digits == 5) ? point * 10 : point;
+}
+
+// Broker digit normalizer: converts a pip distance (the trader-standard
+// unit -- 1 pip is always the same real price move regardless of whether
+// the broker quotes 2/4 or 3/5 decimal digits, per PipSize's own 3/5-digit
+// vs 2/4-digit split) into the raw point count MqlTradeRequest.deviation
+// expects, since that field is always in the platform's own point units,
+// never pips. Used anywhere an input is pip-denominated but has to reach
+// a raw-points MT5 API field.
+int PipsToPoints(string symbol, double pips)
+{
+   double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   if(point <= 0)
+      return 0;
+   return (int)MathRound(pips * PipSize(symbol) / point);
 }
 
 ENUM_ORDER_TYPE_FILLING GetFillingMode(string symbol)

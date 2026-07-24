@@ -17,18 +17,18 @@ import '../../dashboard/widgets/quick_offset_chips.dart';
 import '../../dashboard/widgets/risk_preset_selector.dart';
 import '../../dashboard/widgets/strategy_x_grid_form.dart';
 
-/// Common quick-set point distances offered under the Stop Loss/Take Profit
+/// Common quick-set pip distances offered under the Stop Loss/Take Profit
 /// fields whenever a live tick is available for the typed symbol.
 const _quickOffsetPresets = [20.0, 50.0, 100.0, 200.0];
 
 typedef _OrderBreakdown = ({double cashAtRisk, double lotSize, bool isBelowMinimum, TrancheBreakdown tranches});
 
 /// How the trader is entering the stop-loss/take-profit: as a distance in
-/// points from the live price, or as an exact price level. Points mode
+/// pips from the live price, or as an exact price level. Pips mode
 /// needs a live tick for the typed symbol -- there is none for anything
 /// other than the EA's own attached chart symbol, so entry falls back to
 /// exact-price mode whenever the typed symbol doesn't match.
-enum _DistanceMode { points, price }
+enum _DistanceMode { pips, price }
 
 /// Execution tab (CLAUDE.md Phase 1): Symbol Selector, live Bid/Ask,
 /// Manual Order vs. Strategy X Grid toggle (hidden entirely when the
@@ -87,7 +87,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
   final _commentController = TextEditingController();
 
   OrderSide _side = OrderSide.buy;
-  _DistanceMode _mode = _DistanceMode.points;
+  _DistanceMode _mode = _DistanceMode.pips;
   late double _riskPercent;
   bool _broadcast = false;
   String? _submitError;
@@ -115,7 +115,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
 
   /// Live tick/symbol specs only ever describe the EA's own attached chart
   /// symbol -- this is null whenever the typed symbol doesn't match it.
-  ({double bid, double ask, double point, int digits})? _liveMarket() {
+  ({double bid, double ask, double pipSize, int digits})? _liveMarket() {
     final state = ref.read(dashboardProvider);
     final symbolInfo = state.symbolInfo;
     final tick = state.latestTick;
@@ -123,7 +123,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
     if (symbolInfo == null || tick == null || typed.isEmpty) return null;
     if (symbolInfo.name.toUpperCase() != typed.toUpperCase()) return null;
     if (tick.symbol.toUpperCase() != typed.toUpperCase()) return null;
-    return (bid: tick.bid, ask: tick.ask, point: symbolInfo.point, digits: symbolInfo.digits);
+    return (bid: tick.bid, ask: tick.ask, pipSize: symbolInfo.pipSize, digits: symbolInfo.digits);
   }
 
   /// Cash-at-risk, calculated lot size, and the tranche split for the
@@ -132,7 +132,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
   /// yet) or the stop-loss field doesn't hold a usable value yet.
   _OrderBreakdown? _computeOrderBreakdown(
     DashboardState state,
-    ({double bid, double ask, double point, int digits})? market,
+    ({double bid, double ask, double pipSize, int digits})? market,
     double? stopLossPoints,
   ) {
     final balance = state.balance;
@@ -170,40 +170,41 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
     );
   }
 
-  /// Fills [controller] from a tapped quick-offset chip: in Points mode
-  /// that's just the raw points value; in Price mode it's the absolute
+  /// Fills [controller] from a tapped quick-offset chip: in Pips mode
+  /// that's just the raw pips value; in Price mode it's the absolute
   /// price that distance resolves to (same reference price/formula the
   /// actual submission uses -- [stopLossPriceFromPoints]/
-  /// [takeProfitPriceFromPoints]), formatted to the symbol's own digits.
+  /// [takeProfitPriceFromPoints], fed a pip-sized `point` -- see
+  /// SymbolInfo.pipSize), formatted to the symbol's own digits.
   void _applyQuickOffset(
     TextEditingController controller,
     double points,
-    ({double bid, double ask, double point, int digits}) market, {
+    ({double bid, double ask, double pipSize, int digits}) market, {
     required bool isStopLoss,
   }) {
-    if (_mode == _DistanceMode.points) {
+    if (_mode == _DistanceMode.pips) {
       controller.text = points.toStringAsFixed(points % 1 == 0 ? 0 : 1);
       return;
     }
     final price = isStopLoss
-        ? stopLossPriceFromPoints(side: _side, points: points, point: market.point, bid: market.bid, ask: market.ask)
-        : takeProfitPriceFromPoints(side: _side, points: points, point: market.point, bid: market.bid, ask: market.ask);
+        ? stopLossPriceFromPoints(side: _side, points: points, point: market.pipSize, bid: market.bid, ask: market.ask)
+        : takeProfitPriceFromPoints(side: _side, points: points, point: market.pipSize, bid: market.bid, ask: market.ask);
     controller.text = price.toStringAsFixed(market.digits);
   }
 
-  /// The SL field holds a points distance in Points mode, or an absolute
-  /// price in Price mode -- normalizes either to a points distance from the
+  /// The SL field holds a pips distance in Pips mode, or an absolute
+  /// price in Price mode -- normalizes either to a pips distance from the
   /// side's reference price (ask for BUY, bid for SELL), matching the same
   /// reference the actual order submission uses.
-  double? _resolveStopLossPoints(({double bid, double ask, double point, int digits}) market) {
+  double? _resolveStopLossPoints(({double bid, double ask, double pipSize, int digits}) market) {
     final text = _slController.text.trim();
     if (text.isEmpty) return null;
     final parsed = double.tryParse(text);
     if (parsed == null || parsed <= 0) return null;
-    if (_mode == _DistanceMode.points) return parsed;
+    if (_mode == _DistanceMode.pips) return parsed;
 
     final reference = _side == OrderSide.buy ? market.ask : market.bid;
-    return pointsBetween(priceA: reference, priceB: parsed, point: market.point);
+    return pointsBetween(priceA: reference, priceB: parsed, point: market.pipSize);
   }
 
   @override
@@ -212,13 +213,13 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
     final notifier = ref.read(dashboardProvider.notifier);
     final flags = ref.watch(featureFlagsProvider);
     final market = _liveMarket();
-    final canUsePointsMode = market != null;
+    final canUsePipsMode = market != null;
     final slPoints = market != null ? _resolveStopLossPoints(market) : null;
     final breakdown = _computeOrderBreakdown(state, market, slPoints);
     final lotDecimals = state.symbolInfo != null ? _decimalsForStep(state.symbolInfo!.volumeStep) : 2;
     final blockedByLotSize = breakdown?.isBelowMinimum ?? false;
 
-    if (!canUsePointsMode && _mode == _DistanceMode.points) {
+    if (!canUsePipsMode && _mode == _DistanceMode.pips) {
       // Typed symbol has no live tick (or was just changed) -- fall back
       // automatically rather than leaving the trader stuck on a mode that
       // can't be computed.
@@ -258,10 +259,10 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
               onSelectionChanged: (selection) => setState(() => _side = selection.first),
             ),
             const SizedBox(height: 16),
-            if (canUsePointsMode)
+            if (canUsePipsMode)
               SegmentedButton<_DistanceMode>(
                 segments: const [
-                  ButtonSegment(value: _DistanceMode.points, label: Text('Distance (points)')),
+                  ButtonSegment(value: _DistanceMode.pips, label: Text('Distance (pips)')),
                   ButtonSegment(value: _DistanceMode.price, label: Text('Exact price')),
                 ],
                 selected: {_mode},
@@ -271,7 +272,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
               const SizedBox(height: 16),
               PricePointsCalculator(
                 referencePrice: _side == OrderSide.buy ? market.ask : market.bid,
-                point: market.point,
+                pipSize: market.pipSize,
                 digits: market.digits,
                 referenceLabel: _side == OrderSide.buy ? 'Ask' : 'Bid',
               ),
@@ -281,7 +282,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
               controller: _slController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
-                labelText: _mode == _DistanceMode.points ? 'Stop loss (points)' : 'Stop loss (price)',
+                labelText: _mode == _DistanceMode.pips ? 'Stop loss (pips)' : 'Stop loss (price)',
               ),
               validator: (value) => _validateRequiredNumber(value, 'Stop loss'),
             ),
@@ -297,7 +298,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
               controller: _tpController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
-                labelText: _mode == _DistanceMode.points ? 'Take profit (points, optional)' : 'Take profit (price, optional)',
+                labelText: _mode == _DistanceMode.pips ? 'Take profit (pips, optional)' : 'Take profit (price, optional)',
               ),
               validator: (value) => value == null || value.trim().isEmpty ? null : _validateRequiredNumber(value, 'Take profit'),
             ),
@@ -402,7 +403,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
   Future<void> _onSubmitPressed(
     BuildContext context,
     DashboardNotifier notifier,
-    ({double bid, double ask, double point, int digits})? market,
+    ({double bid, double ask, double pipSize, int digits})? market,
   ) async {
     setState(() => _submitError = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;
@@ -420,11 +421,11 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
     double stopLossPrice;
     double? takeProfitPrice;
 
-    if (_mode == _DistanceMode.points && market != null) {
-      stopLossPrice = stopLossPriceFromPoints(side: _side, points: slInput, point: market.point, bid: market.bid, ask: market.ask);
+    if (_mode == _DistanceMode.pips && market != null) {
+      stopLossPrice = stopLossPriceFromPoints(side: _side, points: slInput, point: market.pipSize, bid: market.bid, ask: market.ask);
       takeProfitPrice = tpInput == null
           ? null
-          : takeProfitPriceFromPoints(side: _side, points: tpInput, point: market.point, bid: market.bid, ask: market.ask);
+          : takeProfitPriceFromPoints(side: _side, points: tpInput, point: market.pipSize, bid: market.bid, ask: market.ask);
     } else {
       stopLossPrice = slInput;
       takeProfitPrice = tpInput;
@@ -561,7 +562,7 @@ class _OrderSummaryCard extends StatelessWidget {
             const SizedBox(height: 12),
             _SummaryInputRow(label: 'Balance', value: balance == null ? '--' : '\$${balance!.toStringAsFixed(2)}'),
             _SummaryInputRow(label: 'Risk %', value: '${riskPercent.toStringAsFixed(1)}%'),
-            _SummaryInputRow(label: 'SL (points)', value: slPoints == null ? '--' : slPoints!.toStringAsFixed(1)),
+            _SummaryInputRow(label: 'SL (pips)', value: slPoints == null ? '--' : slPoints!.toStringAsFixed(1)),
             _SummaryInputRow(label: 'Tick Value', value: tickValue == null ? '--' : tickValue!.toStringAsFixed(4)),
             const Divider(height: 20),
             if (data == null)

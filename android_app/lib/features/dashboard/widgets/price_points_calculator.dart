@@ -2,28 +2,32 @@ import 'package:flutter/material.dart';
 
 import '../../../core/utils/price_points_converter.dart';
 
-enum _LastEdited { none, price, points }
+enum _LastEdited { none, price, pips }
 
-/// Bidirectional Price <-> Points calculator: editing either field updates
+/// Bidirectional Price <-> Pips calculator: editing either field updates
 /// the other against [referencePrice], formatting the price to [digits]
 /// decimal places so it reads correctly for both 3-decimal (JPY-style) and
 /// 5-decimal (majors) pairs -- or any other digit count a broker uses.
+/// [pipSize] is the broker-normalized price size of 1 pip (see
+/// SymbolInfo.pipSize), not the raw platform point -- so "50" here always
+/// means the same real-world distance regardless of the broker's digit
+/// count.
 ///
 /// When [referencePrice] itself moves (a new tick), whichever field the
 /// trader *didn't* just edit is recomputed from the one they did -- so
 /// typing a target price doesn't get silently rewritten by the next tick,
-/// but a points distance stays correct as the market moves.
+/// but a pips distance stays correct as the market moves.
 class PricePointsCalculator extends StatefulWidget {
   const PricePointsCalculator({
     super.key,
     required this.referencePrice,
-    required this.point,
+    required this.pipSize,
     required this.digits,
     this.referenceLabel = 'Reference price',
   });
 
   final double referencePrice;
-  final double point;
+  final double pipSize;
   final int digits;
   final String referenceLabel;
 
@@ -33,7 +37,7 @@ class PricePointsCalculator extends StatefulWidget {
 
 class _PricePointsCalculatorState extends State<PricePointsCalculator> {
   final _priceController = TextEditingController();
-  final _pointsController = TextEditingController();
+  final _pipsController = TextEditingController();
   bool _above = true;
   _LastEdited _lastEdited = _LastEdited.none;
 
@@ -41,59 +45,59 @@ class _PricePointsCalculatorState extends State<PricePointsCalculator> {
   void initState() {
     super.initState();
     _priceController.text = widget.referencePrice.toStringAsFixed(widget.digits);
-    _pointsController.text = '0';
+    _pipsController.text = '0';
   }
 
   @override
   void didUpdateWidget(covariant PricePointsCalculator oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.referencePrice == widget.referencePrice && oldWidget.point == widget.point) return;
+    if (oldWidget.referencePrice == widget.referencePrice && oldWidget.pipSize == widget.pipSize) return;
     if (_lastEdited == _LastEdited.price) {
-      _syncPointsFromPrice();
+      _syncPipsFromPrice();
     } else {
-      _syncPriceFromPoints();
+      _syncPriceFromPips();
     }
   }
 
   @override
   void dispose() {
     _priceController.dispose();
-    _pointsController.dispose();
+    _pipsController.dispose();
     super.dispose();
   }
 
   void _onPriceChanged(String _) {
     _lastEdited = _LastEdited.price;
-    _syncPointsFromPrice();
+    _syncPipsFromPrice();
   }
 
-  void _syncPointsFromPrice() {
-    if (widget.point <= 0) return;
+  void _syncPipsFromPrice() {
+    if (widget.pipSize <= 0) return;
     final price = double.tryParse(_priceController.text.trim());
     if (price == null) return;
-    final points = pointsBetween(priceA: widget.referencePrice, priceB: price, point: widget.point);
+    final pips = pointsBetween(priceA: widget.referencePrice, priceB: price, point: widget.pipSize);
     setState(() {
       _above = price >= widget.referencePrice;
-      _pointsController.text = points.toStringAsFixed(1);
+      _pipsController.text = pips.toStringAsFixed(1);
     });
   }
 
-  void _onPointsChanged(String _) {
-    _lastEdited = _LastEdited.points;
-    _syncPriceFromPoints();
+  void _onPipsChanged(String _) {
+    _lastEdited = _LastEdited.pips;
+    _syncPriceFromPips();
   }
 
-  void _syncPriceFromPoints() {
-    if (widget.point <= 0) return;
-    final points = double.tryParse(_pointsController.text.trim());
-    if (points == null) return;
-    final price = priceFromPoints(referencePrice: widget.referencePrice, points: points, point: widget.point, above: _above);
+  void _syncPriceFromPips() {
+    if (widget.pipSize <= 0) return;
+    final pips = double.tryParse(_pipsController.text.trim());
+    if (pips == null) return;
+    final price = priceFromPoints(referencePrice: widget.referencePrice, points: pips, point: widget.pipSize, above: _above);
     setState(() => _priceController.text = price.toStringAsFixed(widget.digits));
   }
 
   void _onDirectionChanged(bool above) {
     setState(() => _above = above);
-    _syncPriceFromPoints();
+    _syncPriceFromPips();
   }
 
   @override
@@ -105,7 +109,7 @@ class _PricePointsCalculatorState extends State<PricePointsCalculator> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Price ↔ Points Calculator', style: theme.textTheme.titleMedium),
+            Text('Price ↔ Pips Calculator', style: theme.textTheme.titleMedium),
             const SizedBox(height: 4),
             Text(
               '${widget.referenceLabel}: ${widget.referencePrice.toStringAsFixed(widget.digits)}',
@@ -125,10 +129,10 @@ class _PricePointsCalculatorState extends State<PricePointsCalculator> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: TextField(
-                    controller: _pointsController,
+                    controller: _pipsController,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Points'),
-                    onChanged: _onPointsChanged,
+                    decoration: const InputDecoration(labelText: 'Pips'),
+                    onChanged: _onPipsChanged,
                   ),
                 ),
               ],

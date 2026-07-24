@@ -28,7 +28,7 @@
 //
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*, IsOurMagic,
 // ClosePositionAsync, NormalizeVolume, GetFillingMode, GetPositionCommission,
-// RecordPendingCloseSubmit, InpSlippagePoints. MQL5 resolves calls across the
+// RecordPendingCloseSubmit, InpSlippagePips, PipsToPoints. MQL5 resolves calls across the
 // whole compiled module, so declaration order between this file and
 // BridgeEA.mq5 does not matter.
 //
@@ -159,7 +159,7 @@ int ScaleOutAll(double percent)
       req.volume       = closeVolume;
       req.type         = (type == POSITION_TYPE_BUY) ? ORDER_TYPE_SELL : ORDER_TYPE_BUY;
       req.price        = (type == POSITION_TYPE_BUY) ? SymbolInfoDouble(symbol, SYMBOL_BID) : SymbolInfoDouble(symbol, SYMBOL_ASK);
-      req.deviation    = InpSlippagePoints;
+      req.deviation    = PipsToPoints(symbol, InpSlippagePips);
       req.type_filling = GetFillingMode(symbol);
 
       RecordPendingCloseSubmit(ticket, GetTickCount());

@@ -33,8 +33,9 @@ class SymbolInfo {
   final String name;
   final int digits;
 
-  /// The symbol's minimum price increment -- needed to convert a
-  /// points-based stop-loss/take-profit distance into an absolute price.
+  /// The symbol's minimum price increment -- the raw platform unit, not
+  /// what a trader means by "pip". Prefer [pipSize] for any distance a
+  /// trader reasons about (stop-loss, take-profit, quick-set offsets).
   final double point;
   final double tickValue;
   final double tickSize;
@@ -43,4 +44,12 @@ class SymbolInfo {
   final double volumeStep;
   final int spreadPoints;
   final double contractSize;
+
+  /// Broker digit normalizer: the price size of "1 pip" for this symbol,
+  /// same real-world distance regardless of whether the broker quotes 2/4
+  /// or 3/5 decimal digits (Exness-style 5-digit majors/3-digit JPY pairs
+  /// vs. FTMO-style 4-digit/2-digit) -- 10 points on a 3/5-digit symbol,
+  /// 1 point on a 2/4-digit symbol. Mirrors BridgeEA.mq5's PipSize()
+  /// exactly; keep both in sync if this formula ever changes.
+  double get pipSize => (digits == 3 || digits == 5) ? point * 10 : point;
 }

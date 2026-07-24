@@ -42,7 +42,7 @@
 //
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*,
 // SendTradeUpdate, NormalizePrice, NormalizeVolume, CalculateLotSize,
-// GetFillingMode, IsOurMagic, RecordPendingEntrySubmit,
+// GetFillingMode, IsOurMagic, PipsToPoints, RecordPendingEntrySubmit,
 // TakePendingEntryLatency, TakePendingCloseLatency. MQL5 resolves calls
 // across the whole compiled module, so declaration order between this file
 // and BridgeEA.mq5 does not matter.
@@ -52,7 +52,7 @@
 
 input group "=== Strategy X Grid ==="
 input int    InpGridMagicOffset     = 500000;      // offset added to InpMagicBase so grid magics never collide with tranche groups
-input int    InpGridSlippagePoints  = 20;           // OrderSendAsync deviation for grid legs
+input double InpGridSlippagePips    = 2.0;          // OrderSendAsync deviation tolerance for grid legs, broker-normalized (see PipsToPoints)
 input int    InpMaxGridLevels       = 10;           // hard local ceiling on gridLevels per deploy (CLAUDE.md-style position-size cap)
 
 //--- grid deploy bookkeeping (mirrors GroupInfo for tranche groups) ---------
@@ -228,7 +228,7 @@ bool SubmitGridLevel(int gridId, int level, string symbolName, const MqlTick &ti
    req.symbol       = symbolName;
    req.volume       = lots;
    req.sl           = NormalizePrice(symbolName, outerSL);
-   req.deviation    = InpGridSlippagePoints;
+   req.deviation    = PipsToPoints(symbolName, InpGridSlippagePips);
    req.magic        = (ulong)MagicForGridLevel(gridId, level);
    string tag       = StringFormat("GridX-%d", level);
    req.comment      = StringSubstr(tag, 0, MathMin(31, StringLen(tag)));

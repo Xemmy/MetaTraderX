@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 
-/// Row of tappable point-distance presets (e.g. "20 pts", "50 pts") for
-/// quickly filling a price/points field instead of typing it by hand.
+/// Row of tappable pip-distance presets (e.g. "20 pips", "50 pips") for
+/// quickly filling a price/pips field instead of typing it by hand.
 /// Purely presentational -- callers decide what a tap actually means (an
-/// absolute points value, a price offset from bid/ask, a range half-width,
-/// ...) via [onSelected].
+/// absolute pips value, a price offset from bid/ask, a range half-width,
+/// ...) via [onSelected]. Values are pips, not raw MT5 points -- see
+/// SymbolInfo.pipSize for why that distinction matters across brokers.
 class QuickOffsetChips extends StatelessWidget {
   const QuickOffsetChips({super.key, required this.offsets, required this.onSelected, this.label});
 
@@ -29,7 +30,7 @@ class QuickOffsetChips extends StatelessWidget {
           children: [
             for (final offset in offsets)
               ActionChip(
-                label: Text('${offset % 1 == 0 ? offset.toStringAsFixed(0) : offset.toStringAsFixed(1)} pts'),
+                label: Text('${offset % 1 == 0 ? offset.toStringAsFixed(0) : offset.toStringAsFixed(1)} pips'),
                 onPressed: () => onSelected(offset),
               ),
           ],

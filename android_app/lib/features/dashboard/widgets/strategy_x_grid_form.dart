@@ -11,9 +11,9 @@ import '../state/dashboard_notifier.dart';
 import 'market_preview.dart';
 import 'quick_offset_chips.dart';
 
-/// Half-width presets for "center the range around the current price" and
-/// point offsets for "extend the outer SL past the range" -- both quick-set
-/// chip rows below.
+/// Half-width pip presets for "center the range around the current price"
+/// and pip offsets for "extend the outer SL past the range" -- both
+/// quick-set chip rows below.
 const _rangeHalfWidthPresets = [50.0, 100.0, 200.0, 500.0];
 const _outerSlOffsetPresets = [20.0, 50.0, 100.0];
 
@@ -97,7 +97,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   /// available when it matches the EA's own attached chart symbol. Powers
   /// the quick-set chips below, which need an actual current price to
   /// offset from.
-  ({double bid, double ask, double point, int digits})? _liveMarket() {
+  ({double bid, double ask, double pipSize, int digits})? _liveMarket() {
     final state = ref.read(dashboardProvider);
     final symbolInfo = state.symbolInfo;
     final tick = state.latestTick;
@@ -105,33 +105,33 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     if (symbolInfo == null || tick == null || typed.isEmpty) return null;
     if (symbolInfo.name.toUpperCase() != typed.toUpperCase()) return null;
     if (tick.symbol.toUpperCase() != typed.toUpperCase()) return null;
-    return (bid: tick.bid, ask: tick.ask, point: symbolInfo.point, digits: symbolInfo.digits);
+    return (bid: tick.bid, ask: tick.ask, pipSize: symbolInfo.pipSize, digits: symbolInfo.digits);
   }
 
   /// Centers Range Start/Range End symmetrically around the current
-  /// mid-price, [halfWidthPoints] each side.
-  void _applyRangeAroundMid(double halfWidthPoints, ({double bid, double ask, double point, int digits}) market) {
+  /// mid-price, [halfWidthPips] each side.
+  void _applyRangeAroundMid(double halfWidthPips, ({double bid, double ask, double pipSize, int digits}) market) {
     final mid = (market.bid + market.ask) / 2;
-    final lo = priceFromPoints(referencePrice: mid, points: halfWidthPoints, point: market.point, above: false);
-    final hi = priceFromPoints(referencePrice: mid, points: halfWidthPoints, point: market.point, above: true);
+    final lo = priceFromPoints(referencePrice: mid, points: halfWidthPips, point: market.pipSize, above: false);
+    final hi = priceFromPoints(referencePrice: mid, points: halfWidthPips, point: market.pipSize, above: true);
     // Both controllers already carry a listener (see initState) that
     // triggers a rebuild on change, so no explicit setState needed here.
     _rangeStartController.text = lo.toStringAsFixed(market.digits);
     _rangeEndController.text = hi.toStringAsFixed(market.digits);
   }
 
-  /// Extends the Outer SL [offsetPoints] beyond whichever end of the
+  /// Extends the Outer SL [offsetPips] beyond whichever end of the
   /// currently entered range sits on the stop side for [_direction] --
   /// below the range for BUY, above it for SELL (see
   /// grid_calculator.dart's validateGridOuterStopLoss for why only that
   /// side is ever valid for a shared outer SL).
-  void _applyOuterSlOffset(double offsetPoints, ({double bid, double ask, double point, int digits}) market) {
+  void _applyOuterSlOffset(double offsetPips, ({double bid, double ask, double pipSize, int digits}) market) {
     final start = _rangeStart;
     final end = _rangeEnd;
     if (start == null || end == null) return;
     final isBuy = _direction == OrderSide.buy;
     final edge = isBuy ? (start < end ? start : end) : (start > end ? start : end);
-    final outerSl = priceFromPoints(referencePrice: edge, points: offsetPoints, point: market.point, above: !isBuy);
+    final outerSl = priceFromPoints(referencePrice: edge, points: offsetPips, point: market.pipSize, above: !isBuy);
     _outerSlController.text = outerSl.toStringAsFixed(market.digits);
   }
 

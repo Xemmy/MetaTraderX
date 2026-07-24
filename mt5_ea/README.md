@@ -144,6 +144,16 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   position.
 - **Position-size cap**: `InpMaxLotCap` is enforced locally regardless of the risk-derived size
   (CLAUDE.md hard limit).
+- **Broker digit normalization**: `PipSize()` converts a broker's raw `SYMBOL_POINT` into the
+  trader-standard pip size (10x point on 3/5-digit brokers -- e.g. Exness-style
+  5-digit majors/3-digit JPY pairs -- 1x point on 2/4-digit brokers like FTMO), so "1.0 pip" means
+  the same real price move everywhere. `PipsToPoints()` converts a pip distance the other way, into
+  the raw point count `MqlTradeRequest.deviation` requires (that field is always in the platform's
+  own point units, never pips). `InpSlippagePips`/`InpGridSlippagePips` are pip-denominated inputs
+  normalized through it before being used as `deviation`; FIBL's `InpFIBL_BufferPips` already went
+  through `PipSize()` directly. Every other stop-loss/take-profit distance reaches the EA as an
+  absolute price (computed client-side in the app) rather than a points/pips distance, so no
+  further normalization is needed there.
 - **GlobalBreakevenManager**: tracks total floating profit (P&L + swap + accrued commission)
   across *every* position this EA owns, spanning all groups/tranches/magic numbers. Once enabled
   (`InpGlobalBEEnabledDefault` or a runtime `SET_GLOBAL_BREAKEVEN`) and that total crosses
