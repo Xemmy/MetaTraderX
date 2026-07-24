@@ -271,7 +271,12 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     setState(() => _submitError = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    final symbol = _symbolController.text.trim().toUpperCase();
+    // Not uppercased: many brokers (Exness in particular) suffix symbol
+    // names with a case-sensitive marker (e.g. "XAUUSDm") and SymbolSelect
+    // on the EA side is case-sensitive, so forcing case here would make a
+    // perfectly valid symbol unresolvable and reject the deploy with
+    // "unknown symbol".
+    final symbol = _symbolController.text.trim();
     final rangeStart = double.parse(_rangeStartController.text.trim());
     final rangeEnd = double.parse(_rangeEndController.text.trim());
     final gridLevels = int.parse(_gridLevelsController.text.trim());
