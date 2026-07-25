@@ -133,6 +133,15 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
   - `SCALE_OUT` — `percent`, `(0, 100]`.
   - `SET_TIME_EXIT_RULE` — `enabled` (required) plus `maxMinutesOpen` (optional at the schema level,
     same EA-side rejection rule as the two above).
+  - `MODIFY_SL_TP` (`modifySlTp.schema.ts`) — granular TP/SL modification. `ticket`/`orderId`/`sl`/
+    `tp`/`slPips`/`tpPips` are all optional at the schema level, which only enforces the envelope
+    shape and that `ticket` and `orderId` are never both present (`not: { required: ["ticket",
+    "orderId"] }`) plus that at least one of `sl`/`tp`/`slPips`/`tpPips` is present (`anyOf`).
+    Which pair of fields is actually meaningful for a given scope (absolute `sl`/`tp` for
+    `ticket`/`orderId`, relative `slPips`/`tpPips` for neither) is an EA-side rule, not a schema
+    one -- same pattern as `SET_BASKET_TARGET`'s `targetMoney` requirement above. Always routed by
+    `accountId` like every command in this list -- there is no `broadcast` scope for it, unlike
+    `EXECUTE_ORDER`/`DEPLOY_STRATEGY_X`'s Trade Copier mode.
 
 ### TCP bridge (bridge <-> MT5 EA)
 

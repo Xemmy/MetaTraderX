@@ -144,6 +144,14 @@ class WebSocketService {
     return _sendSigned('SET_TIME_EXIT_RULE', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a MODIFY_SL_TP envelope. Always routed to a single
+  /// `accountId` (never `broadcast`) -- granular TP/SL modification is
+  /// deliberately scoped to one ticket, one grid/tranche group, or every
+  /// position on this one account, never across every connected account.
+  bool sendModifySlTp(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('MODIFY_SL_TP', payloadJson, accountId: accountId);
+  }
+
   bool _sendSigned(String type, Object? payload, {String? accountId, bool broadcast = false}) {
     final channel = _channel;
     if (channel == null || _status != WebSocketConnectionStatus.connected) {

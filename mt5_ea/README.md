@@ -71,7 +71,10 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   positions is open (skipped entirely when the basket is flat, to avoid needless traffic):
   `totalFloatingPnl` (sum of floating P&L + swap + accrued commission across every position this
   EA owns), `breakevenEnabled`/`breakevenLocked` (GlobalBreakevenManager's current state),
-  `positions` (array of `{ticket, orderId, tranche, symbol, floatingPnl, swap, commission}`),
+  `positions` (array of `{ticket, orderId, tranche, symbol, floatingPnl, swap, commission, sl, tp}`
+  -- `sl`/`tp` are `0` when unset, `orderId` is a grid deploy's `deployId` for grid legs (tranche
+  labels become `Grid-L<level>`) or a tranche group's `deployId` otherwise, empty for a leg not
+  tracked in either bookkeeping table),
   `timestamp`. Like `TICK`, not schema-validated by the bridge.
 
 ### Inbound (bridge -> EA)
@@ -118,6 +121,22 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   position of ours older than `maxMinutesOpen` gets force-closed on its own, independently of every
   other position's age or the basket's total profit. `maxMinutesOpen` is required and must be
   positive when `enabled: true`.
+- `MODIFY_SL_TP` — granular TP/SL modification, one-shot, three mutually exclusive scopes picked
+  by which fields are present:
+  - `{ ticket, sl?, tp? }` — one position, absolute price. Requires `sl` and/or `tp`.
+  - `{ orderId, sl?, tp? }` — every leg of one grid deploy or tranche group (`orderId` matches
+    `BASKET_STATUS`'s per-position `orderId`), absolute price. A group's legs always share one
+    symbol, so one absolute price is meaningful for the whole group.
+  - `{ slPips?, tpPips? }` (neither `ticket` nor `orderId`) — every position this EA owns,
+    distance from each position's OWN entry price rather than one shared price, since positions
+    can be on different symbols/directions. Direction-aware (subtracted for BUY, added for SELL
+    on `sl`; the reverse for `tp`), using the same broker-normalized `PipSize()` as everything
+    else (see "Broker digit normalization" below).
+  `sl` must be positive when present -- this command can never clear a position's Stop Loss, only
+  move it. `ticket` and `orderId` are never both present. Scoped to `IsOurMagic()` like every other
+  command here, and — same as every command in this section — there is no "all connected accounts"
+  scope; each MT5 terminal only ever sees commands routed to it specifically (see vps_bridge's
+  `relay.ts`).
 
 ## Trading model
 
@@ -187,9 +206,9 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   open grid legs automatically, tracking total net grid profit alongside every tranche group with
   no separate mechanism needed.
 - **Basket & Execution Control Tools** (`BasketManager.mqh`, `#include`d into `BridgeEA.mq5`):
-  one-shot commands (`CANCEL_PENDINGS`, `CLOSE_ALL`, `NUKE_ALL`, `SCALE_OUT`) and standing rules
-  evaluated on the same `OnTimer` cadence as `GlobalBreakevenManager` (`SET_BASKET_TARGET`,
-  `SET_BASKET_EQUITY_TRAIL`, `SET_TIME_EXIT_RULE`) -- see the Protocol section above for each
+  one-shot commands (`CANCEL_PENDINGS`, `CLOSE_ALL`, `NUKE_ALL`, `SCALE_OUT`, `MODIFY_SL_TP`) and
+  standing rules evaluated on the same `OnTimer` cadence as `GlobalBreakevenManager`
+  (`SET_BASKET_TARGET`, `SET_BASKET_EQUITY_TRAIL`, `SET_TIME_EXIT_RULE`) -- see the Protocol section above for each
   command's payload. Every one of them is scoped to `IsOurMagic()`, same as `CLOSE_POSITION` and
   `GlobalBreakevenManager`: this EA never touches a position or pending order it doesn't own, even
   under `NUKE_ALL`. `SET_BASKET_TARGET` and `SET_BASKET_EQUITY_TRAIL` both share the exact same

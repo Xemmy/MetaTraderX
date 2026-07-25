@@ -637,6 +637,16 @@ void HandleIncomingMessage(const string &line)
       }
       HandleSetTimeExitRule(payload);
    }
+   else if(type == "MODIFY_SL_TP")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: MODIFY_SL_TP missing payload object: ", line);
+         return;
+      }
+      HandleModifySlTp(payload);
+   }
    // Other message types are not consumed by the EA and are ignored.
 }
 
@@ -930,15 +940,23 @@ double GetPositionCommission(ulong positionId)
    return total;
 }
 
-void ModifyStopLossAsync(ulong ticket, double newSL)
+// General SL/TP modify -- `setSL`/`setTP` pick which field(s) this call
+// actually overwrites; the other keeps its current value. Used directly by
+// MODIFY_SL_TP (BasketManager.mqh) and via the [ModifyStopLossAsync]
+// SL-only wrapper below by FIBL/Chandelier/GlobalBreakevenManager.
+void ModifySlTpAsync(ulong ticket, double newSL, bool setSL, double newTP, bool setTP)
 {
-   if(!PositionSelectByTicket(ticket))
+   if(!PositionSelectByTicket(ticket) || (!setSL && !setTP))
       return;
 
    string symbol = PositionGetString(POSITION_SYMBOL);
-   double curSL   = PositionGetDouble(POSITION_SL);
-   double point    = SymbolInfoDouble(symbol, SYMBOL_POINT);
-   if(curSL != 0 && MathAbs(newSL - curSL) < point)
+   double curSL    = PositionGetDouble(POSITION_SL);
+   double curTP    = PositionGetDouble(POSITION_TP);
+   double point     = SymbolInfoDouble(symbol, SYMBOL_POINT);
+
+   double sl = setSL ? newSL : curSL;
+   double tp = setTP ? newTP : curTP;
+   if(MathAbs(sl - curSL) < point && MathAbs(tp - curTP) < point)
       return; // no meaningful change, avoid spamming the trade server
 
    MqlTradeRequest req;
@@ -948,11 +966,16 @@ void ModifyStopLossAsync(ulong ticket, double newSL)
    req.action   = TRADE_ACTION_SLTP;
    req.position = ticket;
    req.symbol   = symbol;
-   req.sl       = newSL;
-   req.tp       = PositionGetDouble(POSITION_TP);
+   req.sl       = sl;
+   req.tp       = tp;
 
    if(!OrderSendAsync(req, res))
-      PrintFormat("BridgeEA: SL modify submit failed for #%d, err=%d", ticket, GetLastError());
+      PrintFormat("BridgeEA: SL/TP modify submit failed for #%d, err=%d", ticket, GetLastError());
+}
+
+void ModifyStopLossAsync(ulong ticket, double newSL)
+{
+   ModifySlTpAsync(ticket, newSL, true, 0, false);
 }
 
 //+------------------------------------------------------------------+
@@ -1220,6 +1243,29 @@ bool IsOurMagic(long magic)
    return magic >= InpMagicBase;
 }
 
+// Resolves the orderId/deployId string and a human display label for any
+// EA-owned magic number, whether it's a tranche-group leg or a Strategy X
+// Grid leg -- shared by SendBasketStatus and MODIFY_SL_TP's orderId scope
+// (BasketManager.mqh) so both agree on exactly what "orderId" means for a
+// grid leg (previously SendBasketStatus always ran the tranche-only
+// ParseMagic/FindGroup path, so grid legs reported an empty orderId).
+string ResolveOrderIdForMagic(long magic, string &label)
+{
+   if(IsGridMagic(magic))
+   {
+      int gridId, level;
+      ParseGridMagic(magic, gridId, level);
+      int gi = FindGridDeploy(gridId);
+      label = StringFormat("Grid-L%d", level);
+      return (gi >= 0) ? g_gridDeploys[gi].deployId : "";
+   }
+   int groupId, trancheIdx;
+   ParseMagic(magic, groupId, trancheIdx);
+   int gi = FindGroup(groupId);
+   label = TrancheLabel(trancheIdx);
+   return (gi >= 0) ? g_groups[gi].orderId : "";
+}
+
 //+------------------------------------------------------------------+
 //| Pending-submit latency tracking (see PendingSubmit struct above)  |
 //+------------------------------------------------------------------+
@@ -1360,21 +1406,24 @@ void SendBasketStatus()
       if(!IsOurMagic(magic))
          continue;
 
-      int groupId, trancheIdx;
-      ParseMagic(magic, groupId, trancheIdx);
-      int gi = FindGroup(groupId);
-      string orderId = (gi >= 0) ? g_groups[gi].orderId : "";
+      string label;
+      string orderId = ResolveOrderIdForMagic(magic, label);
+      string symbol    = PositionGetString(POSITION_SYMBOL);
+      int    digits     = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
 
       double floatingPnl = PositionGetDouble(POSITION_PROFIT);
       double swap          = PositionGetDouble(POSITION_SWAP);
       double commission    = GetPositionCommission(ticket);
+      double sl              = PositionGetDouble(POSITION_SL);
+      double tp              = PositionGetDouble(POSITION_TP);
 
       if(ourCount > 0)
          positionsJson += ",";
       positionsJson += StringFormat(
-         "{\"ticket\":%d,\"orderId\":\"%s\",\"tranche\":\"%s\",\"symbol\":\"%s\",\"floatingPnl\":%s,\"swap\":%s,\"commission\":%s}",
-         ticket, JsonEscape(orderId), TrancheLabel(trancheIdx), JsonEscape(PositionGetString(POSITION_SYMBOL)),
-         DoubleToString(floatingPnl, 2), DoubleToString(swap, 2), DoubleToString(commission, 2));
+         "{\"ticket\":%d,\"orderId\":\"%s\",\"tranche\":\"%s\",\"symbol\":\"%s\",\"floatingPnl\":%s,\"swap\":%s,\"commission\":%s,\"sl\":%s,\"tp\":%s}",
+         ticket, JsonEscape(orderId), JsonEscape(label), JsonEscape(symbol),
+         DoubleToString(floatingPnl, 2), DoubleToString(swap, 2), DoubleToString(commission, 2),
+         DoubleToString(sl, digits), DoubleToString(tp, digits));
       ourCount++;
    }
 

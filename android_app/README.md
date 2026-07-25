@@ -129,7 +129,20 @@ release key instead -- out of scope while distributing via GitHub Releases.
   EA, so a one-shot rule (Target/Trail) that fires on its own can leave the
   switch showing "armed" after it has already disarmed itself; re-arm to
   confirm current state. Lives on Positions rather than Dashboard since it
-  acts on the positions shown right below it.
+  acts on the positions shown right below it. Also has a "Modify SL/TP for
+  every position" section (`slPips`/`tpPips`, measured from each position's
+  own entry price) behind the same confirmation-dialog pattern.
+- Granular TP/SL modification (`MODIFY_SL_TP`, see `vps_bridge/README.md`)
+  has two more entry points beyond the account-wide one above, both scoped
+  to an absolute price via the shared `_ModifySlTpSheet` bottom sheet in
+  `features/positions/screens/positions_tab.dart`: swiping a tranche row
+  right opens it pre-filled with that position's current `sl`/`tp` (from
+  `BasketPosition`, added to `BASKET_STATUS`); tapping the tune icon on a
+  `_PositionGroupCard` (only shown when the group has a real `orderId`, i.e.
+  it isn't a lone position falling back to a symbol-keyed card) opens it
+  scoped to every leg in that grid/tranche group at once. Leaving a field
+  blank means "leave that stop unchanged" -- there's no way to clear an
+  existing Stop Loss from this sheet, matching the EA's own refusal to do so.
 - The Dashboard tab's "Accounts" section (`_AccountHub`/`_AccountCard` in
   `screens/dashboard_tab.dart`) is a horizontally scrollable card per
   connected MT5 terminal (Balance/Equity/estimated Margin Level) -- tapping

@@ -21,6 +21,7 @@ export const envelopeSchema = {
         "SET_BASKET_EQUITY_TRAIL",
         "SCALE_OUT",
         "SET_TIME_EXIT_RULE",
+        "MODIFY_SL_TP",
       ],
     },
     timestamp: { type: "integer" },

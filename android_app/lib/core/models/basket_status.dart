@@ -8,9 +8,13 @@ class BasketPosition {
     required this.floatingPnl,
     required this.swap,
     required this.commission,
+    this.sl,
+    this.tp,
   });
 
   factory BasketPosition.fromJson(Map<String, dynamic> json) {
+    final sl = (json['sl'] as num?)?.toDouble();
+    final tp = (json['tp'] as num?)?.toDouble();
     return BasketPosition(
       ticket: json['ticket'] as int,
       orderId: json['orderId'] as String,
@@ -19,18 +23,25 @@ class BasketPosition {
       floatingPnl: (json['floatingPnl'] as num).toDouble(),
       swap: (json['swap'] as num).toDouble(),
       commission: (json['commission'] as num).toDouble(),
+      sl: (sl == null || sl == 0) ? null : sl,
+      tp: (tp == null || tp == 0) ? null : tp,
     );
   }
 
   final int ticket;
   final String orderId;
 
-  /// "A-Scalp" | "B-Structure" | "C-Runner".
+  /// "A-Scalp" | "B-Structure" | "C-Runner" | "Grid-L`n`" (grid level `n`).
   final String tranche;
   final String symbol;
   final double floatingPnl;
   final double swap;
   final double commission;
+
+  /// Current stop loss / take profit, as last reported by BASKET_STATUS.
+  /// Null when unset (MT5 reports an unset stop as price 0).
+  final double? sl;
+  final double? tp;
 
   bool get isRunner => tranche == 'C-Runner';
 }

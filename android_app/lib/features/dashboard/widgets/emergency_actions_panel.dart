@@ -25,6 +25,7 @@ class EmergencyActionsPanel extends StatefulWidget {
     this.onSetBasketTarget,
     this.onSetBasketEquityTrail,
     this.onSetTimeExitRule,
+    this.onModifyAccountSlTp,
   });
 
   final bool connected;
@@ -43,6 +44,11 @@ class EmergencyActionsPanel extends StatefulWidget {
   final void Function(bool enabled, double? trailMoney)? onSetBasketEquityTrail;
   final void Function(bool enabled, int? maxMinutesOpen)? onSetTimeExitRule;
 
+  /// Applies a pips-from-entry SL/TP to every position this EA owns on the
+  /// active account -- `(slPips, tpPips)`, either may be null. Never fans
+  /// out to other connected accounts (there is no such scope on the wire).
+  final void Function(double? slPips, double? tpPips)? onModifyAccountSlTp;
+
   @override
   State<EmergencyActionsPanel> createState() => _EmergencyActionsPanelState();
 }
@@ -55,11 +61,14 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
   late final TextEditingController _timeExitController =
       TextEditingController(text: widget.timeExitMaxMinutes?.toString() ?? '');
   final TextEditingController _scaleOutController = TextEditingController(text: '50');
+  final TextEditingController _accountSlPipsController = TextEditingController();
+  final TextEditingController _accountTpPipsController = TextEditingController();
 
   String? _targetError;
   String? _trailError;
   String? _timeExitError;
   String? _scaleOutError;
+  String? _accountSlTpError;
 
   @override
   void dispose() {
@@ -67,6 +76,8 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
     _trailController.dispose();
     _timeExitController.dispose();
     _scaleOutController.dispose();
+    _accountSlPipsController.dispose();
+    _accountTpPipsController.dispose();
     super.dispose();
   }
 
@@ -122,6 +133,62 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
               child: const Text('Scale Out'),
             ),
           ],
+        ),
+        const Divider(height: 32),
+        Row(
+          children: [
+            Text('Modify SL/TP for every position', style: theme.textTheme.labelLarge),
+            const FeatureInfoIcon(
+              title: 'Modify SL/TP for every position',
+              explanation:
+                  'Moves the stop loss and/or take profit for every open position this EA owns '
+                  'on the active account, all at once. Because positions can be on different '
+                  'symbols and different directions (BUY vs SELL), this can\'t use one shared '
+                  'price like editing a single position can -- instead it\'s a pips distance '
+                  'measured from each position\'s OWN entry price, applied on the correct side '
+                  'for that position\'s direction. Leave a field blank to leave that stop '
+                  'unchanged. This never touches other connected accounts, only the one '
+                  'currently selected.',
+              example: 'SL pips = 20, TP pips = 40. A EURUSD BUY entered at 1.1000 gets '
+                  'SL 1.0980 / TP 1.1040. A GBPUSD SELL entered at 1.2650 gets SL 1.2670 / '
+                  'TP 1.2610 -- same 20/40 pip distances, mirrored for the SELL direction.',
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _accountSlPipsController,
+                enabled: widget.connected,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'SL (pips)', isDense: true),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: _accountTpPipsController,
+                enabled: widget.connected,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: 'TP (pips)', isDense: true),
+              ),
+            ),
+          ],
+        ),
+        if (_accountSlTpError != null) ...[
+          const SizedBox(height: 4),
+          Text(_accountSlTpError!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
+        ],
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerRight,
+          child: FilledButton(
+            onPressed: widget.connected ? () => _submitAccountSlTp(context) : null,
+            child: const Text('Apply to all positions'),
+          ),
         ),
         const Divider(height: 32),
         Text('Standing rules', style: theme.textTheme.labelLarge),
@@ -244,6 +311,42 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
       'Scale Out',
       'Partially closes ${percent.toStringAsFixed(1)}% of every open position\'s volume at market.',
       () => widget.onScaleOut?.call(percent),
+    );
+  }
+
+  void _submitAccountSlTp(BuildContext context) {
+    final slText = _accountSlPipsController.text.trim();
+    final tpText = _accountTpPipsController.text.trim();
+    if (slText.isEmpty && tpText.isEmpty) {
+      setState(() => _accountSlTpError = 'Enter SL and/or TP pips');
+      return;
+    }
+    double? slPips;
+    if (slText.isNotEmpty) {
+      slPips = double.tryParse(slText);
+      if (slPips == null || slPips <= 0) {
+        setState(() => _accountSlTpError = 'SL pips must be a positive number');
+        return;
+      }
+    }
+    double? tpPips;
+    if (tpText.isNotEmpty) {
+      tpPips = double.tryParse(tpText);
+      if (tpPips == null || tpPips <= 0) {
+        setState(() => _accountSlTpError = 'TP pips must be a positive number');
+        return;
+      }
+    }
+    setState(() => _accountSlTpError = null);
+    final sl = slPips;
+    final tp = tpPips;
+    _confirmAndRun(
+      context,
+      'Modify SL/TP for all positions',
+      'Moves the stop loss and/or take profit for every open position this EA owns on the '
+          'active account, measured from each position\'s own entry price. This does not affect '
+          'other connected accounts.',
+      () => widget.onModifyAccountSlTp?.call(sl, tp),
     );
   }
 

@@ -101,7 +101,12 @@ void main() {
     await tester.tap(find.text('Positions'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Positions'), findsOneWidget);
-    expect(find.text('No open positions.', skipOffstage: false), findsOneWidget);
+    // "No open positions." is below the (now taller, with the account-wide
+    // SL/TP section) Emergency Actions panel and outside the ListView's
+    // lazy-build cache extent -- checked in the dedicated Positions test
+    // below via dragUntilVisible instead. Here it's enough to confirm the
+    // tab itself rendered.
+    expect(find.text('Emergency Actions & Basket Control', skipOffstage: false), findsOneWidget);
 
     await tester.tap(find.text('Activity'));
     await tester.pumpAndSettle();

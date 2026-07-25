@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/basket_status.dart';
+import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
@@ -62,6 +63,8 @@ class PositionsTab extends ConsumerWidget {
                           notifier.setBasketEquityTrail(enabled: enabled, trailMoney: trailMoney),
                       onSetTimeExitRule: (enabled, maxMinutesOpen) =>
                           notifier.setTimeExitRule(enabled: enabled, maxMinutesOpen: maxMinutesOpen),
+                      onModifyAccountSlTp: (slPips, tpPips) =>
+                          notifier.modifySlTp(ModifySlTpPayload(slPips: slPips, tpPips: tpPips)),
                     ),
                   ],
                 ),
@@ -80,6 +83,7 @@ class PositionsTab extends ConsumerWidget {
                 groupKey: entry.key,
                 positions: entry.value,
                 onClose: notifier.closePosition,
+                onModify: notifier.modifySlTp,
               ),
         ],
       ),
@@ -88,11 +92,12 @@ class PositionsTab extends ConsumerWidget {
 }
 
 class _PositionGroupCard extends StatelessWidget {
-  const _PositionGroupCard({required this.groupKey, required this.positions, required this.onClose});
+  const _PositionGroupCard({required this.groupKey, required this.positions, required this.onClose, required this.onModify});
 
   final String groupKey;
   final List<BasketPosition> positions;
   final ValueChanged<int> onClose;
+  final bool Function(ModifySlTpPayload) onModify;
 
   @override
   Widget build(BuildContext context) {
@@ -100,6 +105,12 @@ class _PositionGroupCard extends StatelessWidget {
     final totalPnl = positions.fold<double>(0, (sum, p) => sum + p.floatingPnl);
     final pnlColor = totalPnl >= 0 ? Colors.green : theme.colorScheme.error;
     final symbol = positions.first.symbol;
+    // `groupKey` falls back to the symbol when the leg has no real
+    // orderId (a single, ungrouped position) -- a group-wide SL/TP edit
+    // only makes sense when this card represents an actual grid/tranche
+    // group the EA can match legs against by that id.
+    final rawOrderId = positions.first.orderId;
+    final isRealGroup = rawOrderId.isNotEmpty;
 
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 6),
@@ -108,23 +119,44 @@ class _PositionGroupCard extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(child: Text('$symbol · $groupKey', overflow: TextOverflow.ellipsis)),
+            if (isRealGroup)
+              IconButton(
+                icon: const Icon(Icons.tune, size: 20),
+                tooltip: 'Edit SL/TP for this whole group',
+                onPressed: () => _showGroupEditSheet(context, rawOrderId, symbol),
+              ),
             Text(totalPnl.toStringAsFixed(2), style: theme.textTheme.titleSmall?.copyWith(color: pnlColor)),
           ],
         ),
         subtitle: Text('${positions.length} tranche(s) open'),
         children: [
-          for (final position in positions) _TranchePositionRow(position: position, onClose: onClose),
+          for (final position in positions) _TranchePositionRow(position: position, onClose: onClose, onModify: onModify),
         ],
       ),
     );
   }
+
+  Future<void> _showGroupEditSheet(BuildContext context, String orderId, String symbol) async {
+    final result = await showModalBottomSheet<({double? sl, double? tp})>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => _ModifySlTpSheet(
+        title: '$symbol · $orderId',
+        subtitle: 'Applies to every leg in this group at once (${positions.length} tranche(s)).',
+      ),
+    );
+    if (result != null) {
+      onModify(ModifySlTpPayload(orderId: orderId, sl: result.sl, tp: result.tp));
+    }
+  }
 }
 
 class _TranchePositionRow extends StatelessWidget {
-  const _TranchePositionRow({required this.position, required this.onClose});
+  const _TranchePositionRow({required this.position, required this.onClose, required this.onModify});
 
   final BasketPosition position;
   final ValueChanged<int> onClose;
+  final bool Function(ModifySlTpPayload) onModify;
 
   @override
   Widget build(BuildContext context) {
@@ -180,46 +212,128 @@ class _TranchePositionRow extends StatelessWidget {
   }
 
   Future<void> _showEditSheet(BuildContext context) async {
-    await showModalBottomSheet<void>(
+    final result = await showModalBottomSheet<({double? sl, double? tp})>(
       context: context,
-      builder: (sheetContext) {
-        final theme = Theme.of(sheetContext);
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+      isScrollControlled: true,
+      builder: (sheetContext) => _ModifySlTpSheet(
+        title: '${position.symbol} · ${position.tranche} · #${position.ticket}',
+        initialSl: position.sl,
+        initialTp: position.tp,
+        infoRows: [
+          _EditSheetRow(label: 'Floating P/L', value: position.floatingPnl.toStringAsFixed(2)),
+          _EditSheetRow(label: 'Swap', value: position.swap.toStringAsFixed(2)),
+          _EditSheetRow(label: 'Commission', value: position.commission.toStringAsFixed(2)),
+        ],
+      ),
+    );
+    if (result != null) {
+      onModify(ModifySlTpPayload(ticket: position.ticket, sl: result.sl, tp: result.tp));
+    }
+  }
+}
+
+/// Shared SL/TP editor bottom sheet for the single-ticket ([ModifySlTpPayload.ticket])
+/// and whole-group ([ModifySlTpPayload.orderId]) scopes -- both take an
+/// absolute price, unlike the account-wide pips-based scope in
+/// [EmergencyActionsPanel]. Note: leaving a field blank means "leave that
+/// stop unchanged", not "clear it" -- MODIFY_SL_TP can't clear an existing
+/// Stop Loss (CLAUDE.md: the EA never leaves a position unprotected).
+class _ModifySlTpSheet extends StatefulWidget {
+  const _ModifySlTpSheet({required this.title, this.subtitle, this.initialSl, this.initialTp, this.infoRows});
+
+  final String title;
+  final String? subtitle;
+  final double? initialSl;
+  final double? initialTp;
+  final List<Widget>? infoRows;
+
+  @override
+  State<_ModifySlTpSheet> createState() => _ModifySlTpSheetState();
+}
+
+class _ModifySlTpSheetState extends State<_ModifySlTpSheet> {
+  late final TextEditingController _slController = TextEditingController(text: widget.initialSl?.toString() ?? '');
+  late final TextEditingController _tpController = TextEditingController(text: widget.initialTp?.toString() ?? '');
+  String? _error;
+
+  @override
+  void dispose() {
+    _slController.dispose();
+    _tpController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 20 + MediaQuery.of(context).viewInsets.bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(widget.title, style: theme.textTheme.titleMedium),
+            if (widget.subtitle != null) ...[
+              const SizedBox(height: 4),
+              Text(widget.subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+            ],
+            if (widget.infoRows != null) ...[const SizedBox(height: 16), ...widget.infoRows!],
+            const SizedBox(height: 16),
+            TextField(
+              controller: _slController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Stop loss (price, blank = unchanged)', isDense: true),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _tpController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Take profit (price, blank = unchanged)', isDense: true),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(_error!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                Text('${position.symbol} · ${position.tranche}', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 4),
-                Text('Ticket #${position.ticket}', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
-                const SizedBox(height: 16),
-                _EditSheetRow(label: 'Floating P/L', value: position.floatingPnl.toStringAsFixed(2)),
-                _EditSheetRow(label: 'Swap', value: position.swap.toStringAsFixed(2)),
-                _EditSheetRow(label: 'Commission', value: position.commission.toStringAsFixed(2)),
-                const SizedBox(height: 16),
-                Text(
-                  'Stop-loss/take-profit are managed automatically by the EA '
-                  '(FIBL, Global Basket Breakeven, Chandelier trail on the Runner leg). '
-                  'Manual SL/TP editing from here is not yet wired to the bridge -- use '
-                  'Close below to force-exit this leg instead.',
-                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
-                ),
-                const SizedBox(height: 16),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton.tonal(
-                    onPressed: () => Navigator.of(sheetContext).pop(),
-                    child: const Text('Close sheet'),
-                  ),
-                ),
+                TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+                const SizedBox(width: 8),
+                FilledButton(onPressed: _submit, child: const Text('Apply')),
               ],
             ),
-          ),
-        );
-      },
+          ],
+        ),
+      ),
     );
+  }
+
+  void _submit() {
+    final slText = _slController.text.trim();
+    final tpText = _tpController.text.trim();
+    if (slText.isEmpty && tpText.isEmpty) {
+      setState(() => _error = 'Enter a stop loss and/or take profit');
+      return;
+    }
+    double? sl;
+    if (slText.isNotEmpty) {
+      sl = double.tryParse(slText);
+      if (sl == null || sl <= 0) {
+        setState(() => _error = 'Stop loss must be a positive price');
+        return;
+      }
+    }
+    double? tp;
+    if (tpText.isNotEmpty) {
+      tp = double.tryParse(tpText);
+      if (tp == null || tp < 0) {
+        setState(() => _error = 'Take profit must not be negative');
+        return;
+      }
+    }
+    Navigator.of(context).pop((sl: sl, tp: tp));
   }
 }
 

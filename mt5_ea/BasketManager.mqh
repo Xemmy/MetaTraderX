@@ -25,9 +25,28 @@
 //   {"type":"SET_BASKET_EQUITY_TRAIL","payload":{"enabled":true,"trailMoney":30}}
 //   {"type":"SCALE_OUT","payload":{"percent":50}}
 //   {"type":"SET_TIME_EXIT_RULE","payload":{"enabled":true,"maxMinutesOpen":240}}
+//   {"type":"MODIFY_SL_TP","payload":{"ticket":123456,"sl":1.2345,"tp":1.2400}}
+//   {"type":"MODIFY_SL_TP","payload":{"orderId":"abc-123","sl":1.2345}}
+//   {"type":"MODIFY_SL_TP","payload":{"slPips":20,"tpPips":40}}
+//
+// MODIFY_SL_TP has three mutually exclusive scopes, picked by which fields
+// are present (never more than one of ticket/orderId, and the pips fields
+// only apply when neither is given):
+//   - ticket:  one position, absolute sl/tp price.
+//   - orderId: every leg of one grid deploy or tranche group, absolute
+//              sl/tp price (all legs of a group share one symbol, so one
+//              absolute price is meaningful for all of them).
+//   - neither: every position this EA owns, slPips/tpPips distance from
+//              each position's OWN entry price (direction-aware) -- an
+//              absolute price can't generalize across positions on
+//              different symbols/directions, so this scope is relative
+//              instead, same idiom as FIBL/Chandelier already use.
+// Never touches positions on other MT5 terminals/accounts -- there is no
+// broadcast scope for this command (see vps_bridge/src/relay.ts).
 //
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*, IsOurMagic,
-// ClosePositionAsync, NormalizeVolume, GetFillingMode, GetPositionCommission,
+// ClosePositionAsync, ModifySlTpAsync, ResolveOrderIdForMagic, PipSize,
+// NormalizePrice, NormalizeVolume, GetFillingMode, GetPositionCommission,
 // RecordPendingCloseSubmit, InpSlippagePips, PipsToPoints. MQL5 resolves calls across the
 // whole compiled module, so declaration order between this file and
 // BridgeEA.mq5 does not matter.
@@ -404,6 +423,134 @@ void HandleSetTimeExitRule(const string &payloadJson)
 
    g_timeExit.SetRule(enabled, (int)MathRound(maxMinutesField));
    PrintFormat("BridgeEA: Time Exit Rule %s", enabled ? StringFormat("ENABLED at %d min", (int)MathRound(maxMinutesField)) : "disabled");
+}
+
+// Granular TP/SL modification -- see the wire-format comment at the top of
+// this file for the three mutually exclusive scopes (ticket / orderId /
+// account-wide-by-pips). Every branch stays within IsOurMagic(), same as
+// every other command here.
+void HandleModifySlTp(const string &payloadJson)
+{
+   double ticketField = 0, sl = 0, tp = 0, slPips = 0, tpPips = 0;
+   string orderId = "";
+
+   bool hasTicket  = JsonExtractNumber(payloadJson, "ticket", ticketField);
+   bool hasOrderId = JsonExtractString(payloadJson, "orderId", orderId) && StringLen(orderId) > 0;
+   bool hasSL      = JsonExtractNumber(payloadJson, "sl", sl);
+   bool hasTP      = JsonExtractNumber(payloadJson, "tp", tp);
+   bool hasSlPips  = JsonExtractNumber(payloadJson, "slPips", slPips);
+   bool hasTpPips  = JsonExtractNumber(payloadJson, "tpPips", tpPips);
+
+   if(hasTicket && ticketField <= 0)
+   {
+      Print("BridgeEA: MODIFY_SL_TP rejected - invalid ticket: ", payloadJson);
+      return;
+   }
+   if(hasSL && sl <= 0)
+   {
+      Print("BridgeEA: MODIFY_SL_TP rejected - sl must be positive (this command cannot clear a position's Stop Loss): ", payloadJson);
+      return;
+   }
+   if(hasTP && tp < 0)
+   {
+      Print("BridgeEA: MODIFY_SL_TP rejected - tp must not be negative: ", payloadJson);
+      return;
+   }
+   if((hasSlPips && slPips <= 0) || (hasTpPips && tpPips <= 0))
+   {
+      Print("BridgeEA: MODIFY_SL_TP rejected - slPips/tpPips must be positive: ", payloadJson);
+      return;
+   }
+   if(hasTicket && hasOrderId)
+   {
+      Print("BridgeEA: MODIFY_SL_TP rejected - ticket and orderId are mutually exclusive: ", payloadJson);
+      return;
+   }
+
+   if(hasTicket)
+   {
+      if(!hasSL && !hasTP)
+      {
+         Print("BridgeEA: MODIFY_SL_TP rejected - ticket scope requires sl and/or tp: ", payloadJson);
+         return;
+      }
+      ulong ticket = (ulong)ticketField;
+      if(!PositionSelectByTicket(ticket))
+      {
+         PrintFormat("BridgeEA: MODIFY_SL_TP #%d - position not found (already closed?)", ticket);
+         return;
+      }
+      long magic = (long)PositionGetInteger(POSITION_MAGIC);
+      if(!IsOurMagic(magic))
+      {
+         PrintFormat("BridgeEA: MODIFY_SL_TP #%d refused - not managed by this EA (magic %d)", ticket, magic);
+         return;
+      }
+      ModifySlTpAsync(ticket, sl, hasSL, tp, hasTP);
+      PrintFormat("BridgeEA: MODIFY_SL_TP #%d submitted", ticket);
+      return;
+   }
+
+   if(hasOrderId)
+   {
+      if(!hasSL && !hasTP)
+      {
+         Print("BridgeEA: MODIFY_SL_TP rejected - orderId scope requires sl and/or tp: ", payloadJson);
+         return;
+      }
+      int matched = 0;
+      int total = PositionsTotal();
+      for(int i = 0; i < total; i++)
+      {
+         ulong ticket = PositionGetTicket(i);
+         if(ticket == 0)
+            continue;
+         long magic = (long)PositionGetInteger(POSITION_MAGIC);
+         if(!IsOurMagic(magic))
+            continue;
+         string label;
+         if(ResolveOrderIdForMagic(magic, label) != orderId)
+            continue;
+         ModifySlTpAsync(ticket, sl, hasSL, tp, hasTP);
+         matched++;
+      }
+      PrintFormat("BridgeEA: MODIFY_SL_TP orderId=%s - submitted for %d leg(s)", orderId, matched);
+      return;
+   }
+
+   // Neither ticket nor orderId: every position this EA owns, offset from
+   // each position's own entry price -- an absolute price can't generalize
+   // across positions on different symbols/directions.
+   if(!hasSlPips && !hasTpPips)
+   {
+      Print("BridgeEA: MODIFY_SL_TP rejected - account-wide scope requires slPips and/or tpPips: ", payloadJson);
+      return;
+   }
+   int modified = 0;
+   int total = PositionsTotal();
+   for(int i = 0; i < total; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         continue;
+
+      string symbol   = PositionGetString(POSITION_SYMBOL);
+      bool   isBuy      = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
+      double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
+      double pip          = PipSize(symbol);
+
+      double newSL = 0, newTP = 0;
+      if(hasSlPips)
+         newSL = NormalizePrice(symbol, isBuy ? openPrice - slPips * pip : openPrice + slPips * pip);
+      if(hasTpPips)
+         newTP = NormalizePrice(symbol, isBuy ? openPrice + tpPips * pip : openPrice - tpPips * pip);
+
+      ModifySlTpAsync(ticket, newSL, hasSlPips, newTP, hasTpPips);
+      modified++;
+   }
+   PrintFormat("BridgeEA: MODIFY_SL_TP account-wide - submitted for %d position(s)", modified);
 }
 
 #endif // BASKET_MANAGER_MQH

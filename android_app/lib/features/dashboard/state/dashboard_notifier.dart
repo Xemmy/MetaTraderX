@@ -12,6 +12,7 @@ import '../../../core/models/close_position.dart';
 import '../../../core/models/deploy_strategy_x.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/message_type.dart';
+import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/set_global_breakeven.dart';
 import '../../../core/models/tick.dart';
 import '../../../core/models/trade_mode.dart';
@@ -169,6 +170,15 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     }
     return sent;
   }
+
+  /// Modifies SL/TP for a single ticket, a whole grid/tranche group
+  /// ([ModifySlTpPayload.orderId]), or every position on the active account
+  /// ([ModifySlTpPayload.slPips]/[ModifySlTpPayload.tpPips]). Always scoped
+  /// to [state.selectedAccountId] -- deliberately never offered as a
+  /// broadcast to every connected account.
+  bool modifySlTp(ModifySlTpPayload payload) => _sendOrReportDisconnected(
+        () => _webSocketService.sendModifySlTp(payload.toJson(), accountId: state.selectedAccountId),
+      );
 
   bool _sendOrReportDisconnected(bool Function() send) {
     final sent = send();

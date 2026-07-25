@@ -11,7 +11,8 @@ export type MessageType =
   | "SET_BASKET_TARGET"
   | "SET_BASKET_EQUITY_TRAIL"
   | "SCALE_OUT"
-  | "SET_TIME_EXIT_RULE";
+  | "SET_TIME_EXIT_RULE"
+  | "MODIFY_SL_TP";
 
 export interface AccountInfoPayload {
   broker: string;
@@ -90,4 +91,26 @@ export interface ScaleOutPayload {
 export interface SetTimeExitRulePayload {
   enabled: boolean;
   maxMinutesOpen?: number;
+}
+
+/**
+ * Granular TP/SL modification, one of three mutually exclusive scopes:
+ *   - `ticket` set: one position, absolute `sl`/`tp` price.
+ *   - `orderId` set: every leg of one grid deploy or tranche group,
+ *     absolute `sl`/`tp` price (a group's legs share one symbol).
+ *   - neither set: every position this EA owns, `slPips`/`tpPips` distance
+ *     from each position's OWN entry price -- an absolute price can't
+ *     generalize across positions on different symbols/directions.
+ * `ticket` and `orderId` are never both set (enforced by the schema's
+ * `not`); which pair of fields (`sl`/`tp` vs `slPips`/`tpPips`) applies is
+ * enforced by the EA, not this schema, matching how e.g. SET_BASKET_TARGET's
+ * "enabling requires a positive targetMoney" cross-field rule is EA-side.
+ */
+export interface ModifySlTpPayload {
+  ticket?: number;
+  orderId?: string;
+  sl?: number;
+  tp?: number;
+  slPips?: number;
+  tpPips?: number;
 }
