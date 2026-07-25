@@ -1,3 +1,5 @@
+import 'execute_order.dart';
+
 /// One open position in the EA's basket, as reported by BASKET_STATUS.
 class BasketPosition {
   const BasketPosition({
@@ -10,11 +12,14 @@ class BasketPosition {
     required this.commission,
     this.sl,
     this.tp,
+    this.direction,
+    this.volume,
   });
 
   factory BasketPosition.fromJson(Map<String, dynamic> json) {
     final sl = (json['sl'] as num?)?.toDouble();
     final tp = (json['tp'] as num?)?.toDouble();
+    final direction = json['direction'];
     return BasketPosition(
       ticket: json['ticket'] as int,
       orderId: json['orderId'] as String,
@@ -25,6 +30,12 @@ class BasketPosition {
       commission: (json['commission'] as num).toDouble(),
       sl: (sl == null || sl == 0) ? null : sl,
       tp: (tp == null || tp == 0) ? null : tp,
+      direction: direction == 'BUY'
+          ? OrderSide.buy
+          : direction == 'SELL'
+              ? OrderSide.sell
+              : null,
+      volume: (json['volume'] as num?)?.toDouble(),
     );
   }
 
@@ -42,6 +53,12 @@ class BasketPosition {
   /// Null when unset (MT5 reports an unset stop as price 0).
   final double? sl;
   final double? tp;
+
+  /// Position side and lot size. Null when talking to an EA older than
+  /// these BASKET_STATUS fields -- the Scale In button (which needs the
+  /// side to mirror it) simply doesn't render in that case.
+  final OrderSide? direction;
+  final double? volume;
 
   bool get isRunner => tranche == 'C-Runner';
 }

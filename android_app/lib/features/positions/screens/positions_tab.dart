@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/basket_status.dart';
+import '../../../core/models/execute_order.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
@@ -88,6 +89,8 @@ class PositionsTab extends ConsumerWidget {
                 runnerIsolationArmed: state.runnerIsolationOrderIds.contains(entry.value.first.orderId),
                 onSetRunnerIsolation: (orderId, enabled) =>
                     notifier.setRunnerIsolation(orderId: orderId, enabled: enabled),
+                onScaleIn: (symbol, side, volume, stopLoss) =>
+                    notifier.submitOrder(symbol: symbol, side: side, volume: volume, stopLoss: stopLoss, comment: 'scale-in'),
               ),
         ],
       ),
@@ -103,6 +106,7 @@ class _PositionGroupCard extends StatelessWidget {
     required this.onModify,
     required this.runnerIsolationArmed,
     required this.onSetRunnerIsolation,
+    required this.onScaleIn,
   });
 
   final String groupKey;
@@ -111,6 +115,7 @@ class _PositionGroupCard extends StatelessWidget {
   final bool Function(ModifySlTpPayload) onModify;
   final bool runnerIsolationArmed;
   final void Function(String orderId, bool enabled) onSetRunnerIsolation;
+  final void Function(String symbol, OrderSide side, double volume, double stopLoss) onScaleIn;
 
   @override
   Widget build(BuildContext context) {
@@ -136,6 +141,14 @@ class _PositionGroupCard extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(child: Text('$symbol · $groupKey', overflow: TextOverflow.ellipsis)),
+            // Scale In needs the group's side to mirror it, which only an EA
+            // that reports BASKET_STATUS `direction` provides.
+            if (positions.first.direction != null)
+              IconButton(
+                icon: const Icon(Icons.add_circle_outline, size: 20),
+                tooltip: 'Scale In: add another $symbol position in this direction',
+                onPressed: () => _showScaleInSheet(context),
+              ),
             if (isRealGroup)
               IconButton(
                 icon: const Icon(Icons.tune, size: 20),
@@ -186,6 +199,52 @@ class _PositionGroupCard extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _showScaleInSheet(BuildContext context) async {
+    final side = positions.first.direction!;
+    final symbol = positions.first.symbol;
+    // Prefill with the group's smallest leg and its current stop -- a live
+    // SL on the same symbol/side is side-correct by construction, which is
+    // the best client-side sanity available here (no live tick for
+    // arbitrary symbols on this tab); a wrong-side edit comes back as a
+    // REJECTED trade update from the EA/broker.
+    double? smallestVolume;
+    double? currentSl;
+    for (final position in positions) {
+      final volume = position.volume;
+      if (volume != null && (smallestVolume == null || volume < smallestVolume)) smallestVolume = volume;
+      currentSl ??= position.sl;
+    }
+
+    final result = await showModalBottomSheet<({double volume, double stopLoss})>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => _ScaleInSheet(
+        symbol: symbol,
+        side: side,
+        initialVolume: smallestVolume,
+        initialStopLoss: currentSl,
+      ),
+    );
+    if (result == null || !context.mounted) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Scale in?'),
+        content: Text(
+          'This opens an additional ${side.wireValue} ${result.volume} lots on $symbol at market '
+          'with SL ${result.stopLoss}. It is submitted as a fresh order, so it appears as its own '
+          'group below, not inside this one.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Scale In')),
+        ],
+      ),
+    );
+    if (confirmed == true) onScaleIn(symbol, side, result.volume, result.stopLoss);
   }
 
   Future<void> _showGroupEditSheet(BuildContext context, String orderId, String symbol) async {
@@ -386,6 +445,99 @@ class _ModifySlTpSheetState extends State<_ModifySlTpSheet> {
       }
     }
     Navigator.of(context).pop((sl: sl, tp: tp));
+  }
+}
+
+/// Bottom sheet for the group header's Scale In button: fixed
+/// symbol/direction (mirrored from the group), editable lots + Stop Loss.
+/// SL is required -- EXECUTE_ORDER (bridge and EA both) rejects SL-less
+/// orders, so there is no point offering the option here.
+class _ScaleInSheet extends StatefulWidget {
+  const _ScaleInSheet({required this.symbol, required this.side, this.initialVolume, this.initialStopLoss});
+
+  final String symbol;
+  final OrderSide side;
+  final double? initialVolume;
+  final double? initialStopLoss;
+
+  @override
+  State<_ScaleInSheet> createState() => _ScaleInSheetState();
+}
+
+class _ScaleInSheetState extends State<_ScaleInSheet> {
+  late final TextEditingController _volumeController =
+      TextEditingController(text: widget.initialVolume?.toString() ?? '');
+  late final TextEditingController _slController =
+      TextEditingController(text: widget.initialStopLoss?.toString() ?? '');
+  String? _error;
+
+  @override
+  void dispose() {
+    _volumeController.dispose();
+    _slController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 20 + MediaQuery.of(context).viewInsets.bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Scale In · ${widget.symbol} ${widget.side.wireValue}', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              'Adds a market order in the same direction as this group. Lots and stop loss are '
+              'prefilled from the group\'s smallest leg and current stop.',
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _volumeController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Volume (lots)', isDense: true),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _slController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Stop loss (price, required)', isDense: true),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(_error!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+                const SizedBox(width: 8),
+                FilledButton(onPressed: _submit, child: const Text('Review')),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _submit() {
+    final volume = double.tryParse(_volumeController.text.trim());
+    if (volume == null || volume <= 0) {
+      setState(() => _error = 'Volume must be a positive lot size');
+      return;
+    }
+    final stopLoss = double.tryParse(_slController.text.trim());
+    if (stopLoss == null || stopLoss <= 0) {
+      setState(() => _error = 'Stop loss is required and must be a positive price');
+      return;
+    }
+    Navigator.of(context).pop((volume: volume, stopLoss: stopLoss));
   }
 }
 

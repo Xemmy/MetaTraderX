@@ -1422,6 +1422,8 @@ void SendBasketStatus()
       string symbol    = PositionGetString(POSITION_SYMBOL);
       int    digits     = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
 
+      bool   isBuy        = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+      double volume        = PositionGetDouble(POSITION_VOLUME);
       double floatingPnl = PositionGetDouble(POSITION_PROFIT);
       double swap          = PositionGetDouble(POSITION_SWAP);
       double commission    = GetPositionCommission(ticket);
@@ -1431,8 +1433,9 @@ void SendBasketStatus()
       if(ourCount > 0)
          positionsJson += ",";
       positionsJson += StringFormat(
-         "{\"ticket\":%d,\"orderId\":\"%s\",\"tranche\":\"%s\",\"symbol\":\"%s\",\"floatingPnl\":%s,\"swap\":%s,\"commission\":%s,\"sl\":%s,\"tp\":%s}",
+         "{\"ticket\":%d,\"orderId\":\"%s\",\"tranche\":\"%s\",\"symbol\":\"%s\",\"direction\":\"%s\",\"volume\":%s,\"floatingPnl\":%s,\"swap\":%s,\"commission\":%s,\"sl\":%s,\"tp\":%s}",
          ticket, JsonEscape(orderId), JsonEscape(label), JsonEscape(symbol),
+         isBuy ? "BUY" : "SELL", DoubleToString(volume, 2),
          DoubleToString(floatingPnl, 2), DoubleToString(swap, 2), DoubleToString(commission, 2),
          DoubleToString(sl, digits), DoubleToString(tp, digits));
       ourCount++;

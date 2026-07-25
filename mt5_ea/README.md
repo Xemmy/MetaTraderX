@@ -71,10 +71,11 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   positions is open (skipped entirely when the basket is flat, to avoid needless traffic):
   `totalFloatingPnl` (sum of floating P&L + swap + accrued commission across every position this
   EA owns), `breakevenEnabled`/`breakevenLocked` (GlobalBreakevenManager's current state),
-  `positions` (array of `{ticket, orderId, tranche, symbol, floatingPnl, swap, commission, sl, tp}`
-  -- `sl`/`tp` are `0` when unset, `orderId` is a grid deploy's `deployId` for grid legs (tranche
-  labels become `Grid-L<level>`) or a tranche group's `deployId` otherwise, empty for a leg not
-  tracked in either bookkeeping table),
+  `positions` (array of `{ticket, orderId, tranche, symbol, direction, volume, floatingPnl, swap,
+  commission, sl, tp}` -- `direction` is `"BUY"`/`"SELL"` and `volume` the position's lots (both
+  feed the app's Scale In prefill), `sl`/`tp` are `0` when unset, `orderId` is a grid deploy's
+  `deployId` for grid legs (tranche labels become `Grid-L<level>`) or a tranche group's `deployId`
+  otherwise, empty for a leg not tracked in either bookkeeping table),
   `timestamp`. Like `TICK`, not schema-validated by the bridge.
 
 ### Inbound (bridge -> EA)

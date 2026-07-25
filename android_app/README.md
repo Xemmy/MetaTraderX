@@ -153,6 +153,14 @@ release key instead -- out of scope while distributing via GitHub Releases.
   scoped to every leg in that grid/tranche group at once. Leaving a field
   blank means "leave that stop unchanged" -- there's no way to clear an
   existing Stop Loss from this sheet, matching the EA's own refusal to do so.
+- A group card's header also has a "Scale In" (+) icon whenever the EA
+  reports the group's `direction` in `BASKET_STATUS`: it opens a bottom
+  sheet fixed to the group's symbol/direction with lots and Stop Loss
+  prefilled from the group's smallest leg and current stop, then submits an
+  ordinary `EXECUTE_ORDER` (SL required, confirmation dialog first) through
+  the same path as the Execution tab. The new position arrives as its own
+  group -- fresh orderId, not merged into the tapped one -- which the
+  confirmation dialog says explicitly.
 - Expanding a Strategy X grid's group card on the Positions tab reveals a
   "Runner Isolation" switch (`SET_RUNNER_ISOLATION`, see `mt5_ea/README.md`
   for the rule's behaviour) -- only on grid groups (`Grid-L` tranches with a
