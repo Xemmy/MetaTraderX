@@ -53,8 +53,11 @@ dependencies:
   flutter_foreground_task: ^9.2.2
 
   # Local persistence for the Dynamic Visibility Engine's feature-flag
-  # switches (Settings tab)
+  # switches (Settings tab) and the Activity tab's Market Watch list
   shared_preferences: ^2.3.3
+  # In-app TradingView chart for the Activity tab's Market Watch (visual
+  # only -- TradingView's feed, not the broker's; needs internet)
+  webview_flutter: ^4.13.1
 
 dev_dependencies:
   flutter_test:

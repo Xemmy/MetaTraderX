@@ -1,0 +1,87 @@
+import 'package:flutter/material.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import '../../../core/settings/watchlist_repository.dart';
+
+/// Full-screen TradingView Advanced Chart for one Market Watch symbol,
+/// rendered in a webview (tv.js loaded from TradingView's CDN -- needs
+/// internet access, and shows TradingView's OWN market feed, which is a
+/// different price source than the broker feed the EA trades on; treat it
+/// as visual context, not an execution price). The symbol is passed
+/// through [sanitizeWatchlistSymbol] before being interpolated into the
+/// HTML, so a hand-typed watchlist entry can't inject markup/JS here.
+///
+/// Not constructed anywhere in widget tests: WebViewController needs a
+/// real platform implementation, which the Flutter test harness doesn't
+/// register (same class of limitation as BackgroundKeepAliveService).
+class TradingViewChartScreen extends StatefulWidget {
+  const TradingViewChartScreen({super.key, required this.symbol});
+
+  final String symbol;
+
+  @override
+  State<TradingViewChartScreen> createState() => _TradingViewChartScreenState();
+}
+
+class _TradingViewChartScreenState extends State<TradingViewChartScreen> {
+  late final WebViewController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    final symbol = sanitizeWatchlistSymbol(widget.symbol);
+    _controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(const Color(0xFF131722)) // TradingView dark-chart canvas color
+      ..loadHtmlString(_chartHtml(symbol));
+  }
+
+  /// TradingView resolves plain symbols like EURUSD across its own data
+  /// sources; broker-suffixed symbols (EURUSDm, EURUSD.a, ...) may not
+  /// resolve -- the widget then shows its own "invalid symbol" screen,
+  /// which is the honest failure mode here.
+  String _chartHtml(String symbol) =>
+      '''
+<!DOCTYPE html>
+<html>
+<head><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+<body style="margin:0;background:#131722;">
+<div id="tv-chart" style="height:100vh;"></div>
+<script src="https://s3.tradingview.com/tv.js"></script>
+<script>
+new TradingView.widget({
+  container_id: "tv-chart",
+  symbol: "$symbol",
+  autosize: true,
+  interval: "15",
+  timezone: "Etc/UTC",
+  theme: "dark",
+  style: "1",
+  hide_side_toolbar: false,
+  allow_symbol_change: true,
+});
+</script>
+</body>
+</html>''';
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('${widget.symbol} · TradingView'),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(20),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              'TradingView feed -- may differ slightly from broker prices',
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+            ),
+          ),
+        ),
+      ),
+      body: WebViewWidget(controller: _controller),
+    );
+  }
+}

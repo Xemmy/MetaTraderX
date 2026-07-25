@@ -111,7 +111,12 @@ void main() {
     await tester.tap(find.text('Activity'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Activity'), findsOneWidget);
-    expect(find.text('Execution Log', skipOffstage: false), findsOneWidget);
+    // The Market Watch panel now sits above the stats/log sections, which
+    // can push 'Execution Log' beyond the tab ListView's lazy-build cache
+    // extent (same reason the Positions assertion above checks the panel
+    // title rather than below-the-fold text) -- assert the top section
+    // instead.
+    expect(find.text('Market Watch', skipOffstage: false), findsOneWidget);
 
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();

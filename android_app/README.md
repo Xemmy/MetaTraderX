@@ -160,6 +160,21 @@ release key instead -- out of scope while distributing via GitHub Releases.
   optimistic like the Basket Target/Trail/Time Exit ones, with one extra
   wrinkle its info icon spells out: the EA auto-disarms the rule itself once
   the grid empties -- by which point the card is gone anyway.
+- The Activity tab opens with a "Market Watch" section
+  (`features/activity/widgets/market_watch_panel.dart`): a reorderable
+  (long-press + drag, order persisted via SharedPreferences --
+  `core/settings/watchlist_repository.dart`) favorite-pairs list; tapping a
+  pair opens a full-screen TradingView Advanced Chart in a webview
+  (`tradingview_chart_screen.dart`, `webview_flutter`). The chart is
+  **visual context only**: it loads tv.js from TradingView's CDN (needs
+  internet) and shows TradingView's own market feed, which is a different
+  price source than the broker feed the EA actually trades -- and
+  broker-suffixed symbols (`EURUSDm`) may not resolve there at all.
+  Symbols are whitelist-sanitized (`A-Z0-9.`) before being interpolated
+  into the webview HTML, so a typed watchlist entry can't inject markup.
+  Like the keep-alive service, the webview itself is not exercised by
+  `flutter test` (no platform implementation in the harness) and hasn't
+  been device-verified in this repo's environment.
 - The Dashboard tab's "Accounts" section (`_AccountHub`/`_AccountCard` in
   `screens/dashboard_tab.dart`) is a horizontally scrollable card per
   connected MT5 terminal (Balance/Equity/estimated Margin Level) -- tapping

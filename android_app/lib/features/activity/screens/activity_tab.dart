@@ -5,10 +5,13 @@ import '../../../core/models/trade_update.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/recent_activity_panel.dart';
+import '../widgets/market_watch_panel.dart';
 
-/// Activity tab (CLAUDE.md Phase 1): a historical ledger of realized P&L,
-/// win rate, execution slippage/latency, and the raw system/trade log --
-/// all derived from the selected account's recent TRADE_UPDATE broadcasts.
+/// Activity tab (CLAUDE.md Phase 1): the Market Watch favorites list
+/// (reorderable, chart-per-pair via TradingView -- see MarketWatchPanel),
+/// then a historical ledger of realized P&L, win rate, execution
+/// slippage/latency, and the raw system/trade log -- the latter all
+/// derived from the selected account's recent TRADE_UPDATE broadcasts.
 class ActivityTab extends ConsumerWidget {
   const ActivityTab({super.key});
 
@@ -22,6 +25,10 @@ class ActivityTab extends ConsumerWidget {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          Text('Market Watch', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          const MarketWatchPanel(),
+          const SizedBox(height: 24),
           _StatsGrid(stats: stats, showLatency: showLatency),
           const SizedBox(height: 24),
           Text('Execution Log', style: Theme.of(context).textTheme.titleMedium),
