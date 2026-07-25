@@ -95,9 +95,9 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   see below for what it does. Persists only for the EA's current run (not written back to
   inputs), so it resets to `InpGlobalBEEnabledDefault` on EA restart.
 - `DEPLOY_STRATEGY_X` — matches `deployStrategyX.schema.ts` (`deployId`, `symbol`, `direction`,
-  `rangeStart`, `rangeEnd`, `gridLevels`, `outerSL`, `totalRiskPercent`). Handled by
-  `StrategyXGrid.mqh` (see below); `outerSL` is required, same "no SL, no order" rule as
-  `EXECUTE_ORDER`, and must clear the entire range on the side implied by `direction`.
+  `rangeStart`, `rangeEnd`, `gridLevels`, `outerSL`, `totalRiskPercent`, plus optional `tp1`/`tp2`/
+  `tp3`). Handled by `StrategyXGrid.mqh` (see below); `outerSL` is required, same "no SL, no order"
+  rule as `EXECUTE_ORDER`, and must clear the entire range on the side implied by `direction`.
 - `CANCEL_PENDINGS` — `{}`. Cancels every pending order carrying one of this EA's magic numbers via
   `OrderSendAsync` (`TRADE_ACTION_REMOVE`). Never touches pending orders placed manually or by
   another EA.
@@ -205,6 +205,22 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   `IsOurMagic()` -- `GlobalBreakevenManager`'s basket-wide profit sweep therefore already includes
   open grid legs automatically, tracking total net grid profit alongside every tranche group with
   no separate mechanism needed.
+  **TP1/TP2/TP3 exit ladder** (all optional, independent of each other): levels are bucketed into
+  thirds by index -- level `0..gridLevels/3` gets `tp1`, the next third gets `tp2`, the final third
+  gets `tp3` (same even-split idea as the Tranche A/B/C lot split) -- and every leg in a bucket
+  gets that bucket's price attached as its own order `tp`, enforced by the broker like any other
+  take-profit. A bucket left unset keeps running with no fixed take-profit, same as the old
+  behaviour (e.g. omitting `tp3` turns the highest-priced third of a `BUY` grid, or lowest third of
+  a `SELL` grid, into runners). Since a bucket's legs share one TP, each provided price must clear
+  *every* entry in that bucket in the profit direction (above the bucket's highest entry for `BUY`,
+  below its lowest for `SELL`) -- same reasoning as `outerSL`, rejected otherwise.
+  The first time a `TP1`-bucket leg closes via a genuine broker take-profit fill (`DEAL_REASON_TP`
+  -- a stop-out or manual close on that same leg does **not** count), the EA fires a one-shot
+  per-grid action: every remaining *currently winning* leg of that grid (not the whole account) has
+  its SL moved to its own fee-inclusive breakeven (same `ComputeFeeInclusiveBreakeven` math as
+  FIBL; underwater legs are left alone), and the worst `InpGridTP1ClosePct`% (default 50) of that
+  grid's remaining legs -- ranked by floating P&L per lot, worst first -- are fully closed. Scoped
+  to that one grid's own legs only, never the whole account or every connected account.
 - **Basket & Execution Control Tools** (`BasketManager.mqh`, `#include`d into `BridgeEA.mq5`):
   one-shot commands (`CANCEL_PENDINGS`, `CLOSE_ALL`, `NUKE_ALL`, `SCALE_OUT`, `MODIFY_SL_TP`) and
   standing rules evaluated on the same `OnTimer` cadence as `GlobalBreakevenManager`

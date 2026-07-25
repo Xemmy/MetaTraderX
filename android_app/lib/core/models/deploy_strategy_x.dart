@@ -22,6 +22,9 @@ class DeployStrategyXPayload {
     required this.gridLevels,
     required this.outerSL,
     required this.totalRiskPercent,
+    this.tp1,
+    this.tp2,
+    this.tp3,
   });
 
   final String deployId;
@@ -33,6 +36,14 @@ class DeployStrategyXPayload {
   final double outerSL;
   final double totalRiskPercent;
 
+  /// Optional three-level exit ladder -- each independent, see
+  /// grid_calculator.dart's gridBucketForLevel/validateGridTpLevel for how
+  /// a price applies to its bucket of levels. Omitted buckets keep running
+  /// with no fixed take-profit, same as before this field existed.
+  final double? tp1;
+  final double? tp2;
+  final double? tp3;
+
   Map<String, Object?> toJson() => {
         'deployId': deployId,
         'symbol': symbol,
@@ -42,5 +53,8 @@ class DeployStrategyXPayload {
         'gridLevels': gridLevels,
         'outerSL': outerSL,
         'totalRiskPercent': totalRiskPercent,
+        if (tp1 != null) 'tp1': tp1,
+        if (tp2 != null) 'tp2': tp2,
+        if (tp3 != null) 'tp3': tp3,
       };
 }

@@ -8,6 +8,7 @@ import '../../../core/utils/grid_calculator.dart';
 import '../../../core/utils/price_points_converter.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
+import 'feature_info_icon.dart';
 import 'market_preview.dart';
 import 'quick_offset_chips.dart';
 
@@ -43,6 +44,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   final _rangeEndController = TextEditingController();
   final _gridLevelsController = TextEditingController(text: '5');
   final _outerSlController = TextEditingController();
+  final _tp1Controller = TextEditingController();
+  final _tp2Controller = TextEditingController();
+  final _tp3Controller = TextEditingController();
 
   OrderSide _direction = OrderSide.buy;
   double _totalRiskPercent = 2.0;
@@ -55,7 +59,16 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     super.initState();
     final state = ref.read(dashboardProvider);
     _symbolController = TextEditingController(text: state.symbolInfo?.name ?? '');
-    for (final controller in [_symbolController, _rangeStartController, _rangeEndController, _gridLevelsController, _outerSlController]) {
+    for (final controller in [
+      _symbolController,
+      _rangeStartController,
+      _rangeEndController,
+      _gridLevelsController,
+      _outerSlController,
+      _tp1Controller,
+      _tp2Controller,
+      _tp3Controller,
+    ]) {
       controller.addListener(() => setState(() {}));
     }
   }
@@ -67,6 +80,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     _rangeEndController.dispose();
     _gridLevelsController.dispose();
     _outerSlController.dispose();
+    _tp1Controller.dispose();
+    _tp2Controller.dispose();
+    _tp3Controller.dispose();
     super.dispose();
   }
 
@@ -74,6 +90,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   double? get _rangeStart => double.tryParse(_rangeStartController.text.trim());
   double? get _rangeEnd => double.tryParse(_rangeEndController.text.trim());
   double? get _outerSl => double.tryParse(_outerSlController.text.trim());
+  double? get _tp1 => double.tryParse(_tp1Controller.text.trim());
+  double? get _tp2 => double.tryParse(_tp2Controller.text.trim());
+  double? get _tp3 => double.tryParse(_tp3Controller.text.trim());
 
   /// Live tick-value/tick-size/volume specs for the typed symbol -- only
   /// ever available when it matches the EA's own attached chart symbol,
@@ -166,6 +185,44 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Validates one TP1/TP2/TP3 field ([bucket] 0/1/2) -- blank is valid
+  /// (that bucket just runs with no fixed take-profit). Skips the
+  /// bucket-range check until Range Start/End/Grid Levels are all filled in,
+  /// same as how Outer SL's validator defers to _rangeStart/_rangeEnd.
+  String? _validateTp(String? value, int bucket) {
+    if (value == null || value.trim().isEmpty) return null;
+    final tp = double.tryParse(value.trim());
+    if (tp == null || tp <= 0) return 'Must be a positive price';
+    final levels = _gridLevels;
+    final start = _rangeStart;
+    final end = _rangeEnd;
+    if (levels == null || levels < 2 || start == null || end == null || start == end) return null;
+    return validateGridTpLevel(
+      direction: _direction,
+      tp: tp,
+      bucket: bucket,
+      gridLevels: levels,
+      rangeStart: start,
+      rangeEnd: end,
+    );
+  }
+
+  List<GridTpProjection> _computeTpProjections(GridPlan? plan) {
+    final specs = _liveSymbolSpecs();
+    final levels = _gridLevels;
+    if (plan == null || specs == null || levels == null) return const [];
+    return estimateGridTpProjections(
+      plan: plan,
+      gridLevels: levels,
+      direction: _direction,
+      tickValue: specs.tickValue,
+      tickSize: specs.tickSize,
+      tp1: _tp1,
+      tp2: _tp2,
+      tp3: _tp3,
+    );
   }
 
   @override
@@ -280,6 +337,62 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 onSelected: (offset) => _applyOuterSlOffset(offset, market),
               ),
             ],
+            const SizedBox(height: 24),
+            Row(
+              children: [
+                Text('Take-Profit Ladder (optional)', style: Theme.of(context).textTheme.titleMedium),
+                const FeatureInfoIcon(
+                  title: 'Take-Profit Ladder (TP1/TP2/TP3)',
+                  explanation:
+                      'Splits the grid\'s levels into thirds by price -- the closest third to Range '
+                      'Start gets TP1, the middle third TP2, the furthest third TP3 -- and gives '
+                      'every leg in a bucket that bucket\'s price as its own take-profit. Leave a '
+                      'field blank to leave that third of the grid running with no fixed take-profit '
+                      '(a runner), same as before this feature existed. The first time a TP1 leg '
+                      'actually fills at its take-profit (not a stop-out, not a manual close), the EA '
+                      'automatically moves every other still-open, currently-winning leg of this same '
+                      'grid to its own breakeven, and closes the worst-performing legs of this grid '
+                      '(ranked by floating P&L per lot) -- the percentage is set on the EA '
+                      '(InpGridTP1ClosePct, default 50%). This never touches any other grid or account.',
+                  example: 'A 9-level BUY grid: levels 0-2 target TP1, 3-5 target TP2, 6-8 target TP3. '
+                      'Price rises and fills a TP1 leg. The EA immediately moves every other winning '
+                      'leg\'s stop to its own breakeven, and force-closes the worst 50% of the '
+                      'remaining legs (by floating P&L per lot) -- leaving the rest to run toward '
+                      'TP2/TP3 with reduced risk.',
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _tp1Controller,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'TP1 (price)'),
+                    validator: (value) => _validateTp(value, 0),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextFormField(
+                    controller: _tp2Controller,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'TP2 (price)'),
+                    validator: (value) => _validateTp(value, 1),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextFormField(
+                    controller: _tp3Controller,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'TP3 (price)'),
+                    validator: (value) => _validateTp(value, 2),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 16),
             Text('Total Risk: ${_totalRiskPercent.toStringAsFixed(1)}%', style: Theme.of(context).textTheme.titleMedium),
             Slider(
@@ -305,6 +418,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               plan: plan,
               requestedLevels: _gridLevels,
               showLevelDetail: ref.watch(featureFlagsProvider.select((f) => f.showDetailedTranchePreview)),
+              tpProjections: _computeTpProjections(plan),
             ),
             const SizedBox(height: 24),
             if (_submitError != null)
@@ -351,6 +465,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     final rangeEnd = double.parse(_rangeEndController.text.trim());
     final gridLevels = int.parse(_gridLevelsController.text.trim());
     final outerSL = double.parse(_outerSlController.text.trim());
+    final tp1 = _tp1;
+    final tp2 = _tp2;
+    final tp3 = _tp3;
 
     final confirmed = await _showConfirmationDialog(
       context,
@@ -361,6 +478,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       gridLevels: gridLevels,
       outerSL: outerSL,
       totalRiskPercent: _totalRiskPercent,
+      tp1: tp1,
+      tp2: tp2,
+      tp3: tp3,
       broadcast: _broadcast,
     );
     if (confirmed != true || !context.mounted) return;
@@ -374,6 +494,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       gridLevels: gridLevels,
       outerSL: outerSL,
       totalRiskPercent: _totalRiskPercent,
+      tp1: tp1,
+      tp2: tp2,
+      tp3: tp3,
       broadcast: _broadcast,
     );
     if (!context.mounted) return;
@@ -386,6 +509,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     _rangeStartController.clear();
     _rangeEndController.clear();
     _outerSlController.clear();
+    _tp1Controller.clear();
+    _tp2Controller.clear();
+    _tp3Controller.clear();
   }
 
   Future<bool?> _showConfirmationDialog(
@@ -397,6 +523,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     required int gridLevels,
     required double outerSL,
     required double totalRiskPercent,
+    double? tp1,
+    double? tp2,
+    double? tp3,
     required bool broadcast,
   }) {
     return showDialog<bool>(
@@ -412,6 +541,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
             Text('Grid Levels: $gridLevels'),
             Text('Outer SL: $outerSL'),
             Text('Total Risk: ${totalRiskPercent.toStringAsFixed(1)}%'),
+            if (tp1 != null) Text('TP1: $tp1'),
+            if (tp2 != null) Text('TP2: $tp2'),
+            if (tp3 != null) Text('TP3: $tp3'),
             if (broadcast)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -432,11 +564,12 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
 }
 
 class _GridSummaryCard extends StatelessWidget {
-  const _GridSummaryCard({required this.plan, required this.requestedLevels, this.showLevelDetail = true});
+  const _GridSummaryCard({required this.plan, required this.requestedLevels, this.showLevelDetail = true, this.tpProjections = const []});
 
   final GridPlan? plan;
   final int? requestedLevels;
   final bool showLevelDetail;
+  final List<GridTpProjection> tpProjections;
 
   @override
   Widget build(BuildContext context) {
@@ -472,6 +605,21 @@ class _GridSummaryCard extends StatelessWidget {
                   Text('${data.totalLots.toStringAsFixed(2)} Lots', style: theme.textTheme.titleSmall),
                 ],
               ),
+              if (tpProjections.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text('Approx. profit if hit', style: theme.textTheme.labelMedium),
+                for (final projection in tpProjections)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('TP${projection.bucket + 1} (${projection.lots.toStringAsFixed(2)} lots)'),
+                        Text('~\$${projection.estimatedProfit.toStringAsFixed(2)}', style: theme.textTheme.titleSmall),
+                      ],
+                    ),
+                  ),
+              ],
               if (showLevelDetail) ...[
                 const SizedBox(height: 8),
                 ExpansionTile(

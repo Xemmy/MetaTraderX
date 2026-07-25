@@ -163,4 +163,121 @@ void main() {
       );
     });
   });
+
+  group('gridBucketForLevel', () {
+    test('splits levels into thirds, last bucket absorbing the remainder', () {
+      expect(gridBucketForLevel(0, 10), 0);
+      expect(gridBucketForLevel(2, 10), 0);
+      expect(gridBucketForLevel(3, 10), 1);
+      expect(gridBucketForLevel(5, 10), 1);
+      expect(gridBucketForLevel(6, 10), 2);
+      expect(gridBucketForLevel(9, 10), 2);
+    });
+
+    test('gridLevels below 3 still returns a valid bucket', () {
+      expect(gridBucketForLevel(0, 2), 0);
+      expect(gridBucketForLevel(1, 2), 1);
+    });
+  });
+
+  group('gridBucketPriceRange', () {
+    test('computes min/max price per bucket for a 9-level grid', () {
+      final b0 = gridBucketPriceRange(bucket: 0, gridLevels: 9, lo: 1.00, step: 0.01);
+      final b1 = gridBucketPriceRange(bucket: 1, gridLevels: 9, lo: 1.00, step: 0.01);
+      final b2 = gridBucketPriceRange(bucket: 2, gridLevels: 9, lo: 1.00, step: 0.01);
+      expect(b0.minPrice, closeTo(1.00, 1e-9));
+      expect(b0.maxPrice, closeTo(1.02, 1e-9));
+      expect(b1.minPrice, closeTo(1.03, 1e-9));
+      expect(b1.maxPrice, closeTo(1.05, 1e-9));
+      expect(b2.minPrice, closeTo(1.06, 1e-9));
+      expect(b2.maxPrice, closeTo(1.08, 1e-9));
+    });
+  });
+
+  group('validateGridTpLevel', () {
+    test('BUY accepts a tp above the bucket max', () {
+      expect(
+        validateGridTpLevel(direction: OrderSide.buy, tp: 1.03, bucket: 0, gridLevels: 9, rangeStart: 1.00, rangeEnd: 1.08),
+        isNull,
+      );
+    });
+
+    test('BUY rejects a tp at or below the bucket max', () {
+      expect(
+        validateGridTpLevel(direction: OrderSide.buy, tp: 1.02, bucket: 0, gridLevels: 9, rangeStart: 1.00, rangeEnd: 1.08),
+        isNotNull,
+      );
+    });
+
+    test('SELL accepts a tp below the bucket min', () {
+      expect(
+        validateGridTpLevel(direction: OrderSide.sell, tp: 0.99, bucket: 0, gridLevels: 9, rangeStart: 1.00, rangeEnd: 1.08),
+        isNull,
+      );
+    });
+
+    test('SELL rejects a tp at or above the bucket min', () {
+      expect(
+        validateGridTpLevel(direction: OrderSide.sell, tp: 1.00, bucket: 0, gridLevels: 9, rangeStart: 1.00, rangeEnd: 1.08),
+        isNotNull,
+      );
+    });
+
+    test('rejects a non-positive price', () {
+      expect(
+        validateGridTpLevel(direction: OrderSide.buy, tp: 0, bucket: 0, gridLevels: 9, rangeStart: 1.00, rangeEnd: 1.08),
+        isNotNull,
+      );
+    });
+  });
+
+  group('estimateGridTpProjections', () {
+    test('only includes buckets with a provided TP, sized off actual planned lots', () {
+      final plan = calculateGridPlan(
+        balance: 10000,
+        totalRiskPercent: 2.0,
+        rangeStart: 1.00,
+        rangeEnd: 1.02,
+        gridLevels: 3,
+        outerStopLoss: 0.99,
+        tickValue: 1.0,
+        tickSize: 0.00001,
+      );
+      expect(plan.levels, hasLength(3));
+
+      final projections = estimateGridTpProjections(
+        plan: plan,
+        gridLevels: 3,
+        direction: OrderSide.buy,
+        tickValue: 1.0,
+        tickSize: 0.00001,
+        tp1: 1.01,
+      );
+
+      expect(projections, hasLength(1));
+      final projection = projections.single;
+      expect(projection.bucket, 0);
+      final level0 = plan.levels.firstWhere((l) => l.index == 0);
+      expect(projection.lots, closeTo(level0.lots, 1e-9));
+      final expectedProfit = ((1.01 - level0.price) / 0.00001) * 1.0 * level0.lots;
+      expect(projection.estimatedProfit, closeTo(expectedProfit, 1e-6));
+    });
+
+    test('returns empty when no TP is provided', () {
+      final plan = calculateGridPlan(
+        balance: 10000,
+        totalRiskPercent: 2.0,
+        rangeStart: 1.00,
+        rangeEnd: 1.02,
+        gridLevels: 3,
+        outerStopLoss: 0.99,
+        tickValue: 1.0,
+        tickSize: 0.00001,
+      );
+      expect(
+        estimateGridTpProjections(plan: plan, gridLevels: 3, direction: OrderSide.buy, tickValue: 1.0, tickSize: 0.00001),
+        isEmpty,
+      );
+    });
+  });
 }

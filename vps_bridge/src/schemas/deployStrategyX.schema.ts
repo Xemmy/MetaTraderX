@@ -17,6 +17,12 @@
  * `totalRiskPercent` is additionally checked against the bridge's own
  * account-risk ceiling in `risk/gridRiskGuard.ts` before this ever reaches
  * the EA -- independent of the EA's own hard lot cap.
+ *
+ * `tp1`/`tp2`/`tp3` are an optional three-level exit ladder (see
+ * ModifySlTpPayload-style comment in types.ts): each is just a positive
+ * price at the schema level -- the EA is the one that validates a given
+ * price actually clears every entry in its bucket for `direction`, same as
+ * `outerSL`.
  */
 export const deployStrategyXSchema = {
   $id: "DEPLOY_STRATEGY_X",
@@ -32,5 +38,8 @@ export const deployStrategyXSchema = {
     gridLevels: { type: "integer", minimum: 2, maximum: 20 },
     outerSL: { type: "number", exclusiveMinimum: 0 },
     totalRiskPercent: { type: "number", exclusiveMinimum: 0, maximum: 20 },
+    tp1: { type: "number", exclusiveMinimum: 0 },
+    tp2: { type: "number", exclusiveMinimum: 0 },
+    tp3: { type: "number", exclusiveMinimum: 0 },
   },
 } as const;

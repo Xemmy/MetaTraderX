@@ -244,6 +244,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     required int gridLevels,
     required double outerSL,
     required double totalRiskPercent,
+    double? tp1,
+    double? tp2,
+    double? tp3,
     bool broadcast = false,
   }) {
     final deployId = _nonceGenerator.generate();
@@ -256,6 +259,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       gridLevels: gridLevels,
       outerSL: outerSL,
       totalRiskPercent: totalRiskPercent,
+      tp1: tp1,
+      tp2: tp2,
+      tp3: tp3,
     );
     final sent = _webSocketService.sendDeployStrategyX(
       payload.toJson(),

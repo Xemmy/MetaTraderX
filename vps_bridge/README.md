@@ -123,6 +123,9 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
   by `src/risk/gridRiskGuard.ts` — both as a flat percent cap and, once an `ACCOUNT_INFO` balance
   has been seen, as the resulting cash-at-risk — and rejected with `GRID_RISK_EXCEEDED` if it
   exceeds either.
+  Optional `tp1`/`tp2`/`tp3` (each just a positive price at the schema level) form a three-level
+  exit ladder -- see `mt5_ea/README.md`'s Strategy X Grid section for the bucketing, per-leg TP
+  assignment, and the breakeven+worst-leg-partial-close action `tp1` triggers on its own grid.
 - Basket & Execution Control Tools (all magic-number scoped on the EA side, see
   `mt5_ea/README.md`'s Protocol section for exactly what each one does):
   - `CANCEL_PENDINGS`, `CLOSE_ALL`, `NUKE_ALL` — no fields (`cancelPendings.schema.ts`,

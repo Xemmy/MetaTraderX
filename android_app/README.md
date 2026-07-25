@@ -114,6 +114,16 @@ release key instead -- out of scope while distributing via GitHub Releases.
 - `RiskCalculator` and `TrancheSplitter` are pure functions with no Flutter
   dependency — safe to unit test and reuse from the auto-strategy engine
   later.
+- `StrategyXGridForm`'s optional TP1/TP2/TP3 fields (see `mt5_ea/README.md`'s
+  Strategy X Grid section for the bucketing/breakeven/partial-close
+  behaviour they arm) are validated by `grid_calculator.dart`'s
+  `validateGridTpLevel` -- mirrors the EA's own per-bucket price-range
+  check exactly, so a deploy the app accepts never gets rejected by the EA
+  for the same reason. The Grid Summary card's "Approx. profit if hit"
+  section (`estimateGridTpProjections`) is a pre-deploy preview computed
+  from the *planned* lot sizes, not a live position readout -- it assumes
+  every planned level actually fills and ignores commission/swap, same
+  caveat as the rest of this card.
 - The Tranche Breakdown Preview card takes its stop-loss/tick-value inputs
   locally (order-specific, not part of the account snapshot) purely for
   previewing the split; it doesn't place an order.

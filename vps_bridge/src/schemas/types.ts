@@ -66,6 +66,16 @@ export interface DeployStrategyXPayload {
   gridLevels: number;
   outerSL: number;
   totalRiskPercent: number;
+  /**
+   * Three-level exit ladder, all optional and independent: levels are
+   * bucketed into thirds by index (see mt5_ea/StrategyXGrid.mqh's
+   * GridBucketForLevel) and every leg in a bucket gets that bucket's price
+   * as its own take-profit. Omitting a bucket leaves those legs running
+   * with no fixed take-profit, same as before this field existed.
+   */
+  tp1?: number;
+  tp2?: number;
+  tp3?: number;
 }
 
 export interface CancelPendingsPayload {}

@@ -5,8 +5,14 @@ import 'risk_calculator.dart';
 
 /// One leg of a Strategy X grid plan.
 class GridLevelPlan {
-  const GridLevelPlan({required this.price, required this.lots});
+  const GridLevelPlan({required this.index, required this.price, required this.lots});
 
+  /// Original 0-based level index within the full requested grid, i.e.
+  /// before levels that landed below the broker's minimum lot were dropped
+  /// -- needed to recompute this leg's TP1/TP2/TP3 bucket the same way the
+  /// EA does (see [gridBucketForLevel]), since a dropped level would
+  /// otherwise shift a plain list-position-based bucket assignment.
+  final int index;
   final double price;
   final double lots;
 }
@@ -106,7 +112,7 @@ GridPlan calculateGridPlan({
       continue;
     }
 
-    levels.add(GridLevelPlan(price: levelPrice, lots: steppedLots));
+    levels.add(GridLevelPlan(index: i, price: levelPrice, lots: steppedLots));
   }
 
   final totalLots = levels.fold<double>(0, (sum, level) => sum + level.lots);
@@ -118,4 +124,105 @@ GridPlan calculateGridPlan({
     riskPerLevelMoney: riskPerLevelMoney,
     skippedLevels: skipped,
   );
+}
+
+/// Splits `[0, gridLevels)` into thirds by index, last bucket absorbing any
+/// remainder -- mirrors mt5_ea/StrategyXGrid.mqh's GridBucketForLevel
+/// exactly, so the app's TP1/TP2/TP3 preview always agrees with which
+/// bucket the EA actually assigns a given level to.
+int gridBucketForLevel(int level, int gridLevels) {
+  final bucketSize = math.max(1, gridLevels ~/ 3);
+  return math.min(level ~/ bucketSize, 2);
+}
+
+/// The `[minPrice, maxPrice]` span of level prices in `bucket` (0/1/2),
+/// given the grid's `lo`/`step`. Mirrors StrategyXGrid.mqh's
+/// GridBucketPriceRange -- prices increase monotonically with index
+/// regardless of direction, so a bucket's max price is always at its
+/// highest index and its min at its lowest.
+({double minPrice, double maxPrice}) gridBucketPriceRange({
+  required int bucket,
+  required int gridLevels,
+  required double lo,
+  required double step,
+}) {
+  final bucketSize = math.max(1, gridLevels ~/ 3);
+  final startIdx = bucket * bucketSize;
+  final endIdx = bucket == 2 ? gridLevels - 1 : math.min(bucketSize * (bucket + 1) - 1, gridLevels - 1);
+  return (minPrice: lo + step * startIdx, maxPrice: lo + step * endIdx);
+}
+
+/// Validates one TP1/TP2/TP3 bucket price the same way the EA does: since
+/// every leg in a bucket shares that one price, it must clear *every*
+/// entry in the bucket in the profit direction (above the bucket's highest
+/// entry for a BUY grid, below its lowest for a SELL grid) -- same
+/// reasoning as [validateGridOuterStopLoss].
+String? validateGridTpLevel({
+  required OrderSide direction,
+  required double tp,
+  required int bucket,
+  required int gridLevels,
+  required double rangeStart,
+  required double rangeEnd,
+}) {
+  if (tp <= 0) return 'Must be a positive price';
+  final lo = math.min(rangeStart, rangeEnd);
+  final hi = math.max(rangeStart, rangeEnd);
+  final step = (hi - lo) / (gridLevels - 1);
+  final range = gridBucketPriceRange(bucket: bucket, gridLevels: gridLevels, lo: lo, step: step);
+  if (direction == OrderSide.buy && tp <= range.maxPrice) {
+    return 'Must be above every entry in this bucket for a BUY grid';
+  }
+  if (direction == OrderSide.sell && tp >= range.minPrice) {
+    return 'Must be below every entry in this bucket for a SELL grid';
+  }
+  return null;
+}
+
+/// Approximate total $ profit for one TP1/TP2/TP3 bucket if every planned
+/// level in [plan] that falls in that bucket fills and hits [price] --
+/// summed leg-by-leg since each leg's own entry price (and so its distance
+/// to a shared bucket TP) differs slightly. "Approximate" for the same
+/// reason as the rest of this file's previews: it assumes every planned
+/// level actually fills and ignores commission/swap.
+class GridTpProjection {
+  const GridTpProjection({required this.bucket, required this.price, required this.lots, required this.estimatedProfit});
+
+  /// 0/1/2 for TP1/TP2/TP3.
+  final int bucket;
+  final double price;
+  final double lots;
+  final double estimatedProfit;
+}
+
+List<GridTpProjection> estimateGridTpProjections({
+  required GridPlan plan,
+  required int gridLevels,
+  required OrderSide direction,
+  required double tickValue,
+  required double tickSize,
+  double? tp1,
+  double? tp2,
+  double? tp3,
+}) {
+  final tps = [tp1, tp2, tp3];
+  final results = <GridTpProjection>[];
+  for (var bucket = 0; bucket < 3; bucket++) {
+    final tp = tps[bucket];
+    if (tp == null) continue;
+
+    var lots = 0.0;
+    var profit = 0.0;
+    for (final level in plan.levels) {
+      if (gridBucketForLevel(level.index, gridLevels) != bucket) continue;
+      final distance = direction == OrderSide.buy ? tp - level.price : level.price - tp;
+      if (distance <= 0) continue; // shouldn't happen for a validated tp, but stay defensive
+      lots += level.lots;
+      profit += (distance / tickSize) * tickValue * level.lots;
+    }
+    if (lots > 0) {
+      results.add(GridTpProjection(bucket: bucket, price: tp, lots: lots, estimatedProfit: profit));
+    }
+  }
+  return results;
 }

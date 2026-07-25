@@ -29,7 +29,42 @@
 // Wire format (matches vps_bridge/src/schemas/deployStrategyX.schema.ts):
 //   {"type":"DEPLOY_STRATEGY_X","payload":{"deployId":"...","symbol":"...",
 //    "direction":"BUY"|"SELL","rangeStart":N,"rangeEnd":N,"gridLevels":N,
-//    "outerSL":N,"totalRiskPercent":N}}
+//    "outerSL":N,"totalRiskPercent":N,"tp1":N,"tp2":N,"tp3":N}}
+//
+// TP1/TP2/TP3 (all optional, independent of each other) replace the old
+// "no fixed exit, just outerSL + GlobalBreakevenManager's basket sweep"
+// design with a three-level exit ladder: levels are bucketed into thirds by
+// index (level 0..gridLevels/3 -> TP1, next third -> TP2, final third ->
+// TP3 -- same "even split" idea as the Tranche A/B/C lot split, see
+// GridBucketForLevel), and every leg in a bucket gets that bucket's TP
+// price attached directly as its own `req.tp` -- no extra runtime tracking
+// needed for the TP itself, the broker enforces it like any other order.
+// A bucket with no TP price (omitted) keeps running with no fixed
+// take-profit, exactly like the old behaviour -- e.g. leaving tp3 unset
+// makes the highest-priced third of a BUY grid (or lowest third of a SELL)
+// into runners, mirroring Tranche C.
+//
+// Since every leg in a bucket shares one TP, that price must be valid for
+// *every* leg in the bucket, same reasoning as outerSL needing to clear the
+// whole range: for a BUY grid tpK must be above the bucket's highest entry
+// price, for a SELL grid it must be below the bucket's lowest entry price
+// (see GridBucketPriceRange + the validation loop in HandleDeployStrategyX).
+//
+// TP1 is additionally a trigger, not just a price: the first time one of a
+// grid's TP1-bucket legs closes via an actual broker-side take-profit fill
+// (DEAL_REASON_TP -- a stop-out or manual close on a TP1 leg does NOT
+// count, see HandleGridDealTransaction), HandleGridTp1Hit fires once for
+// that grid (GridDeployInfo.tp1Triggered latches it) and:
+//   1. every remaining CURRENTLY WINNING leg of that grid (not the whole
+//      account) gets its SL moved to its own fee-inclusive breakeven, via
+//      the same ComputeFeeInclusiveBreakeven/ModifyStopLossAsync path FIBL
+//      uses -- underwater legs are left alone, same "only touch winners"
+//      rule GlobalBreakevenManager already follows.
+//   2. the worst InpGridTP1ClosePct% of that grid's remaining legs, ranked
+//      by floating P&L per lot (ascending -- worst first), get fully
+//      closed. Scoped to this grid's own legs only, never the whole
+//      account (CLAUDE.md-adjacent product decision: granular controls
+//      stay per-ticket/per-grid/per-account, never a blanket sweep).
 //
 // Grid legs are assigned magic numbers under the same InpMagicBase scheme as
 // tranche groups (InpMagicBase + InpGridMagicOffset + gridId*100 + level),
@@ -54,6 +89,7 @@ input group "=== Strategy X Grid ==="
 input int    InpGridMagicOffset     = 500000;      // offset added to InpMagicBase so grid magics never collide with tranche groups
 input double InpGridSlippagePips    = 2.0;          // OrderSendAsync deviation tolerance for grid legs, broker-normalized (see PipsToPoints)
 input int    InpMaxGridLevels       = 10;           // hard local ceiling on gridLevels per deploy (CLAUDE.md-style position-size cap)
+input double InpGridTP1ClosePct     = 50.0;         // % of this grid's remaining legs (worst floating P&L/lot first) closed when a TP1 leg fills
 
 //--- grid deploy bookkeeping (mirrors GroupInfo for tranche groups) ---------
 struct GridDeployInfo
@@ -61,6 +97,11 @@ struct GridDeployInfo
    int    gridId;
    string deployId;
    string symbol;
+   int    gridLevels;    // needed to recompute a leg's TP bucket from its magic-encoded level later
+   double tp1;             // 0 = that bucket has no fixed take-profit (runs like the old behaviour)
+   double tp2;
+   double tp3;
+   bool   tp1Triggered;  // one-shot latch: HandleGridTp1Hit only ever fires once per grid
 };
 
 GridDeployInfo g_gridDeploys[];
@@ -73,6 +114,7 @@ void HandleDeployStrategyX(const string &payloadJson)
 {
    string deployId, symbolName, direction;
    double rangeStart, rangeEnd, gridLevelsField, outerSL, totalRiskPercent;
+   double tp1 = 0, tp2 = 0, tp3 = 0;
 
    bool hasDeployId = JsonExtractString(payloadJson, "deployId", deployId);
    bool hasSymbol   = JsonExtractString(payloadJson, "symbol", symbolName);
@@ -82,6 +124,12 @@ void HandleDeployStrategyX(const string &payloadJson)
    bool hasLevels   = JsonExtractNumber(payloadJson, "gridLevels", gridLevelsField);
    bool hasOuterSL  = JsonExtractNumber(payloadJson, "outerSL", outerSL);
    bool hasRisk     = JsonExtractNumber(payloadJson, "totalRiskPercent", totalRiskPercent);
+   // TP1/TP2/TP3 are all optional -- an omitted bucket runs with no fixed
+   // take-profit, same as the old (pre-ladder) behaviour. See the header
+   // comment for the bucketing/trigger rules.
+   bool hasTp1 = JsonExtractNumber(payloadJson, "tp1", tp1);
+   bool hasTp2 = JsonExtractNumber(payloadJson, "tp2", tp2);
+   bool hasTp3 = JsonExtractNumber(payloadJson, "tp3", tp3);
 
    if(!hasDeployId)
    {
@@ -150,6 +198,40 @@ void HandleDeployStrategyX(const string &payloadJson)
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
+
+   // Each provided TP is shared by every leg in its bucket, so (same
+   // reasoning as outerSL above) it must be valid for *every* leg in that
+   // bucket, not just the nearest one.
+   {
+      double preStep = (hi - lo) / (gridLevels - 1);
+      double tpForBucket[3] = {tp1, tp2, tp3};
+      bool hasTpForBucket[3] = {hasTp1, hasTp2, hasTp3};
+      for(int b = 0; b < 3; b++)
+      {
+         if(!hasTpForBucket[b])
+            continue;
+         if(tpForBucket[b] <= 0)
+         {
+            PrintFormat("BridgeEA: rejecting grid deploy %s - tp%d must be a positive price", deployId, b + 1);
+            SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+            return;
+         }
+         double bucketMin, bucketMax;
+         GridBucketPriceRange(b, gridLevels, lo, preStep, bucketMin, bucketMax);
+         if(isBuySide && tpForBucket[b] <= bucketMax)
+         {
+            PrintFormat("BridgeEA: rejecting grid deploy %s - tp%d must be above every entry in its bucket for a BUY grid", deployId, b + 1);
+            SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+            return;
+         }
+         if(!isBuySide && tpForBucket[b] >= bucketMin)
+         {
+            PrintFormat("BridgeEA: rejecting grid deploy %s - tp%d must be below every entry in its bucket for a SELL grid", deployId, b + 1);
+            SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+            return;
+         }
+      }
+   }
    if(!MQLInfoInteger(MQL_TRADE_ALLOWED))
    {
       Print("BridgeEA: rejecting grid deploy ", deployId, " - AutoTrading disabled");
@@ -177,9 +259,11 @@ void HandleDeployStrategyX(const string &payloadJson)
    double riskPerLevel = totalRiskPercent / gridLevels;
 
    int gridId = ++g_gridSeq;
-   RegisterGridDeploy(gridId, deployId, symbolName);
+   RegisterGridDeploy(gridId, deployId, symbolName, gridLevels, hasTp1 ? tp1 : 0, hasTp2 ? tp2 : 0, hasTp3 ? tp3 : 0);
 
    double minVol = SymbolInfoDouble(symbolName, SYMBOL_VOLUME_MIN);
+   double tpForLevel[3] = {tp1, tp2, tp3};
+   bool hasTpForLevel[3] = {hasTp1, hasTp2, hasTp3};
    int placed = 0;
 
    for(int level = 0; level < gridLevels; level++)
@@ -196,7 +280,10 @@ void HandleDeployStrategyX(const string &payloadJson)
       if(lots < minVol)
          continue; // risk split too thin for this level at the broker's min lot -- skip, don't round up and over-risk
 
-      if(SubmitGridLevel(gridId, level, symbolName, tick, levelPrice, isBuySide, lots, outerSL, deployId))
+      int bucket = GridBucketForLevel(level, gridLevels);
+      double legTp = hasTpForLevel[bucket] ? NormalizePrice(symbolName, tpForLevel[bucket]) : 0;
+
+      if(SubmitGridLevel(gridId, level, symbolName, tick, levelPrice, isBuySide, lots, outerSL, legTp, deployId))
          placed++;
    }
 
@@ -212,7 +299,7 @@ void HandleDeployStrategyX(const string &payloadJson)
 //| current price, otherwise a pending BUY_LIMIT/SELL_LIMIT.          |
 //+------------------------------------------------------------------+
 bool SubmitGridLevel(int gridId, int level, string symbolName, const MqlTick &tick, double levelPrice,
-                      bool isBuySide, double lots, double outerSL, string deployId)
+                      bool isBuySide, double lots, double outerSL, double legTp, string deployId)
 {
    double point = SymbolInfoDouble(symbolName, SYMBOL_POINT);
    double spread = tick.ask - tick.bid;
@@ -228,6 +315,7 @@ bool SubmitGridLevel(int gridId, int level, string symbolName, const MqlTick &ti
    req.symbol       = symbolName;
    req.volume       = lots;
    req.sl           = NormalizePrice(symbolName, outerSL);
+   req.tp           = legTp; // 0 = no fixed take-profit for this leg's bucket
    req.deviation    = PipsToPoints(symbolName, InpGridSlippagePips);
    req.magic        = (ulong)MagicForGridLevel(gridId, level);
    string tag       = StringFormat("GridX-%d", level);
@@ -286,13 +374,40 @@ int FindGridDeploy(int gridId)
    return -1;
 }
 
-void RegisterGridDeploy(int gridId, string deployId, string symbolName)
+void RegisterGridDeploy(int gridId, string deployId, string symbolName, int gridLevels, double tp1, double tp2, double tp3)
 {
    int n = ArraySize(g_gridDeploys);
    ArrayResize(g_gridDeploys, n + 1);
-   g_gridDeploys[n].gridId   = gridId;
-   g_gridDeploys[n].deployId = deployId;
-   g_gridDeploys[n].symbol   = symbolName;
+   g_gridDeploys[n].gridId        = gridId;
+   g_gridDeploys[n].deployId      = deployId;
+   g_gridDeploys[n].symbol        = symbolName;
+   g_gridDeploys[n].gridLevels    = gridLevels;
+   g_gridDeploys[n].tp1           = tp1;
+   g_gridDeploys[n].tp2           = tp2;
+   g_gridDeploys[n].tp3           = tp3;
+   g_gridDeploys[n].tp1Triggered = false;
+}
+
+//+------------------------------------------------------------------+
+//| TP1/TP2/TP3 bucketing -- splits [0, gridLevels) into thirds by    |
+//| index, last bucket absorbing any remainder. Level price is        |
+//| monotonic increasing with index (lo -> hi), independent of        |
+//| direction, so a bucket's max price is always at its highest index |
+//| and its min price at its lowest index.                            |
+//+------------------------------------------------------------------+
+int GridBucketForLevel(int level, int gridLevels)
+{
+   int bucketSize = MathMax(1, gridLevels / 3);
+   return (int)MathMin(level / bucketSize, 2);
+}
+
+void GridBucketPriceRange(int bucket, int gridLevels, double lo, double step, double &minPrice, double &maxPrice)
+{
+   int bucketSize = MathMax(1, gridLevels / 3);
+   int startIdx = bucket * bucketSize;
+   int endIdx   = (bucket == 2) ? (gridLevels - 1) : MathMin(bucketSize * (bucket + 1) - 1, gridLevels - 1);
+   minPrice = lo + step * startIdx;
+   maxPrice = lo + step * endIdx;
 }
 
 //+------------------------------------------------------------------+
@@ -329,7 +444,108 @@ void HandleGridDealTransaction(long magic, ulong dealTicket)
       bool stillOpen = PositionSelectByTicket(positionId);
       long latency = TakePendingCloseLatency((long)positionId, GetTickCount());
       SendTradeUpdate(deployId, (long)positionId, stillOpen ? "PARTIAL" : "CLOSED", price, volume, label, dealProfit, dealCommission, dealSwap, latency);
+
+      // TP1 trigger: only an actual broker-side take-profit fill on a
+      // TP1-bucket leg counts -- a stop-out (DEAL_REASON_SL) or manual
+      // close (DEAL_REASON_CLIENT) on that same leg must NOT be treated as
+      // "TP1 hit", since that would move the rest of the grid to breakeven
+      // and partial-close its worst legs off the back of a loss, not a win.
+      if(gi >= 0 && !stillOpen && HistoryDealGetInteger(dealTicket, DEAL_REASON) == DEAL_REASON_TP
+         && GridBucketForLevel(level, g_gridDeploys[gi].gridLevels) == 0)
+      {
+         HandleGridTp1Hit(gridId);
+      }
    }
+}
+
+//+------------------------------------------------------------------+
+//| Fires once per grid, the first time a TP1-bucket leg closes via a |
+//| genuine broker-side take-profit fill (see the call site above).   |
+//| Scoped entirely to this grid's OWN remaining legs -- never the    |
+//| whole account (see the header comment for why).                  |
+//+------------------------------------------------------------------+
+void HandleGridTp1Hit(int gridId)
+{
+   int gi = FindGridDeploy(gridId);
+   if(gi < 0 || g_gridDeploys[gi].tp1Triggered)
+      return;
+   g_gridDeploys[gi].tp1Triggered = true;
+
+   // Collect this grid's remaining open legs once -- reused for both the
+   // breakeven sweep and the worst-ranked partial close below.
+   ulong  tickets[];
+   double pnlPerLot[];
+   int    count = 0;
+   int    total = PositionsTotal();
+   for(int i = 0; i < total; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      long magic = (long)PositionGetInteger(POSITION_MAGIC);
+      if(!IsGridMagic(magic))
+         continue;
+      int legGridId, legLevel;
+      ParseGridMagic(magic, legGridId, legLevel);
+      if(legGridId != gridId)
+         continue;
+
+      double volume = PositionGetDouble(POSITION_VOLUME);
+      if(volume <= 0)
+         continue;
+
+      ArrayResize(tickets, count + 1);
+      ArrayResize(pnlPerLot, count + 1);
+      tickets[count]    = ticket;
+      pnlPerLot[count] = PositionGetDouble(POSITION_PROFIT) / volume;
+      count++;
+
+      // Breakeven sweep: only currently-winning legs, same "leave losers
+      // alone" rule GlobalBreakevenManager already follows.
+      if(PositionGetDouble(POSITION_PROFIT) > 0)
+      {
+         double be = ComputeFeeInclusiveBreakeven(ticket);
+         if(be > 0)
+            ModifyStopLossAsync(ticket, be);
+      }
+   }
+
+   if(count == 0)
+   {
+      PrintFormat("BridgeEA: grid %d TP1 hit - no remaining legs to breakeven/partial-close", gridId);
+      return;
+   }
+
+   // Worst-ranked partial close: ascending floating P&L per lot, worst
+   // first (simple insertion sort -- grid sizes are small, InpMaxGridLevels
+   // caps at InpMaxGridLevels legs per grid).
+   for(int i = 1; i < count; i++)
+   {
+      ulong  ticketKey = tickets[i];
+      double pnlKey     = pnlPerLot[i];
+      int j = i - 1;
+      while(j >= 0 && pnlPerLot[j] > pnlKey)
+      {
+         tickets[j + 1]    = tickets[j];
+         pnlPerLot[j + 1] = pnlPerLot[j];
+         j--;
+      }
+      tickets[j + 1]    = ticketKey;
+      pnlPerLot[j + 1] = pnlKey;
+   }
+
+   double pct = MathMax(0.0, MathMin(100.0, InpGridTP1ClosePct));
+   int numToClose = (int)MathCeil(count * pct / 100.0);
+   numToClose = MathMin(numToClose, count);
+
+   int closed = 0;
+   for(int i = 0; i < numToClose; i++)
+   {
+      if(ClosePositionAsync(tickets[i]))
+         closed++;
+   }
+   PrintFormat("BridgeEA: grid %d TP1 hit - breakeven applied to winning legs, closing %d of %d remaining leg(s) (worst P&L/lot first, %.1f%%)",
+               gridId, closed, count, pct);
 }
 
 #endif // STRATEGY_X_GRID_MQH
