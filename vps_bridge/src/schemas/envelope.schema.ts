@@ -22,6 +22,7 @@ export const envelopeSchema = {
         "SCALE_OUT",
         "SET_TIME_EXIT_RULE",
         "MODIFY_SL_TP",
+        "SET_RUNNER_ISOLATION",
       ],
     },
     timestamp: { type: "integer" },

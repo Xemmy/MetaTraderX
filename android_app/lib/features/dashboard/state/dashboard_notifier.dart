@@ -14,6 +14,7 @@ import '../../../core/models/execute_order.dart';
 import '../../../core/models/message_type.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/set_global_breakeven.dart';
+import '../../../core/models/set_runner_isolation.dart';
 import '../../../core/models/tick.dart';
 import '../../../core/models/trade_mode.dart';
 import '../../../core/models/trade_update.dart';
@@ -179,6 +180,33 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   bool modifySlTp(ModifySlTpPayload payload) => _sendOrReportDisconnected(
         () => _webSocketService.sendModifySlTp(payload.toJson(), accountId: state.selectedAccountId),
       );
+
+  /// Arms/disarms the EA's Runner Isolation standing rule for one grid
+  /// deploy ([orderId]) on the active account -- never account-wide, never
+  /// broadcast. Same optimistic-state caveat as [setBasketTarget], plus
+  /// the EA auto-disarms on its own once the grid has no open legs left
+  /// (see [AccountSnapshot.runnerIsolationOrderIds]).
+  bool setRunnerIsolation({required String orderId, required bool enabled}) {
+    final accountId = state.selectedAccountId;
+    final sent = _sendOrReportDisconnected(
+      () => _webSocketService.sendSetRunnerIsolation(
+        SetRunnerIsolationPayload(enabled: enabled, orderId: orderId).toJson(),
+        accountId: accountId,
+      ),
+    );
+    if (sent && accountId != null) {
+      _updateAccount(accountId, (s) {
+        final ids = Set<String>.of(s.runnerIsolationOrderIds);
+        if (enabled) {
+          ids.add(orderId);
+        } else {
+          ids.remove(orderId);
+        }
+        return s.copyWith(runnerIsolationOrderIds: ids);
+      });
+    }
+    return sent;
+  }
 
   bool _sendOrReportDisconnected(bool Function() send) {
     final sent = send();

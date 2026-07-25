@@ -356,6 +356,7 @@ void OnTimer()
       g_basketTarget.Update();
       g_basketEquityTrail.Update();
       g_timeExit.Update();
+      RunnerIsolationUpdate();      // per-grid Runner Isolation standing rule (StrategyXGrid.mqh)
    }
 
    if(now - g_lastBasketStatusTick >= (uint)(InpBasketStatusIntervalSec * 1000))
@@ -646,6 +647,16 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleModifySlTp(payload);
+   }
+   else if(type == "SET_RUNNER_ISOLATION")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: SET_RUNNER_ISOLATION missing payload object: ", line);
+         return;
+      }
+      HandleSetRunnerIsolation(payload);
    }
    // Other message types are not consumed by the EA and are ignored.
 }

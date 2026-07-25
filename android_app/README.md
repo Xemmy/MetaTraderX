@@ -153,6 +153,13 @@ release key instead -- out of scope while distributing via GitHub Releases.
   scoped to every leg in that grid/tranche group at once. Leaving a field
   blank means "leave that stop unchanged" -- there's no way to clear an
   existing Stop Loss from this sheet, matching the EA's own refusal to do so.
+- Expanding a Strategy X grid's group card on the Positions tab reveals a
+  "Runner Isolation" switch (`SET_RUNNER_ISOLATION`, see `mt5_ea/README.md`
+  for the rule's behaviour) -- only on grid groups (`Grid-L` tranches with a
+  real `orderId`), since the EA's rule is per grid deploy. The switch is
+  optimistic like the Basket Target/Trail/Time Exit ones, with one extra
+  wrinkle its info icon spells out: the EA auto-disarms the rule itself once
+  the grid empties -- by which point the card is gone anyway.
 - The Dashboard tab's "Accounts" section (`_AccountHub`/`_AccountCard` in
   `screens/dashboard_tab.dart`) is a horizontally scrollable card per
   connected MT5 terminal (Balance/Equity/estimated Margin Level) -- tapping

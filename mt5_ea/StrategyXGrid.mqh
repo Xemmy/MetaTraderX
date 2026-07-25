@@ -66,6 +66,25 @@
 //      account (CLAUDE.md-adjacent product decision: granular controls
 //      stay per-ticket/per-grid/per-account, never a blanket sweep).
 //
+// SET_RUNNER_ISOLATION -- a per-grid STANDING rule (evaluated every OnTimer
+// sweep alongside the BasketManager rules, until disarmed):
+//   {"type":"SET_RUNNER_ISOLATION","payload":{"enabled":true,"orderId":"<deployId>"}}
+// While armed for a grid, every sweep ranks that grid's open legs by
+// floating P&L per lot (ascending -- the exact same ranking HandleGridTp1Hit
+// uses, via the shared CollectGridLegsRanked), protects the best
+// InpRunnerProtectPct% of them as runners (never touched by this rule; at
+// least one leg is always protected while any are open), and closes any of
+// the remaining WORST legs whose closable price has recovered past its own
+// fee-inclusive breakeven (ComputeFeeInclusiveBreakeven -- entry + spread +
+// commission + swap + FIBL buffer) by a further InpRunnerBufferPips: "take
+// small profits on the worst entries as price recovers, let the best
+// entries run". Every harvest is therefore net-positive after costs by
+// construction. Scoped strictly to the named grid's own legs -- never
+// another grid, never the whole account. orderId (the grid's deployId) is
+// required for disarm too, since the rule is per grid. The rule auto-disarms
+// itself once the grid has no open legs left; a failed/slow close is simply
+// re-attempted on the next sweep (same repeat pattern TimeExitManager uses).
+//
 // Grid legs are assigned magic numbers under the same InpMagicBase scheme as
 // tranche groups (InpMagicBase + InpGridMagicOffset + gridId*100 + level),
 // so IsOurMagic() already recognizes them -- GlobalBreakevenManager's
@@ -90,6 +109,8 @@ input int    InpGridMagicOffset     = 500000;      // offset added to InpMagicBa
 input double InpGridSlippagePips    = 2.0;          // OrderSendAsync deviation tolerance for grid legs, broker-normalized (see PipsToPoints)
 input int    InpMaxGridLevels       = 10;           // hard local ceiling on gridLevels per deploy (CLAUDE.md-style position-size cap)
 input double InpGridTP1ClosePct     = 50.0;         // % of this grid's remaining legs (worst floating P&L/lot first) closed when a TP1 leg fills
+input double InpRunnerProtectPct    = 33.0;         // Runner Isolation: % of a grid's best legs (highest floating P&L/lot) never harvested
+input double InpRunnerBufferPips    = 1.0;          // Runner Isolation: pips past fee-inclusive breakeven a worst leg must recover before it's harvested
 
 //--- grid deploy bookkeeping (mirrors GroupInfo for tranche groups) ---------
 struct GridDeployInfo
@@ -102,6 +123,7 @@ struct GridDeployInfo
    double tp2;
    double tp3;
    bool   tp1Triggered;  // one-shot latch: HandleGridTp1Hit only ever fires once per grid
+   bool   runnerIsolation; // standing rule armed via SET_RUNNER_ISOLATION; auto-disarms when the grid empties
 };
 
 GridDeployInfo g_gridDeploys[];
@@ -386,6 +408,15 @@ void RegisterGridDeploy(int gridId, string deployId, string symbolName, int grid
    g_gridDeploys[n].tp2           = tp2;
    g_gridDeploys[n].tp3           = tp3;
    g_gridDeploys[n].tp1Triggered = false;
+   g_gridDeploys[n].runnerIsolation = false;
+}
+
+int FindGridDeployByOrderId(const string &deployId)
+{
+   for(int i = 0; i < ArraySize(g_gridDeploys); i++)
+      if(g_gridDeploys[i].deployId == deployId)
+         return i;
+   return -1;
 }
 
 //+------------------------------------------------------------------+
@@ -471,12 +502,57 @@ void HandleGridTp1Hit(int gridId)
       return;
    g_gridDeploys[gi].tp1Triggered = true;
 
-   // Collect this grid's remaining open legs once -- reused for both the
-   // breakeven sweep and the worst-ranked partial close below.
    ulong  tickets[];
    double pnlPerLot[];
-   int    count = 0;
-   int    total = PositionsTotal();
+   int count = CollectGridLegsRanked(gridId, tickets, pnlPerLot);
+   if(count == 0)
+   {
+      PrintFormat("BridgeEA: grid %d TP1 hit - no remaining legs to breakeven/partial-close", gridId);
+      return;
+   }
+
+   // Breakeven sweep: only currently-winning legs, same "leave losers
+   // alone" rule GlobalBreakevenManager already follows.
+   for(int i = 0; i < count; i++)
+   {
+      if(!PositionSelectByTicket(tickets[i]))
+         continue;
+      if(PositionGetDouble(POSITION_PROFIT) <= 0)
+         continue;
+      double be = ComputeFeeInclusiveBreakeven(tickets[i]);
+      if(be > 0)
+         ModifyStopLossAsync(tickets[i], be);
+   }
+
+   // Worst-ranked partial close: CollectGridLegsRanked already sorted
+   // ascending by floating P&L per lot, so the worst legs sit first.
+   double pct = MathMax(0.0, MathMin(100.0, InpGridTP1ClosePct));
+   int numToClose = (int)MathCeil(count * pct / 100.0);
+   numToClose = MathMin(numToClose, count);
+
+   int closed = 0;
+   for(int i = 0; i < numToClose; i++)
+   {
+      if(ClosePositionAsync(tickets[i]))
+         closed++;
+   }
+   PrintFormat("BridgeEA: grid %d TP1 hit - breakeven applied to winning legs, closing %d of %d remaining leg(s) (worst P&L/lot first, %.1f%%)",
+               gridId, closed, count, pct);
+}
+
+//+------------------------------------------------------------------+
+//| Collects a grid's remaining open legs and ranks them ascending by |
+//| floating P&L per lot (worst first; simple insertion sort, grid    |
+//| sizes are capped by InpMaxGridLevels). Shared by HandleGridTp1Hit |
+//| and RunnerIsolationUpdate so both always agree on what "worst"    |
+//| means. Returns the leg count.                                     |
+//+------------------------------------------------------------------+
+int CollectGridLegsRanked(int gridId, ulong &tickets[], double &pnlPerLot[])
+{
+   ArrayResize(tickets, 0);
+   ArrayResize(pnlPerLot, 0);
+   int count = 0;
+   int total = PositionsTotal();
    for(int i = 0; i < total; i++)
    {
       ulong ticket = PositionGetTicket(i);
@@ -499,26 +575,8 @@ void HandleGridTp1Hit(int gridId)
       tickets[count]    = ticket;
       pnlPerLot[count] = PositionGetDouble(POSITION_PROFIT) / volume;
       count++;
-
-      // Breakeven sweep: only currently-winning legs, same "leave losers
-      // alone" rule GlobalBreakevenManager already follows.
-      if(PositionGetDouble(POSITION_PROFIT) > 0)
-      {
-         double be = ComputeFeeInclusiveBreakeven(ticket);
-         if(be > 0)
-            ModifyStopLossAsync(ticket, be);
-      }
    }
 
-   if(count == 0)
-   {
-      PrintFormat("BridgeEA: grid %d TP1 hit - no remaining legs to breakeven/partial-close", gridId);
-      return;
-   }
-
-   // Worst-ranked partial close: ascending floating P&L per lot, worst
-   // first (simple insertion sort -- grid sizes are small, InpMaxGridLevels
-   // caps at InpMaxGridLevels legs per grid).
    for(int i = 1; i < count; i++)
    {
       ulong  ticketKey = tickets[i];
@@ -533,19 +591,97 @@ void HandleGridTp1Hit(int gridId)
       tickets[j + 1]    = ticketKey;
       pnlPerLot[j + 1] = pnlKey;
    }
+   return count;
+}
 
-   double pct = MathMax(0.0, MathMin(100.0, InpGridTP1ClosePct));
-   int numToClose = (int)MathCeil(count * pct / 100.0);
-   numToClose = MathMin(numToClose, count);
-
-   int closed = 0;
-   for(int i = 0; i < numToClose; i++)
+//+------------------------------------------------------------------+
+//| SET_RUNNER_ISOLATION handler -- arms/disarms the per-grid standing |
+//| rule (see the wire-format comment at the top of this file).       |
+//+------------------------------------------------------------------+
+void HandleSetRunnerIsolation(const string &payloadJson)
+{
+   bool enabled;
+   if(!JsonExtractBool(payloadJson, "enabled", enabled))
    {
-      if(ClosePositionAsync(tickets[i]))
-         closed++;
+      Print("BridgeEA: SET_RUNNER_ISOLATION missing enabled flag: ", payloadJson);
+      return;
    }
-   PrintFormat("BridgeEA: grid %d TP1 hit - breakeven applied to winning legs, closing %d of %d remaining leg(s) (worst P&L/lot first, %.1f%%)",
-               gridId, closed, count, pct);
+   string orderId = "";
+   if(!JsonExtractString(payloadJson, "orderId", orderId) || StringLen(orderId) == 0)
+   {
+      Print("BridgeEA: SET_RUNNER_ISOLATION missing orderId (the grid's deployId): ", payloadJson);
+      return;
+   }
+   int gi = FindGridDeployByOrderId(orderId);
+   if(gi < 0)
+   {
+      Print("BridgeEA: SET_RUNNER_ISOLATION rejected - no grid deploy known for orderId ", orderId);
+      return;
+   }
+   g_gridDeploys[gi].runnerIsolation = enabled;
+   PrintFormat("BridgeEA: Runner Isolation %s for grid %d (%s)",
+               enabled ? "ENABLED" : "disabled", g_gridDeploys[gi].gridId, orderId);
+}
+
+//+------------------------------------------------------------------+
+//| Runner Isolation standing-rule sweep, called from OnTimer's       |
+//| periodic block in BridgeEA.mq5 alongside the BasketManager rules. |
+//+------------------------------------------------------------------+
+void RunnerIsolationUpdate()
+{
+   for(int gi = 0; gi < ArraySize(g_gridDeploys); gi++)
+   {
+      if(!g_gridDeploys[gi].runnerIsolation)
+         continue;
+
+      ulong  tickets[];
+      double pnlPerLot[];
+      int count = CollectGridLegsRanked(g_gridDeploys[gi].gridId, tickets, pnlPerLot);
+      if(count == 0)
+      {
+         // Grid is finished -- nothing left to isolate runners from.
+         g_gridDeploys[gi].runnerIsolation = false;
+         PrintFormat("BridgeEA: Runner Isolation auto-disarmed for grid %d (%s) - no open legs left",
+                     g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId);
+         continue;
+      }
+
+      MqlTick tick;
+      if(!SymbolInfoTick(g_gridDeploys[gi].symbol, tick))
+         continue;
+      double buffer = InpRunnerBufferPips * PipSize(g_gridDeploys[gi].symbol);
+
+      // The best InpRunnerProtectPct% (highest floating P&L/lot -- the end
+      // of the ascending ranking) are the protected runners. protectCount
+      // is clamped to >= 1 so at least one leg always stays protected
+      // while any are open -- harvesting the very last leg would defeat
+      // the point of the mode.
+      double pct = MathMax(0.0, MathMin(100.0, InpRunnerProtectPct));
+      int protectCount = (int)MathCeil(count * pct / 100.0);
+      protectCount = MathMax(1, MathMin(protectCount, count));
+
+      for(int i = 0; i < count - protectCount; i++)
+      {
+         if(!PositionSelectByTicket(tickets[i]))
+            continue;
+         long type = PositionGetInteger(POSITION_TYPE);
+         double be = ComputeFeeInclusiveBreakeven(tickets[i]);
+         if(be <= 0)
+            continue;
+         // Harvest only once the leg's own closable price has recovered
+         // past its fee-inclusive breakeven by the configured buffer -- a
+         // BUY closes at bid, a SELL closes at ask -- so every harvest is
+         // net-positive after spread/commission/swap by construction.
+         bool harvest = (type == POSITION_TYPE_BUY)
+                           ? (tick.bid >= be + buffer)
+                           : (tick.ask <= be - buffer);
+         if(!harvest)
+            continue;
+         if(ClosePositionAsync(tickets[i]))
+            PrintFormat("BridgeEA: Runner Isolation harvested leg %I64u of grid %d (floating P&L/lot %.2f, best %d leg(s) protected)",
+                        tickets[i], g_gridDeploys[gi].gridId, pnlPerLot[i], protectCount);
+      }
+   }
 }
 
 #endif // STRATEGY_X_GRID_MQH

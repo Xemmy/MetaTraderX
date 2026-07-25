@@ -14,6 +14,7 @@ import { setBasketEquityTrailSchema } from "./setBasketEquityTrail.schema";
 import { scaleOutSchema } from "./scaleOut.schema";
 import { setTimeExitRuleSchema } from "./setTimeExitRule.schema";
 import { modifySlTpSchema } from "./modifySlTp.schema";
+import { setRunnerIsolationSchema } from "./setRunnerIsolation.schema";
 import type { MessageType } from "./types";
 
 const ajv = new Ajv({ allErrors: true, strict: true });
@@ -35,6 +36,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   SCALE_OUT: ajv.compile(scaleOutSchema),
   SET_TIME_EXIT_RULE: ajv.compile(setTimeExitRuleSchema),
   MODIFY_SL_TP: ajv.compile(modifySlTpSchema),
+  SET_RUNNER_ISOLATION: ajv.compile(setRunnerIsolationSchema),
 };
 
 export interface ValidationResult {

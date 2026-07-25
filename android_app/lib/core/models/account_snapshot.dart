@@ -33,6 +33,7 @@ class AccountSnapshot {
     this.basketEquityTrailMoney,
     this.timeExitEnabled = false,
     this.timeExitMaxMinutes,
+    this.runnerIsolationOrderIds = const {},
   });
 
   static const int maxRecentTradeUpdates = 50;
@@ -59,6 +60,13 @@ class AccountSnapshot {
   final bool timeExitEnabled;
   final int? timeExitMaxMinutes;
 
+  /// deployIds of the grids Runner Isolation is currently armed for on
+  /// this account. Optimistic-only, like the Target/Trail/Time-Exit
+  /// switches: nothing reconciles it back from the EA, and the EA
+  /// auto-disarms on its own once a grid empties -- by which point the
+  /// grid's card (and its switch) is gone anyway.
+  final Set<String> runnerIsolationOrderIds;
+
   AccountSnapshot copyWith({
     BrokerProfile? detectedBrokerProfile,
     String? brokerCompanyRaw,
@@ -77,6 +85,7 @@ class AccountSnapshot {
     Object? basketEquityTrailMoney = _unset,
     bool? timeExitEnabled,
     Object? timeExitMaxMinutes = _unset,
+    Set<String>? runnerIsolationOrderIds,
   }) {
     return AccountSnapshot(
       detectedBrokerProfile: detectedBrokerProfile ?? this.detectedBrokerProfile,
@@ -98,6 +107,7 @@ class AccountSnapshot {
           : basketEquityTrailMoney as double?,
       timeExitEnabled: timeExitEnabled ?? this.timeExitEnabled,
       timeExitMaxMinutes: identical(timeExitMaxMinutes, _unset) ? this.timeExitMaxMinutes : timeExitMaxMinutes as int?,
+      runnerIsolationOrderIds: runnerIsolationOrderIds ?? this.runnerIsolationOrderIds,
     );
   }
 

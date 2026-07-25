@@ -98,6 +98,7 @@ class DashboardState {
   double? get basketEquityTrailMoney => _selected.basketEquityTrailMoney;
   bool get timeExitEnabled => _selected.timeExitEnabled;
   int? get timeExitMaxMinutes => _selected.timeExitMaxMinutes;
+  Set<String> get runnerIsolationOrderIds => _selected.runnerIsolationOrderIds;
 
   /// See [AccountSnapshot.marginLevelEstimate] -- same formula, for the
   /// currently selected account.

@@ -152,6 +152,14 @@ class WebSocketService {
     return _sendSigned('MODIFY_SL_TP', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a SET_RUNNER_ISOLATION envelope. Always routed to a
+  /// single `accountId` (never `broadcast`) -- the rule is scoped to one
+  /// grid on one account, same deliberate no-broadcast stance as
+  /// [sendModifySlTp].
+  bool sendSetRunnerIsolation(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('SET_RUNNER_ISOLATION', payloadJson, accountId: accountId);
+  }
+
   bool _sendSigned(String type, Object? payload, {String? accountId, bool broadcast = false}) {
     final channel = _channel;
     if (channel == null || _status != WebSocketConnectionStatus.connected) {

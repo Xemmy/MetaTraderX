@@ -12,7 +12,8 @@ export type MessageType =
   | "SET_BASKET_EQUITY_TRAIL"
   | "SCALE_OUT"
   | "SET_TIME_EXIT_RULE"
-  | "MODIFY_SL_TP";
+  | "MODIFY_SL_TP"
+  | "SET_RUNNER_ISOLATION";
 
 export interface AccountInfoPayload {
   broker: string;
@@ -123,4 +124,18 @@ export interface ModifySlTpPayload {
   tp?: number;
   slPips?: number;
   tpPips?: number;
+}
+
+/**
+ * Arms/disarms the EA's per-grid Runner Isolation standing rule: while
+ * armed, the grid's worst legs (ranked ascending by floating P&L per lot)
+ * are closed as soon as each one's price recovers past its own
+ * fee-inclusive breakeven plus a small buffer, while the best legs stay
+ * open as runners. Scoped strictly to the one grid named by `orderId` (its
+ * deployId) -- never account-wide, never broadcast. The EA auto-disarms
+ * the rule when the grid has no open legs left.
+ */
+export interface SetRunnerIsolationPayload {
+  enabled: boolean;
+  orderId: string;
 }

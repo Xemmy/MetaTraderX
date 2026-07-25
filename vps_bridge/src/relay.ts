@@ -34,6 +34,7 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
     "SCALE_OUT",
     "SET_TIME_EXIT_RULE",
     "MODIFY_SL_TP",
+    "SET_RUNNER_ISOLATION",
   ];
 
   wsServer.onMessage((type, payload, meta) => {

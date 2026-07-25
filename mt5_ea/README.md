@@ -132,6 +132,11 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
     can be on different symbols/directions. Direction-aware (subtracted for BUY, added for SELL
     on `sl`; the reverse for `tp`), using the same broker-normalized `PipSize()` as everything
     else (see "Broker digit normalization" below).
+- `SET_RUNNER_ISOLATION` — `{ enabled, orderId }`. Arms/disarms the per-grid **Runner Isolation**
+  standing rule for the Strategy X grid whose deploy is `orderId` (required even for disarm — the
+  rule is per grid; an `orderId` that doesn't name a known grid deploy is rejected). See the
+  Strategy X Grid section below for what the rule actually does while armed. Auto-disarms itself
+  once the grid has no open legs left.
   `sl` must be positive when present -- this command can never clear a position's Stop Loss, only
   move it. `ticket` and `orderId` are never both present. Scoped to `IsOurMagic()` like every other
   command here, and — same as every command in this section — there is no "all connected accounts"
@@ -221,6 +226,17 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   FIBL; underwater legs are left alone), and the worst `InpGridTP1ClosePct`% (default 50) of that
   grid's remaining legs -- ranked by floating P&L per lot, worst first -- are fully closed. Scoped
   to that one grid's own legs only, never the whole account or every connected account.
+  **Runner Isolation** (`SET_RUNNER_ISOLATION`, per grid) is the standing-rule counterpart to that
+  one-shot: while armed, every `OnTimer` sweep re-ranks the grid's open legs with the exact same
+  floating-P&L-per-lot ordering (`CollectGridLegsRanked`, shared by both paths so "worst" always
+  means the same thing), protects the best `InpRunnerProtectPct`% (default 33 -- the best third,
+  minimum one leg) as runners, and closes any *worst-ranked* leg whose closable price (bid for a
+  BUY, ask for a SELL) has recovered past that leg's own fee-inclusive breakeven
+  (`ComputeFeeInclusiveBreakeven`: entry + spread + commission + swap + FIBL buffer) by a further
+  `InpRunnerBufferPips` (default 1) -- i.e. it continuously banks small-but-net-positive profits on
+  the worst entries as price comes back, while the best entries stay open as runners. A failed or
+  slow close is simply retried on the next sweep (same pattern as `SET_TIME_EXIT_RULE`), and the
+  rule disarms itself once the grid is empty. Same strict per-grid scope as the TP1 action.
 - **Basket & Execution Control Tools** (`BasketManager.mqh`, `#include`d into `BridgeEA.mq5`):
   one-shot commands (`CANCEL_PENDINGS`, `CLOSE_ALL`, `NUKE_ALL`, `SCALE_OUT`, `MODIFY_SL_TP`) and
   standing rules evaluated on the same `OnTimer` cadence as `GlobalBreakevenManager`

@@ -145,6 +145,10 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     one -- same pattern as `SET_BASKET_TARGET`'s `targetMoney` requirement above. Always routed by
     `accountId` like every command in this list -- there is no `broadcast` scope for it, unlike
     `EXECUTE_ORDER`/`DEPLOY_STRATEGY_X`'s Trade Copier mode.
+  - `SET_RUNNER_ISOLATION` (`setRunnerIsolation.schema.ts`) — `enabled` and `orderId` (the grid's
+    deployId), both required — `orderId` even for disarm, since the EA's Runner Isolation rule is
+    per grid (see `mt5_ea/README.md`). Whether the deployId names a live grid is an EA-side check,
+    same split as `MODIFY_SL_TP` above. Single-`accountId` routing only, never `broadcast`.
 
 ### TCP bridge (bridge <-> MT5 EA)
 

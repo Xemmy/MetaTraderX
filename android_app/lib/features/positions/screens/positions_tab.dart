@@ -7,6 +7,7 @@ import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/emergency_actions_panel.dart';
+import '../../dashboard/widgets/feature_info_icon.dart';
 
 /// Positions tab (CLAUDE.md Phase 1): the Emergency Actions & Basket
 /// Control panel pinned at the top (moved here from the Dashboard tab,
@@ -84,6 +85,9 @@ class PositionsTab extends ConsumerWidget {
                 positions: entry.value,
                 onClose: notifier.closePosition,
                 onModify: notifier.modifySlTp,
+                runnerIsolationArmed: state.runnerIsolationOrderIds.contains(entry.value.first.orderId),
+                onSetRunnerIsolation: (orderId, enabled) =>
+                    notifier.setRunnerIsolation(orderId: orderId, enabled: enabled),
               ),
         ],
       ),
@@ -92,12 +96,21 @@ class PositionsTab extends ConsumerWidget {
 }
 
 class _PositionGroupCard extends StatelessWidget {
-  const _PositionGroupCard({required this.groupKey, required this.positions, required this.onClose, required this.onModify});
+  const _PositionGroupCard({
+    required this.groupKey,
+    required this.positions,
+    required this.onClose,
+    required this.onModify,
+    required this.runnerIsolationArmed,
+    required this.onSetRunnerIsolation,
+  });
 
   final String groupKey;
   final List<BasketPosition> positions;
   final ValueChanged<int> onClose;
   final bool Function(ModifySlTpPayload) onModify;
+  final bool runnerIsolationArmed;
+  final void Function(String orderId, bool enabled) onSetRunnerIsolation;
 
   @override
   Widget build(BuildContext context) {
@@ -111,6 +124,10 @@ class _PositionGroupCard extends StatelessWidget {
     // group the EA can match legs against by that id.
     final rawOrderId = positions.first.orderId;
     final isRealGroup = rawOrderId.isNotEmpty;
+    // Runner Isolation only exists for Strategy X grids -- the EA looks the
+    // orderId up in its grid-deploy registry and rejects anything else, so
+    // don't offer the switch on tranche (A/B/C) groups at all.
+    final isGridGroup = isRealGroup && positions.any((p) => p.tranche.startsWith('Grid-L'));
 
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 6),
@@ -130,6 +147,41 @@ class _PositionGroupCard extends StatelessWidget {
         ),
         subtitle: Text('${positions.length} tranche(s) open'),
         children: [
+          if (isGridGroup)
+            SwitchListTile(
+              dense: true,
+              value: runnerIsolationArmed,
+              onChanged: (enabled) => onSetRunnerIsolation(rawOrderId, enabled),
+              title: Row(
+                children: [
+                  const Text('Runner Isolation'),
+                  const SizedBox(width: 6),
+                  const FeatureInfoIcon(
+                    title: 'Runner Isolation',
+                    explanation:
+                        'While armed, the EA keeps re-checking this grid (and only this '
+                        'grid -- never other grids or accounts): its open legs are ranked '
+                        'worst-first by floating P&L per lot, the best third stays '
+                        'protected as runners, and any worst-ranked leg is closed the '
+                        'moment its price recovers past its own fee-inclusive breakeven '
+                        '(entry + spread + commission + swap) plus a small pip buffer -- '
+                        'so every harvest banks a real net profit, and the best entries '
+                        'are left to run. The protected fraction and pip buffer are EA '
+                        'inputs (InpRunnerProtectPct, default 33%; InpRunnerBufferPips, '
+                        'default 1). The rule disarms itself once the grid has no legs '
+                        'left. This switch is optimistic: nothing reports the armed '
+                        'state back, so after an auto-disarm re-arm to be sure.',
+                    example:
+                        'BUY grid, 6 legs open, armed:\n'
+                        'Best 2 legs (highest P&L/lot): protected runners\n'
+                        'Worst leg entry 1.1000, fees ~0.8 pips\n'
+                        '-> harvested when bid > 1.10018\n'
+                        '   (breakeven 1.10008 + 1 pip buffer)',
+                  ),
+                ],
+              ),
+              subtitle: const Text('Bank small profits on the worst legs as price recovers; let the best legs run'),
+            ),
           for (final position in positions) _TranchePositionRow(position: position, onClose: onClose, onModify: onModify),
         ],
       ),
