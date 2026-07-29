@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../../core/settings/watchlist_repository.dart';
+import '../widgets/chart_order_overlay.dart';
 
 /// Full-screen TradingView Advanced Chart for one Market Watch symbol,
 /// rendered in a webview (tv.js loaded from TradingView's CDN -- needs
@@ -81,7 +82,16 @@ new TradingView.widget({
           ),
         ),
       ),
-      body: WebViewWidget(controller: _controller),
+      body: Stack(
+        children: [
+          WebViewWidget(controller: _controller),
+          // On-chart order builder (CLAUDE.md "MT5-style" trade manager UX):
+          // an independent Flutter overlay, not a hook into TradingView's
+          // own JS -- the free embed widget's iframe exposes no public API
+          // for draggable order lines (see ChartOrderOverlay's doc comment).
+          Positioned.fill(child: ChartOrderOverlay(symbol: widget.symbol)),
+        ],
+      ),
     );
   }
 }
