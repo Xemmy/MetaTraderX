@@ -169,6 +169,14 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   position.
 - **Position-size cap**: `InpMaxLotCap` is enforced locally regardless of the risk-derived size
   (CLAUDE.md hard limit).
+- **Production performance mode**: `InpProductionMode` (default `false`) silences the EA's
+  high-frequency diagnostic `Print()`/`PrintFormat()` calls -- failed async submits, SL/TP modify
+  retries (Chandelier trail, FIBL, GlobalBreakevenManager, Runner Isolation), and `MODIFY_SL_TP`
+  confirmations, which fire repeatedly while a mobile chart SL/TP drag is in progress -- via a
+  shared `EALog()` gate, so a fast-moving market or an active drag gesture doesn't pay for log I/O
+  it doesn't need (CLAUDE.md's <10ms tick-loop budget). One-shot startup warnings and order/deploy
+  rejection reasons are left on `Print()`/`PrintFormat()` directly and always show, since they're
+  neither frequent nor safe to lose.
 - **Broker digit normalization**: `PipSize()` converts a broker's raw `SYMBOL_POINT` into the
   trader-standard pip size (10x point on 3/5-digit brokers -- e.g. Exness-style
   5-digit majors/3-digit JPY pairs -- 1x point on 2/4-digit brokers like FTMO), so "1.0 pip" means

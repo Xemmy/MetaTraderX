@@ -107,6 +107,22 @@ input double InpGlobalBEThresholdMoney  = 50.0;        // total basket floating 
 input group "=== Basket Status Broadcast ==="
 input int    InpBasketStatusIntervalSec = 3;          // wall-clock cadence for BASKET_STATUS (only sent while positions are open)
 
+input group "=== Execution Performance ==="
+input bool   InpProductionMode      = false;          // suppress high-frequency diagnostic Print() calls during active execution (CLAUDE.md <10ms tick budget)
+
+//--- lightweight logging gate -------------------------------------------------
+// Routine/high-frequency diagnostics -- failed async submits, SL/TP modify
+// retries, grid/runner housekeeping, chart-drag SL/TP re-submits -- go
+// through here so InpProductionMode can silence them under fast-moving
+// markets without touching one-shot startup warnings or order-rejection
+// reasons, which stay on Print()/PrintFormat() directly since those are
+// neither frequent nor safe to lose.
+void EALog(string message)
+{
+   if(!InpProductionMode)
+      Print(message);
+}
+
 //--- wire-protocol / tranche bookkeeping -------------------------------------
 struct GroupInfo
 {
@@ -716,7 +732,7 @@ bool ClosePositionAsync(ulong ticket)
 
    if(!OrderSendAsync(req, res))
    {
-      PrintFormat("BridgeEA: manual close submit failed for #%d, err=%d", ticket, GetLastError());
+      EALog(StringFormat("BridgeEA: manual close submit failed for #%d, err=%d", ticket, GetLastError()));
       return false;
    }
    return true;
@@ -878,7 +894,7 @@ bool SendTrancheAsync(int groupId, int trancheIdx, string symbolName, ENUM_ORDER
 
    if(!OrderSendAsync(req, res))
    {
-      PrintFormat("BridgeEA: tranche %s submit failed for %s, err=%d", label, orderId, GetLastError());
+      EALog(StringFormat("BridgeEA: tranche %s submit failed for %s, err=%d", label, orderId, GetLastError()));
       SendTradeUpdate(orderId, 0, "REJECTED", 0, lots);
       return false;
    }
@@ -981,7 +997,7 @@ void ModifySlTpAsync(ulong ticket, double newSL, bool setSL, double newTP, bool 
    req.tp       = tp;
 
    if(!OrderSendAsync(req, res))
-      PrintFormat("BridgeEA: SL/TP modify submit failed for #%d, err=%d", ticket, GetLastError());
+      EALog(StringFormat("BridgeEA: SL/TP modify submit failed for #%d, err=%d", ticket, GetLastError()));
 }
 
 void ModifyStopLossAsync(ulong ticket, double newSL)

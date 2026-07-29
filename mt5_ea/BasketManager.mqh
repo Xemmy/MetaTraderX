@@ -47,9 +47,12 @@
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*, IsOurMagic,
 // ClosePositionAsync, ModifySlTpAsync, ResolveOrderIdForMagic, PipSize,
 // NormalizePrice, NormalizeVolume, GetFillingMode, GetPositionCommission,
-// RecordPendingCloseSubmit, InpSlippagePips, PipsToPoints. MQL5 resolves calls across the
-// whole compiled module, so declaration order between this file and
-// BridgeEA.mq5 does not matter.
+// RecordPendingCloseSubmit, InpSlippagePips, PipsToPoints, EALog
+// (InpProductionMode-gated diagnostic logging -- MODIFY_SL_TP's confirmation
+// logs go through it since a mobile chart SL/TP drag can fire this command
+// rapidly and repeatedly while the user is actively dragging). MQL5 resolves
+// calls across the whole compiled module, so declaration order between this
+// file and BridgeEA.mq5 does not matter.
 //
 #ifndef BASKET_MANAGER_MQH
 #define BASKET_MANAGER_MQH
@@ -111,7 +114,7 @@ int CancelAllPendingOrders()
       if(OrderSendAsync(req, res))
          cancelled++;
       else
-         PrintFormat("BridgeEA: cancel-pending submit failed for #%d, err=%d", ticket, GetLastError());
+         EALog(StringFormat("BridgeEA: cancel-pending submit failed for #%d, err=%d", ticket, GetLastError()));
    }
    return cancelled;
 }
@@ -162,7 +165,7 @@ int ScaleOutAll(double percent)
       double closeVolume = NormalizeVolume(symbol, fullVolume * percent / 100.0);
       if(closeVolume <= 0)
       {
-         PrintFormat("BridgeEA: SCALE_OUT skipping #%d - %.1f%% of %.2f lots rounds below broker minimum", ticket, percent, fullVolume);
+         EALog(StringFormat("BridgeEA: SCALE_OUT skipping #%d - %.1f%% of %.2f lots rounds below broker minimum", ticket, percent, fullVolume));
          continue;
       }
       if(closeVolume >= fullVolume)
@@ -186,7 +189,7 @@ int ScaleOutAll(double percent)
       if(OrderSendAsync(req, res))
          scaledOut++;
       else
-         PrintFormat("BridgeEA: scale-out submit failed for #%d, err=%d", ticket, GetLastError());
+         EALog(StringFormat("BridgeEA: scale-out submit failed for #%d, err=%d", ticket, GetLastError()));
    }
    return scaledOut;
 }
@@ -487,7 +490,7 @@ void HandleModifySlTp(const string &payloadJson)
          return;
       }
       ModifySlTpAsync(ticket, sl, hasSL, tp, hasTP);
-      PrintFormat("BridgeEA: MODIFY_SL_TP #%d submitted", ticket);
+      EALog(StringFormat("BridgeEA: MODIFY_SL_TP #%d submitted", ticket));
       return;
    }
 
@@ -514,7 +517,7 @@ void HandleModifySlTp(const string &payloadJson)
          ModifySlTpAsync(ticket, sl, hasSL, tp, hasTP);
          matched++;
       }
-      PrintFormat("BridgeEA: MODIFY_SL_TP orderId=%s - submitted for %d leg(s)", orderId, matched);
+      EALog(StringFormat("BridgeEA: MODIFY_SL_TP orderId=%s - submitted for %d leg(s)", orderId, matched));
       return;
    }
 
@@ -550,7 +553,7 @@ void HandleModifySlTp(const string &payloadJson)
       ModifySlTpAsync(ticket, newSL, hasSlPips, newTP, hasTpPips);
       modified++;
    }
-   PrintFormat("BridgeEA: MODIFY_SL_TP account-wide - submitted for %d position(s)", modified);
+   EALog(StringFormat("BridgeEA: MODIFY_SL_TP account-wide - submitted for %d position(s)", modified));
 }
 
 #endif // BASKET_MANAGER_MQH

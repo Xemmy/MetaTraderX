@@ -97,7 +97,8 @@
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*,
 // SendTradeUpdate, NormalizePrice, NormalizeVolume, CalculateLotSize,
 // GetFillingMode, IsOurMagic, PipsToPoints, RecordPendingEntrySubmit,
-// TakePendingEntryLatency, TakePendingCloseLatency. MQL5 resolves calls
+// TakePendingEntryLatency, TakePendingCloseLatency, EALog (InpProductionMode-
+// gated diagnostic logging). MQL5 resolves calls
 // across the whole compiled module, so declaration order between this file
 // and BridgeEA.mq5 does not matter.
 //
@@ -362,7 +363,7 @@ bool SubmitGridLevel(int gridId, int level, string symbolName, const MqlTick &ti
 
    if(!OrderSendAsync(req, res))
    {
-      PrintFormat("BridgeEA: grid level %d submit failed for %s, err=%d", level, deployId, GetLastError());
+      EALog(StringFormat("BridgeEA: grid level %d submit failed for %s, err=%d", level, deployId, GetLastError()));
       return false;
    }
    return true;
@@ -678,8 +679,8 @@ void RunnerIsolationUpdate()
          if(!harvest)
             continue;
          if(ClosePositionAsync(tickets[i]))
-            PrintFormat("BridgeEA: Runner Isolation harvested leg %I64u of grid %d (floating P&L/lot %.2f, best %d leg(s) protected)",
-                        tickets[i], g_gridDeploys[gi].gridId, pnlPerLot[i], protectCount);
+            EALog(StringFormat("BridgeEA: Runner Isolation harvested leg %I64u of grid %d (floating P&L/lot %.2f, best %d leg(s) protected)",
+                        tickets[i], g_gridDeploys[gi].gridId, pnlPerLot[i], protectCount));
       }
    }
 }
