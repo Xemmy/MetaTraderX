@@ -36,5 +36,15 @@ void main() {
       final narrow = (zoomedIn.priceAfterDrag(1.1000, 20) - 1.1000).abs();
       expect(narrow, lessThan(wide));
     });
+
+    test('priceAfterDrag clamps to the top of the viewport on a huge upward drag', () {
+      final result = mapper.priceAfterDrag(1.1000, -1000000);
+      expect(result, closeTo(mapper.priceForY(0), 1e-9));
+    });
+
+    test('priceAfterDrag clamps to the bottom of the viewport on a huge downward drag', () {
+      final result = mapper.priceAfterDrag(1.1000, 1000000);
+      expect(result, closeTo(mapper.priceForY(mapper.viewportHeight), 1e-9));
+    });
   });
 }

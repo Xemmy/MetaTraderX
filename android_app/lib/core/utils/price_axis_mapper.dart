@@ -37,9 +37,12 @@ class PriceAxisMapper {
 
   /// Resolves the new price after a vertical drag of [deltaY] screen
   /// pixels starting from [currentPrice] -- dragging down (positive deltaY)
-  /// lowers the price, matching the on-screen line moving down.
+  /// lowers the price, matching the on-screen line moving down. Clamped to
+  /// the current viewport so a fast/large drag can't push the line (and
+  /// its price) off-screen.
   double priceAfterDrag(double currentPrice, double deltaY) {
     final deltaPips = -deltaY / pixelsPerPip;
-    return currentPrice + deltaPips * pipSize;
+    final proposed = currentPrice + deltaPips * pipSize;
+    return proposed.clamp(priceForY(viewportHeight), priceForY(0));
   }
 }

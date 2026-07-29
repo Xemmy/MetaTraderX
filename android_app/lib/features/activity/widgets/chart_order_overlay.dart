@@ -206,7 +206,12 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
     int digits,
   ) {
     Widget positioned(double price, Widget child) {
-      return Positioned(top: mapper.yForPrice(price) - 20, left: 0, right: 0, child: child);
+      return Positioned(
+        top: mapper.yForPrice(price) - DraggableChartLine.touchTargetHeight / 2,
+        left: 0,
+        right: 0,
+        child: child,
+      );
     }
 
     final widgets = <Widget>[];

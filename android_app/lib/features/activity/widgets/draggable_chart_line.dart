@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// A full-width horizontal line pinned to a price, positioned by the
 /// caller (via [Positioned]'s implicit `top` from an outer transform --
@@ -25,6 +26,12 @@ class DraggableChartLine extends StatelessWidget {
   final bool editable;
   final ValueChanged<double>? onDragDelta;
 
+  /// Fixed hit-target height (fingertip-sized, per platform touch-target
+  /// guidance) that the caller's [Positioned] offset math must agree with
+  /// so a price still maps to this widget's vertical center rather than
+  /// its top edge -- see ChartOrderOverlay's `positioned()` helper.
+  static const double touchTargetHeight = 44;
+
   @override
   Widget build(BuildContext context) {
     final line = Row(
@@ -43,13 +50,14 @@ class DraggableChartLine extends StatelessWidget {
     );
 
     if (!editable) {
-      return Opacity(opacity: 0.85, child: line);
+      return SizedBox(height: touchTargetHeight, child: Center(child: Opacity(opacity: 0.85, child: line)));
     }
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
+      onVerticalDragStart: (_) => HapticFeedback.selectionClick(),
       onVerticalDragUpdate: (details) => onDragDelta?.call(details.delta.dy),
-      child: Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: line),
+      child: SizedBox(height: touchTargetHeight, child: Center(child: line)),
     );
   }
 }
