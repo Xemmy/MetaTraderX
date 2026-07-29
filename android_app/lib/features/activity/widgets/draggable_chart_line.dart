@@ -18,6 +18,7 @@ class DraggableChartLine extends StatelessWidget {
     required this.color,
     this.editable = true,
     this.onDragDelta,
+    this.onDragEnd,
   });
 
   final String label;
@@ -25,6 +26,12 @@ class DraggableChartLine extends StatelessWidget {
   final Color color;
   final bool editable;
   final ValueChanged<double>? onDragDelta;
+
+  /// Fired once the finger lifts, so the caller can flush a debounced/
+  /// throttled price commit and guarantee the final position is never
+  /// stuck behind the throttle window -- see ChartOrderOverlay's
+  /// `_ThrottledLineDrag`.
+  final VoidCallback? onDragEnd;
 
   /// Fixed hit-target height (fingertip-sized, per platform touch-target
   /// guidance) that the caller's [Positioned] offset math must agree with
@@ -57,6 +64,8 @@ class DraggableChartLine extends StatelessWidget {
       behavior: HitTestBehavior.translucent,
       onVerticalDragStart: (_) => HapticFeedback.selectionClick(),
       onVerticalDragUpdate: (details) => onDragDelta?.call(details.delta.dy),
+      onVerticalDragEnd: (_) => onDragEnd?.call(),
+      onVerticalDragCancel: onDragEnd,
       child: SizedBox(height: touchTargetHeight, child: Center(child: line)),
     );
   }

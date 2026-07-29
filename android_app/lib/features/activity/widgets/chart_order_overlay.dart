@@ -10,10 +10,10 @@ import '../../../core/utils/price_axis_mapper.dart';
 import '../../../core/utils/price_points_converter.dart';
 import '../../../core/utils/risk_calculator.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
-import '../../dashboard/widgets/risk_preset_selector.dart';
 import '../state/chart_order_draft.dart';
 import '../state/chart_order_draft_notifier.dart';
 import 'draggable_chart_line.dart';
+import 'floating_trade_bar.dart';
 
 typedef _LiveMarket = ({double bid, double ask, double pipSize, int digits});
 
@@ -45,6 +45,18 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
 
   late final TextEditingController _outerSlController;
   late final TextEditingController _gridLevelsController;
+
+  // Phase 2 "debounced state updates (50ms)": each draggable line tracks
+  // its own optimistic price locally (updated every frame so the line
+  // itself never lags the finger) while only pushing to
+  // chartOrderDraftProvider -- which fans out into the risk/grid
+  // recalculation the whole control panel re-renders on -- at most once
+  // per throttle window. onDragEnd always flushes the final position, so
+  // the committed draft is never left stale once the drag stops.
+  var _slDrag = _ThrottledLineDrag();
+  var _tpDrag = _ThrottledLineDrag();
+  var _rangeStartDrag = _ThrottledLineDrag();
+  var _rangeEndDrag = _ThrottledLineDrag();
 
   @override
   void initState() {
@@ -88,6 +100,10 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
       _submitError = null;
       _outerSlController.clear();
       _gridLevelsController.text = '5';
+      _slDrag = _ThrottledLineDrag();
+      _tpDrag = _ThrottledLineDrag();
+      _rangeStartDrag = _ThrottledLineDrag();
+      _rangeEndDrag = _ThrottledLineDrag();
     });
   }
 
@@ -170,10 +186,15 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
               left: 0,
               right: 0,
               bottom: 0,
-              child: _ControlPanel(
+              child: FloatingTradeBar(
                 symbol: widget.symbol,
-                market: market,
                 draft: draft,
+                hasLivePrice: market != null,
+                entryPrice: referencePrice,
+                bid: market?.bid,
+                ask: market?.ask,
+                pipSize: market?.pipSize,
+                digits: digits,
                 balance: state.balance,
                 tickValue: state.symbolInfo?.tickValue,
                 tickSize: state.symbolInfo?.tickSize,
@@ -230,54 +251,71 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
         );
       }
       if (draft.stopLoss != null) {
+        final displayPrice = _slDrag.displayPrice(draft.stopLoss!);
         widgets.add(
           positioned(
-            draft.stopLoss!,
+            displayPrice,
             DraggableChartLine(
               label: 'SL',
-              priceText: draft.stopLoss!.toStringAsFixed(digits),
+              priceText: displayPrice.toStringAsFixed(digits),
               color: Colors.redAccent,
-              onDragDelta: (dy) => notifier.setStopLoss(mapper.priceAfterDrag(draft.stopLoss!, dy)),
+              onDragDelta: (dy) => setState(
+                () => _slDrag.onDelta(mapper.priceAfterDrag(_slDrag.displayPrice(draft.stopLoss!), dy), notifier.setStopLoss),
+              ),
+              onDragEnd: () => setState(() => _slDrag.onEnd(notifier.setStopLoss)),
             ),
           ),
         );
       }
       if (draft.takeProfit != null) {
+        final displayPrice = _tpDrag.displayPrice(draft.takeProfit!);
         widgets.add(
           positioned(
-            draft.takeProfit!,
+            displayPrice,
             DraggableChartLine(
               label: 'TP',
-              priceText: draft.takeProfit!.toStringAsFixed(digits),
+              priceText: displayPrice.toStringAsFixed(digits),
               color: Colors.green,
-              onDragDelta: (dy) => notifier.setTakeProfit(mapper.priceAfterDrag(draft.takeProfit!, dy)),
+              onDragDelta: (dy) => setState(
+                () => _tpDrag.onDelta(mapper.priceAfterDrag(_tpDrag.displayPrice(draft.takeProfit!), dy), notifier.setTakeProfit),
+              ),
+              onDragEnd: () => setState(() => _tpDrag.onEnd(notifier.setTakeProfit)),
             ),
           ),
         );
       }
     } else {
       if (draft.rangeEnd != null) {
+        final displayPrice = _rangeEndDrag.displayPrice(draft.rangeEnd!);
         widgets.add(
           positioned(
-            draft.rangeEnd!,
+            displayPrice,
             DraggableChartLine(
               label: 'UPPER',
-              priceText: draft.rangeEnd!.toStringAsFixed(digits),
+              priceText: displayPrice.toStringAsFixed(digits),
               color: Colors.lightBlueAccent,
-              onDragDelta: (dy) => notifier.setRangeEnd(mapper.priceAfterDrag(draft.rangeEnd!, dy)),
+              onDragDelta: (dy) => setState(
+                () => _rangeEndDrag.onDelta(mapper.priceAfterDrag(_rangeEndDrag.displayPrice(draft.rangeEnd!), dy), notifier.setRangeEnd),
+              ),
+              onDragEnd: () => setState(() => _rangeEndDrag.onEnd(notifier.setRangeEnd)),
             ),
           ),
         );
       }
       if (draft.rangeStart != null) {
+        final displayPrice = _rangeStartDrag.displayPrice(draft.rangeStart!);
         widgets.add(
           positioned(
-            draft.rangeStart!,
+            displayPrice,
             DraggableChartLine(
               label: 'LOWER',
-              priceText: draft.rangeStart!.toStringAsFixed(digits),
+              priceText: displayPrice.toStringAsFixed(digits),
               color: Colors.orange,
-              onDragDelta: (dy) => notifier.setRangeStart(mapper.priceAfterDrag(draft.rangeStart!, dy)),
+              onDragDelta: (dy) => setState(
+                () =>
+                    _rangeStartDrag.onDelta(mapper.priceAfterDrag(_rangeStartDrag.displayPrice(draft.rangeStart!), dy), notifier.setRangeStart),
+              ),
+              onDragEnd: () => setState(() => _rangeStartDrag.onEnd(notifier.setRangeStart)),
             ),
           ),
         );
@@ -441,6 +479,36 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
   }
 }
 
+/// Leading-edge throttle for one draggable line: the first delta of a
+/// window commits immediately, subsequent deltas within [_interval] only
+/// update the local optimistic [displayPrice] (so the line stays glued to
+/// the finger), and the next delta after the window elapses commits again.
+/// [onEnd] always flushes whatever the finger last touched, so lifting the
+/// finger mid-window never leaves the committed draft stale.
+class _ThrottledLineDrag {
+  static const _interval = Duration(milliseconds: 50);
+
+  double? _pending;
+  DateTime? _lastCommit;
+
+  double displayPrice(double committed) => _pending ?? committed;
+
+  void onDelta(double newPrice, ValueChanged<double> commit) {
+    _pending = newPrice;
+    final now = DateTime.now();
+    if (_lastCommit == null || now.difference(_lastCommit!) >= _interval) {
+      _lastCommit = now;
+      commit(newPrice);
+    }
+  }
+
+  void onEnd(ValueChanged<double> commit) {
+    if (_pending != null) commit(_pending!);
+    _pending = null;
+    _lastCommit = null;
+  }
+}
+
 class _TopControls extends StatelessWidget {
   const _TopControls({
     required this.strategy,
@@ -503,177 +571,3 @@ class _TopControls extends StatelessWidget {
   }
 }
 
-class _ControlPanel extends StatelessWidget {
-  const _ControlPanel({
-    required this.symbol,
-    required this.market,
-    required this.draft,
-    required this.balance,
-    required this.tickValue,
-    required this.tickSize,
-    required this.lotStep,
-    required this.minLot,
-    required this.maxLot,
-    required this.connected,
-    required this.submitting,
-    required this.submitError,
-    required this.outerSlController,
-    required this.gridLevelsController,
-    required this.onRiskChanged,
-    required this.onOuterSlChanged,
-    required this.onGridLevelsChanged,
-    required this.onSubmitMarketOrder,
-    required this.onSubmitGrid,
-  });
-
-  final String symbol;
-  final _LiveMarket? market;
-  final ChartOrderDraft draft;
-  final double? balance;
-  final double? tickValue;
-  final double? tickSize;
-  final double? lotStep;
-  final double? minLot;
-  final double? maxLot;
-  final bool connected;
-  final bool submitting;
-  final String? submitError;
-  final TextEditingController outerSlController;
-  final TextEditingController gridLevelsController;
-  final ValueChanged<double> onRiskChanged;
-  final ValueChanged<double?> onOuterSlChanged;
-  final ValueChanged<int> onGridLevelsChanged;
-  final VoidCallback onSubmitMarketOrder;
-  final VoidCallback onSubmitGrid;
-
-  GridPlan? _gridPlan() {
-    if (market == null || balance == null || balance! <= 0) return null;
-    if (tickValue == null || tickSize == null || lotStep == null || minLot == null || maxLot == null) return null;
-    final start = draft.rangeStart;
-    final end = draft.rangeEnd;
-    final outerSl = draft.outerSL;
-    if (start == null || end == null || start == end || outerSl == null || outerSl <= 0) return null;
-    if (draft.gridLevels < 2) return null;
-    if (validateGridOuterStopLoss(direction: draft.side, outerStopLoss: outerSl, rangeStart: start, rangeEnd: end) != null) return null;
-    try {
-      return calculateGridPlan(
-        balance: balance!,
-        totalRiskPercent: draft.riskPercent,
-        rangeStart: start,
-        rangeEnd: end,
-        gridLevels: draft.gridLevels,
-        outerStopLoss: outerSl,
-        tickValue: tickValue!,
-        tickSize: tickSize!,
-        lotStep: lotStep!,
-        minLot: minLot!,
-        maxLot: maxLot!,
-      );
-    } catch (_) {
-      return null;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isGrid = draft.strategy == ChartTradeStrategy.grid;
-    final buyColor = Colors.green.shade600;
-    final sellColor = theme.colorScheme.error;
-
-    return Material(
-      color: theme.colorScheme.surface.withValues(alpha: 0.96),
-      elevation: 8,
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (market == null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  'No live price for $symbol -- switch the chart to your EA\'s attached symbol to trade.',
-                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
-                ),
-              ),
-            if (!isGrid) ...[
-              Text('Risk: ${draft.riskPercent.toStringAsFixed(1)}%', style: theme.textTheme.labelLarge),
-              RiskPresetSelector(selectedPercent: draft.riskPercent, onChanged: onRiskChanged),
-            ] else ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: gridLevelsController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Grid Levels', isDense: true),
-                      onChanged: (v) {
-                        final parsed = int.tryParse(v.trim());
-                        if (parsed != null && parsed >= 2) onGridLevelsChanged(parsed);
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      controller: outerSlController,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(labelText: 'Outer SL (price)', isDense: true),
-                      onChanged: (v) => onOuterSlChanged(double.tryParse(v.trim())),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text('Total Risk: ${draft.riskPercent.toStringAsFixed(1)}%', style: theme.textTheme.labelLarge),
-              Slider(
-                value: draft.riskPercent,
-                min: 0.1,
-                max: 20,
-                divisions: 199,
-                label: '${draft.riskPercent.toStringAsFixed(1)}%',
-                onChanged: onRiskChanged,
-              ),
-            ],
-            const SizedBox(height: 4),
-            if (isGrid)
-              Builder(
-                builder: (context) {
-                  final plan = _gridPlan();
-                  return Text(
-                    plan == null
-                        ? 'Set a valid range, grid levels, and outer SL to preview lot size.'
-                        : 'Total: ${plan.totalLots.toStringAsFixed(2)} lots  (~\$${plan.totalRiskMoney.toStringAsFixed(2)} at risk, ${plan.levels.length}/${draft.gridLevels} levels)',
-                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
-                  );
-                },
-              ),
-            if (submitError != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(submitError!, style: TextStyle(color: theme.colorScheme.error)),
-              ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: isGrid ? null : (draft.side == OrderSide.buy ? buyColor : sellColor)),
-                onPressed: connected && !submitting && market != null ? (isGrid ? onSubmitGrid : onSubmitMarketOrder) : null,
-                child: Text(
-                  !connected
-                      ? 'Not connected'
-                      : isGrid
-                          ? 'DEPLOY GRID'
-                          : (draft.side == OrderSide.buy ? 'BUY' : 'SELL'),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}

@@ -87,4 +87,24 @@ void main() {
       expect(RiskCalculator.floorToStep(0, 0.01), 0);
     });
   });
+
+  group('RiskCalculator.calculateRiskRewardRatio', () {
+    test('computes a 2:1 reward-to-risk for a BUY', () {
+      final ratio = RiskCalculator.calculateRiskRewardRatio(entry: 1.1000, stopLoss: 1.0950, takeProfit: 1.1100);
+      expect(ratio, closeTo(2.0, 1e-9));
+    });
+
+    test('computes the same ratio for a SELL (distances, not direction, drive it)', () {
+      final ratio = RiskCalculator.calculateRiskRewardRatio(entry: 1.1000, stopLoss: 1.1050, takeProfit: 1.0900);
+      expect(ratio, closeTo(2.0, 1e-9));
+    });
+
+    test('returns null when no take profit is set yet', () {
+      expect(RiskCalculator.calculateRiskRewardRatio(entry: 1.1000, stopLoss: 1.0950, takeProfit: null), isNull);
+    });
+
+    test('returns null when the stop loss sits exactly on entry (zero risk distance)', () {
+      expect(RiskCalculator.calculateRiskRewardRatio(entry: 1.1000, stopLoss: 1.1000, takeProfit: 1.1100), isNull);
+    });
+  });
 }

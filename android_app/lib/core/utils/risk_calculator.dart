@@ -75,6 +75,20 @@ class RiskCalculator {
     );
   }
 
+  /// Reward-to-risk ratio (e.g. `2.0` means "2:1") for a single Entry/SL/TP
+  /// order, as plain price distance -- valid regardless of position size
+  /// since both legs scale by the same lot size. Returns null when there's
+  /// no TP set yet (nothing to compare against) or the SL distance is zero,
+  /// rather than throwing: the chart order builder calls this on every
+  /// partially-dragged draft, including states where TP hasn't been placed.
+  static double? calculateRiskRewardRatio({required double entry, required double stopLoss, double? takeProfit}) {
+    if (takeProfit == null) return null;
+    final riskDistance = (entry - stopLoss).abs();
+    if (riskDistance <= 0) return null;
+    final rewardDistance = (takeProfit - entry).abs();
+    return rewardDistance / riskDistance;
+  }
+
   /// Rounds `value` down to the nearest multiple of `step`, guarding
   /// against binary floating-point drift. Without the epsilon nudge,
   /// `0.3 / 0.01` evaluates to `29.999999999999996` in IEEE754 doubles and
