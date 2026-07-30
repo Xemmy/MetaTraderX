@@ -127,7 +127,7 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
     ws.emitFromApp(
       "EXECUTE_ORDER",
       { orderId: "order-1", symbol: "EURUSD", side: "BUY", volume: 1, stopLoss: 1.09 },
-      { clientId: "client-1", timestamp: Date.now(), broadcast: false }
+      { clientId: "client-1", timestamp: Date.now(), broadcast: false, vpsReceivedMs: Date.now() }
     );
 
     await t.waitForMessages(1);
@@ -155,7 +155,7 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
     ws.emitFromApp(
       "EXECUTE_ORDER",
       { orderId: "order-2", symbol: "EURUSD", side: "BUY", volume: 1, stopLoss: 1.09 },
-      { clientId: "client-1", timestamp: Date.now(), broadcast: false }
+      { clientId: "client-1", timestamp: Date.now(), broadcast: false, vpsReceivedMs: Date.now() }
     );
 
     await waitFor(() => ws.broadcasts.length > 0);
@@ -178,7 +178,7 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
     ws.emitFromApp(
       "EXECUTE_ORDER",
       { orderId: "order-3", symbol: "EURUSD", side: "BUY", volume: 1, stopLoss: 1.09 },
-      { clientId: "client-1", timestamp: Date.now(), broadcast: false }
+      { clientId: "client-1", timestamp: Date.now(), broadcast: false, vpsReceivedMs: Date.now() }
     );
 
     await waitFor(() => ws.broadcasts.length > 0);
@@ -200,11 +200,58 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
     ws.emitFromApp(
       "EXECUTE_ORDER",
       { orderId: "order-4", symbol: "EURUSD", side: "BUY", volume: 1, stopLoss: 1.09 },
-      { clientId: "client-1", timestamp: Date.now(), broadcast: false }
+      { clientId: "client-1", timestamp: Date.now(), broadcast: false, vpsReceivedMs: Date.now() }
     );
 
     await waitFor(() => ws.broadcasts.length > 0);
     expect(ws.broadcasts[0].payload).toMatchObject({ latencyMs: 4200 });
+  });
+
+  it("stamps t_vps_received (Phase 7) alongside the app's own t_mobile_sent envelope timestamp on the EXECUTE_ORDER delivered to the EA", async () => {
+    const t = terminal({ accountId: 555 });
+    await t.connect();
+    await waitFor(() => bridge.isConnected("555"));
+
+    const tMobileSentMs = Date.now() - 25; // simulates the app having sent slightly before "now"
+    ws.emitFromApp(
+      "EXECUTE_ORDER",
+      { orderId: "order-5", symbol: "EURUSD", side: "BUY", volume: 1, stopLoss: 1.09 },
+      { clientId: "client-1", timestamp: tMobileSentMs, broadcast: false, vpsReceivedMs: Date.now() }
+    );
+
+    await t.waitForMessages(1);
+    const delivered = t.received[0] as { timestamp: number; tVpsReceivedMs: number };
+    expect(delivered.timestamp).toBe(tMobileSentMs);
+    expect(delivered.tVpsReceivedMs).toBeGreaterThanOrEqual(tMobileSentMs);
+  });
+
+  it("passes Phase 7 execution-trace fields on a TRADE_UPDATE straight through to the WS broadcast", async () => {
+    const t = terminal({ accountId: 666 });
+    await t.connect();
+    await waitFor(() => bridge.isConnected("666"));
+
+    const trace = {
+      tMobileSentMs: 1000,
+      tVpsReceivedMs: 1010,
+      tEaReceivedMs: 1015,
+      tBrokerFilledMs: 1042,
+      executionLatencyMs: 42,
+    };
+    t.onMessage((msg) => {
+      if (msg.type === "EXECUTE_ORDER") {
+        const payload = msg.payload as { orderId: string };
+        t.simulateFill(payload.orderId, { requestedPrice: 1.1, volume: 0.5, side: "BUY", trace });
+      }
+    });
+
+    ws.emitFromApp(
+      "EXECUTE_ORDER",
+      { orderId: "order-6", symbol: "EURUSD", side: "BUY", volume: 1, stopLoss: 1.09 },
+      { clientId: "client-1", timestamp: Date.now(), broadcast: false, vpsReceivedMs: Date.now() }
+    );
+
+    await waitFor(() => ws.broadcasts.length > 0);
+    expect(ws.broadcasts[0].payload).toMatchObject(trace);
   });
 
   it("Trade Copier broadcast mode fans out DEPLOY_STRATEGY_X to every connected terminal", async () => {
@@ -216,7 +263,7 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
     ws.emitFromApp(
       "DEPLOY_STRATEGY_X",
       { deployId: "d1", symbol: "EURUSD", direction: "BUY", rangeStart: 1.09, rangeEnd: 1.1, gridLevels: 5, outerSL: 1.08, totalRiskPercent: 2 },
-      { clientId: "client-1", timestamp: Date.now(), broadcast: true }
+      { clientId: "client-1", timestamp: Date.now(), broadcast: true, vpsReceivedMs: Date.now() }
     );
 
     await Promise.all([t1.waitForMessages(1), t2.waitForMessages(1)]);
@@ -233,7 +280,7 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
     ws.emitFromApp(
       "EXECUTE_ORDER",
       { orderId: "order-ambiguous", symbol: "EURUSD", side: "BUY", volume: 1, stopLoss: 1.09 },
-      { clientId: "client-1", timestamp: Date.now(), broadcast: false }
+      { clientId: "client-1", timestamp: Date.now(), broadcast: false, vpsReceivedMs: Date.now() }
     );
 
     await sleep(150);

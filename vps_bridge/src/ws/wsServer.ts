@@ -33,6 +33,8 @@ export interface MessageMeta {
   accountId?: string;
   /** Trade Copier mode: fan this command out to every connected terminal. */
   broadcast: boolean;
+  /** Bridge wall-clock time this message cleared HMAC/nonce/schema/risk validation, i.e. Phase 7's t_vps_received hop -- relay.ts forwards it on to the EA. */
+  vpsReceivedMs: number;
 }
 
 export type MessageHandler = (type: MessageType, payload: unknown, meta: MessageMeta) => void;
@@ -269,7 +271,13 @@ export class WsRelayServer {
     }
 
     this.sendAck(socket, type);
-    this.messageHandler?.(type, envelope.payload, { clientId, timestamp: envelope.timestamp, accountId, broadcast });
+    this.messageHandler?.(type, envelope.payload, {
+      clientId,
+      timestamp: envelope.timestamp,
+      accountId,
+      broadcast,
+      vpsReceivedMs: Date.now(),
+    });
   }
 
   private sendAck(socket: WebSocket, type: MessageType): void {

@@ -100,6 +100,14 @@ export class MockMt5Terminal {
       pipSize?: number;
       tranche?: string;
       latencyMs?: number;
+      /** Phase 7 end-to-end execution trace fields (see schemas/types.ts's TradeUpdatePayload) -- omitted entirely unless explicitly passed here, same opt-in shape as the real EA. */
+      trace?: {
+        tMobileSentMs: number;
+        tVpsReceivedMs: number;
+        tEaReceivedMs: number;
+        tBrokerFilledMs: number;
+        executionLatencyMs: number;
+      };
     }
   ): void {
     const slippage = (opts.slippagePips ?? 0) * (opts.pipSize ?? 0.0001);
@@ -118,6 +126,7 @@ export class MockMt5Terminal {
       commission: 0,
       swap: 0,
       latencyMs: opts.latencyMs ?? 0,
+      ...(opts.trace ?? {}),
     });
   }
 

@@ -1,13 +1,32 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'app.dart';
+import 'core/config/app_config.dart';
 
-void main() {
+Future<void> main() async {
   // Required by flutter_foreground_task before runApp, regardless of
   // whether the background keep-alive feature ends up being used this
   // session (see core/background/).
   FlutterForegroundTask.initCommunicationPort();
-  runApp(const ProviderScope(child: MetaTraderXApp()));
+
+  void runMetaTraderXApp() => runApp(const ProviderScope(child: MetaTraderXApp()));
+
+  // Sentry is opt-in: no DSN (the common case for local dev/CI) means no
+  // network calls and no crash reporting overhead at all.
+  if (AppConfig.sentryDsn.isEmpty) {
+    runMetaTraderXApp();
+    return;
+  }
+
+  await SentryFlutter.init((options) {
+    options.dsn = AppConfig.sentryDsn;
+    options.environment = AppConfig.sentryEnvironment;
+    // Trading UI state (balances, symbols, order comments) must never leave
+    // the device via crash reports (CLAUDE.md "NEVER hardcode secrets" --
+    // the same spirit applies to not leaking live account data).
+    options.sendDefaultPii = false;
+  }, appRunner: runMetaTraderXApp);
 }

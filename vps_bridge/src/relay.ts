@@ -43,7 +43,10 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
       return;
     }
 
-    const message = { type, payload, timestamp: meta.timestamp };
+    // tVpsReceivedMs is Phase 7's t_vps_received hop -- the EA reads it (and
+    // the envelope's own `timestamp`, t_mobile_sent) only off EXECUTE_ORDER,
+    // but it's harmless to include on every forwarded type.
+    const message = { type, payload, timestamp: meta.timestamp, tVpsReceivedMs: meta.vpsReceivedMs };
 
     if (meta.broadcast) {
       const count = tcpBridge.broadcastToAll(message);

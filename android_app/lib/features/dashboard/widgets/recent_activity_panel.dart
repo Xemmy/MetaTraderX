@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/analytics/execution_latency.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/trade_update.dart';
 
@@ -116,12 +117,17 @@ class _ActivityRow extends StatelessWidget {
     };
     final time = DateTime.fromMillisecondsSinceEpoch(update.timestamp);
     final timeLabel = '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+    // Prefer the Phase 7 end-to-end badge (mobile touch -> broker fill) when
+    // the EA could trace it; fall back to the EA-only submit->fill latency
+    // it always reports, so older bridges/EAs without tracing still show
+    // something.
+    final executionBadge = formatExecutionLatencyBadge(update);
     final subtitleParts = <String>[
       if (update.tranche != null) update.tranche!,
       if (update.profit != null && update.profit != 0) 'P/L ${update.profit!.toStringAsFixed(2)}',
       if (update.commission != null && update.commission != 0) 'comm ${update.commission!.toStringAsFixed(2)}',
       if (update.swap != null && update.swap != 0) 'swap ${update.swap!.toStringAsFixed(2)}',
-      if (update.latencyMs != null) '${update.latencyMs}ms',
+      if (executionBadge != null) executionBadge else if (update.latencyMs != null) '${update.latencyMs}ms',
     ];
 
     return Padding(

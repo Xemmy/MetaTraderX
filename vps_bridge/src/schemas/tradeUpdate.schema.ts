@@ -18,5 +18,11 @@ export const tradeUpdateSchema = {
     swap: { type: "number" },
     /** Ms from the EA's own OrderSendAsync submit to this deal, when the EA initiated it (order entry or manual close). Omitted for broker/server-triggered events (TP/SL/trail). */
     latencyMs: { type: "integer", minimum: 0 },
+    /** Phase 7 end-to-end execution trace, see TradeUpdatePayload's doc comment in schemas/types.ts. All optional, present only on a traceable entry fill. */
+    tMobileSentMs: { type: "integer", minimum: 0 },
+    tVpsReceivedMs: { type: "integer", minimum: 0 },
+    tEaReceivedMs: { type: "integer", minimum: 0 },
+    tBrokerFilledMs: { type: "integer", minimum: 0 },
+    executionLatencyMs: { type: "integer", minimum: 0 },
   },
 } as const;

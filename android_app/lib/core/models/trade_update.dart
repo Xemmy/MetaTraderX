@@ -33,6 +33,11 @@ class TradeUpdatePayload {
     this.commission,
     this.swap,
     this.latencyMs,
+    this.tMobileSentMs,
+    this.tVpsReceivedMs,
+    this.tEaReceivedMs,
+    this.tBrokerFilledMs,
+    this.executionLatencyMs,
   });
 
   factory TradeUpdatePayload.fromJson(Map<String, dynamic> json) {
@@ -48,6 +53,11 @@ class TradeUpdatePayload {
       commission: (json['commission'] as num?)?.toDouble(),
       swap: (json['swap'] as num?)?.toDouble(),
       latencyMs: (json['latencyMs'] as num?)?.toInt(),
+      tMobileSentMs: (json['tMobileSentMs'] as num?)?.toInt(),
+      tVpsReceivedMs: (json['tVpsReceivedMs'] as num?)?.toInt(),
+      tEaReceivedMs: (json['tEaReceivedMs'] as num?)?.toInt(),
+      tBrokerFilledMs: (json['tBrokerFilledMs'] as num?)?.toInt(),
+      executionLatencyMs: (json['executionLatencyMs'] as num?)?.toInt(),
     );
   }
 
@@ -71,4 +81,23 @@ class TradeUpdatePayload {
   /// broker/server-triggered events (TP/SL hit, Chandelier trail) that have
   /// no corresponding EA-initiated submit to measure from.
   final int? latencyMs;
+
+  /// Phase 7 end-to-end execution trace (Touch Event -> VPS -> EA -> Broker
+  /// Fill), all epoch-ms. Present only on a traceable EXECUTE_ORDER entry
+  /// fill; null for rejections, closes, and broker/server-triggered events,
+  /// same as [latencyMs]. See core/analytics/execution_latency.dart.
+  final int? tMobileSentMs;
+  final int? tVpsReceivedMs;
+
+  /// Second-resolution only (the EA has no reliable sub-second wall clock)
+  /// -- useful for a rough timeline, not for computing deltas against
+  /// [tMobileSentMs]/[tVpsReceivedMs]. See [executionLatencyMs].
+  final int? tEaReceivedMs;
+  final int? tBrokerFilledMs;
+
+  /// The full pipeline latency behind the "Executed in Nms" badge, computed
+  /// EA-side as (tVpsReceivedMs - tMobileSentMs) + latencyMs -- deliberately
+  /// not tBrokerFilledMs - tMobileSentMs, which would difference a
+  /// millisecond-accurate stamp against a second-resolution one.
+  final int? executionLatencyMs;
 }

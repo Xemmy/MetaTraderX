@@ -96,6 +96,28 @@ export interface TradeUpdatePayload {
   commission?: number;
   swap?: number;
   latencyMs?: number;
+  /**
+   * Phase 7 end-to-end execution trace (Touch Event -> VPS -> EA -> Broker
+   * Fill), all epoch-ms wall-clock timestamps, present only on a tranche
+   * entry fill that originated from an EXECUTE_ORDER the EA could still
+   * correlate by magic (see BridgeEA.mq5's g_pendingExecutionTraces) --
+   * absent for rejections, closes, and broker/server-triggered events the
+   * same way `latencyMs` already is.
+   */
+  tMobileSentMs?: number;
+  tVpsReceivedMs?: number;
+  /** Second-resolution only (MQL5 has no reliable sub-second wall clock) -- diagnostic/timeline use, not for computing deltas against the millisecond-accurate mobile/bridge stamps above. */
+  tEaReceivedMs?: number;
+  /** Same second-resolution caveat as tEaReceivedMs. */
+  tBrokerFilledMs?: number;
+  /**
+   * The full pipeline latency behind the UI's "Executed in Nms" badge.
+   * Computed by the EA as (tVpsReceivedMs - tMobileSentMs) + latencyMs --
+   * NOT tBrokerFilledMs - tMobileSentMs, which would difference a
+   * millisecond-accurate stamp against a second-resolution one. See
+   * BridgeEA.mq5's BuildTradeUpdateJson for the full rationale.
+   */
+  executionLatencyMs?: number;
 }
 
 export interface ClosePositionPayload {

@@ -1,18 +1,10 @@
-type Level = "debug" | "info" | "warn" | "error";
+import pino from "pino";
+import { config } from "./config";
 
-function log(level: Level, scope: string, message: string, meta?: Record<string, unknown>): void {
-  const entry = {
-    ts: new Date().toISOString(),
-    level,
-    scope,
-    message,
-    ...(meta ? { meta } : {}),
-  };
-  const line = JSON.stringify(entry);
-  if (level === "error") console.error(line);
-  else if (level === "warn") console.warn(line);
-  else console.log(line);
-}
+const root = pino({
+  level: config.logging.level,
+  timestamp: pino.stdTimeFunctions.isoTime,
+});
 
 export interface Logger {
   debug: (message: string, meta?: Record<string, unknown>) => void;
@@ -21,11 +13,13 @@ export interface Logger {
   error: (message: string, meta?: Record<string, unknown>) => void;
 }
 
+/** Scoped structured JSON logger (pino) -- `scope` tags every line (e.g. "wss", "tcp", "relay") so log lines can be filtered per subsystem. */
 export function createLogger(scope: string): Logger {
+  const child = root.child({ scope });
   return {
-    debug: (message, meta) => log("debug", scope, message, meta),
-    info: (message, meta) => log("info", scope, message, meta),
-    warn: (message, meta) => log("warn", scope, message, meta),
-    error: (message, meta) => log("error", scope, message, meta),
+    debug: (message, meta) => child.debug(meta ?? {}, message),
+    info: (message, meta) => child.info(meta ?? {}, message),
+    warn: (message, meta) => child.warn(meta ?? {}, message),
+    error: (message, meta) => child.error(meta ?? {}, message),
   };
 }

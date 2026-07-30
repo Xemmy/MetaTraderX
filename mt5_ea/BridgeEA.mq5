@@ -19,13 +19,18 @@
 //     (see vps_bridge/src/tcp/tcpBridge.ts). ACCOUNT_INFO follows immediately after.
 //   - Outbound  : INIT (on connect, see above), ACCOUNT_INFO (on connect), TICK (per changed quote),
 //                 TRADE_UPDATE (fill/partial/close/reject/modify, with
-//                 tranche/profit/commission/swap/latencyMs), BASKET_STATUS
+//                 tranche/profit/commission/swap/latencyMs, and -- on a
+//                 traceable EXECUTE_ORDER entry fill only -- the Phase 7
+//                 end-to-end execution trace tMobileSentMs/tVpsReceivedMs/
+//                 tEaReceivedMs/tBrokerFilledMs/executionLatencyMs), BASKET_STATUS
 //                 (periodic floating P&L snapshot while positions are open),
 //                 PONG (reply to the bridge's heartbeat PING, see below).
-//   - Inbound   : EXECUTE_ORDER, CLOSE_POSITION (manual force-close by
-//                 ticket), SET_GLOBAL_BREAKEVEN (toggle), DEPLOY_STRATEGY_X
-//                 (price-range grid, see StrategyXGrid.mqh), and the Basket &
-//                 Execution Control Tools (see BasketManager.mqh):
+//   - Inbound   : EXECUTE_ORDER (envelope carries the app's `timestamp` as
+//                 t_mobile_sent and the bridge's own `tVpsReceivedMs`, both
+//                 optional/backward-compatible), CLOSE_POSITION (manual
+//                 force-close by ticket), SET_GLOBAL_BREAKEVEN (toggle),
+//                 DEPLOY_STRATEGY_X (price-range grid, see StrategyXGrid.mqh),
+//                 and the Basket & Execution Control Tools (see BasketManager.mqh):
 //                 CANCEL_PENDINGS, CLOSE_ALL, NUKE_ALL, SET_BASKET_TARGET,
 //                 SET_BASKET_EQUITY_TRAIL, SCALE_OUT, SET_TIME_EXIT_RULE --
 //                 all forwarded here from Android by the bridge. PING is a
@@ -215,6 +220,22 @@ struct PendingSubmit
 PendingSubmit g_pendingEntrySubmits[];
 PendingSubmit g_pendingCloseSubmits[];
 #define PENDING_SUBMIT_STALE_MS 30000
+
+//--- Phase 7 end-to-end execution trace (Touch Event -> VPS -> EA -> Broker
+// Fill) ------------------------------------------------------------------
+// Keyed by magic, same lifetime/staleness rules as g_pendingEntrySubmits
+// above (a separate array rather than extra PendingSubmit fields, since
+// only EXECUTE_ORDER-originated entries carry a trace -- grid legs and
+// manual closes never populate this one).
+struct ExecutionTrace
+{
+   long key;
+   long tMobileSentMs;
+   long tVpsReceivedMs;
+   long tEaReceivedMs;
+   uint recordedTick;
+};
+ExecutionTrace g_pendingExecutionTraces[];
 
 //--- socket state -------------------------------------------------------------
 int    g_socket = INVALID_HANDLE;
@@ -502,7 +523,17 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
    {
       AddTranche(groupId, trancheIdx, positionId);
       long latency = TakePendingEntryLatency(magic, GetTickCount());
-      SendTradeUpdate(orderId, (long)positionId, "FILLED", price, volume, tranche, dealProfit, dealCommission, dealSwap, latency);
+
+      // Phase 7: t_broker_filled is stamped right here, the earliest point
+      // this deal is known about; combined with whatever trace was recorded
+      // at submit time (SendTrancheAsync), this closes the loop on the
+      // Touch Event -> VPS -> EA -> Broker Fill pipeline.
+      long tMobileSentMs = -1, tVpsReceivedMs = -1, tEaReceivedMs = -1, tBrokerFilledMs = -1;
+      if(TakeExecutionTrace(magic, tMobileSentMs, tVpsReceivedMs, tEaReceivedMs))
+         tBrokerFilledMs = EpochMillis();
+
+      SendTradeUpdate(orderId, (long)positionId, "FILLED", price, volume, tranche, dealProfit, dealCommission, dealSwap, latency,
+                       tMobileSentMs, tVpsReceivedMs, tEaReceivedMs, tBrokerFilledMs);
    }
    else if(entry == DEAL_ENTRY_OUT || entry == DEAL_ENTRY_OUT_BY)
    {
@@ -750,7 +781,19 @@ void HandleIncomingMessage(const string &line)
          Print("BridgeEA: EXECUTE_ORDER missing payload object: ", line);
          return;
       }
-      HandleExecuteOrder(payload);
+      // Phase 7 end-to-end execution trace (Touch Event -> VPS -> EA -> Broker
+      // Fill): t_mobile_sent is the app's own signed-envelope timestamp
+      // (HMAC-verified by the bridge, so it's already trustworthy by the
+      // time it reaches here); t_vps_received is stamped by the bridge right
+      // after that verification (relay.ts); t_ea_received is stamped here,
+      // the moment this line was handed off by PollSocket. All three are
+      // epoch-ms wall clock (see EpochMillis) -- absent (-1) only if the
+      // bridge is old enough not to send them yet.
+      double tMobileSentD = -1, tVpsReceivedD = -1;
+      JsonExtractNumber(line, "timestamp", tMobileSentD);
+      JsonExtractNumber(line, "tVpsReceivedMs", tVpsReceivedD);
+      long tEaReceivedMs = EpochMillis();
+      HandleExecuteOrder(payload, (long)tMobileSentD, (long)tVpsReceivedD, tEaReceivedMs);
    }
    else if(type == "CLOSE_POSITION")
    {
@@ -934,7 +977,7 @@ void HandleSetGlobalBreakeven(const string &payloadJson)
    PrintFormat("BridgeEA: Global Basket Breakeven %s", enabled ? "ENABLED" : "disabled");
 }
 
-void HandleExecuteOrder(const string &payloadJson)
+void HandleExecuteOrder(const string &payloadJson, long tMobileSentMs = -1, long tVpsReceivedMs = -1, long tEaReceivedMs = -1)
 {
    string orderId, symbolName, side, comment;
    double volumeField, stopLoss, takeProfit;
@@ -974,14 +1017,16 @@ void HandleExecuteOrder(const string &payloadJson)
       return;
    }
 
-   OpenTrancheGroup(orderId, symbolName, side, volumeField, stopLoss, hasTP, takeProfit, comment);
+   OpenTrancheGroup(orderId, symbolName, side, volumeField, stopLoss, hasTP, takeProfit, comment,
+                     tMobileSentMs, tVpsReceivedMs, tEaReceivedMs);
 }
 
 //+------------------------------------------------------------------+
 //| Multi-tranche async execution                                    |
 //+------------------------------------------------------------------+
 void OpenTrancheGroup(string orderId, string symbolName, string side, double riskInput, double stopLoss,
-                       bool hasTP, double takeProfit, string comment)
+                       bool hasTP, double takeProfit, string comment,
+                       long tMobileSentMs = -1, long tVpsReceivedMs = -1, long tEaReceivedMs = -1)
 {
    if(!MQLInfoInteger(MQL_TRADE_ALLOWED))
    {
@@ -1040,15 +1085,19 @@ void OpenTrancheGroup(string orderId, string symbolName, string side, double ris
    // Fired back-to-back via OrderSendAsync (non-blocking) so all tranches reach
    // the trade server as close to simultaneously as the API allows.
    if(lotsA >= minVol)
-      SendTrancheAsync(groupId, 0, symbolName, orderType, lotsA, stopLoss, tp1, "A-Scalp", comment, orderId);
+      SendTrancheAsync(groupId, 0, symbolName, orderType, lotsA, stopLoss, tp1, "A-Scalp", comment, orderId,
+                        tMobileSentMs, tVpsReceivedMs, tEaReceivedMs);
    if(lotsB >= minVol)
-      SendTrancheAsync(groupId, 1, symbolName, orderType, lotsB, stopLoss, tp2, "B-Structure", comment, orderId);
+      SendTrancheAsync(groupId, 1, symbolName, orderType, lotsB, stopLoss, tp2, "B-Structure", comment, orderId,
+                        tMobileSentMs, tVpsReceivedMs, tEaReceivedMs);
    if(lotsC >= minVol)
-      SendTrancheAsync(groupId, 2, symbolName, orderType, lotsC, stopLoss, 0.0, "C-Runner", comment, orderId);
+      SendTrancheAsync(groupId, 2, symbolName, orderType, lotsC, stopLoss, 0.0, "C-Runner", comment, orderId,
+                        tMobileSentMs, tVpsReceivedMs, tEaReceivedMs);
 }
 
 bool SendTrancheAsync(int groupId, int trancheIdx, string symbolName, ENUM_ORDER_TYPE type, double lots,
-                       double sl, double tp, string label, string userComment, string orderId)
+                       double sl, double tp, string label, string userComment, string orderId,
+                       long tMobileSentMs = -1, long tVpsReceivedMs = -1, long tEaReceivedMs = -1)
 {
    MqlTradeRequest req;
    MqlTradeResult  res;
@@ -1071,6 +1120,8 @@ bool SendTrancheAsync(int groupId, int trancheIdx, string symbolName, ENUM_ORDER
    req.type_time    = ORDER_TIME_GTC;
 
    RecordPendingEntrySubmit((long)req.magic, GetTickCount());
+   if(tMobileSentMs >= 0)
+      RecordExecutionTrace((long)req.magic, tMobileSentMs, tVpsReceivedMs, tEaReceivedMs, GetTickCount());
 
    if(!OrderSendAsync(req, res))
    {
@@ -1536,6 +1587,55 @@ void PruneStalePending(PendingSubmit &arr[], uint nowMs)
 }
 
 //+------------------------------------------------------------------+
+//| Phase 7 execution-trace bookkeeping (see ExecutionTrace above)    |
+//+------------------------------------------------------------------+
+void RecordExecutionTrace(long magic, long tMobileSentMs, long tVpsReceivedMs, long tEaReceivedMs, uint nowMs)
+{
+   PruneStaleExecutionTraces(nowMs);
+   int n = ArraySize(g_pendingExecutionTraces);
+   ArrayResize(g_pendingExecutionTraces, n + 1);
+   g_pendingExecutionTraces[n].key = magic;
+   g_pendingExecutionTraces[n].tMobileSentMs = tMobileSentMs;
+   g_pendingExecutionTraces[n].tVpsReceivedMs = tVpsReceivedMs;
+   g_pendingExecutionTraces[n].tEaReceivedMs = tEaReceivedMs;
+   g_pendingExecutionTraces[n].recordedTick = nowMs;
+}
+
+// Returns false (leaving the out-params untouched) if no trace was recorded
+// for this magic, e.g. a grid leg or an order placed before the bridge sent
+// trace timestamps.
+bool TakeExecutionTrace(long magic, long &outTMobileSentMs, long &outTVpsReceivedMs, long &outTEaReceivedMs)
+{
+   for(int i = 0; i < ArraySize(g_pendingExecutionTraces); i++)
+   {
+      if(g_pendingExecutionTraces[i].key == magic)
+      {
+         outTMobileSentMs = g_pendingExecutionTraces[i].tMobileSentMs;
+         outTVpsReceivedMs = g_pendingExecutionTraces[i].tVpsReceivedMs;
+         outTEaReceivedMs = g_pendingExecutionTraces[i].tEaReceivedMs;
+         int last = ArraySize(g_pendingExecutionTraces) - 1;
+         g_pendingExecutionTraces[i] = g_pendingExecutionTraces[last];
+         ArrayResize(g_pendingExecutionTraces, last);
+         return true;
+      }
+   }
+   return false;
+}
+
+void PruneStaleExecutionTraces(uint nowMs)
+{
+   for(int i = ArraySize(g_pendingExecutionTraces) - 1; i >= 0; i--)
+   {
+      if(nowMs - g_pendingExecutionTraces[i].recordedTick > PENDING_SUBMIT_STALE_MS)
+      {
+         int last = ArraySize(g_pendingExecutionTraces) - 1;
+         g_pendingExecutionTraces[i] = g_pendingExecutionTraces[last];
+         ArrayResize(g_pendingExecutionTraces, last);
+      }
+   }
+}
+
+//+------------------------------------------------------------------+
 //| Outbound message builders                                         |
 //+------------------------------------------------------------------+
 string BuildEnvelope(string type, string payloadJson)
@@ -1580,13 +1680,16 @@ void SendTickUpdate(string symbol, double bid, double ask, int spreadPoints)
 }
 
 void SendTradeUpdate(string orderId, long ticket, string status, double price, double volume,
-                      string tranche = "", double profit = 0.0, double commission = 0.0, double swap = 0.0, long latencyMs = -1)
+                      string tranche = "", double profit = 0.0, double commission = 0.0, double swap = 0.0, long latencyMs = -1,
+                      long tMobileSentMs = -1, long tVpsReceivedMs = -1, long tEaReceivedMs = -1, long tBrokerFilledMs = -1)
 {
-   SendLine(BuildEnvelope("TRADE_UPDATE", BuildTradeUpdateJson(orderId, ticket, status, price, volume, tranche, profit, commission, swap, latencyMs)));
+   SendLine(BuildEnvelope("TRADE_UPDATE", BuildTradeUpdateJson(orderId, ticket, status, price, volume, tranche, profit, commission, swap, latencyMs,
+                                                                tMobileSentMs, tVpsReceivedMs, tEaReceivedMs, tBrokerFilledMs)));
 }
 
 string BuildTradeUpdateJson(string orderId, long ticket, string status, double price, double volume,
-                             string tranche, double profit, double commission, double swap, long latencyMs)
+                             string tranche, double profit, double commission, double swap, long latencyMs,
+                             long tMobileSentMs = -1, long tVpsReceivedMs = -1, long tEaReceivedMs = -1, long tBrokerFilledMs = -1)
 {
    string json = StringFormat(
       "{\"orderId\":\"%s\",\"ticket\":%d,\"status\":\"%s\",\"price\":%s,\"volume\":%s,\"timestamp\":%d",
@@ -1598,6 +1701,32 @@ string BuildTradeUpdateJson(string orderId, long ticket, string status, double p
                          DoubleToString(profit, 2), DoubleToString(commission, 2), DoubleToString(swap, 2));
    if(latencyMs >= 0)
       json += StringFormat(",\"latencyMs\":%d", latencyMs);
+
+   // Phase 7 end-to-end execution trace -- present only on a traceable
+   // entry fill (see OnTradeTransaction/SendTrancheAsync). The raw stamps
+   // are included whenever known, but executionLatencyMs is deliberately
+   // NOT tBrokerFilledMs - tMobileSentMs: tEaReceivedMs/tBrokerFilledMs come
+   // from EpochMillis(), which is only second-resolution (MQL5 has no
+   // reliable sub-second wall clock), so differencing them against the
+   // app's/bridge's millisecond-accurate Date.now() timestamps can be off
+   // by up to a second, occasionally even negative. Instead: the
+   // millisecond-accurate mobile->bridge hop (both real OS wall clocks)
+   // plus this EA's own already-millisecond-accurate submit->fill
+   // measurement (latencyMs, GetTickCount-based -- see
+   // TakePendingEntryLatency) together cover the same touch-to-fill span
+   // without ever differencing against this EA's coarse wall clock.
+   if(tMobileSentMs >= 0)
+   {
+      json += StringFormat(",\"tMobileSentMs\":%d", tMobileSentMs);
+      if(tVpsReceivedMs >= 0)
+         json += StringFormat(",\"tVpsReceivedMs\":%d", tVpsReceivedMs);
+      if(tEaReceivedMs >= 0)
+         json += StringFormat(",\"tEaReceivedMs\":%d", tEaReceivedMs);
+      if(tBrokerFilledMs >= 0)
+         json += StringFormat(",\"tBrokerFilledMs\":%d", tBrokerFilledMs);
+      if(tVpsReceivedMs >= 0 && latencyMs >= 0)
+         json += StringFormat(",\"executionLatencyMs\":%d", (int)((tVpsReceivedMs - tMobileSentMs) + latencyMs));
+   }
    json += "}";
    return json;
 }

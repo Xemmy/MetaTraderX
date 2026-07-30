@@ -32,6 +32,17 @@ export const config = {
   heartbeat: {
     intervalMs: Number(process.env.HEARTBEAT_INTERVAL_MS ?? 3000),
   },
+  logging: {
+    // pino level name: "debug" | "info" | "warn" | "error" (also accepts
+    // "trace"/"fatal"/"silent", pino's full level set).
+    level: process.env.LOG_LEVEL ?? (isProd ? "info" : "debug"),
+  },
+  sentry: {
+    // Unset disables Sentry entirely (index.ts skips Sentry.init) -- error
+    // reporting is opt-in via deployment config, never required to run the
+    // bridge locally.
+    dsn: process.env.SENTRY_DSN,
+  },
   risk: {
     // Hard ceiling on DEPLOY_STRATEGY_X's totalRiskPercent, enforced by the
     // bridge independent of (and in addition to) the EA's own hard lot cap

@@ -27,4 +27,17 @@ class AppConfig {
 
   static const Duration initialReconnectDelay = Duration(seconds: 1);
   static const Duration maxReconnectDelay = Duration(seconds: 15);
+
+  /// Sentry DSN for crash/error reporting (Phase 7). Not a private secret in
+  /// the same sense as [hmacSecret] -- a DSN only lets a client *submit*
+  /// events, not read a project's data -- but it's still project-specific
+  /// and build-environment-specific, so it's supplied the same way: via
+  /// --dart-define, never hardcoded. Empty disables Sentry entirely
+  /// (main.dart skips SentryFlutter.init).
+  static const String sentryDsn = String.fromEnvironment('SENTRY_DSN');
+
+  static const String sentryEnvironment = String.fromEnvironment(
+    'SENTRY_ENVIRONMENT',
+    defaultValue: 'development',
+  );
 }

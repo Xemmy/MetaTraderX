@@ -59,6 +59,10 @@ dependencies:
   # only -- TradingView's feed, not the broker's; needs internet)
   webview_flutter: ^4.13.1
 
+  # Crash/error reporting (Phase 7). Opt-in via --dart-define=SENTRY_DSN=...;
+  # main.dart skips initialization entirely when unset.
+  sentry_flutter: ^9.26.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
