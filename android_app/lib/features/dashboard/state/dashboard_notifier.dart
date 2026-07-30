@@ -234,6 +234,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     double? takeProfit,
     String? comment,
     bool broadcast = false,
+    double? price,
   }) {
     final orderId = _nonceGenerator.generate();
     final payload = ExecuteOrderPayload(
@@ -244,6 +245,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       stopLoss: stopLoss,
       takeProfit: takeProfit,
       comment: comment,
+      price: price,
     );
     final sent = _webSocketService.sendExecuteOrder(
       payload.toJson(),

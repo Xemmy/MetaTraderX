@@ -14,6 +14,8 @@ export default defineConfig({
       TCP_HOST: "127.0.0.1",
       TCP_PORT: "15599",
       MAX_GRID_RISK_PERCENT: "10",
+      MAX_SLIPPAGE_PIPS: "10",
+      MAX_DRAWDOWN_PERCENT: "5",
     },
   },
 });

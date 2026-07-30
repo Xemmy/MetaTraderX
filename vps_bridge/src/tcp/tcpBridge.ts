@@ -16,6 +16,8 @@ interface TerminalConnection {
   buffer: string;
   accountId?: string;
   broker?: string;
+  /** Cleared on each heartbeat PING, set back on the terminal's PONG reply -- mirrors WsRelayServer's client isAlive tracking. */
+  isAlive: boolean;
 }
 
 /**
@@ -43,6 +45,7 @@ export class TcpBridgeServer {
   private disconnectedHandler?: TerminalDisconnectedHandler;
   private reconnectDelay = RECONNECT_BASE_DELAY_MS;
   private reconnectTimer?: NodeJS.Timeout;
+  private heartbeatTimer?: NodeJS.Timeout;
   private stopped = false;
 
   onMessage(handler: TcpMessageHandler): void {
@@ -60,11 +63,13 @@ export class TcpBridgeServer {
   start(): void {
     this.stopped = false;
     this.listen();
+    this.startHeartbeat();
   }
 
   stop(): void {
     this.stopped = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     for (const conn of this.activeTerminals.values()) conn.socket.destroy();
     this.activeTerminals.clear();
     this.server?.close();
@@ -124,6 +129,32 @@ export class TcpBridgeServer {
     });
   }
 
+  /**
+   * EA Safety/Bridge Safety disconnect watchdog (CLAUDE.md Phase 6): pings
+   * every registered terminal every config.heartbeat.intervalMs (default
+   * 3s, matching WsRelayServer's own WSS heartbeat cadence) and destroys
+   * the socket of any terminal that didn't PONG since the previous ping --
+   * a silently dead TCP connection (no close/error event, just a black
+   * hole) would otherwise sit in active_terminals forever, forwarding
+   * commands into the void. Destroying the socket fires its own "close"
+   * handler, which unregisters the terminal and lets the EA's own
+   * ConnectBridge/TryReconnect loop re-establish a fresh connection.
+   */
+  private startHeartbeat(): void {
+    this.heartbeatTimer = setInterval(() => {
+      for (const [accountId, conn] of this.activeTerminals) {
+        if (conn.socket.destroyed) continue;
+        if (!conn.isAlive) {
+          logger.warn("Terminating unresponsive EA terminal (missed heartbeat)", { accountId });
+          conn.socket.destroy();
+          continue;
+        }
+        conn.isAlive = false;
+        conn.socket.write(`${JSON.stringify({ type: "PING" })}\n`);
+      }
+    }, config.heartbeat.intervalMs);
+  }
+
   private scheduleRestart(): void {
     if (this.stopped) return;
     this.server?.close();
@@ -134,7 +165,7 @@ export class TcpBridgeServer {
   }
 
   private handleEaConnection(socket: Socket): void {
-    const conn: TerminalConnection = { socket, buffer: "" };
+    const conn: TerminalConnection = { socket, buffer: "", isAlive: true };
     socket.setKeepAlive(true, 5000);
     socket.setNoDelay(true);
     logger.info("EA socket connected, awaiting INIT", {
@@ -190,6 +221,11 @@ export class TcpBridgeServer {
       return;
     }
 
+    if (isPong(message)) {
+      conn.isAlive = true;
+      return;
+    }
+
     this.messageHandler?.(conn.accountId, message);
   }
 
@@ -223,4 +259,9 @@ function isInitHandshake(value: unknown): value is InitHandshake {
     (typeof candidate.account_id === "number" || typeof candidate.account_id === "string") &&
     typeof candidate.broker === "string"
   );
+}
+
+/** The EA's heartbeat reply to our PING (see startHeartbeat) -- consumed here, never forwarded to messageHandler. */
+function isPong(value: unknown): boolean {
+  return typeof value === "object" && value !== null && (value as Record<string, unknown>).type === "PONG";
 }

@@ -99,15 +99,25 @@ runs in-process against ephemeral TCP ports:
   request, missing/zero/negative account balance (must not be treated as "no cash at risk"), and
   the cash-at-risk floating-point epsilon tolerance. Runs against a fixed
   `MAX_GRID_RISK_PERCENT=10` set in `vitest.config.ts`'s `test.env`, not whatever's in your `.env`.
+- `test/slippageGuard.test.ts` — boundary cases for the max-slippage guard: at/past the pip
+  threshold, a grossly stale price, and fail-open behavior when the submitted price, cached tick,
+  or symbol pip size is missing (or the pip size is zero/invalid). Also covers `pipSizeFromDigits`
+  against BridgeEA.mq5's `PipSize()` cases (3/5-digit vs. 2/4-digit symbols). Runs against a fixed
+  `MAX_SLIPPAGE_PIPS=10` set in `vitest.config.ts`'s `test.env`.
+- `test/drawdownGuard.test.ts` — boundary cases for the max-drawdown guard: at/past the percent
+  cap, a severe drawdown, positive/zero floating P&L (never blocked), and fail-open behavior when
+  floating P&L or account balance is missing or non-positive. Runs against a fixed
+  `MAX_DRAWDOWN_PERCENT=5` set in `vitest.config.ts`'s `test.env`.
 - `test/deployStrategyXSchema.test.ts` — wire-level Ajv boundary checks upstream of
   `gridRiskGuard.ts`: `gridLevels` at/past its 2–20 bound (the actual "grid overload" reject),
   `totalRiskPercent` at/past its schema bound, zero/negative prices and risk percent, invalid
   `direction`, unknown fields, and the `EXECUTE_ORDER` "no stop loss" rejection.
 
-`vitest.config.ts`'s `test.env` sets `TCP_HOST`/`TCP_PORT`/`HMAC_SECRET`/`MAX_GRID_RISK_PERCENT`
-before any test file's modules are evaluated -- `config.ts` reads `process.env` once at import
-time, and ES module imports are hoisted ahead of any in-file `process.env.X = ...` assignment, so
-setting them anywhere other than here would silently have no effect.
+`vitest.config.ts`'s `test.env` sets `TCP_HOST`/`TCP_PORT`/`HMAC_SECRET`/`MAX_GRID_RISK_PERCENT`/
+`MAX_SLIPPAGE_PIPS`/`MAX_DRAWDOWN_PERCENT` before any test file's modules are evaluated --
+`config.ts` reads `process.env` once at import time, and ES module imports are hoisted ahead of any
+in-file `process.env.X = ...` assignment, so setting them anywhere other than here would silently
+have no effect.
 
 - `test/hmac.test.ts` — `computeSignature`/`verifySignedEnvelope` directly: tamper detection
   (payload, type, wrong secret), the timestamp skew boundary (accepted exactly at it, rejected a
@@ -150,7 +160,7 @@ Every message is a signed envelope:
 The bridge replies with `{"type":"ACK","ackType":"...","timestamp":...}` on success or
 `{"type":"ERROR","code":"...","detail":"...","timestamp":...}` on rejection (`INVALID_JSON`,
 `INVALID_ENVELOPE`, `REPLAY_DETECTED`, `SIGNATURE_INVALID`, `INVALID_PAYLOAD`,
-`GRID_RISK_EXCEEDED`).
+`GRID_RISK_EXCEEDED`, `DRAWDOWN_LIMIT_EXCEEDED`, `SLIPPAGE_EXCEEDED`).
 
 The server pings each client every `HEARTBEAT_INTERVAL_MS` (default 3000ms) and terminates any
 connection that misses a pong.
@@ -166,7 +176,12 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
   reconnecting after the EA has already been up for a while) still gets the current snapshot
   instead of waiting indefinitely for the EA to happen to reconnect.
 - `EXECUTE_ORDER` — order request; `stopLoss` is a required field, rejected by the bridge before
-  it ever reaches the EA (`executeOrder.schema.ts`)
+  it ever reaches the EA (`executeOrder.schema.ts`). Optional `price` (the client's observed price
+  at submit time) feeds `src/risk/slippageGuard.ts`'s max-slippage check: rejected with
+  `SLIPPAGE_EXCEEDED` if it's drifted more than `MAX_SLIPPAGE_PIPS` pips from the account's latest
+  cached `TICK` for the same symbol (pip size derived from that account's cached `ACCOUNT_INFO`
+  `symbol.point`/`digits`). Skipped entirely (fails open) if any of those are missing -- no
+  `price` sent, no live tick cached yet, or a tick for a different symbol.
 - `TRADE_UPDATE` — fill/close/modify events relayed from the EA back to Android
   (`tradeUpdate.schema.ts`). Not cached/replayed -- it's a one-off event log, so replaying an old
   one on connect would misleadingly look like a brand new fill/close.
@@ -206,6 +221,15 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     per grid (see `mt5_ea/README.md`). Whether the deployId names a live grid is an EA-side check,
     same split as `MODIFY_SL_TP` above. Single-`accountId` routing only, never `broadcast`.
 
+### Max-drawdown guard
+
+`src/risk/drawdownGuard.ts` hard-blocks `EXECUTE_ORDER` and `DEPLOY_STRATEGY_X` for an account
+whose latest cached `BASKET_STATUS.totalFloatingPnl` is a loss exceeding `MAX_DRAWDOWN_PERCENT` of
+its latest cached `ACCOUNT_INFO.balance` — rejected with `DRAWDOWN_LIMIT_EXCEEDED`, checked before
+`GRID_RISK_EXCEEDED`/`SLIPPAGE_EXCEEDED`. Fails open (allowed) until both a `BASKET_STATUS` and an
+`ACCOUNT_INFO` have been cached for that account, same "skip rather than guess" stance every other
+risk guard here takes on missing data.
+
 ### TCP bridge (bridge <-> MT5 EA)
 
 The bridge listens on `127.0.0.1:5555` (loopback only, no TLS/HMAC — trust boundary is the local
@@ -215,3 +239,12 @@ here; anything the EA sends is broadcast back out to connected Android clients a
 
 If the listener fails to bind it retries with exponential backoff (1s up to 15s). If the EA
 disconnects, the bridge simply accepts its next reconnection.
+
+The bridge also pings every registered terminal every `HEARTBEAT_INTERVAL_MS` (same interval as
+the WSS heartbeat above) and destroys the socket of any terminal that didn't reply `PONG` since the
+previous ping — a silently dead TCP connection (no `close`/`error` event, just a black hole) would
+otherwise sit in `active_terminals` forever. Destroying the socket fires the normal disconnect path,
+so the EA's own `ConnectBridge`/`TryReconnect` loop re-establishes a fresh connection. See
+`mt5_ea/README.md`'s Disconnect Watchdog section for the EA's own side of this: it treats *any*
+inbound message (including this `PING`) as proof of a live link, and cancels its own pending orders
+if nothing arrives for 15s even though its socket may still report connected.

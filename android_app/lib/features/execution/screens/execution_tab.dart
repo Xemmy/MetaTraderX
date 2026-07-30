@@ -464,6 +464,10 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
       takeProfit: takeProfitPrice,
       comment: _commentController.text.trim().isEmpty ? null : _commentController.text.trim(),
       broadcast: _broadcast,
+      // The live price we observed at submit time -- lets the bridge's
+      // max-slippage guard reject a stale order (CLAUDE.md Phase 6). Null
+      // when there's no live tick yet, which just skips that guard.
+      price: market == null ? null : (_side == OrderSide.buy ? market.ask : market.bid),
     );
     if (!context.mounted) return;
     setState(() => _submitting = false);

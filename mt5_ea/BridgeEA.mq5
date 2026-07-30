@@ -20,14 +20,30 @@
 //   - Outbound  : INIT (on connect, see above), ACCOUNT_INFO (on connect), TICK (per changed quote),
 //                 TRADE_UPDATE (fill/partial/close/reject/modify, with
 //                 tranche/profit/commission/swap/latencyMs), BASKET_STATUS
-//                 (periodic floating P&L snapshot while positions are open).
+//                 (periodic floating P&L snapshot while positions are open),
+//                 PONG (reply to the bridge's heartbeat PING, see below).
 //   - Inbound   : EXECUTE_ORDER, CLOSE_POSITION (manual force-close by
 //                 ticket), SET_GLOBAL_BREAKEVEN (toggle), DEPLOY_STRATEGY_X
 //                 (price-range grid, see StrategyXGrid.mqh), and the Basket &
 //                 Execution Control Tools (see BasketManager.mqh):
 //                 CANCEL_PENDINGS, CLOSE_ALL, NUKE_ALL, SET_BASKET_TARGET,
 //                 SET_BASKET_EQUITY_TRAIL, SCALE_OUT, SET_TIME_EXIT_RULE --
-//                 all forwarded here from Android by the bridge.
+//                 all forwarded here from Android by the bridge. PING is a
+//                 lightweight heartbeat the bridge sends every
+//                 config.heartbeat.intervalMs (vps_bridge/src/tcp/tcpBridge.ts,
+//                 default 3s) to every connected terminal; this EA answers
+//                 with PONG and, independent of that, treats ANY inbound
+//                 message (including PING) as proof the bridge link is
+//                 alive. If nothing at all arrives for InpWatchdogDisconnectSec
+//                 (default 15s -- CLAUDE.md Phase 6 disconnect watchdog),
+//                 CheckBridgeWatchdog optionally cancels this EA's own
+//                 pending orders (e.g. unfilled Strategy X Grid legs) so a
+//                 silently dead link -- socket still reports "connected" but
+//                 the bridge process is gone/unreachable -- can't leave a
+//                 grid deploying blind. This is independent of, and in
+//                 addition to, ConnectBridge/TryReconnect's own socket-level
+//                 reconnect loop, which only fires once the OS actually
+//                 reports the socket as closed/erroring.
 //
 // EXECUTE_ORDER.volume is treated as Risk % of account balance (0-100), not
 // a raw lot size (matches the schema's `maximum: 100` bound and the "dynamic
@@ -97,6 +113,11 @@ input int    InpSocketPollMs        = 100;          // OnTimer poll interval (ms
 input int    InpSocketTimeoutMs     = 1000;         // SocketConnect/SocketRead timeout (ms)
 input int    InpReconnectBaseMs     = 1000;         // reconnect backoff start (ms)
 input int    InpReconnectMaxMs      = 15000;        // reconnect backoff cap (ms)
+
+input group "=== Disconnect Watchdog ==="
+input bool   InpWatchdogEnabled            = true;  // watch for a silent (non-erroring) bridge link
+input int    InpWatchdogDisconnectSec      = 15;    // seconds without any inbound bridge message (incl. PING) before tripping
+input bool   InpWatchdogAutoCancelPending  = true;  // auto-cancel this EA's pending orders (e.g. unfilled grid legs) when tripped
 
 input group "=== Risk & Position Sizing ==="
 input bool   InpVolumeIsRiskPercent = true;         // EXECUTE_ORDER.volume is Risk % (else literal lots)
@@ -202,6 +223,10 @@ int    g_reconnectDelayMs = 1000;
 uint   g_lastConnectAttemptTick = 0;
 uint   g_lastChandelierCheckTick = 0;
 uint   g_lastBasketStatusTick = 0;
+
+//--- disconnect watchdog state (see CheckBridgeWatchdog) --------------------
+uint   g_lastBridgeRxTick = 0;     // GetTickCount() of the last inbound bridge message of ANY kind (incl. PING)
+bool   g_watchdogTripped  = false; // latched per outage so a sustained silence doesn't re-cancel every OnTimer tick
 
 double g_lastBid = 0.0, g_lastAsk = 0.0;
 
@@ -351,6 +376,8 @@ int OnInit()
    g_lastBasketStatusTick = GetTickCount();
    g_lastBid = 0.0;
    g_lastAsk = 0.0;
+   g_lastBridgeRxTick = 0;
+   g_watchdogTripped = false;
 
    g_globalBE.Init(InpGlobalBEEnabledDefault, InpGlobalBEThresholdMoney);
    g_basketTarget.Init(InpBasketTargetEnabledDefault, InpBasketTargetMoneyDefault);
@@ -413,7 +440,10 @@ void OnTick()
 void OnTimer()
 {
    if(!IsTesterMode())
+   {
       PollSocket();
+      CheckBridgeWatchdog();
+   }
 
    uint now = GetTickCount();
    if(now - g_lastChandelierCheckTick >= (uint)(InpChandelierCheckSec * 1000))
@@ -644,6 +674,35 @@ void PollSocket()
    }
 }
 
+// Fires when nothing at all has arrived from the bridge -- not even a
+// heartbeat PING -- for InpWatchdogDisconnectSec, even though the socket
+// itself may still report connected (a silently dead/unreachable bridge
+// process, not a socket-level close TryReconnect would already catch).
+// Latched via g_watchdogTripped so a sustained outage only cancels pendings
+// once; HandleIncomingMessage clears the latch the moment the link recovers,
+// re-arming it for the next outage.
+void CheckBridgeWatchdog()
+{
+   if(!InpWatchdogEnabled || g_lastBridgeRxTick == 0 || g_watchdogTripped)
+      return;
+
+   uint now = GetTickCount();
+   if(now - g_lastBridgeRxTick < (uint)(InpWatchdogDisconnectSec * 1000))
+      return;
+
+   g_watchdogTripped = true;
+   if(InpWatchdogAutoCancelPending)
+   {
+      int n = CancelAllPendingOrders();
+      PrintFormat("BridgeEA: Watchdog - no bridge heartbeat for over %d sec, cancelling %d pending order(s)",
+                  InpWatchdogDisconnectSec, n);
+   }
+   else
+   {
+      PrintFormat("BridgeEA: Watchdog - no bridge heartbeat for over %d sec (auto-cancel disabled)", InpWatchdogDisconnectSec);
+   }
+}
+
 bool SendLine(const string json)
 {
    if(g_socket == INVALID_HANDLE || !SocketIsConnected(g_socket))
@@ -666,6 +725,12 @@ bool SendLine(const string json)
 //+------------------------------------------------------------------+
 void HandleIncomingMessage(const string &line)
 {
+   // Any successfully parsed inbound message -- including the bridge's own
+   // heartbeat PING -- proves the bridge link is alive. See
+   // CheckBridgeWatchdog for what happens when this goes stale.
+   g_lastBridgeRxTick = GetTickCount();
+   g_watchdogTripped = false;
+
    string type;
    if(!JsonExtractString(line, "type", type))
    {
@@ -673,7 +738,11 @@ void HandleIncomingMessage(const string &line)
       return;
    }
 
-   if(type == "EXECUTE_ORDER")
+   if(type == "PING")
+   {
+      SendPong();
+   }
+   else if(type == "EXECUTE_ORDER")
    {
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
@@ -1477,6 +1546,13 @@ string BuildEnvelope(string type, string payloadJson)
 void SendAccountInfo()
 {
    SendLine(BuildEnvelope("ACCOUNT_INFO", BuildAccountInfoJson()));
+}
+
+// Heartbeat reply to the bridge's PING (see HandleIncomingMessage and the
+// wire-protocol comment at the top of this file).
+void SendPong()
+{
+   SendLine(BuildEnvelope("PONG", "{}"));
 }
 
 // Initialization handshake (CLAUDE.md "multi-account routing"): the very

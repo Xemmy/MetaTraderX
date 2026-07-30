@@ -7,8 +7,17 @@ import { createLogger } from "../logger";
 import { verifySignedEnvelope, type SignedEnvelope } from "../security/hmac";
 import { NonceCache } from "../security/nonceCache";
 import { validateEnvelopeShape, validatePayloadForType } from "../schemas/validator";
-import type { AccountInfoPayload, DeployStrategyXPayload, MessageType } from "../schemas/types";
+import type {
+  AccountInfoPayload,
+  BasketStatusPayload,
+  DeployStrategyXPayload,
+  ExecuteOrderPayload,
+  MessageType,
+  TickPayload,
+} from "../schemas/types";
 import { checkGridRisk } from "../risk/gridRiskGuard";
+import { checkSlippage, pipSizeFromDigits } from "../risk/slippageGuard";
+import { checkDrawdown } from "../risk/drawdownGuard";
 
 const logger = createLogger("wss");
 
@@ -50,8 +59,17 @@ export class WsRelayServer {
    */
   private readonly lastAccountInfoByAccount = new Map<string, unknown>();
 
-  /** Balance from the last cached ACCOUNT_INFO per account_id, used by the DEPLOY_STRATEGY_X risk guard. */
+  /** Balance from the last cached ACCOUNT_INFO per account_id, used by the DEPLOY_STRATEGY_X risk guard and the drawdown guard. */
   private readonly lastBalanceByAccount = new Map<string, number>();
+
+  /** Symbol point/digits from the last cached ACCOUNT_INFO per account_id, used by the max-slippage guard to size a pip. */
+  private readonly lastSymbolMetaByAccount = new Map<string, { point: number; digits: number }>();
+
+  /** Latest TICK (bid/ask for whichever symbol it was reported for) per account_id, used by the max-slippage guard. */
+  private readonly lastTickByAccount = new Map<string, { symbol: string; bid: number; ask: number }>();
+
+  /** Latest BASKET_STATUS.totalFloatingPnl per account_id, used by the max-drawdown guard. */
+  private readonly lastFloatingPnlByAccount = new Map<string, number>();
 
   constructor() {
     this.httpsServer = createHttpsServer({
@@ -92,8 +110,26 @@ export class WsRelayServer {
   broadcast(type: MessageType, payload: unknown, accountId: string): void {
     if (type === "ACCOUNT_INFO") {
       this.lastAccountInfoByAccount.set(accountId, payload);
-      const balance = (payload as Partial<AccountInfoPayload> | undefined)?.balance;
-      if (typeof balance === "number") this.lastBalanceByAccount.set(accountId, balance);
+      const info = payload as Partial<AccountInfoPayload> | undefined;
+      if (typeof info?.balance === "number") this.lastBalanceByAccount.set(accountId, info.balance);
+      const symbol = info?.symbol;
+      if (symbol && typeof symbol.point === "number" && typeof symbol.digits === "number") {
+        this.lastSymbolMetaByAccount.set(accountId, { point: symbol.point, digits: symbol.digits });
+      }
+    } else if ((type as string) === "TICK") {
+      // TICK is EA-originated only (never sent by the app), so it isn't a
+      // member of the app-facing MessageType union -- see TickPayload's doc
+      // comment in schemas/types.ts.
+      const tick = payload as Partial<TickPayload> | undefined;
+      if (typeof tick?.symbol === "string" && typeof tick.bid === "number" && typeof tick.ask === "number") {
+        this.lastTickByAccount.set(accountId, { symbol: tick.symbol, bid: tick.bid, ask: tick.ask });
+      }
+    } else if ((type as string) === "BASKET_STATUS") {
+      // Same EA-originated-only caveat as TICK above.
+      const status = payload as Partial<BasketStatusPayload> | undefined;
+      if (typeof status?.totalFloatingPnl === "number") {
+        this.lastFloatingPnlByAccount.set(accountId, status.totalFloatingPnl);
+      }
     }
     const message = JSON.stringify({ type, accountId, payload, timestamp: Date.now() });
     for (const socket of this.clients.keys()) {
@@ -172,12 +208,30 @@ export class WsRelayServer {
 
     const broadcast = envelope.broadcast === true;
     const accountId = envelope.accountId;
+    const accountBalance = accountId ? this.lastBalanceByAccount.get(accountId) : undefined;
+
+    // Maximum Drawdown & Position Limits (CLAUDE.md Phase 6): hard-blocks
+    // new trades and grid deploys once floating drawdown exceeds the
+    // configured ceiling, independent of the per-order/per-grid risk
+    // guards below. Checked first so a drawdown-blocked account never
+    // falls through to the (cheaper to satisfy) grid/slippage checks.
+    if (type === "EXECUTE_ORDER" || type === "DEPLOY_STRATEGY_X") {
+      const drawdownCheck = checkDrawdown({
+        floatingPnl: accountId ? this.lastFloatingPnlByAccount.get(accountId) : undefined,
+        accountBalance,
+      });
+      if (!drawdownCheck.allowed) {
+        this.sendError(socket, "DRAWDOWN_LIMIT_EXCEEDED", drawdownCheck.reason);
+        logger.warn("Rejected message: drawdown guard tripped", { clientId, type, reason: drawdownCheck.reason });
+        return;
+      }
+    }
 
     if (type === "DEPLOY_STRATEGY_X") {
       const gridPayload = envelope.payload as DeployStrategyXPayload;
       const riskCheck = checkGridRisk({
         totalRiskPercent: gridPayload.totalRiskPercent,
-        accountBalance: accountId ? this.lastBalanceByAccount.get(accountId) : undefined,
+        accountBalance,
       });
       if (!riskCheck.allowed) {
         this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
@@ -185,6 +239,31 @@ export class WsRelayServer {
           clientId,
           reason: riskCheck.reason,
         });
+        return;
+      }
+    }
+
+    if (type === "EXECUTE_ORDER") {
+      // Bridge Safety Rule (CLAUDE.md Phase 6): reject if the client's
+      // submitted price has drifted too far from the broker's live tick.
+      // Only meaningful when the cached tick is for the SAME symbol the
+      // order targets -- the EA's TICK broadcasts are for its one attached
+      // chart symbol only (see TickPayload's doc comment), so a mismatch
+      // just means no live reference price is available yet and the check
+      // is skipped rather than compared against the wrong symbol's price.
+      const orderPayload = envelope.payload as ExecuteOrderPayload;
+      const tick = accountId ? this.lastTickByAccount.get(accountId) : undefined;
+      const symbolMeta = accountId ? this.lastSymbolMetaByAccount.get(accountId) : undefined;
+      const tickMatchesSymbol = tick?.symbol === orderPayload.symbol;
+      const slippageCheck = checkSlippage({
+        submittedPrice: orderPayload.price,
+        currentBid: tickMatchesSymbol ? tick?.bid : undefined,
+        currentAsk: tickMatchesSymbol ? tick?.ask : undefined,
+        pipSize: symbolMeta ? pipSizeFromDigits(symbolMeta.point, symbolMeta.digits) : undefined,
+      });
+      if (!slippageCheck.allowed) {
+        this.sendError(socket, "SLIPPAGE_EXCEEDED", slippageCheck.reason);
+        logger.warn("Rejected EXECUTE_ORDER: slippage guard tripped", { clientId, reason: slippageCheck.reason });
         return;
       }
     }

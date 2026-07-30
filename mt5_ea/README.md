@@ -96,6 +96,7 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   only present for EA-initiated events, i.e. order entries and manual closes; omitted for
   broker/server-triggered events like a TP/SL hit or a Chandelier trail modification, which have
   no corresponding submit to measure from).
+- `PONG` — `{}`, sent immediately in reply to the bridge's `PING` (see Inbound below).
 - `BASKET_STATUS` — broadcast every `InpBasketStatusIntervalSec` while at least one of this EA's
   positions is open (skipped entirely when the basket is flat, to avoid needless traffic):
   `totalFloatingPnl` (sum of floating P&L + swap + accrued commission across every position this
@@ -109,6 +110,10 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
 
 ### Inbound (bridge -> EA)
 
+- `PING` — `{}` (or no payload at all), sent every `config.heartbeat.intervalMs` (default 3s, see
+  `vps_bridge/src/tcp/tcpBridge.ts`) to every registered terminal. The EA answers with `PONG` and
+  also treats this (like any inbound message) as proof the bridge link is alive -- see Disconnect
+  Watchdog below.
 - `EXECUTE_ORDER` — matches `executeOrder.schema.ts`. **`volume` is interpreted as Risk % of
   account balance (0-100), not a raw lot size** — this is what lets the EA's dynamic lot-size
   calculation (risk % x `SYMBOL_TRADE_TICK_VALUE` vs. stop distance) mean anything; it also
@@ -172,6 +177,21 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   command here, and — same as every command in this section — there is no "all connected accounts"
   scope; each MT5 terminal only ever sees commands routed to it specifically (see vps_bridge's
   `relay.ts`).
+
+## Disconnect Watchdog
+
+Separate from `ConnectBridge`/`TryReconnect`'s own socket-level reconnect loop (which only fires
+once the OS actually reports the TCP socket closed/erroring), `CheckBridgeWatchdog` (called every
+`OnTimer` tick, `InpSocketPollMs` cadence) catches a **silently dead** link -- the socket still
+reports connected, but the bridge process is gone, unreachable, or hung. It tracks
+`g_lastBridgeRxTick`, the timestamp of the last inbound message of *any* kind (including the
+bridge's own heartbeat `PING`, see above); if nothing at all has arrived for
+`InpWatchdogDisconnectSec` (default 15s) and `InpWatchdogEnabled` is true, it fires once per outage
+(latched via `g_watchdogTripped`, cleared the moment a message arrives again) and, if
+`InpWatchdogAutoCancelPending` is true (default), cancels every pending order this EA owns via the
+same `CancelAllPendingOrders()` the `CANCEL_PENDINGS` command uses -- e.g. unfilled Strategy X Grid
+legs left dangling while the bridge (and therefore the trader's visibility/control over them) is
+unreachable. Open positions are never touched by the watchdog, only pending orders.
 
 ## Trading model
 

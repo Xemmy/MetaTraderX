@@ -20,6 +20,7 @@ class ExecuteOrderPayload {
     required this.stopLoss,
     this.takeProfit,
     this.comment,
+    this.price,
   });
 
   final String orderId;
@@ -30,6 +31,14 @@ class ExecuteOrderPayload {
   final double? takeProfit;
   final String? comment;
 
+  /// The price we observed (the live ask for a BUY, bid for a SELL) at
+  /// submit time. Purely advisory: the bridge's max-slippage guard
+  /// (vps_bridge/src/risk/slippageGuard.ts, CLAUDE.md Phase 6) uses it to
+  /// reject an order that's since drifted too far from the broker's live
+  /// tick. Omitting it just skips that guard -- the EA always executes at
+  /// the current market price regardless.
+  final double? price;
+
   Map<String, Object?> toJson() => {
         'orderId': orderId,
         'symbol': symbol,
@@ -38,5 +47,6 @@ class ExecuteOrderPayload {
         'stopLoss': stopLoss,
         if (takeProfit != null) 'takeProfit': takeProfit,
         if (comment != null) 'comment': comment,
+        if (price != null) 'price': price,
       };
 }

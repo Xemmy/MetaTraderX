@@ -38,5 +38,13 @@ export const config = {
     // (CLAUDE.md: "Enforce hard position-size limits ... inside the MQL5 EA
     // directly" -- this is the bridge-side layer of that same defense).
     maxGridRiskPercent: Number(process.env.MAX_GRID_RISK_PERCENT ?? 15),
+    // Max-slippage guard (risk/slippageGuard.ts): rejects EXECUTE_ORDER if
+    // its client-observed price has drifted more than this many pips from
+    // the broker's live tick by the time it reaches the bridge.
+    maxSlippagePips: Number(process.env.MAX_SLIPPAGE_PIPS ?? 10),
+    // Max-drawdown guard (risk/drawdownGuard.ts): hard-blocks new
+    // EXECUTE_ORDER/DEPLOY_STRATEGY_X commands once an account's floating
+    // loss exceeds this percent of its balance.
+    maxDrawdownPercent: Number(process.env.MAX_DRAWDOWN_PERCENT ?? 5),
   },
 } as const;

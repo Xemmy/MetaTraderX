@@ -15,6 +15,27 @@ export type MessageType =
   | "MODIFY_SL_TP"
   | "SET_RUNNER_ISOLATION";
 
+/**
+ * The EA's attached chart symbol specs, nested under ACCOUNT_INFO's
+ * `symbol` field (BridgeEA.mq5's BuildAccountInfoJson). Not part of
+ * accountInfoSchema (ACCOUNT_INFO is EA->bridge->app only, never validated
+ * against that schema -- see schemas/validator.ts), but real enough on the
+ * wire that the bridge relies on `point`/`digits` for the max-slippage
+ * guard's pip-size conversion (risk/slippageGuard.ts).
+ */
+export interface SymbolInfoPayload {
+  name: string;
+  digits: number;
+  point: number;
+  tickValue: number;
+  tickSize: number;
+  volumeMin: number;
+  volumeMax: number;
+  volumeStep: number;
+  spreadPoints: number;
+  contractSize: number;
+}
+
 export interface AccountInfoPayload {
   broker: string;
   accountId: string;
@@ -23,6 +44,25 @@ export interface AccountInfoPayload {
   currency: string;
   leverage: number;
   server: string;
+  symbol?: SymbolInfoPayload;
+}
+
+/** EA->bridge->app only (BridgeEA.mq5's SendTickUpdate), not app-originated -- not part of MessageType/payloadValidators. */
+export interface TickPayload {
+  symbol: string;
+  bid: number;
+  ask: number;
+  spreadPoints: number;
+  timestamp: number;
+}
+
+/** EA->bridge->app only (BridgeEA.mq5's SendBasketStatus), not app-originated -- not part of MessageType/payloadValidators. */
+export interface BasketStatusPayload {
+  totalFloatingPnl: number;
+  breakevenEnabled: boolean;
+  breakevenLocked: boolean;
+  positions: unknown[];
+  timestamp: number;
 }
 
 export interface ExecuteOrderPayload {
@@ -33,6 +73,15 @@ export interface ExecuteOrderPayload {
   stopLoss: number;
   takeProfit?: number;
   comment?: string;
+  /**
+   * The price the client observed when the order was submitted, used only
+   * by the bridge's max-slippage guard (risk/slippageGuard.ts) to reject
+   * an order whose intended price has since drifted too far from the
+   * broker's live tick -- purely a safety check, never forwarded to or
+   * used by the EA itself (the EA always executes at the current market
+   * price regardless of this field).
+   */
+  price?: number;
 }
 
 export interface TradeUpdatePayload {

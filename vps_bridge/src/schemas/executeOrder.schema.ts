@@ -1,6 +1,11 @@
 /**
  * `stopLoss` is required: the bridge rejects SL-less orders before they ever
  * reach the EA, in addition to the EA's own hard rejection.
+ *
+ * `price` is optional and purely advisory to the bridge's max-slippage guard
+ * (risk/slippageGuard.ts): the client's observed price at submit time, so a
+ * stale order that's drifted too far from the current broker tick can be
+ * rejected before it reaches the EA. Omitting it just skips that guard.
  */
 export const executeOrderSchema = {
   $id: "EXECUTE_ORDER",
@@ -15,5 +20,6 @@ export const executeOrderSchema = {
     stopLoss: { type: "number", exclusiveMinimum: 0 },
     takeProfit: { type: "number", exclusiveMinimum: 0 },
     comment: { type: "string", maxLength: 256 },
+    price: { type: "number", exclusiveMinimum: 0 },
   },
 } as const;
