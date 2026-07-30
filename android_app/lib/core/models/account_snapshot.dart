@@ -1,5 +1,6 @@
 import 'basket_status.dart';
 import 'broker_profile.dart';
+import 'emergency_halt.dart';
 import 'symbol_info.dart';
 import 'tick.dart';
 import 'trade_update.dart';
@@ -34,6 +35,7 @@ class AccountSnapshot {
     this.timeExitEnabled = false,
     this.timeExitMaxMinutes,
     this.runnerIsolationOrderIds = const {},
+    this.emergencyHalt,
   });
 
   static const int maxRecentTradeUpdates = 50;
@@ -67,6 +69,13 @@ class AccountSnapshot {
   /// grid's card (and its switch) is gone anyway.
   final Set<String> runnerIsolationOrderIds;
 
+  /// Phase RISK Safety Lockout: set once the EA's local hard equity
+  /// kill-switch has fired for this account. There is no "un-halt"
+  /// broadcast -- the EA only clears this on its own restart -- so once
+  /// set it stays set for the lifetime of this app session (matching the
+  /// EA's own latch, see EmergencyHaltStatus's doc comment).
+  final EmergencyHaltStatus? emergencyHalt;
+
   AccountSnapshot copyWith({
     BrokerProfile? detectedBrokerProfile,
     String? brokerCompanyRaw,
@@ -86,6 +95,7 @@ class AccountSnapshot {
     bool? timeExitEnabled,
     Object? timeExitMaxMinutes = _unset,
     Set<String>? runnerIsolationOrderIds,
+    EmergencyHaltStatus? emergencyHalt,
   }) {
     return AccountSnapshot(
       detectedBrokerProfile: detectedBrokerProfile ?? this.detectedBrokerProfile,
@@ -108,6 +118,7 @@ class AccountSnapshot {
       timeExitEnabled: timeExitEnabled ?? this.timeExitEnabled,
       timeExitMaxMinutes: identical(timeExitMaxMinutes, _unset) ? this.timeExitMaxMinutes : timeExitMaxMinutes as int?,
       runnerIsolationOrderIds: runnerIsolationOrderIds ?? this.runnerIsolationOrderIds,
+      emergencyHalt: emergencyHalt ?? this.emergencyHalt,
     );
   }
 

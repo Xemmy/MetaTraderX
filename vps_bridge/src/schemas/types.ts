@@ -45,6 +45,38 @@ export interface AccountInfoPayload {
   leverage: number;
   server: string;
   symbol?: SymbolInfoPayload;
+  /**
+   * ACCOUNT_MARGIN_FREE (Phase RISK), used by the bridge's Free Margin
+   * Ratio guard (risk/gridRiskGuard.ts's checkGridMarginRequirement) to
+   * pre-validate a DEPLOY_STRATEGY_X's total estimated margin requirement
+   * against actual free margin before it ever reaches the EA. Optional so
+   * an older EA build that hasn't been updated to send it doesn't break
+   * ACCOUNT_INFO parsing -- the margin guard simply fails open (same
+   * stance every other risk guard here takes) until it's known.
+   */
+  marginFree?: number;
+}
+
+/**
+ * EA->bridge->app only (BridgeEA.mq5's SendEmergencyHalt), not
+ * app-originated -- not part of MessageType/payloadValidators, same as
+ * TickPayload/BasketStatusPayload above. Fired once, the instant the EA's
+ * local hard equity kill-switch trips (current equity below
+ * peakEquity * (1 - MaxAccountDrawdownPercent/100)): the EA has already
+ * cancelled every pending order and force-closed every position it owns,
+ * and will keep rejecting new EXECUTE_ORDER/DEPLOY_STRATEGY_X commands
+ * until it's restarted. The bridge caches the latest one per account_id
+ * (wsServer.ts's lastEmergencyHaltByAccount) and replays it to newly
+ * connecting clients, same as ACCOUNT_INFO, so the app's Safety Lockout
+ * banner is correct even for a client that connects after the halt fired.
+ */
+export interface EmergencyHaltPayload {
+  reason: string;
+  equity: number;
+  peakEquity: number;
+  drawdownPercent: number;
+  maxDrawdownPercent: number;
+  timestamp: number;
 }
 
 /** EA->bridge->app only (BridgeEA.mq5's SendTickUpdate), not app-originated -- not part of MessageType/payloadValidators. */

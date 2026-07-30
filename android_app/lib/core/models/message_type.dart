@@ -5,7 +5,8 @@ enum MessageType {
   executeOrder('EXECUTE_ORDER'),
   tradeUpdate('TRADE_UPDATE'),
   tick('TICK'),
-  basketStatus('BASKET_STATUS');
+  basketStatus('BASKET_STATUS'),
+  emergencyHalt('EMERGENCY_HALT');
 
   const MessageType(this.wireValue);
 

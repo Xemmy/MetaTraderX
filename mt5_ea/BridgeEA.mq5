@@ -24,7 +24,10 @@
 //                 end-to-end execution trace tMobileSentMs/tVpsReceivedMs/
 //                 tEaReceivedMs/tBrokerFilledMs/executionLatencyMs), BASKET_STATUS
 //                 (periodic floating P&L snapshot while positions are open),
-//                 PONG (reply to the bridge's heartbeat PING, see below).
+//                 PONG (reply to the bridge's heartbeat PING, see below),
+//                 EMERGENCY_HALT (Phase RISK: fired once, the instant the
+//                 local hard equity kill-switch trips -- see
+//                 CheckEquityKillSwitch).
 //   - Inbound   : EXECUTE_ORDER (envelope carries the app's `timestamp` as
 //                 t_mobile_sent and the bridge's own `tVpsReceivedMs`, both
 //                 optional/backward-compatible), CLOSE_POSITION (manual
@@ -128,6 +131,9 @@ input group "=== Risk & Position Sizing ==="
 input bool   InpVolumeIsRiskPercent = true;         // EXECUTE_ORDER.volume is Risk % (else literal lots)
 input double InpMaxLotCap           = 5.0;           // hard position-size cap enforced locally (CLAUDE.md)
 input double InpSlippagePips        = 2.0;           // OrderSendAsync deviation tolerance, broker-normalized (see PipsToPoints)
+
+input group "=== Account Capital Protection (Hard Kill-Switch) ==="
+input double MaxAccountDrawdownPercent = 15.0;       // Hard Stop at 15% equity loss from this session's peak equity
 
 input group "=== Multi-Tranche Split ==="
 input double InpTrancheA_Pct        = 40.0;          // Scalp / TP1
@@ -248,6 +254,10 @@ uint   g_lastBasketStatusTick = 0;
 //--- disconnect watchdog state (see CheckBridgeWatchdog) --------------------
 uint   g_lastBridgeRxTick = 0;     // GetTickCount() of the last inbound bridge message of ANY kind (incl. PING)
 bool   g_watchdogTripped  = false; // latched per outage so a sustained silence doesn't re-cancel every OnTimer tick
+
+//--- Account Capital Protection hard equity kill-switch (see CheckEquityKillSwitch) ------
+double g_peakEquity     = 0.0;   // this session's high-water mark for ACCOUNT_EQUITY
+bool   g_emergencyHalt  = false; // latched true once tripped; only cleared by restarting the EA (OnInit)
 
 double g_lastBid = 0.0, g_lastAsk = 0.0;
 
@@ -400,6 +410,12 @@ int OnInit()
    g_lastBridgeRxTick = 0;
    g_watchdogTripped = false;
 
+   // Account Capital Protection: peak equity restarts from whatever this
+   // session's starting equity is -- a restarted EA is a deliberate reset
+   // of the kill-switch, same as g_emergencyHalt below.
+   g_peakEquity = AccountInfoDouble(ACCOUNT_EQUITY);
+   g_emergencyHalt = false;
+
    g_globalBE.Init(InpGlobalBEEnabledDefault, InpGlobalBEThresholdMoney);
    g_basketTarget.Init(InpBasketTargetEnabledDefault, InpBasketTargetMoneyDefault);
    g_basketEquityTrail.Init(InpBasketEquityTrailEnabledDefault, InpBasketEquityTrailMoneyDefault);
@@ -436,9 +452,13 @@ void OnDeinit(const int reason)
 }
 
 // Kept lean per CLAUDE.md's <10ms tick-loop budget: only pushes a quote when
-// price actually changed, and does no trading/indicator work here.
+// price actually changed, and does no trading/indicator work here (beyond
+// the O(1) equity kill-switch check, which is just two AccountInfoDouble
+// reads and a comparison -- see CheckEquityKillSwitch).
 void OnTick()
 {
+   CheckEquityKillSwitch();
+
    if(IsTesterMode() && InpTesterAutoTrade)
       TesterDriverOnTick();
 
@@ -483,6 +503,49 @@ void OnTimer()
       g_lastBasketStatusTick = now;
       SendBasketStatus();
    }
+}
+
+//+------------------------------------------------------------------+
+//| Account Capital Protection: hard local equity kill-switch         |
+//| (Phase RISK). Called every OnTick -- cheap (two AccountInfoDouble  |
+//| reads + a comparison), independent of the bridge connection, and   |
+//| independent of (in addition to) the VPS bridge's own floating-     |
+//| drawdown/daily-loss guards (vps_bridge/src/risk/drawdownGuard.ts,  |
+//| gridRiskGuard.ts): this one fires locally even if the bridge link  |
+//| is down or the bridge process itself is unreachable.               |
+//|                                                                    |
+//| Tracks this session's peak ACCOUNT_EQUITY as a high-water mark; the |
+//| instant equity falls below                                         |
+//|   peakEquity * (1 - MaxAccountDrawdownPercent / 100)                |
+//| every pending order is cancelled, every position is force-closed,  |
+//| EMERGENCY_HALT latches on, and an EMERGENCY_HALT message is sent to |
+//| the bridge (best-effort -- SendLine no-ops safely if disconnected)  |
+//| so the Android app's Safety Lockout banner can react. Once tripped, |
+//| g_emergencyHalt stays latched -- and HandleExecuteOrder/            |
+//| HandleDeployStrategyX keep rejecting every new order -- until the   |
+//| EA itself is restarted (see OnInit), matching a hard-stop kill-      |
+//| switch's intent: this is not a rule that quietly re-arms itself.    |
+//+------------------------------------------------------------------+
+void CheckEquityKillSwitch()
+{
+   double equity = AccountInfoDouble(ACCOUNT_EQUITY);
+   if(equity > g_peakEquity)
+      g_peakEquity = equity;
+
+   if(g_emergencyHalt || g_peakEquity <= 0)
+      return;
+
+   double equityFloor = g_peakEquity * (1.0 - MaxAccountDrawdownPercent / 100.0);
+   if(equity >= equityFloor)
+      return;
+
+   g_emergencyHalt = true;
+   double drawdownPercent = (1.0 - equity / g_peakEquity) * 100.0;
+   int pendingsCancelled = CancelAllPendingOrders();
+   int positionsClosed   = CloseAllPositions();
+   PrintFormat("BridgeEA: EMERGENCY HALT - equity %.2f fell below the %.1f%% floor %.2f (peak %.2f). Cancelled %d pending order(s), closing %d position(s).",
+               equity, MaxAccountDrawdownPercent, equityFloor, g_peakEquity, pendingsCancelled, positionsClosed);
+   SendEmergencyHalt("MAX_DRAWDOWN", equity, g_peakEquity, drawdownPercent);
 }
 
 void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request, const MqlTradeResult &result)
@@ -994,6 +1057,16 @@ void HandleExecuteOrder(const string &payloadJson, long tMobileSentMs = -1, long
    if(!hasOrderId)
    {
       Print("BridgeEA: EXECUTE_ORDER missing orderId, cannot report status, discarding: ", payloadJson);
+      return;
+   }
+   // Account Capital Protection (Phase RISK): the equity kill-switch has
+   // latched -- every position/pending order is already flat, and stays
+   // that way until the EA is restarted. Reject any new entry outright,
+   // same rejection path every other validation failure here uses.
+   if(g_emergencyHalt)
+   {
+      Print("BridgeEA: rejecting ", orderId, " - EMERGENCY_HALT active (equity kill-switch tripped)");
+      SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
       return;
    }
    if(!hasSymbol || !hasSide || !hasVolume)
@@ -1648,6 +1721,22 @@ void SendAccountInfo()
    SendLine(BuildEnvelope("ACCOUNT_INFO", BuildAccountInfoJson()));
 }
 
+// Phase RISK: fired once by CheckEquityKillSwitch the instant the hard
+// equity kill-switch trips. Best-effort -- SendLine no-ops safely if the
+// bridge link happens to be down at that exact moment, same as every other
+// outbound message here; the EA-side halt (CancelAllPendingOrders/
+// CloseAllPositions already having run, and every future EXECUTE_ORDER/
+// DEPLOY_STRATEGY_X being rejected) does not depend on this message
+// actually being delivered.
+void SendEmergencyHalt(string reason, double equity, double peakEquity, double drawdownPercent)
+{
+   string payload = StringFormat(
+      "{\"reason\":\"%s\",\"equity\":%s,\"peakEquity\":%s,\"drawdownPercent\":%s,\"maxDrawdownPercent\":%s,\"timestamp\":%d}",
+      JsonEscape(reason), DoubleToString(equity, 2), DoubleToString(peakEquity, 2),
+      DoubleToString(drawdownPercent, 2), DoubleToString(MaxAccountDrawdownPercent, 2), EpochMillis());
+   SendLine(BuildEnvelope("EMERGENCY_HALT", payload));
+}
+
 // Heartbeat reply to the bridge's PING (see HandleIncomingMessage and the
 // wire-protocol comment at the top of this file).
 void SendPong()
@@ -1803,7 +1892,7 @@ string BuildAccountInfoJson()
       DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_TRADE_CONTRACT_SIZE), 8));
 
    return StringFormat(
-      "{\"broker\":\"%s\",\"accountId\":\"%s\",\"balance\":%s,\"equity\":%s,\"currency\":\"%s\",\"leverage\":%d,\"server\":\"%s\",\"symbol\":%s}",
+      "{\"broker\":\"%s\",\"accountId\":\"%s\",\"balance\":%s,\"equity\":%s,\"currency\":\"%s\",\"leverage\":%d,\"server\":\"%s\",\"symbol\":%s,\"marginFree\":%s}",
       JsonEscape(AccountInfoString(ACCOUNT_COMPANY)),
       JsonEscape(IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN))),
       DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2),
@@ -1811,7 +1900,11 @@ string BuildAccountInfoJson()
       JsonEscape(AccountInfoString(ACCOUNT_CURRENCY)),
       (int)AccountInfoInteger(ACCOUNT_LEVERAGE),
       JsonEscape(AccountInfoString(ACCOUNT_SERVER)),
-      symbolBlock);
+      symbolBlock,
+      // Phase RISK: ACCOUNT_MARGIN_FREE, consumed by the bridge's Free
+      // Margin Ratio guard (vps_bridge/src/risk/gridRiskGuard.ts's
+      // checkGridMarginRequirement).
+      DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_FREE), 2));
 }
 
 long EpochMillis()

@@ -11,5 +11,12 @@ export const accountInfoSchema = {
     currency: { type: "string", minLength: 3, maxLength: 3 },
     leverage: { type: "integer", minimum: 1 },
     server: { type: "string", minLength: 1, maxLength: 128 },
+    // Phase RISK: ACCOUNT_MARGIN_FREE, used by the bridge's Free Margin
+    // Ratio guard (risk/gridRiskGuard.ts's checkGridMarginRequirement).
+    // Optional since ACCOUNT_INFO is never actually validated against this
+    // schema on the live EA->bridge->app path (see schemas/types.ts's
+    // AccountInfoPayload doc comment) -- declared here purely so the shape
+    // stays honest if that ever changes.
+    marginFree: { type: "number" },
   },
 } as const;

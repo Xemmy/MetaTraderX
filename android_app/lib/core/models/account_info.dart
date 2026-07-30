@@ -17,6 +17,7 @@ class AccountInfoPayload {
     required this.server,
     this.spread,
     this.symbolInfo,
+    this.marginFree,
   });
 
   factory AccountInfoPayload.fromJson(Map<String, dynamic> json) {
@@ -33,6 +34,7 @@ class AccountInfoPayload {
       symbolInfo: symbolJson is Map
           ? SymbolInfo.fromJson(symbolJson.cast<String, dynamic>())
           : null,
+      marginFree: (json['marginFree'] as num?)?.toDouble(),
     );
   }
 
@@ -46,6 +48,10 @@ class AccountInfoPayload {
   final double? spread;
   final SymbolInfo? symbolInfo;
 
+  /// ACCOUNT_MARGIN_FREE (Phase RISK), as last reported by the EA. Null
+  /// against an older EA build that doesn't send it yet.
+  final double? marginFree;
+
   Map<String, Object?> toJson() => {
         'broker': broker,
         'accountId': accountId,
@@ -55,5 +61,6 @@ class AccountInfoPayload {
         'leverage': leverage,
         'server': server,
         if (spread != null) 'spread': spread,
+        if (marginFree != null) 'marginFree': marginFree,
       };
 }

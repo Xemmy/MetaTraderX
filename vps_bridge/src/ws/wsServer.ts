@@ -16,8 +16,9 @@ import type {
   ExecuteOrderPayload,
   MessageType,
   TickPayload,
+  TradeUpdatePayload,
 } from "../schemas/types";
-import { checkGridRisk } from "../risk/gridRiskGuard";
+import { checkGridRisk, checkGridMarginRequirement, checkDailyLossLimit, DailyRealizedLossTracker } from "../risk/gridRiskGuard";
 import { checkSlippage, pipSizeFromDigits } from "../risk/slippageGuard";
 import { checkDrawdown } from "../risk/drawdownGuard";
 
@@ -73,14 +74,34 @@ export class WsRelayServer {
   /** Balance from the last cached ACCOUNT_INFO per account_id, used by the DEPLOY_STRATEGY_X risk guard and the drawdown guard. */
   private readonly lastBalanceByAccount = new Map<string, number>();
 
-  /** Symbol point/digits from the last cached ACCOUNT_INFO per account_id, used by the max-slippage guard to size a pip. */
-  private readonly lastSymbolMetaByAccount = new Map<string, { point: number; digits: number }>();
+  /**
+   * Symbol point/digits/tickValue/tickSize/contractSize from the last
+   * cached ACCOUNT_INFO per account_id -- point/digits back the max-
+   * slippage guard's pip-size conversion, the rest back the Free Margin
+   * Ratio guard's per-level margin estimate (checkGridMarginRequirement).
+   */
+  private readonly lastSymbolMetaByAccount = new Map<
+    string,
+    { point: number; digits: number; tickValue: number; tickSize: number; contractSize: number }
+  >();
 
   /** Latest TICK (bid/ask for whichever symbol it was reported for) per account_id, used by the max-slippage guard. */
   private readonly lastTickByAccount = new Map<string, { symbol: string; bid: number; ask: number }>();
 
   /** Latest BASKET_STATUS.totalFloatingPnl per account_id, used by the max-drawdown guard. */
   private readonly lastFloatingPnlByAccount = new Map<string, number>();
+
+  /** Latest ACCOUNT_INFO.marginFree per account_id, used by the Free Margin Ratio guard. */
+  private readonly lastFreeMarginByAccount = new Map<string, number>();
+
+  /** Latest ACCOUNT_INFO.leverage per account_id, used by the Free Margin Ratio guard. */
+  private readonly lastLeverageByAccount = new Map<string, number>();
+
+  /** Latest EMERGENCY_HALT payload per account_id, replayed to newly connecting clients same as ACCOUNT_INFO. */
+  private readonly lastEmergencyHaltByAccount = new Map<string, unknown>();
+
+  /** Rolling 24h realized-loss ledger backing the daily-loss cap guard (see checkDailyLossLimit). */
+  private readonly dailyLossTracker = new DailyRealizedLossTracker();
 
   constructor() {
     this.httpsServer = createHttpsServer({
@@ -143,9 +164,24 @@ export class WsRelayServer {
       this.lastAccountInfoByAccount.set(accountId, payload);
       const info = payload as Partial<AccountInfoPayload> | undefined;
       if (typeof info?.balance === "number") this.lastBalanceByAccount.set(accountId, info.balance);
+      if (typeof info?.marginFree === "number") this.lastFreeMarginByAccount.set(accountId, info.marginFree);
+      if (typeof info?.leverage === "number") this.lastLeverageByAccount.set(accountId, info.leverage);
       const symbol = info?.symbol;
-      if (symbol && typeof symbol.point === "number" && typeof symbol.digits === "number") {
-        this.lastSymbolMetaByAccount.set(accountId, { point: symbol.point, digits: symbol.digits });
+      if (
+        symbol &&
+        typeof symbol.point === "number" &&
+        typeof symbol.digits === "number" &&
+        typeof symbol.tickValue === "number" &&
+        typeof symbol.tickSize === "number" &&
+        typeof symbol.contractSize === "number"
+      ) {
+        this.lastSymbolMetaByAccount.set(accountId, {
+          point: symbol.point,
+          digits: symbol.digits,
+          tickValue: symbol.tickValue,
+          tickSize: symbol.tickSize,
+          contractSize: symbol.contractSize,
+        });
       }
     } else if ((type as string) === "TICK") {
       // TICK is EA-originated only (never sent by the app), so it isn't a
@@ -161,6 +197,22 @@ export class WsRelayServer {
       if (typeof status?.totalFloatingPnl === "number") {
         this.lastFloatingPnlByAccount.set(accountId, status.totalFloatingPnl);
       }
+    } else if (type === "TRADE_UPDATE") {
+      // Feeds the rolling 24h daily-loss cap guard: a CLOSED fill's net
+      // realized P&L (profit + commission + swap, same accounting the EA's
+      // ComputeBasketFloatingProfit uses) is the only thing this tracker
+      // cares about -- FILLED/PARTIAL/REJECTED/MODIFIED updates carry no
+      // final realized figure yet.
+      const update = payload as Partial<TradeUpdatePayload> | undefined;
+      if (update?.status === "CLOSED") {
+        const netProfit = (update.profit ?? 0) + (update.commission ?? 0) + (update.swap ?? 0);
+        this.dailyLossTracker.recordRealizedPnl(accountId, netProfit);
+      }
+    } else if ((type as string) === "EMERGENCY_HALT") {
+      // Phase RISK: the EA's local hard equity kill-switch tripped. Cached
+      // and replayed to new clients same as ACCOUNT_INFO -- see
+      // EmergencyHaltPayload's doc comment in schemas/types.ts.
+      this.lastEmergencyHaltByAccount.set(accountId, payload);
     }
     const message = JSON.stringify({ type, accountId, payload, timestamp: Date.now() });
     for (const socket of this.clients.keys()) {
@@ -178,6 +230,9 @@ export class WsRelayServer {
 
     for (const [accountId, payload] of this.lastAccountInfoByAccount) {
       socket.send(JSON.stringify({ type: "ACCOUNT_INFO", accountId, payload, timestamp: Date.now() }));
+    }
+    for (const [accountId, payload] of this.lastEmergencyHaltByAccount) {
+      socket.send(JSON.stringify({ type: "EMERGENCY_HALT", accountId, payload, timestamp: Date.now() }));
     }
 
     socket.on("pong", () => {
@@ -257,6 +312,18 @@ export class WsRelayServer {
         logger.warn("Rejected message: drawdown guard tripped", { clientId, type, reason: drawdownCheck.reason });
         return;
       }
+
+      // Rolling 24h daily-loss cap (Phase RISK), checked right alongside
+      // the floating-drawdown guard above -- same "new orders/deploys
+      // only" scope, independent ceiling (realized losses, not floating).
+      const dailyLossCheck = checkDailyLossLimit({
+        realizedLossLast24h: accountId ? this.dailyLossTracker.getRealizedLossLast24h(accountId) : 0,
+      });
+      if (!dailyLossCheck.allowed) {
+        this.sendError(socket, "DAILY_LOSS_LIMIT_EXCEEDED", dailyLossCheck.reason);
+        logger.warn("Rejected message: daily loss guard tripped", { clientId, type, reason: dailyLossCheck.reason });
+        return;
+      }
     }
 
     if (type === "DEPLOY_STRATEGY_X") {
@@ -270,6 +337,30 @@ export class WsRelayServer {
         logger.warn("Rejected DEPLOY_STRATEGY_X: grid risk guard tripped", {
           clientId,
           reason: riskCheck.reason,
+        });
+        return;
+      }
+
+      // Free Margin Ratio pre-validation (Phase RISK): estimates the total
+      // margin every proposed grid level would reserve and rejects the
+      // deploy before it ever reaches the EA if free margin would fall
+      // below config.risk.minFreeMarginRatioPercent of that total.
+      const marginCheck = checkGridMarginRequirement({
+        rangeStart: gridPayload.rangeStart,
+        rangeEnd: gridPayload.rangeEnd,
+        gridLevels: gridPayload.gridLevels,
+        outerSL: gridPayload.outerSL,
+        totalRiskPercent: gridPayload.totalRiskPercent,
+        accountBalance,
+        freeMargin: accountId ? this.lastFreeMarginByAccount.get(accountId) : undefined,
+        leverage: accountId ? this.lastLeverageByAccount.get(accountId) : undefined,
+        symbolMeta: accountId ? this.lastSymbolMetaByAccount.get(accountId) : undefined,
+      });
+      if (!marginCheck.allowed) {
+        this.sendError(socket, "MARGIN_REQUIREMENT_EXCEEDED", marginCheck.reason);
+        logger.warn("Rejected DEPLOY_STRATEGY_X: free margin ratio guard tripped", {
+          clientId,
+          reason: marginCheck.reason,
         });
         return;
       }

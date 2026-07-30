@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/background/background_keepalive_providers.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/settings_providers.dart';
+import '../../activity/providers/chart_trading_provider.dart';
 import '../../activity/screens/activity_tab.dart';
+import '../../activity/widgets/safety_lockout_banner.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/screens/dashboard_tab.dart';
 import '../../execution/screens/execution_tab.dart';
@@ -100,6 +102,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
   Widget build(BuildContext context) {
     final state = ref.watch(dashboardProvider);
     final notifier = ref.read(dashboardProvider.notifier);
+    final haltStatus = ref.watch(emergencyHaltStatusProvider);
 
     ref.listen(dashboardProvider.select((s) => s.lastOrderFeedback), (previous, feedback) {
       if (feedback == null) return;
@@ -118,12 +121,27 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
       appBar: AppBar(
         title: Text(_titles[_index]),
         actions: [
+          // Phase RISK: PANIC: CLOSE ALL POSITIONS -- always visible and
+          // always tappable (deliberately not gated on `haltStatus`/
+          // connectionStatus checks the way other trading actions are;
+          // see ChartTradingController.panicCloseAll's doc comment).
+          IconButton(
+            icon: const Icon(Icons.dangerous),
+            tooltip: 'PANIC: Close All Positions',
+            onPressed: () => ref.read(chartTradingControllerProvider).panicCloseAll(),
+          ),
           AccountSelector(
             accounts: state.sortedAccountEntries,
             selectedAccountId: state.selectedAccountId,
             onSelected: notifier.selectAccount,
           ),
         ],
+        bottom: haltStatus == null
+            ? null
+            : PreferredSize(
+                preferredSize: const Size.fromHeight(40),
+                child: SafetyLockoutBanner(status: haltStatus),
+              ),
       ),
       body: PageView(
         controller: _pageController,

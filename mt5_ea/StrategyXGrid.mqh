@@ -159,6 +159,15 @@ void HandleDeployStrategyX(const string &payloadJson)
       Print("BridgeEA: DEPLOY_STRATEGY_X missing deployId, cannot report status, discarding: ", payloadJson);
       return;
    }
+   // Account Capital Protection (Phase RISK): see the matching check in
+   // BridgeEA.mq5's HandleExecuteOrder -- once the equity kill-switch has
+   // latched, no new position-opening command is accepted until restart.
+   if(g_emergencyHalt)
+   {
+      Print("BridgeEA: rejecting grid deploy ", deployId, " - EMERGENCY_HALT active (equity kill-switch tripped)");
+      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      return;
+   }
    if(!hasSymbol || !hasDir || !hasStart || !hasEnd || !hasLevels || !hasOuterSL || !hasRisk)
    {
       Print("BridgeEA: rejecting grid deploy ", deployId, " - missing required field(s)");

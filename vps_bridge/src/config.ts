@@ -93,5 +93,19 @@ export const config = {
     // EXECUTE_ORDER/DEPLOY_STRATEGY_X commands once an account's floating
     // loss exceeds this percent of its balance.
     maxDrawdownPercent: Number(process.env.MAX_DRAWDOWN_PERCENT ?? 5),
+    // Free Margin Ratio guard (risk/gridRiskGuard.ts's
+    // checkGridMarginRequirement): rejects a DEPLOY_STRATEGY_X whose
+    // estimated total margin requirement across every proposed grid level
+    // would leave free margin below this percent of that requirement
+    // (Phase RISK: "Reject deployment payloads if Free Margin Ratio < 300%").
+    minFreeMarginRatioPercent: Number(process.env.MIN_FREE_MARGIN_RATIO_PERCENT ?? 300),
+    // Rolling 24h daily-loss cap (risk/gridRiskGuard.ts's
+    // checkDailyLossLimit + DailyRealizedLossTracker): hard-blocks new
+    // EXECUTE_ORDER/DEPLOY_STRATEGY_X commands once an account's realized
+    // loss over the trailing 24 hours exceeds this many units of account
+    // currency. 0 (or negative) disables the check -- unlike the
+    // percent-based guards above, a money ceiling is account-size-relative
+    // and has no universally sane always-on default.
+    maxDailyLossMoney: Number(process.env.MAX_DAILY_LOSS_MONEY ?? 500),
   },
 } as const;
