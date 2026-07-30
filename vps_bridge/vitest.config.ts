@@ -11,8 +11,10 @@ export default defineConfig({
     env: {
       NODE_ENV: "test",
       HMAC_SECRET: "test-only-secret-do-not-use-in-production",
+      JWT_SECRET: "test-only-jwt-secret-do-not-use-in-production",
       TCP_HOST: "127.0.0.1",
       TCP_PORT: "15599",
+      TCP_ALLOWED_IPS: "127.0.0.1,::1",
       MAX_GRID_RISK_PERCENT: "10",
       MAX_SLIPPAGE_PIPS: "10",
       MAX_DRAWDOWN_PERCENT: "5",

@@ -35,6 +35,7 @@ void main() {
     expect(settings.wssUrl, AppConfig.wssUrl);
     expect(settings.hmacSecret, AppConfig.hmacSecret);
     expect(settings.allowInsecureCertificates, AppConfig.allowInsecureCertificates);
+    expect(settings.authToken, AppConfig.authToken);
     expect(settings.backgroundKeepAliveMinutes, BridgeSettings.defaultBackgroundKeepAliveMinutes);
   });
 
@@ -43,6 +44,7 @@ void main() {
       wssUrl: 'wss://my-vps.example.com:8443',
       hmacSecret: 'a-real-shared-secret',
       allowInsecureCertificates: true,
+      authToken: 'a-jwt-bearer-token',
       backgroundKeepAliveMinutes: 30,
     );
 
@@ -54,7 +56,21 @@ void main() {
     expect(loaded.wssUrl, saved.wssUrl);
     expect(loaded.hmacSecret, saved.hmacSecret);
     expect(loaded.allowInsecureCertificates, saved.allowInsecureCertificates);
+    expect(loaded.authToken, saved.authToken);
     expect(loaded.backgroundKeepAliveMinutes, 30);
+  });
+
+  test('an empty (never-set) auth token round-trips as empty, not the AppConfig default', () async {
+    const saved = BridgeSettings(
+      wssUrl: 'wss://my-vps.example.com:8443',
+      hmacSecret: 'a-real-shared-secret',
+      allowInsecureCertificates: false,
+    );
+
+    await repository.save(saved);
+
+    final loaded = await repository.load();
+    expect(loaded.authToken, '');
   });
 
   test('round-trips a background keep-alive of 0 (off) correctly', () async {

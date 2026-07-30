@@ -1,6 +1,7 @@
 import { createServer, type Server, type Socket } from "node:net";
 import { config } from "../config";
 import { createLogger } from "../logger";
+import { isIpAllowed } from "../security/ipAllowlist";
 
 const logger = createLogger("tcp");
 
@@ -165,6 +166,19 @@ export class TcpBridgeServer {
   }
 
   private handleEaConnection(socket: Socket): void {
+    // Phase 8 IP whitelist: rejected before any data is even read, so an
+    // unlisted host can't reach the INIT handshake at all. Checked here
+    // rather than at listen()/bind() time because the bridge may need to
+    // accept EAs from more than one host (config.tcp.allowedIps), unlike
+    // the single bind address config.tcp.host controls.
+    if (!isIpAllowed(socket.remoteAddress, config.tcp.allowedIps)) {
+      logger.warn("Rejected EA connection: remote address not in TCP_ALLOWED_IPS", {
+        remoteAddress: socket.remoteAddress,
+      });
+      socket.destroy();
+      return;
+    }
+
     const conn: TerminalConnection = { socket, buffer: "", isAlive: true };
     socket.setKeepAlive(true, 5000);
     socket.setNoDelay(true);

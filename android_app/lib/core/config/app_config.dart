@@ -15,6 +15,13 @@ class AppConfig {
   /// storage via a pairing flow). Never hardcode a real secret here.
   static const String hmacSecret = String.fromEnvironment('HMAC_SECRET');
 
+  /// JWT bearer token presented on the WSS connection handshake (Phase 8),
+  /// on top of -- not instead of -- HMAC signing every payload above.
+  /// Minted on the bridge via `npm run issue-token`; same provisioning
+  /// story as [hmacSecret]: --dart-define for dev, secure storage
+  /// thereafter. Never hardcode a real token here.
+  static const String authToken = String.fromEnvironment('AUTH_TOKEN');
+
   /// Only for local development against a self-signed bridge certificate.
   /// Must never be true in a release build.
   static const bool allowInsecureCertificates = bool.fromEnvironment(

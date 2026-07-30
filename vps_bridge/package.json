@@ -9,20 +9,27 @@
     "start": "node dist/index.js",
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint src test scripts --ext .ts",
     "clean": "rimraf dist",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "issue-token": "ts-node-dev --transpile-only scripts/issue-token.ts --"
   },
   "dependencies": {
     "@sentry/node": "^7.120.4",
     "ajv": "^8.17.1",
     "dotenv": "^16.4.5",
+    "jsonwebtoken": "^9.0.2",
     "pino": "^9.14.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@types/jsonwebtoken": "^9.0.7",
     "@types/node": "^22.10.2",
     "@types/ws": "^8.5.13",
+    "@typescript-eslint/eslint-plugin": "^8.19.1",
+    "@typescript-eslint/parser": "^8.19.1",
+    "eslint": "^8.57.1",
     "rimraf": "^6.0.1",
     "ts-node-dev": "^2.0.0",
     "typescript": "^5.7.3",

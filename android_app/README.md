@@ -30,13 +30,18 @@ lib/
 ## Account setup
 
 On first launch (no bridge settings saved yet), the app shows a setup screen
-where the user enters their `vps_bridge` WSS URL and shared HMAC secret once
--- stored in Android Keystore-backed secure storage via
-`flutter_secure_storage`, not `--dart-define` (see `core/settings/`). This is
-what makes a built release APK actually configurable by an end user, since
-`--dart-define` flags only exist at compile time. Reconfigure later via the
-settings icon on the dashboard's app bar; saving reconnects the socket
-automatically.
+where the user enters their `vps_bridge` WSS URL, shared HMAC secret, and
+(if the bridge has `JWT_SECRET` configured -- Phase 8, see
+`vps_bridge/README.md`'s Security section) an access token minted via
+`npm run issue-token` -- all stored once in Android Keystore-backed secure
+storage via `flutter_secure_storage`, not `--dart-define` (see
+`core/settings/`). This is what makes a built release APK actually
+configurable by an end user, since `--dart-define` flags only exist at
+compile time. Reconfigure later via the settings icon on the dashboard's
+app bar; saving reconnects the socket automatically. The access token is
+sent as an `Authorization: Bearer <token>` header on the WSS handshake
+itself (`core/network/websocket_service.dart`) -- separate from, and in
+addition to, the HMAC secret that keeps signing every individual message.
 
 The broker profile (Exness/FTMO/JustMarkets) is *not* selected manually --
 it's auto-detected from the MT5 EA's `ACCOUNT_INFO.broker` field once

@@ -1,0 +1,42 @@
+name: vps_bridge CI
+
+on:
+  pull_request:
+    paths:
+      - "vps_bridge/**"
+      - ".github/workflows/vps-bridge-ci.yml"
+  push:
+    branches:
+      - main
+      - claude/trade-manager-ecosystem-ydk7np
+    paths:
+      - "vps_bridge/**"
+      - ".github/workflows/vps-bridge-ci.yml"
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: vps_bridge
+
+jobs:
+  build-lint-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: vps_bridge/package-lock.json
+
+      - run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type-check + build
+        run: npm run build
+
+      - name: Test
+        run: npm test

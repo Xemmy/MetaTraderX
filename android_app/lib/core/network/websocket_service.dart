@@ -22,13 +22,20 @@ class WebSocketService {
     String? url,
     String? hmacSecret,
     bool? allowInsecureCertificates,
+    String? authToken,
     HmacSigner? signer,
   })  : _url = url ?? AppConfig.wssUrl,
         _allowInsecureCertificates = allowInsecureCertificates ?? AppConfig.allowInsecureCertificates,
+        _authToken = authToken ?? AppConfig.authToken,
         _signer = signer ?? HmacSigner(secret: hmacSecret ?? AppConfig.hmacSecret);
 
   final String _url;
   final bool _allowInsecureCertificates;
+
+  /// JWT bearer token presented on the handshake (Phase 8) -- see
+  /// [BridgeSettings.authToken]'s doc comment. Empty omits the header
+  /// entirely, which a bridge with JWT_SECRET configured will reject.
+  final String _authToken;
   final HmacSigner _signer;
 
   WebSocketChannel? _channel;
@@ -195,6 +202,7 @@ class WebSocketService {
       pingInterval: AppConfig.heartbeatInterval,
       connectTimeout: const Duration(seconds: 10),
       customClient: client,
+      headers: _authToken.isEmpty ? null : {'Authorization': 'Bearer $_authToken'},
     );
     _channel = channel;
     _subscription = channel.stream.listen(

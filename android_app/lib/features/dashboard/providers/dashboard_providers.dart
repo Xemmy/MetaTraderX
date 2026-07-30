@@ -16,6 +16,7 @@ final webSocketServiceProvider = Provider<WebSocketService>((ref) {
     url: settings.wssUrl,
     hmacSecret: settings.hmacSecret,
     allowInsecureCertificates: settings.allowInsecureCertificates,
+    authToken: settings.authToken,
   );
   service.connect();
   ref.onDispose(service.dispose);

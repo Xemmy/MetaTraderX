@@ -25,8 +25,23 @@ fits into the full setup (EA + bridge + app).
 
 ```bash
 npm install
-cp .env.example .env   # fill in HMAC_SECRET and TLS paths
+cp .env.example .env   # fill in HMAC_SECRET, JWT_SECRET, and TLS paths
 ```
+
+Generate both secrets the same way:
+
+```bash
+openssl rand -hex 32   # run twice: once for HMAC_SECRET, once for JWT_SECRET (keep them different)
+```
+
+Then mint a bearer token for each Android device that will connect (Phase 8 -- see
+[Security](#security) below):
+
+```bash
+npm run issue-token -- --sub my-phone
+```
+
+Paste the printed token into the app's setup screen alongside the WSS URL and HMAC secret.
 
 For local development, generate a self-signed cert:
 
@@ -66,7 +81,11 @@ If you ever see that error, this is the first thing to check.
 - `npm run build` — compile TypeScript to `dist/`
 - `npm start` — run the compiled build
 - `npm run typecheck` — type-check without emitting
+- `npm run lint` — ESLint over `src/`, `test/`, `scripts/`
 - `npm test` — run the Vitest suite once (`npm run test:watch` to re-run on change)
+- `npm run issue-token -- --sub <device-id> [--days 365]` — mint a JWT bearer token for one paired
+  device, signed with this bridge's own `JWT_SECRET`/`JWT_ISSUER`/`JWT_AUDIENCE` (Security section
+  below)
 
 ## Testing
 
@@ -126,12 +145,47 @@ have no effect.
 - `test/nonceCache.test.ts` — `NonceCache` directly: unseen vs. just-added, expiry at/just past
   the TTL boundary, and that an expired nonce can be legitimately reused afterward (pruning, not a
   permanent blacklist).
+- `test/jwt.test.ts` — `issueAccessToken`/`verifyAccessToken` directly (Phase 8): a valid
+  round-trip, missing/malformed/wrong-secret/wrong-issuer/wrong-audience/expired tokens all
+  rejected with a specific `reason`, never a thrown exception.
+- `test/ipAllowlist.test.ts` — `isIpAllowed`/`normalizeIp` directly (Phase 8): exact matches,
+  IPv4-mapped IPv6 normalization (`::ffff:127.0.0.1` matching a plain `127.0.0.1` entry), and a
+  rejected/undefined address. Pure logic only -- `tcpBridge.ts`'s real-socket integration tests
+  below all connect from `127.0.0.1`, which is in the default allowlist, so this is the only
+  practical way to exercise the "rejected" path without faking a remote address on a real socket.
 
 Not covered here: `wsServer.ts`'s HMAC/TLS-wrapped WSS hop end-to-end (it needs a real TLS cert
 pair to construct) -- its request-handling glue (envelope shape -> nonce -> signature -> payload
 schema -> grid risk guard -> ack/error) is exercised piece-by-piece via the tests above plus
 `deployStrategyXSchema.test.ts`, and cross-checked against the Android client's own implementation
 via `android_app/test/hmac_signer_test.dart`'s independently-computed reference vector.
+
+## Security
+
+Phase 8 production hardening, layered on top of everything above (none of this replaces the
+per-message HMAC signing described in the Protocol section below — CLAUDE.md requires it
+unconditionally):
+
+- **TLS 1.3 pinned.** The HTTPS server backing the WSS listener sets `minVersion` from
+  `TLS_MIN_VERSION` (default `TLSv1.3`). Only relax to `TLSv1.2` if a client's TLS stack genuinely
+  can't negotiate 1.3 — never unset this.
+- **JWT bearer-token auth on the WSS handshake.** `src/security/jwt.ts` verifies an
+  `Authorization: Bearer <token>` header during the WebSocket upgrade itself (`wsServer.ts`'s
+  `verifyClient`), before the socket ever opens — a missing, malformed, expired, or wrong-secret/
+  issuer/audience token gets a real HTTP 401 and no connection. This authenticates *the connection*
+  ("is this a paired device"); HMAC then continues to authenticate *every individual message* on
+  it, same as before this existed. Tokens are minted out-of-band with `npm run issue-token` (same
+  manual "copy this value into the app once" provisioning flow `HMAC_SECRET` already uses — there
+  is no in-app login/registration endpoint) and configured via `JWT_SECRET`/`JWT_ISSUER`/
+  `JWT_AUDIENCE`/`JWT_EXPIRES_IN_DAYS`. `JWT_SECRET` is required in production, same as
+  `HMAC_SECRET` (an insecure dev-only default is used otherwise, with a startup warning).
+- **IP whitelist between the bridge and the MT5 terminal host.** `src/security/ipAllowlist.ts`
+  checks every inbound TCP connection's `remoteAddress` against `TCP_ALLOWED_IPS` (default
+  `127.0.0.1,::1`, matching the existing loopback-only `TCP_HOST` default) *before* it can even
+  reach the EA's `INIT` handshake — an unlisted address is disconnected immediately. Widen
+  `TCP_HOST`/`TCP_ALLOWED_IPS` together only if the MT5 terminal runs on a separate host from the
+  bridge on a private network you control; this is not designed to be exposed to the public
+  internet.
 
 ## Protocol
 
@@ -232,9 +286,10 @@ risk guard here takes on missing data.
 
 ### TCP bridge (bridge <-> MT5 EA)
 
-The bridge listens on `127.0.0.1:5555` (loopback only, no TLS/HMAC — trust boundary is the local
-host) and accepts a connection from the EA. Messages are newline-delimited JSON objects of the
-shape `{"type": "...", "payload": {...}}`. `EXECUTE_ORDER` messages received over WSS are forwarded
+The bridge listens on `127.0.0.1:5555` (loopback only by default, no TLS/HMAC — trust boundary is
+the local host plus the `TCP_ALLOWED_IPS` whitelist described in Security above) and accepts a
+connection from the EA. Messages are newline-delimited JSON objects of the shape
+`{"type": "...", "payload": {...}}`. `EXECUTE_ORDER` messages received over WSS are forwarded
 here; anything the EA sends is broadcast back out to connected Android clients as `TRADE_UPDATE`.
 
 If the listener fails to bind it retries with exponential backoff (1s up to 15s). If the EA

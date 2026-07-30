@@ -1,0 +1,24 @@
+{
+  "root": true,
+  "parser": "@typescript-eslint/parser",
+  "parserOptions": {
+    "ecmaVersion": 2022,
+    "sourceType": "module"
+  },
+  "plugins": ["@typescript-eslint"],
+  "extends": ["eslint:recommended", "plugin:@typescript-eslint/recommended"],
+  "env": {
+    "node": true,
+    "es2022": true
+  },
+  "rules": {
+    "no-console": "warn",
+    "@typescript-eslint/no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
+    // Empty interfaces are used deliberately as marker types for
+    // no-field command payloads (e.g. CancelPendingsPayload) -- structural
+    // placeholders documenting "this command takes no fields", not a loose
+    // "any object" escape hatch.
+    "@typescript-eslint/no-empty-object-type": ["error", { "allowInterfaces": "always" }]
+  },
+  "ignorePatterns": ["dist/", "node_modules/"]
+}

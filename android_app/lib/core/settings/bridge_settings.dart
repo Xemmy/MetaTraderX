@@ -5,6 +5,7 @@ class BridgeSettings {
     required this.wssUrl,
     required this.hmacSecret,
     required this.allowInsecureCertificates,
+    this.authToken = '',
     this.backgroundKeepAliveMinutes = defaultBackgroundKeepAliveMinutes,
   });
 
@@ -19,6 +20,12 @@ class BridgeSettings {
   final String hmacSecret;
   final bool allowInsecureCertificates;
 
+  /// JWT bearer token sent as `Authorization: Bearer <token>` on the WSS
+  /// handshake (Phase 8). Empty means "no token configured" -- the header
+  /// is simply omitted, which a bridge with JWT_SECRET set will reject at
+  /// the handshake (see vps_bridge/README.md).
+  final String authToken;
+
   /// How long (in minutes) to keep the bridge connection alive via an
   /// Android foreground service after the app is backgrounded. 0 disables
   /// the feature entirely.
@@ -28,12 +35,14 @@ class BridgeSettings {
     String? wssUrl,
     String? hmacSecret,
     bool? allowInsecureCertificates,
+    String? authToken,
     int? backgroundKeepAliveMinutes,
   }) {
     return BridgeSettings(
       wssUrl: wssUrl ?? this.wssUrl,
       hmacSecret: hmacSecret ?? this.hmacSecret,
       allowInsecureCertificates: allowInsecureCertificates ?? this.allowInsecureCertificates,
+      authToken: authToken ?? this.authToken,
       backgroundKeepAliveMinutes: backgroundKeepAliveMinutes ?? this.backgroundKeepAliveMinutes,
     );
   }

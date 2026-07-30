@@ -22,9 +22,11 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _urlController;
   late final TextEditingController _secretController;
+  late final TextEditingController _authTokenController;
   bool _allowInsecureCertificates = AppConfig.allowInsecureCertificates;
   int _backgroundKeepAliveMinutes = BridgeSettings.defaultBackgroundKeepAliveMinutes;
   bool _obscureSecret = true;
+  bool _obscureAuthToken = true;
   bool _saving = false;
 
   @override
@@ -32,6 +34,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     super.initState();
     _urlController = TextEditingController(text: AppConfig.wssUrl);
     _secretController = TextEditingController(text: AppConfig.hmacSecret);
+    _authTokenController = TextEditingController(text: AppConfig.authToken);
     if (widget.isReconfigure) {
       _loadCurrentSettings();
     }
@@ -43,6 +46,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     setState(() {
       _urlController.text = settings.wssUrl;
       _secretController.text = settings.hmacSecret;
+      _authTokenController.text = settings.authToken;
       _allowInsecureCertificates = settings.allowInsecureCertificates;
       _backgroundKeepAliveMinutes = settings.backgroundKeepAliveMinutes;
     });
@@ -52,6 +56,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   void dispose() {
     _urlController.dispose();
     _secretController.dispose();
+    _authTokenController.dispose();
     super.dispose();
   }
 
@@ -62,6 +67,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
       wssUrl: _urlController.text.trim(),
       hmacSecret: _secretController.text.trim(),
       allowInsecureCertificates: _allowInsecureCertificates,
+      authToken: _authTokenController.text.trim(),
       backgroundKeepAliveMinutes: _backgroundKeepAliveMinutes,
     );
     await ref.read(settingsRepositoryProvider).save(settings);
@@ -111,6 +117,27 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                   ),
                   obscureText: _obscureSecret,
                   validator: _validateSecret,
+                ),
+                const SizedBox(height: 16),
+                TextFormField(
+                  controller: _authTokenController,
+                  decoration: InputDecoration(
+                    labelText: 'Access token (JWT, optional)',
+                    hintText: 'From: npm run issue-token -- --sub <device-id>',
+                    suffixIcon: IconButton(
+                      icon: Icon(_obscureAuthToken ? Icons.visibility : Icons.visibility_off),
+                      onPressed: () => setState(() => _obscureAuthToken = !_obscureAuthToken),
+                    ),
+                  ),
+                  obscureText: _obscureAuthToken,
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Only required if your bridge has JWT_SECRET configured -- leave blank '
+                    'otherwise. Separate from (and in addition to) the HMAC secret above.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 SwitchListTile(

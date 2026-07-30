@@ -66,10 +66,15 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release
 
-      - name: Publish APK to a GitHub Release
+      - name: Build release AAB
+        # App bundle, for Play Store-style distribution alongside the
+        # sideload-friendly APK above (Phase 8 CI/CD requirement).
+        run: flutter build appbundle --release
+
+      - name: Publish APK + AAB to a GitHub Release
         # Actions artifact storage has its own (separate, easily exhausted)
         # quota; release assets are billed differently, so this is used
-        # instead of actions/upload-artifact to make sure the APK is
+        # instead of actions/upload-artifact to make sure the binaries are
         # actually retrievable.
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,6 +82,7 @@ jobs:
           tag="android-apk-${{ github.run_number }}"
           gh release create "$tag" \
             build/app/outputs/flutter-apk/app-release.apk \
+            build/app/outputs/bundle/release/app-release.aab \
             --repo "${{ github.repository }}" \
             --title "Android APK build #${{ github.run_number }}" \
             --notes "Automated release build from commit ${{ github.sha }} on \`${{ github.ref_name }}\`." \

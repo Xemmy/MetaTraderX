@@ -1,0 +1,73 @@
+name: android_app CI
+
+# Fast PR-time checks (analyze/format/test) -- distinct from android-apk.yml,
+# which builds and publishes real release binaries on push and is too slow
+# to run on every PR.
+
+on:
+  pull_request:
+    paths:
+      - "android_app/**"
+      - ".github/workflows/flutter-ci.yml"
+  workflow_dispatch:
+
+env:
+  FLUTTER_VERSION: "3.35.5"
+
+jobs:
+  analyze-and-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android_app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Flutter SDK
+        id: flutter-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/flutter-sdk
+          key: flutter-${{ env.FLUTTER_VERSION }}-linux
+
+      - name: Install Flutter SDK
+        if: steps.flutter-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -sS -o /tmp/flutter.tar.xz \
+            "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
+          mkdir -p "$HOME/flutter-sdk"
+          tar -xf /tmp/flutter.tar.xz -C "$HOME/flutter-sdk"
+
+      - name: Add Flutter to PATH
+        run: echo "$HOME/flutter-sdk/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Cache pub dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.pub-cache
+            android_app/.dart_tool
+          key: pub-${{ hashFiles('android_app/pubspec.lock') }}
+
+      - run: flutter --version
+
+      - run: flutter pub get
+
+      - name: Check formatting
+        # Informational, not a hard gate: this codebase predates formatter
+        # enforcement and dart format disagrees with a lot of pre-existing
+        # (and not otherwise broken) code at every line-length this repo has
+        # actually used -- reformatting all of it is unrelated churn outside
+        # this change's scope. Still runs so drift is visible in the log;
+        # new/changed code should be run through `dart format` locally.
+        run: dart format --output=none --set-exit-if-changed .
+        continue-on-error: true
+
+      - run: flutter analyze
+
+      - run: flutter test

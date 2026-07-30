@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
+import type { IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import { config } from "../config";
 import { createLogger } from "../logger";
 import { verifySignedEnvelope, type SignedEnvelope } from "../security/hmac";
+import { verifyAccessToken } from "../security/jwt";
 import { NonceCache } from "../security/nonceCache";
 import { validateEnvelopeShape, validatePayloadForType } from "../schemas/validator";
 import type {
@@ -24,6 +26,13 @@ const logger = createLogger("wss");
 interface ClientState {
   id: string;
   isAlive: boolean;
+  /** JWT `sub` claim of the paired device that authenticated this connection (see verifyAccessToken). */
+  deviceId: string;
+}
+
+/** Request object as seen inside the `connection` event, after `verifyClient` has stamped it with the authenticated device id. */
+interface AuthenticatedRequest extends IncomingMessage {
+  deviceId?: string;
 }
 
 export interface MessageMeta {
@@ -77,10 +86,30 @@ export class WsRelayServer {
     this.httpsServer = createHttpsServer({
       cert: readFileSync(config.wss.tlsCertPath),
       key: readFileSync(config.wss.tlsKeyPath),
+      minVersion: config.wss.tlsMinVersion,
     });
 
-    this.wss = new WebSocketServer({ server: this.httpsServer });
-    this.wss.on("connection", (socket) => this.handleConnection(socket));
+    this.wss = new WebSocketServer({
+      server: this.httpsServer,
+      // Phase 8: JWT bearer-token auth gates the handshake itself, before
+      // the WS upgrade completes -- a missing/invalid/expired token gets a
+      // real HTTP 401, the socket never opens. Per-message HMAC signing
+      // (verifySignedEnvelope below) still runs unconditionally on every
+      // message after that; this only answers "is this a paired device".
+      verifyClient: (info, callback) => {
+        const header = info.req.headers.authorization;
+        const token = header?.startsWith("Bearer ") ? header.slice("Bearer ".length) : undefined;
+        const result = verifyAccessToken(token, config.auth.jwtSecret, config.auth.issuer, config.auth.audience);
+        if (!result.valid) {
+          logger.warn("Rejected WSS handshake: JWT auth failed", { reason: result.reason });
+          callback(false, 401, "Unauthorized");
+          return;
+        }
+        (info.req as AuthenticatedRequest).deviceId = result.claims!.sub;
+        callback(true);
+      },
+    });
+    this.wss.on("connection", (socket, request) => this.handleConnection(socket, request as AuthenticatedRequest));
     this.wss.on("error", (err) => logger.error("WebSocketServer error", { error: err.message }));
   }
 
@@ -141,10 +170,11 @@ export class WsRelayServer {
     }
   }
 
-  private handleConnection(socket: WebSocket): void {
+  private handleConnection(socket: WebSocket, request: AuthenticatedRequest): void {
     const id = randomUUID();
-    this.clients.set(socket, { id, isAlive: true });
-    logger.info("Client connected", { clientId: id });
+    const deviceId = request.deviceId ?? "unknown";
+    this.clients.set(socket, { id, isAlive: true, deviceId });
+    logger.info("Client connected", { clientId: id, deviceId });
 
     for (const [accountId, payload] of this.lastAccountInfoByAccount) {
       socket.send(JSON.stringify({ type: "ACCOUNT_INFO", accountId, payload, timestamp: Date.now() }));

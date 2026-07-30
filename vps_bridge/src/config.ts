@@ -14,20 +14,56 @@ if (!hmacSecret) {
   );
 }
 
+const jwtSecret = process.env.JWT_SECRET;
+if (!jwtSecret) {
+  if (isProd) {
+    throw new Error("JWT_SECRET must be set in production");
+  }
+  // eslint-disable-next-line no-console
+  console.warn(
+    "[config] JWT_SECRET not set - using an insecure development default. Do not use this in production."
+  );
+}
+
 export const config = {
   env: process.env.NODE_ENV ?? "development",
   wss: {
     port: Number(process.env.WSS_PORT ?? 8443),
     tlsCertPath: path.resolve(process.env.TLS_CERT_PATH ?? "./certs/server.crt"),
     tlsKeyPath: path.resolve(process.env.TLS_KEY_PATH ?? "./certs/server.key"),
+    // Phase 8 hardening: pin the minimum negotiated TLS version. Defaults to
+    // 1.3; only relax to "TLSv1.2" via env if a client's TLS stack genuinely
+    // can't do 1.3 -- never disable version pinning entirely.
+    tlsMinVersion: (process.env.TLS_MIN_VERSION ?? "TLSv1.3") as "TLSv1.2" | "TLSv1.3",
   },
   tcp: {
     host: process.env.TCP_HOST ?? "127.0.0.1",
     port: Number(process.env.TCP_PORT ?? 5555),
+    // Phase 8 hardening: only these remote IPs may complete the EA's INIT
+    // handshake (src/security/ipAllowlist.ts). Defaults to loopback-only,
+    // matching the existing TCP_HOST=127.0.0.1 default -- widen this (and
+    // TCP_HOST, to actually bind somewhere reachable) only if the MT5
+    // terminal runs on a separate host from the bridge.
+    allowedIps: (process.env.TCP_ALLOWED_IPS ?? "127.0.0.1,::1")
+      .split(",")
+      .map((ip) => ip.trim())
+      .filter(Boolean),
   },
   hmac: {
     secret: hmacSecret ?? "dev-only-insecure-secret-change-me",
     maxSkewMs: Number(process.env.HMAC_MAX_SKEW_MS ?? 3000),
+  },
+  auth: {
+    // Phase 8: JWT bearer-token auth gating the WSS handshake itself, on
+    // top of (not instead of -- CLAUDE.md requires HMAC on every payload
+    // regardless) per-message HMAC signing: JWT authenticates "this is a
+    // paired device", HMAC then authenticates/integrity-protects each
+    // individual command. Same dev-fallback posture as hmac.secret above.
+    jwtSecret: jwtSecret ?? "dev-only-insecure-jwt-secret-change-me",
+    issuer: process.env.JWT_ISSUER ?? "mtx-vps-bridge",
+    audience: process.env.JWT_AUDIENCE ?? "mtx-android-app",
+    // Default validity for tokens minted by scripts/issue-token.ts.
+    defaultExpiresInDays: Number(process.env.JWT_EXPIRES_IN_DAYS ?? 365),
   },
   heartbeat: {
     intervalMs: Number(process.env.HEARTBEAT_INTERVAL_MS ?? 3000),

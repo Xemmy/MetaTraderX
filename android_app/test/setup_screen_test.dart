@@ -24,12 +24,24 @@ void main() {
     );
   }
 
+  // The form's ListView only builds children within its viewport + default
+  // cache extent -- the access-token field (and everything below it, incl.
+  // the Save & Connect button) sits past that extent and isn't in the
+  // widget tree yet when the screen first pumps, so a plain find/tap can't
+  // see it. dragUntilVisible scrolls incrementally and re-checks the finder
+  // after each step, which works even when the target isn't built yet
+  // (unlike ensureVisible, which needs the element to already exist).
+  Future<void> tapOnceVisible(WidgetTester tester, Finder finder) async {
+    await tester.dragUntilVisible(finder, find.byType(Scrollable).first, const Offset(0, -200));
+    await tester.tap(finder);
+  }
+
   testWidgets('shows validation errors when required fields are empty', (tester) async {
     await tester.pumpWidget(pumpableSetupScreen());
 
     await tester.enterText(find.byType(TextFormField).at(0), '');
     await tester.enterText(find.byType(TextFormField).at(1), '');
-    await tester.tap(find.text('Save & Connect'));
+    await tapOnceVisible(tester, find.text('Save & Connect'));
     await tester.pump();
 
     expect(find.text('Required'), findsNWidgets(2));
@@ -41,7 +53,7 @@ void main() {
 
     await tester.enterText(find.byType(TextFormField).at(0), 'http://not-secure.example.com');
     await tester.enterText(find.byType(TextFormField).at(1), 'a-secret');
-    await tester.tap(find.text('Save & Connect'));
+    await tapOnceVisible(tester, find.text('Save & Connect'));
     await tester.pump();
 
     expect(find.text('Must be a wss:// URL'), findsOneWidget);
@@ -53,7 +65,7 @@ void main() {
 
     await tester.enterText(find.byType(TextFormField).at(0), 'wss://my-vps.example.com:9443');
     await tester.enterText(find.byType(TextFormField).at(1), 'a-real-secret');
-    await tester.tap(find.text('Save & Connect'));
+    await tapOnceVisible(tester, find.text('Save & Connect'));
     await tester.pumpAndSettle();
 
     final saved = await repository.load();
@@ -62,18 +74,43 @@ void main() {
     expect(saved.backgroundKeepAliveMinutes, BridgeSettings.defaultBackgroundKeepAliveMinutes);
   });
 
+  testWidgets('auth token is optional -- blank still saves', (tester) async {
+    await tester.pumpWidget(pumpableSetupScreen());
+
+    await tester.enterText(find.byType(TextFormField).at(0), 'wss://my-vps.example.com:9443');
+    await tester.enterText(find.byType(TextFormField).at(1), 'a-real-secret');
+    await tapOnceVisible(tester, find.text('Save & Connect'));
+    await tester.pumpAndSettle();
+
+    final saved = await repository.load();
+    expect(saved.authToken, '');
+  });
+
+  testWidgets('a provided auth token is persisted', (tester) async {
+    await tester.pumpWidget(pumpableSetupScreen());
+
+    await tester.enterText(find.byType(TextFormField).at(0), 'wss://my-vps.example.com:9443');
+    await tester.enterText(find.byType(TextFormField).at(1), 'a-real-secret');
+    await tester.enterText(find.byType(TextFormField).at(2), 'a-jwt-bearer-token');
+    await tapOnceVisible(tester, find.text('Save & Connect'));
+    await tester.pumpAndSettle();
+
+    final saved = await repository.load();
+    expect(saved.authToken, 'a-jwt-bearer-token');
+  });
+
   testWidgets('saves the selected background keep-alive duration', (tester) async {
     await tester.pumpWidget(pumpableSetupScreen());
 
     await tester.enterText(find.byType(TextFormField).at(0), 'wss://my-vps.example.com:9443');
     await tester.enterText(find.byType(TextFormField).at(1), 'a-real-secret');
 
-    await tester.tap(find.byType(DropdownButtonFormField<int>));
+    await tapOnceVisible(tester, find.byType(DropdownButtonFormField<int>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Off').last);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Save & Connect'));
+    await tapOnceVisible(tester, find.text('Save & Connect'));
     await tester.pumpAndSettle();
 
     final saved = await repository.load();
