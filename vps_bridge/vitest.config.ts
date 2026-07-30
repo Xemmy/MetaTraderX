@@ -1,0 +1,19 @@
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    environment: "node",
+    // Applied before each test file's modules are evaluated -- config.ts
+    // reads these once at import time, and ES module imports are hoisted
+    // ahead of any in-file `process.env.X = ...` assignment, so setting
+    // them here (rather than at the top of a test file) is required for
+    // them to actually take effect.
+    env: {
+      NODE_ENV: "test",
+      HMAC_SECRET: "test-only-secret-do-not-use-in-production",
+      TCP_HOST: "127.0.0.1",
+      TCP_PORT: "15599",
+      MAX_GRID_RISK_PERCENT: "10",
+    },
+  },
+});

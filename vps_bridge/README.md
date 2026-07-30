@@ -66,6 +66,62 @@ If you ever see that error, this is the first thing to check.
 - `npm run build` — compile TypeScript to `dist/`
 - `npm start` — run the compiled build
 - `npm run typecheck` — type-check without emitting
+- `npm test` — run the Vitest suite once (`npm run test:watch` to re-run on change)
+
+## Testing
+
+```bash
+npm install   # pulls in vitest, a devDependency
+npm test
+```
+
+No live MT5 terminal, WSS/TLS certs, or a running `vps_bridge` process are needed -- everything
+runs in-process against ephemeral TCP ports:
+
+- `test/mock_mt5_server.ts` — `MockMt5Terminal`, a test double for the *EA* side of the wire
+  protocol (the bridge is the TCP server the real EA connects into as a client, so "mocking the
+  MT5 socket" means playing that client role, not standing up another server). Sends the same
+  flat `INIT` handshake `BridgeEA.mq5` sends, then lets a test script canned `TRADE_UPDATE`/
+  `ACCOUNT_INFO`/`BASKET_STATUS` responses, including simulated fills (`simulateFill`, with
+  optional `slippagePips`), hard rejections (`simulateRejection`), and latency spikes
+  (`simulateLatencySpike`, which reports an inflated `latencyMs` the same way a slow
+  `OrderSendAsync` round-trip would rather than literally waiting that long).
+- `test/tcpBridge.mockMt5.test.ts` — integration tests wiring a real `TcpBridgeServer` +
+  `relay.ts` to one or more `MockMt5Terminal`s: INIT registration, EXECUTE_ORDER forwarding,
+  simulated fills/slippage/rejections/latency relayed back out as `TRADE_UPDATE`, Trade Copier
+  broadcast fan-out, the "no accountId with 2+ terminals connected" drop case, and terminal
+  disconnect cleanup. The WSS side is faked with a minimal duck-typed object (only the
+  `onMessage`/`broadcast` methods `relay.ts` actually calls) so no TLS certs are needed --
+  `test/tcpBridge.mockMt5.test.ts`'s `emitFromApp` helper simulates a message that already passed
+  `wsServer.ts`'s HMAC/nonce/schema checks.
+- `test/gridRiskGuard.test.ts` — boundary cases for the bridge-side grid risk ceiling: exactly at
+  the cap (zero distance to the boundary), a hair over, a grossly oversized ("grid overload")
+  request, missing/zero/negative account balance (must not be treated as "no cash at risk"), and
+  the cash-at-risk floating-point epsilon tolerance. Runs against a fixed
+  `MAX_GRID_RISK_PERCENT=10` set in `vitest.config.ts`'s `test.env`, not whatever's in your `.env`.
+- `test/deployStrategyXSchema.test.ts` — wire-level Ajv boundary checks upstream of
+  `gridRiskGuard.ts`: `gridLevels` at/past its 2–20 bound (the actual "grid overload" reject),
+  `totalRiskPercent` at/past its schema bound, zero/negative prices and risk percent, invalid
+  `direction`, unknown fields, and the `EXECUTE_ORDER` "no stop loss" rejection.
+
+`vitest.config.ts`'s `test.env` sets `TCP_HOST`/`TCP_PORT`/`HMAC_SECRET`/`MAX_GRID_RISK_PERCENT`
+before any test file's modules are evaluated -- `config.ts` reads `process.env` once at import
+time, and ES module imports are hoisted ahead of any in-file `process.env.X = ...` assignment, so
+setting them anywhere other than here would silently have no effect.
+
+- `test/hmac.test.ts` — `computeSignature`/`verifySignedEnvelope` directly: tamper detection
+  (payload, type, wrong secret), the timestamp skew boundary (accepted exactly at it, rejected a
+  hair past it in either direction), a non-finite timestamp, an empty signature, and that signing
+  is independent of object key insertion order (`canonicalJson.ts`).
+- `test/nonceCache.test.ts` — `NonceCache` directly: unseen vs. just-added, expiry at/just past
+  the TTL boundary, and that an expired nonce can be legitimately reused afterward (pruning, not a
+  permanent blacklist).
+
+Not covered here: `wsServer.ts`'s HMAC/TLS-wrapped WSS hop end-to-end (it needs a real TLS cert
+pair to construct) -- its request-handling glue (envelope shape -> nonce -> signature -> payload
+schema -> grid risk guard -> ack/error) is exercised piece-by-piece via the tests above plus
+`deployStrategyXSchema.test.ts`, and cross-checked against the Android client's own implementation
+via `android_app/test/hmac_signer_test.dart`'s independently-computed reference vector.
 
 ## Protocol
 

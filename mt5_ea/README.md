@@ -43,6 +43,35 @@ fails with a wall of "undeclared identifier" errors for every helper (`SendTrade
    net position and breaks per-tranche SL/TP tracking. The EA logs a warning on `OnInit` if the
    account is in netting mode.
 
+## Strategy Tester (forward/backtesting without a live vps_bridge)
+
+`BridgeEA` detects `MQLInfoInteger(MQL_TESTER)` and skips the live bridge connection entirely
+inside Strategy Tester (backtest, optimization, or Visual Mode) -- there is no `vps_bridge`
+process reachable from a backtest, so `ConnectBridge`/`TryReconnect`/`PollSocket`/`SendTickUpdate`
+are all no-ops there instead of retrying a connection that can never succeed.
+
+1. Attach `BridgeEA` in the Strategy Tester the same way you would to a live chart (select the
+   symbol/period/date range as usual).
+2. Set input **`InpTesterAutoTrade = true`** to have the EA generate its own `EXECUTE_ORDER`
+   commands straight from the tester's simulated ticks -- every `InpTesterOrderEveryNBars` closed
+   bars (default 20) it synthesizes one order and feeds it through the exact same
+   `HandleExecuteOrder -> OpenTrancheGroup` code path a real bridge-forwarded command takes, so
+   multi-tranche splitting (A-Scalp/B-Structure/C-Runner), FIBL, and the Chandelier trail are all
+   exercised against real historical price action with zero network dependency.
+   - `InpTesterSide` — `TESTER_SIDE_ALTERNATE` (default, alternates BUY/SELL each time),
+     `TESTER_SIDE_BUY`, or `TESTER_SIDE_SELL`.
+   - `InpTesterRiskPercent` / `InpTesterSLPips` / `InpTesterTPPips` — risk % and SL/TP distance
+     (pips) used for each synthesized order.
+3. Leave `InpTesterAutoTrade = false` (the default) to backtest/forward-test everything else --
+   Chandelier trailing, FIBL, `GlobalBreakevenManager`, the Basket & Execution Control Tools --
+   against positions you open manually in Visual Mode, without any synthesized orders competing
+   for the same account.
+
+Strategy X Grid (`DEPLOY_STRATEGY_X`) has no equivalent synthesized trigger in this harness (it
+has no natural "every N bars" cadence of its own) -- exercise it in Visual Mode by placing pending
+orders manually, or by temporarily wiring a one-off call to `HandleDeployStrategyX` yourself for a
+scripted scenario.
+
 ## Protocol
 
 Same loopback contract as `vps_bridge/README.md` describes for the TCP hop: newline-delimited

@@ -17,7 +17,14 @@ import { modifySlTpSchema } from "./modifySlTp.schema";
 import { setRunnerIsolationSchema } from "./setRunnerIsolation.schema";
 import type { MessageType } from "./types";
 
-const ajv = new Ajv({ allErrors: true, strict: true });
+// strictRequired disabled: it flags modifySlTpSchema's `not: { required:
+// [...] }` mutual-exclusion check as an error, since it can't see the
+// `properties` declared as a sibling of `not` rather than nested inside
+// it -- that's a valid JSON Schema pattern, so silence just this one
+// pedantic check rather than restructuring the schema around it. Every
+// other strict-mode check (unknown keywords, unevaluated properties,
+// etc.) stays on.
+const ajv = new Ajv({ allErrors: true, strict: true, strictRequired: false });
 
 const validateEnvelope = ajv.compile(envelopeSchema);
 

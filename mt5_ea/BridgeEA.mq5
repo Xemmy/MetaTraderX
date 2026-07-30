@@ -62,6 +62,26 @@
 //     tranches; on a netting account the broker merges them into one net
 //     position and per-tranche SL/TP tracking will not behave as designed.
 //
+// Strategy Tester (forward/backtesting without a live vps_bridge):
+//   MQLInfoInteger(MQL_TESTER) is true for every Strategy Tester run
+//   (backtest, optimization pass, or visual mode) and false on a live/demo
+//   chart. IsTesterMode() gates ConnectBridge/TryReconnect/PollSocket so a
+//   backtest never wastes time on a socket it has nothing to reach, and
+//   SendTickUpdate is skipped for the same reason (SendLine already no-ops
+//   safely on a closed socket, but building the JSON for a destination that
+//   will never read it is wasted tick-loop work per CLAUDE.md's <10ms
+//   budget). With InpTesterAutoTrade enabled, TesterDriverOnTick()
+//   synthesizes EXECUTE_ORDER commands straight off the tester's simulated
+//   ticks every InpTesterOrderEveryNBars closed bars, feeding them through
+//   the exact same HandleExecuteOrder -> OpenTrancheGroup path a real
+//   bridge command would -- so multi-tranche splitting, FIBL, and the
+//   Chandelier trail can all be exercised in a backtest with zero network
+//   dependency. Strategy X Grid (DEPLOY_STRATEGY_X) isn't synthesized by
+//   this harness -- only single EXECUTE_ORDER commands are -- since it has
+//   no equivalent bridge-side trigger to fire on a bar cadence; test it in
+//   Strategy Tester's Visual Mode with manual chart clicks instead if
+//   needed.
+//
 #property copyright "Trade Manager Ecosystem"
 #property version   "1.00"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
@@ -109,6 +129,21 @@ input int    InpBasketStatusIntervalSec = 3;          // wall-clock cadence for 
 
 input group "=== Execution Performance ==="
 input bool   InpProductionMode      = false;          // suppress high-frequency diagnostic Print() calls during active execution (CLAUDE.md <10ms tick budget)
+
+enum ENUM_TESTER_SIDE
+{
+   TESTER_SIDE_ALTERNATE,  // alternate BUY/SELL on each synthesized order
+   TESTER_SIDE_BUY,
+   TESTER_SIDE_SELL
+};
+
+input group "=== Strategy Tester Harness ==="
+input bool   InpTesterAutoTrade       = false;              // auto-generate EXECUTE_ORDER commands while running in Strategy Tester (no live bridge required)
+input int    InpTesterOrderEveryNBars = 20;                 // synthesize one order every N closed bars of the chart's own period
+input ENUM_TESTER_SIDE InpTesterSide  = TESTER_SIDE_ALTERNATE; // side for synthesized tester orders
+input double InpTesterRiskPercent     = 1.0;                // risk % for synthesized tester orders (ignored if InpVolumeIsRiskPercent = false, treated as lots instead)
+input double InpTesterSLPips          = 20.0;               // stop-loss distance (pips) for synthesized tester orders
+input double InpTesterTPPips          = 40.0;               // take-profit distance (pips) for synthesized tester orders
 
 //--- lightweight logging gate -------------------------------------------------
 // Routine/high-frequency diagnostics -- failed async submits, SL/TP modify
@@ -169,6 +204,11 @@ uint   g_lastChandelierCheckTick = 0;
 uint   g_lastBasketStatusTick = 0;
 
 double g_lastBid = 0.0, g_lastAsk = 0.0;
+
+//--- Strategy Tester harness state (see this file's header comment) ---------
+datetime g_testerLastBarTime = 0;
+int      g_testerBarCount = 0;
+int      g_testerOrderSeq = 0;
 
 //+------------------------------------------------------------------+
 //| GlobalBreakevenManager                                            |
@@ -317,7 +357,12 @@ int OnInit()
    g_basketEquityTrail.Init(InpBasketEquityTrailEnabledDefault, InpBasketEquityTrailMoneyDefault);
    g_timeExit.Init(InpTimeExitEnabledDefault, InpTimeExitMaxMinutesDefault);
 
-   if(ConnectBridge())
+   if(IsTesterMode())
+   {
+      PrintFormat("BridgeEA: Strategy Tester detected - live bridge connection skipped. InpTesterAutoTrade=%s",
+                  InpTesterAutoTrade ? "true (synthesizing orders every " + IntegerToString(InpTesterOrderEveryNBars) + " bars)" : "false (no synthesized trades)");
+   }
+   else if(ConnectBridge())
    {
       SendInit();
       SendAccountInfo();
@@ -346,6 +391,9 @@ void OnDeinit(const int reason)
 // price actually changed, and does no trading/indicator work here.
 void OnTick()
 {
+   if(IsTesterMode() && InpTesterAutoTrade)
+      TesterDriverOnTick();
+
    MqlTick tick;
    if(!SymbolInfoTick(_Symbol, tick))
       return;
@@ -354,6 +402,9 @@ void OnTick()
    g_lastBid = tick.bid;
    g_lastAsk = tick.ask;
 
+   if(IsTesterMode())
+      return; // no live bridge to push a quote to -- see this file's header comment
+
    double point = SymbolInfoDouble(_Symbol, SYMBOL_POINT);
    int spreadPoints = (point > 0) ? (int)MathRound((tick.ask - tick.bid) / point) : 0;
    SendTickUpdate(_Symbol, tick.bid, tick.ask, spreadPoints);
@@ -361,7 +412,8 @@ void OnTick()
 
 void OnTimer()
 {
-   PollSocket();
+   if(!IsTesterMode())
+      PollSocket();
 
    uint now = GetTickCount();
    if(now - g_lastChandelierCheckTick >= (uint)(InpChandelierCheckSec * 1000))
@@ -450,6 +502,65 @@ string TrancheLabel(int trancheIdx)
       case 2: return "C-Runner";
       default: return "";
    }
+}
+
+//+------------------------------------------------------------------+
+//| Strategy Tester harness (see this file's header comment)          |
+//+------------------------------------------------------------------+
+// True for every Strategy Tester run (backtest, optimization pass, or
+// visual mode); false on a live/demo chart, where the real bridge
+// connection is used as normal.
+bool IsTesterMode()
+{
+   return (bool)MQLInfoInteger(MQL_TESTER);
+}
+
+// Fires once per newly closed bar on the chart's own period, synthesizing an
+// EXECUTE_ORDER every InpTesterOrderEveryNBars bars and feeding it straight
+// into HandleExecuteOrder -- the exact same parse/validate/execute path a
+// real bridge-forwarded command takes -- so a backtest exercises multi-
+// tranche splitting, FIBL, and the Chandelier trail against real historical
+// price action with no live vps_bridge process involved. Only ever called
+// when IsTesterMode() && InpTesterAutoTrade (see OnTick).
+void TesterDriverOnTick()
+{
+   datetime barTime = iTime(_Symbol, PERIOD_CURRENT, 0);
+   if(barTime == g_testerLastBarTime)
+      return;
+   g_testerLastBarTime = barTime;
+   g_testerBarCount++;
+
+   if(InpTesterOrderEveryNBars <= 0 || g_testerBarCount % InpTesterOrderEveryNBars != 0)
+      return;
+
+   MqlTick tick;
+   if(!SymbolInfoTick(_Symbol, tick))
+      return;
+
+   string side;
+   if(InpTesterSide == TESTER_SIDE_BUY)
+      side = "BUY";
+   else if(InpTesterSide == TESTER_SIDE_SELL)
+      side = "SELL";
+   else
+      side = ((g_testerBarCount / InpTesterOrderEveryNBars) % 2 == 0) ? "BUY" : "SELL";
+
+   double pip    = PipSize(_Symbol);
+   double entry  = (side == "BUY") ? tick.ask : tick.bid;
+   double sl     = (side == "BUY") ? entry - InpTesterSLPips * pip : entry + InpTesterSLPips * pip;
+   double tp     = (side == "BUY") ? entry + InpTesterTPPips * pip : entry - InpTesterTPPips * pip;
+   int    digits = (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS);
+
+   string orderId = StringFormat("TESTER-%d", ++g_testerOrderSeq);
+   string payload = StringFormat(
+      "{\"orderId\":\"%s\",\"symbol\":\"%s\",\"side\":\"%s\",\"volume\":%s,\"stopLoss\":%s,\"takeProfit\":%s,\"comment\":\"tester\"}",
+      orderId, JsonEscape(_Symbol), side,
+      DoubleToString(InpTesterRiskPercent, 2),
+      DoubleToString(NormalizePrice(_Symbol, sl), digits),
+      DoubleToString(NormalizePrice(_Symbol, tp), digits));
+
+   EALog(StringFormat("BridgeEA[Tester]: synthesizing EXECUTE_ORDER %s %s at bar #%d (%s)", side, orderId, g_testerBarCount, TimeToString(barTime)));
+   HandleExecuteOrder(payload);
 }
 
 //+------------------------------------------------------------------+

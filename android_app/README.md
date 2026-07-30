@@ -89,6 +89,14 @@ flutter test
 `vps_bridge`'s Node implementation as a reference vector, to catch any drift
 between the two HMAC/canonicalization implementations.
 
+`test/price_axis_mapper_test.dart` covers the chart overlay's coordinate<->price
+mapping (drag-to-price, inverse mapping, viewport clamping). `test/floating_trade_bar_test.dart`
+covers the on-chart order builder's live Lot Size/Risk $/R:R (and grid total-lots/risk) readout,
+verifying it recomputes correctly as the draggable SL/TP/range bounds and risk % change -- driven
+straight through `RiskCalculator`/`calculateGridPlan`, the same engines the submit path uses, with
+no mocked provider layer since that widget takes its `ChartOrderDraft` and market data as plain
+constructor params.
+
 ## Release signing
 
 `android/app/ci-release.keystore` is a dedicated, **non-production** signing
