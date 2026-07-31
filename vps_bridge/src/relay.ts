@@ -21,6 +21,9 @@ interface EaEnvelope {
  *     routed there (single-account setups don't need to specify it).
  */
 export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): void {
+  // GET_REGIME_SNAPSHOT is absent by design: wsServer.ts answers it from
+  // its own cache and returns before ever reaching this handler, so the EA
+  // never sees a pre-trade analysis request.
   const forwardedToEa: MessageType[] = [
     "EXECUTE_ORDER",
     "CLOSE_POSITION",

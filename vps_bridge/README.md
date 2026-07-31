@@ -274,6 +274,40 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     deployId), both required — `orderId` even for disarm, since the EA's Runner Isolation rule is
     per grid (see `mt5_ea/README.md`). Whether the deployId names a live grid is an EA-side check,
     same split as `MODIFY_SL_TP` above. Single-`accountId` routing only, never `broadcast`.
+  - `GET_REGIME_SNAPSHOT` (`getRegimeSnapshot.schema.ts`) — `symbol`, required, the only field.
+    The one app-originated type the bridge **answers itself instead of relaying** — see the Smart
+    Strategy Recommendation Engine below.
+
+### Smart Strategy Recommendation Engine
+
+`src/analysis/strategyRecommender.ts` answers the app's pre-trade "Grid or Pullback?" question
+without touching MT5. The app sends `GET_REGIME_SNAPSHOT` when its deployment screen opens; the
+bridge reads its own cached `MARKET_REGIME` for that account (the same cache
+`checkMarketRegimeForGrid` gates deploys on) and replies to that one socket with a single
+`REGIME_SNAPSHOT` frame. It is deliberately **not** in `relay.ts`'s `forwardedToEa` list, and it is
+answered *instead of* the usual `ACK` — the app renders every `ACK` as order feedback, and a
+background analysis request must not look like a submitted trade.
+
+The verdict:
+
+| Condition | `regime` | `recommended` |
+|---|---|---|
+| `adx < ADX_TREND_THRESHOLD` and the EA's own classification is `RANGING` | `RANGING` | `STRATEGY_X_GRID` |
+| `adx >= ADX_TREND_THRESHOLD`, **or** the EA classified it `TRENDING` | `TRENDING` | `STRATEGY_Y_PULLBACK` |
+| No cached reading for that account/symbol | `UNKNOWN` | `NONE` |
+
+The EA's own verdict is folded in because it weighs SMA slope and higher-timeframe confirmation on
+top of ADX, so the two can disagree in both directions — and only one direction is safe to ignore.
+Calling a market "ideal for Grid" while `checkMarketRegimeForGrid` is about to reject that very
+deploy would be worse than a redundant warning, so the grid is recommended only when both agree.
+
+Every reply also carries a **risk budget** measured against `MAX_ACCOUNT_DRAWDOWN_PERCENT` (the
+10% hard account ceiling the EA's equity kill-switch enforces): how much of it the account's
+floating plus trailing-24h realized losses have already spent, what's left, and the
+`totalRiskPercent` a new deploy should therefore stay under (`min(MAX_GRID_RISK_PERCENT,
+remaining headroom)`). Advisory only — it lets the app pre-empt a rejection instead of letting the
+trader build a deploy the guards would refuse at submit time. Readings older than
+`REGIME_STALE_AFTER_MS` are still returned, flagged `stale`.
 
 ### Max-drawdown guard
 

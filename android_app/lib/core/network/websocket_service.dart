@@ -167,6 +167,17 @@ class WebSocketService {
     return _sendSigned('SET_RUNNER_ISOLATION', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a GET_REGIME_SNAPSHOT envelope: asks the bridge for
+  /// its cached market-regime reading on [payloadJson]'s symbol plus a
+  /// Grid-vs-Pullback recommendation. Read-only and answered by the bridge
+  /// itself (never relayed to MT5), so it's cheap enough to fire on every
+  /// deployment-screen open. The reply arrives asynchronously as a
+  /// REGIME_SNAPSHOT message on [messages], not as a return value here.
+  /// Never broadcast -- the answer is specific to one account's cache.
+  bool sendGetRegimeSnapshot(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('GET_REGIME_SNAPSHOT', payloadJson, accountId: accountId);
+  }
+
   bool _sendSigned(String type, Object? payload, {String? accountId, bool broadcast = false}) {
     final channel = _channel;
     if (channel == null || _status != WebSocketConnectionStatus.connected) {

@@ -28,8 +28,9 @@
 //                 EMERGENCY_HALT (Phase RISK/13: fired once, the instant the
 //                 local hard 10% equity kill-switch trips -- see
 //                 CheckEquityKillSwitch), MARKET_REGIME (Phase 13: Ranging/
-//                 Trending classification + ADX/ATR/SMA-slope, broadcast
-//                 once per new candle close -- see MarketRegimeAnalyzer.mqh),
+//                 Trending classification + ADX/ATR/SMA-slope, broadcast on
+//                 each new M1 candle and at least once every
+//                 InpRegimeBroadcastSeconds -- see MarketRegimeAnalyzer.mqh),
 //                 GRID_WARNING (Distance-Aware Grid Deployment Guard: a
 //                 Dormant/Pending grid's range was touched by price but ADX
 //                 re-evaluated still trending, so it stays dormant -- see
@@ -474,11 +475,14 @@ void OnTick()
 {
    CheckEquityKillSwitch();
 
-   // Phase 13: cheap on every tick (one iTime() check) except the tick a
-   // fresh candle actually closes, matching the Chandelier trail's own
-   // "only do the real work once per bar" pattern -- see
-   // MarketRegimeAnalyzer.mqh's UpdateOnNewCandle.
-   g_regimeAnalyzer.UpdateOnNewCandle();
+   // Phase 13: cheap on every tick (one TimeCurrent() comparison) except
+   // the tick a fresh M1 candle closes or InpRegimeBroadcastSeconds
+   // elapses, matching the Chandelier trail's own "only do the real work
+   // once per bar" pattern -- see MarketRegimeAnalyzer.mqh's Update. The
+   // per-minute floor exists so the bridge's cached reading is fresh when
+   // the app asks for a pre-trade strategy recommendation, regardless of
+   // which timeframe this EA happens to be attached to.
+   g_regimeAnalyzer.Update();
 
    // Distance-Aware Grid Deployment Guard: watches every Dormant/Pending
    // grid's symbol for price touching its range, re-evaluating ADX on the

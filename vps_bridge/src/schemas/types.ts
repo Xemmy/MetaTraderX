@@ -13,7 +13,8 @@ export type MessageType =
   | "SCALE_OUT"
   | "SET_TIME_EXIT_RULE"
   | "MODIFY_SL_TP"
-  | "SET_RUNNER_ISOLATION";
+  | "SET_RUNNER_ISOLATION"
+  | "GET_REGIME_SNAPSHOT";
 
 /**
  * The EA's attached chart symbol specs, nested under ACCOUNT_INFO's
@@ -105,6 +106,71 @@ export interface MarketRegimePayload {
   atr: number;
   smaSlopePips: number;
   timestamp: number;
+}
+
+/**
+ * App->bridge only, and answered by the bridge itself -- never forwarded to
+ * the EA (relay.ts's forwardedToEa deliberately omits it). Asks "what does
+ * the market look like right now for `symbol`, and which strategy should I
+ * deploy?"; the bridge replies with a single REGIME_SNAPSHOT frame built
+ * from its own cached MARKET_REGIME for that account (see
+ * analysis/strategyRecommender.ts). Pre-trade advice only: nothing about
+ * this request or its reply places, sizes, or modifies an order.
+ */
+export interface GetRegimeSnapshotPayload {
+  symbol: string;
+}
+
+/**
+ * Bridge->app reply to GET_REGIME_SNAPSHOT (Smart Strategy Recommendation
+ * Engine). Sent point-to-point to the requesting socket only, not
+ * broadcast, and never relayed to the EA.
+ *
+ * `regime`/`recommended`/`adx_value`/`message` are the four fields the
+ * Flutter RecommendationCard renders directly; the rest is supporting
+ * context (the raw EA reading it was derived from, how fresh that reading
+ * is, and the drawdown-aware risk budget below).
+ */
+export interface RegimeSnapshotPayload {
+  /** Echoes the requested symbol, so a reply that arrives after the trader switched symbols can be discarded app-side. */
+  symbol: string;
+  /** "UNKNOWN" when no MARKET_REGIME has been cached for this account/symbol yet -- the app must not guess in that case. */
+  regime: "RANGING" | "TRENDING" | "UNKNOWN";
+  /** "NONE" whenever `regime` is "UNKNOWN": no data, no recommendation. */
+  recommended: "STRATEGY_X_GRID" | "STRATEGY_Y_PULLBACK" | "NONE";
+  /** Raw ADX from the EA reading this verdict came from; null when there is no reading yet. */
+  adx_value: number | null;
+  /** Human-readable rationale, rendered verbatim by the app. */
+  message: string;
+  /** The EA's own RANGING/TRENDING verdict, which also weighs SMA slope + HTF confirmation -- may be more permissive than the pure-ADX rule above. */
+  eaRegime: "RANGING" | "TRENDING" | null;
+  atr: number | null;
+  smaSlopePips: number | null;
+  /** Epoch ms the EA stamped on the reading this verdict came from; null when there is no reading yet. */
+  asOfMs: number | null;
+  /** Age of that reading in ms, null when there is no reading yet. */
+  ageMs: number | null;
+  /** True when `ageMs` exceeds config.analysis.regimeStaleAfterMs -- the reading is still returned, just flagged. */
+  stale: boolean;
+  risk: RegimeSnapshotRiskBudget;
+}
+
+/**
+ * Drawdown-aware risk budget accompanying every REGIME_SNAPSHOT. Advisory
+ * only -- the hard enforcement still lives in the EA's equity kill-switch
+ * and the bridge's own DEPLOY_STRATEGY_X guards (risk/gridRiskGuard.ts);
+ * this exists so the app can pre-empt a rejection instead of letting the
+ * trader build a deploy that would only be refused at submit time.
+ */
+export interface RegimeSnapshotRiskBudget {
+  /** config.risk.maxAccountDrawdownPercent -- the 10% hard account ceiling. */
+  maxAccountDrawdownPercent: number;
+  /** How much of that ceiling is already spent (floating + trailing-24h realized loss, as a percent of balance); null when balance is unknown. */
+  usedDrawdownPercent: number | null;
+  /** What's left of the ceiling; null when balance is unknown. */
+  remainingDrawdownPercent: number | null;
+  /** The totalRiskPercent a new deploy should stay at or under: the smaller of the bridge's grid-risk cap and the remaining drawdown headroom. */
+  suggestedMaxRiskPercent: number;
 }
 
 /** EA->bridge->app only (BridgeEA.mq5's SendBasketStatus), not app-originated -- not part of MessageType/payloadValidators. */

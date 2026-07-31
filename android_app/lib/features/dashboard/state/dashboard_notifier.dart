@@ -17,6 +17,7 @@ import '../../../core/models/message_type.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/set_global_breakeven.dart';
 import '../../../core/models/set_runner_isolation.dart';
+import '../../../core/models/strategy_recommendation.dart';
 import '../../../core/models/tick.dart';
 import '../../../core/models/trade_mode.dart';
 import '../../../core/models/trade_update.dart';
@@ -309,6 +310,26 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     return deployId;
   }
 
+  /// Asks the bridge for a pre-trade market read on [symbol] plus a
+  /// Grid-vs-Pullback recommendation (Smart Strategy Recommendation
+  /// Engine). Fired by the deployment screen on open and whenever the
+  /// trader changes symbol.
+  ///
+  /// Deliberately silent on failure, unlike every order-sending method
+  /// here: this is background advice, and surfacing "Not connected to the
+  /// bridge" order feedback for it would look to the trader like a trade
+  /// they submitted was rejected. The screen already shows connection state
+  /// on its own, and the card simply stays in its "no recommendation yet"
+  /// form. Returns whether the request actually went out.
+  bool requestRegimeSnapshot(String symbol) {
+    final trimmed = symbol.trim();
+    if (trimmed.isEmpty) return false;
+    return _webSocketService.sendGetRegimeSnapshot(
+      {'symbol': trimmed},
+      accountId: state.selectedAccountId,
+    );
+  }
+
   void _handleMessage(BridgeInboundMessage message) {
     switch (message) {
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.accountInfo:
@@ -352,6 +373,13 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.marketRegime:
         final regime = MarketRegimeStatus.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(marketRegime: regime));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.regimeSnapshot:
+        // Reply to this app's own GET_REGIME_SNAPSHOT, not an EA broadcast
+        // -- it arrives on the same stream and carries the same
+        // accountId tag, so it routes into the per-account snapshot the
+        // same way everything else does.
+        final recommendation = StrategyRecommendation.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(strategyRecommendation: recommendation));
       case AckMessage(:final ackType):
         state = state.copyWith(
           lastOrderFeedback: OrderFeedback(success: true, message: ackType == null ? 'Order accepted' : '$ackType accepted'),

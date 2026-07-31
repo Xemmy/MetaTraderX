@@ -6,13 +6,24 @@
 // Phase 13 Smart Market Regime Detection: classifies the EA's attached
 // chart symbol/timeframe as Ranging ("Grid Safe") or Trending ("Grid
 // Danger"), and broadcasts that classification plus its raw ADX/ATR/SMA
-// slope readings to the VPS bridge on every new candle close. Consumed by
+// slope readings to the VPS bridge. Consumed by
 // vps_bridge/src/risk/gridRiskGuard.ts's checkMarketRegimeForGrid to pause
 // automated Strategy X Grid expansions while a strong trend is underway,
-// and by the Flutter Smart Analysis Panel
+// by vps_bridge/src/analysis/strategyRecommender.ts to answer the app's
+// pre-trade GET_REGIME_SNAPSHOT ("deploy Grid or Pullback?"), and by the
+// Flutter Smart Analysis Panel
 // (android_app/lib/features/activity/widgets/smart_analysis_panel.dart)
 // for the Market Regime Badge and the Auto-Grid Suggestion (Grid Step =
 // ATR * 1.5, computed app-side from the atr this file reports).
+//
+// Broadcast cadence: on every new M1 candle close, and in any case no less
+// often than InpRegimeBroadcastSeconds (default 60s) apart -- NOT once per
+// attached-chart candle. The bridge only caches the newest reading and the
+// app reads that cache the instant the trader opens the deployment screen,
+// so pacing the broadcast off the chart timeframe would leave an H4 chart
+// serving up-to-four-hour-old ADX to a pre-trade recommendation. The
+// classification itself still measures PERIOD_CURRENT (see Evaluate) --
+// only how often it is re-measured and sent changed.
 //
 // Wire format (EA -> bridge -> app only, never app-originated -- same
 // broadcast-only status as TICK/BASKET_STATUS, see
@@ -51,6 +62,7 @@ input double InpRegimeAdxTrendThreshold = 25.0; // ADX >= this is trend-strength
 input int    InpRegimeSmaSlopeBars      = 10;   // bars back the SMA slope is measured over
 input double InpRegimeSmaSlopeMinPips   = 5.0;  // SMA move over InpRegimeSmaSlopeBars bars, in pips, to call the slope "steep"
 input ENUM_TIMEFRAMES InpRegimeHTFTimeframe = PERIOD_H4; // higher-timeframe confirmation context
+input int    InpRegimeBroadcastSeconds  = 60;   // max seconds between MARKET_REGIME broadcasts (keeps the VPS cache fresh for the app's pre-trade recommendation)
 
 enum ENUM_MARKET_REGIME
 {
@@ -67,18 +79,20 @@ private:
    int      m_htfSmaHandle;
    string   m_symbol;
    datetime m_lastBarTime;
+   datetime m_lastBroadcastTime;
    bool     m_ready;
 
 public:
    MarketRegimeAnalyzer()
    {
-      m_adxHandle    = INVALID_HANDLE;
-      m_smaHandle    = INVALID_HANDLE;
-      m_atrHandle    = INVALID_HANDLE;
-      m_htfSmaHandle = INVALID_HANDLE;
-      m_symbol       = "";
-      m_lastBarTime  = 0;
-      m_ready        = false;
+      m_adxHandle         = INVALID_HANDLE;
+      m_smaHandle         = INVALID_HANDLE;
+      m_atrHandle         = INVALID_HANDLE;
+      m_htfSmaHandle      = INVALID_HANDLE;
+      m_symbol            = "";
+      m_lastBarTime       = 0;
+      m_lastBroadcastTime = 0;
+      m_ready             = false;
    }
 
    void Init(string symbol)
@@ -91,7 +105,11 @@ public:
       // confirmation arm (Evaluate() treats it as "no HTF opinion"), it
       // does not block current-timeframe regime detection.
       m_htfSmaHandle = iMA(symbol, InpRegimeHTFTimeframe, InpRegimeSmaPeriod, 0, MODE_SMA, PRICE_CLOSE);
-      m_lastBarTime  = 0;
+      m_lastBarTime       = 0;
+      // Left at 0 so the very first tick after attach/reconnect broadcasts
+      // immediately -- the app must not have to wait out a whole M1 candle
+      // for its first reading.
+      m_lastBroadcastTime = 0;
 
       m_ready = (m_adxHandle != INVALID_HANDLE && m_smaHandle != INVALID_HANDLE && m_atrHandle != INVALID_HANDLE);
       if(!m_ready)
@@ -107,24 +125,53 @@ public:
       m_adxHandle = m_smaHandle = m_atrHandle = m_htfSmaHandle = INVALID_HANDLE;
    }
 
-   // Called every OnTick -- cheap (a single iTime() call) except on the one
-   // tick a fresh candle actually closes, matching the Chandelier trail's
-   // own "only do the real work once per closed bar" pattern. Returns true
-   // the tick a broadcast was actually sent.
-   bool UpdateOnNewCandle()
+   // Called every OnTick -- cheap (one TimeCurrent() comparison, then at
+   // most one iTime() call) except on the one tick a fresh M1 candle
+   // actually closes or the interval elapses, matching the Chandelier
+   // trail's own "only do the real work once per closed bar" pattern.
+   // Returns true the tick a broadcast was actually sent.
+   //
+   // Two independent triggers, whichever comes first:
+   //   1. a new M1 candle -- keeps readings aligned to candle closes, the
+   //      point at which the indicator buffers have actually moved;
+   //   2. InpRegimeBroadcastSeconds elapsed -- a floor under the cadence
+   //      for the case the M1 series stalls (thin session, weekend gap,
+   //      symbol not streaming), so the bridge cache never silently ages
+   //      past what the app's staleness check tolerates.
+   bool Update()
    {
       if(!m_ready)
          return false;
 
-      datetime barTime = iTime(m_symbol, PERIOD_CURRENT, 0);
-      if(barTime == 0 || barTime == m_lastBarTime)
+      datetime now = TimeCurrent();
+      int intervalSeconds = (InpRegimeBroadcastSeconds > 0) ? InpRegimeBroadcastSeconds : 60;
+      bool intervalElapsed = (m_lastBroadcastTime == 0 || (now - m_lastBroadcastTime) >= intervalSeconds);
+
+      // The interval check above is the cheap one, so it gates the iTime()
+      // call rather than the other way round: on the overwhelming majority
+      // of ticks it's false and there is nothing left to do.
+      bool     newM1Bar = false;
+      datetime m1BarTime = 0;
+      if(!intervalElapsed)
+      {
+         m1BarTime = iTime(m_symbol, PERIOD_M1, 0);
+         newM1Bar  = (m1BarTime != 0 && m1BarTime != m_lastBarTime);
+      }
+
+      if(!intervalElapsed && !newM1Bar)
          return false;
-      m_lastBarTime = barTime;
 
       ENUM_MARKET_REGIME regime;
       double adx, atr, smaSlopePips;
       if(!Evaluate(regime, adx, atr, smaSlopePips))
          return false;
+
+      // Both triggers are stamped only once a reading was actually produced
+      // -- a failed CopyBuffer (indicator still warming up right after
+      // attach) leaves them armed so the very next tick retries, instead of
+      // consuming this bar/interval and going quiet until the next one.
+      m_lastBroadcastTime = now;
+      m_lastBarTime       = newM1Bar ? m1BarTime : iTime(m_symbol, PERIOD_M1, 0);
 
       BroadcastRegime(regime, adx, atr, smaSlopePips);
       return true;

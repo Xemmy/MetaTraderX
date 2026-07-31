@@ -23,9 +23,19 @@ void main() {
     );
   }
 
+  /// The Order Breakdown card sits below the fold: the tab bar and the
+  /// Smart Strategy Recommendation card above it (see
+  /// execution_tab.dart/recommendation_card.dart) leave the form's viewport
+  /// short enough that the sliver hasn't built it yet on first pump.
+  Future<void> scrollToOrderBreakdown(WidgetTester tester) async {
+    await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('Order Breakdown card renders its waiting state with no live data', (tester) async {
     await tester.pumpWidget(appWithFakeSocket());
     await tester.pumpAndSettle();
+    await scrollToOrderBreakdown(tester);
 
     expect(find.text('Order Breakdown'), findsOneWidget);
     expect(find.text('Enter a stop loss to see the calculated position size.'), findsOneWidget);
@@ -50,6 +60,7 @@ void main() {
 
     await tester.enterText(find.widgetWithText(TextFormField, 'Stop loss (price)'), '150');
     await tester.pump();
+    await scrollToOrderBreakdown(tester);
 
     // Still no symbolInfo/balance/tick to compute from -- stays in the
     // waiting state rather than throwing.

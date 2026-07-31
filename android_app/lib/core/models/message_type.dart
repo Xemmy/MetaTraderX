@@ -7,7 +7,12 @@ enum MessageType {
   tick('TICK'),
   basketStatus('BASKET_STATUS'),
   emergencyHalt('EMERGENCY_HALT'),
-  marketRegime('MARKET_REGIME');
+  marketRegime('MARKET_REGIME'),
+
+  /// Bridge's point-to-point reply to a GET_REGIME_SNAPSHOT request (Smart
+  /// Strategy Recommendation Engine) -- unlike every other value here it
+  /// isn't an EA broadcast, it answers one request from this app.
+  regimeSnapshot('REGIME_SNAPSHOT');
 
   const MessageType(this.wireValue);
 

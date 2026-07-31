@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/execute_order.dart';
+import '../../../core/models/strategy_recommendation.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/utils/order_validation.dart';
@@ -16,6 +17,7 @@ import '../../dashboard/widgets/price_points_calculator.dart';
 import '../../dashboard/widgets/quick_offset_chips.dart';
 import '../../dashboard/widgets/risk_preset_selector.dart';
 import '../../dashboard/widgets/strategy_x_grid_form.dart';
+import '../widgets/recommendation_card.dart';
 
 /// Common quick-set pip distances offered under the Stop Loss/Take Profit
 /// fields whenever a live tick is available for the typed symbol.
@@ -35,38 +37,224 @@ enum _DistanceMode { pips, price }
 /// Settings tab's showStrategyXMode flag is off -- Phase 2 Dynamic
 /// Visibility Engine), the dynamic Risk Slider, and the persistent Order
 /// Summary Card anchored above the execution button.
-class ExecutionTab extends ConsumerWidget {
+///
+/// This is also the ecosystem's strategy deployment screen, so the Smart
+/// Strategy Recommendation Engine lives here: on open (and on every symbol
+/// change) it asks the bridge for a pre-trade market read via
+/// GET_REGIME_SNAPSHOT, renders the answer as a [RecommendationCard] above
+/// the tabs, and mirrors that verdict onto the tabs themselves -- the Grid
+/// tab is flagged as recommended in a Ranging market and carries an orange
+/// warning border in a Trending one, where the Market Order tab (the manual
+/// pullback entry path) is flagged instead.
+///
+/// The verdict never gates anything: both tabs stay fully usable, and the
+/// card's override clears the warning styling for a trader who wants a grid
+/// anyway -- typically a Dormant/Pending one placed clear of current price.
+class ExecutionTab extends ConsumerStatefulWidget {
   const ExecutionTab({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ExecutionTab> createState() => _ExecutionTabState();
+}
+
+class _ExecutionTabState extends ConsumerState<ExecutionTab> with SingleTickerProviderStateMixin {
+  static const int _marketOrderTabIndex = 0;
+  static const int _gridTabIndex = 1;
+
+  late final TabController _tabController;
+
+  /// The symbol the in-flight/most recent GET_REGIME_SNAPSHOT was for.
+  /// Tracked so a symbol change re-requests exactly once, rather than on
+  /// every rebuild.
+  String? _requestedSymbol;
+
+  /// Set when the trader explicitly dismisses a "don't grid a trend"
+  /// warning. Reset on every fresh symbol so an override never silently
+  /// carries over to a different market.
+  bool _overrideRecommendation = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 2, vsync: this);
+    // The first request has to wait for the frame: the WebSocket connection
+    // (and the account the request is routed to) is resolved through
+    // providers that aren't safe to read during initState.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncRecommendationRequest());
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  /// The market being deployed into: the EA's own attached chart symbol,
+  /// which is the only symbol the bridge has a regime reading for (see
+  /// MarketRegimePayload).
+  String? get _activeSymbol => ref.read(dashboardProvider).symbolInfo?.name;
+
+  /// Issues a GET_REGIME_SNAPSHOT when the active symbol has changed since
+  /// the last one (or there hasn't been one yet). A dropped connection
+  /// leaves `_requestedSymbol` unset, so the next rebuild after reconnect
+  /// retries on its own.
+  void _syncRecommendationRequest() {
+    if (!mounted) return;
+    final symbol = _activeSymbol;
+    if (symbol == null || symbol.trim().isEmpty) return;
+    if (_requestedSymbol == symbol) return;
+
+    final sent = ref.read(dashboardProvider.notifier).requestRegimeSnapshot(symbol);
+    if (!sent) return;
+    setState(() {
+      _requestedSymbol = symbol;
+      _overrideRecommendation = false;
+    });
+  }
+
+  /// Explicit re-analyze (the card's refresh button): unlike
+  /// [_syncRecommendationRequest] this always goes out, since the trader is
+  /// asking for a fresh reading of the same symbol.
+  void _refreshRecommendation() {
+    final symbol = _activeSymbol;
+    if (symbol == null || symbol.trim().isEmpty) return;
+    ref.read(dashboardProvider.notifier).requestRegimeSnapshot(symbol);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final showStrategyX = ref.watch(featureFlagsProvider.select((f) => f.showStrategyXMode));
+    final symbol = ref.watch(dashboardProvider.select((s) => s.symbolInfo?.name));
+    final recommendation = ref.watch(dashboardProvider.select((s) => s.strategyRecommendation));
+
+    // Covers both "the EA's symbol just arrived/changed" and "the
+    // connection came back after a drop" -- either way the request is
+    // idempotent per symbol.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncRecommendationRequest());
+
+    final card = RecommendationCard(
+      recommendation: recommendation,
+      symbol: symbol,
+      overridden: _overrideRecommendation,
+      showStrategyTabs: showStrategyX,
+      onOverride: () => setState(() => _overrideRecommendation = true),
+      onRestore: () => setState(() => _overrideRecommendation = false),
+      onRefresh: _refreshRecommendation,
+      onOpenGridTab: () => _tabController.animateTo(_gridTabIndex),
+      onOpenMarketOrderTab: () => _tabController.animateTo(_marketOrderTabIndex),
+    );
 
     if (!showStrategyX) {
-      return const _MarketOrderTab();
+      return Column(
+        children: [
+          card,
+          const Expanded(child: _MarketOrderTab()),
+        ],
+      );
     }
 
-    return DefaultTabController(
-      length: 2,
-      child: Column(
-        children: [
-          const Material(
-            child: TabBar(
-              tabs: [
-                Tab(text: 'Market Order'),
-                Tab(text: 'Strategy X Grid'),
-              ],
-            ),
+    // A recommendation for a different symbol is ignored for tab styling
+    // for the same reason the card ignores it -- it describes a market the
+    // trader is no longer looking at.
+    final applies = recommendation != null &&
+        symbol != null &&
+        recommendation.symbol.trim().toUpperCase() == symbol.trim().toUpperCase();
+    final recommendsGrid = applies && recommendation.recommended == RecommendedStrategy.gridStrategyX;
+    final warnsAgainstGrid = applies && recommendation.warnsAgainstGrid && !_overrideRecommendation;
+
+    return Column(
+      children: [
+        card,
+        Material(
+          child: TabBar(
+            controller: _tabController,
+            tabs: [
+              _StrategyTab(
+                label: 'Market Order',
+                // In a trend the manual entry path is the recommended one:
+                // this build has no automated pullback strategy, so a
+                // pullback is placed here by hand.
+                highlighted: warnsAgainstGrid,
+                badge: warnsAgainstGrid ? 'Pullback' : null,
+              ),
+              _StrategyTab(
+                label: 'Strategy X Grid',
+                highlighted: recommendsGrid,
+                warning: warnsAgainstGrid,
+                badge: recommendsGrid ? 'Recommended' : null,
+              ),
+            ],
           ),
-          const Expanded(
-            child: TabBarView(
-              children: [
-                _MarketOrderTab(),
-                StrategyXGridForm(),
-              ],
-            ),
+        ),
+        Expanded(
+          child: TabBarView(
+            controller: _tabController,
+            children: const [
+              _MarketOrderTab(),
+              StrategyXGridForm(),
+            ],
           ),
-        ],
+        ),
+      ],
+    );
+  }
+}
+
+/// One deployment tab, decorated to mirror the recommendation card above
+/// it: a coloured outline plus a small badge when this tab is the
+/// recommended one, and an orange border + warning icon when it is the
+/// discouraged one. Decoration only -- a warned tab is still selectable and
+/// its form still submits.
+class _StrategyTab extends StatelessWidget {
+  const _StrategyTab({
+    required this.label,
+    this.highlighted = false,
+    this.warning = false,
+    this.badge,
+  });
+
+  final String label;
+  final bool highlighted;
+  final bool warning;
+  final String? badge;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final Color? outline = warning
+        ? recommendationWarningColor
+        : (highlighted ? theme.colorScheme.primary : null);
+
+    return Tab(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: outline == null
+            ? null
+            : BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: outline, width: 1.5),
+                color: outline.withValues(alpha: 0.08),
+              ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (warning) ...[
+              const Icon(Icons.warning_amber_rounded, size: 16, color: recommendationWarningColor),
+              const SizedBox(width: 4),
+            ],
+            Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
+            if (badge != null) ...[
+              const SizedBox(width: 4),
+              Text(
+                badge!,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: outline ?? theme.colorScheme.primary,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

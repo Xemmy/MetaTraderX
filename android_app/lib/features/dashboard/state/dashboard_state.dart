@@ -3,6 +3,7 @@ import '../../../core/models/basket_status.dart';
 import '../../../core/models/broker_profile.dart';
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/market_regime.dart';
+import '../../../core/models/strategy_recommendation.dart';
 import '../../../core/models/symbol_info.dart';
 import '../../../core/models/tick.dart';
 import '../../../core/models/trade_mode.dart';
@@ -113,6 +114,10 @@ class DashboardState {
   /// Phase 13 Smart Market Regime Detection status for the currently
   /// selected account. See [AccountSnapshot.marketRegime].
   MarketRegimeStatus? get marketRegime => _selected.marketRegime;
+
+  /// Smart Strategy Recommendation Engine verdict for the currently
+  /// selected account. See [AccountSnapshot.strategyRecommendation].
+  StrategyRecommendation? get strategyRecommendation => _selected.strategyRecommendation;
 
   DashboardState copyWith({
     WebSocketConnectionStatus? connectionStatus,

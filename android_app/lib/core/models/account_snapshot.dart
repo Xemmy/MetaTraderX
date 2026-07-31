@@ -2,6 +2,7 @@ import 'basket_status.dart';
 import 'broker_profile.dart';
 import 'emergency_halt.dart';
 import 'market_regime.dart';
+import 'strategy_recommendation.dart';
 import 'symbol_info.dart';
 import 'tick.dart';
 import 'trade_update.dart';
@@ -38,6 +39,7 @@ class AccountSnapshot {
     this.runnerIsolationOrderIds = const {},
     this.emergencyHalt,
     this.marketRegime,
+    this.strategyRecommendation,
   });
 
   static const int maxRecentTradeUpdates = 50;
@@ -83,6 +85,13 @@ class AccountSnapshot {
   /// candle close. See [MarketRegimeStatus].
   final MarketRegimeStatus? marketRegime;
 
+  /// Smart Strategy Recommendation Engine: the bridge's most recent reply
+  /// to a GET_REGIME_SNAPSHOT this app asked for on behalf of this account.
+  /// Null until the deployment screen requests one. Unlike [marketRegime]
+  /// (a push broadcast) this is strictly pull-based -- it only ever changes
+  /// in response to a request the app made.
+  final StrategyRecommendation? strategyRecommendation;
+
   AccountSnapshot copyWith({
     BrokerProfile? detectedBrokerProfile,
     String? brokerCompanyRaw,
@@ -104,6 +113,7 @@ class AccountSnapshot {
     Set<String>? runnerIsolationOrderIds,
     EmergencyHaltStatus? emergencyHalt,
     MarketRegimeStatus? marketRegime,
+    StrategyRecommendation? strategyRecommendation,
   }) {
     return AccountSnapshot(
       detectedBrokerProfile: detectedBrokerProfile ?? this.detectedBrokerProfile,
@@ -128,6 +138,7 @@ class AccountSnapshot {
       runnerIsolationOrderIds: runnerIsolationOrderIds ?? this.runnerIsolationOrderIds,
       emergencyHalt: emergencyHalt ?? this.emergencyHalt,
       marketRegime: marketRegime ?? this.marketRegime,
+      strategyRecommendation: strategyRecommendation ?? this.strategyRecommendation,
     );
   }
 

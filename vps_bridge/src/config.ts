@@ -107,5 +107,31 @@ export const config = {
     // percent-based guards above, a money ceiling is account-size-relative
     // and has no universally sane always-on default.
     maxDailyLossMoney: Number(process.env.MAX_DAILY_LOSS_MONEY ?? 500),
+    // The account-level hard drawdown ceiling the whole ecosystem is built
+    // around (CLAUDE.md / the EA's own equity kill-switch, and the app's
+    // persistent "SAFETY: 10% MAX DRAWDOWN" badge). The bridge does not
+    // enforce this one itself -- the EA's local kill-switch does, latched
+    // and independent of any network hop -- it's read here only so the
+    // Smart Strategy Recommendation Engine can size the risk budget it
+    // suggests against the same number the trader already sees.
+    maxAccountDrawdownPercent: Number(process.env.MAX_ACCOUNT_DRAWDOWN_PERCENT ?? 10),
+  },
+  analysis: {
+    // Smart Strategy Recommendation Engine (analysis/strategyRecommender.ts):
+    // the ADX level at/above which a market counts as trending, so a Grid
+    // deploy is discouraged in favour of a Pullback entry. MUST be kept in
+    // step with the EA's own InpRegimeAdxTrendThreshold
+    // (mt5_ea/MarketRegimeAnalyzer.mqh) -- the EA applies it to decide the
+    // regime it broadcasts, this applies it to the raw ADX that came with
+    // that broadcast, and the two disagreeing just makes the app's
+    // recommendation more conservative than the EA's own verdict, never
+    // less (see recommendStrategy's doc comment).
+    adxTrendThreshold: Number(process.env.ADX_TREND_THRESHOLD ?? 25),
+    // A cached MARKET_REGIME older than this is still returned by
+    // GET_REGIME_SNAPSHOT, but flagged `stale` so the app can say "this
+    // reading is from N minutes ago" instead of presenting it as live. The
+    // EA rebroadcasts at least once a minute (InpRegimeBroadcastSeconds),
+    // so anything past a few minutes means the EA link is degraded.
+    regimeStaleAfterMs: Number(process.env.REGIME_STALE_AFTER_MS ?? 5 * 60 * 1000),
   },
 } as const;

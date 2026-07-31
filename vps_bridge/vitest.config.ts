@@ -20,6 +20,9 @@ export default defineConfig({
       MAX_DRAWDOWN_PERCENT: "5",
       MIN_FREE_MARGIN_RATIO_PERCENT: "300",
       MAX_DAILY_LOSS_MONEY: "500",
+      MAX_ACCOUNT_DRAWDOWN_PERCENT: "10",
+      ADX_TREND_THRESHOLD: "25",
+      REGIME_STALE_AFTER_MS: "300000",
     },
   },
 });

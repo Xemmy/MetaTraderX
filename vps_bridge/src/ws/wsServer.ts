@@ -14,11 +14,13 @@ import type {
   BasketStatusPayload,
   DeployStrategyXPayload,
   ExecuteOrderPayload,
+  GetRegimeSnapshotPayload,
   MarketRegimePayload,
   MessageType,
   TickPayload,
   TradeUpdatePayload,
 } from "../schemas/types";
+import { recommendStrategy } from "../analysis/strategyRecommender";
 import {
   checkGridRisk,
   checkGridMarginRequirement,
@@ -330,6 +332,23 @@ export class WsRelayServer {
     const accountId = envelope.accountId;
     const accountBalance = accountId ? this.lastBalanceByAccount.get(accountId) : undefined;
 
+    // Smart Strategy Recommendation Engine: answered here and now, straight
+    // out of this bridge's own caches -- no EA round-trip (relay.ts's
+    // forwardedToEa omits it), so the app can fire it on every deployment
+    // screen open without touching the MT5 terminal. Handled before the
+    // risk guards below because it is a read: it places nothing, so there
+    // is nothing for a drawdown/daily-loss/slippage guard to block.
+    //
+    // Deliberately answered with a REGIME_SNAPSHOT frame INSTEAD of the
+    // usual ACK, not in addition to one: the app surfaces every ACK as
+    // "<TYPE> accepted" order feedback (dashboard_notifier.dart), and a
+    // background analysis request popping that toast on screen open would
+    // be noise. The reply itself is the acknowledgement.
+    if (type === "GET_REGIME_SNAPSHOT") {
+      this.sendRegimeSnapshot(socket, clientId, envelope.payload as GetRegimeSnapshotPayload, accountId, accountBalance);
+      return;
+    }
+
     // Maximum Drawdown & Position Limits (CLAUDE.md Phase 6): hard-blocks
     // new trades and grid deploys once floating drawdown exceeds the
     // configured ceiling, independent of the per-order/per-grid risk
@@ -470,6 +489,59 @@ export class WsRelayServer {
       broadcast,
       vpsReceivedMs: Date.now(),
     });
+  }
+
+  /**
+   * Builds and sends the one-shot REGIME_SNAPSHOT reply to a
+   * GET_REGIME_SNAPSHOT. Point-to-point to the asking socket only -- unlike
+   * every other frame this class emits, it answers one client's question
+   * and is meaningless to the others (each may be looking at a different
+   * symbol/account), so it deliberately does not go through broadcast().
+   */
+  private sendRegimeSnapshot(
+    socket: WebSocket,
+    clientId: string,
+    payload: GetRegimeSnapshotPayload,
+    accountId: string | undefined,
+    accountBalance: number | undefined
+  ): void {
+    // With no accountId and several terminals connected there is no single
+    // account whose cached regime this could mean. Rather than picking one
+    // arbitrarily, resolve it the same way relay.ts does for commands: a
+    // lone known account is implied, anything else stays undefined and the
+    // recommender answers UNKNOWN/NONE.
+    const resolvedAccountId = accountId ?? this.resolveImplicitRegimeAccountId();
+    const snapshot = recommendStrategy({
+      requestedSymbol: payload.symbol,
+      regime: resolvedAccountId ? this.lastMarketRegimeByAccount.get(resolvedAccountId) : undefined,
+      accountBalance: resolvedAccountId ? this.lastBalanceByAccount.get(resolvedAccountId) : accountBalance,
+      floatingPnl: resolvedAccountId ? this.lastFloatingPnlByAccount.get(resolvedAccountId) : undefined,
+      realizedLossLast24h: resolvedAccountId ? this.dailyLossTracker.getRealizedLossLast24h(resolvedAccountId) : 0,
+    });
+
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(
+        JSON.stringify({
+          type: "REGIME_SNAPSHOT",
+          accountId: resolvedAccountId,
+          payload: snapshot,
+          timestamp: Date.now(),
+        })
+      );
+    }
+    logger.debug("Answered GET_REGIME_SNAPSHOT", {
+      clientId,
+      accountId: resolvedAccountId,
+      symbol: payload.symbol,
+      regime: snapshot.regime,
+      recommended: snapshot.recommended,
+    });
+  }
+
+  /** Single-account convenience, mirroring relay.ts's resolveImplicitAccountId: exactly one cached regime means there's no ambiguity about which account was meant. */
+  private resolveImplicitRegimeAccountId(): string | undefined {
+    const ids = [...this.lastMarketRegimeByAccount.keys()];
+    return ids.length === 1 ? ids[0] : undefined;
   }
 
   private sendAck(socket: WebSocket, type: MessageType): void {
