@@ -10,6 +10,7 @@ import 'feature_flags.dart';
 class FeatureFlagsRepository {
   static const _showPricePointsCalcKey = 'feature_show_price_points_calc';
   static const _showStrategyXModeKey = 'feature_show_strategy_x_mode';
+  static const _showStrategyZVwapModeKey = 'feature_show_strategy_z_vwap_mode';
   static const _showDetailedTranchePreviewKey = 'feature_show_detailed_tranche_preview';
   static const _showEmergencyNukeButtonsKey = 'feature_show_emergency_nuke_buttons';
   static const _showNetworkLatencyKey = 'feature_show_network_latency';
@@ -21,6 +22,7 @@ class FeatureFlagsRepository {
     return FeatureFlags(
       showPricePointsCalc: prefs.getBool(_showPricePointsCalcKey) ?? defaults.showPricePointsCalc,
       showStrategyXMode: prefs.getBool(_showStrategyXModeKey) ?? defaults.showStrategyXMode,
+      showStrategyZVwapMode: prefs.getBool(_showStrategyZVwapModeKey) ?? defaults.showStrategyZVwapMode,
       showDetailedTranchePreview: prefs.getBool(_showDetailedTranchePreviewKey) ?? defaults.showDetailedTranchePreview,
       showEmergencyNukeButtons: prefs.getBool(_showEmergencyNukeButtonsKey) ?? defaults.showEmergencyNukeButtons,
       showNetworkLatency: prefs.getBool(_showNetworkLatencyKey) ?? defaults.showNetworkLatency,
@@ -32,6 +34,7 @@ class FeatureFlagsRepository {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_showPricePointsCalcKey, flags.showPricePointsCalc);
     await prefs.setBool(_showStrategyXModeKey, flags.showStrategyXMode);
+    await prefs.setBool(_showStrategyZVwapModeKey, flags.showStrategyZVwapMode);
     await prefs.setBool(_showDetailedTranchePreviewKey, flags.showDetailedTranchePreview);
     await prefs.setBool(_showEmergencyNukeButtonsKey, flags.showEmergencyNukeButtons);
     await prefs.setBool(_showNetworkLatencyKey, flags.showNetworkLatency);

@@ -10,6 +10,7 @@ import '../../../core/models/bridge_inbound_message.dart';
 import '../../../core/models/broker_profile.dart';
 import '../../../core/models/close_position.dart';
 import '../../../core/models/deploy_strategy_x.dart';
+import '../../../core/models/deploy_strategy_z_vwap.dart';
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/market_regime.dart';
@@ -297,6 +298,39 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       tp3: tp3,
     );
     final sent = _webSocketService.sendDeployStrategyX(
+      payload.toJson(),
+      accountId: broadcast ? null : state.selectedAccountId,
+      broadcast: broadcast,
+    );
+    if (!sent) {
+      state = state.copyWith(
+        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
+      );
+      return null;
+    }
+    return deployId;
+  }
+
+  /// Signs and sends a DEPLOY_STRATEGY_Z_VWAP envelope (Strategy Z VWAP
+  /// scalp deploy). `broadcast: true` fans it out to every connected
+  /// terminal, same as [deployStrategyXGrid]. Returns the generated
+  /// deployId, or null if there is no live connection.
+  String? deployStrategyZVwap({
+    required String symbol,
+    required double totalRiskPercent,
+    double? atrMultiplier,
+    int? timeExitCandles,
+    bool broadcast = false,
+  }) {
+    final deployId = _nonceGenerator.generate();
+    final payload = DeployStrategyZVwapPayload(
+      deployId: deployId,
+      symbol: symbol,
+      totalRiskPercent: totalRiskPercent,
+      atrMultiplier: atrMultiplier,
+      timeExitCandles: timeExitCandles,
+    );
+    final sent = _webSocketService.sendDeployStrategyZVwap(
       payload.toJson(),
       accountId: broadcast ? null : state.selectedAccountId,
       broadcast: broadcast,

@@ -13,6 +13,7 @@ import type {
   AccountInfoPayload,
   BasketStatusPayload,
   DeployStrategyXPayload,
+  DeployStrategyZVwapPayload,
   ExecuteOrderPayload,
   GetRegimeSnapshotPayload,
   MarketRegimePayload,
@@ -30,6 +31,7 @@ import {
 } from "../risk/gridRiskGuard";
 import { checkSlippage, pipSizeFromDigits } from "../risk/slippageGuard";
 import { checkDrawdown } from "../risk/drawdownGuard";
+import { ZVwapConsecutiveLossGuard } from "../risk/zVwapRiskGuard";
 
 const logger = createLogger("wss");
 
@@ -119,6 +121,9 @@ export class WsRelayServer {
 
   /** Rolling 24h realized-loss ledger backing the daily-loss cap guard (see checkDailyLossLimit). */
   private readonly dailyLossTracker = new DailyRealizedLossTracker();
+
+  /** High-Frequency Risk Guard: per-account consecutive-loss tracker for STRATEGY_Z_VWAP (see risk/zVwapRiskGuard.ts). */
+  private readonly zVwapLossGuard = new ZVwapConsecutiveLossGuard();
 
   constructor() {
     this.httpsServer = createHttpsServer({
@@ -224,6 +229,9 @@ export class WsRelayServer {
       if (update?.status === "CLOSED") {
         const netProfit = (update.profit ?? 0) + (update.commission ?? 0) + (update.swap ?? 0);
         this.dailyLossTracker.recordRealizedPnl(accountId, netProfit);
+        // High-Frequency Risk Guard: a no-op for any orderId that isn't a
+        // registered STRATEGY_Z_VWAP deploy (see zVwapLossGuard.registerDeploy).
+        if (update.orderId) this.zVwapLossGuard.recordTradeClosed(update.orderId, netProfit);
       }
     } else if ((type as string) === "EMERGENCY_HALT") {
       // Phase RISK: the EA's local hard equity kill-switch tripped. Cached
@@ -354,7 +362,7 @@ export class WsRelayServer {
     // configured ceiling, independent of the per-order/per-grid risk
     // guards below. Checked first so a drawdown-blocked account never
     // falls through to the (cheaper to satisfy) grid/slippage checks.
-    if (type === "EXECUTE_ORDER" || type === "DEPLOY_STRATEGY_X") {
+    if (type === "EXECUTE_ORDER" || type === "DEPLOY_STRATEGY_X" || type === "DEPLOY_STRATEGY_Z_VWAP") {
       const drawdownCheck = checkDrawdown({
         floatingPnl: accountId ? this.lastFloatingPnlByAccount.get(accountId) : undefined,
         accountBalance,
@@ -454,6 +462,39 @@ export class WsRelayServer {
         });
         return;
       }
+    }
+
+    if (type === "DEPLOY_STRATEGY_Z_VWAP") {
+      const zVwapPayload = envelope.payload as DeployStrategyZVwapPayload;
+
+      // High-Frequency Risk Guard: three consecutive realized losses on
+      // this strategy for this account today blocks further deploys until
+      // midnight server time. Checked before the generic risk-% ceiling
+      // below since it's the cheaper, strategy-specific reason to reject.
+      if (accountId) {
+        const lossGuardCheck = this.zVwapLossGuard.checkAllowed(accountId);
+        if (!lossGuardCheck.allowed) {
+          this.sendError(socket, "ZVWAP_CONSECUTIVE_LOSS_LIMIT", lossGuardCheck.reason);
+          logger.warn("Rejected DEPLOY_STRATEGY_Z_VWAP: consecutive-loss guard tripped", {
+            clientId,
+            reason: lossGuardCheck.reason,
+          });
+          return;
+        }
+      }
+
+      // Same account-risk ceiling DEPLOY_STRATEGY_X enforces (checkGridRisk
+      // is generic over totalRiskPercent/accountBalance, not grid-specific).
+      const riskCheck = checkGridRisk({ totalRiskPercent: zVwapPayload.totalRiskPercent, accountBalance });
+      if (!riskCheck.allowed) {
+        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
+        logger.warn("Rejected DEPLOY_STRATEGY_Z_VWAP: risk guard tripped", { clientId, reason: riskCheck.reason });
+        return;
+      }
+
+      // Registered so a later TRADE_UPDATE CLOSED for this deployId can be
+      // correlated back to this strategy/account by the loss guard above.
+      if (accountId) this.zVwapLossGuard.registerDeploy(zVwapPayload.deployId, accountId);
     }
 
     if (type === "EXECUTE_ORDER") {

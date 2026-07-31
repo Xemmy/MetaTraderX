@@ -17,6 +17,7 @@ import '../../dashboard/widgets/price_points_calculator.dart';
 import '../../dashboard/widgets/quick_offset_chips.dart';
 import '../../dashboard/widgets/risk_preset_selector.dart';
 import '../../dashboard/widgets/strategy_x_grid_form.dart';
+import '../../dashboard/widgets/strategy_z_vwap_form.dart';
 import '../widgets/recommendation_card.dart';
 
 /// Common quick-set pip distances offered under the Stop Loss/Take Profit
@@ -33,10 +34,12 @@ typedef _OrderBreakdown = ({double cashAtRisk, double lotSize, bool isBelowMinim
 enum _DistanceMode { pips, price }
 
 /// Execution tab (CLAUDE.md Phase 1): Symbol Selector, live Bid/Ask,
-/// Manual Order vs. Strategy X Grid toggle (hidden entirely when the
-/// Settings tab's showStrategyXMode flag is off -- Phase 2 Dynamic
-/// Visibility Engine), the dynamic Risk Slider, and the persistent Order
-/// Summary Card anchored above the execution button.
+/// Market Order / Strategy X Grid / Scalping (Strategy Z VWAP) tabs -- the
+/// latter two each independently hidden when their own Settings tab flag
+/// (showStrategyXMode/showStrategyZVwapMode) is off, collapsing to a bare
+/// Market Order screen if both are off (Phase 2 Dynamic Visibility Engine)
+/// -- the dynamic Risk Slider, and the persistent Order Summary Card
+/// anchored above the execution button.
 ///
 /// This is also the ecosystem's strategy deployment screen, so the Smart
 /// Strategy Recommendation Engine lives here: on open (and on every symbol
@@ -57,11 +60,16 @@ class ExecutionTab extends ConsumerStatefulWidget {
   ConsumerState<ExecutionTab> createState() => _ExecutionTabState();
 }
 
-class _ExecutionTabState extends ConsumerState<ExecutionTab> with SingleTickerProviderStateMixin {
+class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProviderStateMixin {
   static const int _marketOrderTabIndex = 0;
-  static const int _gridTabIndex = 1;
 
-  late final TabController _tabController;
+  // Grid/Scalping tabs are each independently gated by a Dynamic Visibility
+  // Engine flag (showStrategyXMode/showStrategyZVwapMode), so the tab count
+  // -- and which index is which -- varies at runtime; _ensureTabController
+  // recreates the controller whenever that count changes (flags only ever
+  // change on the Settings tab, so this is a rare rebuild, not a per-frame one).
+  late TabController _tabController;
+  int _tabControllerLength = 0;
 
   /// The symbol the in-flight/most recent GET_REGIME_SNAPSHOT was for.
   /// Tracked so a symbol change re-requests exactly once, rather than on
@@ -76,7 +84,8 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with SingleTickerPr
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabControllerLength = 1;
+    _tabController = TabController(length: _tabControllerLength, vsync: this);
     // The first request has to wait for the frame: the WebSocket connection
     // (and the account the request is routed to) is resolved through
     // providers that aren't safe to read during initState.
@@ -87,6 +96,20 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with SingleTickerPr
   void dispose() {
     _tabController.dispose();
     super.dispose();
+  }
+
+  /// Recreates the tab controller when the number of visible tabs changes
+  /// (a Grid/Scalping flag was toggled on the Settings tab) -- TabBar/
+  /// TabBarView both require a controller whose length matches exactly.
+  void _ensureTabController(int length) {
+    if (length == _tabControllerLength) return;
+    final oldController = _tabController;
+    _tabControllerLength = length;
+    _tabController = TabController(length: length, vsync: this);
+    // Deferred: disposing the old controller synchronously here can run
+    // mid-build (this is called from build()), which TabController's own
+    // listeners don't tolerate cleanly.
+    WidgetsBinding.instance.addPostFrameCallback((_) => oldController.dispose());
   }
 
   /// The market being deployed into: the EA's own attached chart symbol,
@@ -124,6 +147,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with SingleTickerPr
   @override
   Widget build(BuildContext context) {
     final showStrategyX = ref.watch(featureFlagsProvider.select((f) => f.showStrategyXMode));
+    final showStrategyZVwap = ref.watch(featureFlagsProvider.select((f) => f.showStrategyZVwapMode));
     final symbol = ref.watch(dashboardProvider.select((s) => s.symbolInfo?.name));
     final recommendation = ref.watch(dashboardProvider.select((s) => s.strategyRecommendation));
 
@@ -131,6 +155,14 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with SingleTickerPr
     // connection came back after a drop" -- either way the request is
     // idempotent per symbol.
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncRecommendationRequest());
+
+    // Each strategy tab beyond Market Order is independently gated by its
+    // own Dynamic Visibility Engine flag, so its index shifts depending on
+    // which of the others are also on.
+    int nextIndex = 1;
+    final gridTabIndex = showStrategyX ? nextIndex++ : null;
+    if (showStrategyZVwap) nextIndex++;
+    final tabCount = nextIndex;
 
     final card = RecommendationCard(
       recommendation: recommendation,
@@ -140,11 +172,11 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with SingleTickerPr
       onOverride: () => setState(() => _overrideRecommendation = true),
       onRestore: () => setState(() => _overrideRecommendation = false),
       onRefresh: _refreshRecommendation,
-      onOpenGridTab: () => _tabController.animateTo(_gridTabIndex),
+      onOpenGridTab: gridTabIndex == null ? () {} : () => _tabController.animateTo(gridTabIndex),
       onOpenMarketOrderTab: () => _tabController.animateTo(_marketOrderTabIndex),
     );
 
-    if (!showStrategyX) {
+    if (tabCount == 1) {
       return Column(
         children: [
           card,
@@ -152,6 +184,8 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with SingleTickerPr
         ],
       );
     }
+
+    _ensureTabController(tabCount);
 
     // A recommendation for a different symbol is ignored for tab styling
     // for the same reason the card ignores it -- it describes a market the
@@ -177,21 +211,24 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with SingleTickerPr
                 highlighted: warnsAgainstGrid,
                 badge: warnsAgainstGrid ? 'Pullback' : null,
               ),
-              _StrategyTab(
-                label: 'Strategy X Grid',
-                highlighted: recommendsGrid,
-                warning: warnsAgainstGrid,
-                badge: recommendsGrid ? 'Recommended' : null,
-              ),
+              if (showStrategyX)
+                _StrategyTab(
+                  label: 'Strategy X Grid',
+                  highlighted: recommendsGrid,
+                  warning: warnsAgainstGrid,
+                  badge: recommendsGrid ? 'Recommended' : null,
+                ),
+              if (showStrategyZVwap) const _StrategyTab(label: 'Scalping'),
             ],
           ),
         ),
         Expanded(
           child: TabBarView(
             controller: _tabController,
-            children: const [
-              _MarketOrderTab(),
-              StrategyXGridForm(),
+            children: [
+              const _MarketOrderTab(),
+              if (showStrategyX) const StrategyXGridForm(),
+              if (showStrategyZVwap) const StrategyZVwapForm(),
             ],
           ),
         ),

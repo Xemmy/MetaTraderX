@@ -35,6 +35,12 @@ class SettingsTab extends ConsumerWidget {
             onChanged: notifier.setShowStrategyXMode,
           ),
           _FlagTile(
+            title: 'Scalping Mode (Strategy Z VWAP)',
+            subtitle: 'Show the Scalping tab and its XAUUSD VWAP-fade deploy form.',
+            value: flags.showStrategyZVwapMode,
+            onChanged: notifier.setShowStrategyZVwapMode,
+          ),
+          _FlagTile(
             title: 'Detailed Tranche Preview',
             subtitle: 'Show the per-tranche (A/B/C) lot breakdown in order summaries.',
             value: flags.showDetailedTranchePreview,

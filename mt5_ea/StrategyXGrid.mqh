@@ -449,9 +449,15 @@ long MagicForGridLevel(int gridId, int level)
    return InpMagicBase + InpGridMagicOffset + (long)gridId * 100 + level;
 }
 
+// Bounded above by InpZVwapMagicOffset (StrategyZ_VWAP.mqh) so the two
+// sub-schemes can never misclassify each other's magics in shared sweeps
+// (RunnerIsolationUpdate, OnTradeTransaction dispatch, ResolveOrderIdForMagic)
+// -- see that file's header comment for why InpZVwapMagicOffset must stay
+// numerically above InpGridMagicOffset.
 bool IsGridMagic(long magic)
 {
-   return IsOurMagic(magic) && (magic - InpMagicBase) >= InpGridMagicOffset;
+   long rel = magic - InpMagicBase;
+   return IsOurMagic(magic) && rel >= InpGridMagicOffset && rel < InpZVwapMagicOffset;
 }
 
 void ParseGridMagic(long magic, int &gridId, int &level)

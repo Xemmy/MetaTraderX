@@ -115,6 +115,11 @@ export const config = {
     // Smart Strategy Recommendation Engine can size the risk budget it
     // suggests against the same number the trader already sees.
     maxAccountDrawdownPercent: Number(process.env.MAX_ACCOUNT_DRAWDOWN_PERCENT ?? 10),
+    // High-Frequency Risk Guard (risk/zVwapRiskGuard.ts): blocks further
+    // DEPLOY_STRATEGY_Z_VWAP deploys for an account once this many
+    // consecutive realized losses on that strategy land on the same server
+    // day, until midnight server time.
+    maxZVwapConsecutiveLosses: Number(process.env.MAX_ZVWAP_CONSECUTIVE_LOSSES ?? 3),
   },
   analysis: {
     // Smart Strategy Recommendation Engine (analysis/strategyRecommender.ts):

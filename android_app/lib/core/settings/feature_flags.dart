@@ -7,6 +7,7 @@ class FeatureFlags {
   const FeatureFlags({
     this.showPricePointsCalc = true,
     this.showStrategyXMode = true,
+    this.showStrategyZVwapMode = true,
     this.showDetailedTranchePreview = true,
     this.showEmergencyNukeButtons = true,
     this.showNetworkLatency = true,
@@ -19,6 +20,10 @@ class FeatureFlags {
   /// Execution tab: the Manual Order vs. Strategy X Grid toggle and its
   /// grid-deploy form. Off collapses Execution to manual orders only.
   final bool showStrategyXMode;
+
+  /// Execution tab: the Scalping tab and its Strategy Z VWAP (XAUUSD fade)
+  /// deploy form.
+  final bool showStrategyZVwapMode;
 
   /// Execution tab: the per-tranche (A/B/C) lot breakdown inside the Order
   /// Summary / Grid Summary cards.
@@ -40,6 +45,7 @@ class FeatureFlags {
   FeatureFlags copyWith({
     bool? showPricePointsCalc,
     bool? showStrategyXMode,
+    bool? showStrategyZVwapMode,
     bool? showDetailedTranchePreview,
     bool? showEmergencyNukeButtons,
     bool? showNetworkLatency,
@@ -48,6 +54,7 @@ class FeatureFlags {
     return FeatureFlags(
       showPricePointsCalc: showPricePointsCalc ?? this.showPricePointsCalc,
       showStrategyXMode: showStrategyXMode ?? this.showStrategyXMode,
+      showStrategyZVwapMode: showStrategyZVwapMode ?? this.showStrategyZVwapMode,
       showDetailedTranchePreview: showDetailedTranchePreview ?? this.showDetailedTranchePreview,
       showEmergencyNukeButtons: showEmergencyNukeButtons ?? this.showEmergencyNukeButtons,
       showNetworkLatency: showNetworkLatency ?? this.showNetworkLatency,

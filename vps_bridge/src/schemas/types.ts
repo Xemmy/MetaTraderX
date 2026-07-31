@@ -5,6 +5,7 @@ export type MessageType =
   | "CLOSE_POSITION"
   | "SET_GLOBAL_BREAKEVEN"
   | "DEPLOY_STRATEGY_X"
+  | "DEPLOY_STRATEGY_Z_VWAP"
   | "CANCEL_PENDINGS"
   | "CLOSE_ALL"
   | "NUKE_ALL"
@@ -276,6 +277,22 @@ export interface DeployStrategyXPayload {
    * dormant-grid handling.
    */
   is_dormant?: boolean;
+}
+
+/**
+ * Standing XAUUSD VWAP-fade scalp deploy (see mt5_ea/StrategyZ_VWAP.mqh).
+ * Unlike DeployStrategyXPayload this doesn't describe a fixed set of legs --
+ * it arms a per-symbol watcher on the EA that keeps evaluating the entry
+ * signal on every closed candle until the EA is restarted.
+ */
+export interface DeployStrategyZVwapPayload {
+  deployId: string;
+  symbol: string;
+  totalRiskPercent: number;
+  /** VWAP +/- ATR(14) * this defines the fade band; defaults to the EA's own InpZVwapDefaultAtrMultiplier when omitted. */
+  atrMultiplier?: number;
+  /** Force-closes at market if still open after this many closed candles with no TP fill; defaults to the EA's own InpZVwapDefaultTimeExitCandles when omitted. */
+  timeExitCandles?: number;
 }
 
 export interface CancelPendingsPayload {}

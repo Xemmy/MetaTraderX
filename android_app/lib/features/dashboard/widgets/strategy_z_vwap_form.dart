@@ -1,0 +1,343 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/network/connection_status.dart';
+import '../../../core/settings/feature_flags_providers.dart';
+import '../providers/dashboard_providers.dart';
+import '../state/dashboard_notifier.dart';
+import 'feature_info_icon.dart';
+import 'market_preview.dart';
+
+/// Strategy Z VWAP tab: deploys a standing XAUUSD-oriented (but
+/// symbol-agnostic) scalp that fades extreme moves away from the day's VWAP
+/// back toward it, via DEPLOY_STRATEGY_Z_VWAP. Unlike Strategy X Grid this
+/// doesn't place a fixed set of legs -- it arms a per-symbol watcher on the
+/// EA (mt5_ea/StrategyZ_VWAP.mqh) that keeps evaluating the entry signal on
+/// every closed candle until the EA is restarted, so there is no lot-size
+/// preview here (position size is only known once a signal actually fires
+/// and the EA computes it against the risk % and the hard SL distance).
+class StrategyZVwapForm extends ConsumerStatefulWidget {
+  const StrategyZVwapForm({super.key});
+
+  @override
+  ConsumerState<StrategyZVwapForm> createState() => _StrategyZVwapFormState();
+}
+
+class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
+  static const _defaultAtrMultiplier = 2.5;
+  static const _defaultTimeExitCandles = 5;
+
+  final _formKey = GlobalKey<FormState>();
+  final _symbolController = TextEditingController(text: 'XAUUSD');
+  final _atrMultiplierController = TextEditingController(text: _defaultAtrMultiplier.toString());
+  final _timeExitCandlesController = TextEditingController(text: _defaultTimeExitCandles.toString());
+
+  double _totalRiskPercent = 1.0;
+  bool _broadcast = false;
+  bool _warningAcknowledged = false;
+  String? _submitError;
+  bool _submitting = false;
+
+  @override
+  void dispose() {
+    _symbolController.dispose();
+    _atrMultiplierController.dispose();
+    _timeExitCandlesController.dispose();
+    super.dispose();
+  }
+
+  /// True while the typed symbol looks like the volatile, high-spread
+  /// instrument this strategy was built for -- gates the warning overlay's
+  /// acknowledgement gate (a EURUSD deploy still works, it just isn't
+  /// nagged about XAUUSD-specific volatility).
+  bool get _isXauSymbol => _symbolController.text.trim().toUpperCase().startsWith('XAU');
+
+  /// Live bid/ask for the typed symbol -- only ever available when it
+  /// matches the EA's own attached chart symbol, same limitation every
+  /// other deployment form in this app has.
+  ({double bid, double ask})? _liveMarket() {
+    final state = ref.read(dashboardProvider);
+    final symbolInfo = state.symbolInfo;
+    final tick = state.latestTick;
+    final typed = _symbolController.text.trim();
+    if (symbolInfo == null || tick == null || typed.isEmpty) return null;
+    if (symbolInfo.name.toUpperCase() != typed.toUpperCase()) return null;
+    if (tick.symbol.toUpperCase() != typed.toUpperCase()) return null;
+    return (bid: tick.bid, ask: tick.ask);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(dashboardProvider);
+    final notifier = ref.read(dashboardProvider.notifier);
+    final enableBroadcast = ref.watch(featureFlagsProvider.select((f) => f.enableTradeCopierBroadcast));
+    final market = _liveMarket();
+    final needsAcknowledgement = _isXauSymbol && !_warningAcknowledged;
+
+    return SafeArea(
+      child: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (market != null) MarketPreview(bid: market.bid, ask: market.ask),
+            TextFormField(
+              controller: _symbolController,
+              textCapitalization: TextCapitalization.characters,
+              decoration: const InputDecoration(labelText: 'Symbol', hintText: 'e.g. XAUUSD'),
+              validator: (value) => (value == null || value.trim().isEmpty) ? 'Symbol is required' : null,
+              onChanged: (_) => setState(() => _warningAcknowledged = false),
+            ),
+            if (_isXauSymbol) ...[
+              const SizedBox(height: 16),
+              _XauVolatilityWarning(acknowledged: _warningAcknowledged, onAcknowledge: () => setState(() => _warningAcknowledged = true)),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Text('Fade band & time exit', style: Theme.of(context).textTheme.titleMedium),
+                const FeatureInfoIcon(
+                  title: 'ATR Multiplier & Time-Based Exit',
+                  explanation:
+                      'The fade band sits at the day\'s VWAP +/- ATR(14) * this multiplier. A candle that '
+                      'closes beyond the band and reverses (closes back toward VWAP) triggers an entry '
+                      'targeting the VWAP line, with a hard stop loss a fixed distance beyond entry. If the '
+                      'trade is still open after this many closed candles without hitting the target, the EA '
+                      'force-closes it at market rather than let a scalp sit open indefinitely.',
+                  example: 'ATR multiplier 2.5, time exit 5 candles: price closes above VWAP + 2.5x ATR on a '
+                      'bearish candle -- the EA sells, targeting VWAP, with a fixed stop loss. If neither the '
+                      'target nor the stop is hit within 5 candles, the position is closed at market.',
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _atrMultiplierController,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'ATR Multiplier'),
+                    validator: (value) => _validatePositiveNumber(value, 'ATR Multiplier'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextFormField(
+                    controller: _timeExitCandlesController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Time Exit (candles)'),
+                    validator: (value) {
+                      if (value == null || value.trim().isEmpty) return 'Required';
+                      final parsed = int.tryParse(value.trim());
+                      if (parsed == null || parsed <= 0) return 'Must be a positive whole number';
+                      return null;
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Text('Total Risk: ${_totalRiskPercent.toStringAsFixed(1)}%', style: Theme.of(context).textTheme.titleMedium),
+            Slider(
+              value: _totalRiskPercent,
+              min: 0.1,
+              max: 20,
+              divisions: 199,
+              label: '${_totalRiskPercent.toStringAsFixed(1)}%',
+              onChanged: (value) => setState(() => _totalRiskPercent = value),
+            ),
+            if (enableBroadcast) ...[
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Broadcast to all accounts (Trade Copier)'),
+                subtitle: const Text('Arms this scalp on every connected MT5 terminal simultaneously.'),
+                value: _broadcast,
+                onChanged: (value) => setState(() => _broadcast = value),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Deploy Summary', style: Theme.of(context).textTheme.titleMedium),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Arms a standing watcher on ${_symbolController.text.trim().isEmpty ? '(symbol)' : _symbolController.text.trim()} '
+                      '-- the EA fades every qualifying VWAP band breakout automatically until you close the position or restart the EA. '
+                      'There is no fixed lot size shown here: it\'s computed by the EA at signal time from the risk % above.',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'A daily loss limit applies: after 3 consecutive losing trades on this strategy, the bridge blocks '
+                      'further deploys until midnight (server time).',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.error),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+            if (_submitError != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(_submitError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ),
+            FilledButton(
+              onPressed: state.connectionStatus == WebSocketConnectionStatus.connected && !_submitting && !needsAcknowledgement
+                  ? () => _onDeployPressed(context, notifier)
+                  : null,
+              child: Text(
+                needsAcknowledgement
+                    ? 'Acknowledge the warning above'
+                    : (state.connectionStatus == WebSocketConnectionStatus.connected ? 'Deploy Scalp' : 'Not connected'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String? _validatePositiveNumber(String? value, String label) {
+    if (value == null || value.trim().isEmpty) return '$label is required';
+    final parsed = double.tryParse(value.trim());
+    if (parsed == null || parsed <= 0) return '$label must be a positive number';
+    return null;
+  }
+
+  Future<void> _onDeployPressed(BuildContext context, DashboardNotifier notifier) async {
+    setState(() => _submitError = null);
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    // Not uppercased: many brokers suffix symbol names with a case-sensitive
+    // marker (e.g. "XAUUSDm") and SymbolSelect on the EA side is
+    // case-sensitive -- see execution_tab.dart's identical comment.
+    final symbol = _symbolController.text.trim();
+    final atrMultiplier = double.parse(_atrMultiplierController.text.trim());
+    final timeExitCandles = int.parse(_timeExitCandlesController.text.trim());
+
+    final confirmed = await _showConfirmationDialog(
+      context,
+      symbol: symbol,
+      totalRiskPercent: _totalRiskPercent,
+      atrMultiplier: atrMultiplier,
+      timeExitCandles: timeExitCandles,
+      broadcast: _broadcast,
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    setState(() => _submitting = true);
+    final deployId = notifier.deployStrategyZVwap(
+      symbol: symbol,
+      totalRiskPercent: _totalRiskPercent,
+      atrMultiplier: atrMultiplier,
+      timeExitCandles: timeExitCandles,
+      broadcast: _broadcast,
+    );
+    if (!context.mounted) return;
+    setState(() => _submitting = false);
+
+    if (deployId == null) {
+      setState(() => _submitError = 'Deploy was not sent -- check the connection.');
+    }
+  }
+
+  Future<bool?> _showConfirmationDialog(
+    BuildContext context, {
+    required String symbol,
+    required double totalRiskPercent,
+    required double atrMultiplier,
+    required int timeExitCandles,
+    required bool broadcast,
+  }) {
+    return showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Confirm Strategy Z VWAP deploy'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Symbol: $symbol'),
+            Text('Total Risk: ${totalRiskPercent.toStringAsFixed(1)}%'),
+            Text('ATR Multiplier: ${atrMultiplier.toStringAsFixed(2)}'),
+            Text('Time Exit: $timeExitCandles candle(s)'),
+            if (broadcast)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  'Broadcasting to ALL connected accounts (Trade Copier).',
+                  style: TextStyle(color: Theme.of(dialogContext).colorScheme.error, fontWeight: FontWeight.bold),
+                ),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Deploy Scalp')),
+        ],
+      ),
+    );
+  }
+}
+
+/// Warning overlay for a XAUUSD (gold) deploy: high volatility and the
+/// strategy's own strict daily loss limit both warrant an explicit
+/// acknowledgement before the Deploy button unlocks -- see [_isXauSymbol].
+class _XauVolatilityWarning extends StatelessWidget {
+  const _XauVolatilityWarning({required this.acknowledged, required this.onAcknowledge});
+
+  final bool acknowledged;
+  final VoidCallback onAcknowledge;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: theme.colorScheme.error, width: 1.5),
+        color: theme.colorScheme.error.withValues(alpha: 0.08),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.warning_amber_rounded, color: theme.colorScheme.error, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'XAUUSD is a high-volatility, wide-spread instrument',
+                  style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.error),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Gold can move dozens of pips in seconds around news and session opens. This strategy carries a '
+            'strict daily loss limit -- 3 consecutive losing trades blocks further deploys until midnight '
+            '(server time) -- but individual losses can still be sharp. Only deploy risk you can afford to '
+            'lose to a fast-moving market.',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
+          ),
+          if (!acknowledged) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(onPressed: onAcknowledge, child: const Text('I understand the risk')),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

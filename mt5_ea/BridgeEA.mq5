@@ -40,7 +40,9 @@
 //                 optional/backward-compatible), CLOSE_POSITION (manual
 //                 force-close by ticket), SET_GLOBAL_BREAKEVEN (toggle),
 //                 DEPLOY_STRATEGY_X (price-range grid, see StrategyXGrid.mqh),
-//                 and the Basket & Execution Control Tools (see BasketManager.mqh):
+//                 DEPLOY_STRATEGY_Z_VWAP (standing XAUUSD VWAP-fade scalp, see
+//                 StrategyZ_VWAP.mqh), and the Basket & Execution Control
+//                 Tools (see BasketManager.mqh):
 //                 CANCEL_PENDINGS, CLOSE_ALL, NUKE_ALL, SET_BASKET_TARGET,
 //                 SET_BASKET_EQUITY_TRAIL, SCALE_OUT, SET_TIME_EXIT_RULE --
 //                 all forwarded here from Android by the bridge. PING is a
@@ -118,6 +120,7 @@
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
+#include "StrategyZ_VWAP.mqh"
 #include "BasketManager.mqh"
 #include "MarketRegimeAnalyzer.mqh"
 
@@ -490,6 +493,11 @@ void OnTick()
    // warning (see StrategyXGrid.mqh). Cheap when nothing is dormant.
    DormantGridUpdate();
 
+   // Strategy Z VWAP: evaluates the fade-VWAP entry/time-exit signals once
+   // per closed candle for every armed deploy (see StrategyZ_VWAP.mqh).
+   // Cheap when nothing is deployed.
+   StrategyZVwapUpdate();
+
    if(IsTesterMode() && InpTesterAutoTrade)
       TesterDriverOnTick();
 
@@ -589,6 +597,12 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
    long magic = (long)HistoryDealGetInteger(trans.deal, DEAL_MAGIC);
    if(!IsOurMagic(magic))
       return;
+
+   if(IsZVwapMagic(magic))
+   {
+      HandleZVwapDealTransaction(magic, trans.deal);
+      return;
+   }
 
    if(IsGridMagic(magic))
    {
@@ -918,6 +932,16 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleDeployStrategyX(payload);
+   }
+   else if(type == "DEPLOY_STRATEGY_Z_VWAP")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: DEPLOY_STRATEGY_Z_VWAP missing payload object: ", line);
+         return;
+      }
+      HandleDeployStrategyZVwap(payload);
    }
    else if(type == "CANCEL_PENDINGS")
    {
@@ -1613,6 +1637,13 @@ bool IsOurMagic(long magic)
 // ParseMagic/FindGroup path, so grid legs reported an empty orderId).
 string ResolveOrderIdForMagic(long magic, string &label)
 {
+   if(IsZVwapMagic(magic))
+   {
+      int deployIdx = ParseZVwapDeployIdx(magic);
+      int zi = FindZVwapDeployByIdx(deployIdx);
+      label = "ZVWAP";
+      return (zi >= 0) ? g_zVwapDeploys[zi].deployId : "";
+   }
    if(IsGridMagic(magic))
    {
       int gridId, level;

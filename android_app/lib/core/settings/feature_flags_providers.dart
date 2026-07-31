@@ -28,6 +28,7 @@ class FeatureFlagsNotifier extends StateNotifier<FeatureFlags> {
 
   void setShowPricePointsCalc(bool value) => _update(state.copyWith(showPricePointsCalc: value));
   void setShowStrategyXMode(bool value) => _update(state.copyWith(showStrategyXMode: value));
+  void setShowStrategyZVwapMode(bool value) => _update(state.copyWith(showStrategyZVwapMode: value));
   void setShowDetailedTranchePreview(bool value) => _update(state.copyWith(showDetailedTranchePreview: value));
   void setShowEmergencyNukeButtons(bool value) => _update(state.copyWith(showEmergencyNukeButtons: value));
   void setShowNetworkLatency(bool value) => _update(state.copyWith(showNetworkLatency: value));
