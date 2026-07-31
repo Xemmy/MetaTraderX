@@ -1015,6 +1015,16 @@ void HandleIncomingMessage(const string &line)
       }
       HandleSetRunnerIsolation(payload);
    }
+   else if(type == "RESET_ZONE")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: RESET_ZONE missing payload object: ", line);
+         return;
+      }
+      HandleResetZone(payload);
+   }
    // Other message types are not consumed by the EA and are ignored.
 }
 

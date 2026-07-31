@@ -15,7 +15,8 @@ export type MessageType =
   | "SET_TIME_EXIT_RULE"
   | "MODIFY_SL_TP"
   | "SET_RUNNER_ISOLATION"
-  | "GET_REGIME_SNAPSHOT";
+  | "GET_REGIME_SNAPSHOT"
+  | "RESET_ZONE";
 
 /**
  * The EA's attached chart symbol specs, nested under ACCOUNT_INFO's
@@ -354,4 +355,18 @@ export interface ModifySlTpPayload {
 export interface SetRunnerIsolationPayload {
   enabled: boolean;
   orderId: string;
+}
+
+/**
+ * Manually clears the EA's Zone Exhaustion Guard ("Last Trade Trap" cap,
+ * mt5_ea/StrategyXGrid.mqh) for one grid: `orderId` (the grid's deployId)
+ * is required, `level` optional -- given, resets just that one grid level;
+ * omitted, resets every currently-exhausted level in the grid. The EA
+ * immediately resubmits a fresh pending order at each level actually
+ * reset. Scoped strictly to the one named grid -- never account-wide,
+ * never broadcast, same stance as SET_RUNNER_ISOLATION/MODIFY_SL_TP.
+ */
+export interface ResetZonePayload {
+  orderId: string;
+  level?: number;
 }

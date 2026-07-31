@@ -185,6 +185,15 @@ class WebSocketService {
     return _sendSigned('GET_REGIME_SNAPSHOT', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a RESET_ZONE envelope: manually clears the EA's Zone
+  /// Exhaustion Guard state for one grid level or (with `level` omitted)
+  /// every currently-exhausted level in that grid, re-arming a fresh order
+  /// at each. Always routed to a single `accountId` (never `broadcast`),
+  /// same no-broadcast stance as [sendSetRunnerIsolation].
+  bool sendResetZone(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('RESET_ZONE', payloadJson, accountId: accountId);
+  }
+
   bool _sendSigned(String type, Object? payload, {String? accountId, bool broadcast = false}) {
     final channel = _channel;
     if (channel == null || _status != WebSocketConnectionStatus.connected) {

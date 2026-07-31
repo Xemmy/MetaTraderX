@@ -16,6 +16,7 @@ import '../../../core/models/execute_order.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/models/message_type.dart';
 import '../../../core/models/modify_sl_tp.dart';
+import '../../../core/models/reset_zone.dart';
 import '../../../core/models/set_global_breakeven.dart';
 import '../../../core/models/set_runner_isolation.dart';
 import '../../../core/models/strategy_recommendation.dart';
@@ -211,6 +212,18 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     }
     return sent;
   }
+
+  /// Manually clears the EA's Zone Exhaustion Guard state for one grid
+  /// deploy ([ResetZonePayload.orderId]) -- one level if
+  /// [ResetZonePayload.level] is set, every currently-exhausted level in
+  /// the grid otherwise. Always scoped to [state.selectedAccountId], never
+  /// account-wide or broadcast, same as [modifySlTp]/[setRunnerIsolation].
+  /// Fire-and-forget: unlike Runner Isolation there's no local exhaustion
+  /// state to reconcile here, since the app never learns which levels are
+  /// exhausted in the first place.
+  bool resetZone(ResetZonePayload payload) => _sendOrReportDisconnected(
+        () => _webSocketService.sendResetZone(payload.toJson(), accountId: state.selectedAccountId),
+      );
 
   bool _sendOrReportDisconnected(bool Function() send) {
     final sent = send();

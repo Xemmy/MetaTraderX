@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/modify_sl_tp.dart';
+import '../../../core/models/reset_zone.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
@@ -91,6 +92,7 @@ class PositionsTab extends ConsumerWidget {
                     notifier.setRunnerIsolation(orderId: orderId, enabled: enabled),
                 onScaleIn: (symbol, side, volume, stopLoss) =>
                     notifier.submitOrder(symbol: symbol, side: side, volume: volume, stopLoss: stopLoss, comment: 'scale-in'),
+                onResetZone: (orderId) => notifier.resetZone(ResetZonePayload(orderId: orderId)),
               ),
         ],
       ),
@@ -107,6 +109,7 @@ class _PositionGroupCard extends StatelessWidget {
     required this.runnerIsolationArmed,
     required this.onSetRunnerIsolation,
     required this.onScaleIn,
+    required this.onResetZone,
   });
 
   final String groupKey;
@@ -116,6 +119,7 @@ class _PositionGroupCard extends StatelessWidget {
   final bool runnerIsolationArmed;
   final void Function(String orderId, bool enabled) onSetRunnerIsolation;
   final void Function(String symbol, OrderSide side, double volume, double stopLoss) onScaleIn;
+  final void Function(String orderId) onResetZone;
 
   @override
   Widget build(BuildContext context) {
@@ -195,6 +199,43 @@ class _PositionGroupCard extends StatelessWidget {
               ),
               subtitle: const Text('Bank small profits on the worst legs as price recovers; let the best legs run'),
             ),
+          if (isGridGroup)
+            ListTile(
+              dense: true,
+              title: Row(
+                children: [
+                  const Text('Reset Zone'),
+                  const SizedBox(width: 6),
+                  const FeatureInfoIcon(
+                    title: 'Zone Exhaustion Guard / Reset Zone',
+                    explanation:
+                        'Each grid level tracks its own win count: the first fill+TP is win '
+                        '#1, and every further genuine take-profit win at that SAME level '
+                        'immediately resubmits a fresh order there -- up to InpMaxZoneRearms '
+                        '(default 3) total wins. This stops the "Last Trade Trap", where one '
+                        'price level keeps refilling and hitting TP indefinitely, each cycle '
+                        'carrying full risk for shrinking edge. Once a level hits that cap it '
+                        'stops re-arming (a stop-out or manual close never counts as a win, '
+                        'and never re-arms either).\n\n'
+                        'A fresh grid deploy always starts every level unexhausted -- this '
+                        'button is the manual override for mid-deploy: it clears every '
+                        'currently-exhausted level in THIS grid only and immediately '
+                        'resubmits a fresh order at each one.',
+                    example:
+                        'InpMaxZoneRearms = 3, one level:\n'
+                        'Fill -> TP (win 1) -> re-armed\n'
+                        'Fill -> TP (win 2) -> re-armed\n'
+                        'Fill -> TP (win 3) -> EXHAUSTED, no re-arm\n'
+                        '-> Reset Zone clears it and places a fresh order there',
+                  ),
+                ],
+              ),
+              subtitle: const Text('Clear this grid\'s exhausted levels and re-arm fresh orders at each'),
+              trailing: OutlinedButton(
+                onPressed: () => _confirmResetZone(context),
+                child: const Text('Reset'),
+              ),
+            ),
           for (final position in positions) _TranchePositionRow(position: position, onClose: onClose, onModify: onModify),
         ],
       ),
@@ -245,6 +286,26 @@ class _PositionGroupCard extends StatelessWidget {
       ),
     );
     if (confirmed == true) onScaleIn(symbol, side, result.volume, result.stopLoss);
+  }
+
+  Future<void> _confirmResetZone(BuildContext context) async {
+    final orderId = positions.first.orderId;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Reset Zone?'),
+        content: Text(
+          'This clears every currently-exhausted level in this ${positions.first.symbol} grid and '
+          'immediately places a fresh pending order at each one. Only affects this grid -- never '
+          'other grids or accounts.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Reset')),
+        ],
+      ),
+    );
+    if (confirmed == true) onResetZone(orderId);
   }
 
   Future<void> _showGroupEditSheet(BuildContext context, String orderId, String symbol) async {

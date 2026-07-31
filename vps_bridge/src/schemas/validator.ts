@@ -17,6 +17,7 @@ import { setTimeExitRuleSchema } from "./setTimeExitRule.schema";
 import { modifySlTpSchema } from "./modifySlTp.schema";
 import { setRunnerIsolationSchema } from "./setRunnerIsolation.schema";
 import { getRegimeSnapshotSchema } from "./getRegimeSnapshot.schema";
+import { resetZoneSchema } from "./resetZone.schema";
 import type { MessageType } from "./types";
 
 // strictRequired disabled: it flags modifySlTpSchema's `not: { required:
@@ -48,6 +49,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   MODIFY_SL_TP: ajv.compile(modifySlTpSchema),
   SET_RUNNER_ISOLATION: ajv.compile(setRunnerIsolationSchema),
   GET_REGIME_SNAPSHOT: ajv.compile(getRegimeSnapshotSchema),
+  RESET_ZONE: ajv.compile(resetZoneSchema),
 };
 
 export interface ValidationResult {

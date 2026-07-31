@@ -181,6 +181,13 @@ release key instead -- out of scope while distributing via GitHub Releases.
   optimistic like the Basket Target/Trail/Time Exit ones, with one extra
   wrinkle its info icon spells out: the EA auto-disarms the rule itself once
   the grid empties -- by which point the card is gone anyway.
+- The same grid group card also has a "Reset Zone" row (`RESET_ZONE`, see
+  `mt5_ea/README.md`'s Zone Exhaustion Guard section) with a confirmation
+  dialog before sending -- it clears every currently-exhausted level in
+  that grid and has the EA immediately resubmit a fresh order at each one.
+  Grid-wide only for now (no per-level picker): the app has no visibility
+  into which individual levels are exhausted, since `BASKET_STATUS` only
+  reports open positions, and an exhausted level by definition has none.
 - The Activity tab opens with a "Market Watch" section
   (`features/activity/widgets/market_watch_panel.dart`): a reorderable
   (long-press + drag, order persisted via SharedPreferences --

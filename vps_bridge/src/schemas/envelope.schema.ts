@@ -24,6 +24,7 @@ export const envelopeSchema = {
         "MODIFY_SL_TP",
         "SET_RUNNER_ISOLATION",
         "GET_REGIME_SNAPSHOT",
+        "RESET_ZONE",
       ],
     },
     timestamp: { type: "integer" },

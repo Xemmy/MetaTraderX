@@ -274,6 +274,11 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     deployId), both required — `orderId` even for disarm, since the EA's Runner Isolation rule is
     per grid (see `mt5_ea/README.md`). Whether the deployId names a live grid is an EA-side check,
     same split as `MODIFY_SL_TP` above. Single-`accountId` routing only, never `broadcast`.
+  - `RESET_ZONE` (`resetZone.schema.ts`) — `orderId` (the grid's deployId) required, `level`
+    (integer, `>= 0`) optional. Clears the EA's per-level Zone Exhaustion Guard state (see
+    `mt5_ea/README.md`'s Trading model section) for one level if `level` is given, or every
+    currently-exhausted level in the grid if omitted. Same single-`accountId`, never-`broadcast`
+    stance as `SET_RUNNER_ISOLATION`; whether the deployId/level actually exist is an EA-side check.
   - `GET_REGIME_SNAPSHOT` (`getRegimeSnapshot.schema.ts`) — `symbol`, required, the only field.
     The one app-originated type the bridge **answers itself instead of relaying** — see the Smart
     Strategy Recommendation Engine below.

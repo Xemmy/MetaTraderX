@@ -178,6 +178,12 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   command here, and — same as every command in this section — there is no "all connected accounts"
   scope; each MT5 terminal only ever sees commands routed to it specifically (see vps_bridge's
   `relay.ts`).
+- `RESET_ZONE` — `{ orderId, level? }`. Manually clears the **Zone Exhaustion Guard**'s
+  `is_exhausted`/`rearm_count` state for the Strategy X grid deploy `orderId` names — one specific
+  `level` if given, every currently-exhausted level in that grid if omitted — and immediately
+  resubmits a fresh pending order at each level actually reset (see the Strategy X Grid section
+  below for what "exhausted" means and why a plain flag clear alone wouldn't put an order back).
+  `orderId` unknown to this EA's grid registry is rejected, same as `SET_RUNNER_ISOLATION`.
 
 ## Disconnect Watchdog
 
@@ -296,6 +302,16 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   the worst entries as price comes back, while the best entries stay open as runners. A failed or
   slow close is simply retried on the next sweep (same pattern as `SET_TIME_EXIT_RULE`), and the
   rule disarms itself once the grid is empty. Same strict per-grid scope as the TP1 action.
+  **Zone Exhaustion Guard** (Max Re-Arm Limit Counter) targets a different failure mode than either
+  of the above -- the "Last Trade Trap," where one price level keeps refilling and hitting TP
+  indefinitely, each cycle carrying full risk for shrinking edge. Every level independently tracks
+  its own win count: the first fill+TP is win #1, and as long as it stays below `InpMaxZoneRearms`
+  (default 3), every further genuine TP win at that *same* level (any TP bucket, not just TP1)
+  immediately resubmits a fresh pending order at that level's exact price/lots/TP -- a stop-out or
+  manual close never counts as a win and never re-arms. The moment a level's win count reaches
+  `InpMaxZoneRearms`, it's marked exhausted and stops re-arming; the rest of the grid is unaffected.
+  State is scoped per deploy (a fresh `DEPLOY_STRATEGY_X` always starts every level unexhausted --
+  see `RESET_ZONE` above for the manual override that clears it mid-deploy instead).
 - **Basket & Execution Control Tools** (`BasketManager.mqh`, `#include`d into `BridgeEA.mq5`):
   one-shot commands (`CANCEL_PENDINGS`, `CLOSE_ALL`, `NUKE_ALL`, `SCALE_OUT`, `MODIFY_SL_TP`) and
   standing rules evaluated on the same `OnTimer` cadence as `GlobalBreakevenManager`

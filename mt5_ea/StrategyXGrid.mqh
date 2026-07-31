@@ -104,6 +104,38 @@
 // itself once the grid has no open legs left; a failed/slow close is simply
 // re-attempted on the next sweep (same repeat pattern TimeExitManager uses).
 //
+// Max Re-Arm Limit Counter & Zone Exhaustion Guard (prevents the "Last
+// Trade Trap"): every grid level tracks its own re-arm state in
+// g_gridLevels (GridLevel struct). The FIRST fill+TP at a level is win #1;
+// as long as rearm_count stays below InpMaxZoneRearms, HandleZoneRearm
+// (called from HandleGridDealTransaction on any genuine TP close --
+// DEAL_REASON_TP, any bucket, not just TP1) immediately resubmits a fresh
+// pending order at that exact level price/lots/TP via RearmGridLevel, so
+// the slot keeps refilling as price oscillates through it. The moment
+// rearm_count reaches InpMaxZoneRearms (e.g. 3 total wins), the level is
+// marked is_exhausted and no further order is placed there -- without this
+// cap, a level sitting at a natural pivot could refill and TP indefinitely,
+// each cycle carrying full risk while contributing shrinking edge (the
+// "Last Trade Trap"). A stop-out (DEAL_REASON_SL) or manual close never
+// counts as a win and never re-arms -- only a genuine broker TP fill does.
+//
+// State is scoped per DEPLOY, not globally by price: g_gridLevels entries
+// are keyed by (gridId, level), and every DEPLOY_STRATEGY_X gets a brand
+// new gridId (++g_gridSeq), so a fresh deploy always starts every level at
+// rearm_count=0/is_exhausted=false with no explicit reset step needed --
+// this is the chosen reset condition (vs. e.g. a time-based cooldown or
+// resetting by absolute price across deploys).
+//
+// RESET_ZONE (manual override, independent of a new deploy) --
+//   {"type":"RESET_ZONE","payload":{"orderId":"<deployId>","level":N?}}
+// orderId (the grid's deployId) is required; level is optional -- given,
+// it resets just that one level, omitted it resets every exhausted level
+// in the grid. Clears is_exhausted/rearm_count AND immediately resubmits a
+// fresh pending order at each reset level (otherwise "reset" would just be
+// a silent flag flip with no order ever actually returning to the slot).
+// Scoped strictly to the named grid, same no-broadcast/no-account-wide
+// stance as SET_RUNNER_ISOLATION/MODIFY_SL_TP.
+//
 // Grid legs are assigned magic numbers under the same InpMagicBase scheme as
 // tranche groups (InpMagicBase + InpGridMagicOffset + gridId*100 + level),
 // so IsOurMagic() already recognizes them -- GlobalBreakevenManager's
@@ -131,6 +163,7 @@ input int    InpMaxGridLevels       = 10;           // hard local ceiling on gri
 input double InpGridTP1ClosePct     = 50.0;         // % of this grid's remaining legs (worst floating P&L/lot first) closed when a TP1 leg fills
 input double InpRunnerProtectPct    = 33.0;         // Runner Isolation: % of a grid's best legs (highest floating P&L/lot) never harvested
 input double InpRunnerBufferPips    = 1.0;          // Runner Isolation: pips past fee-inclusive breakeven a worst leg must recover before it's harvested
+input int    InpMaxZoneRearms       = 3;            // Zone Exhaustion Guard: total TP wins allowed at one grid level before it stops re-arming ("Last Trade Trap" cap)
 
 //--- grid deploy bookkeeping (mirrors GroupInfo for tranche groups) ---------
 struct GridDeployInfo
@@ -145,22 +178,49 @@ struct GridDeployInfo
    bool   tp1Triggered;  // one-shot latch: HandleGridTp1Hit only ever fires once per grid
    bool   runnerIsolation; // standing rule armed via SET_RUNNER_ISOLATION; auto-disarms when the grid empties
 
+   // Retained generally (not just for the dormant-activation path below) so
+   // HandleZoneRearm/RearmGridLevel can resubmit an identical order at any
+   // point in the grid's life -- SubmitGridLevel needs both to rebuild a
+   // level's req.type/req.sl from scratch.
+   bool   directionBuy;
+   double outerSL;
+
    // Dormant / Pending state (Distance-Aware Grid Deployment Guard, see the
    // header comment's is_dormant section). Only meaningful while isDormant
    // is true -- holds everything PlaceGridLevels needs to activate the grid
    // later, since HandleDeployStrategyX never got to build/submit the legs
-   // itself for a dormant deploy.
+   // itself for a dormant deploy. directionBuy/outerSL above (set for every
+   // deploy, not just dormant ones) cover what used to be separate
+   // dormantDirectionBuy/dormantOuterSL fields here -- no need to duplicate
+   // them now that Zone Exhaustion Guard needs those two generally anyway.
    bool   isDormant;
-   bool   dormantDirectionBuy;
    double dormantLower;
    double dormantUpper;
-   double dormantOuterSL;
    double dormantTotalRiskPercent;
    bool   dormantTriggerWarned; // latches so the "still active" warning fires once per touch, not every tick it stays touched
 };
 
 GridDeployInfo g_gridDeploys[];
 int            g_gridSeq = 0;
+
+//--- per-level Zone Exhaustion Guard state (see this file's header comment
+// for the Max Re-Arm Limit Counter design) -------------------------------
+// A flat array keyed by (gridId, level) rather than an array nested inside
+// GridDeployInfo -- avoids MQL5's nested-dynamic-array quirks and mirrors
+// how g_gridDeploys itself is looked up (linear scan, small N).
+struct GridLevel
+{
+   int    gridId;        // owning deploy -- state is scoped per-deployment (chosen reset condition), so this is what keys "belongs to this grid"
+   int    level_id;      // 0-based index within the grid, same as SubmitGridLevel's `level` param
+   double price_level;   // this level's entry price -- constant across every re-arm
+   double lots;           // lot size to resubmit with on re-arm, captured once at initial placement
+   double legTp;           // this level's TP-bucket price (0 = none), resubmitted identically
+   int    rearm_count;   // total TP wins at this level so far, including the very first fill
+   int    max_rearms;    // from InpMaxZoneRearms at registration time
+   bool   is_exhausted;  // true once rearm_count reached max_rearms -- no further order is placed here
+};
+
+GridLevel g_gridLevels[];
 
 //+------------------------------------------------------------------+
 //| DEPLOY_STRATEGY_X entry point                                     |
@@ -322,12 +382,13 @@ void HandleDeployStrategyX(const string &payloadJson)
    }
 
    int gridId = ++g_gridSeq;
-   RegisterGridDeploy(gridId, deployId, symbolName, gridLevels, hasTp1 ? tp1 : 0, hasTp2 ? tp2 : 0, hasTp3 ? tp3 : 0);
+   RegisterGridDeploy(gridId, deployId, symbolName, gridLevels, hasTp1 ? tp1 : 0, hasTp2 ? tp2 : 0, hasTp3 ? tp3 : 0,
+                       isBuySide, outerSL);
 
    if(isDormant)
    {
       int gi = FindGridDeploy(gridId);
-      ArmDormantGrid(gi, isBuySide, lo, hi, outerSL, totalRiskPercent);
+      ArmDormantGrid(gi, lo, hi, totalRiskPercent);
       PrintFormat("BridgeEA: grid deploy %s registered as DORMANT/PENDING - range [%s, %s] is clear of price, waiting for it to be reached",
                   deployId, DoubleToString(lo, (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS)),
                   DoubleToString(hi, (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS)));
@@ -379,7 +440,13 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
       double legTp = hasTpForLevel[bucket] ? NormalizePrice(symbolName, tpForLevel[bucket]) : 0;
 
       if(SubmitGridLevel(gridId, level, symbolName, tick, levelPrice, isBuySide, lots, outerSL, legTp, deployId))
+      {
          placed++;
+         // Zone Exhaustion Guard bookkeeping: only for levels that actually
+         // got an order placed -- a level skipped above (SL-distance or
+         // sub-minimum lot) never produces a deal/magic to re-arm off of.
+         RegisterGridLevel(gridId, level, levelPrice, lots, legTp);
+      }
    }
 
    if(placed == 0)
@@ -475,7 +542,8 @@ int FindGridDeploy(int gridId)
    return -1;
 }
 
-void RegisterGridDeploy(int gridId, string deployId, string symbolName, int gridLevels, double tp1, double tp2, double tp3)
+void RegisterGridDeploy(int gridId, string deployId, string symbolName, int gridLevels, double tp1, double tp2, double tp3,
+                         bool isBuySide, double outerSL)
 {
    int n = ArraySize(g_gridDeploys);
    ArrayResize(g_gridDeploys, n + 1);
@@ -488,6 +556,8 @@ void RegisterGridDeploy(int gridId, string deployId, string symbolName, int grid
    g_gridDeploys[n].tp3           = tp3;
    g_gridDeploys[n].tp1Triggered = false;
    g_gridDeploys[n].runnerIsolation = false;
+   g_gridDeploys[n].directionBuy = isBuySide;
+   g_gridDeploys[n].outerSL       = outerSL;
    g_gridDeploys[n].isDormant = false;
    g_gridDeploys[n].dormantTriggerWarned = false;
 }
@@ -496,14 +566,13 @@ void RegisterGridDeploy(int gridId, string deployId, string symbolName, int grid
 //| Arms a grid as Dormant/Pending (see this file's header comment)   |
 //| -- stashes everything PlaceGridLevels will need once              |
 //| DormantGridUpdate activates it. No orders are submitted here.     |
+//| directionBuy/outerSL are already set by RegisterGridDeploy.       |
 //+------------------------------------------------------------------+
-void ArmDormantGrid(int gi, bool isBuySide, double lo, double hi, double outerSL, double totalRiskPercent)
+void ArmDormantGrid(int gi, double lo, double hi, double totalRiskPercent)
 {
    g_gridDeploys[gi].isDormant               = true;
-   g_gridDeploys[gi].dormantDirectionBuy     = isBuySide;
    g_gridDeploys[gi].dormantLower            = lo;
    g_gridDeploys[gi].dormantUpper            = hi;
-   g_gridDeploys[gi].dormantOuterSL          = outerSL;
    g_gridDeploys[gi].dormantTotalRiskPercent = totalRiskPercent;
    g_gridDeploys[gi].dormantTriggerWarned    = false;
 }
@@ -523,8 +592,8 @@ void ActivateDormantGrid(int gi, const MqlTick &tick)
    PrintFormat("BridgeEA: grid %d (%s) activated - price reached the dormant range and ADX dropped below %.1f",
                g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId, InpRegimeAdxTrendThreshold);
    PlaceGridLevels(g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId, g_gridDeploys[gi].symbol,
-                    g_gridDeploys[gi].dormantDirectionBuy, g_gridDeploys[gi].dormantLower, g_gridDeploys[gi].dormantUpper,
-                    g_gridDeploys[gi].gridLevels, g_gridDeploys[gi].dormantOuterSL, g_gridDeploys[gi].dormantTotalRiskPercent,
+                    g_gridDeploys[gi].directionBuy, g_gridDeploys[gi].dormantLower, g_gridDeploys[gi].dormantUpper,
+                    g_gridDeploys[gi].gridLevels, g_gridDeploys[gi].outerSL, g_gridDeploys[gi].dormantTotalRiskPercent,
                     g_gridDeploys[gi].tp1, g_gridDeploys[gi].tp2, g_gridDeploys[gi].tp3,
                     g_gridDeploys[gi].tp1 > 0, g_gridDeploys[gi].tp2 > 0, g_gridDeploys[gi].tp3 > 0,
                     tick);
@@ -595,6 +664,131 @@ void SendGridWarning(string deployId, string reason, double adx)
    EALog(StringFormat("BridgeEA: grid %s trigger reached but trend still active (ADX %.2f)", deployId, adx));
 }
 
+//+------------------------------------------------------------------+
+//| Zone Exhaustion Guard bookkeeping (see this file's header comment)|
+//+------------------------------------------------------------------+
+int FindGridLevel(int gridId, int level)
+{
+   for(int i = 0; i < ArraySize(g_gridLevels); i++)
+      if(g_gridLevels[i].gridId == gridId && g_gridLevels[i].level_id == level)
+         return i;
+   return -1;
+}
+
+void RegisterGridLevel(int gridId, int level, double priceLevel, double lots, double legTp)
+{
+   int n = ArraySize(g_gridLevels);
+   ArrayResize(g_gridLevels, n + 1);
+   g_gridLevels[n].gridId       = gridId;
+   g_gridLevels[n].level_id     = level;
+   g_gridLevels[n].price_level  = priceLevel;
+   g_gridLevels[n].lots          = lots;
+   g_gridLevels[n].legTp          = legTp;
+   g_gridLevels[n].rearm_count  = 0;
+   g_gridLevels[n].max_rearms   = InpMaxZoneRearms;
+   g_gridLevels[n].is_exhausted = false;
+}
+
+//+------------------------------------------------------------------+
+//| Resubmits one grid level's order at its original price/lots/TP -- |
+//| shared by HandleZoneRearm (automatic, after a TP win) and         |
+//| HandleResetZone (manual, after a trader clears is_exhausted).     |
+//+------------------------------------------------------------------+
+void RearmGridLevel(int gi, int li)
+{
+   MqlTick tick;
+   if(!SymbolInfoTick(g_gridDeploys[gi].symbol, tick))
+   {
+      PrintFormat("BridgeEA: grid %d level %d re-arm skipped - no tick data for %s",
+                  g_gridDeploys[gi].gridId, g_gridLevels[li].level_id, g_gridDeploys[gi].symbol);
+      return;
+   }
+   SubmitGridLevel(g_gridDeploys[gi].gridId, g_gridLevels[li].level_id, g_gridDeploys[gi].symbol, tick,
+                    g_gridLevels[li].price_level, g_gridDeploys[gi].directionBuy, g_gridLevels[li].lots,
+                    g_gridDeploys[gi].outerSL, g_gridLevels[li].legTp, g_gridDeploys[gi].deployId);
+}
+
+//+------------------------------------------------------------------+
+//| Max Re-Arm Limit Counter & Zone Exhaustion Guard: called from      |
+//| HandleGridDealTransaction on every genuine TP close (any bucket). |
+//| See this file's header comment for the win-counting semantics.   |
+//+------------------------------------------------------------------+
+void HandleZoneRearm(int gridId, int level)
+{
+   int li = FindGridLevel(gridId, level);
+   if(li < 0)
+      return; // no tracked state for this level (e.g. it was skipped at deploy time) -- nothing to re-arm
+   if(g_gridLevels[li].is_exhausted)
+      return; // shouldn't happen (an exhausted level has no live order to fill) -- guard anyway
+
+   g_gridLevels[li].rearm_count++;
+
+   if(g_gridLevels[li].rearm_count >= g_gridLevels[li].max_rearms)
+   {
+      g_gridLevels[li].is_exhausted = true;
+      PrintFormat("BridgeEA: grid %d level %d ZONE EXHAUSTED after %d win(s) - no further pending orders here until a new deploy or RESET_ZONE",
+                  gridId, level, g_gridLevels[li].rearm_count);
+      return;
+   }
+
+   int gi = FindGridDeploy(gridId);
+   if(gi < 0)
+      return;
+   RearmGridLevel(gi, li);
+   PrintFormat("BridgeEA: grid %d level %d re-armed (win %d/%d) after a TP fill",
+               gridId, level, g_gridLevels[li].rearm_count, g_gridLevels[li].max_rearms);
+}
+
+//+------------------------------------------------------------------+
+//| RESET_ZONE handler -- manually clears is_exhausted/rearm_count    |
+//| for one level (payload.level given) or every exhausted level in   |
+//| the named grid (payload.level omitted), and immediately resubmits |
+//| a fresh order at each level actually reset -- otherwise "reset"   |
+//| would just flip a flag with no order ever returning to the slot.  |
+//+------------------------------------------------------------------+
+void HandleResetZone(const string &payloadJson)
+{
+   string orderId = "";
+   if(!JsonExtractString(payloadJson, "orderId", orderId) || StringLen(orderId) == 0)
+   {
+      Print("BridgeEA: RESET_ZONE missing orderId (the grid's deployId): ", payloadJson);
+      return;
+   }
+   int gi = FindGridDeployByOrderId(orderId);
+   if(gi < 0)
+   {
+      Print("BridgeEA: RESET_ZONE rejected - no grid deploy known for orderId ", orderId);
+      return;
+   }
+   int gridId = g_gridDeploys[gi].gridId;
+
+   double levelField = 0;
+   bool hasLevel = JsonExtractNumber(payloadJson, "level", levelField);
+   int targetLevel = hasLevel ? (int)MathRound(levelField) : -1;
+
+   int resetCount = 0;
+   for(int i = 0; i < ArraySize(g_gridLevels); i++)
+   {
+      if(g_gridLevels[i].gridId != gridId)
+         continue;
+      if(hasLevel && g_gridLevels[i].level_id != targetLevel)
+         continue;
+      if(!g_gridLevels[i].is_exhausted)
+         continue;
+
+      g_gridLevels[i].is_exhausted = false;
+      g_gridLevels[i].rearm_count  = 0;
+      RearmGridLevel(gi, i);
+      resetCount++;
+   }
+
+   if(hasLevel && resetCount == 0)
+      PrintFormat("BridgeEA: RESET_ZONE - grid %d (%s) level %d was not exhausted, nothing to reset", gridId, orderId, targetLevel);
+   else
+      PrintFormat("BridgeEA: RESET_ZONE - reset and re-armed %d exhausted level(s) for grid %d (%s)%s",
+                  resetCount, gridId, orderId, hasLevel ? StringFormat(" [level %d only]", targetLevel) : " [all levels]");
+}
+
 int FindGridDeployByOrderId(const string &deployId)
 {
    for(int i = 0; i < ArraySize(g_gridDeploys); i++)
@@ -660,13 +854,23 @@ void HandleGridDealTransaction(long magic, ulong dealTicket)
       long latency = TakePendingCloseLatency((long)positionId, GetTickCount());
       SendTradeUpdate(deployId, (long)positionId, stillOpen ? "PARTIAL" : "CLOSED", price, volume, label, dealProfit, dealCommission, dealSwap, latency);
 
+      // A genuine broker-side take-profit fill -- a stop-out (DEAL_REASON_SL)
+      // or manual close (DEAL_REASON_CLIENT) never counts as a win for
+      // either mechanic below.
+      bool isGenuineTp = !stillOpen && HistoryDealGetInteger(dealTicket, DEAL_REASON) == DEAL_REASON_TP;
+
+      // Max Re-Arm Limit Counter & Zone Exhaustion Guard: ANY bucket's
+      // genuine TP win counts toward this level's own re-arm cap (unlike
+      // the TP1-only trigger below, this isn't gated to bucket 0).
+      if(gi >= 0 && isGenuineTp)
+         HandleZoneRearm(gridId, level);
+
       // TP1 trigger: only an actual broker-side take-profit fill on a
-      // TP1-bucket leg counts -- a stop-out (DEAL_REASON_SL) or manual
-      // close (DEAL_REASON_CLIENT) on that same leg must NOT be treated as
-      // "TP1 hit", since that would move the rest of the grid to breakeven
-      // and partial-close its worst legs off the back of a loss, not a win.
-      if(gi >= 0 && !stillOpen && HistoryDealGetInteger(dealTicket, DEAL_REASON) == DEAL_REASON_TP
-         && GridBucketForLevel(level, g_gridDeploys[gi].gridLevels) == 0)
+      // TP1-bucket leg counts -- see isGenuineTp above for why stop-outs/
+      // manual closes are excluded (moving the rest of the grid to
+      // breakeven and partial-closing its worst legs off the back of a
+      // loss, not a win, would be wrong).
+      if(gi >= 0 && isGenuineTp && GridBucketForLevel(level, g_gridDeploys[gi].gridLevels) == 0)
       {
          HandleGridTp1Hit(gridId);
       }
