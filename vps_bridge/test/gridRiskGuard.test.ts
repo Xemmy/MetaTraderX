@@ -244,6 +244,52 @@ describe("checkMarketRegimeForGrid", () => {
     expect(result.allowed).toBe(false);
     expect(result.reason).toContain("?");
   });
+
+  it("rejects a Trending regime when range/tick data isn't known yet (fails closed, unlike every other guard)", () => {
+    const result = checkMarketRegimeForGrid({ regime: "TRENDING", adx: 31.4, rangeStart: 1.1, rangeEnd: 1.2 });
+    expect(result.allowed).toBe(false);
+    expect(result.isDormant).toBeUndefined();
+  });
+
+  it("allows a Trending deploy as Dormant/Pending when the range sits entirely above the current price", () => {
+    const result = checkMarketRegimeForGrid({
+      regime: "TRENDING",
+      adx: 31.4,
+      rangeStart: 1.3,
+      rangeEnd: 1.35,
+      currentBid: 1.2,
+      currentAsk: 1.2005,
+    });
+    expect(result.allowed).toBe(true);
+    expect(result.isDormant).toBe(true);
+  });
+
+  it("allows a Trending deploy as Dormant/Pending when the range sits entirely below the current price", () => {
+    const result = checkMarketRegimeForGrid({
+      regime: "TRENDING",
+      adx: 31.4,
+      rangeStart: 1.1,
+      rangeEnd: 1.15,
+      currentBid: 1.2,
+      currentAsk: 1.2005,
+    });
+    expect(result.allowed).toBe(true);
+    expect(result.isDormant).toBe(true);
+  });
+
+  it("rejects a Trending deploy whose range overlaps the current price", () => {
+    const result = checkMarketRegimeForGrid({
+      regime: "TRENDING",
+      adx: 31.4,
+      rangeStart: 1.15,
+      rangeEnd: 1.25,
+      currentBid: 1.2,
+      currentAsk: 1.2005,
+    });
+    expect(result.allowed).toBe(false);
+    expect(result.isDormant).toBeUndefined();
+    expect(result.reason).toContain("overlaps");
+  });
 });
 
 describe("DailyRealizedLossTracker", () => {

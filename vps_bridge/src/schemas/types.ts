@@ -199,6 +199,17 @@ export interface DeployStrategyXPayload {
   tp1?: number;
   tp2?: number;
   tp3?: number;
+  /**
+   * Bridge-injected only -- never sent by the app (deployStrategyX.schema.ts
+   * rejects it on the inbound envelope via additionalProperties: false).
+   * Set to true by wsServer.ts's DEPLOY_STRATEGY_X handler when
+   * checkMarketRegimeForGrid (gridRiskGuard.ts) lets a deploy through as
+   * "Dormant / Pending" -- TRENDING regime, but the requested range is still
+   * clear of price. Tells StrategyXGrid.mqh to hold every leg pending
+   * instead of submitting them immediately; see that file's OnTick
+   * dormant-grid handling.
+   */
+  is_dormant?: boolean;
 }
 
 export interface CancelPendingsPayload {}

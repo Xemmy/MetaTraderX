@@ -29,7 +29,11 @@
 //                 local hard 10% equity kill-switch trips -- see
 //                 CheckEquityKillSwitch), MARKET_REGIME (Phase 13: Ranging/
 //                 Trending classification + ADX/ATR/SMA-slope, broadcast
-//                 once per new candle close -- see MarketRegimeAnalyzer.mqh).
+//                 once per new candle close -- see MarketRegimeAnalyzer.mqh),
+//                 GRID_WARNING (Distance-Aware Grid Deployment Guard: a
+//                 Dormant/Pending grid's range was touched by price but ADX
+//                 re-evaluated still trending, so it stays dormant -- see
+//                 StrategyXGrid.mqh's DormantGridUpdate/SendGridWarning).
 //   - Inbound   : EXECUTE_ORDER (envelope carries the app's `timestamp` as
 //                 t_mobile_sent and the bridge's own `tVpsReceivedMs`, both
 //                 optional/backward-compatible), CLOSE_POSITION (manual
@@ -475,6 +479,12 @@ void OnTick()
    // "only do the real work once per bar" pattern -- see
    // MarketRegimeAnalyzer.mqh's UpdateOnNewCandle.
    g_regimeAnalyzer.UpdateOnNewCandle();
+
+   // Distance-Aware Grid Deployment Guard: watches every Dormant/Pending
+   // grid's symbol for price touching its range, re-evaluating ADX on the
+   // spot to decide whether to activate it or keep it dormant with a
+   // warning (see StrategyXGrid.mqh). Cheap when nothing is dormant.
+   DormantGridUpdate();
 
    if(IsTesterMode() && InpTesterAutoTrade)
       TesterDriverOnTick();

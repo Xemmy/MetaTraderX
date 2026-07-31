@@ -364,12 +364,25 @@ export class WsRelayServer {
 
       // Phase 13 Smart Market Regime Detection: pause automated grid
       // deployment/expansion while the EA's most recently broadcast regime
-      // for this account is Trending (see gridRiskGuard.ts's
-      // checkMarketRegimeForGrid doc comment). Checked first, alongside the
-      // drawdown/daily-loss guards above -- cheapest reason to reject, and
-      // independent of the risk-percent/margin checks below.
+      // for this account is Trending AND the requested range overlaps the
+      // current price (see gridRiskGuard.ts's checkMarketRegimeForGrid doc
+      // comment). A Trending range that's still clear of price is instead
+      // let through flagged is_dormant -- the EA holds it pending until
+      // price reaches the range and ADX drops back below threshold.
+      // Checked first, alongside the drawdown/daily-loss guards above --
+      // cheapest reason to reject, and independent of the risk-percent/
+      // margin checks below.
       const cachedRegime = accountId ? this.lastMarketRegimeByAccount.get(accountId) : undefined;
-      const regimeCheck = checkMarketRegimeForGrid({ regime: cachedRegime?.regime, adx: cachedRegime?.adx });
+      const cachedTick = accountId ? this.lastTickByAccount.get(accountId) : undefined;
+      const tickMatchesGridSymbol = cachedTick?.symbol === gridPayload.symbol;
+      const regimeCheck = checkMarketRegimeForGrid({
+        regime: cachedRegime?.regime,
+        adx: cachedRegime?.adx,
+        rangeStart: gridPayload.rangeStart,
+        rangeEnd: gridPayload.rangeEnd,
+        currentBid: tickMatchesGridSymbol ? cachedTick?.bid : undefined,
+        currentAsk: tickMatchesGridSymbol ? cachedTick?.ask : undefined,
+      });
       if (!regimeCheck.allowed) {
         this.sendError(socket, "MARKET_REGIME_TRENDING", regimeCheck.reason);
         logger.warn("Rejected DEPLOY_STRATEGY_X: market regime guard tripped", {
@@ -377,6 +390,13 @@ export class WsRelayServer {
           reason: regimeCheck.reason,
         });
         return;
+      }
+      if (regimeCheck.isDormant) {
+        gridPayload.is_dormant = true;
+        logger.info("DEPLOY_STRATEGY_X allowed as Dormant/Pending: range clear of a Trending market", {
+          clientId,
+          deployId: gridPayload.deployId,
+        });
       }
 
       const riskCheck = checkGridRisk({

@@ -29,7 +29,26 @@
 // Wire format (matches vps_bridge/src/schemas/deployStrategyX.schema.ts):
 //   {"type":"DEPLOY_STRATEGY_X","payload":{"deployId":"...","symbol":"...",
 //    "direction":"BUY"|"SELL","rangeStart":N,"rangeEnd":N,"gridLevels":N,
-//    "outerSL":N,"totalRiskPercent":N,"tp1":N,"tp2":N,"tp3":N}}
+//    "outerSL":N,"totalRiskPercent":N,"tp1":N,"tp2":N,"tp3":N,
+//    "is_dormant":true|false}}
+//
+// Distance-Aware Grid Deployment Guard (is_dormant): bridge-injected only,
+// never sent by the app directly -- vps_bridge/src/ws/wsServer.ts sets it
+// when gridRiskGuard.ts's checkMarketRegimeForGrid lets a TRENDING-regime
+// deploy through as "Dormant / Pending" because the requested range is
+// still clear of the current price. When true, HandleDeployStrategyX below
+// registers the grid (so status/TP1/Runner-Isolation bookkeeping all still
+// work) but does NOT submit any market/pending orders yet -- see
+// ArmDormantGrid. DormantGridUpdate, called from BridgeEA.mq5's OnTick,
+// watches every dormant grid's symbol and waits for price to actually touch
+// [lower_limit, upper_limit] (the same isOutside test the bridge guard
+// used, inverted), then re-evaluates ADX on the spot via the shared
+// g_regimeAnalyzer: below InpRegimeAdxTrendThreshold activates the grid
+// exactly as a live deploy would (ActivateDormantGrid, reusing
+// PlaceGridLevels); still at/above threshold leaves it dormant and fires a
+// one-shot GRID_WARNING back to the app ("Grid trigger reached but trend
+// still active"), re-armed the next time price returns and re-touches the
+// range.
 //
 // TP1/TP2/TP3 (all optional, independent of each other) replace the old
 // "no fixed exit, just outerSL + GlobalBreakevenManager's basket sweep"
@@ -125,6 +144,19 @@ struct GridDeployInfo
    double tp3;
    bool   tp1Triggered;  // one-shot latch: HandleGridTp1Hit only ever fires once per grid
    bool   runnerIsolation; // standing rule armed via SET_RUNNER_ISOLATION; auto-disarms when the grid empties
+
+   // Dormant / Pending state (Distance-Aware Grid Deployment Guard, see the
+   // header comment's is_dormant section). Only meaningful while isDormant
+   // is true -- holds everything PlaceGridLevels needs to activate the grid
+   // later, since HandleDeployStrategyX never got to build/submit the legs
+   // itself for a dormant deploy.
+   bool   isDormant;
+   bool   dormantDirectionBuy;
+   double dormantLower;
+   double dormantUpper;
+   double dormantOuterSL;
+   double dormantTotalRiskPercent;
+   bool   dormantTriggerWarned; // latches so the "still active" warning fires once per touch, not every tick it stays touched
 };
 
 GridDeployInfo g_gridDeploys[];
@@ -153,6 +185,10 @@ void HandleDeployStrategyX(const string &payloadJson)
    bool hasTp1 = JsonExtractNumber(payloadJson, "tp1", tp1);
    bool hasTp2 = JsonExtractNumber(payloadJson, "tp2", tp2);
    bool hasTp3 = JsonExtractNumber(payloadJson, "tp3", tp3);
+   // Distance-Aware Grid Deployment Guard: bridge-injected only, absent ==
+   // false (a normal, immediately-active deploy). See the header comment.
+   bool isDormant = false;
+   JsonExtractBool(payloadJson, "is_dormant", isDormant);
 
    if(!hasDeployId)
    {
@@ -285,13 +321,40 @@ void HandleDeployStrategyX(const string &payloadJson)
       return;
    }
 
+   int gridId = ++g_gridSeq;
+   RegisterGridDeploy(gridId, deployId, symbolName, gridLevels, hasTp1 ? tp1 : 0, hasTp2 ? tp2 : 0, hasTp3 ? tp3 : 0);
+
+   if(isDormant)
+   {
+      int gi = FindGridDeploy(gridId);
+      ArmDormantGrid(gi, isBuySide, lo, hi, outerSL, totalRiskPercent);
+      PrintFormat("BridgeEA: grid deploy %s registered as DORMANT/PENDING - range [%s, %s] is clear of price, waiting for it to be reached",
+                  deployId, DoubleToString(lo, (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS)),
+                  DoubleToString(hi, (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS)));
+      SendTradeUpdate(deployId, 0, "DORMANT", 0, 0);
+      return;
+   }
+
+   PlaceGridLevels(gridId, deployId, symbolName, isBuySide, lo, hi, gridLevels, outerSL, totalRiskPercent,
+                    tp1, tp2, tp3, hasTp1, hasTp2, hasTp3, tick);
+}
+
+//+------------------------------------------------------------------+
+//| Builds and submits every level of a grid -- shared by an          |
+//| immediately-active deploy (called straight from                  |
+//| HandleDeployStrategyX) and a Dormant/Pending grid's later         |
+//| activation (ActivateDormantGrid). `tick` must be a fresh quote    |
+//| for `symbolName` (used by SubmitGridLevel's atMarket decision).   |
+//+------------------------------------------------------------------+
+void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuySide,
+                      double lo, double hi, int gridLevels, double outerSL, double totalRiskPercent,
+                      double tp1, double tp2, double tp3, bool hasTp1, bool hasTp2, bool hasTp3,
+                      const MqlTick &tick)
+{
    double step = (hi - lo) / (gridLevels - 1);
 
    // Even split of the requested total account risk across every level.
    double riskPerLevel = totalRiskPercent / gridLevels;
-
-   int gridId = ++g_gridSeq;
-   RegisterGridDeploy(gridId, deployId, symbolName, gridLevels, hasTp1 ? tp1 : 0, hasTp2 ? tp2 : 0, hasTp3 ? tp3 : 0);
 
    double minVol = SymbolInfoDouble(symbolName, SYMBOL_VOLUME_MIN);
    double tpForLevel[3] = {tp1, tp2, tp3};
@@ -419,6 +482,111 @@ void RegisterGridDeploy(int gridId, string deployId, string symbolName, int grid
    g_gridDeploys[n].tp3           = tp3;
    g_gridDeploys[n].tp1Triggered = false;
    g_gridDeploys[n].runnerIsolation = false;
+   g_gridDeploys[n].isDormant = false;
+   g_gridDeploys[n].dormantTriggerWarned = false;
+}
+
+//+------------------------------------------------------------------+
+//| Arms a grid as Dormant/Pending (see this file's header comment)   |
+//| -- stashes everything PlaceGridLevels will need once              |
+//| DormantGridUpdate activates it. No orders are submitted here.     |
+//+------------------------------------------------------------------+
+void ArmDormantGrid(int gi, bool isBuySide, double lo, double hi, double outerSL, double totalRiskPercent)
+{
+   g_gridDeploys[gi].isDormant               = true;
+   g_gridDeploys[gi].dormantDirectionBuy     = isBuySide;
+   g_gridDeploys[gi].dormantLower            = lo;
+   g_gridDeploys[gi].dormantUpper            = hi;
+   g_gridDeploys[gi].dormantOuterSL          = outerSL;
+   g_gridDeploys[gi].dormantTotalRiskPercent = totalRiskPercent;
+   g_gridDeploys[gi].dormantTriggerWarned    = false;
+}
+
+//+------------------------------------------------------------------+
+//| Activates a Dormant/Pending grid -- called by DormantGridUpdate   |
+//| once price has touched its range and ADX has dropped back below   |
+//| the trend threshold. Builds/submits every level exactly like an   |
+//| immediately-active deploy would have (PlaceGridLevels), using the |
+//| tp1/tp2/tp3 already latched on this GridDeployInfo by             |
+//| RegisterGridDeploy (0 = that bucket has no fixed take-profit,     |
+//| same "absent == 0" convention used everywhere else in this file). |
+//+------------------------------------------------------------------+
+void ActivateDormantGrid(int gi, const MqlTick &tick)
+{
+   g_gridDeploys[gi].isDormant = false;
+   PrintFormat("BridgeEA: grid %d (%s) activated - price reached the dormant range and ADX dropped below %.1f",
+               g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId, InpRegimeAdxTrendThreshold);
+   PlaceGridLevels(g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId, g_gridDeploys[gi].symbol,
+                    g_gridDeploys[gi].dormantDirectionBuy, g_gridDeploys[gi].dormantLower, g_gridDeploys[gi].dormantUpper,
+                    g_gridDeploys[gi].gridLevels, g_gridDeploys[gi].dormantOuterSL, g_gridDeploys[gi].dormantTotalRiskPercent,
+                    g_gridDeploys[gi].tp1, g_gridDeploys[gi].tp2, g_gridDeploys[gi].tp3,
+                    g_gridDeploys[gi].tp1 > 0, g_gridDeploys[gi].tp2 > 0, g_gridDeploys[gi].tp3 > 0,
+                    tick);
+}
+
+//+------------------------------------------------------------------+
+//| Dormant/Pending grid sweep -- called every OnTick from            |
+//| BridgeEA.mq5. Mirrors the bridge's own isOutside test (inverted): |
+//| a grid is "touched" the instant it's no longer strictly clear of  |
+//| price, i.e. bid <= upperLimit && ask >= lowerLimit. Cheap when no |
+//| grid is dormant (single bool check per deploy).                   |
+//+------------------------------------------------------------------+
+void DormantGridUpdate()
+{
+   for(int gi = 0; gi < ArraySize(g_gridDeploys); gi++)
+   {
+      if(!g_gridDeploys[gi].isDormant)
+         continue;
+
+      string symbolName = g_gridDeploys[gi].symbol;
+      MqlTick tick;
+      if(!SymbolInfoTick(symbolName, tick))
+         continue;
+
+      double lower = g_gridDeploys[gi].dormantLower;
+      double upper = g_gridDeploys[gi].dormantUpper;
+      bool touched = (tick.bid <= upper) && (tick.ask >= lower);
+
+      if(!touched)
+      {
+         // Re-arm: if price pulls back outside the range and later returns,
+         // that's a fresh touch and deserves its own warning (if trend is
+         // still active then too), not silence from an earlier one.
+         g_gridDeploys[gi].dormantTriggerWarned = false;
+         continue;
+      }
+
+      ENUM_MARKET_REGIME regime;
+      double adx, atr, smaSlopePips;
+      if(!g_regimeAnalyzer.Evaluate(regime, adx, atr, smaSlopePips))
+         continue; // indicator not warmed up yet -- stay dormant, try again next tick
+
+      if(adx < InpRegimeAdxTrendThreshold)
+      {
+         ActivateDormantGrid(gi, tick);
+      }
+      else if(!g_gridDeploys[gi].dormantTriggerWarned)
+      {
+         g_gridDeploys[gi].dormantTriggerWarned = true;
+         SendGridWarning(g_gridDeploys[gi].deployId, "Grid trigger reached but trend still active", adx);
+      }
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Dormant grid trigger warning -- fired once per touch (see the     |
+//| dormantTriggerWarned latch above) when price reaches a dormant    |
+//| grid's range but ADX re-evaluates still trending. Best-effort,    |
+//| same as every other outbound message here (SendLine no-ops        |
+//| safely if the bridge link happens to be down).                    |
+//+------------------------------------------------------------------+
+void SendGridWarning(string deployId, string reason, double adx)
+{
+   string payload = StringFormat(
+      "{\"deployId\":\"%s\",\"reason\":\"%s\",\"adx\":%s,\"timestamp\":%d}",
+      JsonEscape(deployId), JsonEscape(reason), DoubleToString(adx, 2), EpochMillis());
+   SendLine(BuildEnvelope("GRID_WARNING", payload));
+   EALog(StringFormat("BridgeEA: grid %s trigger reached but trend still active (ADX %.2f)", deployId, adx));
 }
 
 int FindGridDeployByOrderId(const string &deployId)

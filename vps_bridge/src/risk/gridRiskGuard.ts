@@ -153,30 +153,87 @@ export interface MarketRegimeCheckInput {
   regime?: "RANGING" | "TRENDING";
   /** Latest known MARKET_REGIME.adx, included only for the rejection message -- not itself compared against the threshold (the EA already applied it -- see MarketRegimeAnalyzer.mqh). */
   adx?: number;
+  /** Requested grid boundaries, either order (min/max is taken internally, same as the EA's lo/hi in StrategyXGrid.mqh). */
+  rangeStart?: number;
+  rangeEnd?: number;
+  /** Latest cached broker tick for this account/symbol, if any (see wsServer.ts's lastTickByAccount). */
+  currentBid?: number;
+  currentAsk?: number;
+}
+
+export interface MarketRegimeCheckResult extends GridRiskCheckResult {
+  /**
+   * Set only when allowed=true and the deploy was let through purely
+   * because the requested range sits outside the current price while the
+   * regime is TRENDING. The caller must pass this through to the EA
+   * (DeployStrategyXPayload.is_dormant) so StrategyXGrid.mqh holds every
+   * leg pending instead of submitting them immediately -- see that file's
+   * OnTick dormant-grid handling.
+   */
+  isDormant?: boolean;
 }
 
 /**
  * Phase 13 Smart Market Regime Detection: blocks automated Strategy X Grid
  * deployment/expansion while the EA's most recently broadcast Market Regime
  * for this account is "Strong Trend" (mt5_ea/MarketRegimeAnalyzer.mqh's
- * ADX >= 25 + steep SMA slope classification) -- grids are a range-bound
- * strategy, and deploying one into a trending market fights the trend on
- * every leg on the wrong side of it. Independent of (and in addition to)
+ * ADX >= 25 + steep SMA slope classification) AND the requested grid range
+ * overlaps the current price -- grids are a range-bound strategy, and
+ * deploying one directly into an active trend fights that trend on every
+ * leg on the wrong side of it. Independent of (and in addition to)
  * checkGridRisk/checkGridMarginRequirement above.
+ *
+ * A TRENDING regime no longer blocks a range that's still clear of price
+ * (isOutside = currentBid > upperLimit || currentAsk < lowerLimit): that
+ * deploy is let through as "Dormant / Pending" (isDormant: true) instead of
+ * rejected outright, since it can't fight the trend until price actually
+ * reaches it and the EA re-checks ADX at that point (see StrategyXGrid.mqh).
  *
  * Fails open (same stance every other guard here takes) when no regime has
  * been reported yet for this account, or the EA classified it Ranging.
+ * Deliberately fails CLOSED (rejects, same as the pre-dormant version of
+ * this guard did for every TRENDING deploy) when the regime is TRENDING but
+ * the range/tick data needed to tell dormant apart from active isn't known
+ * yet -- there's no safe default to let an unverifiable range through.
  */
-export function checkMarketRegimeForGrid({ regime, adx }: MarketRegimeCheckInput): GridRiskCheckResult {
+export function checkMarketRegimeForGrid({
+  regime,
+  adx,
+  rangeStart,
+  rangeEnd,
+  currentBid,
+  currentAsk,
+}: MarketRegimeCheckInput): MarketRegimeCheckResult {
   if (regime !== "TRENDING") {
     return { allowed: true };
   }
-  return {
-    allowed: false,
-    reason:
-      `Market Regime is TRENDING (ADX ${adx !== undefined ? adx.toFixed(1) : "?"}) -- automated grid ` +
-      `deployment/expansion is paused until the market returns to Ranging`,
-  };
+
+  const adxLabel = adx !== undefined ? adx.toFixed(1) : "?";
+
+  if (rangeStart === undefined || rangeEnd === undefined || currentBid === undefined || currentAsk === undefined) {
+    return {
+      allowed: false,
+      reason:
+        `Market Regime is TRENDING (ADX ${adxLabel}) -- automated grid ` +
+        `deployment/expansion is paused until the market returns to Ranging`,
+    };
+  }
+
+  const lowerLimit = Math.min(rangeStart, rangeEnd);
+  const upperLimit = Math.max(rangeStart, rangeEnd);
+  const isOutside = currentBid > upperLimit || currentAsk < lowerLimit;
+
+  if (!isOutside) {
+    return {
+      allowed: false,
+      reason:
+        `Market Regime is TRENDING (ADX ${adxLabel}) and the requested grid range [${lowerLimit}, ${upperLimit}] ` +
+        `overlaps the current price (bid ${currentBid}, ask ${currentAsk}) -- automated grid deployment into an ` +
+        `active trend is paused until the market returns to Ranging`,
+    };
+  }
+
+  return { allowed: true, isDormant: true };
 }
 
 export interface DailyLossCheckInput {
