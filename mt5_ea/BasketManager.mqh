@@ -21,6 +21,8 @@
 //   {"type":"CANCEL_PENDINGS","payload":{}}
 //   {"type":"CLOSE_ALL","payload":{}}
 //   {"type":"NUKE_ALL","payload":{}}
+//   {"type":"REVERSE_ALL","payload":{}}
+//   {"type":"PANIC_BREAKEVEN","payload":{}}
 //   {"type":"SET_BASKET_TARGET","payload":{"enabled":true,"targetMoney":100}}
 //   {"type":"SET_BASKET_EQUITY_TRAIL","payload":{"enabled":true,"trailMoney":30}}
 //   {"type":"SCALE_OUT","payload":{"percent":50}}
@@ -28,19 +30,30 @@
 //   {"type":"MODIFY_SL_TP","payload":{"ticket":123456,"sl":1.2345,"tp":1.2400}}
 //   {"type":"MODIFY_SL_TP","payload":{"orderId":"abc-123","sl":1.2345}}
 //   {"type":"MODIFY_SL_TP","payload":{"slPips":20,"tpPips":40}}
+//   {"type":"MODIFY_SL_TP","payload":{"ticket":123456,"mode":"pips","sl":20,"tp":40}}
+//   {"type":"MODIFY_SL_TP","payload":{"ticket":123456,"mode":"price","sl":1.2345,"applyToAll":true}}
 //
 // MODIFY_SL_TP has three mutually exclusive scopes, picked by which fields
-// are present (never more than one of ticket/orderId, and the pips fields
-// only apply when neither is given):
-//   - ticket:  one position, absolute sl/tp price.
-//   - orderId: every leg of one grid deploy or tranche group, absolute
-//              sl/tp price (all legs of a group share one symbol, so one
-//              absolute price is meaningful for all of them).
-//   - neither: every position this EA owns, slPips/tpPips distance from
-//              each position's OWN entry price (direction-aware) -- an
-//              absolute price can't generalize across positions on
-//              different symbols/directions, so this scope is relative
-//              instead, same idiom as FIBL/Chandelier already use.
+// are present (never more than one of ticket/orderId):
+//   - ticket:  one position (or, with applyToAll:true, every position this
+//              EA owns on that ticket's OWN symbol -- "the active
+//              magic-number/symbol group" instead of a single ticket).
+//   - orderId: every leg of one grid deploy or tranche group.
+//   - neither: every position this EA owns, any symbol (applyToAll is
+//              implicit/redundant here, since this scope is already "all").
+//
+// Independently of scope, `mode` picks how sl/tp are interpreted:
+//   - "price" (default when sl/tp are given without slPips/tpPips): sl/tp
+//     are absolute prices, rounded via NormalizeDouble(price, _Digits).
+//     Meaningful for a single ticket or one orderId group (shared symbol);
+//     for applyToAll/the account-wide scope it's applied identically raw
+//     to every matched position, so only sensible when they share a symbol.
+//   - "pips" (default when slPips/tpPips are given): sl/tp (or the legacy
+//     slPips/tpPips names, which take priority when present) are a pips
+//     distance from EACH targeted position's OWN entry price, applied on
+//     the correct side for that position's direction -- an absolute price
+//     can't generalize across positions on different symbols/directions,
+//     so this is the only mode multi-symbol account-wide edits should use.
 // Never touches positions on other MT5 terminals/accounts -- there is no
 // broadcast scope for this command (see vps_bridge/src/relay.ts).
 //
@@ -144,9 +157,14 @@ void NukeAll()
 }
 
 // Partially closes `percent` of every one of our open positions' volume.
-// A level whose scaled-out volume would round below the broker minimum is
-// skipped (logged, not guessed); a level whose scaled-out volume rounds up
-// to (or past) the full position size is closed in full instead.
+// A level whose scaled-out volume would round below the broker minimum
+// falls back to closing SYMBOL_VOLUME_MIN instead of being silently
+// skipped (Error 4756 fix: e.g. 10% of 0.30 lots = 0.015, which rounds to
+// 0 under most brokers' 0.01 step -- closing nothing left the trader
+// stuck with an "un-scalable" position instead of at least trimming the
+// broker's minimum). If even the minimum lot is >= the full position size,
+// there's nothing to partially close -- the position is closed in full
+// instead of left as a no-op.
 int ScaleOutAll(double percent)
 {
    int scaledOut = 0;
@@ -162,11 +180,19 @@ int ScaleOutAll(double percent)
       string symbol     = PositionGetString(POSITION_SYMBOL);
       long   type         = PositionGetInteger(POSITION_TYPE);
       double fullVolume  = PositionGetDouble(POSITION_VOLUME);
+      double minVol       = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
       double closeVolume = NormalizeVolume(symbol, fullVolume * percent / 100.0);
       if(closeVolume <= 0)
       {
-         EALog(StringFormat("BridgeEA: SCALE_OUT skipping #%d - %.1f%% of %.2f lots rounds below broker minimum", ticket, percent, fullVolume));
-         continue;
+         if(minVol <= 0 || minVol >= fullVolume)
+         {
+            EALog(StringFormat("BridgeEA: SCALE_OUT #%d - %.1f%% of %.2f lots is un-scalable (below broker minimum for %s), skipping",
+                                ticket, percent, fullVolume, symbol));
+            continue;
+         }
+         EALog(StringFormat("BridgeEA: SCALE_OUT #%d - %.1f%% of %.2f lots rounds below broker minimum, falling back to closing the %.2f lot minimum",
+                             ticket, percent, fullVolume, minVol));
+         closeVolume = minVol;
       }
       if(closeVolume >= fullVolume)
          closeVolume = fullVolume;
@@ -356,6 +382,103 @@ void HandleNukeAll(const string &payloadJson)
    NukeAll();
 }
 
+// PANIC_BREAKEVEN: force-runs the same "lock every currently-winning leg to
+// its own fee-inclusive breakeven" sweep GlobalBreakevenManager uses, right
+// now, regardless of whether its money threshold has been armed/crossed.
+// See LockAllWinningLegsToBreakeven (BridgeEA.mq5) for the precise
+// semantics -- a position still underwater relative to its own fees is left
+// alone, since a breakeven SL on the wrong side of the current price would
+// just be rejected by the broker.
+void HandlePanicBreakeven(const string &payloadJson)
+{
+   int n = LockAllWinningLegsToBreakeven();
+   PrintFormat("BridgeEA: PANIC_BREAKEVEN - locked %d position(s) already past their own fee-inclusive breakeven", n);
+}
+
+// REVERSE_ALL: closes every open position this EA owns and immediately
+// opens a fresh position of the SAME volume on the OPPOSITE side, mirroring
+// the closed position's SL distance from its own entry (direction-flipped)
+// onto the new entry -- CLAUDE.md requires every order carry a Stop Loss,
+// so a reversed position skips re-entry if the original had none to mirror.
+// Submitted as a single plain market leg (not run through the multi-tranche
+// risk-percent path -- OpenTrancheGroup's `volume` means Risk % when
+// InpVolumeIsRiskPercent is true, which would silently reinterpret the
+// mirrored lot size), tagged with its own orderId so it shows up as its own
+// group in TRADE_UPDATE/BASKET_STATUS. Best-effort per position: a failed
+// close or re-entry for one ticket doesn't block the rest. Skipped entirely
+// while the equity kill-switch has latched, same as any other
+// position-opening command.
+void HandleReverseAll(const string &payloadJson)
+{
+   if(g_emergencyHalt)
+   {
+      Print("BridgeEA: REVERSE_ALL rejected - EMERGENCY_HALT active (equity kill-switch tripped)");
+      return;
+   }
+   if(!MQLInfoInteger(MQL_TRADE_ALLOWED))
+   {
+      Print("BridgeEA: REVERSE_ALL rejected - AutoTrading disabled");
+      return;
+   }
+
+   int reversed = 0;
+   int total = PositionsTotal();
+   for(int i = total - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         continue;
+
+      string symbol    = PositionGetString(POSITION_SYMBOL);
+      long   type        = PositionGetInteger(POSITION_TYPE);
+      double volume      = PositionGetDouble(POSITION_VOLUME);
+      double openPrice  = PositionGetDouble(POSITION_PRICE_OPEN);
+      double curSL       = PositionGetDouble(POSITION_SL);
+
+      if(curSL <= 0)
+      {
+         PrintFormat("BridgeEA: REVERSE_ALL skipping #%d - no Stop Loss to mirror onto the reversed entry", ticket);
+         continue;
+      }
+      double slDistance = MathAbs(openPrice - curSL);
+
+      if(!ClosePositionAsync(ticket))
+      {
+         EALog(StringFormat("BridgeEA: REVERSE_ALL close submit failed for #%d, err=%d", ticket, GetLastError()));
+         continue;
+      }
+
+      MqlTick tick;
+      if(!SymbolInfoTick(symbol, tick))
+      {
+         EALog(StringFormat("BridgeEA: REVERSE_ALL - no tick data for %s, skipping re-entry after closing #%d", symbol, ticket));
+         continue;
+      }
+
+      double lots = NormalizeVolume(symbol, volume);
+      if(lots <= 0)
+      {
+         EALog(StringFormat("BridgeEA: REVERSE_ALL - #%d volume %.2f below broker minimum for %s, no re-entry", ticket, volume, symbol));
+         continue;
+      }
+
+      // Flip side: a closed BUY reopens as a SELL and vice versa.
+      bool   newIsBuy = (type != POSITION_TYPE_BUY);
+      double newEntry  = newIsBuy ? tick.ask : tick.bid;
+      double newSL     = NormalizePrice(symbol, newIsBuy ? newEntry - slDistance : newEntry + slDistance);
+      string orderId   = StringFormat("REVERSE-%d", ticket);
+
+      int groupId = ++g_groupSeq;
+      RegisterGroup(groupId, orderId);
+      if(SendTrancheAsync(groupId, 0, symbol, newIsBuy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL, lots, newSL, 0.0,
+                           "Reversed", "reverse-all", orderId))
+         reversed++;
+   }
+   PrintFormat("BridgeEA: REVERSE_ALL - reversed %d position(s)", reversed);
+}
+
 void HandleSetBasketTarget(const string &payloadJson)
 {
    bool enabled;
@@ -428,21 +551,54 @@ void HandleSetTimeExitRule(const string &payloadJson)
    PrintFormat("BridgeEA: Time Exit Rule %s", enabled ? StringFormat("ENABLED at %d min", (int)MathRound(maxMinutesField)) : "disabled");
 }
 
+// Resolves the sl/tp to submit for the CURRENTLY SELECTED position (caller
+// must have already done PositionSelectByTicket/PositionGetTicket), given
+// the shared pips-vs-price interpretation (see this file's header comment).
+// pipsMode=false: slValue/tpValue are absolute prices, used as-is (rounded).
+// pipsMode=true: slValue/tpValue are a pips distance from THIS position's
+// own entry price, applied on the correct side for its direction -- same
+// formula the legacy account-wide scope always used.
+void ResolveModifyStopsForSelectedPosition(bool pipsMode, double slValue, bool hasSlValue, double tpValue, bool hasTpValue,
+                                            double &outSL, double &outTP)
+{
+   string symbol = PositionGetString(POSITION_SYMBOL);
+   outSL = 0;
+   outTP = 0;
+   if(!pipsMode)
+   {
+      if(hasSlValue)
+         outSL = NormalizePrice(symbol, slValue);
+      if(hasTpValue)
+         outTP = NormalizePrice(symbol, tpValue);
+      return;
+   }
+   bool   isBuy      = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
+   double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
+   double pip          = PipSize(symbol);
+   if(hasSlValue)
+      outSL = NormalizePrice(symbol, isBuy ? openPrice - slValue * pip : openPrice + slValue * pip);
+   if(hasTpValue)
+      outTP = NormalizePrice(symbol, isBuy ? openPrice + tpValue * pip : openPrice - tpValue * pip);
+}
+
 // Granular TP/SL modification -- see the wire-format comment at the top of
 // this file for the three mutually exclusive scopes (ticket / orderId /
-// account-wide-by-pips). Every branch stays within IsOurMagic(), same as
-// every other command here.
+// account-wide) and how `mode`/`applyToAll` layer on top. Every branch
+// stays within IsOurMagic(), same as every other command here.
 void HandleModifySlTp(const string &payloadJson)
 {
    double ticketField = 0, sl = 0, tp = 0, slPips = 0, tpPips = 0;
-   string orderId = "";
+   string orderId = "", modeStr = "";
+   bool   applyToAll = false;
 
-   bool hasTicket  = JsonExtractNumber(payloadJson, "ticket", ticketField);
-   bool hasOrderId = JsonExtractString(payloadJson, "orderId", orderId) && StringLen(orderId) > 0;
-   bool hasSL      = JsonExtractNumber(payloadJson, "sl", sl);
-   bool hasTP      = JsonExtractNumber(payloadJson, "tp", tp);
-   bool hasSlPips  = JsonExtractNumber(payloadJson, "slPips", slPips);
-   bool hasTpPips  = JsonExtractNumber(payloadJson, "tpPips", tpPips);
+   bool hasTicket    = JsonExtractNumber(payloadJson, "ticket", ticketField);
+   bool hasOrderId   = JsonExtractString(payloadJson, "orderId", orderId) && StringLen(orderId) > 0;
+   bool hasMode      = JsonExtractString(payloadJson, "mode", modeStr);
+   bool hasSL        = JsonExtractNumber(payloadJson, "sl", sl);
+   bool hasTP        = JsonExtractNumber(payloadJson, "tp", tp);
+   bool hasSlPips    = JsonExtractNumber(payloadJson, "slPips", slPips);
+   bool hasTpPips    = JsonExtractNumber(payloadJson, "tpPips", tpPips);
+   JsonExtractBool(payloadJson, "applyToAll", applyToAll);
 
    if(hasTicket && ticketField <= 0)
    {
@@ -469,14 +625,43 @@ void HandleModifySlTp(const string &payloadJson)
       Print("BridgeEA: MODIFY_SL_TP rejected - ticket and orderId are mutually exclusive: ", payloadJson);
       return;
    }
+   if(hasOrderId && applyToAll)
+   {
+      Print("BridgeEA: MODIFY_SL_TP rejected - applyToAll is not supported with orderId scope: ", payloadJson);
+      return;
+   }
+
+   // pipsMode: explicit `mode` wins; otherwise infer from which fields were
+   // actually sent, same inference the legacy slPips/tpPips-only callers
+   // already relied on (no behavior change for them).
+   bool pipsMode = hasMode ? (modeStr == "pips") : (hasSlPips || hasTpPips);
+
+   // The legacy slPips/tpPips field names take priority over sl/tp when
+   // both are present under pips mode -- sl/tp is the newer, mode-driven
+   // way to pass the same pips distance.
+   double slValue = 0, tpValue = 0;
+   bool   hasSlValue = false, hasTpValue = false;
+   if(pipsMode)
+   {
+      if(hasSlPips) { slValue = slPips; hasSlValue = true; }
+      else if(hasSL) { slValue = sl; hasSlValue = true; }
+      if(hasTpPips) { tpValue = tpPips; hasTpValue = true; }
+      else if(hasTP) { tpValue = tp; hasTpValue = true; }
+   }
+   else
+   {
+      if(hasSL) { slValue = sl; hasSlValue = true; }
+      if(hasTP) { tpValue = tp; hasTpValue = true; }
+   }
+
+   if(!hasSlValue && !hasTpValue)
+   {
+      Print("BridgeEA: MODIFY_SL_TP rejected - requires sl/tp or slPips/tpPips: ", payloadJson);
+      return;
+   }
 
    if(hasTicket)
    {
-      if(!hasSL && !hasTP)
-      {
-         Print("BridgeEA: MODIFY_SL_TP rejected - ticket scope requires sl and/or tp: ", payloadJson);
-         return;
-      }
       ulong ticket = (ulong)ticketField;
       if(!PositionSelectByTicket(ticket))
       {
@@ -489,18 +674,43 @@ void HandleModifySlTp(const string &payloadJson)
          PrintFormat("BridgeEA: MODIFY_SL_TP #%d refused - not managed by this EA (magic %d)", ticket, magic);
          return;
       }
-      ModifySlTpAsync(ticket, sl, hasSL, tp, hasTP);
-      EALog(StringFormat("BridgeEA: MODIFY_SL_TP #%d submitted", ticket));
+
+      if(!applyToAll)
+      {
+         double outSL, outTP;
+         ResolveModifyStopsForSelectedPosition(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
+         ModifySlTpAsync(ticket, outSL, hasSlValue, outTP, hasTpValue);
+         EALog(StringFormat("BridgeEA: MODIFY_SL_TP #%d submitted (%s)", ticket, pipsMode ? "pips" : "price"));
+         return;
+      }
+
+      // applyToAll + ticket: batch across every one of our positions on
+      // THIS ticket's own symbol -- "the active magic-number/symbol group"
+      // instead of just the one ticket.
+      string refSymbol = PositionGetString(POSITION_SYMBOL);
+      int matched = 0;
+      int total = PositionsTotal();
+      for(int i = 0; i < total; i++)
+      {
+         ulong t = PositionGetTicket(i);
+         if(t == 0)
+            continue;
+         if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+            continue;
+         if(PositionGetString(POSITION_SYMBOL) != refSymbol)
+            continue;
+         double outSL, outTP;
+         ResolveModifyStopsForSelectedPosition(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
+         ModifySlTpAsync(t, outSL, hasSlValue, outTP, hasTpValue);
+         matched++;
+      }
+      EALog(StringFormat("BridgeEA: MODIFY_SL_TP applyToAll (symbol=%s, %s) - submitted for %d position(s)",
+                          refSymbol, pipsMode ? "pips" : "price", matched));
       return;
    }
 
    if(hasOrderId)
    {
-      if(!hasSL && !hasTP)
-      {
-         Print("BridgeEA: MODIFY_SL_TP rejected - orderId scope requires sl and/or tp: ", payloadJson);
-         return;
-      }
       int matched = 0;
       int total = PositionsTotal();
       for(int i = 0; i < total; i++)
@@ -514,21 +724,19 @@ void HandleModifySlTp(const string &payloadJson)
          string label;
          if(ResolveOrderIdForMagic(magic, label) != orderId)
             continue;
-         ModifySlTpAsync(ticket, sl, hasSL, tp, hasTP);
+         double outSL, outTP;
+         ResolveModifyStopsForSelectedPosition(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
+         ModifySlTpAsync(ticket, outSL, hasSlValue, outTP, hasTpValue);
          matched++;
       }
-      EALog(StringFormat("BridgeEA: MODIFY_SL_TP orderId=%s - submitted for %d leg(s)", orderId, matched));
+      EALog(StringFormat("BridgeEA: MODIFY_SL_TP orderId=%s (%s) - submitted for %d leg(s)", orderId, pipsMode ? "pips" : "price", matched));
       return;
    }
 
-   // Neither ticket nor orderId: every position this EA owns, offset from
-   // each position's own entry price -- an absolute price can't generalize
-   // across positions on different symbols/directions.
-   if(!hasSlPips && !hasTpPips)
-   {
-      Print("BridgeEA: MODIFY_SL_TP rejected - account-wide scope requires slPips and/or tpPips: ", payloadJson);
-      return;
-   }
+   // Neither ticket nor orderId: every position this EA owns, any symbol.
+   // Price mode applies the same raw price to every matched position (only
+   // sensible when they share a symbol); pips mode is the multi-symbol-safe
+   // default, offset from each position's OWN entry price.
    int modified = 0;
    int total = PositionsTotal();
    for(int i = 0; i < total; i++)
@@ -539,21 +747,12 @@ void HandleModifySlTp(const string &payloadJson)
       if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
          continue;
 
-      string symbol   = PositionGetString(POSITION_SYMBOL);
-      bool   isBuy      = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
-      double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
-      double pip          = PipSize(symbol);
-
-      double newSL = 0, newTP = 0;
-      if(hasSlPips)
-         newSL = NormalizePrice(symbol, isBuy ? openPrice - slPips * pip : openPrice + slPips * pip);
-      if(hasTpPips)
-         newTP = NormalizePrice(symbol, isBuy ? openPrice + tpPips * pip : openPrice - tpPips * pip);
-
-      ModifySlTpAsync(ticket, newSL, hasSlPips, newTP, hasTpPips);
+      double outSL, outTP;
+      ResolveModifyStopsForSelectedPosition(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
+      ModifySlTpAsync(ticket, outSL, hasSlValue, outTP, hasTpValue);
       modified++;
    }
-   EALog(StringFormat("BridgeEA: MODIFY_SL_TP account-wide - submitted for %d position(s)", modified));
+   EALog(StringFormat("BridgeEA: MODIFY_SL_TP account-wide (%s) - submitted for %d position(s)", pipsMode ? "pips" : "price", modified));
 }
 
 #endif // BASKET_MANAGER_MQH

@@ -9,15 +9,17 @@ import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/emergency_actions_panel.dart';
+import '../../dashboard/widgets/emergency_panel.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 
-/// Positions tab (CLAUDE.md Phase 1): the Emergency Actions & Basket
-/// Control panel pinned at the top (moved here from the Dashboard tab,
-/// which is now an Account Hub -- basket-wide controls belong next to the
-/// positions they act on), then an expandable list subscribed to the WSS
-/// trade state stream (via [dashboardProvider]'s BASKET_STATUS-derived
-/// state), grouped by orderId so each pair expands to show Tranche A/B/C
-/// with individual floating P&L. Swipe left to close a leg, swipe right to
+/// Positions tab (CLAUDE.md Phase 1): a red, collapsed-by-default
+/// [EmergencyPanel] for the most destructive actions (Close All/Nuke
+/// All/Reverse All/Panic Break-Even) pinned at the top, a foldable blue
+/// "Basket Control" panel for routine basket-wide tools underneath it, then
+/// a compact, color-coded, expandable list subscribed to the WSS trade
+/// state stream (via [dashboardProvider]'s BASKET_STATUS-derived state),
+/// grouped by orderId so each pair expands to show Tranche A/B/C with
+/// individual floating P&L. Swipe left to close a leg, swipe right to
 /// inspect/edit it.
 class PositionsTab extends ConsumerWidget {
   const PositionsTab({super.key});
@@ -40,37 +42,37 @@ class PositionsTab extends ConsumerWidget {
         padding: const EdgeInsets.all(12),
         children: [
           if (flags.showEmergencyNukeButtons) ...[
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Emergency Actions & Basket Control', style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(height: 12),
-                    EmergencyActionsPanel(
-                      connected: connected,
-                      basketTargetEnabled: state.basketTargetEnabled,
-                      basketTargetMoney: state.basketTargetMoney,
-                      basketEquityTrailEnabled: state.basketEquityTrailEnabled,
-                      basketEquityTrailMoney: state.basketEquityTrailMoney,
-                      timeExitEnabled: state.timeExitEnabled,
-                      timeExitMaxMinutes: state.timeExitMaxMinutes,
-                      onCancelPendings: notifier.cancelPendings,
-                      onCloseAll: notifier.closeAllPositions,
-                      onNukeAll: notifier.nukeAll,
-                      onScaleOut: notifier.scaleOut,
-                      onSetBasketTarget: (enabled, targetMoney) =>
-                          notifier.setBasketTarget(enabled: enabled, targetMoney: targetMoney),
-                      onSetBasketEquityTrail: (enabled, trailMoney) =>
-                          notifier.setBasketEquityTrail(enabled: enabled, trailMoney: trailMoney),
-                      onSetTimeExitRule: (enabled, maxMinutesOpen) =>
-                          notifier.setTimeExitRule(enabled: enabled, maxMinutesOpen: maxMinutesOpen),
-                      onModifyAccountSlTp: (slPips, tpPips) =>
-                          notifier.modifySlTp(ModifySlTpPayload(slPips: slPips, tpPips: tpPips)),
-                    ),
-                  ],
-                ),
+            EmergencyPanel(
+              connected: connected,
+              onCloseAll: notifier.closeAllPositions,
+              onNukeAll: notifier.nukeAll,
+              onReverseAll: notifier.reverseAllPositions,
+              onPanicBreakeven: notifier.panicBreakeven,
+            ),
+            const SizedBox(height: 10),
+            _ColorAccentExpansionPanel(
+              accent: Colors.blue,
+              icon: Icons.tune,
+              title: 'Basket Control',
+              subtitle: 'Cancel Pendings · Scale Out · Modify SL/TP · standing rules',
+              child: EmergencyActionsPanel(
+                connected: connected,
+                basketTargetEnabled: state.basketTargetEnabled,
+                basketTargetMoney: state.basketTargetMoney,
+                basketEquityTrailEnabled: state.basketEquityTrailEnabled,
+                basketEquityTrailMoney: state.basketEquityTrailMoney,
+                timeExitEnabled: state.timeExitEnabled,
+                timeExitMaxMinutes: state.timeExitMaxMinutes,
+                onCancelPendings: notifier.cancelPendings,
+                onScaleOut: notifier.scaleOut,
+                onSetBasketTarget: (enabled, targetMoney) =>
+                    notifier.setBasketTarget(enabled: enabled, targetMoney: targetMoney),
+                onSetBasketEquityTrail: (enabled, trailMoney) =>
+                    notifier.setBasketEquityTrail(enabled: enabled, trailMoney: trailMoney),
+                onSetTimeExitRule: (enabled, maxMinutesOpen) =>
+                    notifier.setTimeExitRule(enabled: enabled, maxMinutesOpen: maxMinutesOpen),
+                onModifyAccountSlTp: (mode, sl, tp) =>
+                    notifier.modifySlTp(ModifySlTpPayload(mode: mode, sl: sl, tp: tp)),
               ),
             ),
             const SizedBox(height: 16),
@@ -95,6 +97,51 @@ class PositionsTab extends ConsumerWidget {
                 onResetZone: (orderId) => notifier.resetZone(ResetZonePayload(orderId: orderId)),
               ),
         ],
+      ),
+    );
+  }
+}
+
+/// A colorful, collapsed-by-default [ExpansionTile] wrapper for a secondary
+/// control panel (Basket Control, Grid Controls, ...) -- keeps the screen
+/// uncluttered while still color-coding each panel's purpose at a glance.
+class _ColorAccentExpansionPanel extends StatelessWidget {
+  const _ColorAccentExpansionPanel({
+    required this.accent,
+    required this.icon,
+    required this.title,
+    required this.child,
+    this.subtitle,
+  });
+
+  final MaterialColor accent;
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Theme(
+      data: theme.copyWith(dividerColor: Colors.transparent),
+      child: Container(
+        decoration: BoxDecoration(
+          color: accent.shade50,
+          border: Border.all(color: accent.shade400),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ExpansionTile(
+          leading: Icon(icon, color: accent.shade700),
+          iconColor: accent.shade700,
+          collapsedIconColor: accent.shade700,
+          title: Text(title, style: theme.textTheme.titleSmall?.copyWith(color: accent.shade900, fontWeight: FontWeight.bold)),
+          subtitle: subtitle != null
+              ? Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: accent.shade700))
+              : null,
+          children: [Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), child: child)],
+        ),
       ),
     );
   }
@@ -125,8 +172,10 @@ class _PositionGroupCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final totalPnl = positions.fold<double>(0, (sum, p) => sum + p.floatingPnl);
-    final pnlColor = totalPnl >= 0 ? Colors.green : theme.colorScheme.error;
+    final isProfit = totalPnl >= 0;
+    final pnlColor = isProfit ? Colors.green.shade700 : theme.colorScheme.error;
     final symbol = positions.first.symbol;
+    final direction = positions.first.direction;
     // `groupKey` falls back to the symbol when the leg has no real
     // orderId (a single, ungrouped position) -- a group-wide SL/TP edit
     // only makes sense when this card represents an actual grid/tranche
@@ -137,107 +186,148 @@ class _PositionGroupCard extends StatelessWidget {
     // orderId up in its grid-deploy registry and rejects anything else, so
     // don't offer the switch on tranche (A/B/C) groups at all.
     final isGridGroup = isRealGroup && positions.any((p) => p.tranche.startsWith('Grid-L'));
+    final directionColor = direction == OrderSide.sell ? Colors.deepOrange : Colors.blue;
 
     return Card(
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      child: ExpansionTile(
-        title: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      clipBehavior: Clip.antiAlias,
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(child: Text('$symbol · $groupKey', overflow: TextOverflow.ellipsis)),
-            // Scale In needs the group's side to mirror it, which only an EA
-            // that reports BASKET_STATUS `direction` provides.
-            if (positions.first.direction != null)
-              IconButton(
-                icon: const Icon(Icons.add_circle_outline, size: 20),
-                tooltip: 'Scale In: add another $symbol position in this direction',
-                onPressed: () => _showScaleInSheet(context),
+            // Direction stripe: quick visual scan of BUY (blue) vs SELL
+            // (orange) without reading text.
+            if (direction != null) Container(width: 4, color: directionColor),
+            Expanded(
+              child: ExpansionTile(
+                dense: true,
+                tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                childrenPadding: EdgeInsets.zero,
+                title: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '$symbol · $groupKey',
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    // Scale In needs the group's side to mirror it, which
+                    // only an EA that reports BASKET_STATUS `direction`
+                    // provides.
+                    if (direction != null)
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.add_circle_outline, size: 18),
+                        tooltip: 'Scale In: add another $symbol position in this direction',
+                        onPressed: () => _showScaleInSheet(context),
+                      ),
+                    if (isRealGroup)
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.tune, size: 18),
+                        tooltip: 'Edit SL/TP for this whole group',
+                        onPressed: () => _showGroupEditSheet(context, rawOrderId, symbol),
+                      ),
+                    _PnlBadge(value: totalPnl, color: pnlColor),
+                  ],
+                ),
+                subtitle: Text('${positions.length} tranche(s) open', style: theme.textTheme.bodySmall),
+                children: [
+                  if (isGridGroup)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                      child: _ColorAccentExpansionPanel(
+                        accent: Colors.amber,
+                        icon: Icons.grid_view,
+                        title: 'Grid Controls',
+                        subtitle: 'Runner Isolation · Reset Zone',
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SwitchListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              value: runnerIsolationArmed,
+                              onChanged: (enabled) => onSetRunnerIsolation(rawOrderId, enabled),
+                              title: Row(
+                                children: [
+                                  const Text('Runner Isolation'),
+                                  const SizedBox(width: 6),
+                                  const FeatureInfoIcon(
+                                    title: 'Runner Isolation',
+                                    explanation:
+                                        'While armed, the EA keeps re-checking this grid (and only this '
+                                        'grid -- never other grids or accounts): its open legs are ranked '
+                                        'worst-first by floating P&L per lot, the best third stays '
+                                        'protected as runners, and any worst-ranked leg is closed the '
+                                        'moment its price recovers past its own fee-inclusive breakeven '
+                                        '(entry + spread + commission + swap) plus a small pip buffer -- '
+                                        'so every harvest banks a real net profit, and the best entries '
+                                        'are left to run. The protected fraction and pip buffer are EA '
+                                        'inputs (InpRunnerProtectPct, default 33%; InpRunnerBufferPips, '
+                                        'default 1). The rule disarms itself once the grid has no legs '
+                                        'left. This switch is optimistic: nothing reports the armed '
+                                        'state back, so after an auto-disarm re-arm to be sure.',
+                                    example:
+                                        'BUY grid, 6 legs open, armed:\n'
+                                        'Best 2 legs (highest P&L/lot): protected runners\n'
+                                        'Worst leg entry 1.1000, fees ~0.8 pips\n'
+                                        '-> harvested when bid > 1.10018\n'
+                                        '   (breakeven 1.10008 + 1 pip buffer)',
+                                  ),
+                                ],
+                              ),
+                              subtitle: const Text('Bank small profits on the worst legs as price recovers; let the best legs run'),
+                            ),
+                            ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Row(
+                                children: [
+                                  const Text('Reset Zone'),
+                                  const SizedBox(width: 6),
+                                  const FeatureInfoIcon(
+                                    title: 'Zone Exhaustion Guard / Reset Zone',
+                                    explanation:
+                                        'Each grid level tracks its own win count: the first fill+TP is win '
+                                        '#1, and every further genuine take-profit win at that SAME level '
+                                        'immediately resubmits a fresh order there -- up to InpMaxZoneRearms '
+                                        '(default 3) total wins. This stops the "Last Trade Trap", where one '
+                                        'price level keeps refilling and hitting TP indefinitely, each cycle '
+                                        'carrying full risk for shrinking edge. Once a level hits that cap it '
+                                        'stops re-arming (a stop-out or manual close never counts as a win, '
+                                        'and never re-arms either).\n\n'
+                                        'A fresh grid deploy always starts every level unexhausted -- this '
+                                        'button is the manual override for mid-deploy: it clears every '
+                                        'currently-exhausted level in THIS grid only and immediately '
+                                        'resubmits a fresh order at each one.',
+                                    example:
+                                        'InpMaxZoneRearms = 3, one level:\n'
+                                        'Fill -> TP (win 1) -> re-armed\n'
+                                        'Fill -> TP (win 2) -> re-armed\n'
+                                        'Fill -> TP (win 3) -> EXHAUSTED, no re-arm\n'
+                                        '-> Reset Zone clears it and places a fresh order there',
+                                  ),
+                                ],
+                              ),
+                              subtitle: const Text('Clear this grid\'s exhausted levels and re-arm fresh orders at each'),
+                              trailing: OutlinedButton(
+                                onPressed: () => _confirmResetZone(context),
+                                child: const Text('Reset'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  for (final position in positions) _TranchePositionRow(position: position, onClose: onClose, onModify: onModify),
+                ],
               ),
-            if (isRealGroup)
-              IconButton(
-                icon: const Icon(Icons.tune, size: 20),
-                tooltip: 'Edit SL/TP for this whole group',
-                onPressed: () => _showGroupEditSheet(context, rawOrderId, symbol),
-              ),
-            Text(totalPnl.toStringAsFixed(2), style: theme.textTheme.titleSmall?.copyWith(color: pnlColor)),
+            ),
           ],
         ),
-        subtitle: Text('${positions.length} tranche(s) open'),
-        children: [
-          if (isGridGroup)
-            SwitchListTile(
-              dense: true,
-              value: runnerIsolationArmed,
-              onChanged: (enabled) => onSetRunnerIsolation(rawOrderId, enabled),
-              title: Row(
-                children: [
-                  const Text('Runner Isolation'),
-                  const SizedBox(width: 6),
-                  const FeatureInfoIcon(
-                    title: 'Runner Isolation',
-                    explanation:
-                        'While armed, the EA keeps re-checking this grid (and only this '
-                        'grid -- never other grids or accounts): its open legs are ranked '
-                        'worst-first by floating P&L per lot, the best third stays '
-                        'protected as runners, and any worst-ranked leg is closed the '
-                        'moment its price recovers past its own fee-inclusive breakeven '
-                        '(entry + spread + commission + swap) plus a small pip buffer -- '
-                        'so every harvest banks a real net profit, and the best entries '
-                        'are left to run. The protected fraction and pip buffer are EA '
-                        'inputs (InpRunnerProtectPct, default 33%; InpRunnerBufferPips, '
-                        'default 1). The rule disarms itself once the grid has no legs '
-                        'left. This switch is optimistic: nothing reports the armed '
-                        'state back, so after an auto-disarm re-arm to be sure.',
-                    example:
-                        'BUY grid, 6 legs open, armed:\n'
-                        'Best 2 legs (highest P&L/lot): protected runners\n'
-                        'Worst leg entry 1.1000, fees ~0.8 pips\n'
-                        '-> harvested when bid > 1.10018\n'
-                        '   (breakeven 1.10008 + 1 pip buffer)',
-                  ),
-                ],
-              ),
-              subtitle: const Text('Bank small profits on the worst legs as price recovers; let the best legs run'),
-            ),
-          if (isGridGroup)
-            ListTile(
-              dense: true,
-              title: Row(
-                children: [
-                  const Text('Reset Zone'),
-                  const SizedBox(width: 6),
-                  const FeatureInfoIcon(
-                    title: 'Zone Exhaustion Guard / Reset Zone',
-                    explanation:
-                        'Each grid level tracks its own win count: the first fill+TP is win '
-                        '#1, and every further genuine take-profit win at that SAME level '
-                        'immediately resubmits a fresh order there -- up to InpMaxZoneRearms '
-                        '(default 3) total wins. This stops the "Last Trade Trap", where one '
-                        'price level keeps refilling and hitting TP indefinitely, each cycle '
-                        'carrying full risk for shrinking edge. Once a level hits that cap it '
-                        'stops re-arming (a stop-out or manual close never counts as a win, '
-                        'and never re-arms either).\n\n'
-                        'A fresh grid deploy always starts every level unexhausted -- this '
-                        'button is the manual override for mid-deploy: it clears every '
-                        'currently-exhausted level in THIS grid only and immediately '
-                        'resubmits a fresh order at each one.',
-                    example:
-                        'InpMaxZoneRearms = 3, one level:\n'
-                        'Fill -> TP (win 1) -> re-armed\n'
-                        'Fill -> TP (win 2) -> re-armed\n'
-                        'Fill -> TP (win 3) -> EXHAUSTED, no re-arm\n'
-                        '-> Reset Zone clears it and places a fresh order there',
-                  ),
-                ],
-              ),
-              subtitle: const Text('Clear this grid\'s exhausted levels and re-arm fresh orders at each'),
-              trailing: OutlinedButton(
-                onPressed: () => _confirmResetZone(context),
-                child: const Text('Reset'),
-              ),
-            ),
-          for (final position in positions) _TranchePositionRow(position: position, onClose: onClose, onModify: onModify),
-        ],
       ),
     );
   }
@@ -309,7 +399,7 @@ class _PositionGroupCard extends StatelessWidget {
   }
 
   Future<void> _showGroupEditSheet(BuildContext context, String orderId, String symbol) async {
-    final result = await showModalBottomSheet<({double? sl, double? tp})>(
+    final result = await showModalBottomSheet<_ModifySlTpResult>(
       context: context,
       isScrollControlled: true,
       builder: (sheetContext) => _ModifySlTpSheet(
@@ -318,8 +408,29 @@ class _PositionGroupCard extends StatelessWidget {
       ),
     );
     if (result != null) {
-      onModify(ModifySlTpPayload(orderId: orderId, sl: result.sl, tp: result.tp));
+      onModify(ModifySlTpPayload(orderId: orderId, mode: result.mode, sl: result.sl, tp: result.tp));
     }
+  }
+}
+
+/// A small rounded, color-filled chip showing a signed P&L figure -- the
+/// compact card's "green/red status badge" for floating profit/loss.
+class _PnlBadge extends StatelessWidget {
+  const _PnlBadge({required this.value, required this.color});
+
+  final double value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
+      child: Text(
+        value.toStringAsFixed(2),
+        style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 12),
+      ),
+    );
   }
 }
 
@@ -333,7 +444,8 @@ class _TranchePositionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final pnlColor = position.floatingPnl >= 0 ? Colors.green : theme.colorScheme.error;
+    final pnlColor = position.floatingPnl >= 0 ? Colors.green.shade700 : theme.colorScheme.error;
+    final digits = _priceDigits(position);
 
     return Dismissible(
       key: ValueKey('position-${position.ticket}'),
@@ -356,16 +468,43 @@ class _TranchePositionRow extends StatelessWidget {
         // broadcast confirms the position is gone.
         return false;
       },
-      child: ListTile(
-        dense: true,
-        title: Text('${position.tranche} · #${position.ticket}'),
-        subtitle: Text(
-          'swap ${position.swap.toStringAsFixed(2)} · comm ${position.commission.toStringAsFixed(2)}',
-          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('${position.tranche} · #${position.ticket}', style: theme.textTheme.bodySmall),
+                _PnlBadge(value: position.floatingPnl, color: pnlColor),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (position.volume != null) _InfoChip(label: '${position.volume!.toStringAsFixed(2)} lots'),
+                if (position.openPrice != null) _InfoChip(label: 'Entry ${position.openPrice!.toStringAsFixed(digits)}'),
+                if (position.currentPrice != null) _InfoChip(label: 'Now ${position.currentPrice!.toStringAsFixed(digits)}'),
+                _InfoChip(label: 'swap ${position.swap.toStringAsFixed(2)}'),
+                _InfoChip(label: 'comm ${position.commission.toStringAsFixed(2)}'),
+              ],
+            ),
+          ],
         ),
-        trailing: Text(position.floatingPnl.toStringAsFixed(2), style: theme.textTheme.titleSmall?.copyWith(color: pnlColor)),
       ),
     );
+  }
+
+  // BasketPosition doesn't carry the symbol's digit count -- 5/3-digit
+  // (fractional pip) symbols are the common case for FX/metals, so default
+  // there and fall back to 2 for anything with an obviously larger price
+  // (indices/crypto quoted with few or no decimals).
+  int _priceDigits(BasketPosition position) {
+    final reference = position.currentPrice ?? position.openPrice ?? 0;
+    return reference >= 50 ? 2 : 5;
   }
 
   Future<void> _confirmClose(BuildContext context) async {
@@ -384,13 +523,15 @@ class _TranchePositionRow extends StatelessWidget {
   }
 
   Future<void> _showEditSheet(BuildContext context) async {
-    final result = await showModalBottomSheet<({double? sl, double? tp})>(
+    final result = await showModalBottomSheet<_ModifySlTpResult>(
       context: context,
       isScrollControlled: true,
       builder: (sheetContext) => _ModifySlTpSheet(
         title: '${position.symbol} · ${position.tranche} · #${position.ticket}',
         initialSl: position.sl,
         initialTp: position.tp,
+        showApplyToAll: true,
+        applyToAllLabel: 'Apply to all active ${position.symbol} positions',
         infoRows: [
           _EditSheetRow(label: 'Floating P/L', value: position.floatingPnl.toStringAsFixed(2)),
           _EditSheetRow(label: 'Swap', value: position.swap.toStringAsFixed(2)),
@@ -399,25 +540,72 @@ class _TranchePositionRow extends StatelessWidget {
       ),
     );
     if (result != null) {
-      onModify(ModifySlTpPayload(ticket: position.ticket, sl: result.sl, tp: result.tp));
+      onModify(ModifySlTpPayload(
+        ticket: position.ticket,
+        mode: result.mode,
+        applyToAll: result.applyToAll,
+        sl: result.sl,
+        tp: result.tp,
+      ));
     }
   }
 }
 
-/// Shared SL/TP editor bottom sheet for the single-ticket ([ModifySlTpPayload.ticket])
-/// and whole-group ([ModifySlTpPayload.orderId]) scopes -- both take an
-/// absolute price, unlike the account-wide pips-based scope in
-/// [EmergencyActionsPanel]. Note: leaving a field blank means "leave that
-/// stop unchanged", not "clear it" -- MODIFY_SL_TP can't clear an existing
-/// Stop Loss (CLAUDE.md: the EA never leaves a position unprotected).
+/// A small, neutral, rounded chip for a single info fact (lot size, entry
+/// price, current price, swap, commission) inside a compact trade row.
+class _InfoChip extends StatelessWidget {
+  const _InfoChip({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(label, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+    );
+  }
+}
+
+/// Result of [_ModifySlTpSheet]: [sl]/[tp] mean a price under
+/// [SlTpMode.price] or a pips distance under [SlTpMode.pips]; [applyToAll]
+/// is only ever true when the sheet was built with `showApplyToAll: true`.
+typedef _ModifySlTpResult = ({double? sl, double? tp, SlTpMode mode, bool applyToAll});
+
+/// Shared SL/TP editor bottom sheet for the single-ticket
+/// ([ModifySlTpPayload.ticket]) and whole-group ([ModifySlTpPayload.orderId])
+/// scopes. A [SegmentedButton] switches between [SlTpMode.price] (an
+/// absolute price) and [SlTpMode.pips] (a distance from each targeted
+/// position's own entry price) -- the input fields relabel and revalidate
+/// for whichever is selected. When [showApplyToAll] is set, a
+/// [SwitchListTile] lets the ticket scope batch the edit across every
+/// position sharing this one's symbol. Note: leaving a field blank means
+/// "leave that stop unchanged", not "clear it" -- MODIFY_SL_TP can't clear
+/// an existing Stop Loss (CLAUDE.md: the EA never leaves a position
+/// unprotected).
 class _ModifySlTpSheet extends StatefulWidget {
-  const _ModifySlTpSheet({required this.title, this.subtitle, this.initialSl, this.initialTp, this.infoRows});
+  const _ModifySlTpSheet({
+    required this.title,
+    this.subtitle,
+    this.initialSl,
+    this.initialTp,
+    this.infoRows,
+    this.showApplyToAll = false,
+    this.applyToAllLabel,
+  });
 
   final String title;
   final String? subtitle;
   final double? initialSl;
   final double? initialTp;
   final List<Widget>? infoRows;
+  final bool showApplyToAll;
+  final String? applyToAllLabel;
 
   @override
   State<_ModifySlTpSheet> createState() => _ModifySlTpSheetState();
@@ -426,6 +614,8 @@ class _ModifySlTpSheet extends StatefulWidget {
 class _ModifySlTpSheetState extends State<_ModifySlTpSheet> {
   late final TextEditingController _slController = TextEditingController(text: widget.initialSl?.toString() ?? '');
   late final TextEditingController _tpController = TextEditingController(text: widget.initialTp?.toString() ?? '');
+  SlTpMode _mode = SlTpMode.price;
+  bool _applyToAll = false;
   String? _error;
 
   @override
@@ -438,6 +628,7 @@ class _ModifySlTpSheetState extends State<_ModifySlTpSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final pipsMode = _mode == SlTpMode.pips;
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 20 + MediaQuery.of(context).viewInsets.bottom),
@@ -452,17 +643,45 @@ class _ModifySlTpSheetState extends State<_ModifySlTpSheet> {
             ],
             if (widget.infoRows != null) ...[const SizedBox(height: 16), ...widget.infoRows!],
             const SizedBox(height: 16),
+            SegmentedButton<SlTpMode>(
+              segments: const [
+                ButtonSegment(value: SlTpMode.price, label: Text('Price')),
+                ButtonSegment(value: SlTpMode.pips, label: Text('Pips')),
+              ],
+              selected: {_mode},
+              onSelectionChanged: (selection) => setState(() {
+                _mode = selection.first;
+                _error = null;
+              }),
+            ),
+            const SizedBox(height: 12),
             TextField(
               controller: _slController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Stop loss (price, blank = unchanged)', isDense: true),
+              decoration: InputDecoration(
+                labelText: pipsMode ? 'Stop loss (pips, blank = unchanged)' : 'Stop loss (price, blank = unchanged)',
+                isDense: true,
+              ),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _tpController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Take profit (price, blank = unchanged)', isDense: true),
+              decoration: InputDecoration(
+                labelText: pipsMode ? 'Take profit (pips, blank = unchanged)' : 'Take profit (price, blank = unchanged)',
+                isDense: true,
+              ),
             ),
+            if (widget.showApplyToAll) ...[
+              const SizedBox(height: 8),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: _applyToAll,
+                onChanged: (value) => setState(() => _applyToAll = value),
+                title: Text(widget.applyToAllLabel ?? 'Apply to all active positions'),
+              ),
+            ],
             if (_error != null) ...[
               const SizedBox(height: 8),
               Text(_error!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
@@ -483,6 +702,8 @@ class _ModifySlTpSheetState extends State<_ModifySlTpSheet> {
   }
 
   void _submit() {
+    final pipsMode = _mode == SlTpMode.pips;
+    final unit = pipsMode ? 'pips' : 'price';
     final slText = _slController.text.trim();
     final tpText = _tpController.text.trim();
     if (slText.isEmpty && tpText.isEmpty) {
@@ -493,19 +714,19 @@ class _ModifySlTpSheetState extends State<_ModifySlTpSheet> {
     if (slText.isNotEmpty) {
       sl = double.tryParse(slText);
       if (sl == null || sl <= 0) {
-        setState(() => _error = 'Stop loss must be a positive price');
+        setState(() => _error = 'Stop loss $unit must be a positive number');
         return;
       }
     }
     double? tp;
     if (tpText.isNotEmpty) {
       tp = double.tryParse(tpText);
-      if (tp == null || tp < 0) {
-        setState(() => _error = 'Take profit must not be negative');
+      if (tp == null || (pipsMode && tp <= 0) || (!pipsMode && tp < 0)) {
+        setState(() => _error = 'Take profit $unit must be ${pipsMode ? 'a positive number' : 'zero or more'}');
         return;
       }
     }
-    Navigator.of(context).pop((sl: sl, tp: tp));
+    Navigator.of(context).pop((sl: sl, tp: tp, mode: _mode, applyToAll: _applyToAll));
   }
 }
 

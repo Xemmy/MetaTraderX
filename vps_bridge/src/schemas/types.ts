@@ -9,6 +9,8 @@ export type MessageType =
   | "CANCEL_PENDINGS"
   | "CLOSE_ALL"
   | "NUKE_ALL"
+  | "REVERSE_ALL"
+  | "PANIC_BREAKEVEN"
   | "SET_BASKET_TARGET"
   | "SET_BASKET_EQUITY_TRAIL"
   | "SCALE_OUT"

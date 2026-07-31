@@ -22,6 +22,20 @@ void main() {
     test('ticket and orderId are mutually exclusive', () {
       expect(() => ModifySlTpPayload(ticket: 1, orderId: 'g'), throwsA(isA<AssertionError>()));
     });
+
+    test('applyToAll is not supported with orderId scope', () {
+      expect(() => ModifySlTpPayload(orderId: 'g', applyToAll: true, sl: 1.0), throwsA(isA<AssertionError>()));
+    });
+
+    test('pips mode ticket scope with applyToAll batches by symbol', () {
+      final payload = ModifySlTpPayload(ticket: 123, mode: SlTpMode.pips, applyToAll: true, sl: 20, tp: 40);
+      expect(payload.toJson(), {'ticket': 123, 'mode': 'pips', 'applyToAll': true, 'sl': 20.0, 'tp': 40.0});
+    });
+
+    test('price mode omits mode field only when explicitly set', () {
+      final payload = ModifySlTpPayload(ticket: 123, mode: SlTpMode.price, sl: 1.2345);
+      expect(payload.toJson(), {'ticket': 123, 'mode': 'price', 'sl': 1.2345});
+    });
   });
 
   group('BasketPosition.fromJson sl/tp', () {
@@ -54,6 +68,38 @@ void main() {
       final position = BasketPosition.fromJson(json);
       expect(position.sl, isNull);
       expect(position.tp, isNull);
+    });
+  });
+
+  group('BasketPosition.fromJson openPrice/currentPrice', () {
+    test('parsed through when present', () {
+      final position = BasketPosition.fromJson({
+        'ticket': 1,
+        'orderId': 'grid-1',
+        'tranche': 'Grid-L0',
+        'symbol': 'EURUSD',
+        'floatingPnl': 0.0,
+        'swap': 0.0,
+        'commission': 0.0,
+        'openPrice': 1.1000,
+        'currentPrice': 1.1025,
+      });
+      expect(position.openPrice, 1.1000);
+      expect(position.currentPrice, 1.1025);
+    });
+
+    test('absent (older EA build) defaults to null', () {
+      final position = BasketPosition.fromJson({
+        'ticket': 1,
+        'orderId': 'grid-1',
+        'tranche': 'Grid-L0',
+        'symbol': 'EURUSD',
+        'floatingPnl': 0.0,
+        'swap': 0.0,
+        'commission': 0.0,
+      });
+      expect(position.openPrice, isNull);
+      expect(position.currentPrice, isNull);
     });
   });
 }

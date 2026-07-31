@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/models/modify_sl_tp.dart';
 import 'feature_info_icon.dart';
 
-/// Basket & Execution Control Tools: one-shot commands (Cancel Pendings,
-/// Close All, Nuke All, Scale Out) plus standing rules armed/disarmed here
-/// (Basket Target, Basket Equity Trail, Time Exit Rule). Every action this
-/// panel sends is magic-number scoped on the EA side -- it only ever touches
-/// positions/orders this EA owns, never the whole account (see
-/// mt5_ea/BasketManager.mqh).
+/// Basket Control Tools: one-shot commands (Cancel Pendings, Scale Out) plus
+/// standing rules armed/disarmed here (Basket Target, Basket Equity Trail,
+/// Time Exit Rule). The most destructive, no-second-chance actions (Close
+/// All, Nuke All, Reverse All, Panic Break-Even) live in their own red
+/// [EmergencyPanel] instead, so they don't blend in with routine controls.
+/// Every action this panel sends is magic-number scoped on the EA side -- it
+/// only ever touches positions/orders this EA owns, never the whole account
+/// (see mt5_ea/BasketManager.mqh).
 class EmergencyActionsPanel extends StatefulWidget {
   const EmergencyActionsPanel({
     super.key,
@@ -19,8 +22,6 @@ class EmergencyActionsPanel extends StatefulWidget {
     required this.timeExitEnabled,
     required this.timeExitMaxMinutes,
     this.onCancelPendings,
-    this.onCloseAll,
-    this.onNukeAll,
     this.onScaleOut,
     this.onSetBasketTarget,
     this.onSetBasketEquityTrail,
@@ -37,17 +38,18 @@ class EmergencyActionsPanel extends StatefulWidget {
   final int? timeExitMaxMinutes;
 
   final VoidCallback? onCancelPendings;
-  final VoidCallback? onCloseAll;
-  final VoidCallback? onNukeAll;
   final ValueChanged<double>? onScaleOut;
   final void Function(bool enabled, double? targetMoney)? onSetBasketTarget;
   final void Function(bool enabled, double? trailMoney)? onSetBasketEquityTrail;
   final void Function(bool enabled, int? maxMinutesOpen)? onSetTimeExitRule;
 
-  /// Applies a pips-from-entry SL/TP to every position this EA owns on the
-  /// active account -- `(slPips, tpPips)`, either may be null. Never fans
-  /// out to other connected accounts (there is no such scope on the wire).
-  final void Function(double? slPips, double? tpPips)? onModifyAccountSlTp;
+  /// Applies a SL/TP to every position this EA owns on the active account,
+  /// either as an absolute price ([SlTpMode.price] -- only sensible for a
+  /// single-symbol account) or a pips distance from each position's own
+  /// entry price ([SlTpMode.pips], the multi-symbol-safe default). Never
+  /// fans out to other connected accounts (there is no such scope on the
+  /// wire).
+  final void Function(SlTpMode mode, double? sl, double? tp)? onModifyAccountSlTp;
 
   @override
   State<EmergencyActionsPanel> createState() => _EmergencyActionsPanelState();
@@ -61,8 +63,9 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
   late final TextEditingController _timeExitController =
       TextEditingController(text: widget.timeExitMaxMinutes?.toString() ?? '');
   final TextEditingController _scaleOutController = TextEditingController(text: '50');
-  final TextEditingController _accountSlPipsController = TextEditingController();
-  final TextEditingController _accountTpPipsController = TextEditingController();
+  final TextEditingController _accountSlController = TextEditingController();
+  final TextEditingController _accountTpController = TextEditingController();
+  SlTpMode _accountMode = SlTpMode.pips;
 
   String? _targetError;
   String? _trailError;
@@ -76,8 +79,8 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
     _trailController.dispose();
     _timeExitController.dispose();
     _scaleOutController.dispose();
-    _accountSlPipsController.dispose();
-    _accountTpPipsController.dispose();
+    _accountSlController.dispose();
+    _accountTpController.dispose();
     super.dispose();
   }
 
@@ -96,22 +99,6 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
             OutlinedButton(
               onPressed: widget.connected ? widget.onCancelPendings : null,
               child: const Text('Cancel Pendings'),
-            ),
-            OutlinedButton(
-              onPressed: widget.connected ? () => _confirmAndRun(context, 'Close All', 'Force-closes every open position this EA owns at market.', widget.onCloseAll) : null,
-              child: const Text('Close All'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: theme.colorScheme.error),
-              onPressed: widget.connected
-                  ? () => _confirmAndRun(
-                        context,
-                        'Nuke All',
-                        'Cancels every pending order and force-closes every open position this EA owns. This cannot be undone.',
-                        widget.onNukeAll,
-                      )
-                  : null,
-              child: const Text('Nuke All'),
             ),
           ],
         ),
@@ -142,18 +129,32 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
               title: 'Modify SL/TP for every position',
               explanation:
                   'Moves the stop loss and/or take profit for every open position this EA owns '
-                  'on the active account, all at once. Because positions can be on different '
-                  'symbols and different directions (BUY vs SELL), this can\'t use one shared '
-                  'price like editing a single position can -- instead it\'s a pips distance '
-                  'measured from each position\'s OWN entry price, applied on the correct side '
-                  'for that position\'s direction. Leave a field blank to leave that stop '
+                  'on the active account, all at once. Pips mode measures a distance from each '
+                  'position\'s OWN entry price, applied on the correct side for its direction -- '
+                  'the safe choice when positions span different symbols/directions. Price mode '
+                  'applies one raw price to every matched position instead, which only makes '
+                  'sense when they all share a symbol. Leave a field blank to leave that stop '
                   'unchanged. This never touches other connected accounts, only the one '
                   'currently selected.',
-              example: 'SL pips = 20, TP pips = 40. A EURUSD BUY entered at 1.1000 gets '
+              example: 'Pips mode, SL 20 / TP 40: a EURUSD BUY entered at 1.1000 gets '
                   'SL 1.0980 / TP 1.1040. A GBPUSD SELL entered at 1.2650 gets SL 1.2670 / '
                   'TP 1.2610 -- same 20/40 pip distances, mirrored for the SELL direction.',
             ),
           ],
+        ),
+        const SizedBox(height: 8),
+        SegmentedButton<SlTpMode>(
+          segments: const [
+            ButtonSegment(value: SlTpMode.pips, label: Text('Pips')),
+            ButtonSegment(value: SlTpMode.price, label: Text('Price')),
+          ],
+          selected: {_accountMode},
+          onSelectionChanged: widget.connected
+              ? (selection) => setState(() {
+                    _accountMode = selection.first;
+                    _accountSlTpError = null;
+                  })
+              : null,
         ),
         const SizedBox(height: 8),
         Row(
@@ -161,19 +162,25 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
           children: [
             Expanded(
               child: TextField(
-                controller: _accountSlPipsController,
+                controller: _accountSlController,
                 enabled: widget.connected,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'SL (pips)', isDense: true),
+                decoration: InputDecoration(
+                  labelText: _accountMode == SlTpMode.pips ? 'SL (pips)' : 'SL (price)',
+                  isDense: true,
+                ),
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
               child: TextField(
-                controller: _accountTpPipsController,
+                controller: _accountTpController,
                 enabled: widget.connected,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'TP (pips)', isDense: true),
+                decoration: InputDecoration(
+                  labelText: _accountMode == SlTpMode.pips ? 'TP (pips)' : 'TP (price)',
+                  isDense: true,
+                ),
               ),
             ),
           ],
@@ -315,38 +322,45 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
   }
 
   void _submitAccountSlTp(BuildContext context) {
-    final slText = _accountSlPipsController.text.trim();
-    final tpText = _accountTpPipsController.text.trim();
+    final pipsMode = _accountMode == SlTpMode.pips;
+    final unit = pipsMode ? 'pips' : 'price';
+    final slText = _accountSlController.text.trim();
+    final tpText = _accountTpController.text.trim();
     if (slText.isEmpty && tpText.isEmpty) {
-      setState(() => _accountSlTpError = 'Enter SL and/or TP pips');
+      setState(() => _accountSlTpError = 'Enter SL and/or TP $unit');
       return;
     }
-    double? slPips;
+    double? sl;
     if (slText.isNotEmpty) {
-      slPips = double.tryParse(slText);
-      if (slPips == null || slPips <= 0) {
-        setState(() => _accountSlTpError = 'SL pips must be a positive number');
+      sl = double.tryParse(slText);
+      if (sl == null || sl <= 0) {
+        setState(() => _accountSlTpError = 'SL $unit must be a positive number');
         return;
       }
     }
-    double? tpPips;
+    double? tp;
     if (tpText.isNotEmpty) {
-      tpPips = double.tryParse(tpText);
-      if (tpPips == null || tpPips <= 0) {
-        setState(() => _accountSlTpError = 'TP pips must be a positive number');
+      tp = double.tryParse(tpText);
+      if (tp == null || (pipsMode && tp <= 0) || (!pipsMode && tp < 0)) {
+        setState(() => _accountSlTpError = 'TP $unit must be ${pipsMode ? 'a positive number' : 'zero or more'}');
         return;
       }
     }
     setState(() => _accountSlTpError = null);
-    final sl = slPips;
-    final tp = tpPips;
+    final slValue = sl;
+    final tpValue = tp;
+    final mode = _accountMode;
     _confirmAndRun(
       context,
       'Modify SL/TP for all positions',
-      'Moves the stop loss and/or take profit for every open position this EA owns on the '
-          'active account, measured from each position\'s own entry price. This does not affect '
-          'other connected accounts.',
-      () => widget.onModifyAccountSlTp?.call(sl, tp),
+      pipsMode
+          ? 'Moves the stop loss and/or take profit for every open position this EA owns on the '
+              'active account, measured from each position\'s own entry price. This does not affect '
+              'other connected accounts.'
+          : 'Applies this exact stop loss and/or take profit price to every open position this EA '
+              'owns on the active account -- only sensible when they all share a symbol. This does '
+              'not affect other connected accounts.',
+      () => widget.onModifyAccountSlTp?.call(mode, slValue, tpValue),
     );
   }
 

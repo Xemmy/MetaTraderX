@@ -63,17 +63,23 @@ void main() {
     expect(find.text('Global Basket Breakeven'), findsOneWidget);
   });
 
-  testWidgets('Positions tab shows Emergency Actions & Basket Control at the top', (tester) async {
+  testWidgets('Positions tab shows the Emergency Actions and Basket Control panels at the top', (tester) async {
     await tester.pumpWidget(appWithFakeSocket());
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Positions'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Emergency Actions & Basket Control'), findsOneWidget);
+    // Both panels are collapsed by default to prevent accidental triggers.
+    expect(find.text('Emergency Actions'), findsOneWidget);
+    expect(find.text('Basket Control'), findsOneWidget);
+    expect(find.text('Cancel Pendings'), findsNothing);
+
+    await tester.tap(find.text('Basket Control'));
+    await tester.pumpAndSettle();
     expect(find.text('Cancel Pendings'), findsOneWidget);
 
-    // "No open positions." is below the Emergency Actions panel.
+    // "No open positions." is below the Emergency Actions/Basket Control panels.
     await tester.dragUntilVisible(
       find.text('No open positions.'),
       find.byType(ListView),
@@ -106,7 +112,7 @@ void main() {
     // lazy-build cache extent -- checked in the dedicated Positions test
     // below via dragUntilVisible instead. Here it's enough to confirm the
     // tab itself rendered.
-    expect(find.text('Emergency Actions & Basket Control', skipOffstage: false), findsOneWidget);
+    expect(find.text('Emergency Actions', skipOffstage: false), findsOneWidget);
 
     await tester.tap(find.text('Activity'));
     await tester.pumpAndSettle();

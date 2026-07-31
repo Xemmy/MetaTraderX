@@ -55,6 +55,11 @@
 //                 Execution Control Tools (see BasketManager.mqh):
 //                 CANCEL_PENDINGS, CLOSE_ALL, NUKE_ALL, SET_BASKET_TARGET,
 //                 SET_BASKET_EQUITY_TRAIL, SCALE_OUT, SET_TIME_EXIT_RULE --
+//                 REVERSE_ALL (closes every owned position and reopens the
+//                 same volume on the opposite side, mirroring each one's SL
+//                 distance), PANIC_BREAKEVEN (force-locks every currently-
+//                 winning position to its own fee-inclusive breakeven right
+//                 now, bypassing GlobalBreakevenManager's threshold arming) --
 //                 all forwarded here from Android by the bridge. PING is a
 //                 lightweight heartbeat the bridge sends every
 //                 config.heartbeat.intervalMs (vps_bridge/src/tcp/tcpBridge.ts,
@@ -385,36 +390,12 @@ public:
    }
 
 private:
+   // Delegates to the free function below so the PANIC_BREAKEVEN one-shot
+   // command (BasketManager.mqh) can force the identical sweep on demand,
+   // outside of this class's own threshold arming.
    void LockWinningLegsToBreakeven()
    {
-      int totalPositions = PositionsTotal();
-      for(int i = 0; i < totalPositions; i++)
-      {
-         ulong ticket = PositionGetTicket(i);
-         if(ticket == 0)
-            continue;
-         if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
-            continue;
-
-         double be = ComputeFeeInclusiveBreakeven(ticket);
-         if(be <= 0)
-            continue; // couldn't compute (missing tick value etc.) -- skip, don't guess
-
-         string symbol = PositionGetString(POSITION_SYMBOL);
-         long   type    = PositionGetInteger(POSITION_TYPE);
-         MqlTick tick;
-         if(!SymbolInfoTick(symbol, tick))
-            continue;
-
-         // Only move a leg to its own breakeven if doing so wouldn't
-         // immediately stop it out -- i.e. it's actually in profit past
-         // that level right now. Legs still underwater are left alone.
-         bool reachedBreakeven = (type == POSITION_TYPE_BUY) ? (tick.bid > be) : (tick.ask < be);
-         if(!reachedBreakeven)
-            continue;
-
-         ModifyStopLossAsync(ticket, be);
-      }
+      LockAllWinningLegsToBreakeven();
    }
 };
 
@@ -1000,6 +981,14 @@ void HandleIncomingMessage(const string &line)
    {
       HandleNukeAll("{}");
    }
+   else if(type == "REVERSE_ALL")
+   {
+      HandleReverseAll("{}");
+   }
+   else if(type == "PANIC_BREAKEVEN")
+   {
+      HandlePanicBreakeven("{}");
+   }
    else if(type == "SET_BASKET_TARGET")
    {
       string payload;
@@ -1398,6 +1387,49 @@ double ComputeFeeInclusiveBreakeven(ulong ticket)
    double totalOffset = spreadPrice + commissionPrice + swapPrice + buffer;
    double be = (type == POSITION_TYPE_BUY) ? openPrice + totalOffset : openPrice - totalOffset;
    return NormalizePrice(symbol, be);
+}
+
+// Shared by GlobalBreakevenManager's threshold-armed sweep and the
+// PANIC_BREAKEVEN one-shot command (BasketManager.mqh): locks every one of
+// this EA's positions that has ALREADY reached its own fee-inclusive
+// breakeven (spread + commission + swap + FIBL buffer) to that breakeven
+// price. A position still underwater relative to its own fees is left
+// alone -- moving its SL there would sit on the wrong side of the current
+// price and be rejected by the broker outright, not "close it at a small
+// loss". Returns how many positions were locked.
+int LockAllWinningLegsToBreakeven()
+{
+   int locked = 0;
+   int totalPositions = PositionsTotal();
+   for(int i = 0; i < totalPositions; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         continue;
+
+      double be = ComputeFeeInclusiveBreakeven(ticket);
+      if(be <= 0)
+         continue; // couldn't compute (missing tick value etc.) -- skip, don't guess
+
+      string symbol = PositionGetString(POSITION_SYMBOL);
+      long   type    = PositionGetInteger(POSITION_TYPE);
+      MqlTick tick;
+      if(!SymbolInfoTick(symbol, tick))
+         continue;
+
+      // Only move a leg to its own breakeven if doing so wouldn't
+      // immediately stop it out -- i.e. it's actually in profit past
+      // that level right now. Legs still underwater are left alone.
+      bool reachedBreakeven = (type == POSITION_TYPE_BUY) ? (tick.bid > be) : (tick.ask < be);
+      if(!reachedBreakeven)
+         continue;
+
+      ModifyStopLossAsync(ticket, be);
+      locked++;
+   }
+   return locked;
 }
 
 double GetPositionCommission(ulong positionId)
@@ -2001,15 +2033,18 @@ void SendBasketStatus()
       double commission    = GetPositionCommission(ticket);
       double sl              = PositionGetDouble(POSITION_SL);
       double tp              = PositionGetDouble(POSITION_TP);
+      double openPrice      = PositionGetDouble(POSITION_PRICE_OPEN);
+      double currentPrice  = PositionGetDouble(POSITION_PRICE_CURRENT);
 
       if(ourCount > 0)
          positionsJson += ",";
       positionsJson += StringFormat(
-         "{\"ticket\":%d,\"orderId\":\"%s\",\"tranche\":\"%s\",\"symbol\":\"%s\",\"direction\":\"%s\",\"volume\":%s,\"floatingPnl\":%s,\"swap\":%s,\"commission\":%s,\"sl\":%s,\"tp\":%s}",
+         "{\"ticket\":%d,\"orderId\":\"%s\",\"tranche\":\"%s\",\"symbol\":\"%s\",\"direction\":\"%s\",\"volume\":%s,\"floatingPnl\":%s,\"swap\":%s,\"commission\":%s,\"sl\":%s,\"tp\":%s,\"openPrice\":%s,\"currentPrice\":%s}",
          ticket, JsonEscape(orderId), JsonEscape(label), JsonEscape(symbol),
          isBuy ? "BUY" : "SELL", DoubleToString(volume, 2),
          DoubleToString(floatingPnl, 2), DoubleToString(swap, 2), DoubleToString(commission, 2),
-         DoubleToString(sl, digits), DoubleToString(tp, digits));
+         DoubleToString(sl, digits), DoubleToString(tp, digits),
+         DoubleToString(openPrice, digits), DoubleToString(currentPrice, digits));
       ourCount++;
    }
 

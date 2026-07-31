@@ -1,3 +1,4 @@
+import 'package:android_app/core/models/modify_sl_tp.dart';
 import 'package:android_app/features/dashboard/widgets/emergency_actions_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,12 +15,11 @@ void main() {
     bool timeExitEnabled = false,
     int? timeExitMaxMinutes,
     VoidCallback? onCancelPendings,
-    VoidCallback? onCloseAll,
-    VoidCallback? onNukeAll,
     ValueChanged<double>? onScaleOut,
     void Function(bool, double?)? onSetBasketTarget,
     void Function(bool, double?)? onSetBasketEquityTrail,
     void Function(bool, int?)? onSetTimeExitRule,
+    void Function(SlTpMode, double?, double?)? onModifyAccountSlTp,
   }) {
     return EmergencyActionsPanel(
       connected: connected,
@@ -30,12 +30,11 @@ void main() {
       timeExitEnabled: timeExitEnabled,
       timeExitMaxMinutes: timeExitMaxMinutes,
       onCancelPendings: onCancelPendings,
-      onCloseAll: onCloseAll,
-      onNukeAll: onNukeAll,
       onScaleOut: onScaleOut,
       onSetBasketTarget: onSetBasketTarget,
       onSetBasketEquityTrail: onSetBasketEquityTrail,
       onSetTimeExitRule: onSetTimeExitRule,
+      onModifyAccountSlTp: onModifyAccountSlTp,
     );
   }
 
@@ -50,49 +49,54 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
   });
 
-  testWidgets('Close All requires confirmation before firing', (tester) async {
-    var tapped = false;
-    await tester.pumpWidget(pumpable(buildPanel(onCloseAll: () => tapped = true)));
+  testWidgets('account-wide SL/TP defaults to Pips mode and validates positive numbers', (tester) async {
+    SlTpMode? sentMode;
+    double? sentSl;
+    double? sentTp;
+    await tester.pumpWidget(pumpable(buildPanel(
+      onModifyAccountSlTp: (mode, sl, tp) {
+        sentMode = mode;
+        sentSl = sl;
+        sentTp = tp;
+      },
+    )));
 
-    await tester.tap(find.text('Close All'));
+    await tester.enterText(find.widgetWithText(TextField, 'SL (pips)'), '20');
+    await tester.enterText(find.widgetWithText(TextField, 'TP (pips)'), '40');
+    await tester.tap(find.text('Apply to all positions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Modify SL/TP for all positions'));
     await tester.pumpAndSettle();
 
-    expect(tapped, isFalse);
-    expect(find.text('Close All?'), findsOneWidget);
-
-    await tester.tap(find.widgetWithText(FilledButton, 'Close All'));
-    await tester.pumpAndSettle();
-
-    expect(tapped, isTrue);
+    expect(sentMode, SlTpMode.pips);
+    expect(sentSl, 20.0);
+    expect(sentTp, 40.0);
   });
 
-  testWidgets('Nuke All requires confirmation before firing', (tester) async {
-    var tapped = false;
-    await tester.pumpWidget(pumpable(buildPanel(onNukeAll: () => tapped = true)));
+  testWidgets('switching to Price mode relabels fields and allows a TP of zero', (tester) async {
+    SlTpMode? sentMode;
+    double? sentTp;
+    await tester.pumpWidget(pumpable(buildPanel(
+      onModifyAccountSlTp: (mode, sl, tp) {
+        sentMode = mode;
+        sentTp = tp;
+      },
+    )));
 
-    await tester.tap(find.text('Nuke All'));
+    await tester.tap(find.descendant(of: find.byType(SegmentedButton<SlTpMode>), matching: find.text('Price')));
+    await tester.pump();
+
+    expect(find.widgetWithText(TextField, 'SL (price)'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, 'SL (price)'), '1.2345');
+    await tester.enterText(find.widgetWithText(TextField, 'TP (price)'), '0');
+    await tester.tap(find.text('Apply to all positions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Modify SL/TP for all positions'));
     await tester.pumpAndSettle();
 
-    expect(tapped, isFalse);
-    expect(find.text('Nuke All?'), findsOneWidget);
-
-    await tester.tap(find.widgetWithText(FilledButton, 'Nuke All').last);
-    await tester.pumpAndSettle();
-
-    expect(tapped, isTrue);
-  });
-
-  testWidgets('cancelling the confirmation dialog does not fire the action', (tester) async {
-    var tapped = false;
-    await tester.pumpWidget(pumpable(buildPanel(onCloseAll: () => tapped = true)));
-
-    await tester.tap(find.text('Close All'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-
-    expect(tapped, isFalse);
-    expect(find.byType(AlertDialog), findsNothing);
+    expect(sentMode, SlTpMode.price);
+    expect(sentTp, 0.0);
   });
 
   testWidgets('arming Basket Target without a value shows an inline error instead of sending', (tester) async {

@@ -14,6 +14,8 @@ class BasketPosition {
     this.tp,
     this.direction,
     this.volume,
+    this.openPrice,
+    this.currentPrice,
   });
 
   factory BasketPosition.fromJson(Map<String, dynamic> json) {
@@ -36,6 +38,10 @@ class BasketPosition {
               ? OrderSide.sell
               : null,
       volume: (json['volume'] as num?)?.toDouble(),
+      // Absent when talking to an EA older than these BASKET_STATUS fields --
+      // the compact trade card simply omits the entry/current price chips.
+      openPrice: (json['openPrice'] as num?)?.toDouble(),
+      currentPrice: (json['currentPrice'] as num?)?.toDouble(),
     );
   }
 
@@ -59,6 +65,11 @@ class BasketPosition {
   /// side to mirror it) simply doesn't render in that case.
   final OrderSide? direction;
   final double? volume;
+
+  /// Entry price and last-known current price, as last reported by
+  /// BASKET_STATUS. Null when talking to an EA older than these fields.
+  final double? openPrice;
+  final double? currentPrice;
 
   bool get isRunner => tranche == 'C-Runner';
 }

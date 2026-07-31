@@ -10,6 +10,8 @@ import { deployStrategyZVwapSchema } from "./deployStrategyZVwap.schema";
 import { cancelPendingsSchema } from "./cancelPendings.schema";
 import { closeAllSchema } from "./closeAll.schema";
 import { nukeAllSchema } from "./nukeAll.schema";
+import { reverseAllSchema } from "./reverseAll.schema";
+import { panicBreakevenSchema } from "./panicBreakeven.schema";
 import { setBasketTargetSchema } from "./setBasketTarget.schema";
 import { setBasketEquityTrailSchema } from "./setBasketEquityTrail.schema";
 import { scaleOutSchema } from "./scaleOut.schema";
@@ -44,6 +46,8 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   CANCEL_PENDINGS: ajv.compile(cancelPendingsSchema),
   CLOSE_ALL: ajv.compile(closeAllSchema),
   NUKE_ALL: ajv.compile(nukeAllSchema),
+  REVERSE_ALL: ajv.compile(reverseAllSchema),
+  PANIC_BREAKEVEN: ajv.compile(panicBreakevenSchema),
   SET_BASKET_TARGET: ajv.compile(setBasketTargetSchema),
   SET_BASKET_EQUITY_TRAIL: ajv.compile(setBasketEquityTrailSchema),
   SCALE_OUT: ajv.compile(scaleOutSchema),

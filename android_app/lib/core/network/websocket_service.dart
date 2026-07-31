@@ -138,6 +138,15 @@ class WebSocketService {
   /// Signs and sends a NUKE_ALL envelope (no fields).
   bool sendNukeAll({String? accountId}) => _sendSigned('NUKE_ALL', const <String, Object?>{}, accountId: accountId);
 
+  /// Signs and sends a REVERSE_ALL envelope (no fields): closes every open
+  /// position this EA owns and reopens the same volume on the opposite side.
+  bool sendReverseAll({String? accountId}) => _sendSigned('REVERSE_ALL', const <String, Object?>{}, accountId: accountId);
+
+  /// Signs and sends a PANIC_BREAKEVEN envelope (no fields): force-locks
+  /// every currently-winning position to its own fee-inclusive breakeven now.
+  bool sendPanicBreakeven({String? accountId}) =>
+      _sendSigned('PANIC_BREAKEVEN', const <String, Object?>{}, accountId: accountId);
+
   /// Signs and sends a SET_BASKET_TARGET envelope.
   bool sendSetBasketTarget(Map<String, Object?> payloadJson, {String? accountId}) {
     return _sendSigned('SET_BASKET_TARGET', payloadJson, accountId: accountId);

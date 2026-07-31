@@ -144,6 +144,17 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// CANCEL_PENDINGS + CLOSE_ALL in one call -- the whole-basket kill switch.
   bool nukeAll() => _sendOrReportDisconnected(() => _webSocketService.sendNukeAll(accountId: state.selectedAccountId));
 
+  /// Closes every open position this EA owns and reopens the same volume on
+  /// the opposite side, mirroring each one's SL distance onto the new entry.
+  bool reverseAllPositions() =>
+      _sendOrReportDisconnected(() => _webSocketService.sendReverseAll(accountId: state.selectedAccountId));
+
+  /// Force-locks every currently-winning position to its own fee-inclusive
+  /// breakeven right now, bypassing the Global Basket Breakeven money
+  /// threshold arming.
+  bool panicBreakeven() =>
+      _sendOrReportDisconnected(() => _webSocketService.sendPanicBreakeven(accountId: state.selectedAccountId));
+
   /// Arms/disarms the EA's basket-target auto-flatten rule. Updates state
   /// optimistically -- there is no broadcast that reconciles this back (see
   /// AccountSnapshot.basketTargetEnabled's doc comment).
