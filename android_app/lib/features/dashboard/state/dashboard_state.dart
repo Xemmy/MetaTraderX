@@ -1,6 +1,7 @@
 import '../../../core/models/account_snapshot.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/broker_profile.dart';
+import '../../../core/models/broker_symbol.dart';
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/models/strategy_recommendation.dart';
@@ -106,6 +107,10 @@ class DashboardState {
   /// Dashboard Auto-Strategy toggle state for the currently selected
   /// account. See [AccountSnapshot.autoStrategyActive].
   bool get autoStrategyActive => _selected.autoStrategyActive;
+
+  /// Market Watch of the currently selected account's terminal, backing the
+  /// symbol picker. See [AccountSnapshot.symbolCatalog].
+  SymbolCatalog get symbolCatalog => _selected.symbolCatalog;
 
   /// See [AccountSnapshot.marginLevelEstimate] -- same formula, for the
   /// currently selected account.

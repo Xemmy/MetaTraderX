@@ -112,6 +112,14 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   back to the Dashboard once after every `ENABLE_AUTO_STRATEGY`/`DISABLE_AUTO_STRATEGY` this EA
   processes (see Auto-Strategy toggle below). The bridge caches the latest one per account and
   replays it to newly connecting clients, same as `ACCOUNT_INFO`/`EMERGENCY_HALT`.
+- `MARKET_WATCH_SYMBOLS` — `{ symbols, count, total, truncated, timestamp }`. Every symbol name
+  currently in this terminal's Market Watch (`SymbolsTotal(true)`/`SymbolName(i, true)`), sent
+  right after `ACCOUNT_INFO` on every fresh connect and again whenever the bridge asks with
+  `GET_MARKET_WATCH_SYMBOLS`. `count` is how many names this message carries and `total` how many
+  the Market Watch holds; they differ only when the list exceeded `MARKET_WATCH_SYMBOL_LIMIT`
+  (512), in which case `truncated` is `true` and this list is a prefix. Read-only — nothing here
+  selects, modifies or trades a symbol, and it is never called from `OnTick`. Backs the app's
+  symbol picker and the bridge's symbol normalization (`vps_bridge/src/utils/symbolMapper.ts`).
 
 ### Inbound (bridge -> EA)
 
@@ -192,6 +200,10 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   Auto-Strategy toggle below), then replies with `AUTO_STRATEGY_STATUS`. Disarming also instantly
   clears any in-flight Staggered/TWAP execution queue (Emergency Cancel — see the Strategy X Grid
   section below).
+- `GET_MARKET_WATCH_SYMBOLS` — `{}`. Bridge-originated, not from the app: a request for a fresh
+  Market Watch export, answered with one `MARKET_WATCH_SYMBOLS` line. The bridge only sends it when
+  it finds nothing cached for this account (see `vps_bridge/README.md`'s Dynamic Symbol
+  Synchronization) — the unprompted export on connect is the normal path.
 
 ## Disconnect Watchdog
 

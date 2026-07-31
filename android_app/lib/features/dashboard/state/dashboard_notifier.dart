@@ -9,6 +9,7 @@ import '../../../core/models/basket_control.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/bridge_inbound_message.dart';
 import '../../../core/models/broker_profile.dart';
+import '../../../core/models/broker_symbol.dart';
 import '../../../core/models/close_position.dart';
 import '../../../core/models/deploy_strategy_x.dart';
 import '../../../core/models/deploy_strategy_z_vwap.dart';
@@ -411,6 +412,20 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     );
   }
 
+  /// Asks the bridge which symbols the selected account's MT5 terminal
+  /// actually has in its Market Watch (Dynamic Symbol Synchronization).
+  /// Fired when the symbol picker opens and on its pull-to-refresh.
+  ///
+  /// Deliberately silent on failure, same reasoning as
+  /// [requestRegimeSnapshot]: this is a UI catalog refresh, and surfacing
+  /// "Not connected to the bridge" order feedback for it would read to the
+  /// trader like a submitted trade was rejected. The picker already shows
+  /// its own unsynced state. The EA also pushes this list unprompted on
+  /// every connect, so a failed refresh just means the picker keeps showing
+  /// the last known list. Returns whether the request actually went out.
+  bool requestAvailableSymbols() =>
+      _webSocketService.sendGetAvailableSymbols(accountId: state.selectedAccountId);
+
   void _handleMessage(BridgeInboundMessage message) {
     switch (message) {
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.accountInfo:
@@ -457,6 +472,15 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.autoStrategyStatus:
         final autoStrategy = AutoStrategyStatus.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(autoStrategyActive: autoStrategy.active));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId)
+          when type == MessageType.marketWatchSymbols || type == MessageType.availableSymbols:
+        // Dynamic Symbol Synchronization. Both carry the same catalog shape
+        // (see SymbolCatalog.fromJson) and both are full snapshots, so
+        // whichever arrived last wins outright -- the EA's unprompted push
+        // on connect and the bridge's reply to the picker's own request are
+        // describing the same Market Watch.
+        final catalog = SymbolCatalog.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(symbolCatalog: catalog));
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.regimeSnapshot:
         // Reply to this app's own GET_REGIME_SNAPSHOT, not an EA broadcast
         // -- it arrives on the same stream and carries the same

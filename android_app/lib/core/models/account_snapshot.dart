@@ -1,5 +1,6 @@
 import 'basket_status.dart';
 import 'broker_profile.dart';
+import 'broker_symbol.dart';
 import 'emergency_halt.dart';
 import 'market_regime.dart';
 import 'strategy_recommendation.dart';
@@ -41,6 +42,7 @@ class AccountSnapshot {
     this.marketRegime,
     this.strategyRecommendation,
     this.autoStrategyActive = false,
+    this.symbolCatalog = const SymbolCatalog(),
   });
 
   static const int maxRecentTradeUpdates = 50;
@@ -100,6 +102,14 @@ class AccountSnapshot {
   /// [globalBreakevenEnabled]/[BasketStatusPayload.breakevenEnabled].
   final bool autoStrategyActive;
 
+  /// Dynamic Symbol Synchronization: the Market Watch of the MT5 terminal
+  /// behind this account, backing the symbol picker's list and its
+  /// "exists on this broker" badges. Starts empty and unsynced; filled by
+  /// the EA's MARKET_WATCH_SYMBOLS push on connect and refreshed by the
+  /// bridge's AVAILABLE_SYMBOLS reply whenever the picker asks. Each message
+  /// is a full snapshot, so this is always replaced wholesale, never merged.
+  final SymbolCatalog symbolCatalog;
+
   AccountSnapshot copyWith({
     BrokerProfile? detectedBrokerProfile,
     String? brokerCompanyRaw,
@@ -123,6 +133,7 @@ class AccountSnapshot {
     MarketRegimeStatus? marketRegime,
     StrategyRecommendation? strategyRecommendation,
     bool? autoStrategyActive,
+    SymbolCatalog? symbolCatalog,
   }) {
     return AccountSnapshot(
       detectedBrokerProfile: detectedBrokerProfile ?? this.detectedBrokerProfile,
@@ -149,6 +160,7 @@ class AccountSnapshot {
       marketRegime: marketRegime ?? this.marketRegime,
       strategyRecommendation: strategyRecommendation ?? this.strategyRecommendation,
       autoStrategyActive: autoStrategyActive ?? this.autoStrategyActive,
+      symbolCatalog: symbolCatalog ?? this.symbolCatalog,
     );
   }
 

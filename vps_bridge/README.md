@@ -280,8 +280,11 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     currently-exhausted level in the grid if omitted. Same single-`accountId`, never-`broadcast`
     stance as `SET_RUNNER_ISOLATION`; whether the deployId/level actually exist is an EA-side check.
   - `GET_REGIME_SNAPSHOT` (`getRegimeSnapshot.schema.ts`) — `symbol`, required, the only field.
-    The one app-originated type the bridge **answers itself instead of relaying** — see the Smart
-    Strategy Recommendation Engine below.
+    One of two app-originated types the bridge **answers itself instead of relaying** — see the
+    Smart Strategy Recommendation Engine below.
+  - `GET_AVAILABLE_SYMBOLS` (`getAvailableSymbols.schema.ts`) — no fields; the envelope's own
+    `accountId` (or the lone connected terminal) says whose Market Watch is wanted. The other
+    self-answered type — see Dynamic Symbol Synchronization below.
   - `ENABLE_AUTO_STRATEGY` / `DISABLE_AUTO_STRATEGY` (`enableAutoStrategy.schema.ts` /
     `disableAutoStrategy.schema.ts`) — no fields, same shape as `CANCEL_PENDINGS`/`CLOSE_ALL`/
     `NUKE_ALL`. Dashboard Auto-Strategy toggle: arms/disarms the EA's `g_AutoStrategyActive`, which
@@ -291,6 +294,42 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     (`{ active, timestamp }`), which this bridge caches per `accountId` and replays to newly
     connecting clients the same way it does `ACCOUNT_INFO`/`EMERGENCY_HALT`/`MARKET_REGIME` (see
     `wsServer.ts`'s `lastAutoStrategyStatusByAccount`).
+
+### Dynamic Symbol Synchronization
+
+`src/utils/symbolMapper.ts` makes the app's symbol picker show what the *connected* broker actually
+sells, and makes a symbol the trader picked land on that broker's own spelling.
+
+The EA exports its Market Watch as `MARKET_WATCH_SYMBOLS` (`{ symbols, count, total, truncated,
+timestamp }`) on every fresh connect, and on demand when this bridge sends it a no-payload
+`GET_MARKET_WATCH_SYMBOLS`. The bridge caches each export per `accountId` (`symbolCatalog`), pairs
+every broker name with a canonical id, and replays the enriched form to newly connecting clients
+the same way it does `ACCOUNT_INFO`. `GET_AVAILABLE_SYMBOLS` is answered point-to-point with a
+single `AVAILABLE_SYMBOLS` frame — never relayed to the EA, and answered *instead of* the usual
+`ACK`, same reasoning as `GET_REGIME_SNAPSHOT`. A request against an account with nothing cached is
+still answered immediately (`synced: false`) and additionally triggers one `GET_MARKET_WATCH_SYMBOLS`
+pull, whose result arrives later as an ordinary `MARKET_WATCH_SYMBOLS` broadcast.
+
+Normalization (`normalizeSymbolId`) strips delimited suffixes (`XAUUSD.m`, `EURUSD_i`, `US30.cash`),
+strips undelimited ones only when the remainder is a recognizable instrument (`XAUUSDm` → `XAUUSD`,
+but `PLATINUM` is left intact), and maps names that share no root with their canonical id
+(`GOLD` → `XAUUSD`, `DAX` → `GER40`).
+
+Resolution is deliberately conservative, because a wrong guess means trading the wrong instrument:
+
+| Case | Result |
+|---|---|
+| The request is already in the terminal's Market Watch verbatim | returned unchanged — an exact hit always wins |
+| Case differs only | the terminal's own casing |
+| A canonical id matches one or more Market Watch entries | the plainest spelling (shortest, then lexicographic) |
+| No catalog for that terminal, or nothing matches | returned **unchanged** — never a guess |
+
+Mapping happens at *delivery* (`relay.ts`), not once on receipt, so a Trade Copier broadcast can
+send `XAUUSDm` to one terminal and `GOLD` to the next from a single app-side `XAUUSD`. `wsServer.ts`
+additionally resolves routed (non-broadcast) commands before its own risk guards read
+`payload.symbol`, so the slippage and market-regime checks compare against the same symbol the
+cached tick is for instead of silently failing open. A terminal's catalog is dropped when it
+disconnects.
 
 ### Smart Strategy Recommendation Engine
 

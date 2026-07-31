@@ -12,16 +12,20 @@ import { validateEnvelopeShape, validatePayloadForType } from "../schemas/valida
 import type {
   AccountInfoPayload,
   AutoStrategyStatusPayload,
+  AvailableSymbolsPayload,
   BasketStatusPayload,
   DeployStrategyXPayload,
   DeployStrategyZVwapPayload,
   ExecuteOrderPayload,
   GetRegimeSnapshotPayload,
   MarketRegimePayload,
+  MarketWatchSymbolsBroadcast,
+  MarketWatchSymbolsPayload,
   MessageType,
   TickPayload,
   TradeUpdatePayload,
 } from "../schemas/types";
+import { symbolCatalog, withResolvedSymbol } from "../utils/symbolMapper";
 import { recommendStrategy } from "../analysis/strategyRecommender";
 import {
   checkGridRisk,
@@ -61,6 +65,13 @@ export interface MessageMeta {
 
 export type MessageHandler = (type: MessageType, payload: unknown, meta: MessageMeta) => void;
 
+/**
+ * Asks the EA-facing side to pull a fresh Market Watch export for
+ * `accountId` (every connected terminal when it's undefined). Wired up in
+ * relay.ts; see [WsRelayServer.onSymbolRefreshRequest].
+ */
+export type SymbolRefreshRequester = (accountId: string | undefined) => void;
+
 export class WsRelayServer {
   private readonly httpsServer: HttpsServer;
   private readonly wss: WebSocketServer;
@@ -68,6 +79,7 @@ export class WsRelayServer {
   private readonly nonceCache = new NonceCache(config.hmac.maxSkewMs);
   private heartbeatTimer?: NodeJS.Timeout;
   private messageHandler?: MessageHandler;
+  private symbolRefreshRequester?: SymbolRefreshRequester;
 
   /**
    * The EA only sends ACCOUNT_INFO once, right when it connects (and again
@@ -128,6 +140,18 @@ export class WsRelayServer {
    */
   private readonly lastMarketRegimeByAccount = new Map<string, MarketRegimePayload>();
 
+  /**
+   * Latest MARKET_WATCH_SYMBOLS per account_id (Dynamic Symbol
+   * Synchronization). Replayed to newly connecting clients like
+   * ACCOUNT_INFO so the app's symbol picker is populated the instant it
+   * opens, rather than only after the EA next reconnects -- the EA exports
+   * this once per connect, not periodically. The symbol *names* themselves
+   * additionally live in the shared symbolCatalog (utils/symbolMapper.ts),
+   * which is what resolves canonical ids onto this broker's spelling when a
+   * command is delivered.
+   */
+  private readonly lastMarketWatchByAccount = new Map<string, MarketWatchSymbolsPayload>();
+
   /** Rolling 24h realized-loss ledger backing the daily-loss cap guard (see checkDailyLossLimit). */
   private readonly dailyLossTracker = new DailyRealizedLossTracker();
 
@@ -169,6 +193,17 @@ export class WsRelayServer {
     this.messageHandler = handler;
   }
 
+  /**
+   * Registers how to ask an EA for a fresh Market Watch export. Called only
+   * when a GET_AVAILABLE_SYMBOLS lands on an account with nothing cached --
+   * the answer to *this* request still goes back immediately as an unsynced
+   * AVAILABLE_SYMBOLS; the export the EA sends in response arrives later as
+   * an ordinary MARKET_WATCH_SYMBOLS broadcast.
+   */
+  onSymbolRefreshRequest(handler: SymbolRefreshRequester): void {
+    this.symbolRefreshRequester = handler;
+  }
+
   start(): void {
     this.httpsServer.listen(config.wss.port, () => {
       logger.info("WSS server listening", { port: config.wss.port });
@@ -191,6 +226,15 @@ export class WsRelayServer {
    * multi-account clients can filter/route it to the right account's UI.
    */
   broadcast(type: MessageType, payload: unknown, accountId: string): void {
+    /**
+     * What actually goes on the wire to the app. Identical to `payload` for
+     * every type except MARKET_WATCH_SYMBOLS, whose EA-side form is a bare
+     * list of broker names -- the bridge enriches it with each name's
+     * canonical id below so the app never has to reimplement
+     * utils/symbolMapper.ts's normalization rules in Dart.
+     */
+    let outboundPayload = payload;
+
     if (type === "ACCOUNT_INFO") {
       this.lastAccountInfoByAccount.set(accountId, payload);
       const info = payload as Partial<AccountInfoPayload> | undefined;
@@ -271,8 +315,26 @@ export class WsRelayServer {
       if (typeof status?.active === "boolean" && typeof status.timestamp === "number") {
         this.lastAutoStrategyStatusByAccount.set(accountId, status as AutoStrategyStatusPayload);
       }
+    } else if ((type as string) === "MARKET_WATCH_SYMBOLS") {
+      // Dynamic Symbol Synchronization: same EA-originated-only caveat as
+      // TICK/BASKET_STATUS/MARKET_REGIME above. Feeds the shared
+      // symbolCatalog (which relay.ts resolves outbound command symbols
+      // against) as well as this replay cache.
+      const watch = payload as Partial<MarketWatchSymbolsPayload> | undefined;
+      if (Array.isArray(watch?.symbols)) {
+        const normalized: MarketWatchSymbolsPayload = {
+          symbols: watch.symbols.filter((s): s is string => typeof s === "string"),
+          count: typeof watch.count === "number" ? watch.count : watch.symbols.length,
+          total: typeof watch.total === "number" ? watch.total : watch.symbols.length,
+          truncated: watch.truncated === true,
+          timestamp: typeof watch.timestamp === "number" ? watch.timestamp : Date.now(),
+        };
+        this.lastMarketWatchByAccount.set(accountId, normalized);
+        symbolCatalog.setSymbols(accountId, normalized.symbols);
+        outboundPayload = this.enrichMarketWatch(accountId, normalized);
+      }
     }
-    const message = JSON.stringify({ type, accountId, payload, timestamp: Date.now() });
+    const message = JSON.stringify({ type, accountId, payload: outboundPayload, timestamp: Date.now() });
     for (const socket of this.clients.keys()) {
       if (socket.readyState === WebSocket.OPEN) {
         socket.send(message);
@@ -297,6 +359,16 @@ export class WsRelayServer {
     }
     for (const [accountId, payload] of this.lastAutoStrategyStatusByAccount) {
       socket.send(JSON.stringify({ type: "AUTO_STRATEGY_STATUS", accountId, payload, timestamp: Date.now() }));
+    }
+    for (const [accountId, payload] of this.lastMarketWatchByAccount) {
+      socket.send(
+        JSON.stringify({
+          type: "MARKET_WATCH_SYMBOLS",
+          accountId,
+          payload: this.enrichMarketWatch(accountId, payload),
+          timestamp: Date.now(),
+        })
+      );
     }
 
     socket.on("pong", () => {
@@ -360,6 +432,31 @@ export class WsRelayServer {
     const broadcast = envelope.broadcast === true;
     const accountId = envelope.accountId;
     const accountBalance = accountId ? this.lastBalanceByAccount.get(accountId) : undefined;
+
+    // Dynamic Symbol Synchronization: answered here and now out of the
+    // bridge's own symbol catalog -- no EA round-trip (relay.ts's
+    // forwardedToEa omits it), so the app can refresh its symbol picker on
+    // every open. Handled before the risk guards below for the same reason
+    // GET_REGIME_SNAPSHOT is: it's a read, there is nothing to block. Same
+    // reply-instead-of-ACK stance too, so opening the picker doesn't pop an
+    // "<TYPE> accepted" order toast.
+    if (type === "GET_AVAILABLE_SYMBOLS") {
+      this.sendAvailableSymbols(socket, clientId, accountId);
+      return;
+    }
+
+    // Translate a canonical symbol id (what the app's picker sends after the
+    // trader chose e.g. "XAUUSD" while a different broker was connected)
+    // into this terminal's own spelling, BEFORE the guards below read
+    // payload.symbol -- otherwise the slippage/regime checks would compare
+    // "XAUUSD" against a cached tick for "XAUUSDm" and silently fail open.
+    // A no-op unless this account has exported a Market Watch containing a
+    // confident match; broadcast commands are resolved per-terminal in
+    // relay.ts instead, since one app-side symbol can need a different
+    // spelling on each account.
+    if (!broadcast) {
+      envelope.payload = withResolvedSymbol(type, envelope.payload, accountId ?? this.resolveImplicitSymbolAccountId());
+    }
 
     // Smart Strategy Recommendation Engine: answered here and now, straight
     // out of this bridge's own caches -- no EA round-trip (relay.ts's
@@ -604,6 +701,69 @@ export class WsRelayServer {
   private resolveImplicitRegimeAccountId(): string | undefined {
     const ids = [...this.lastMarketRegimeByAccount.keys()];
     return ids.length === 1 ? ids[0] : undefined;
+  }
+
+  /**
+   * Pairs each exported broker name with its canonical id for the app's
+   * symbol picker (`XAUUSDm` -> `XAUUSD`, `GOLD` -> `XAUUSD`). Reads the
+   * pairing back out of symbolCatalog, which was populated from this same
+   * export moments earlier, so the app and the bridge's own command
+   * resolution can never disagree about what a name canonicalizes to.
+   */
+  private enrichMarketWatch(accountId: string, payload: MarketWatchSymbolsPayload): MarketWatchSymbolsBroadcast {
+    return {
+      ...payload,
+      entries: symbolCatalog.list(accountId).map((entry) => ({ broker: entry.broker, canonical: entry.canonical })),
+    };
+  }
+
+  /** Same single-account convenience as [resolveImplicitRegimeAccountId], keyed on which terminals have exported a Market Watch. */
+  private resolveImplicitSymbolAccountId(): string | undefined {
+    const ids = symbolCatalog.accountIds();
+    return ids.length === 1 ? ids[0] : undefined;
+  }
+
+  /**
+   * Builds and sends the one-shot AVAILABLE_SYMBOLS reply to a
+   * GET_AVAILABLE_SYMBOLS. Point-to-point to the asking socket only, same
+   * reasoning as [sendRegimeSnapshot]: it answers one client's question
+   * about one terminal's Market Watch.
+   *
+   * An account with no cached export yet is answered with an empty,
+   * `synced: false` list rather than silence -- the app needs to be able to
+   * tell "this broker genuinely has no symbols" (impossible) from "MT5
+   * hasn't reported in yet" (the real case) to show the right empty state.
+   */
+  private sendAvailableSymbols(socket: WebSocket, clientId: string, accountId: string | undefined): void {
+    const resolvedAccountId = accountId ?? this.resolveImplicitSymbolAccountId();
+    const symbols = resolvedAccountId ? symbolCatalog.list(resolvedAccountId) : [];
+    const cached = resolvedAccountId ? this.lastMarketWatchByAccount.get(resolvedAccountId) : undefined;
+
+    const payload: AvailableSymbolsPayload = {
+      accountId: resolvedAccountId ?? null,
+      symbols: symbols.map((entry) => ({ broker: entry.broker, canonical: entry.canonical })),
+      synced: Boolean(resolvedAccountId && symbolCatalog.hasCatalog(resolvedAccountId)),
+      truncated: cached?.truncated ?? false,
+      timestamp: Date.now(),
+    };
+
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(
+        JSON.stringify({ type: "AVAILABLE_SYMBOLS", accountId: resolvedAccountId, payload, timestamp: Date.now() })
+      );
+    }
+    logger.debug("Answered GET_AVAILABLE_SYMBOLS", {
+      clientId,
+      accountId: resolvedAccountId,
+      count: payload.symbols.length,
+      synced: payload.synced,
+    });
+
+    // Nothing cached for this account: pull a fresh export so the picker
+    // fills in shortly (as a MARKET_WATCH_SYMBOLS broadcast) even if the
+    // EA's own on-connect export never made it. The reply above already
+    // went out unsynced -- this doesn't block or amend it.
+    if (!payload.synced) this.symbolRefreshRequester?.(resolvedAccountId);
   }
 
   private sendAck(socket: WebSocket, type: MessageType): void {

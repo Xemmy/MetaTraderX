@@ -18,6 +18,7 @@ export type MessageType =
   | "MODIFY_SL_TP"
   | "SET_RUNNER_ISOLATION"
   | "GET_REGIME_SNAPSHOT"
+  | "GET_AVAILABLE_SYMBOLS"
   | "RESET_ZONE"
   | "ENABLE_AUTO_STRATEGY"
   | "DISABLE_AUTO_STRATEGY";
@@ -404,5 +405,69 @@ export interface DisableAutoStrategyPayload {}
  */
 export interface AutoStrategyStatusPayload {
   active: boolean;
+  timestamp: number;
+}
+
+/**
+ * EA->bridge->app only (BridgeEA.mq5's SendMarketWatchSymbols), not
+ * app-originated -- not part of MessageType/payloadValidators, same as
+ * TickPayload/MarketRegimePayload above. Every symbol currently in that
+ * terminal's Market Watch, exported on each fresh EA connect and whenever
+ * the bridge asks with GET_MARKET_WATCH_SYMBOLS. The bridge caches it per
+ * account_id (utils/symbolMapper.ts's symbolCatalog) to answer the app's
+ * GET_AVAILABLE_SYMBOLS and to translate canonical symbol ids on outgoing
+ * commands into whatever this broker actually calls the instrument.
+ */
+export interface MarketWatchSymbolsPayload {
+  symbols: string[];
+  /** How many entries this message carries -- equals `total` unless the Market Watch exceeded the EA's export cap. */
+  count: number;
+  /** SymbolsTotal(true) as the EA saw it, before any truncation. */
+  total: number;
+  /** True when the Market Watch was larger than the EA's per-message cap and this list is a prefix of it. */
+  truncated: boolean;
+  timestamp: number;
+}
+
+/**
+ * What the app actually receives for MARKET_WATCH_SYMBOLS: the EA's own
+ * payload plus `entries`, which pairs every broker name with its canonical
+ * id. Added by the bridge (wsServer.ts's enrichMarketWatch) rather than
+ * shipped by the EA so the normalization rules live in exactly one place --
+ * utils/symbolMapper.ts -- instead of being reimplemented in MQL5 and Dart.
+ */
+export interface MarketWatchSymbolsBroadcast extends MarketWatchSymbolsPayload {
+  entries: { broker: string; canonical: string }[];
+}
+
+/**
+ * App->bridge only, answered by the bridge itself out of its symbol catalog
+ * -- never forwarded to the EA (relay.ts's forwardedToEa omits it), same
+ * read-only stance as GET_REGIME_SNAPSHOT. No fields: the requesting
+ * envelope's `accountId` (or the lone connected terminal) already says whose
+ * Market Watch is being asked for.
+ */
+export interface GetAvailableSymbolsPayload {}
+
+/**
+ * Bridge->app reply to GET_AVAILABLE_SYMBOLS (Dynamic Symbol
+ * Synchronization). Sent point-to-point to the requesting socket only, like
+ * REGIME_SNAPSHOT -- each client may be looking at a different account, and
+ * one account's Market Watch is meaningless to the others.
+ */
+export interface AvailableSymbolsPayload {
+  /** Which terminal's Market Watch this describes; null when no single account could be resolved. */
+  accountId: string | null;
+  /**
+   * One entry per Market Watch symbol: `broker` is the exact spelling to
+   * trade with, `canonical` its broker-independent id (both `XAUUSDm` and
+   * `GOLD` canonicalize to `XAUUSD`) for grouping and for matching a symbol
+   * the trader picked while a different broker was connected.
+   */
+  symbols: { broker: string; canonical: string }[];
+  /** False when no EA has exported a Market Watch for this account yet -- the app shows its "waiting for MT5" empty state rather than an empty picker. */
+  synced: boolean;
+  /** Mirrors MarketWatchSymbolsPayload.truncated for the cached export this was built from. */
+  truncated: boolean;
   timestamp: number;
 }

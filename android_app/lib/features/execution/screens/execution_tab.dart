@@ -9,6 +9,7 @@ import '../../../core/utils/order_validation.dart';
 import '../../../core/utils/price_points_converter.dart';
 import '../../../core/utils/risk_calculator.dart';
 import '../../../core/utils/tranche_splitter.dart';
+import '../../../widgets/symbol_selector_widget.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/state/dashboard_notifier.dart';
 import '../../dashboard/state/dashboard_state.dart';
@@ -306,7 +307,6 @@ class _MarketOrderTab extends ConsumerStatefulWidget {
 
 class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _symbolController;
   final _slController = TextEditingController();
   final _tpController = TextEditingController();
   final _commentController = TextEditingController();
@@ -315,6 +315,12 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
   _DistanceMode _mode = _DistanceMode.pips;
   late double _riskPercent;
   bool _broadcast = false;
+
+  /// Broker spelling chosen in the symbol picker (Dynamic Symbol
+  /// Synchronization). Seeded from the EA's own attached chart symbol, which
+  /// is by definition a name this broker uses.
+  String _symbol = '';
+  String? _symbolError;
   String? _submitError;
   bool _submitting = false;
 
@@ -322,16 +328,14 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
   void initState() {
     super.initState();
     final state = ref.read(dashboardProvider);
-    _symbolController = TextEditingController(text: state.symbolInfo?.name ?? '');
+    _symbol = state.symbolInfo?.name ?? '';
     _riskPercent = state.riskPresetPercent;
-    _symbolController.addListener(() => setState(() {}));
     // Drives the Order Summary card's real-time recompute as the trader types.
     _slController.addListener(() => setState(() {}));
   }
 
   @override
   void dispose() {
-    _symbolController.dispose();
     _slController.dispose();
     _tpController.dispose();
     _commentController.dispose();
@@ -344,7 +348,7 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
     final state = ref.read(dashboardProvider);
     final symbolInfo = state.symbolInfo;
     final tick = state.latestTick;
-    final typed = _symbolController.text.trim();
+    final typed = _symbol.trim();
     if (symbolInfo == null || tick == null || typed.isEmpty) return null;
     if (symbolInfo.name.toUpperCase() != typed.toUpperCase()) return null;
     if (tick.symbol.toUpperCase() != typed.toUpperCase()) return null;
@@ -468,11 +472,13 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
                   style: TextStyle(fontStyle: FontStyle.italic),
                 ),
               ),
-            TextFormField(
-              controller: _symbolController,
-              textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(labelText: 'Symbol', hintText: 'e.g. EURUSD'),
-              validator: (value) => (value == null || value.trim().isEmpty) ? 'Symbol is required' : null,
+            SymbolSelectorWidget(
+              selected: _symbol.isEmpty ? const [] : [_symbol],
+              errorText: _symbolError,
+              onSelectionChanged: (symbols) => setState(() {
+                _symbol = symbols.isEmpty ? '' : symbols.first;
+                _symbolError = null;
+              }),
             ),
             const SizedBox(height: 16),
             SegmentedButton<OrderSide>(
@@ -633,12 +639,17 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
     setState(() => _submitError = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    // Not uppercased: many brokers (Exness in particular) suffix symbol
-    // names with a case-sensitive marker (e.g. "XAUUSDm") and SymbolSelect
-    // on the EA side is case-sensitive, so forcing case here would make a
-    // perfectly valid symbol unresolvable and reject the order with
-    // "unknown symbol".
-    final symbol = _symbolController.text.trim();
+    // Sent exactly as the terminal spells it (never uppercased): SymbolSelect
+    // on the EA side is case-sensitive, so a broker's "XAUUSDm" must stay
+    // "XAUUSDm". The picker hands back the Market Watch entry verbatim,
+    // which is precisely why it replaced the old free-text field.
+    final symbol = _symbol.trim();
+    // The symbol picker isn't a FormField, so its "required" check lives
+    // here rather than in the Form's validate() sweep above.
+    if (symbol.isEmpty) {
+      setState(() => _symbolError = 'Symbol is required');
+      return;
+    }
     final slInput = double.parse(_slController.text.trim());
     final tpText = _tpController.text.trim();
     final tpInput = tpText.isEmpty ? null : double.parse(tpText);

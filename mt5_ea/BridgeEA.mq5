@@ -39,7 +39,11 @@
 //                 confirms g_AutoStrategyActive's current state back to
 //                 Android after every ENABLE_AUTO_STRATEGY/
 //                 DISABLE_AUTO_STRATEGY this EA processes -- see
-//                 HandleSetAutoStrategy/SendAutoStrategyStatus).
+//                 HandleSetAutoStrategy/SendAutoStrategyStatus),
+//                 MARKET_WATCH_SYMBOLS (Dynamic Symbol Synchronization: the
+//                 names of every symbol currently in this terminal's Market
+//                 Watch, sent on each fresh connect and on demand -- see
+//                 SendMarketWatchSymbols).
 //   - Inbound   : EXECUTE_ORDER (envelope carries the app's `timestamp` as
 //                 t_mobile_sent and the bridge's own `tVpsReceivedMs`, both
 //                 optional/backward-compatible), CLOSE_POSITION (manual
@@ -60,7 +64,10 @@
 //                 distance), PANIC_BREAKEVEN (force-locks every currently-
 //                 winning position to its own fee-inclusive breakeven right
 //                 now, bypassing GlobalBreakevenManager's threshold arming) --
-//                 all forwarded here from Android by the bridge. PING is a
+//                 all forwarded here from Android by the bridge.
+//                 GET_MARKET_WATCH_SYMBOLS is bridge-originated (not from the
+//                 app): a no-payload request for a fresh Market Watch export,
+//                 answered with MARKET_WATCH_SYMBOLS. PING is a
 //                 lightweight heartbeat the bridge sends every
 //                 config.heartbeat.intervalMs (vps_bridge/src/tcp/tcpBridge.ts,
 //                 default 3s) to every connected terminal; this EA answers
@@ -459,6 +466,10 @@ int OnInit()
    {
       SendInit();
       SendAccountInfo();
+      // Dynamic Symbol Synchronization: hand the bridge this terminal's
+      // Market Watch up front so the app's symbol picker is populated the
+      // moment it connects, without having to ask for it first.
+      SendMarketWatchSymbols();
    }
 
    EventSetMillisecondTimer(MathMax(InpSocketPollMs, 10));
@@ -801,6 +812,7 @@ void TryReconnect()
       g_reconnectDelayMs = InpReconnectBaseMs;
       SendInit();
       SendAccountInfo();
+      SendMarketWatchSymbols(); // same fresh-connect handshake as OnInit
    }
    else
    {
@@ -1066,6 +1078,14 @@ void HandleIncomingMessage(const string &line)
    else if(type == "DISABLE_AUTO_STRATEGY")
    {
       HandleSetAutoStrategy(false);
+   }
+   else if(type == "GET_MARKET_WATCH_SYMBOLS")
+   {
+      // Dynamic Symbol Synchronization: the bridge asks for a fresh export
+      // whenever it registers this terminal (relay.ts's onTerminalConnected)
+      // or its cache is empty when the app asks for the picker list. No
+      // payload -- the type alone is the request, same as CANCEL_PENDINGS.
+      SendMarketWatchSymbols();
    }
    // Other message types are not consumed by the EA and are ignored.
 }
@@ -1902,6 +1922,69 @@ string BuildEnvelope(string type, string payloadJson)
 void SendAccountInfo()
 {
    SendLine(BuildEnvelope("ACCOUNT_INFO", BuildAccountInfoJson()));
+}
+
+// Hard cap on how many Market Watch entries one MARKET_WATCH_SYMBOLS message
+// carries. A Market Watch list is user-curated and realistically holds a few
+// dozen symbols, but a terminal with "Show All" toggled on can hold well over
+// a thousand -- building that into a single JSON line would be a multi-hundred
+// kilobyte string concatenation on the timer thread. Truncating is the safe
+// failure mode: the app's symbol picker shows the first N and flags the list
+// as truncated rather than the EA stalling.
+#define MARKET_WATCH_SYMBOL_LIMIT 512
+
+// Dynamic Symbol Synchronization: exports every symbol currently in this
+// terminal's Market Watch so the Android app's symbol picker can offer the
+// broker's *actual* instrument names (Exness "XAUUSDm", ICMarkets "XAUUSD.a",
+// "GOLD", ...) instead of making the trader type one and hope SymbolSelect
+// resolves it. Sent on every fresh connect (OnInit/TryReconnect, right after
+// ACCOUNT_INFO) and on demand whenever the bridge asks with
+// GET_MARKET_WATCH_SYMBOLS -- see vps_bridge/src/utils/symbolMapper.ts for the
+// normalization this list feeds.
+//
+// Read-only: SymbolsTotal/SymbolName only enumerate, nothing here selects,
+// modifies or trades a symbol. Never called from OnTick (CLAUDE.md's <10ms
+// tick budget) -- only from the connect path and the bridge's explicit request.
+void SendMarketWatchSymbols()
+{
+   int  total     = SymbolsTotal(true); // true = Market Watch only, not the full broker catalogue
+   int  sent      = 0;
+   bool truncated = false;
+   string symbolList = "";
+
+   for(int i = 0; i < total; i++)
+   {
+      if(sent >= MARKET_WATCH_SYMBOL_LIMIT)
+      {
+         // Flagged off the cap specifically, not off `total != sent`: a
+         // blank name skipped below is a gap, not a truncation.
+         truncated = true;
+         break;
+      }
+      string sym = SymbolName(i, true);
+      if(StringLen(sym) == 0)
+         continue;
+      if(sent > 0)
+         symbolList += ",";
+      symbolList += "\"" + JsonEscape(sym) + "\"";
+      sent++;
+   }
+
+   // The symbol array is concatenated rather than passed through
+   // StringFormat: it can run to several kilobytes on a large Market Watch,
+   // and there is no reason to push that through a format-string buffer.
+   string payload = "{\"symbols\":[" + symbolList + "]"
+                     + StringFormat(",\"count\":%d,\"total\":%d,\"truncated\":%s,\"timestamp\":%d}",
+                                    sent, total, truncated ? "true" : "false", EpochMillis());
+
+   if(!SendLine(BuildEnvelope("MARKET_WATCH_SYMBOLS", payload)))
+      return;
+
+   if(truncated)
+      PrintFormat("BridgeEA: MARKET_WATCH_SYMBOLS sent %d of %d symbol(s) - Market Watch exceeds the %d cap",
+                  sent, total, MARKET_WATCH_SYMBOL_LIMIT);
+   else
+      PrintFormat("BridgeEA: MARKET_WATCH_SYMBOLS sent %d symbol(s)", sent);
 }
 
 // Phase RISK: fired once by CheckEquityKillSwitch the instant the hard

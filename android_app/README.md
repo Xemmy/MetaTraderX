@@ -16,6 +16,7 @@ lib/
     background/  # BackgroundKeepAliveService (Android foreground service)
     models/      # wire types mirroring vps_bridge's JSON schemas
     utils/       # RiskCalculator, TrancheSplitter
+  widgets/       # cross-feature widgets (SymbolSelectorWidget)
   features/
     onboarding/
       screens/     # SetupScreen (first-run + reconfigure)
@@ -47,6 +48,25 @@ The broker profile (Exness/FTMO/JustMarkets) is *not* selected manually --
 it's auto-detected from the MT5 EA's `ACCOUNT_INFO.broker` field once
 connected (`BrokerProfile.fromAccountCompany`), shown as "Waiting for
 account..." until then.
+
+## Symbol selection
+
+Symbols are picked, not typed (`widgets/symbol_selector_widget.dart`). MQL5's
+`SymbolSelect` is literal and case-sensitive, so a typed `XAUUSD` on a broker
+that calls it `XAUUSDm` was simply rejected by the EA -- and the trader only
+found out after submitting. The picker instead lists the connected terminal's
+actual Market Watch, pushed by the EA as `MARKET_WATCH_SYMBOLS` on connect and
+refreshed on demand via `GET_AVAILABLE_SYMBOLS` (see `vps_bridge/README.md`'s
+Dynamic Symbol Synchronization), and sends the broker's own spelling verbatim.
+
+It offers a search field, the `All / FX Majors / FX Minors / Metals & Energy /
+Indices` preset chips (a filter over `core/models/symbol_category.dart`'s
+canonical-id buckets -- these carry no trading meaning), single- or
+multi-select, and dismissible chips for what's chosen. A chosen symbol carries
+a green tick once the terminal has confirmed it carries that instrument, and a
+warning badge when it hasn't -- including symbols reached through the sheet's
+free-text fallback, which exists so a terminal that hasn't reported its Market
+Watch yet can't lock the trader out of placing an order entirely.
 
 ## Background connection keep-alive
 

@@ -194,6 +194,16 @@ class WebSocketService {
     return _sendSigned('GET_REGIME_SNAPSHOT', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a GET_AVAILABLE_SYMBOLS envelope (Dynamic Symbol
+  /// Synchronization): asks the bridge which symbols the connected MT5
+  /// terminal actually carries in its Market Watch. No fields -- the
+  /// envelope's `accountId` already says whose list is wanted. Read-only and
+  /// answered by the bridge from its own cache (never relayed to MT5), so
+  /// it's cheap enough to fire every time the symbol picker opens. The reply
+  /// arrives asynchronously as an AVAILABLE_SYMBOLS message on [messages].
+  bool sendGetAvailableSymbols({String? accountId}) =>
+      _sendSigned('GET_AVAILABLE_SYMBOLS', const <String, Object?>{}, accountId: accountId);
+
   /// Signs and sends a RESET_ZONE envelope: manually clears the EA's Zone
   /// Exhaustion Guard state for one grid level or (with `level` omitted)
   /// every currently-exhausted level in that grid, re-arming a fresh order

@@ -2,6 +2,7 @@ import type { WsRelayServer } from "./ws/wsServer";
 import type { TcpBridgeServer } from "./tcp/tcpBridge";
 import { createLogger } from "./logger";
 import type { MessageType } from "./schemas/types";
+import { symbolCatalog, withResolvedSymbol } from "./utils/symbolMapper";
 
 const logger = createLogger("relay");
 
@@ -21,9 +22,10 @@ interface EaEnvelope {
  *     routed there (single-account setups don't need to specify it).
  */
 export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): void {
-  // GET_REGIME_SNAPSHOT is absent by design: wsServer.ts answers it from
-  // its own cache and returns before ever reaching this handler, so the EA
-  // never sees a pre-trade analysis request.
+  // GET_REGIME_SNAPSHOT and GET_AVAILABLE_SYMBOLS are absent by design:
+  // wsServer.ts answers both from its own caches and returns before ever
+  // reaching this handler, so the EA never sees a pre-trade analysis
+  // request or a symbol-picker refresh.
   const forwardedToEa: MessageType[] = [
     "EXECUTE_ORDER",
     "CLOSE_POSITION",
@@ -55,10 +57,25 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
     // tVpsReceivedMs is Phase 7's t_vps_received hop -- the EA reads it (and
     // the envelope's own `timestamp`, t_mobile_sent) only off EXECUTE_ORDER,
     // but it's harmless to include on every forwarded type.
-    const message = { type, payload, timestamp: meta.timestamp, tVpsReceivedMs: meta.vpsReceivedMs };
+    //
+    // `payload` is symbol-resolved per destination rather than once up
+    // front (Dynamic Symbol Synchronization): during a Trade Copier
+    // broadcast the same "XAUUSD" can legitimately need to go out as
+    // "XAUUSDm" to one terminal and "GOLD" to the next. A no-op for
+    // symbol-less commands and for any terminal with no Market Watch
+    // export or no confident match -- see utils/symbolMapper.ts.
+    const buildMessage = (targetAccountId: string | undefined) => ({
+      type,
+      payload: withResolvedSymbol(type, payload, targetAccountId),
+      timestamp: meta.timestamp,
+      tVpsReceivedMs: meta.vpsReceivedMs,
+    });
 
     if (meta.broadcast) {
-      const count = tcpBridge.broadcastToAll(message);
+      let count = 0;
+      for (const targetAccountId of tcpBridge.listAccountIds()) {
+        if (tcpBridge.sendToAccount(targetAccountId, buildMessage(targetAccountId))) count++;
+      }
       logger.info(`Broadcast ${type} to ${count} terminal(s) (Trade Copier)`, { clientId: meta.clientId });
       return;
     }
@@ -72,7 +89,7 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
       return;
     }
 
-    const delivered = tcpBridge.sendToAccount(accountId, message);
+    const delivered = tcpBridge.sendToAccount(accountId, buildMessage(accountId));
     if (!delivered) {
       logger.error(`Failed to deliver ${type}: terminal ${accountId} not connected`, { clientId: meta.clientId });
     }
@@ -86,12 +103,37 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
     }
   });
 
+  // Dynamic Symbol Synchronization backstop: the EA exports its Market Watch
+  // unprompted right after INIT, so the cache is normally warm by the time
+  // the app opens its symbol picker. This covers the cases where it isn't --
+  // an export dropped by a link flap mid-handshake, or an older EA build that
+  // only answers on request. Fired only when wsServer actually finds the
+  // cache empty for the account being asked about (never on every connect,
+  // which would put a message ahead of the first real command on every fresh
+  // socket). Read-only: BridgeEA.mq5 answers with one MARKET_WATCH_SYMBOLS
+  // line and nothing else.
+  wsServer.onSymbolRefreshRequest((accountId) => {
+    const request = { type: "GET_MARKET_WATCH_SYMBOLS", payload: {} };
+    if (accountId) {
+      tcpBridge.sendToAccount(accountId, request);
+      return;
+    }
+    // No single account resolved (several terminals, none named): ask them
+    // all, since each one's answer is cached under its own account_id.
+    tcpBridge.broadcastToAll(request);
+  });
+
   tcpBridge.onTerminalConnected((accountId, broker) => {
     logger.info("Terminal registered", { accountId, broker, activeTerminals: tcpBridge.listAccountIds().length });
   });
 
   tcpBridge.onTerminalDisconnected((accountId) => {
     logger.info("Terminal unregistered", { accountId, activeTerminals: tcpBridge.listAccountIds().length });
+    // Drop the cached Market Watch with the terminal that owned it: a
+    // reconnecting EA re-exports on INIT, and a terminal that's gone should
+    // not keep answering the app's symbol picker with a stale list (the
+    // trader may have swapped which account is attached).
+    symbolCatalog.clear(accountId);
   });
 }
 

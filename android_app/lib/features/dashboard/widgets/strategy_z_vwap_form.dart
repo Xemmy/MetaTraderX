@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../widgets/symbol_selector_widget.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
 import 'feature_info_icon.dart';
@@ -28,19 +29,24 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
   static const _defaultTimeExitCandles = 5;
 
   final _formKey = GlobalKey<FormState>();
-  final _symbolController = TextEditingController(text: 'XAUUSD');
   final _atrMultiplierController = TextEditingController(text: _defaultAtrMultiplier.toString());
   final _timeExitCandlesController = TextEditingController(text: _defaultTimeExitCandles.toString());
 
+  /// Broker spelling chosen in the symbol picker (Dynamic Symbol
+  /// Synchronization). Empty until the trader picks one -- the old default
+  /// of pre-filling "XAUUSD" is gone deliberately: on a broker that calls it
+  /// "XAUUSDm" or "GOLD" that default was simply wrong, and a wrong default
+  /// is worse than an empty required field.
+  String _symbol = '';
   double _totalRiskPercent = 1.0;
   bool _broadcast = false;
   bool _warningAcknowledged = false;
+  String? _symbolError;
   String? _submitError;
   bool _submitting = false;
 
   @override
   void dispose() {
-    _symbolController.dispose();
     _atrMultiplierController.dispose();
     _timeExitCandlesController.dispose();
     super.dispose();
@@ -50,7 +56,7 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
   /// instrument this strategy was built for -- gates the warning overlay's
   /// acknowledgement gate (a EURUSD deploy still works, it just isn't
   /// nagged about XAUUSD-specific volatility).
-  bool get _isXauSymbol => _symbolController.text.trim().toUpperCase().startsWith('XAU');
+  bool get _isXauSymbol => _symbol.trim().toUpperCase().startsWith('XAU');
 
   /// Live bid/ask for the typed symbol -- only ever available when it
   /// matches the EA's own attached chart symbol, same limitation every
@@ -59,7 +65,7 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
     final state = ref.read(dashboardProvider);
     final symbolInfo = state.symbolInfo;
     final tick = state.latestTick;
-    final typed = _symbolController.text.trim();
+    final typed = _symbol.trim();
     if (symbolInfo == null || tick == null || typed.isEmpty) return null;
     if (symbolInfo.name.toUpperCase() != typed.toUpperCase()) return null;
     if (tick.symbol.toUpperCase() != typed.toUpperCase()) return null;
@@ -81,12 +87,16 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
           padding: const EdgeInsets.all(16),
           children: [
             if (market != null) MarketPreview(bid: market.bid, ask: market.ask),
-            TextFormField(
-              controller: _symbolController,
-              textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(labelText: 'Symbol', hintText: 'e.g. XAUUSD'),
-              validator: (value) => (value == null || value.trim().isEmpty) ? 'Symbol is required' : null,
-              onChanged: (_) => setState(() => _warningAcknowledged = false),
+            SymbolSelectorWidget(
+              selected: _symbol.isEmpty ? const [] : [_symbol],
+              errorText: _symbolError,
+              onSelectionChanged: (symbols) => setState(() {
+                _symbol = symbols.isEmpty ? '' : symbols.first;
+                _symbolError = null;
+                // A different instrument is a different risk picture, so the
+                // XAUUSD volatility acknowledgement has to be re-given.
+                _warningAcknowledged = false;
+              }),
             ),
             if (_isXauSymbol) ...[
               const SizedBox(height: 16),
@@ -167,7 +177,7 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
                     Text('Deploy Summary', style: Theme.of(context).textTheme.titleMedium),
                     const SizedBox(height: 8),
                     Text(
-                      'Arms a standing watcher on ${_symbolController.text.trim().isEmpty ? '(symbol)' : _symbolController.text.trim()} '
+                      'Arms a standing watcher on ${_symbol.trim().isEmpty ? '(symbol)' : _symbol.trim()} '
                       '-- the EA fades every qualifying VWAP band breakout automatically until you close the position or restart the EA. '
                       'There is no fixed lot size shown here: it\'s computed by the EA at signal time from the risk % above.',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
@@ -215,10 +225,13 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
     setState(() => _submitError = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    // Not uppercased: many brokers suffix symbol names with a case-sensitive
-    // marker (e.g. "XAUUSDm") and SymbolSelect on the EA side is
-    // case-sensitive -- see execution_tab.dart's identical comment.
-    final symbol = _symbolController.text.trim();
+    // The symbol picker isn't a FormField, so its "required" check lives
+    // here rather than in the Form's validate() sweep above.
+    final symbol = _symbol.trim();
+    if (symbol.isEmpty) {
+      setState(() => _symbolError = 'Symbol is required');
+      return;
+    }
     final atrMultiplier = double.parse(_atrMultiplierController.text.trim());
     final timeExitCandles = int.parse(_timeExitCandlesController.text.trim());
 

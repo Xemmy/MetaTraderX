@@ -102,6 +102,14 @@ void main() {
     await tester.tap(find.text('Execution'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Execution'), findsOneWidget);
+    // Same below-the-fold situation the Positions branch below describes:
+    // the Order Breakdown card sits under the tab bar, the recommendation
+    // card and the symbol picker, far enough down that the sliver hasn't
+    // built it on first pump. Scroll to it the way execution_tab_test.dart's
+    // own scrollToOrderBreakdown helper does rather than weakening the
+    // assertion -- this test is here to prove the tab really rendered.
+    await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+    await tester.pumpAndSettle();
     expect(find.text('Order Breakdown', skipOffstage: false), findsOneWidget);
 
     await tester.tap(find.text('Positions'));

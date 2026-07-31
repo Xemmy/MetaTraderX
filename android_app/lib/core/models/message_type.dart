@@ -18,7 +18,18 @@ enum MessageType {
   /// g_AutoStrategyActive state, sent once after every
   /// ENABLE_AUTO_STRATEGY/DISABLE_AUTO_STRATEGY it processes (and cached by
   /// the bridge, replayed on connect like ACCOUNT_INFO/EMERGENCY_HALT).
-  autoStrategyStatus('AUTO_STRATEGY_STATUS');
+  autoStrategyStatus('AUTO_STRATEGY_STATUS'),
+
+  /// Dynamic Symbol Synchronization: the connected terminal's Market Watch,
+  /// pushed unprompted by the EA on every connect (and replayed by the
+  /// bridge to each newly connecting client, like ACCOUNT_INFO).
+  marketWatchSymbols('MARKET_WATCH_SYMBOLS'),
+
+  /// The bridge's point-to-point reply to a GET_AVAILABLE_SYMBOLS request --
+  /// same catalog as [marketWatchSymbols], but pulled on demand rather than
+  /// waiting for the EA's next connect. Not an EA broadcast, same as
+  /// [regimeSnapshot].
+  availableSymbols('AVAILABLE_SYMBOLS');
 
   const MessageType(this.wireValue);
 

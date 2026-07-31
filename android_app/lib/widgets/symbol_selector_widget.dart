@@ -1,0 +1,473 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../core/models/broker_symbol.dart';
+import '../core/models/symbol_category.dart';
+import '../features/dashboard/providers/dashboard_providers.dart';
+
+/// Dynamic Symbol Synchronization: replaces the free-text "Symbol" fields
+/// the deployment/execution forms used to carry.
+///
+/// Typing a symbol by hand was the single most failure-prone input in the
+/// app: MQL5's `SymbolSelect` is literal and case-sensitive, so `XAUUSD` on
+/// an Exness account (`XAUUSDm`) is simply rejected by the EA, and the
+/// trader only finds out after submitting. This picker instead lists what
+/// the connected terminal actually carries -- pushed by the EA as
+/// MARKET_WATCH_SYMBOLS on connect, refreshed on demand via
+/// GET_AVAILABLE_SYMBOLS -- and sends the broker's own spelling verbatim.
+///
+/// [selected] and the values handed back through [onSelectionChanged] are
+/// always broker spellings, never canonical ids: they go straight onto the
+/// wire. (The bridge would map a canonical id for us, but there is no reason
+/// to make it guess when the exact name is right here.)
+///
+/// Free text is still reachable through the sheet's "use it anyway" row --
+/// see [_SymbolPickerSheet]. Without it, a trader whose EA hasn't reported
+/// its Market Watch yet would be unable to place an order at all, which is a
+/// worse failure than an unverified symbol.
+class SymbolSelectorWidget extends ConsumerStatefulWidget {
+  const SymbolSelectorWidget({
+    super.key,
+    required this.selected,
+    required this.onSelectionChanged,
+    this.multiSelect = false,
+    this.label = 'Symbol',
+    this.errorText,
+    this.enabled = true,
+  });
+
+  /// Currently chosen broker symbols. Single-select callers pass at most one.
+  final List<String> selected;
+
+  /// Fires with the full new selection every time it changes -- a pick, a
+  /// chip dismissal, or a sheet confirmation.
+  final ValueChanged<List<String>> onSelectionChanged;
+
+  /// Multi-select shows checkboxes and keeps the sheet open between picks;
+  /// single-select picks one and closes immediately.
+  final bool multiSelect;
+
+  final String label;
+  final String? errorText;
+  final bool enabled;
+
+  @override
+  ConsumerState<SymbolSelectorWidget> createState() => _SymbolSelectorWidgetState();
+}
+
+class _SymbolSelectorWidgetState extends ConsumerState<SymbolSelectorWidget> {
+  SymbolCategory _category = SymbolCategory.all;
+
+  @override
+  Widget build(BuildContext context) {
+    final catalog = ref.watch(dashboardProvider.select((s) => s.symbolCatalog));
+    final theme = Theme.of(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _CategoryChipRow(
+          active: _category,
+          enabled: widget.enabled,
+          onSelected: (category) {
+            setState(() => _category = category);
+            // One tap: pick a category and land straight in the picker
+            // already filtered to it, rather than tap-chip-then-tap-field.
+            _openPicker(context, catalog, initialCategory: category);
+          },
+        ),
+        const SizedBox(height: 8),
+        InkWell(
+          key: const ValueKey('symbol-selector-field'),
+          onTap: widget.enabled ? () => _openPicker(context, catalog, initialCategory: _category) : null,
+          borderRadius: BorderRadius.circular(4),
+          child: InputDecorator(
+            decoration: InputDecoration(
+              labelText: widget.label,
+              errorText: widget.errorText,
+              enabled: widget.enabled,
+              suffixIcon: const Icon(Icons.arrow_drop_down),
+              helperText: catalog.synced
+                  ? (widget.multiSelect ? 'Tap to add or remove symbols' : 'Tap to choose a symbol')
+                  : 'Waiting for MT5 to report its Market Watch',
+            ),
+            isEmpty: widget.selected.isEmpty,
+            child: widget.selected.isEmpty
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        for (final symbol in widget.selected)
+                          _SelectedSymbolChip(
+                            symbol: symbol,
+                            // Green tick only once the terminal has actually
+                            // confirmed it carries this instrument; anything
+                            // unverified is flagged, never quietly blessed.
+                            verified: catalog.contains(symbol),
+                            catalogSynced: catalog.synced,
+                            onRemoved: widget.enabled ? () => _remove(symbol) : null,
+                          ),
+                      ],
+                    ),
+                  ),
+          ),
+        ),
+        if (widget.selected.any((s) => catalog.synced && !catalog.contains(s)))
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'Highlighted symbols are not in this broker\'s Market Watch -- the EA will reject them unless you add them in MT5.',
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
+            ),
+          ),
+      ],
+    );
+  }
+
+  void _remove(String symbol) {
+    widget.onSelectionChanged(widget.selected.where((s) => s != symbol).toList());
+  }
+
+  Future<void> _openPicker(
+    BuildContext context,
+    SymbolCatalog catalog, {
+    required SymbolCategory initialCategory,
+  }) async {
+    // Refresh on open: the EA only pushes its Market Watch on connect, so a
+    // symbol the trader added in MT5 since then would otherwise be missing
+    // until the next reconnect. Fire-and-forget -- the sheet renders from
+    // whatever is already cached and rebuilds if a fresher list lands.
+    ref.read(dashboardProvider.notifier).requestAvailableSymbols();
+
+    final result = await showModalBottomSheet<List<String>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) => _SymbolPickerSheet(
+        initiallySelected: widget.selected,
+        multiSelect: widget.multiSelect,
+        initialCategory: initialCategory,
+      ),
+    );
+
+    if (result != null) widget.onSelectionChanged(result);
+  }
+}
+
+/// The `[ All ] [ FX Majors ] [ FX Minors ] [ Metals & Energy ] [ Indices ]`
+/// preset row. Purely a filter over the list below -- see [SymbolCategory].
+class _CategoryChipRow extends StatelessWidget {
+  const _CategoryChipRow({required this.active, required this.onSelected, this.enabled = true});
+
+  final SymbolCategory active;
+  final ValueChanged<SymbolCategory> onSelected;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final category in SymbolCategory.values) ...[
+            ChoiceChip(
+              key: ValueKey('symbol-category-${category.name}'),
+              label: Text(category.label),
+              selected: category == active,
+              onSelected: enabled ? (_) => onSelected(category) : null,
+            ),
+            const SizedBox(width: 8),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// A chosen symbol as a compact, dismissible chip -- `[ EURUSD x ]`. The
+/// trailing icon is a live status badge, not decoration: a green check means
+/// the connected terminal confirmed it carries this instrument, an amber
+/// warning means it doesn't (or hasn't reported yet).
+class _SelectedSymbolChip extends StatelessWidget {
+  const _SelectedSymbolChip({
+    required this.symbol,
+    required this.verified,
+    required this.catalogSynced,
+    this.onRemoved,
+  });
+
+  final String symbol;
+  final bool verified;
+  final bool catalogSynced;
+  final VoidCallback? onRemoved;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final unavailable = catalogSynced && !verified;
+
+    return InputChip(
+      key: ValueKey('selected-symbol-$symbol'),
+      label: Text(symbol),
+      avatar: verified
+          ? Icon(Icons.check_circle, size: 18, color: theme.colorScheme.primary)
+          : Icon(
+              catalogSynced ? Icons.warning_amber_rounded : Icons.hourglass_empty,
+              size: 18,
+              color: catalogSynced ? theme.colorScheme.error : theme.colorScheme.outline,
+            ),
+      side: unavailable ? BorderSide(color: theme.colorScheme.error) : null,
+      onDeleted: onRemoved,
+      deleteIcon: const Icon(Icons.close, size: 18),
+      tooltip: verified
+          ? '$symbol is available on this broker'
+          : (catalogSynced ? '$symbol is not in this broker\'s Market Watch' : 'Waiting for MT5 to report its Market Watch'),
+    );
+  }
+}
+
+/// The searchable multi-select sheet itself. Keeps its own working copy of
+/// the selection so a cancelled sheet leaves the form untouched; the
+/// confirmed list is returned through [Navigator.pop].
+class _SymbolPickerSheet extends ConsumerStatefulWidget {
+  const _SymbolPickerSheet({
+    required this.initiallySelected,
+    required this.multiSelect,
+    required this.initialCategory,
+  });
+
+  final List<String> initiallySelected;
+  final bool multiSelect;
+  final SymbolCategory initialCategory;
+
+  @override
+  ConsumerState<_SymbolPickerSheet> createState() => _SymbolPickerSheetState();
+}
+
+class _SymbolPickerSheetState extends ConsumerState<_SymbolPickerSheet> {
+  late List<String> _selected;
+  late SymbolCategory _category;
+  final _searchController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = [...widget.initiallySelected];
+    _category = widget.initialCategory;
+    _searchController.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final catalog = ref.watch(dashboardProvider.select((s) => s.symbolCatalog));
+    final theme = Theme.of(context);
+    final query = _searchController.text.trim();
+    final visible = catalog.symbols.where((s) => _category.contains(s) && s.matches(query)).toList();
+
+    return Padding(
+      // Lifts the sheet clear of the keyboard the search field summons.
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SafeArea(
+        // Sized to its content and capped by the screen (the sheet is opened
+        // isScrollControlled) rather than pinned to a fixed fraction: a
+        // three-symbol Market Watch shouldn't render a mostly-empty
+        // full-height sheet, and the list below is the only scrollable here.
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.outlineVariant,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.multiSelect ? 'Select symbols' : 'Select a symbol',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('symbol-picker-refresh'),
+                    tooltip: 'Refresh from MT5',
+                    icon: const Icon(Icons.refresh),
+                    onPressed: () => ref.read(dashboardProvider.notifier).requestAvailableSymbols(),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: TextField(
+                key: const ValueKey('symbol-picker-search'),
+                controller: _searchController,
+                autofocus: false,
+                textCapitalization: TextCapitalization.characters,
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search),
+                  hintText: 'Search symbols',
+                  suffixIcon: query.isEmpty
+                      ? null
+                      : IconButton(icon: const Icon(Icons.clear), onPressed: _searchController.clear),
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _CategoryChipRow(
+                active: _category,
+                onSelected: (category) => setState(() => _category = category),
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (_selected.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      for (final symbol in _selected)
+                        _SelectedSymbolChip(
+                          symbol: symbol,
+                          verified: catalog.contains(symbol),
+                          catalogSynced: catalog.synced,
+                          onRemoved: () => setState(() => _selected.remove(symbol)),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            const Divider(height: 1),
+            Flexible(child: _buildList(context, catalog, visible, query)),
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  const Spacer(),
+                  FilledButton(
+                    key: const ValueKey('symbol-picker-done'),
+                    onPressed: () => Navigator.of(context).pop(_selected),
+                    child: Text(widget.multiSelect ? 'Done (${_selected.length})' : 'Done'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildList(BuildContext context, SymbolCatalog catalog, List<BrokerSymbol> visible, String query) {
+    final theme = Theme.of(context);
+
+    if (visible.isEmpty) {
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(24),
+        children: [
+          Text(
+            catalog.synced
+                ? 'No symbol in this broker\'s Market Watch matches that.'
+                : 'MT5 has not reported its Market Watch yet. Check the EA is attached and connected, then refresh.',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.outline),
+          ),
+          if (query.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _manualEntryTile(context, query),
+          ],
+        ],
+      );
+    }
+
+    return ListView.builder(
+      shrinkWrap: true,
+      itemCount: visible.length + (_shouldOfferManualEntry(visible, query) ? 1 : 0),
+      itemBuilder: (context, index) {
+        if (index >= visible.length) return _manualEntryTile(context, query);
+
+        final symbol = visible[index];
+        final isSelected = _selected.contains(symbol.broker);
+        return CheckboxListTile(
+          key: ValueKey('symbol-option-${symbol.broker}'),
+          value: isSelected,
+          controlAffinity: ListTileControlAffinity.trailing,
+          // Every symbol in this list came from the terminal itself, so the
+          // green tick is a statement of fact, not a guess.
+          secondary: Icon(Icons.check_circle, size: 20, color: theme.colorScheme.primary),
+          title: Text(symbol.broker),
+          subtitle: symbol.canonical == symbol.broker ? null : Text(symbol.canonical),
+          onChanged: (_) => _toggle(symbol.broker),
+        );
+      },
+    );
+  }
+
+  /// Offer free text only when the search looks like a symbol the terminal
+  /// doesn't list -- otherwise it's noise under every search.
+  bool _shouldOfferManualEntry(List<BrokerSymbol> visible, String query) {
+    if (query.isEmpty) return false;
+    return !visible.any((s) => s.broker.toUpperCase() == query.toUpperCase());
+  }
+
+  /// Escape hatch for a symbol the terminal hasn't reported -- a Market
+  /// Watch that hasn't synced yet, or an instrument the trader knows the
+  /// broker has but hasn't added in MT5. Deliberately worded as unverified:
+  /// the EA is still free to reject it, and the resulting chip carries the
+  /// warning badge rather than the green tick.
+  Widget _manualEntryTile(BuildContext context, String query) {
+    final theme = Theme.of(context);
+    final typed = query.trim();
+    return ListTile(
+      key: const ValueKey('symbol-manual-entry'),
+      leading: Icon(Icons.edit_outlined, color: theme.colorScheme.outline),
+      title: Text('Use "$typed" anyway'),
+      subtitle: const Text('Not confirmed on this broker -- the EA may reject it'),
+      onTap: () => _toggle(typed),
+    );
+  }
+
+  void _toggle(String symbol) {
+    if (!widget.multiSelect) {
+      // Single-select: the pick IS the answer, so close on it rather than
+      // making the trader confirm a one-item list.
+      Navigator.of(context).pop([symbol]);
+      return;
+    }
+    setState(() {
+      if (_selected.contains(symbol)) {
+        _selected.remove(symbol);
+      } else {
+        _selected.add(symbol);
+      }
+    });
+  }
+}

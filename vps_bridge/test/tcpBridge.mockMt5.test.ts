@@ -2,9 +2,9 @@
  * Integration coverage for the TCP hop of the wire protocol (tcpBridge.ts +
  * relay.ts) using MockMt5Terminal as a stand-in for a real MT5 EA -- no
  * live MT5 terminal or WSS/TLS certs required. The WSS side is faked with
- * a minimal duck-typed object (only the two methods relay.ts actually
- * calls: onMessage/broadcast) so this can run without generating test TLS
- * certificates.
+ * a minimal duck-typed object (only the methods relay.ts actually calls:
+ * onMessage/onSymbolRefreshRequest/broadcast) so this can run without
+ * generating test TLS certificates.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createConnection } from "node:net";
@@ -14,8 +14,9 @@ import { createConnection } from "node:net";
 // evaluated, which happens as soon as anything below is imported).
 import { TcpBridgeServer } from "../src/tcp/tcpBridge";
 import { wireRelay } from "../src/relay";
-import type { MessageHandler, MessageMeta, WsRelayServer } from "../src/ws/wsServer";
+import type { MessageHandler, MessageMeta, SymbolRefreshRequester, WsRelayServer } from "../src/ws/wsServer";
 import type { MessageType } from "../src/schemas/types";
+import { symbolCatalog } from "../src/utils/symbolMapper";
 import { MockMt5Terminal } from "./mock_mt5_server";
 
 const PORT = Number(process.env.TCP_PORT ?? 15599);
@@ -40,10 +41,14 @@ interface FakeBroadcast {
 
 function fakeWsServer() {
   let handler: MessageHandler | undefined;
+  let symbolRefreshHandler: SymbolRefreshRequester | undefined;
   const broadcasts: FakeBroadcast[] = [];
   return {
     onMessage: (h: MessageHandler) => {
       handler = h;
+    },
+    onSymbolRefreshRequest: (h: SymbolRefreshRequester) => {
+      symbolRefreshHandler = h;
     },
     broadcast: (type: MessageType, payload: unknown, accountId: string) => {
       broadcasts.push({ type, payload, accountId });
@@ -51,6 +56,10 @@ function fakeWsServer() {
     /** Test helper: simulates an already-verified, already-validated message arriving from the Android app (i.e. everything wsServer.ts's HMAC/nonce/schema checks would normally gate). */
     emitFromApp(type: MessageType, payload: unknown, meta: MessageMeta) {
       handler?.(type, payload, meta);
+    },
+    /** Test helper: simulates wsServer finding no cached Market Watch for an account when the app opens its symbol picker (Dynamic Symbol Synchronization). */
+    emitSymbolRefreshRequest(accountId: string | undefined) {
+      symbolRefreshHandler?.(accountId);
     },
     broadcasts,
   };
@@ -64,8 +73,8 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
   beforeEach(async () => {
     bridge = new TcpBridgeServer();
     ws = fakeWsServer();
-    // fakeWsServer only implements the two methods relay.ts actually calls
-    // (onMessage/broadcast) -- WsRelayServer's real shape includes private
+    // fakeWsServer only implements the methods relay.ts actually calls
+    // (onMessage/onSymbolRefreshRequest/broadcast) -- WsRelayServer's real shape includes private
     // fields (httpsServer, wss, ...) that a plain duck-typed test object
     // can't structurally satisfy, so the cast is necessary here.
     wireRelay(ws as unknown as WsRelayServer, bridge);
@@ -286,6 +295,100 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
     await sleep(150);
     expect(t1.received).toHaveLength(0);
     expect(t2.received).toHaveLength(0);
+  });
+
+  // Dynamic Symbol Synchronization (relay.ts + utils/symbolMapper.ts).
+  it("does not put a symbol request ahead of the first real command on a fresh connect", async () => {
+    // The EA exports its Market Watch unprompted after INIT, so the bridge
+    // must stay silent on connect -- anything it volunteered here would be
+    // the first line every terminal reads, ahead of a queued order.
+    const t = terminal({ accountId: "acct-quiet" });
+    await t.connect();
+    await waitFor(() => bridge.isConnected("acct-quiet"));
+
+    await sleep(150);
+    expect(t.received).toHaveLength(0);
+  });
+
+  it("pulls a fresh Market Watch export from one terminal when its cache is empty", async () => {
+    const t = terminal({ accountId: "acct-sym" });
+    await t.connect();
+    await waitFor(() => bridge.isConnected("acct-sym"));
+
+    ws.emitSymbolRefreshRequest("acct-sym");
+
+    await t.waitForMessages(1);
+    expect(t.received[0].type).toBe("GET_MARKET_WATCH_SYMBOLS");
+  });
+
+  it("asks every terminal when no single account could be resolved", async () => {
+    const t1 = terminal({ accountId: "acct-e" });
+    const t2 = terminal({ accountId: "acct-f" });
+    await Promise.all([t1.connect(), t2.connect()]);
+    await waitFor(() => bridge.isConnected("acct-e") && bridge.isConnected("acct-f"));
+
+    ws.emitSymbolRefreshRequest(undefined);
+
+    await Promise.all([t1.waitForMessages(1), t2.waitForMessages(1)]);
+    expect(t1.received[0].type).toBe("GET_MARKET_WATCH_SYMBOLS");
+    expect(t2.received[0].type).toBe("GET_MARKET_WATCH_SYMBOLS");
+  });
+
+  it("delivers a command's symbol in the receiving terminal's own spelling", async () => {
+    const t = terminal({ accountId: "acct-map" });
+    await t.connect();
+    await waitFor(() => bridge.isConnected("acct-map"));
+
+    // Stand in for the MARKET_WATCH_SYMBOLS export wsServer would have
+    // cached; relay.ts resolves against this same shared catalog.
+    symbolCatalog.setSymbols("acct-map", ["EURUSDm", "XAUUSDm"]);
+
+    ws.emitFromApp(
+      "EXECUTE_ORDER",
+      { orderId: "order-mapped", symbol: "XAUUSD", side: "BUY", volume: 1, stopLoss: 1900 },
+      { clientId: "client-1", accountId: "acct-map", broadcast: false, timestamp: Date.now(), vpsReceivedMs: Date.now() }
+    );
+
+    await t.waitForMessages(1);
+    expect((t.received[0].payload as { symbol: string }).symbol).toBe("XAUUSDm");
+    symbolCatalog.clear("acct-map");
+  });
+
+  it("resolves a broadcast symbol per terminal rather than once for all of them", async () => {
+    // The whole reason mapping happens at delivery: one app-side "XAUUSD"
+    // legitimately needs a different spelling on each connected broker.
+    const t1 = terminal({ accountId: "acct-g" });
+    const t2 = terminal({ accountId: "acct-h" });
+    await Promise.all([t1.connect(), t2.connect()]);
+    await waitFor(() => bridge.isConnected("acct-g") && bridge.isConnected("acct-h"));
+
+    symbolCatalog.setSymbols("acct-g", ["XAUUSDm"]);
+    symbolCatalog.setSymbols("acct-h", ["GOLD"]);
+
+    ws.emitFromApp(
+      "DEPLOY_STRATEGY_Z_VWAP",
+      { deployId: "d-copier", symbol: "XAUUSD", totalRiskPercent: 1 },
+      { clientId: "client-1", timestamp: Date.now(), broadcast: true, vpsReceivedMs: Date.now() }
+    );
+
+    await Promise.all([t1.waitForMessages(1), t2.waitForMessages(1)]);
+    expect((t1.received[0].payload as { symbol: string }).symbol).toBe("XAUUSDm");
+    expect((t2.received[0].payload as { symbol: string }).symbol).toBe("GOLD");
+    symbolCatalog.clear("acct-g");
+    symbolCatalog.clear("acct-h");
+  });
+
+  it("forgets a terminal's cached Market Watch when it disconnects", async () => {
+    const t = terminal({ accountId: "acct-stale" });
+    await t.connect();
+    await waitFor(() => bridge.isConnected("acct-stale"));
+    symbolCatalog.setSymbols("acct-stale", ["EURUSDm"]);
+
+    t.close();
+    await waitFor(() => !bridge.isConnected("acct-stale"));
+    // A gone terminal must not keep answering the picker with a list that
+    // may not even describe the account now attached.
+    expect(symbolCatalog.hasCatalog("acct-stale")).toBe(false);
   });
 
   it("removes a terminal from active_terminals when its socket disconnects", async () => {

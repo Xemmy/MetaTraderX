@@ -19,6 +19,7 @@ import { setTimeExitRuleSchema } from "./setTimeExitRule.schema";
 import { modifySlTpSchema } from "./modifySlTp.schema";
 import { setRunnerIsolationSchema } from "./setRunnerIsolation.schema";
 import { getRegimeSnapshotSchema } from "./getRegimeSnapshot.schema";
+import { getAvailableSymbolsSchema } from "./getAvailableSymbols.schema";
 import { resetZoneSchema } from "./resetZone.schema";
 import { enableAutoStrategySchema } from "./enableAutoStrategy.schema";
 import { disableAutoStrategySchema } from "./disableAutoStrategy.schema";
@@ -55,6 +56,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   MODIFY_SL_TP: ajv.compile(modifySlTpSchema),
   SET_RUNNER_ISOLATION: ajv.compile(setRunnerIsolationSchema),
   GET_REGIME_SNAPSHOT: ajv.compile(getRegimeSnapshotSchema),
+  GET_AVAILABLE_SYMBOLS: ajv.compile(getAvailableSymbolsSchema),
   RESET_ZONE: ajv.compile(resetZoneSchema),
   ENABLE_AUTO_STRATEGY: ajv.compile(enableAutoStrategySchema),
   DISABLE_AUTO_STRATEGY: ajv.compile(disableAutoStrategySchema),
