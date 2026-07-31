@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/account_info.dart';
 import '../../../core/models/account_snapshot.dart';
+import '../../../core/models/auto_strategy_status.dart';
 import '../../../core/models/basket_control.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/bridge_inbound_message.dart';
@@ -107,6 +108,28 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       return;
     }
     if (accountId != null) _updateAccount(accountId, (s) => s.copyWith(globalBreakevenEnabled: enabled));
+  }
+
+  /// Arms/disarms the EA's autonomous entry logic (Dashboard Auto-Strategy
+  /// toggle -- Distance-Aware Grid Deployment Guard activation, Strategy Z
+  /// VWAP signal evaluation, and the Staggered/TWAP Execution Engine's
+  /// slice queue). Updates state optimistically; the EA's own
+  /// AUTO_STRATEGY_STATUS reply reconciles it, same pattern as
+  /// [setGlobalBreakeven]. Turning it off also has the EA instantly clear
+  /// any in-flight staggered execution queue (Emergency Cancel).
+  bool setAutoStrategy(bool enabled) {
+    final accountId = state.selectedAccountId;
+    final sent = enabled
+        ? _webSocketService.sendEnableAutoStrategy(accountId: accountId)
+        : _webSocketService.sendDisableAutoStrategy(accountId: accountId);
+    if (!sent) {
+      state = state.copyWith(
+        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
+      );
+      return false;
+    }
+    if (accountId != null) _updateAccount(accountId, (s) => s.copyWith(autoStrategyActive: enabled));
+    return sent;
   }
 
   /// Cancels every pending order this EA owns. Returns false without
@@ -420,6 +443,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.marketRegime:
         final regime = MarketRegimeStatus.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(marketRegime: regime));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.autoStrategyStatus:
+        final autoStrategy = AutoStrategyStatus.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(autoStrategyActive: autoStrategy.active));
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.regimeSnapshot:
         // Reply to this app's own GET_REGIME_SNAPSHOT, not an EA broadcast
         // -- it arrives on the same stream and carries the same

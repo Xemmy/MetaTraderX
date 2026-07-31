@@ -16,7 +16,9 @@ export type MessageType =
   | "MODIFY_SL_TP"
   | "SET_RUNNER_ISOLATION"
   | "GET_REGIME_SNAPSHOT"
-  | "RESET_ZONE";
+  | "RESET_ZONE"
+  | "ENABLE_AUTO_STRATEGY"
+  | "DISABLE_AUTO_STRATEGY";
 
 /**
  * The EA's attached chart symbol specs, nested under ACCOUNT_INFO's
@@ -369,4 +371,36 @@ export interface SetRunnerIsolationPayload {
 export interface ResetZonePayload {
   orderId: string;
   level?: number;
+}
+
+/**
+ * Dashboard Auto-Strategy toggle: arms/disarms the EA's autonomous entry
+ * logic (Distance-Aware Grid Deployment Guard activation, Strategy Z VWAP
+ * signal evaluation, and the Staggered/TWAP Execution Engine's slice
+ * queue -- see mt5_ea/BridgeEA.mq5's g_AutoStrategyActive and OnTick). No
+ * fields -- the type alone is the command, same as CANCEL_PENDINGS/
+ * CLOSE_ALL/NUKE_ALL.
+ */
+export interface EnableAutoStrategyPayload {}
+
+/**
+ * Disarms the same autonomous entry logic ENABLE_AUTO_STRATEGY arms, and
+ * has the EA immediately clear any in-flight staggered execution queue
+ * (Emergency Cancel -- see StrategyXGrid.mqh's ClearStaggeredQueues).
+ */
+export interface DisableAutoStrategyPayload {}
+
+/**
+ * EA->bridge->app only (BridgeEA.mq5's SendAutoStrategyStatus), not
+ * app-originated -- not part of MessageType/payloadValidators, same as
+ * EmergencyHaltPayload/MarketRegimePayload above. Fired once per
+ * ENABLE_AUTO_STRATEGY/DISABLE_AUTO_STRATEGY the EA actually processes, so
+ * the Dashboard toggle reflects the EA's confirmed state rather than just
+ * the optimistic click. The bridge caches the latest one per account_id and
+ * replays it to newly connecting clients, same as ACCOUNT_INFO/
+ * EMERGENCY_HALT.
+ */
+export interface AutoStrategyStatusPayload {
+  active: boolean;
+  timestamp: number;
 }

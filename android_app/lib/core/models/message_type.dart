@@ -12,7 +12,13 @@ enum MessageType {
   /// Bridge's point-to-point reply to a GET_REGIME_SNAPSHOT request (Smart
   /// Strategy Recommendation Engine) -- unlike every other value here it
   /// isn't an EA broadcast, it answers one request from this app.
-  regimeSnapshot('REGIME_SNAPSHOT');
+  regimeSnapshot('REGIME_SNAPSHOT'),
+
+  /// Dashboard Auto-Strategy toggle: the EA's confirmation of its current
+  /// g_AutoStrategyActive state, sent once after every
+  /// ENABLE_AUTO_STRATEGY/DISABLE_AUTO_STRATEGY it processes (and cached by
+  /// the bridge, replayed on connect like ACCOUNT_INFO/EMERGENCY_HALT).
+  autoStrategyStatus('AUTO_STRATEGY_STATUS');
 
   const MessageType(this.wireValue);
 

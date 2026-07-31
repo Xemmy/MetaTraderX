@@ -194,6 +194,18 @@ class WebSocketService {
     return _sendSigned('RESET_ZONE', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends an ENABLE_AUTO_STRATEGY envelope (Dashboard
+  /// Auto-Strategy toggle -- no fields). The EA confirms back with an
+  /// AUTO_STRATEGY_STATUS broadcast on [messages].
+  bool sendEnableAutoStrategy({String? accountId}) =>
+      _sendSigned('ENABLE_AUTO_STRATEGY', const <String, Object?>{}, accountId: accountId);
+
+  /// Signs and sends a DISABLE_AUTO_STRATEGY envelope. No fields; the EA
+  /// also clears any in-flight Staggered/TWAP execution queue (Emergency
+  /// Cancel) the instant it processes this.
+  bool sendDisableAutoStrategy({String? accountId}) =>
+      _sendSigned('DISABLE_AUTO_STRATEGY', const <String, Object?>{}, accountId: accountId);
+
   bool _sendSigned(String type, Object? payload, {String? accountId, bool broadcast = false}) {
     final channel = _channel;
     if (channel == null || _status != WebSocketConnectionStatus.connected) {

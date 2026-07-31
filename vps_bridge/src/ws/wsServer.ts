@@ -11,6 +11,7 @@ import { NonceCache } from "../security/nonceCache";
 import { validateEnvelopeShape, validatePayloadForType } from "../schemas/validator";
 import type {
   AccountInfoPayload,
+  AutoStrategyStatusPayload,
   BasketStatusPayload,
   DeployStrategyXPayload,
   DeployStrategyZVwapPayload,
@@ -110,6 +111,14 @@ export class WsRelayServer {
 
   /** Latest EMERGENCY_HALT payload per account_id, replayed to newly connecting clients same as ACCOUNT_INFO. */
   private readonly lastEmergencyHaltByAccount = new Map<string, unknown>();
+
+  /**
+   * Latest AUTO_STRATEGY_STATUS per account_id (Dashboard Auto-Strategy
+   * toggle), replayed to newly connecting clients same as
+   * ACCOUNT_INFO/EMERGENCY_HALT so the Dashboard's toggle reflects the EA's
+   * confirmed state immediately, not just after the next OnTimer tick.
+   */
+  private readonly lastAutoStrategyStatusByAccount = new Map<string, AutoStrategyStatusPayload>();
 
   /**
    * Latest MARKET_REGIME per account_id (Phase 13), replayed to newly
@@ -253,6 +262,15 @@ export class WsRelayServer {
       ) {
         this.lastMarketRegimeByAccount.set(accountId, regime as MarketRegimePayload);
       }
+    } else if ((type as string) === "AUTO_STRATEGY_STATUS") {
+      // Dashboard Auto-Strategy toggle: EA-originated only, same
+      // EA-broadcast-only caveat as TICK/BASKET_STATUS/MARKET_REGIME above.
+      // Cached and replayed to new clients same as
+      // ACCOUNT_INFO/EMERGENCY_HALT/MARKET_REGIME.
+      const status = payload as Partial<AutoStrategyStatusPayload> | undefined;
+      if (typeof status?.active === "boolean" && typeof status.timestamp === "number") {
+        this.lastAutoStrategyStatusByAccount.set(accountId, status as AutoStrategyStatusPayload);
+      }
     }
     const message = JSON.stringify({ type, accountId, payload, timestamp: Date.now() });
     for (const socket of this.clients.keys()) {
@@ -276,6 +294,9 @@ export class WsRelayServer {
     }
     for (const [accountId, payload] of this.lastMarketRegimeByAccount) {
       socket.send(JSON.stringify({ type: "MARKET_REGIME", accountId, payload, timestamp: Date.now() }));
+    }
+    for (const [accountId, payload] of this.lastAutoStrategyStatusByAccount) {
+      socket.send(JSON.stringify({ type: "AUTO_STRATEGY_STATUS", accountId, payload, timestamp: Date.now() }));
     }
 
     socket.on("pong", () => {

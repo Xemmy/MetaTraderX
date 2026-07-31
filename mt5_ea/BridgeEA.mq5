@@ -34,15 +34,25 @@
 //                 GRID_WARNING (Distance-Aware Grid Deployment Guard: a
 //                 Dormant/Pending grid's range was touched by price but ADX
 //                 re-evaluated still trending, so it stays dormant -- see
-//                 StrategyXGrid.mqh's DormantGridUpdate/SendGridWarning).
+//                 StrategyXGrid.mqh's DormantGridUpdate/SendGridWarning),
+//                 AUTO_STRATEGY_STATUS (Dashboard Auto-Strategy toggle:
+//                 confirms g_AutoStrategyActive's current state back to
+//                 Android after every ENABLE_AUTO_STRATEGY/
+//                 DISABLE_AUTO_STRATEGY this EA processes -- see
+//                 HandleSetAutoStrategy/SendAutoStrategyStatus).
 //   - Inbound   : EXECUTE_ORDER (envelope carries the app's `timestamp` as
 //                 t_mobile_sent and the bridge's own `tVpsReceivedMs`, both
 //                 optional/backward-compatible), CLOSE_POSITION (manual
 //                 force-close by ticket), SET_GLOBAL_BREAKEVEN (toggle),
 //                 DEPLOY_STRATEGY_X (price-range grid, see StrategyXGrid.mqh),
 //                 DEPLOY_STRATEGY_Z_VWAP (standing XAUUSD VWAP-fade scalp, see
-//                 StrategyZ_VWAP.mqh), and the Basket & Execution Control
-//                 Tools (see BasketManager.mqh):
+//                 StrategyZ_VWAP.mqh), ENABLE_AUTO_STRATEGY / DISABLE_AUTO_STRATEGY
+//                 (Dashboard Auto-Strategy toggle: arms/disarms every
+//                 autonomous entry-triggering call in OnTick, including the
+//                 Staggered/TWAP Execution Engine's slice queue -- disabling
+//                 instantly clears any in-flight queue, see
+//                 StrategyXGrid.mqh's ClearStaggeredQueues), and the Basket &
+//                 Execution Control Tools (see BasketManager.mqh):
 //                 CANCEL_PENDINGS, CLOSE_ALL, NUKE_ALL, SET_BASKET_TARGET,
 //                 SET_BASKET_EQUITY_TRAIL, SCALE_OUT, SET_TIME_EXIT_RULE --
 //                 all forwarded here from Android by the bridge. PING is a
@@ -132,6 +142,9 @@ input int    InpSocketPollMs        = 100;          // OnTimer poll interval (ms
 input int    InpSocketTimeoutMs     = 1000;         // SocketConnect/SocketRead timeout (ms)
 input int    InpReconnectBaseMs     = 1000;         // reconnect backoff start (ms)
 input int    InpReconnectMaxMs      = 15000;        // reconnect backoff cap (ms)
+
+input group "=== Auto-Strategy ==="
+input bool   InpAutoStrategyActiveDefault = false; // initial state; toggled at runtime via ENABLE_AUTO_STRATEGY / DISABLE_AUTO_STRATEGY from the Dashboard
 
 input group "=== Disconnect Watchdog ==="
 input bool   InpWatchdogEnabled            = true;  // watch for a silent (non-erroring) bridge link
@@ -272,6 +285,17 @@ bool   g_watchdogTripped  = false; // latched per outage so a sustained silence 
 //--- Account Capital Protection hard equity kill-switch (see CheckEquityKillSwitch) ------
 double g_peakEquity     = 0.0;   // this session's high-water mark for ACCOUNT_EQUITY
 bool   g_emergencyHalt  = false; // latched true once tripped; only cleared by restarting the EA (OnInit)
+
+//--- Dashboard Auto-Strategy toggle -------------------------------------------
+// Gates every autonomous entry-triggering call in OnTick (Distance-Aware Grid
+// Deployment Guard activation, Strategy Z VWAP signal evaluation, the
+// Staggered/TWAP Execution Engine's slice queue, and the Strategy Tester
+// harness's synthesized orders) -- see OnTick below and
+// StrategyXGrid.mqh's ClearStaggeredQueues. Does NOT gate manually-triggered
+// commands (EXECUTE_ORDER, DEPLOY_STRATEGY_X, DEPLOY_STRATEGY_Z_VWAP arriving
+// from the bridge) -- those are explicit trader actions, not autonomous entry
+// logic.
+bool g_AutoStrategyActive = false;
 
 double g_lastBid = 0.0, g_lastAsk = 0.0;
 
@@ -433,6 +457,12 @@ int OnInit()
    g_peakEquity = AccountInfoDouble(ACCOUNT_EQUITY);
    g_emergencyHalt = false;
 
+   // Dashboard Auto-Strategy toggle: defaults to InpAutoStrategyActiveDefault,
+   // but the Strategy Tester harness (InpTesterAutoTrade) is self-contained --
+   // there is no live bridge/Dashboard in a backtest to send
+   // ENABLE_AUTO_STRATEGY, so force it active whenever that harness is armed.
+   g_AutoStrategyActive = InpAutoStrategyActiveDefault || (IsTesterMode() && InpTesterAutoTrade);
+
    g_regimeAnalyzer.Init(_Symbol);
    g_globalBE.Init(InpGlobalBEEnabledDefault, InpGlobalBEThresholdMoney);
    g_basketTarget.Init(InpBasketTargetEnabledDefault, InpBasketTargetMoneyDefault);
@@ -487,19 +517,34 @@ void OnTick()
    // which timeframe this EA happens to be attached to.
    g_regimeAnalyzer.Update();
 
-   // Distance-Aware Grid Deployment Guard: watches every Dormant/Pending
-   // grid's symbol for price touching its range, re-evaluating ADX on the
-   // spot to decide whether to activate it or keep it dormant with a
-   // warning (see StrategyXGrid.mqh). Cheap when nothing is dormant.
-   DormantGridUpdate();
+   // Dashboard Auto-Strategy toggle: every autonomous entry-triggering call
+   // below is gated behind it -- while off, dormant grids stay dormant,
+   // Strategy Z VWAP stops evaluating new entries, the Staggered/TWAP
+   // queue stops firing slices, and the tester harness stops synthesizing
+   // orders. Manually-triggered commands (EXECUTE_ORDER, DEPLOY_STRATEGY_X,
+   // DEPLOY_STRATEGY_Z_VWAP) are unaffected -- they're handled from
+   // HandleIncomingMessage, not from here.
+   if(g_AutoStrategyActive)
+   {
+      // Distance-Aware Grid Deployment Guard: watches every Dormant/Pending
+      // grid's symbol for price touching its range, re-evaluating ADX on the
+      // spot to decide whether to activate it or keep it dormant with a
+      // warning (see StrategyXGrid.mqh). Cheap when nothing is dormant.
+      DormantGridUpdate();
 
-   // Strategy Z VWAP: evaluates the fade-VWAP entry/time-exit signals once
-   // per closed candle for every armed deploy (see StrategyZ_VWAP.mqh).
-   // Cheap when nothing is deployed.
-   StrategyZVwapUpdate();
+      // Strategy Z VWAP: evaluates the fade-VWAP entry/time-exit signals once
+      // per closed candle for every armed deploy (see StrategyZ_VWAP.mqh).
+      // Cheap when nothing is deployed.
+      StrategyZVwapUpdate();
 
-   if(IsTesterMode() && InpTesterAutoTrade)
-      TesterDriverOnTick();
+      // Staggered / TWAP Execution Engine: drips out any queued market
+      // slices due this tick (see StrategyXGrid.mqh's StaggeredQueueUpdate).
+      // Cheap when no queue is active.
+      StaggeredQueueUpdate();
+
+      if(IsTesterMode() && InpTesterAutoTrade)
+         TesterDriverOnTick();
+   }
 
    MqlTick tick;
    if(!SymbolInfoTick(_Symbol, tick))
@@ -1025,6 +1070,14 @@ void HandleIncomingMessage(const string &line)
       }
       HandleResetZone(payload);
    }
+   else if(type == "ENABLE_AUTO_STRATEGY")
+   {
+      HandleSetAutoStrategy(true);
+   }
+   else if(type == "DISABLE_AUTO_STRATEGY")
+   {
+      HandleSetAutoStrategy(false);
+   }
    // Other message types are not consumed by the EA and are ignored.
 }
 
@@ -1103,6 +1156,32 @@ void HandleSetGlobalBreakeven(const string &payloadJson)
 
    g_globalBE.SetEnabled(enabled);
    PrintFormat("BridgeEA: Global Basket Breakeven %s", enabled ? "ENABLED" : "disabled");
+}
+
+//+------------------------------------------------------------------+
+//| Dashboard Auto-Strategy toggle                                    |
+//+------------------------------------------------------------------+
+void HandleSetAutoStrategy(bool enabled)
+{
+   g_AutoStrategyActive = enabled;
+   if(!enabled)
+   {
+      // Emergency Cancel: instantly clear any in-flight Staggered/TWAP
+      // execution queue so no further slices fire once Auto-Strategy is
+      // switched off, rather than waiting for it to drain on its own.
+      ClearStaggeredQueues();
+   }
+   PrintFormat("BridgeEA: Auto-Strategy %s", enabled ? "ENABLED" : "DISABLED");
+   SendAutoStrategyStatus();
+}
+
+// Telemetry confirmation back to the Dashboard -- see the file header's
+// wire-protocol comment. Best-effort, same as every other outbound message
+// here (SendLine no-ops safely if the bridge link happens to be down).
+void SendAutoStrategyStatus()
+{
+   string payload = StringFormat("{\"active\":%s,\"timestamp\":%d}", g_AutoStrategyActive ? "true" : "false", EpochMillis());
+   SendLine(BuildEnvelope("AUTO_STRATEGY_STATUS", payload));
 }
 
 void HandleExecuteOrder(const string &payloadJson, long tMobileSentMs = -1, long tVpsReceivedMs = -1, long tEaReceivedMs = -1)

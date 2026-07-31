@@ -103,6 +103,10 @@ class DashboardState {
   int? get timeExitMaxMinutes => _selected.timeExitMaxMinutes;
   Set<String> get runnerIsolationOrderIds => _selected.runnerIsolationOrderIds;
 
+  /// Dashboard Auto-Strategy toggle state for the currently selected
+  /// account. See [AccountSnapshot.autoStrategyActive].
+  bool get autoStrategyActive => _selected.autoStrategyActive;
+
   /// See [AccountSnapshot.marginLevelEstimate] -- same formula, for the
   /// currently selected account.
   double? get marginLevelEstimate => _selected.marginLevelEstimate;

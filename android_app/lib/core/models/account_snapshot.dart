@@ -40,6 +40,7 @@ class AccountSnapshot {
     this.emergencyHalt,
     this.marketRegime,
     this.strategyRecommendation,
+    this.autoStrategyActive = false,
   });
 
   static const int maxRecentTradeUpdates = 50;
@@ -92,6 +93,13 @@ class AccountSnapshot {
   /// in response to a request the app made.
   final StrategyRecommendation? strategyRecommendation;
 
+  /// Dashboard Auto-Strategy toggle: mirrors the EA's confirmed
+  /// g_AutoStrategyActive state (see [AutoStrategyStatus]). Updated
+  /// optimistically on toggle, then reconciled by the next
+  /// AUTO_STRATEGY_STATUS broadcast, same pattern as
+  /// [globalBreakevenEnabled]/[BasketStatusPayload.breakevenEnabled].
+  final bool autoStrategyActive;
+
   AccountSnapshot copyWith({
     BrokerProfile? detectedBrokerProfile,
     String? brokerCompanyRaw,
@@ -114,6 +122,7 @@ class AccountSnapshot {
     EmergencyHaltStatus? emergencyHalt,
     MarketRegimeStatus? marketRegime,
     StrategyRecommendation? strategyRecommendation,
+    bool? autoStrategyActive,
   }) {
     return AccountSnapshot(
       detectedBrokerProfile: detectedBrokerProfile ?? this.detectedBrokerProfile,
@@ -139,6 +148,7 @@ class AccountSnapshot {
       emergencyHalt: emergencyHalt ?? this.emergencyHalt,
       marketRegime: marketRegime ?? this.marketRegime,
       strategyRecommendation: strategyRecommendation ?? this.strategyRecommendation,
+      autoStrategyActive: autoStrategyActive ?? this.autoStrategyActive,
     );
   }
 

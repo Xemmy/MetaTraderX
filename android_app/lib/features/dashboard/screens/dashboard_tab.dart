@@ -95,6 +95,29 @@ class DashboardTab extends ConsumerWidget {
               onChanged: state.connectionStatus == WebSocketConnectionStatus.connected ? notifier.setGlobalBreakeven : null,
             ),
           ),
+          const SizedBox(height: 16),
+          _SectionCard(
+            title: 'Auto-Strategy',
+            titleInfo: const FeatureInfoIcon(
+              title: 'Auto-Strategy',
+              explanation:
+                  'Arms the EA\'s autonomous entry logic: the Distance-Aware Grid Deployment Guard '
+                  '(activating a Dormant/Pending grid once price reaches its range and the trend '
+                  'clears), Strategy Z VWAP\'s standing entry signal, and the Staggered/TWAP '
+                  'Execution Engine\'s slice queue for any market-order grid leg. Manually '
+                  'submitted orders and deploys are unaffected either way. Switching this off '
+                  'immediately cancels any in-flight staggered execution queue.',
+              example:
+                  'A Strategy X Grid deploy came in as Dormant/Pending because the market was '
+                  'trending. With Auto-Strategy on, the EA activates it the moment price reaches '
+                  'the range and ADX drops back below threshold. With it off, the grid stays '
+                  'dormant no matter what price does.',
+            ),
+            child: _AutoStrategySection(
+              enabled: state.autoStrategyActive,
+              onChanged: state.connectionStatus == WebSocketConnectionStatus.connected ? notifier.setAutoStrategy : null,
+            ),
+          ),
           const SizedBox(height: 24),
         ],
       ),
@@ -268,6 +291,24 @@ class _GlobalBreakevenSection extends StatelessWidget {
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
           ),
       ],
+    );
+  }
+}
+
+class _AutoStrategySection extends StatelessWidget {
+  const _AutoStrategySection({required this.enabled, required this.onChanged});
+
+  final bool enabled;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: const Text('Enable autonomous entry logic'),
+      subtitle: Text(enabled ? 'Armed -- grid activation, Strategy Z VWAP, and staggered fills are live' : 'Off'),
+      value: enabled,
+      onChanged: onChanged,
     );
   }
 }

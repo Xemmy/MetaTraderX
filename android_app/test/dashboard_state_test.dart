@@ -69,6 +69,20 @@ void main() {
       expect(unchanged.globalBreakevenEnabled, isTrue);
     });
 
+    test('autoStrategyActive defaults to false and is preserved when omitted', () {
+      const initial = DashboardState(
+        accounts: {'a': AccountSnapshot()},
+        selectedAccountId: 'a',
+      );
+      expect(initial.autoStrategyActive, isFalse);
+
+      final enabled = initial.copyWith(accounts: {'a': const AccountSnapshot(autoStrategyActive: true)});
+      expect(enabled.autoStrategyActive, isTrue);
+
+      final unchanged = enabled.copyWith(latencyMs: 1);
+      expect(unchanged.autoStrategyActive, isTrue);
+    });
+
     test('basketStatus defaults to null and is preserved when omitted', () {
       const initial = DashboardState(
         accounts: {'a': AccountSnapshot()},

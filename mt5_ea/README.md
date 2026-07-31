@@ -108,6 +108,10 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   `deployId` for grid legs (tranche labels become `Grid-L<level>`) or a tranche group's `deployId`
   otherwise, empty for a leg not tracked in either bookkeeping table),
   `timestamp`. Like `TICK`, not schema-validated by the bridge.
+- `AUTO_STRATEGY_STATUS` — `{ active, timestamp }`. Confirms `g_AutoStrategyActive`'s current state
+  back to the Dashboard once after every `ENABLE_AUTO_STRATEGY`/`DISABLE_AUTO_STRATEGY` this EA
+  processes (see Auto-Strategy toggle below). The bridge caches the latest one per account and
+  replays it to newly connecting clients, same as `ACCOUNT_INFO`/`EMERGENCY_HALT`.
 
 ### Inbound (bridge -> EA)
 
@@ -184,6 +188,10 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   resubmits a fresh pending order at each level actually reset (see the Strategy X Grid section
   below for what "exhausted" means and why a plain flag clear alone wouldn't put an order back).
   `orderId` unknown to this EA's grid registry is rejected, same as `SET_RUNNER_ISOLATION`.
+- `ENABLE_AUTO_STRATEGY` / `DISABLE_AUTO_STRATEGY` — `{}`. Arms/disarms `g_AutoStrategyActive` (see
+  Auto-Strategy toggle below), then replies with `AUTO_STRATEGY_STATUS`. Disarming also instantly
+  clears any in-flight Staggered/TWAP execution queue (Emergency Cancel — see the Strategy X Grid
+  section below).
 
 ## Disconnect Watchdog
 
@@ -202,6 +210,16 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
 
 ## Trading model
 
+- **Auto-Strategy toggle** (`g_AutoStrategyActive`, default `InpAutoStrategyActiveDefault`): gates
+  every *autonomous* entry-triggering call in `OnTick` -- the Distance-Aware Grid Deployment
+  Guard's dormant-grid activation, Strategy Z VWAP's standing signal evaluation, the
+  Staggered/TWAP Execution Engine's slice queue, and the Strategy Tester harness's synthesized
+  orders. Toggled at runtime from the Dashboard via `ENABLE_AUTO_STRATEGY`/
+  `DISABLE_AUTO_STRATEGY`; does **not** gate manually-triggered commands (`EXECUTE_ORDER`,
+  `DEPLOY_STRATEGY_X`, `DEPLOY_STRATEGY_Z_VWAP`) -- those are explicit trader actions handled
+  straight from `HandleIncomingMessage`, independent of `OnTick`. The Strategy Tester harness
+  forces it active whenever `InpTesterAutoTrade` is armed, since there's no live Dashboard in a
+  backtest to send the toggle itself.
 - **Lot Splitting**: each `EXECUTE_ORDER` opens up to three simultaneous tranches via
   `OrderSendAsync()`, sized by `InpTrancheA/B/C_Pct` of the risk-derived total lot size:
   - **A — Scalp (TP1)**: closes at the order's `takeProfit`, or 1R off the stop if omitted.
@@ -312,6 +330,18 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   `InpMaxZoneRearms`, it's marked exhausted and stops re-arming; the rest of the grid is unaffected.
   State is scoped per deploy (a fresh `DEPLOY_STRATEGY_X` always starts every level unexhausted --
   see `RESET_ZONE` above for the manual override that clears it mid-deploy instead).
+  **Staggered / TWAP Execution Engine** replaces an immediate-market leg's single `OrderSendAsync`
+  (`SubmitGridLevel`'s at-market branch -- pending `BUY_LIMIT`/`SELL_LIMIT` legs are untouched,
+  they're already non-instant): the level's lot size, capped at `InpTotalVolume` (CLAUDE.md-style
+  position-size cap), is sliced into `InpSliceCount` pieces -- Slice #1 fires immediately, the rest
+  drip out one every `InpStaggerIntervalSeconds` via `OnTick` (gated behind `g_AutoStrategyActive`
+  like every other autonomous entry-triggering call). Before each slice after the first, two safety
+  guards re-verify the entry is still sound: the market regime reading is still fresh, and price
+  hasn't slipped more than `InpStaggerMaxSlippagePips` from Slice #1's own price -- either guard
+  failing (a stale regime just holds and retries next tick; excess slippage cancels the remaining
+  queue outright and sends a one-shot `GRID_WARNING`). Toggling Auto-Strategy off
+  (`DISABLE_AUTO_STRATEGY`) instantly clears every in-flight queue (Emergency Cancel) -- slices that
+  already filled stay filled, only the remainder is stopped.
 - **Basket & Execution Control Tools** (`BasketManager.mqh`, `#include`d into `BridgeEA.mq5`):
   one-shot commands (`CANCEL_PENDINGS`, `CLOSE_ALL`, `NUKE_ALL`, `SCALE_OUT`, `MODIFY_SL_TP`) and
   standing rules evaluated on the same `OnTimer` cadence as `GlobalBreakevenManager`

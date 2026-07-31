@@ -18,6 +18,8 @@ import { modifySlTpSchema } from "./modifySlTp.schema";
 import { setRunnerIsolationSchema } from "./setRunnerIsolation.schema";
 import { getRegimeSnapshotSchema } from "./getRegimeSnapshot.schema";
 import { resetZoneSchema } from "./resetZone.schema";
+import { enableAutoStrategySchema } from "./enableAutoStrategy.schema";
+import { disableAutoStrategySchema } from "./disableAutoStrategy.schema";
 import type { MessageType } from "./types";
 
 // strictRequired disabled: it flags modifySlTpSchema's `not: { required:
@@ -50,6 +52,8 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   SET_RUNNER_ISOLATION: ajv.compile(setRunnerIsolationSchema),
   GET_REGIME_SNAPSHOT: ajv.compile(getRegimeSnapshotSchema),
   RESET_ZONE: ajv.compile(resetZoneSchema),
+  ENABLE_AUTO_STRATEGY: ajv.compile(enableAutoStrategySchema),
+  DISABLE_AUTO_STRATEGY: ajv.compile(disableAutoStrategySchema),
 };
 
 export interface ValidationResult {

@@ -136,6 +136,26 @@
 // Scoped strictly to the named grid, same no-broadcast/no-account-wide
 // stance as SET_RUNNER_ISOLATION/MODIFY_SL_TP.
 //
+// Staggered / TWAP Execution Engine (replaces an immediate-market grid leg's
+// single OrderSendAsync -- SubmitGridLevel's atMarket branch): instead of
+// dumping a level's whole computed lot size into one market order,
+// QueueStaggeredEntry slices min(level lots, InpTotalVolume) into
+// InpSliceCount pieces, fires Slice #1 immediately, and registers the
+// remainder as a StaggeredQueue entry for StaggeredQueueUpdate (called every
+// OnTick from BridgeEA.mq5, gated behind g_AutoStrategyActive same as every
+// other autonomous entry-triggering call) to drip out one slice every
+// InpStaggerIntervalSeconds. Pending BUY_LIMIT/SELL_LIMIT legs are untouched
+// by this -- they're already non-instant. Before firing slice #2+, two
+// safety guards re-verify the entry is still sound: (1) the market regime
+// reading is still fresh (g_regimeAnalyzer.Evaluate warmed up -- mirrors
+// DormantGridUpdate's "not ready yet, try again next tick" stance), and (2)
+// price hasn't slipped more than InpStaggerMaxSlippagePips from Slice #1's
+// price, else the remaining queue is cancelled outright (a one-shot
+// GRID_WARNING is sent so the app knows why the fill count came up short).
+// Emergency Cancel: toggling Auto-Strategy off (DISABLE_AUTO_STRATEGY) calls
+// ClearStaggeredQueues, which instantly deactivates every in-flight queue --
+// slices that already filled stay filled, only the remainder is stopped.
+//
 // Grid legs are assigned magic numbers under the same InpMagicBase scheme as
 // tranche groups (InpMagicBase + InpGridMagicOffset + gridId*100 + level),
 // so IsOurMagic() already recognizes them -- GlobalBreakevenManager's
@@ -147,9 +167,11 @@
 //
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*,
 // SendTradeUpdate, NormalizePrice, NormalizeVolume, CalculateLotSize,
-// GetFillingMode, IsOurMagic, PipsToPoints, RecordPendingEntrySubmit,
+// GetFillingMode, IsOurMagic, PipsToPoints, PipSize, RecordPendingEntrySubmit,
 // TakePendingEntryLatency, TakePendingCloseLatency, EALog (InpProductionMode-
-// gated diagnostic logging). MQL5 resolves calls
+// gated diagnostic logging), and g_AutoStrategyActive (Dashboard
+// Auto-Strategy toggle -- StaggeredQueueUpdate is only called while it's
+// true, see BridgeEA.mq5's OnTick). MQL5 resolves calls
 // across the whole compiled module, so declaration order between this file
 // and BridgeEA.mq5 does not matter.
 //
@@ -164,6 +186,12 @@ input double InpGridTP1ClosePct     = 50.0;         // % of this grid's remainin
 input double InpRunnerProtectPct    = 33.0;         // Runner Isolation: % of a grid's best legs (highest floating P&L/lot) never harvested
 input double InpRunnerBufferPips    = 1.0;          // Runner Isolation: pips past fee-inclusive breakeven a worst leg must recover before it's harvested
 input int    InpMaxZoneRearms       = 3;            // Zone Exhaustion Guard: total TP wins allowed at one grid level before it stops re-arming ("Last Trade Trap" cap)
+
+input group "=== Staggered / TWAP Execution Engine ==="
+input double InpTotalVolume            = 1.0;   // hard cap (lots) on any single staggered market entry's total volume (CLAUDE.md-style position-size cap, mirrors InpMaxLotCap)
+input int    InpSliceCount             = 5;      // number of slices a staggered market entry is split into (Slice #1 fires immediately, the rest drip out below)
+input int    InpStaggerIntervalSeconds = 30;     // wall-clock delay between each slice after Slice #1
+input double InpStaggerMaxSlippagePips = 3.0;    // max acceptable price drift from Slice #1's price before the remaining queue is cancelled, broker-normalized (see PipSize)
 
 //--- grid deploy bookkeeping (mirrors GroupInfo for tranche groups) ---------
 struct GridDeployInfo
@@ -221,6 +249,34 @@ struct GridLevel
 };
 
 GridLevel g_gridLevels[];
+
+//--- Staggered / TWAP Execution Engine state (see this file's header
+// comment). Replaces an immediate-market grid leg's single OrderSendAsync
+// with Slice #1 fired immediately plus the remainder drip-fed out over
+// InpStaggerIntervalSeconds by StaggeredQueueUpdate (called from
+// BridgeEA.mq5's OnTick, gated behind g_AutoStrategyActive). Keyed by
+// (gridId, level) the same way g_gridLevels is -- a re-arm/rebuild at that
+// level simply queues a fresh entry, the old one having already run itself
+// down to inactive. ------------------------------------------------------
+struct StaggeredQueue
+{
+   bool            active;
+   int             gridId;           // owning grid deploy -- SubmitStaggerSlice rebuilds the magic from this + level
+   int             level;
+   string          symbolName;
+   ENUM_ORDER_TYPE orderType;        // ORDER_TYPE_BUY or ORDER_TYPE_SELL
+   double          totalLots;
+   double          sliceLotSize;
+   int             slicesRemaining;  // NOT counting Slice #1, which already fired when this entry was queued
+   int             intervalSeconds;
+   datetime        lastSliceTime;
+   double          firstSlicePrice;  // Slice #1's submit price -- Safety Guard 2's slippage reference
+   double          sl;
+   double          tp;
+   string          deployId;
+};
+
+StaggeredQueue g_staggerQueues[];
 
 //+------------------------------------------------------------------+
 //| DEPLOY_STRATEGY_X entry point                                     |
@@ -457,8 +513,11 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
 }
 
 //+------------------------------------------------------------------+
-//| Submits one grid leg: market order if within one spread of the    |
-//| current price, otherwise a pending BUY_LIMIT/SELL_LIMIT.          |
+//| Submits one grid leg: a Staggered/TWAP market entry if within one  |
+//| spread of the current price, otherwise a pending BUY_LIMIT/       |
+//| SELL_LIMIT (pending orders are inherently non-instant already, so  |
+//| staggering only applies to the market-order path -- see this      |
+//| file's header comment).                                           |
 //+------------------------------------------------------------------+
 bool SubmitGridLevel(int gridId, int level, string symbolName, const MqlTick &tick, double levelPrice,
                       bool isBuySide, double lots, double outerSL, double legTp, string deployId)
@@ -468,6 +527,9 @@ bool SubmitGridLevel(int gridId, int level, string symbolName, const MqlTick &ti
    bool atMarket = isBuySide
                       ? MathAbs(levelPrice - tick.ask) <= spread + point
                       : MathAbs(levelPrice - tick.bid) <= spread + point;
+
+   if(atMarket)
+      return QueueStaggeredEntry(gridId, level, symbolName, isBuySide, lots, outerSL, legTp, deployId, tick);
 
    MqlTradeRequest req;
    MqlTradeResult  res;
@@ -485,18 +547,9 @@ bool SubmitGridLevel(int gridId, int level, string symbolName, const MqlTick &ti
    req.type_filling = GetFillingMode(symbolName);
    req.type_time    = ORDER_TIME_GTC;
 
-   if(atMarket)
-   {
-      req.action = TRADE_ACTION_DEAL;
-      req.type   = isBuySide ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
-      req.price  = isBuySide ? tick.ask : tick.bid;
-   }
-   else
-   {
-      req.action = TRADE_ACTION_PENDING;
-      req.type   = isBuySide ? ORDER_TYPE_BUY_LIMIT : ORDER_TYPE_SELL_LIMIT;
-      req.price  = levelPrice;
-   }
+   req.action = TRADE_ACTION_PENDING;
+   req.type   = isBuySide ? ORDER_TYPE_BUY_LIMIT : ORDER_TYPE_SELL_LIMIT;
+   req.price  = levelPrice;
 
    RecordPendingEntrySubmit((long)req.magic, GetTickCount());
 
@@ -506,6 +559,184 @@ bool SubmitGridLevel(int gridId, int level, string symbolName, const MqlTick &ti
       return false;
    }
    return true;
+}
+
+//+------------------------------------------------------------------+
+//| Staggered / TWAP Execution Engine (see this file's header comment |
+//| and the StaggeredQueue struct above). Called by SubmitGridLevel   |
+//| in place of an immediate single market order: slices `totalLots`  |
+//| (capped at InpTotalVolume, CLAUDE.md-style) into InpSliceCount     |
+//| pieces, fires Slice #1 immediately via SubmitStaggerSlice, and      |
+//| queues the remainder for StaggeredQueueUpdate to drip out every    |
+//| InpStaggerIntervalSeconds. Returns whether Slice #1 itself          |
+//| submitted successfully (mirrors SubmitGridLevel's old return value, |
+//| used by PlaceGridLevels to count placed legs).                      |
+//+------------------------------------------------------------------+
+bool QueueStaggeredEntry(int gridId, int level, string symbolName, bool isBuySide, double totalLots,
+                          double sl, double tp, string deployId, const MqlTick &tick)
+{
+   double cappedTotal = MathMin(totalLots, InpTotalVolume); // hard cap, CLAUDE.md-style (mirrors InpMaxLotCap)
+   int    sliceCount  = MathMax(1, InpSliceCount);
+   double minVol      = SymbolInfoDouble(symbolName, SYMBOL_VOLUME_MIN);
+
+   double sliceLots = NormalizeVolume(symbolName, cappedTotal / sliceCount);
+   if(sliceLots < minVol)
+   {
+      // Slicing too thin for the broker's minimum -- fall back to firing
+      // the whole capped size as a single slice rather than silently
+      // under-risking or rejecting outright.
+      sliceLots  = NormalizeVolume(symbolName, cappedTotal);
+      sliceCount = 1;
+   }
+   if(sliceLots < minVol)
+      return false; // even the un-sliced total is below broker minimum -- nothing to submit
+
+   int qi = ArraySize(g_staggerQueues);
+   ArrayResize(g_staggerQueues, qi + 1);
+   g_staggerQueues[qi].active          = true;
+   g_staggerQueues[qi].gridId          = gridId;
+   g_staggerQueues[qi].level           = level;
+   g_staggerQueues[qi].symbolName      = symbolName;
+   g_staggerQueues[qi].orderType       = isBuySide ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   g_staggerQueues[qi].totalLots       = cappedTotal;
+   g_staggerQueues[qi].sliceLotSize    = sliceLots;
+   g_staggerQueues[qi].slicesRemaining = sliceCount - 1; // Slice #1 fires immediately, below
+   g_staggerQueues[qi].intervalSeconds = MathMax(1, InpStaggerIntervalSeconds);
+   g_staggerQueues[qi].lastSliceTime   = TimeCurrent();
+   g_staggerQueues[qi].firstSlicePrice = isBuySide ? tick.ask : tick.bid;
+   g_staggerQueues[qi].sl              = sl;
+   g_staggerQueues[qi].tp              = tp;
+   g_staggerQueues[qi].deployId        = deployId;
+
+   bool firstOk = SubmitStaggerSlice(qi);
+
+   if(g_staggerQueues[qi].slicesRemaining <= 0)
+      g_staggerQueues[qi].active = false;
+   else
+      EALog(StringFormat("BridgeEA: grid %d level %d staggered entry queued - %d more slice(s) of %s lots every %ds",
+                          gridId, level, g_staggerQueues[qi].slicesRemaining, DoubleToString(sliceLots, 2),
+                          g_staggerQueues[qi].intervalSeconds));
+
+   return firstOk;
+}
+
+//+------------------------------------------------------------------+
+//| Submits one slice of a queued staggered entry at the current      |
+//| market price. Shared by QueueStaggeredEntry (Slice #1) and         |
+//| StaggeredQueueUpdate (every slice after).                          |
+//+------------------------------------------------------------------+
+bool SubmitStaggerSlice(int qi)
+{
+   string symbolName = g_staggerQueues[qi].symbolName;
+   bool   isBuySide  = (g_staggerQueues[qi].orderType == ORDER_TYPE_BUY);
+
+   MqlTick tick;
+   if(!SymbolInfoTick(symbolName, tick))
+      return false;
+
+   MqlTradeRequest req;
+   MqlTradeResult  res;
+   ZeroMemory(req);
+   ZeroMemory(res);
+
+   req.action       = TRADE_ACTION_DEAL;
+   req.symbol       = symbolName;
+   req.volume       = g_staggerQueues[qi].sliceLotSize;
+   req.type         = g_staggerQueues[qi].orderType;
+   req.price        = isBuySide ? tick.ask : tick.bid;
+   req.sl           = NormalizePrice(symbolName, g_staggerQueues[qi].sl);
+   req.tp           = g_staggerQueues[qi].tp; // 0 = no fixed take-profit for this leg's bucket
+   req.deviation    = PipsToPoints(symbolName, InpGridSlippagePips);
+   req.magic        = (ulong)MagicForGridLevel(g_staggerQueues[qi].gridId, g_staggerQueues[qi].level);
+   string tag       = StringFormat("GridX-%d-Stg", g_staggerQueues[qi].level);
+   req.comment      = StringSubstr(tag, 0, MathMin(31, StringLen(tag)));
+   req.type_filling = GetFillingMode(symbolName);
+   req.type_time    = ORDER_TIME_GTC;
+
+   RecordPendingEntrySubmit((long)req.magic, GetTickCount());
+
+   if(!OrderSendAsync(req, res))
+   {
+      EALog(StringFormat("BridgeEA: staggered slice submit failed for grid %d level %d (%s), err=%d",
+                          g_staggerQueues[qi].gridId, g_staggerQueues[qi].level, g_staggerQueues[qi].deployId, GetLastError()));
+      return false;
+   }
+   return true;
+}
+
+//+------------------------------------------------------------------+
+//| Staggered queue sweep, called every OnTick (gated behind           |
+//| g_AutoStrategyActive by BridgeEA.mq5). Fires the next due slice of  |
+//| every active queue after re-verifying Safety Guard 1 (market regime |
+//| still valid) and Safety Guard 2 (price hasn't slipped past          |
+//| InpStaggerMaxSlippagePips from Slice #1's price) -- see this file's |
+//| header comment.                                                     |
+//+------------------------------------------------------------------+
+void StaggeredQueueUpdate()
+{
+   for(int i = 0; i < ArraySize(g_staggerQueues); i++)
+   {
+      if(!g_staggerQueues[i].active || g_staggerQueues[i].slicesRemaining <= 0)
+         continue;
+      if(TimeCurrent() - g_staggerQueues[i].lastSliceTime < g_staggerQueues[i].intervalSeconds)
+         continue;
+
+      string symbolName = g_staggerQueues[i].symbolName;
+      MqlTick tick;
+      if(!SymbolInfoTick(symbolName, tick))
+         continue; // no quote yet -- try again next tick
+
+      // Safety Guard 1: market regime still valid. Mirrors DormantGridUpdate's
+      // "not warmed up yet -- hold, try again next tick" stance rather than
+      // cancelling outright on a transient indicator gap.
+      ENUM_MARKET_REGIME regime;
+      double adx, atr, smaSlopePips;
+      if(!g_regimeAnalyzer.Evaluate(regime, adx, atr, smaSlopePips))
+         continue;
+
+      // Safety Guard 2: price hasn't slipped past the acceptable threshold
+      // from Slice #1's price.
+      bool   isBuySide     = (g_staggerQueues[i].orderType == ORDER_TYPE_BUY);
+      double currentPrice  = isBuySide ? tick.ask : tick.bid;
+      double driftPips     = MathAbs(currentPrice - g_staggerQueues[i].firstSlicePrice) / PipSize(symbolName);
+      if(driftPips > InpStaggerMaxSlippagePips)
+      {
+         PrintFormat("BridgeEA: staggered execution for grid %d level %d (%s) cancelled - price drifted %.1f pips past Slice #1",
+                     g_staggerQueues[i].gridId, g_staggerQueues[i].level, g_staggerQueues[i].deployId, driftPips);
+         SendGridWarning(g_staggerQueues[i].deployId, "Staggered execution cancelled: slippage exceeded threshold", adx);
+         g_staggerQueues[i].active          = false;
+         g_staggerQueues[i].slicesRemaining = 0;
+         continue;
+      }
+
+      if(SubmitStaggerSlice(i))
+         g_staggerQueues[i].slicesRemaining--;
+      g_staggerQueues[i].lastSliceTime = TimeCurrent();
+
+      if(g_staggerQueues[i].slicesRemaining <= 0)
+         g_staggerQueues[i].active = false;
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Emergency Cancel: instantly stops every active staggered queue     |
+//| from firing further slices. Called by BridgeEA.mq5's                |
+//| HandleSetAutoStrategy the moment Auto-Strategy is switched off --   |
+//| does not (and cannot) unwind slices that already filled.            |
+//+------------------------------------------------------------------+
+void ClearStaggeredQueues()
+{
+   int cleared = 0;
+   for(int i = 0; i < ArraySize(g_staggerQueues); i++)
+   {
+      if(!g_staggerQueues[i].active)
+         continue;
+      g_staggerQueues[i].active          = false;
+      g_staggerQueues[i].slicesRemaining = 0;
+      cleared++;
+   }
+   if(cleared > 0)
+      PrintFormat("BridgeEA: Auto-Strategy disabled - cleared %d in-flight staggered execution queue(s)", cleared);
 }
 
 //+------------------------------------------------------------------+

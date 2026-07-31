@@ -282,6 +282,15 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
   - `GET_REGIME_SNAPSHOT` (`getRegimeSnapshot.schema.ts`) — `symbol`, required, the only field.
     The one app-originated type the bridge **answers itself instead of relaying** — see the Smart
     Strategy Recommendation Engine below.
+  - `ENABLE_AUTO_STRATEGY` / `DISABLE_AUTO_STRATEGY` (`enableAutoStrategy.schema.ts` /
+    `disableAutoStrategy.schema.ts`) — no fields, same shape as `CANCEL_PENDINGS`/`CLOSE_ALL`/
+    `NUKE_ALL`. Dashboard Auto-Strategy toggle: arms/disarms the EA's `g_AutoStrategyActive`, which
+    gates every autonomous entry-triggering call in its `OnTick` (Distance-Aware Grid Deployment
+    Guard activation, Strategy Z VWAP signal evaluation, the Staggered/TWAP Execution Engine's
+    slice queue) -- see `mt5_ea/README.md`. The EA replies with `AUTO_STRATEGY_STATUS`
+    (`{ active, timestamp }`), which this bridge caches per `accountId` and replays to newly
+    connecting clients the same way it does `ACCOUNT_INFO`/`EMERGENCY_HALT`/`MARKET_REGIME` (see
+    `wsServer.ts`'s `lastAutoStrategyStatusByAccount`).
 
 ### Smart Strategy Recommendation Engine
 
