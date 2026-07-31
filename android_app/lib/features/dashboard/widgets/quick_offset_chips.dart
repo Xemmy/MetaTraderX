@@ -7,11 +7,15 @@ import 'package:flutter/material.dart';
 /// ...) via [onSelected]. Values are pips, not raw MT5 points -- see
 /// SymbolInfo.pipSize for why that distinction matters across brokers.
 class QuickOffsetChips extends StatelessWidget {
-  const QuickOffsetChips({super.key, required this.offsets, required this.onSelected, this.label});
+  const QuickOffsetChips({super.key, required this.offsets, required this.onSelected, this.label, this.chipLabelBuilder});
 
   final List<double> offsets;
   final ValueChanged<double> onSelected;
   final String? label;
+
+  /// Overrides the default "X pips" chip text -- e.g. for a risk:reward
+  /// ratio row where the offset values aren't a pips distance at all.
+  final String Function(double offset)? chipLabelBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -30,7 +34,11 @@ class QuickOffsetChips extends StatelessWidget {
           children: [
             for (final offset in offsets)
               ActionChip(
-                label: Text('${offset % 1 == 0 ? offset.toStringAsFixed(0) : offset.toStringAsFixed(1)} pips'),
+                label: Text(
+                  chipLabelBuilder != null
+                      ? chipLabelBuilder!(offset)
+                      : '${offset % 1 == 0 ? offset.toStringAsFixed(0) : offset.toStringAsFixed(1)} pips',
+                ),
                 onPressed: () => onSelected(offset),
               ),
           ],

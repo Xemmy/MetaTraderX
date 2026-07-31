@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -12,11 +14,14 @@ import 'feature_info_icon.dart';
 import 'market_preview.dart';
 import 'quick_offset_chips.dart';
 
-/// Half-width pip presets for "center the range around the current price"
-/// and pip offsets for "extend the outer SL past the range" -- both
-/// quick-set chip rows below.
-const _rangeHalfWidthPresets = [50.0, 100.0, 200.0, 500.0];
+/// Pip-width presets for "extend the range from the current price" (in
+/// the direction the grid actually trades -- below price for a BUY grid,
+/// above it for a SELL grid), pip offsets for "extend the outer SL past
+/// the range", and risk:reward ratios for "auto-fill the TP ladder off
+/// the outer SL's risk distance" -- all three are quick-set chip rows below.
+const _rangeWidthPresets = [50.0, 100.0, 200.0, 500.0];
 const _outerSlOffsetPresets = [20.0, 50.0, 100.0];
+const _riskRewardRatios = [1.0, 2.0, 3.0];
 
 /// Strategy X Grid tab: deploys a price-range grid (Direction, Range Start,
 /// Range End, Grid Levels, Outer SL, Total Risk %) via DEPLOY_STRATEGY_X.
@@ -127,16 +132,21 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     return (bid: tick.bid, ask: tick.ask, pipSize: symbolInfo.pipSize, digits: symbolInfo.digits);
   }
 
-  /// Centers Range Start/Range End symmetrically around the current
-  /// mid-price, [halfWidthPips] each side.
-  void _applyRangeAroundMid(double halfWidthPips, ({double bid, double ask, double pipSize, int digits}) market) {
+  /// Sets Range Start/Range End from the current mid-price, extending
+  /// [widthPips] in the direction the grid actually trades: below price
+  /// for a BUY grid (buying the dip as price falls into the range), above
+  /// price for a SELL grid -- never straddling the current price, since a
+  /// grid level on the wrong side of price would just fill immediately as
+  /// a market order instead of sitting as a pending level. Range Start is
+  /// always the near edge (current price), Range End the far edge.
+  void _applyRangeAroundMid(double widthPips, ({double bid, double ask, double pipSize, int digits}) market) {
     final mid = (market.bid + market.ask) / 2;
-    final lo = priceFromPoints(referencePrice: mid, points: halfWidthPips, point: market.pipSize, above: false);
-    final hi = priceFromPoints(referencePrice: mid, points: halfWidthPips, point: market.pipSize, above: true);
+    final isBuy = _direction == OrderSide.buy;
+    final far = priceFromPoints(referencePrice: mid, points: widthPips, point: market.pipSize, above: !isBuy);
     // Both controllers already carry a listener (see initState) that
     // triggers a rebuild on change, so no explicit setState needed here.
-    _rangeStartController.text = lo.toStringAsFixed(market.digits);
-    _rangeEndController.text = hi.toStringAsFixed(market.digits);
+    _rangeStartController.text = mid.toStringAsFixed(market.digits);
+    _rangeEndController.text = far.toStringAsFixed(market.digits);
   }
 
   /// Extends the Outer SL [offsetPips] beyond whichever end of the
@@ -152,6 +162,32 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     final edge = isBuy ? (start < end ? start : end) : (start > end ? start : end);
     final outerSl = priceFromPoints(referencePrice: edge, points: offsetPips, point: market.pipSize, above: !isBuy);
     _outerSlController.text = outerSl.toStringAsFixed(market.digits);
+  }
+
+  /// Auto-fills TP1/TP2/TP3 as a 1R/2R/3R ladder off the range's near edge
+  /// (closest to current price), scaled by [ratio] -- e.g. ratio 2 gives
+  /// TP1=2R, TP2=4R, TP3=6R. R is the price distance from that near edge
+  /// to the Outer SL, i.e. the same risk distance the outer stop already
+  /// represents for the grid. Every field it fills stays a plain,
+  /// independently editable TextFormField, so the ladder is just a
+  /// starting point the trader can hand-tune afterward.
+  void _applyRiskRewardTps(double ratio, ({double bid, double ask, double pipSize, int digits}) market) {
+    final start = _rangeStart;
+    final end = _rangeEnd;
+    final outerSl = _outerSl;
+    if (start == null || end == null || outerSl == null) return;
+    final isBuy = _direction == OrderSide.buy;
+    final nearEdge = isBuy ? math.max(start, end) : math.min(start, end);
+    final risk = (nearEdge - outerSl).abs();
+    if (risk <= 0) return;
+    final reward = risk * ratio;
+    final sign = isBuy ? 1 : -1;
+    final tp1 = nearEdge + sign * reward;
+    final tp2 = nearEdge + sign * reward * 2;
+    final tp3 = nearEdge + sign * reward * 3;
+    _tp1Controller.text = tp1.toStringAsFixed(market.digits);
+    _tp2Controller.text = tp2.toStringAsFixed(market.digits);
+    _tp3Controller.text = tp3.toStringAsFixed(market.digits);
   }
 
   GridPlan? _computeGridPlan(double? balance) {
@@ -293,9 +329,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
             if (market != null) ...[
               const SizedBox(height: 8),
               QuickOffsetChips(
-                label: 'Center range around current price (± half-width)',
-                offsets: _rangeHalfWidthPresets,
-                onSelected: (halfWidth) => _applyRangeAroundMid(halfWidth, market),
+                label: 'Extend range from current price (${_direction == OrderSide.buy ? 'below' : 'above'})',
+                offsets: _rangeWidthPresets,
+                onSelected: (width) => _applyRangeAroundMid(width, market),
               ),
             ],
             const SizedBox(height: 16),
@@ -363,6 +399,15 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               ],
             ),
             const SizedBox(height: 8),
+            if (market != null && _rangeStart != null && _rangeEnd != null && _outerSl != null) ...[
+              QuickOffsetChips(
+                label: 'Auto-fill TP1/TP2/TP3 from risk:reward (off Outer SL risk)',
+                offsets: _riskRewardRatios,
+                chipLabelBuilder: (ratio) => '1:${ratio.toStringAsFixed(0)}',
+                onSelected: (ratio) => _applyRiskRewardTps(ratio, market),
+              ),
+              const SizedBox(height: 8),
+            ],
             Row(
               children: [
                 Expanded(
