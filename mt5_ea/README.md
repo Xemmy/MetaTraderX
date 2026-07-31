@@ -16,9 +16,10 @@ vps_bridge  <--TCP (127.0.0.1:5555, loopback, newline-JSON)-->  BridgeEA.mq5  <-
 ```
 
 Auto-detects your MetaTrader 5 terminal's data folder (asks you to pick if more than one is
-installed) and copies `BridgeEA.mq5` plus its two `#include`d headers -- `StrategyXGrid.mqh` and
-`BasketManager.mqh` (the compile fails without both sitting alongside `BridgeEA.mq5`) -- into its
-`MQL5/Experts/` folder. Pass `-MetaEditorPath` to also have it compile the EA for you via
+installed) and copies `BridgeEA.mq5` plus its three `#include`d headers -- `StrategyXGrid.mqh`,
+`BasketManager.mqh` and `MarketRegimeAnalyzer.mqh` (the compile fails without all three sitting
+alongside `BridgeEA.mq5`) -- into its `MQL5/Experts/` folder. Pass `-MetaEditorPath` to also have
+it compile the EA for you via
 MetaEditor's command line; otherwise open MetaEditor and press F7 yourself -- **on `BridgeEA.mq5`,
 not the `.mqh` headers**: they have no standalone program of their own, so compiling one directly
 fails with a wall of "undeclared identifier" errors for every helper (`SendTradeUpdate`,
@@ -28,9 +29,9 @@ fails with a wall of "undeclared identifier" errors for every helper (`SendTrade
 
 ### Manual steps (or what the script above automates)
 
-1. Copy `BridgeEA.mq5`, `StrategyXGrid.mqh`, and `BasketManager.mqh` into `MQL5/Experts/` in your
-   terminal's data folder, then compile **`BridgeEA.mq5`** in MetaEditor (not either `.mqh` file --
-   see above).
+1. Copy `BridgeEA.mq5`, `StrategyXGrid.mqh`, `BasketManager.mqh`, and `MarketRegimeAnalyzer.mqh`
+   into `MQL5/Experts/` in your terminal's data folder, then compile **`BridgeEA.mq5`** in
+   MetaEditor (not any `.mqh` file -- see above).
 2. In the terminal: **Tools > Options > Expert Advisors**
    - Enable "Allow Algo Trading".
    - Enable "Allow WebRequest for listed URL" and add `127.0.0.1` — the native `Socket*`

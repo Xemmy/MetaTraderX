@@ -1,14 +1,15 @@
 <#
 .SYNOPSIS
-  Installs BridgeEA.mq5 (and its StrategyXGrid.mqh / BasketManager.mqh
-  includes) into a MetaTrader 5 terminal's Experts folder, and optionally
-  compiles it via MetaEditor's command line.
+  Installs BridgeEA.mq5 (and its StrategyXGrid.mqh / BasketManager.mqh /
+  MarketRegimeAnalyzer.mqh includes) into a MetaTrader 5 terminal's Experts
+  folder, and optionally compiles it via MetaEditor's command line.
 
 .DESCRIPTION
   Auto-detects installed MetaTrader 5 terminal data folders under
   %APPDATA%\MetaQuotes\Terminal\*\MQL5\Experts and copies BridgeEA.mq5 --
-  plus StrategyXGrid.mqh and BasketManager.mqh, which it #includes and will
-  not compile without -- into the one you pick (or the only one found).
+  plus StrategyXGrid.mqh, BasketManager.mqh and MarketRegimeAnalyzer.mqh,
+  which it #includes and will not compile without -- into the one you pick
+  (or the only one found).
   Compilation still requires MetaEditor -- pass -MetaEditorPath to have this
   script invoke it for you, or leave it out and compile manually (open
   MetaEditor, find **BridgeEA.mq5** in the Navigator -- not the .mqh headers,
@@ -58,12 +59,14 @@ function Write-Warn {
 # mt5_ea/ -- this script lives in mt5_ea/scripts/
 $eaRoot = Split-Path -Parent $PSScriptRoot
 $sourceFile = Join-Path $eaRoot "BridgeEA.mq5"
-# StrategyXGrid.mqh and BasketManager.mqh are #include'd by BridgeEA.mq5 --
-# they have to sit next to it in the terminal's Experts folder too, or the
-# includes (and therefore the whole compile) fail.
+# StrategyXGrid.mqh, BasketManager.mqh and MarketRegimeAnalyzer.mqh are
+# #include'd by BridgeEA.mq5 -- they have to sit next to it in the
+# terminal's Experts folder too, or the includes (and therefore the whole
+# compile) fail.
 $includeFiles = @(
     (Join-Path $eaRoot "StrategyXGrid.mqh"),
-    (Join-Path $eaRoot "BasketManager.mqh")
+    (Join-Path $eaRoot "BasketManager.mqh"),
+    (Join-Path $eaRoot "MarketRegimeAnalyzer.mqh")
 )
 
 if (-not (Test-Path $sourceFile)) {
