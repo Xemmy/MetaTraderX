@@ -3,6 +3,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../../core/settings/watchlist_repository.dart';
 import '../widgets/chart_order_overlay.dart';
+import '../widgets/smart_analysis_panel.dart';
 
 /// Full-screen TradingView Advanced Chart for one Market Watch symbol,
 /// rendered in a webview (tv.js loaded from TradingView's CDN -- needs
@@ -90,6 +91,12 @@ new TradingView.widget({
           // own JS -- the free embed widget's iframe exposes no public API
           // for draggable order lines (see ChartOrderOverlay's doc comment).
           Positioned.fill(child: ChartOrderOverlay(symbol: widget.symbol)),
+          // Phase 13 Smart Market Regime Detection & 10% Hard Risk Guard:
+          // Market Regime Badge, Auto-Grid Suggestion, and the Safety
+          // Lockout overlay (see smart_analysis_panel.dart). Layered above
+          // ChartOrderOverlay so its TRADING HALTED overlay covers the
+          // order builder too.
+          Positioned.fill(child: SmartAnalysisPanel(symbol: widget.symbol)),
         ],
       ),
     );

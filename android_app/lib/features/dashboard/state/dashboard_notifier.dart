@@ -12,6 +12,7 @@ import '../../../core/models/close_position.dart';
 import '../../../core/models/deploy_strategy_x.dart';
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/execute_order.dart';
+import '../../../core/models/market_regime.dart';
 import '../../../core/models/message_type.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/set_global_breakeven.dart';
@@ -348,6 +349,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.emergencyHalt:
         final halt = EmergencyHaltStatus.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(emergencyHalt: halt));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.marketRegime:
+        final regime = MarketRegimeStatus.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(marketRegime: regime));
       case AckMessage(:final ackType):
         state = state.copyWith(
           lastOrderFeedback: OrderFeedback(success: true, message: ackType == null ? 'Order accepted' : '$ackType accepted'),

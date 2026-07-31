@@ -59,6 +59,21 @@ class ChartOrderDraftNotifier extends StateNotifier<ChartOrderDraft> {
     state = state.copyWith(rangeStart: referencePrice - halfWidth, rangeEnd: referencePrice + halfWidth);
   }
 
+  /// Auto-Grid Suggestion (Phase 13 Smart Market Regime Detection): fills
+  /// the grid's Upper/Lower Bound lines from the live ATR reading --
+  /// Grid Step = atr * [atrMultiplier] (CLAUDE.md default 1.5), spanning
+  /// the currently configured gridLevels evenly around [referencePrice] --
+  /// instead of [seedGrid]'s fixed pip width. Overwrites whatever range is
+  /// currently set (unlike [seedGrid], this is an explicit re-suggest
+  /// action, not a one-time seed), so the on-chart lines visibly jump to
+  /// the new bounds.
+  void applyAtrGridSuggestion({required double atr, required double referencePrice, double atrMultiplier = 1.5}) {
+    if (atr <= 0) return;
+    final gridStep = atr * atrMultiplier;
+    final halfWidth = gridStep * (state.gridLevels - 1) / 2;
+    state = state.copyWith(rangeStart: referencePrice - halfWidth, rangeEnd: referencePrice + halfWidth);
+  }
+
   /// Clears the draft back to a fresh order after a successful submit.
   void reset() => state = const ChartOrderDraft();
 }

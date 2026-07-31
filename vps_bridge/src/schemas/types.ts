@@ -88,6 +88,25 @@ export interface TickPayload {
   timestamp: number;
 }
 
+/**
+ * EA->bridge->app only (mt5_ea/MarketRegimeAnalyzer.mqh's BroadcastRegime),
+ * not app-originated -- not part of MessageType/payloadValidators, same as
+ * TickPayload/BasketStatusPayload above. Broadcast once per new candle
+ * close on the EA's attached chart symbol/timeframe. The bridge caches the
+ * latest one per account_id (wsServer.ts's lastMarketRegimeByAccount) and
+ * uses it to gate DEPLOY_STRATEGY_X via risk/gridRiskGuard.ts's
+ * checkMarketRegimeForGrid (Phase 13: "block automated grid expansions"
+ * while the market is Trending).
+ */
+export interface MarketRegimePayload {
+  symbol: string;
+  regime: "RANGING" | "TRENDING";
+  adx: number;
+  atr: number;
+  smaSlopePips: number;
+  timestamp: number;
+}
+
 /** EA->bridge->app only (BridgeEA.mq5's SendBasketStatus), not app-originated -- not part of MessageType/payloadValidators. */
 export interface BasketStatusPayload {
   totalFloatingPnl: number;

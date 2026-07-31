@@ -3,6 +3,7 @@ import {
   checkGridRisk,
   checkGridMarginRequirement,
   checkDailyLossLimit,
+  checkMarketRegimeForGrid,
   DailyRealizedLossTracker,
   type GridMarginSymbolMeta,
 } from "../src/risk/gridRiskGuard";
@@ -212,6 +213,36 @@ describe("checkDailyLossLimit", () => {
 
   it("allows zero realized loss", () => {
     expect(checkDailyLossLimit({ realizedLossLast24h: 0 }).allowed).toBe(true);
+  });
+});
+
+/**
+ * checkMarketRegimeForGrid (Phase 13 Smart Market Regime Detection): blocks
+ * grid deployment/expansion while the account's most recently broadcast
+ * Market Regime is "TRENDING" (see mt5_ea/MarketRegimeAnalyzer.mqh).
+ */
+describe("checkMarketRegimeForGrid", () => {
+  it("allows a deploy when no regime has been reported yet (fails open)", () => {
+    const result = checkMarketRegimeForGrid({});
+    expect(result.allowed).toBe(true);
+  });
+
+  it("allows a deploy while the regime is Ranging", () => {
+    const result = checkMarketRegimeForGrid({ regime: "RANGING", adx: 12.5 });
+    expect(result.allowed).toBe(true);
+  });
+
+  it("rejects a deploy while the regime is Trending", () => {
+    const result = checkMarketRegimeForGrid({ regime: "TRENDING", adx: 31.4 });
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toContain("TRENDING");
+    expect(result.reason).toContain("31.4");
+  });
+
+  it("rejects a Trending regime even when the adx reading itself is unknown", () => {
+    const result = checkMarketRegimeForGrid({ regime: "TRENDING" });
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toContain("?");
   });
 });
 

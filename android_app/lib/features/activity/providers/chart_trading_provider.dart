@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/emergency_halt.dart';
+import '../../../core/models/market_regime.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 
 /// Phase RISK: Account Capital Protection & Hard Emergency Kill-Switch --
@@ -19,6 +20,15 @@ final safetyLockoutActiveProvider = Provider<bool>((ref) {
 /// account, null while no halt has been reported.
 final emergencyHaltStatusProvider = Provider<EmergencyHaltStatus?>((ref) {
   return ref.watch(dashboardProvider.select((s) => s.emergencyHalt));
+});
+
+/// Phase 13 Smart Market Regime Detection: the chart-facing read of the
+/// selected account's latest MARKET_REGIME broadcast (see
+/// mt5_ea/MarketRegimeAnalyzer.mqh), null until the EA's first post-connect
+/// candle close. Drives SmartAnalysisPanel's Market Regime Badge and Auto-
+/// Grid Suggestion.
+final marketRegimeStatusProvider = Provider<MarketRegimeStatus?>((ref) {
+  return ref.watch(dashboardProvider.select((s) => s.marketRegime));
 });
 
 /// Backs the mobile UI header's "PANIC: CLOSE ALL POSITIONS" button.

@@ -1,6 +1,7 @@
 import 'basket_status.dart';
 import 'broker_profile.dart';
 import 'emergency_halt.dart';
+import 'market_regime.dart';
 import 'symbol_info.dart';
 import 'tick.dart';
 import 'trade_update.dart';
@@ -36,6 +37,7 @@ class AccountSnapshot {
     this.timeExitMaxMinutes,
     this.runnerIsolationOrderIds = const {},
     this.emergencyHalt,
+    this.marketRegime,
   });
 
   static const int maxRecentTradeUpdates = 50;
@@ -76,6 +78,11 @@ class AccountSnapshot {
   /// EA's own latch, see EmergencyHaltStatus's doc comment).
   final EmergencyHaltStatus? emergencyHalt;
 
+  /// Phase 13 Smart Market Regime Detection: the most recent MARKET_REGIME
+  /// broadcast for this account, null until the EA's first post-connect
+  /// candle close. See [MarketRegimeStatus].
+  final MarketRegimeStatus? marketRegime;
+
   AccountSnapshot copyWith({
     BrokerProfile? detectedBrokerProfile,
     String? brokerCompanyRaw,
@@ -96,6 +103,7 @@ class AccountSnapshot {
     Object? timeExitMaxMinutes = _unset,
     Set<String>? runnerIsolationOrderIds,
     EmergencyHaltStatus? emergencyHalt,
+    MarketRegimeStatus? marketRegime,
   }) {
     return AccountSnapshot(
       detectedBrokerProfile: detectedBrokerProfile ?? this.detectedBrokerProfile,
@@ -119,6 +127,7 @@ class AccountSnapshot {
       timeExitMaxMinutes: identical(timeExitMaxMinutes, _unset) ? this.timeExitMaxMinutes : timeExitMaxMinutes as int?,
       runnerIsolationOrderIds: runnerIsolationOrderIds ?? this.runnerIsolationOrderIds,
       emergencyHalt: emergencyHalt ?? this.emergencyHalt,
+      marketRegime: marketRegime ?? this.marketRegime,
     );
   }
 

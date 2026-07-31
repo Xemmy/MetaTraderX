@@ -14,11 +14,18 @@ import type {
   BasketStatusPayload,
   DeployStrategyXPayload,
   ExecuteOrderPayload,
+  MarketRegimePayload,
   MessageType,
   TickPayload,
   TradeUpdatePayload,
 } from "../schemas/types";
-import { checkGridRisk, checkGridMarginRequirement, checkDailyLossLimit, DailyRealizedLossTracker } from "../risk/gridRiskGuard";
+import {
+  checkGridRisk,
+  checkGridMarginRequirement,
+  checkDailyLossLimit,
+  checkMarketRegimeForGrid,
+  DailyRealizedLossTracker,
+} from "../risk/gridRiskGuard";
 import { checkSlippage, pipSizeFromDigits } from "../risk/slippageGuard";
 import { checkDrawdown } from "../risk/drawdownGuard";
 
@@ -99,6 +106,14 @@ export class WsRelayServer {
 
   /** Latest EMERGENCY_HALT payload per account_id, replayed to newly connecting clients same as ACCOUNT_INFO. */
   private readonly lastEmergencyHaltByAccount = new Map<string, unknown>();
+
+  /**
+   * Latest MARKET_REGIME per account_id (Phase 13), replayed to newly
+   * connecting clients same as ACCOUNT_INFO/EMERGENCY_HALT so the Smart
+   * Analysis Panel isn't blank until the next candle close, and consulted
+   * by the DEPLOY_STRATEGY_X handler below via checkMarketRegimeForGrid.
+   */
+  private readonly lastMarketRegimeByAccount = new Map<string, MarketRegimePayload>();
 
   /** Rolling 24h realized-loss ledger backing the daily-loss cap guard (see checkDailyLossLimit). */
   private readonly dailyLossTracker = new DailyRealizedLossTracker();
@@ -213,6 +228,21 @@ export class WsRelayServer {
       // and replayed to new clients same as ACCOUNT_INFO -- see
       // EmergencyHaltPayload's doc comment in schemas/types.ts.
       this.lastEmergencyHaltByAccount.set(accountId, payload);
+    } else if ((type as string) === "MARKET_REGIME") {
+      // Phase 13: same EA-originated-only caveat as TICK/BASKET_STATUS
+      // above. Cached for checkMarketRegimeForGrid and replayed to new
+      // clients same as ACCOUNT_INFO/EMERGENCY_HALT.
+      const regime = payload as Partial<MarketRegimePayload> | undefined;
+      if (
+        typeof regime?.symbol === "string" &&
+        (regime.regime === "RANGING" || regime.regime === "TRENDING") &&
+        typeof regime.adx === "number" &&
+        typeof regime.atr === "number" &&
+        typeof regime.smaSlopePips === "number" &&
+        typeof regime.timestamp === "number"
+      ) {
+        this.lastMarketRegimeByAccount.set(accountId, regime as MarketRegimePayload);
+      }
     }
     const message = JSON.stringify({ type, accountId, payload, timestamp: Date.now() });
     for (const socket of this.clients.keys()) {
@@ -233,6 +263,9 @@ export class WsRelayServer {
     }
     for (const [accountId, payload] of this.lastEmergencyHaltByAccount) {
       socket.send(JSON.stringify({ type: "EMERGENCY_HALT", accountId, payload, timestamp: Date.now() }));
+    }
+    for (const [accountId, payload] of this.lastMarketRegimeByAccount) {
+      socket.send(JSON.stringify({ type: "MARKET_REGIME", accountId, payload, timestamp: Date.now() }));
     }
 
     socket.on("pong", () => {
@@ -328,6 +361,24 @@ export class WsRelayServer {
 
     if (type === "DEPLOY_STRATEGY_X") {
       const gridPayload = envelope.payload as DeployStrategyXPayload;
+
+      // Phase 13 Smart Market Regime Detection: pause automated grid
+      // deployment/expansion while the EA's most recently broadcast regime
+      // for this account is Trending (see gridRiskGuard.ts's
+      // checkMarketRegimeForGrid doc comment). Checked first, alongside the
+      // drawdown/daily-loss guards above -- cheapest reason to reject, and
+      // independent of the risk-percent/margin checks below.
+      const cachedRegime = accountId ? this.lastMarketRegimeByAccount.get(accountId) : undefined;
+      const regimeCheck = checkMarketRegimeForGrid({ regime: cachedRegime?.regime, adx: cachedRegime?.adx });
+      if (!regimeCheck.allowed) {
+        this.sendError(socket, "MARKET_REGIME_TRENDING", regimeCheck.reason);
+        logger.warn("Rejected DEPLOY_STRATEGY_X: market regime guard tripped", {
+          clientId,
+          reason: regimeCheck.reason,
+        });
+        return;
+      }
+
       const riskCheck = checkGridRisk({
         totalRiskPercent: gridPayload.totalRiskPercent,
         accountBalance,

@@ -148,6 +148,37 @@ export function checkGridMarginRequirement({
   return { allowed: true };
 }
 
+export interface MarketRegimeCheckInput {
+  /** Latest known MARKET_REGIME.regime for this account, if any has been broadcast yet (see wsServer.ts's lastMarketRegimeByAccount). */
+  regime?: "RANGING" | "TRENDING";
+  /** Latest known MARKET_REGIME.adx, included only for the rejection message -- not itself compared against the threshold (the EA already applied it -- see MarketRegimeAnalyzer.mqh). */
+  adx?: number;
+}
+
+/**
+ * Phase 13 Smart Market Regime Detection: blocks automated Strategy X Grid
+ * deployment/expansion while the EA's most recently broadcast Market Regime
+ * for this account is "Strong Trend" (mt5_ea/MarketRegimeAnalyzer.mqh's
+ * ADX >= 25 + steep SMA slope classification) -- grids are a range-bound
+ * strategy, and deploying one into a trending market fights the trend on
+ * every leg on the wrong side of it. Independent of (and in addition to)
+ * checkGridRisk/checkGridMarginRequirement above.
+ *
+ * Fails open (same stance every other guard here takes) when no regime has
+ * been reported yet for this account, or the EA classified it Ranging.
+ */
+export function checkMarketRegimeForGrid({ regime, adx }: MarketRegimeCheckInput): GridRiskCheckResult {
+  if (regime !== "TRENDING") {
+    return { allowed: true };
+  }
+  return {
+    allowed: false,
+    reason:
+      `Market Regime is TRENDING (ADX ${adx !== undefined ? adx.toFixed(1) : "?"}) -- automated grid ` +
+      `deployment/expansion is paused until the market returns to Ranging`,
+  };
+}
+
 export interface DailyLossCheckInput {
   /** Sum of realized losses for this account over the trailing 24h (see DailyRealizedLossTracker), 0 if none. */
   realizedLossLast24h: number;

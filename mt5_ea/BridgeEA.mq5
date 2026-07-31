@@ -25,9 +25,11 @@
 //                 tEaReceivedMs/tBrokerFilledMs/executionLatencyMs), BASKET_STATUS
 //                 (periodic floating P&L snapshot while positions are open),
 //                 PONG (reply to the bridge's heartbeat PING, see below),
-//                 EMERGENCY_HALT (Phase RISK: fired once, the instant the
-//                 local hard equity kill-switch trips -- see
-//                 CheckEquityKillSwitch).
+//                 EMERGENCY_HALT (Phase RISK/13: fired once, the instant the
+//                 local hard 10% equity kill-switch trips -- see
+//                 CheckEquityKillSwitch), MARKET_REGIME (Phase 13: Ranging/
+//                 Trending classification + ADX/ATR/SMA-slope, broadcast
+//                 once per new candle close -- see MarketRegimeAnalyzer.mqh).
 //   - Inbound   : EXECUTE_ORDER (envelope carries the app's `timestamp` as
 //                 t_mobile_sent and the bridge's own `tVpsReceivedMs`, both
 //                 optional/backward-compatible), CLOSE_POSITION (manual
@@ -112,6 +114,7 @@
 
 #include "StrategyXGrid.mqh"
 #include "BasketManager.mqh"
+#include "MarketRegimeAnalyzer.mqh"
 
 //--- inputs -----------------------------------------------------------------
 input group "=== Bridge Connection ==="
@@ -132,8 +135,11 @@ input bool   InpVolumeIsRiskPercent = true;         // EXECUTE_ORDER.volume is R
 input double InpMaxLotCap           = 5.0;           // hard position-size cap enforced locally (CLAUDE.md)
 input double InpSlippagePips        = 2.0;           // OrderSendAsync deviation tolerance, broker-normalized (see PipsToPoints)
 
-input group "=== Account Capital Protection (Hard Kill-Switch) ==="
-input double MaxAccountDrawdownPercent = 15.0;       // Hard Stop at 15% equity loss from this session's peak equity
+// Phase 13: 10% Hard Risk Guard. Deliberately hardcoded, not an `input` --
+// CLAUDE.md's kill-switch is a non-negotiable safety ceiling, not a
+// per-deployment tuning knob (unlike e.g. InpMaxLotCap). See
+// CheckEquityKillSwitch for how this is enforced every OnTick.
+const double MaxAccountDrawdownPercent = 10.0;
 
 input group "=== Multi-Tranche Split ==="
 input double InpTrancheA_Pct        = 40.0;          // Scalp / TP1
@@ -382,6 +388,9 @@ private:
 
 GlobalBreakevenManager g_globalBE;
 
+// Phase 13 Smart Market Regime Detection (see MarketRegimeAnalyzer.mqh).
+MarketRegimeAnalyzer g_regimeAnalyzer;
+
 //--- ATR handle cache (per symbol, for the Chandelier trail) -----------------
 string g_atrSymbols[];
 int    g_atrHandles[];
@@ -416,6 +425,7 @@ int OnInit()
    g_peakEquity = AccountInfoDouble(ACCOUNT_EQUITY);
    g_emergencyHalt = false;
 
+   g_regimeAnalyzer.Init(_Symbol);
    g_globalBE.Init(InpGlobalBEEnabledDefault, InpGlobalBEThresholdMoney);
    g_basketTarget.Init(InpBasketTargetEnabledDefault, InpBasketTargetMoneyDefault);
    g_basketEquityTrail.Init(InpBasketEquityTrailEnabledDefault, InpBasketEquityTrailMoneyDefault);
@@ -440,6 +450,7 @@ int OnInit()
 void OnDeinit(const int reason)
 {
    EventKillTimer();
+   g_regimeAnalyzer.Deinit();
    if(g_socket != INVALID_HANDLE)
    {
       SocketClose(g_socket);
@@ -458,6 +469,12 @@ void OnDeinit(const int reason)
 void OnTick()
 {
    CheckEquityKillSwitch();
+
+   // Phase 13: cheap on every tick (one iTime() check) except the tick a
+   // fresh candle actually closes, matching the Chandelier trail's own
+   // "only do the real work once per bar" pattern -- see
+   // MarketRegimeAnalyzer.mqh's UpdateOnNewCandle.
+   g_regimeAnalyzer.UpdateOnNewCandle();
 
    if(IsTesterMode() && InpTesterAutoTrade)
       TesterDriverOnTick();

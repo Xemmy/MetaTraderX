@@ -2,6 +2,7 @@ import '../../../core/models/account_snapshot.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/broker_profile.dart';
 import '../../../core/models/emergency_halt.dart';
+import '../../../core/models/market_regime.dart';
 import '../../../core/models/symbol_info.dart';
 import '../../../core/models/tick.dart';
 import '../../../core/models/trade_mode.dart';
@@ -108,6 +109,10 @@ class DashboardState {
   /// Phase RISK Safety Lockout status for the currently selected account.
   /// See [AccountSnapshot.emergencyHalt].
   EmergencyHaltStatus? get emergencyHalt => _selected.emergencyHalt;
+
+  /// Phase 13 Smart Market Regime Detection status for the currently
+  /// selected account. See [AccountSnapshot.marketRegime].
+  MarketRegimeStatus? get marketRegime => _selected.marketRegime;
 
   DashboardState copyWith({
     WebSocketConnectionStatus? connectionStatus,
