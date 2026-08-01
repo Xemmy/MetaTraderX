@@ -46,6 +46,7 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
     "RESET_ZONE",
     "ENABLE_AUTO_STRATEGY",
     "DISABLE_AUTO_STRATEGY",
+    "SUBSCRIBE_SYMBOLS",
   ];
 
   wsServer.onMessage((type, payload, meta) => {

@@ -78,6 +78,12 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProvider
   /// every rebuild.
   String? _requestedSymbol;
 
+  /// The symbol the in-flight/most recent SUBSCRIBE_SYMBOLS (Multi-Symbol
+  /// Price Streaming) was for -- tracked so a symbol change resubscribes
+  /// exactly once, same pattern as [_requestedSymbol]/
+  /// [_syncRecommendationRequest].
+  String? _subscribedSymbol;
+
   /// Set when the trader explicitly dismisses a "don't grid a trend"
   /// warning. Reset on every fresh symbol so an override never silently
   /// carries over to a different market.
@@ -91,7 +97,10 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProvider
     // The first request has to wait for the frame: the WebSocket connection
     // (and the account the request is routed to) is resolved through
     // providers that aren't safe to read during initState.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncRecommendationRequest());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncRecommendationRequest();
+      _syncSymbolSubscription();
+    });
   }
 
   @override
@@ -146,6 +155,24 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProvider
     ref.read(dashboardProvider.notifier).requestRegimeSnapshot(symbol);
   }
 
+  /// Issues a SUBSCRIBE_SYMBOLS (Multi-Symbol Price Streaming) when the
+  /// order form's own typed/picked symbol ([_symbol]) has changed since the
+  /// last one -- unlike [_syncRecommendationRequest] this tracks [_symbol],
+  /// not [_activeSymbol]: the whole point is live pricing for a symbol other
+  /// than the one the EA's chart happens to be attached to. A failed send
+  /// (no connection yet) leaves [_subscribedSymbol] unset, so the next
+  /// rebuild retries on its own, same resilience as
+  /// [_syncRecommendationRequest].
+  void _syncSymbolSubscription() {
+    if (!mounted) return;
+    final typed = _symbol.trim();
+    if (typed.isEmpty || typed == _subscribedSymbol) return;
+
+    final sent = ref.read(dashboardProvider.notifier).subscribeToSymbols([typed]);
+    if (!sent) return;
+    setState(() => _subscribedSymbol = typed);
+  }
+
   @override
   Widget build(BuildContext context) {
     final showStrategyX = ref.watch(featureFlagsProvider.select((f) => f.showStrategyXMode));
@@ -156,7 +183,10 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProvider
     // Covers both "the EA's symbol just arrived/changed" and "the
     // connection came back after a drop" -- either way the request is
     // idempotent per symbol.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncRecommendationRequest());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncRecommendationRequest();
+      _syncSymbolSubscription();
+    });
 
     // Each strategy tab beyond Market Order is independently gated by its
     // own Dynamic Visibility Engine flag, so its index shifts depending on
@@ -370,16 +400,19 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
     super.dispose();
   }
 
-  /// Live tick/symbol specs only ever describe the EA's own attached chart
-  /// symbol -- this is null whenever the typed symbol doesn't match it.
+  /// Live tick/symbol specs for the typed symbol -- the EA's own attached
+  /// chart symbol (always live) or, via Multi-Symbol Price Streaming, any
+  /// symbol [_syncSymbolSubscription] has asked the EA to also watch. Null
+  /// until the EA has reported both (SYMBOL_INFO/TICK for a just-picked
+  /// symbol can trail the subscription by a beat, and for an unrecognized
+  /// symbol never arrives at all).
   ({double bid, double ask, double pipSize, int digits})? _liveMarket() {
     final state = ref.read(dashboardProvider);
-    final symbolInfo = state.symbolInfo;
-    final tick = state.latestTick;
     final typed = _symbol.trim();
-    if (symbolInfo == null || tick == null || typed.isEmpty) return null;
-    if (symbolInfo.name.toUpperCase() != typed.toUpperCase()) return null;
-    if (tick.symbol.toUpperCase() != typed.toUpperCase()) return null;
+    if (typed.isEmpty) return null;
+    final symbolInfo = state.symbolInfoForSymbol(typed);
+    final tick = state.tickForSymbol(typed);
+    if (symbolInfo == null || tick == null) return null;
     return (bid: tick.bid, ask: tick.ask, pipSize: symbolInfo.pipSize, digits: symbolInfo.digits);
   }
 

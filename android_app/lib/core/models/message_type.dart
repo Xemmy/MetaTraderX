@@ -29,7 +29,15 @@ enum MessageType {
   /// same catalog as [marketWatchSymbols], but pulled on demand rather than
   /// waiting for the EA's next connect. Not an EA broadcast, same as
   /// [regimeSnapshot].
-  availableSymbols('AVAILABLE_SYMBOLS');
+  availableSymbols('AVAILABLE_SYMBOLS'),
+
+  /// Multi-Symbol Price Streaming: one symbol's trading specs, sent
+  /// unprompted by the EA immediately after this app sends
+  /// SUBSCRIBE_SYMBOLS for it (and again whenever it changes). Same shape as
+  /// [accountInfo]'s embedded `symbol` block, but keyed by [SymbolInfo.name]
+  /// rather than tied to the EA's own attached chart symbol -- see
+  /// [DashboardState.symbolInfoForSymbol].
+  symbolInfo('SYMBOL_INFO');
 
   const MessageType(this.wireValue);
 

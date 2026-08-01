@@ -204,6 +204,21 @@ class WebSocketService {
   bool sendGetAvailableSymbols({String? accountId}) =>
       _sendSigned('GET_AVAILABLE_SYMBOLS', const <String, Object?>{}, accountId: accountId);
 
+  /// Signs and sends a SUBSCRIBE_SYMBOLS envelope (Multi-Symbol Price
+  /// Streaming): asks the EA to also stream TICK/SYMBOL_INFO for [symbols],
+  /// beyond its own attached chart symbol, so the app can show live pricing
+  /// for a symbol the trader picked even when the terminal's chart is on a
+  /// different one. `symbols` should already be broker-native spellings --
+  /// the symbol picker only ever hands those back (see
+  /// SymbolSelectorWidget). Always routed to a single `accountId` (never
+  /// `broadcast`) -- each terminal's Market Watch spelling for the "same"
+  /// instrument can differ, and this command does no per-terminal
+  /// resolution the way EXECUTE_ORDER's broadcast path does. The reply
+  /// arrives asynchronously as SYMBOL_INFO/TICK messages on [messages].
+  bool sendSubscribeSymbols(List<String> symbols, {String? accountId}) {
+    return _sendSigned('SUBSCRIBE_SYMBOLS', {'symbols': symbols}, accountId: accountId);
+  }
+
   /// Signs and sends a RESET_ZONE envelope: manually clears the EA's Zone
   /// Exhaustion Guard state for one grid level or (with `level` omitted)
   /// every currently-exhausted level in that grid, re-arming a fresh order

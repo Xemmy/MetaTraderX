@@ -1,6 +1,10 @@
 /// Mirrors the `symbol` block the EA attaches to every ACCOUNT_INFO
-/// broadcast (BridgeEA.mq5's `BuildAccountInfoJson`) -- specs for the
-/// EA's own attached chart symbol only, not an arbitrary symbol.
+/// broadcast (BridgeEA.mq5's `BuildAccountInfoJson`) -- specs for the EA's
+/// own attached chart symbol. Also the shape of a standalone SYMBOL_INFO
+/// broadcast (Multi-Symbol Price Streaming, BridgeEA.mq5's
+/// `BuildSymbolInfoJson`), which carries the same fields for any symbol this
+/// app asked the EA to watch via SUBSCRIBE_SYMBOLS -- see
+/// [AccountSnapshot.symbolInfoBySymbol].
 class SymbolInfo {
   const SymbolInfo({
     required this.name,

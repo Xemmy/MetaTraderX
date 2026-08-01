@@ -21,15 +21,21 @@ export type MessageType =
   | "GET_AVAILABLE_SYMBOLS"
   | "RESET_ZONE"
   | "ENABLE_AUTO_STRATEGY"
-  | "DISABLE_AUTO_STRATEGY";
+  | "DISABLE_AUTO_STRATEGY"
+  | "SUBSCRIBE_SYMBOLS";
 
 /**
- * The EA's attached chart symbol specs, nested under ACCOUNT_INFO's
- * `symbol` field (BridgeEA.mq5's BuildAccountInfoJson). Not part of
- * accountInfoSchema (ACCOUNT_INFO is EA->bridge->app only, never validated
- * against that schema -- see schemas/validator.ts), but real enough on the
- * wire that the bridge relies on `point`/`digits` for the max-slippage
- * guard's pip-size conversion (risk/slippageGuard.ts).
+ * One symbol's trading specs -- nested under ACCOUNT_INFO's `symbol` field
+ * for the EA's own attached chart symbol (BridgeEA.mq5's
+ * BuildAccountInfoJson), and also the whole payload of a standalone
+ * SYMBOL_INFO broadcast for any symbol a SUBSCRIBE_SYMBOLS named (Multi-
+ * Symbol Price Streaming, BridgeEA.mq5's BuildSymbolInfoJson/
+ * SendSymbolInfo -- both build this exact same shape). Not part of
+ * accountInfoSchema/payloadValidators either way -- ACCOUNT_INFO and
+ * SYMBOL_INFO are EA->bridge->app only, never validated against a schema
+ * (see schemas/validator.ts) -- but real enough on the wire that the bridge
+ * relies on `point`/`digits` for the max-slippage guard's pip-size
+ * conversion (risk/slippageGuard.ts).
  */
 export interface SymbolInfoPayload {
   name: string;
@@ -448,6 +454,25 @@ export interface MarketWatchSymbolsBroadcast extends MarketWatchSymbolsPayload {
  * Market Watch is being asked for.
  */
 export interface GetAvailableSymbolsPayload {}
+
+/**
+ * Multi-Symbol Price Streaming: "also stream live TICK/SYMBOL_INFO for
+ * these symbols" -- forwarded to the EA as-is (relay.ts's forwardedToEa),
+ * which replaces its extra watch-list wholesale with `symbols` (each export/
+ * request here is a full snapshot, same contract as MARKET_WATCH_SYMBOLS).
+ * `symbols` are expected to already be broker-native spellings -- the app's
+ * symbol picker only ever hands back what the terminal itself calls an
+ * instrument (see android_app's SymbolSelectorWidget doc comment) -- so
+ * unlike EXECUTE_ORDER/DEPLOY_STRATEGY_X this type is deliberately not in
+ * utils/symbolMapper.ts's SYMBOL_BEARING_TYPES: there is no canonical id here
+ * to resolve. Never broadcast -- each terminal's own Market Watch spelling
+ * for the "same" instrument can differ, so one app-side request can't
+ * generalize across every connected account the way EXECUTE_ORDER's
+ * per-terminal resolution does.
+ */
+export interface SubscribeSymbolsPayload {
+  symbols: string[];
+}
 
 /**
  * Bridge->app reply to GET_AVAILABLE_SYMBOLS (Dynamic Symbol

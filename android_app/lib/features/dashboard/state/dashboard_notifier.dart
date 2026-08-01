@@ -22,6 +22,7 @@ import '../../../core/models/reset_zone.dart';
 import '../../../core/models/set_global_breakeven.dart';
 import '../../../core/models/set_runner_isolation.dart';
 import '../../../core/models/strategy_recommendation.dart';
+import '../../../core/models/symbol_info.dart';
 import '../../../core/models/tick.dart';
 import '../../../core/models/trade_update.dart';
 import '../../../core/network/websocket_service.dart';
@@ -423,6 +424,26 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   bool requestAvailableSymbols() =>
       _webSocketService.sendGetAvailableSymbols(accountId: state.selectedAccountId);
 
+  /// Multi-Symbol Price Streaming: asks the EA to also stream live
+  /// TICK/SYMBOL_INFO for [symbols], beyond its own attached chart symbol --
+  /// e.g. the Execution tab's typed/picked symbol, so a trader can get
+  /// pips-mode pricing for it without the terminal's chart being on that
+  /// symbol. Each call replaces the EA's extra watch-list wholesale (see
+  /// SubscribeSymbolsPayload's doc comment), so callers just resend the
+  /// current symbol rather than tracking adds/removes themselves.
+  ///
+  /// Deliberately silent on failure, same reasoning as
+  /// [requestAvailableSymbols]: the Execution tab already shows its own
+  /// "No live price" fallback state, and surfacing "Not connected to the
+  /// bridge" order feedback for a background subscription would read like a
+  /// submitted trade was rejected. Returns whether the request actually
+  /// went out.
+  bool subscribeToSymbols(List<String> symbols) {
+    final trimmed = symbols.map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+    if (trimmed.isEmpty) return false;
+    return _webSocketService.sendSubscribeSymbols(trimmed, accountId: state.selectedAccountId);
+  }
+
   void _handleMessage(BridgeInboundMessage message) {
     switch (message) {
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.accountInfo:
@@ -430,18 +451,48 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         final id = _resolveAccountId(accountId ?? info.accountId);
         _updateAccount(
           id,
-          (s) => s.copyWith(
-            balance: info.balance,
-            equity: info.equity,
-            spread: info.spread,
-            currency: info.currency,
-            symbolInfo: info.symbolInfo,
-            detectedBrokerProfile: BrokerProfile.fromAccountCompany(info.broker),
-            brokerCompanyRaw: info.broker,
-          ),
+          (s) {
+            final chartSymbolInfo = info.symbolInfo;
+            final symbolInfoBySymbol = Map<String, SymbolInfo>.from(s.symbolInfoBySymbol);
+            if (chartSymbolInfo != null) symbolInfoBySymbol[chartSymbolInfo.name] = chartSymbolInfo;
+            return s.copyWith(
+              balance: info.balance,
+              equity: info.equity,
+              spread: info.spread,
+              currency: info.currency,
+              symbolInfo: chartSymbolInfo,
+              symbolInfoBySymbol: symbolInfoBySymbol,
+              detectedBrokerProfile: BrokerProfile.fromAccountCompany(info.broker),
+              brokerCompanyRaw: info.broker,
+            );
+          },
         );
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.tick:
-        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(latestTick: TickPayload.fromJson(payload)));
+        final tick = TickPayload.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) {
+          final ticksBySymbol = Map<String, TickPayload>.from(s.ticksBySymbol);
+          ticksBySymbol[tick.symbol] = tick;
+          // [AccountSnapshot.latestTick] is read together with [symbolInfo]
+          // by several widgets that assume both describe the EA's own
+          // attached chart symbol (chart_order_overlay, strategy_x_grid_form,
+          // strategy_z_vwap_form) -- only update it when this tick actually
+          // is for that symbol, so a Multi-Symbol Price Streaming
+          // subscription for a different symbol can't silently swap the
+          // price shown against the chart symbol's own specs.
+          final isChartSymbol = s.symbolInfo != null && s.symbolInfo!.name.toUpperCase() == tick.symbol.toUpperCase();
+          return s.copyWith(ticksBySymbol: ticksBySymbol, latestTick: isChartSymbol ? tick : s.latestTick);
+        });
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.symbolInfo:
+        // Multi-Symbol Price Streaming: specs for a symbol this app
+        // subscribed to via SUBSCRIBE_SYMBOLS, additive only -- never
+        // touches the chart-symbol-only [AccountSnapshot.symbolInfo], same
+        // stance the TICK case above takes with [AccountSnapshot.latestTick].
+        final info = SymbolInfo.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) {
+          final symbolInfoBySymbol = Map<String, SymbolInfo>.from(s.symbolInfoBySymbol);
+          symbolInfoBySymbol[info.name] = info;
+          return s.copyWith(symbolInfoBySymbol: symbolInfoBySymbol);
+        });
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.tradeUpdate:
         final update = TradeUpdatePayload.fromJson(payload);
         final id = _resolveAccountId(accountId);

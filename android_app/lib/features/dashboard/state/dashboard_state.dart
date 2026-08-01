@@ -90,6 +90,12 @@ class DashboardState {
   String? get currency => _selected.currency;
   SymbolInfo? get symbolInfo => _selected.symbolInfo;
   TickPayload? get latestTick => _selected.latestTick;
+
+  /// Multi-Symbol Price Streaming: see [AccountSnapshot.symbolInfoForSymbol].
+  SymbolInfo? symbolInfoForSymbol(String symbol) => _selected.symbolInfoForSymbol(symbol);
+
+  /// Multi-Symbol Price Streaming: see [AccountSnapshot.tickForSymbol].
+  TickPayload? tickForSymbol(String symbol) => _selected.tickForSymbol(symbol);
   List<TradeUpdatePayload> get recentTradeUpdates => _selected.recentTradeUpdates;
   BasketStatusPayload? get basketStatus => _selected.basketStatus;
   bool get globalBreakevenEnabled => _selected.globalBreakevenEnabled;

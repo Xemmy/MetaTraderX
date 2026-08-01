@@ -28,6 +28,8 @@ class AccountSnapshot {
     this.currency,
     this.symbolInfo,
     this.latestTick,
+    this.symbolInfoBySymbol = const {},
+    this.ticksBySymbol = const {},
     this.recentTradeUpdates = const [],
     this.basketStatus,
     this.globalBreakevenEnabled = false,
@@ -55,6 +57,44 @@ class AccountSnapshot {
   final String? currency;
   final SymbolInfo? symbolInfo;
   final TickPayload? latestTick;
+
+  /// Multi-Symbol Price Streaming: every symbol's specs this account's
+  /// terminal has reported, keyed by [SymbolInfo.name] -- [symbolInfo]'s own
+  /// value (the chart symbol) plus one entry per symbol a SUBSCRIBE_SYMBOLS
+  /// requested (SYMBOL_INFO broadcasts). Unlike [symbolInfo]/[latestTick],
+  /// which describe only the EA's own attached chart symbol and are read
+  /// together by several widgets (chart_order_overlay, strategy_x_grid_form,
+  /// ...) that assume that pairing, this map is additive and never touches
+  /// those two fields. Use [symbolInfoForSymbol] to look a symbol up.
+  final Map<String, SymbolInfo> symbolInfoBySymbol;
+
+  /// Multi-Symbol Price Streaming: every symbol's latest tick this account's
+  /// terminal has reported, keyed by [TickPayload.symbol] -- same additive
+  /// relationship to [latestTick] that [symbolInfoBySymbol] has to
+  /// [symbolInfo]. Use [tickForSymbol] to look a symbol up.
+  final Map<String, TickPayload> ticksBySymbol;
+
+  /// Case-insensitive lookup into [symbolInfoBySymbol] -- a trader-typed
+  /// symbol (the picker's manual-entry escape hatch) may not match the
+  /// broker's own casing exactly, same tolerance the old chart-symbol-only
+  /// lookup this replaces used to apply.
+  SymbolInfo? symbolInfoForSymbol(String symbol) {
+    final wanted = symbol.trim().toUpperCase();
+    for (final entry in symbolInfoBySymbol.entries) {
+      if (entry.key.toUpperCase() == wanted) return entry.value;
+    }
+    return null;
+  }
+
+  /// Case-insensitive lookup into [ticksBySymbol], same tolerance as
+  /// [symbolInfoForSymbol].
+  TickPayload? tickForSymbol(String symbol) {
+    final wanted = symbol.trim().toUpperCase();
+    for (final entry in ticksBySymbol.entries) {
+      if (entry.key.toUpperCase() == wanted) return entry.value;
+    }
+    return null;
+  }
 
   /// Newest first, capped at [maxRecentTradeUpdates]. Backs both the
   /// Positions tab's fill history and the Activity tab's realized ledger.
@@ -119,6 +159,8 @@ class AccountSnapshot {
     String? currency,
     SymbolInfo? symbolInfo,
     TickPayload? latestTick,
+    Map<String, SymbolInfo>? symbolInfoBySymbol,
+    Map<String, TickPayload>? ticksBySymbol,
     List<TradeUpdatePayload>? recentTradeUpdates,
     BasketStatusPayload? basketStatus,
     bool? globalBreakevenEnabled,
@@ -144,6 +186,8 @@ class AccountSnapshot {
       currency: currency ?? this.currency,
       symbolInfo: symbolInfo ?? this.symbolInfo,
       latestTick: latestTick ?? this.latestTick,
+      symbolInfoBySymbol: symbolInfoBySymbol ?? this.symbolInfoBySymbol,
+      ticksBySymbol: ticksBySymbol ?? this.ticksBySymbol,
       recentTradeUpdates: recentTradeUpdates ?? this.recentTradeUpdates,
       basketStatus: basketStatus ?? this.basketStatus,
       globalBreakevenEnabled: globalBreakevenEnabled ?? this.globalBreakevenEnabled,

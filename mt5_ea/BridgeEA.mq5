@@ -43,7 +43,12 @@
 //                 MARKET_WATCH_SYMBOLS (Dynamic Symbol Synchronization: the
 //                 names of every symbol currently in this terminal's Market
 //                 Watch, sent on each fresh connect and on demand -- see
-//                 SendMarketWatchSymbols).
+//                 SendMarketWatchSymbols), SYMBOL_INFO (Multi-Symbol Price
+//                 Streaming: point/digits/tickValue/tickSize/volumeMin/
+//                 volumeMax/volumeStep/spreadPoints/contractSize for one
+//                 symbol -- sent immediately for each symbol a SUBSCRIBE_
+//                 SYMBOLS names, same shape as ACCOUNT_INFO's own `symbol`
+//                 block -- see BuildSymbolInfoJson/HandleSubscribeSymbols).
 //   - Inbound   : EXECUTE_ORDER (envelope carries the app's `timestamp` as
 //                 t_mobile_sent and the bridge's own `tVpsReceivedMs`, both
 //                 optional/backward-compatible), CLOSE_POSITION (manual
@@ -67,7 +72,24 @@
 //                 all forwarded here from Android by the bridge.
 //                 GET_MARKET_WATCH_SYMBOLS is bridge-originated (not from the
 //                 app): a no-payload request for a fresh Market Watch export,
-//                 answered with MARKET_WATCH_SYMBOLS. PING is a
+//                 answered with MARKET_WATCH_SYMBOLS. SUBSCRIBE_SYMBOLS
+//                 (Multi-Symbol Price Streaming: {"symbols":[...]}, broker-
+//                 native spellings) replaces this EA's extra watch-list
+//                 wholesale -- each named symbol is SymbolSelect'ed into
+//                 Market Watch, answered immediately with one SYMBOL_INFO
+//                 and (if a tick is already available) one TICK, and then
+//                 polled every OnTimer alongside the chart's own OnTick
+//                 stream so TICK keeps arriving on any actual price change.
+//                 This is what lets the app show live pips-mode pricing for
+//                 a symbol other than the one this EA's chart happens to be
+//                 attached to (e.g. BTCUSD while attached to an XAUUSD
+//                 chart) from this single EA instance -- deliberately not
+//                 solved by running a second EA instance on the same
+//                 account, since active_terminals (vps_bridge/src/tcp/
+//                 tcpBridge.ts) is keyed one-socket-per-account_id and
+//                 magic-number/basket bookkeeping here is account-wide, not
+//                 per-chart; a second instance would fight the first for the
+//                 bridge connection and double-manage its positions. PING is a
 //                 lightweight heartbeat the bridge sends every
 //                 config.heartbeat.intervalMs (vps_bridge/src/tcp/tcpBridge.ts,
 //                 default 3s) to every connected terminal; this EA answers
@@ -247,6 +269,25 @@ struct TrancheInfo
 GroupInfo   g_groups[];
 TrancheInfo g_tranches[];
 int         g_groupSeq = 0;
+
+//--- Multi-Symbol Price Streaming (SUBSCRIBE_SYMBOLS) ------------------------
+// Extra symbols the app wants live TICK/SYMBOL_INFO for, beyond this EA's own
+// attached chart symbol (which OnTick already streams unconditionally). A
+// full snapshot each time -- SUBSCRIBE_SYMBOLS replaces the whole list, same
+// "each export is a full snapshot" contract SendMarketWatchSymbols' consumer
+// (vps_bridge's symbolCatalog) already uses -- so switching symbols in the
+// app doesn't leak stale watches. Bounded well under what a single OnTimer
+// pass (every InpSocketPollMs) can afford per CLAUDE.md's tick-performance
+// budget: each entry costs one cheap cached-quote read (SymbolInfoTick does
+// no network I/O), so even the full cap is negligible.
+#define SYMBOL_WATCHLIST_MAX 20
+struct WatchedSymbol
+{
+   string symbol;
+   double lastBid;
+   double lastAsk;
+};
+WatchedSymbol g_watchedSymbols[];
 
 double g_pctA = 40.0, g_pctB = 30.0, g_pctC = 30.0;
 
@@ -560,6 +601,7 @@ void OnTimer()
    {
       PollSocket();
       CheckBridgeWatchdog();
+      UpdateWatchedSymbolTicks();
    }
 
    uint now = GetTickCount();
@@ -1086,6 +1128,16 @@ void HandleIncomingMessage(const string &line)
       // or its cache is empty when the app asks for the picker list. No
       // payload -- the type alone is the request, same as CANCEL_PENDINGS.
       SendMarketWatchSymbols();
+   }
+   else if(type == "SUBSCRIBE_SYMBOLS")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: SUBSCRIBE_SYMBOLS missing payload object: ", line);
+         return;
+      }
+      HandleSubscribeSymbols(payload);
    }
    // Other message types are not consumed by the EA and are ignored.
 }
@@ -1987,6 +2039,89 @@ void SendMarketWatchSymbols()
       PrintFormat("BridgeEA: MARKET_WATCH_SYMBOLS sent %d symbol(s)", sent);
 }
 
+//+------------------------------------------------------------------+
+//| Multi-Symbol Price Streaming (SUBSCRIBE_SYMBOLS)                  |
+//+------------------------------------------------------------------+
+// Replaces g_watchedSymbols wholesale with the app's requested list (broker-
+// native spellings -- the app's symbol picker never sends canonical ids, see
+// android_app/lib/widgets/symbol_selector_widget.dart's doc comment), then
+// answers immediately with one SYMBOL_INFO and (best-effort) one TICK per
+// symbol so the app doesn't have to wait for the next OnTimer pass to show
+// something. This EA's own attached chart symbol is skipped -- OnTick
+// already streams it unconditionally, and double-tracking it here would
+// just mean two code paths racing to report the same quote.
+void HandleSubscribeSymbols(const string &payloadJson)
+{
+   string requested[];
+   if(!JsonExtractStringArray(payloadJson, "symbols", requested))
+   {
+      Print("BridgeEA: SUBSCRIBE_SYMBOLS missing/invalid symbols array: ", payloadJson);
+      return;
+   }
+
+   ArrayResize(g_watchedSymbols, 0);
+
+   int accepted = 0;
+   for(int i = 0; i < ArraySize(requested) && accepted < SYMBOL_WATCHLIST_MAX; i++)
+   {
+      string symbol = requested[i];
+      if(StringLen(symbol) == 0 || symbol == _Symbol)
+         continue;
+      if(!SymbolSelect(symbol, true))
+      {
+         PrintFormat("BridgeEA: SUBSCRIBE_SYMBOLS - unknown symbol %s, skipped", symbol);
+         continue;
+      }
+
+      int n = ArraySize(g_watchedSymbols);
+      ArrayResize(g_watchedSymbols, n + 1);
+      g_watchedSymbols[n].symbol  = symbol;
+      g_watchedSymbols[n].lastBid = 0.0;
+      g_watchedSymbols[n].lastAsk = 0.0;
+      accepted++;
+
+      SendSymbolInfo(symbol);
+
+      MqlTick tick;
+      if(SymbolInfoTick(symbol, tick))
+      {
+         g_watchedSymbols[n].lastBid = tick.bid;
+         g_watchedSymbols[n].lastAsk = tick.ask;
+         double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+         int spreadPoints = (point > 0) ? (int)MathRound((tick.ask - tick.bid) / point) : 0;
+         SendTickUpdate(symbol, tick.bid, tick.ask, spreadPoints);
+      }
+   }
+
+   PrintFormat("BridgeEA: SUBSCRIBE_SYMBOLS watching %d symbol(s)", accepted);
+}
+
+// Generalizes OnTick's own "push a quote only when it actually changed"
+// logic (CLAUDE.md <10ms tick budget) across every SUBSCRIBE_SYMBOLS entry.
+// Called from OnTimer, not OnTick: these symbols aren't the chart's own, so
+// there is no OnTick to hook for them -- polling the already-cached quote
+// (SymbolInfoTick does no network I/O) at the same InpSocketPollMs cadence
+// PollSocket already runs at is the cheapest way to notice a change.
+void UpdateWatchedSymbolTicks()
+{
+   int total = ArraySize(g_watchedSymbols);
+   for(int i = 0; i < total; i++)
+   {
+      string symbol = g_watchedSymbols[i].symbol;
+      MqlTick tick;
+      if(!SymbolInfoTick(symbol, tick))
+         continue;
+      if(tick.bid == g_watchedSymbols[i].lastBid && tick.ask == g_watchedSymbols[i].lastAsk)
+         continue;
+      g_watchedSymbols[i].lastBid = tick.bid;
+      g_watchedSymbols[i].lastAsk = tick.ask;
+
+      double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+      int spreadPoints = (point > 0) ? (int)MathRound((tick.ask - tick.bid) / point) : 0;
+      SendTickUpdate(symbol, tick.bid, tick.ask, spreadPoints);
+   }
+}
+
 // Phase RISK: fired once by CheckEquityKillSwitch the instant the hard
 // equity kill-switch trips. Best-effort -- SendLine no-ops safely if the
 // bridge link happens to be down at that exact moment, same as every other
@@ -2145,20 +2280,37 @@ void SendBasketStatus()
    SendLine(BuildEnvelope("BASKET_STATUS", payload));
 }
 
+// Shared by ACCOUNT_INFO's embedded `symbol` block (this EA's own attached
+// chart symbol) and SYMBOL_INFO (any symbol a SUBSCRIBE_SYMBOLS named) --
+// one place for the field list both the app's SymbolInfo.fromJson and the
+// bridge's max-slippage guard (point/digits) key off of.
+string BuildSymbolInfoJson(string symbol)
+{
+   return StringFormat(
+      "{\"name\":\"%s\",\"digits\":%d,\"point\":%s,\"tickValue\":%s,\"tickSize\":%s,\"volumeMin\":%s,\"volumeMax\":%s,\"volumeStep\":%s,\"spreadPoints\":%d,\"contractSize\":%s}",
+      JsonEscape(symbol),
+      (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS),
+      DoubleToString(SymbolInfoDouble(symbol, SYMBOL_POINT), 8),
+      DoubleToString(SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE), 8),
+      DoubleToString(SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE), 8),
+      DoubleToString(SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN), 8),
+      DoubleToString(SymbolInfoDouble(symbol, SYMBOL_VOLUME_MAX), 8),
+      DoubleToString(SymbolInfoDouble(symbol, SYMBOL_VOLUME_STEP), 8),
+      (int)SymbolInfoInteger(symbol, SYMBOL_SPREAD),
+      DoubleToString(SymbolInfoDouble(symbol, SYMBOL_TRADE_CONTRACT_SIZE), 8));
+}
+
+// Multi-Symbol Price Streaming: answers a SUBSCRIBE_SYMBOLS entry with this
+// symbol's specs, same shape as ACCOUNT_INFO's `symbol` block. Best-effort,
+// same as every other outbound message here.
+void SendSymbolInfo(string symbol)
+{
+   SendLine(BuildEnvelope("SYMBOL_INFO", BuildSymbolInfoJson(symbol)));
+}
+
 string BuildAccountInfoJson()
 {
-   string symbolBlock = StringFormat(
-      "{\"name\":\"%s\",\"digits\":%d,\"point\":%s,\"tickValue\":%s,\"tickSize\":%s,\"volumeMin\":%s,\"volumeMax\":%s,\"volumeStep\":%s,\"spreadPoints\":%d,\"contractSize\":%s}",
-      JsonEscape(_Symbol),
-      (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS),
-      DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_POINT), 8),
-      DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE), 8),
-      DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE), 8),
-      DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN), 8),
-      DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX), 8),
-      DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP), 8),
-      (int)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD),
-      DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_TRADE_CONTRACT_SIZE), 8));
+   string symbolBlock = BuildSymbolInfoJson(_Symbol);
 
    return StringFormat(
       "{\"broker\":\"%s\",\"accountId\":\"%s\",\"balance\":%s,\"equity\":%s,\"currency\":\"%s\",\"leverage\":%d,\"server\":\"%s\",\"symbol\":%s,\"marginFree\":%s}",
@@ -2242,6 +2394,76 @@ bool JsonExtractString(const string json, const string key, string &out)
       i++;
    }
    return false;
+}
+
+// Flat array of strings only (["A","B"]) -- sufficient for SUBSCRIBE_
+// SYMBOLS.symbols, matching this file's "flat shapes only" JSON helper
+// scope. Returns true (with out left empty) for a present-but-empty array,
+// same "found the field" contract as the scalar Json* helpers below; false
+// only when the key or its opening bracket is missing entirely.
+bool JsonExtractStringArray(const string json, const string key, string &out[])
+{
+   ArrayResize(out, 0);
+
+   string pattern = "\"" + key + "\"";
+   int pos = StringFind(json, pattern);
+   if(pos < 0)
+      return false;
+   int colon = StringFind(json, ":", pos + StringLen(pattern));
+   if(colon < 0)
+      return false;
+
+   int i = colon + 1;
+   int len = StringLen(json);
+   while(i < len && StringGetCharacter(json, i) != '[')
+      i++;
+   if(i >= len)
+      return false;
+   i++; // skip '['
+
+   while(i < len)
+   {
+      ushort c = StringGetCharacter(json, i);
+      if(c == ']')
+         return true;
+      if(c != '"')
+      {
+         i++;
+         continue;
+      }
+      i++; // skip opening quote
+      string value = "";
+      while(i < len)
+      {
+         ushort ch = StringGetCharacter(json, i);
+         if(ch == '\\' && i + 1 < len)
+         {
+            ushort n = StringGetCharacter(json, i + 1);
+            switch(n)
+            {
+               case 'n':  value += "\n"; break;
+               case 't':  value += "\t"; break;
+               case 'r':  value += "\r"; break;
+               case '"':  value += "\""; break;
+               case '\\': value += "\\"; break;
+               default:   value += ShortToString(n); break;
+            }
+            i += 2;
+            continue;
+         }
+         if(ch == '"')
+         {
+            i++;
+            break;
+         }
+         value += ShortToString(ch);
+         i++;
+      }
+      int n = ArraySize(out);
+      ArrayResize(out, n + 1);
+      out[n] = value;
+   }
+   return true;
 }
 
 bool JsonExtractNumber(const string json, const string key, double &out)

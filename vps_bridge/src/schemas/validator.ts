@@ -23,6 +23,7 @@ import { getAvailableSymbolsSchema } from "./getAvailableSymbols.schema";
 import { resetZoneSchema } from "./resetZone.schema";
 import { enableAutoStrategySchema } from "./enableAutoStrategy.schema";
 import { disableAutoStrategySchema } from "./disableAutoStrategy.schema";
+import { subscribeSymbolsSchema } from "./subscribeSymbols.schema";
 import type { MessageType } from "./types";
 
 // strictRequired disabled: it flags modifySlTpSchema's `not: { required:
@@ -60,6 +61,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   RESET_ZONE: ajv.compile(resetZoneSchema),
   ENABLE_AUTO_STRATEGY: ajv.compile(enableAutoStrategySchema),
   DISABLE_AUTO_STRATEGY: ajv.compile(disableAutoStrategySchema),
+  SUBSCRIBE_SYMBOLS: ajv.compile(subscribeSymbolsSchema),
 };
 
 export interface ValidationResult {
