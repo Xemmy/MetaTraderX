@@ -9,13 +9,15 @@ import '../widgets/broker_profile_badge.dart';
 import '../widgets/connection_status_badge.dart';
 import '../widgets/feature_info_icon.dart';
 import '../widgets/live_metrics_panel.dart';
-import '../widgets/mode_toggle.dart';
 
 /// Dashboard tab (CLAUDE.md Phase 1 + multi-account "Account Hub"): an
 /// Account Hub grid across the top -- one card per connected MT5 terminal
 /// with its Balance/Equity/Margin Level, tap to make it the active account
 /// app-wide -- followed by the selected account's live metrics and
-/// per-account settings (Mode, Account Profile, Global Basket Breakeven).
+/// per-account settings (Account Profile, Global Basket Breakeven,
+/// Auto-Strategy -- the single master switch for the EA's autonomous
+/// dormant-grid/VWAP/staggered-fill logic; strategy selection itself
+/// always happens on the Execution tab, independent of this switch).
 /// Emergency Actions & Basket Control lives on the Positions tab instead,
 /// next to the positions it acts on.
 class DashboardTab extends ConsumerWidget {
@@ -61,11 +63,6 @@ class DashboardTab extends ConsumerWidget {
           _MarginLevelTile(marginLevel: state.marginLevelEstimate),
           const SizedBox(height: 24),
           _SectionCard(
-            title: 'Mode',
-            child: ModeToggle(mode: state.mode, onChanged: notifier.setMode),
-          ),
-          const SizedBox(height: 16),
-          _SectionCard(
             title: 'Account Profile',
             child: BrokerProfileBadge(detected: state.detectedBrokerProfile, rawLabel: state.brokerCompanyRaw),
           ),
@@ -101,17 +98,37 @@ class DashboardTab extends ConsumerWidget {
             titleInfo: const FeatureInfoIcon(
               title: 'Auto-Strategy',
               explanation:
-                  'Arms the EA\'s autonomous entry logic: the Distance-Aware Grid Deployment Guard '
-                  '(activating a Dormant/Pending grid once price reaches its range and the trend '
-                  'clears), Strategy Z VWAP\'s standing entry signal, and the Staggered/TWAP '
-                  'Execution Engine\'s slice queue for any market-order grid leg. Manually '
-                  'submitted orders and deploys are unaffected either way. Switching this off '
-                  'immediately cancels any in-flight staggered execution queue.',
+                  'This is the ONE Auto-Strategy control -- a single account-wide master switch '
+                  'on the EA, not a strategy picker. You still choose Market Order, Strategy X '
+                  'Grid, or Strategy Z VWAP yourself on the Execution tab, exactly as before, '
+                  'whether this is on or off.\n\n'
+                  'What it actually arms: three pieces of autonomous entry logic that only fire '
+                  'while this switch is on --\n'
+                  '1. Distance-Aware Grid Deployment Guard: activates a Strategy X Grid that came '
+                  'back Dormant/Pending once price reaches its range and the trend clears.\n'
+                  '2. Strategy Z VWAP\'s standing entry signal: keeps watching every closed '
+                  'candle for its fade entry.\n'
+                  '3. Staggered/TWAP Execution Engine: slices a market-order grid leg into '
+                  'smaller fills over time instead of one shot.\n\n'
+                  'Manually submitted orders and deploys (anything that fills immediately) are '
+                  'unaffected either way. Switching this off immediately cancels any in-flight '
+                  'staggered execution queue, but never touches positions already open.\n\n'
+                  'How to use it: deploy your strategy from the Execution tab first, then come '
+                  'back here and turn this on if you want its dormant/standing behavior to run '
+                  'unattended. Leave it off if you\'d rather every entry happen only when you '
+                  'explicitly submit it.',
               example:
-                  'A Strategy X Grid deploy came in as Dormant/Pending because the market was '
-                  'trending. With Auto-Strategy on, the EA activates it the moment price reaches '
-                  'the range and ADX drops back below threshold. With it off, the grid stays '
-                  'dormant no matter what price does.',
+                  'Example 1 -- Grid: you deploy a Strategy X Grid while the market is trending, '
+                  'so it comes back Dormant/Pending. With Auto-Strategy ON, the EA activates it '
+                  'on its own the moment price reaches your range and ADX drops back below '
+                  'threshold. With it OFF, that grid just sits dormant forever, no matter what '
+                  'price does, until you turn the switch on.\n\n'
+                  'Example 2 -- VWAP: you deploy Strategy Z VWAP (a standing watcher, not a '
+                  'one-shot order). With Auto-Strategy OFF, the EA holds the deploy but never '
+                  'evaluates its entry signal. Turn it ON and the EA starts checking every '
+                  'closed candle for the fade condition.\n\n'
+                  'Example 3 -- Market order: you place a plain Market Order on the Execution '
+                  'tab. It fills immediately either way -- this switch has no effect on it.',
             ),
             child: _AutoStrategySection(
               enabled: state.autoStrategyActive,
@@ -306,7 +323,11 @@ class _AutoStrategySection extends StatelessWidget {
     return SwitchListTile(
       contentPadding: EdgeInsets.zero,
       title: const Text('Enable autonomous entry logic'),
-      subtitle: Text(enabled ? 'Armed -- grid activation, Strategy Z VWAP, and staggered fills are live' : 'Off'),
+      subtitle: Text(
+        enabled
+            ? 'Armed -- dormant grid activation, Strategy Z VWAP watching, and staggered fills are live'
+            : 'Off -- dormant grids and standing VWAP deploys stay paused; manual orders are unaffected',
+      ),
       value: enabled,
       onChanged: onChanged,
     );

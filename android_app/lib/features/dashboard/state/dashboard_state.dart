@@ -7,7 +7,6 @@ import '../../../core/models/market_regime.dart';
 import '../../../core/models/strategy_recommendation.dart';
 import '../../../core/models/symbol_info.dart';
 import '../../../core/models/tick.dart';
-import '../../../core/models/trade_mode.dart';
 import '../../../core/models/trade_update.dart';
 import '../../../core/network/connection_status.dart';
 
@@ -41,7 +40,6 @@ class DashboardState {
     this.connectionStatus = WebSocketConnectionStatus.disconnected,
     this.lastConnectionError,
     this.latencyMs,
-    this.mode = TradeMode.manualExecution,
     this.riskPresetPercent = defaultRiskPreset,
     this.accounts = const {},
     this.selectedAccountId,
@@ -64,7 +62,6 @@ class DashboardState {
   /// Null until the first ACK is observed.
   final int? latencyMs;
 
-  final TradeMode mode;
   final double riskPresetPercent;
 
   /// account_id -> live snapshot, one entry per MT5 terminal the bridge
@@ -132,7 +129,6 @@ class DashboardState {
     WebSocketConnectionStatus? connectionStatus,
     Object? lastConnectionError = _unset,
     Object? latencyMs = _unset,
-    TradeMode? mode,
     double? riskPresetPercent,
     Map<String, AccountSnapshot>? accounts,
     String? selectedAccountId,
@@ -143,7 +139,6 @@ class DashboardState {
       lastConnectionError:
           identical(lastConnectionError, _unset) ? this.lastConnectionError : lastConnectionError as String?,
       latencyMs: identical(latencyMs, _unset) ? this.latencyMs : latencyMs as int?,
-      mode: mode ?? this.mode,
       riskPresetPercent: riskPresetPercent ?? this.riskPresetPercent,
       accounts: accounts ?? this.accounts,
       selectedAccountId: selectedAccountId ?? this.selectedAccountId,

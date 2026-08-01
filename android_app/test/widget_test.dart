@@ -43,10 +43,6 @@ void main() {
     expect(find.text('Dashboard'), findsWidgets);
     expect(find.text('Disconnected'), findsOneWidget);
 
-    // Mode Toggle
-    expect(find.text('Manual Execution'), findsOneWidget);
-    expect(find.text('Auto-Strategy'), findsOneWidget);
-
     // Account Profile: auto-detected from ACCOUNT_INFO, nothing has
     // arrived yet in this test (no live socket).
     expect(find.text('Waiting for account...'), findsOneWidget);
@@ -57,10 +53,14 @@ void main() {
     expect(find.text('No accounts'), findsOneWidget);
     expect(find.text('Waiting for a connected account...'), findsOneWidget);
 
-    // Global Basket Breakeven is below the fold.
+    // Global Basket Breakeven and Auto-Strategy (the single master switch
+    // for the EA's autonomous entry logic -- strategy selection itself
+    // always happens on Execution) are both below the fold, Auto-Strategy
+    // being the last section on the tab.
     await tester.drag(find.byType(ListView).first, const Offset(0, -1200));
     await tester.pumpAndSettle();
     expect(find.text('Global Basket Breakeven'), findsOneWidget);
+    expect(find.text('Auto-Strategy'), findsOneWidget);
   });
 
   testWidgets('Positions tab shows the Emergency Actions and Basket Control panels at the top', (tester) async {

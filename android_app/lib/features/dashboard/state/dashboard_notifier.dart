@@ -23,7 +23,6 @@ import '../../../core/models/set_global_breakeven.dart';
 import '../../../core/models/set_runner_isolation.dart';
 import '../../../core/models/strategy_recommendation.dart';
 import '../../../core/models/tick.dart';
-import '../../../core/models/trade_mode.dart';
 import '../../../core/models/trade_update.dart';
 import '../../../core/network/websocket_service.dart';
 import '../../../core/security/nonce_generator.dart';
@@ -59,8 +58,6 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   late final StreamSubscription<dynamic> _errorSubscription;
   late final StreamSubscription<dynamic> _messageSubscription;
   late final StreamSubscription<dynamic> _latencySubscription;
-
-  void setMode(TradeMode mode) => state = state.copyWith(mode: mode);
 
   void setRiskPreset(double percent) => state = state.copyWith(riskPresetPercent: percent);
 
