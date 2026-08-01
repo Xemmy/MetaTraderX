@@ -123,22 +123,30 @@ class _ColorAccentExpansionPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    // Dark mode gets a dark surface card with the accent reserved for the
+    // icon/title/border -- never as a light pastel fill, which glares
+    // badly against a dark surface screen.
+    final panelFill = isDark ? const Color(0xFF1E222D) : accent.shade50;
+    final accentColor = isDark ? accent.shade300 : accent.shade700;
+    final titleColor = isDark ? accent.shade300 : accent.shade900;
+    final subtitleColor = isDark ? accent.shade200 : accent.shade700;
     return Theme(
       data: theme.copyWith(dividerColor: Colors.transparent),
       child: Container(
         decoration: BoxDecoration(
-          color: accent.shade50,
+          color: panelFill,
           border: Border.all(color: accent.shade400),
           borderRadius: BorderRadius.circular(12),
         ),
         clipBehavior: Clip.antiAlias,
         child: ExpansionTile(
-          leading: Icon(icon, color: accent.shade700),
-          iconColor: accent.shade700,
-          collapsedIconColor: accent.shade700,
-          title: Text(title, style: theme.textTheme.titleSmall?.copyWith(color: accent.shade900, fontWeight: FontWeight.bold)),
+          leading: Icon(icon, color: accentColor),
+          iconColor: accentColor,
+          collapsedIconColor: accentColor,
+          title: Text(title, style: theme.textTheme.titleSmall?.copyWith(color: titleColor, fontWeight: FontWeight.bold)),
           subtitle: subtitle != null
-              ? Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: accent.shade700))
+              ? Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: subtitleColor))
               : null,
           children: [Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), child: child)],
         ),

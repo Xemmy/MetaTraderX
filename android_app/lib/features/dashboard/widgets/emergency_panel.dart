@@ -28,14 +28,21 @@ class EmergencyPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final dangerColor = Colors.red.shade700;
+    // Dark mode gets a subtle dark-red tint card instead of the bright
+    // pastel pink fill, which glares badly against a dark surface screen.
+    final panelFill = isDark ? const Color(0xFF2C1A1D) : Colors.red.shade50;
+    final borderColor = isDark ? Colors.red.shade800 : dangerColor;
+    final titleColor = isDark ? const Color(0xFFE1E1E1) : Colors.red.shade900;
+    final subtitleColor = isDark ? const Color(0xFFA0A0A0) : dangerColor;
 
     return Theme(
       data: theme.copyWith(dividerColor: Colors.transparent),
       child: Container(
         decoration: BoxDecoration(
-          color: Colors.red.shade50,
-          border: Border.all(color: dangerColor, width: 1.5),
+          color: panelFill,
+          border: Border.all(color: borderColor, width: 1.5),
           borderRadius: BorderRadius.circular(12),
         ),
         clipBehavior: Clip.antiAlias,
@@ -46,11 +53,11 @@ class EmergencyPanel extends StatelessWidget {
           collapsedIconColor: dangerColor,
           title: Text(
             'Emergency Actions',
-            style: theme.textTheme.titleMedium?.copyWith(color: Colors.red.shade900, fontWeight: FontWeight.bold),
+            style: theme.textTheme.titleMedium?.copyWith(color: titleColor, fontWeight: FontWeight.bold),
           ),
           subtitle: Text(
             'Close All · Nuke All · Reverse All · Panic Break-Even',
-            style: theme.textTheme.bodySmall?.copyWith(color: dangerColor),
+            style: theme.textTheme.bodySmall?.copyWith(color: subtitleColor),
           ),
           children: [
             Padding(

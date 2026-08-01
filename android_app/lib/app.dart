@@ -21,6 +21,30 @@ class MetaTraderXApp extends StatelessWidget {
       darkTheme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal, brightness: Brightness.dark),
+        scaffoldBackgroundColor: const Color(0xFF14171D),
+        cardTheme: const CardThemeData(color: Color(0xFF1E222D)),
+        textTheme: ThemeData(brightness: Brightness.dark).textTheme.apply(
+              bodyColor: const Color(0xFFE1E1E1),
+              displayColor: const Color(0xFFE1E1E1),
+            ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: const Color(0xFF14171D),
+          labelStyle: const TextStyle(color: Color(0xFFA0A0A0)),
+          hintStyle: const TextStyle(color: Color(0xFFA0A0A0)),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: Color(0xFF3A3F4B)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: Color(0xFF3A3F4B)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide(color: Colors.teal.shade300, width: 1.5),
+          ),
+        ),
       ),
       home: const _AppRoot(),
     );
