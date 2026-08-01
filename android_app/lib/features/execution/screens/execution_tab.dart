@@ -13,6 +13,7 @@ import '../../../widgets/symbol_selector_widget.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/state/dashboard_notifier.dart';
 import '../../dashboard/state/dashboard_state.dart';
+import '../../dashboard/widgets/feature_info_icon.dart';
 import '../../dashboard/widgets/market_preview.dart';
 import '../../dashboard/widgets/price_points_calculator.dart';
 import '../../dashboard/widgets/quick_offset_chips.dart';
@@ -203,9 +204,17 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProvider
         Material(
           child: TabBar(
             controller: _tabController,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             tabs: [
               _StrategyTab(
                 label: 'Market Order',
+                infoTitle: 'Market Order',
+                infoExplanation:
+                    'A single manual order with your own Stop Loss and Take '
+                    'Profit. This is the direct entry path -- e.g. placing a '
+                    'pullback by hand in a trending market, where a grid '
+                    'strategy is not the right tool.',
                 // In a trend the manual entry path is the recommended one:
                 // this build has no automated pullback strategy, so a
                 // pullback is placed here by hand.
@@ -215,11 +224,24 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProvider
               if (showStrategyX)
                 _StrategyTab(
                   label: 'Strategy X Grid',
+                  infoTitle: 'Strategy X Grid',
+                  infoExplanation:
+                      'Deploys a price-range grid of multiple levels that '
+                      'share one direction and one outer Stop Loss. Best '
+                      'suited to a ranging market rather than a strong trend.',
                   highlighted: recommendsGrid,
                   warning: warnsAgainstGrid,
                   badge: recommendsGrid ? 'Recommended' : null,
                 ),
-              if (showStrategyZVwap) const _StrategyTab(label: 'Scalping'),
+              if (showStrategyZVwap)
+                const _StrategyTab(
+                  label: 'Scalping',
+                  infoTitle: 'Scalping (Strategy Z VWAP)',
+                  infoExplanation:
+                      'Arms a standing watcher that fades sharp moves away '
+                      "from the day's VWAP back toward it, evaluating every "
+                      'closed candle until it fires or the EA restarts.',
+                ),
             ],
           ),
         ),
@@ -246,12 +268,16 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProvider
 class _StrategyTab extends StatelessWidget {
   const _StrategyTab({
     required this.label,
+    required this.infoTitle,
+    required this.infoExplanation,
     this.highlighted = false,
     this.warning = false,
     this.badge,
   });
 
   final String label;
+  final String infoTitle;
+  final String infoExplanation;
   final bool highlighted;
   final bool warning;
   final String? badge;
@@ -265,7 +291,7 @@ class _StrategyTab extends StatelessWidget {
 
     return Tab(
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: outline == null
             ? null
             : BoxDecoration(
@@ -280,7 +306,9 @@ class _StrategyTab extends StatelessWidget {
               const Icon(Icons.warning_amber_rounded, size: 16, color: recommendationWarningColor),
               const SizedBox(width: 4),
             ],
-            Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
+            Text(label),
+            const SizedBox(width: 2),
+            FeatureInfoIcon(title: infoTitle, explanation: infoExplanation),
             if (badge != null) ...[
               const SizedBox(width: 4),
               Text(
