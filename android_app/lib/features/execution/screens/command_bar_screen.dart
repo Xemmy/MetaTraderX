@@ -418,9 +418,14 @@ class _ConnectionDot extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final status = ref.watch(dashboardProvider.select((s) => s.connectionStatus));
-    final label = _connectionLabel(status);
+    // A stale-but-still-"connected" socket reads as Reconnecting... too --
+    // see DashboardState.telemetryStale's doc comment.
+    final stale = ref.watch(dashboardProvider.select((s) => s.telemetryStale));
+    final label = stale && status == WebSocketConnectionStatus.connected
+        ? _connectionLabel(WebSocketConnectionStatus.reconnecting)
+        : _connectionLabel(status);
     final color = switch (status) {
-      WebSocketConnectionStatus.connected => Colors.green,
+      WebSocketConnectionStatus.connected => stale ? Colors.orange : Colors.green,
       WebSocketConnectionStatus.connecting || WebSocketConnectionStatus.reconnecting => Colors.orange,
       WebSocketConnectionStatus.disconnected => Colors.grey,
     };
@@ -649,6 +654,10 @@ class _BuySellButtons extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final connected = ref.watch(dashboardProvider.select((s) => s.connectionStatus == WebSocketConnectionStatus.connected));
+    // Half-open connection: still "connected" at the transport level but no
+    // telemetry has landed in 5+ seconds -- treat it like Reconnecting...
+    // rather than let the trader fire an order into a dead link.
+    final stale = ref.watch(dashboardProvider.select((s) => s.telemetryStale));
     final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
     final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
     final digits = symbolInfo?.digits ?? 5;
@@ -661,7 +670,7 @@ class _BuySellButtons extends ConsumerWidget {
           point: symbolInfo.point,
           pipSize: symbolInfo.pipSize,
         );
-    final enabled = connected && !submitting && tick != null && !isDanger;
+    final enabled = connected && !stale && !submitting && tick != null && !isDanger;
 
     return Row(
       children: [

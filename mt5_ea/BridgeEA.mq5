@@ -223,6 +223,9 @@ input double InpGlobalBEThresholdMoney  = 50.0;        // total basket floating 
 input group "=== Basket Status Broadcast ==="
 input int    InpBasketStatusIntervalSec = 1;          // wall-clock cadence for BASKET_STATUS (only sent while positions are open) -- feeds the app's Cumulative Risk Engine, so this stays at CLAUDE.md's "every second" cadence
 
+input group "=== Account Info Broadcast ==="
+input int    InpAccountInfoIntervalSec = 1;           // wall-clock cadence for a fresh ACCOUNT_INFO resend -- unlike BASKET_STATUS this fires even with zero open positions, so Balance/Equity/Margin/Spread in the app keep streaming instead of freezing at whatever they were on connect
+
 input group "=== Execution Performance ==="
 input bool   InpProductionMode      = false;          // suppress high-frequency diagnostic Print() calls during active execution (CLAUDE.md <10ms tick budget)
 
@@ -333,6 +336,7 @@ int    g_reconnectDelayMs = 1000;
 uint   g_lastConnectAttemptTick = 0;
 uint   g_lastChandelierCheckTick = 0;
 uint   g_lastBasketStatusTick = 0;
+uint   g_lastAccountInfoTick = 0;
 
 //--- disconnect watchdog state (see CheckBridgeWatchdog) --------------------
 uint   g_lastBridgeRxTick = 0;     // GetTickCount() of the last inbound bridge message of ANY kind (incl. PING)
@@ -478,6 +482,7 @@ int OnInit()
    g_lastConnectAttemptTick = 0;
    g_lastChandelierCheckTick = GetTickCount();
    g_lastBasketStatusTick = GetTickCount();
+   g_lastAccountInfoTick = GetTickCount();
    g_lastBid = 0.0;
    g_lastAsk = 0.0;
    g_lastBridgeRxTick = 0;
@@ -628,6 +633,17 @@ void OnTimer()
    {
       g_lastBasketStatusTick = now;
       SendBasketStatus();
+   }
+
+   // Real-time telemetry fix: ACCOUNT_INFO used to go out only once on
+   // connect (see OnInit/TryReconnect), so Balance/Equity/Margin/Spread in
+   // the app froze at their connect-time values the instant the market went
+   // quiet. Resend on this independent cadence -- unlike BASKET_STATUS above,
+   // this fires even with zero open positions.
+   if(!IsTesterMode() && now - g_lastAccountInfoTick >= (uint)(InpAccountInfoIntervalSec * 1000))
+   {
+      g_lastAccountInfoTick = now;
+      SendAccountInfo();
    }
 }
 

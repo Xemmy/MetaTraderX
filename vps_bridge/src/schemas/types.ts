@@ -23,7 +23,8 @@ export type MessageType =
   | "RESET_ZONE"
   | "ENABLE_AUTO_STRATEGY"
   | "DISABLE_AUTO_STRATEGY"
-  | "SUBSCRIBE_SYMBOLS";
+  | "SUBSCRIBE_SYMBOLS"
+  | "PING";
 
 /**
  * One symbol's trading specs -- nested under ACCOUNT_INFO's `symbol` field

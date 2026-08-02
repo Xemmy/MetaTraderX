@@ -41,6 +41,7 @@ class WebSocketService {
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _subscription;
   Timer? _reconnectTimer;
+  Timer? _appPingTimer;
   Duration _reconnectDelay = AppConfig.initialReconnectDelay;
   bool _manuallyClosed = true;
 
@@ -82,6 +83,7 @@ class WebSocketService {
   void disconnect() {
     _manuallyClosed = true;
     _reconnectTimer?.cancel();
+    _stopAppPing();
     _subscription?.cancel();
     _channel?.sink.close();
     _channel = null;
@@ -351,9 +353,28 @@ class WebSocketService {
     if (status == WebSocketConnectionStatus.connected) {
       _lastError = null;
       _errorController.add(null);
-    } else if (error != null) {
-      _lastError = error;
-      _errorController.add(error);
+      _startAppPing();
+    } else {
+      _stopAppPing();
+      if (error != null) {
+        _lastError = error;
+        _errorController.add(error);
+      }
     }
+  }
+
+  /// Real-Time Telemetry Fix: keeps [latencyStream] alive while the trader
+  /// is just watching the market rather than actively trading -- see
+  /// [AppConfig.appPingInterval]'s doc comment.
+  void _startAppPing() {
+    _appPingTimer?.cancel();
+    _appPingTimer = Timer.periodic(AppConfig.appPingInterval, (_) {
+      _sendSigned('PING', const <String, Object?>{});
+    });
+  }
+
+  void _stopAppPing() {
+    _appPingTimer?.cancel();
+    _appPingTimer = null;
   }
 }

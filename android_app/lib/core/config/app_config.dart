@@ -32,6 +32,15 @@ class AppConfig {
   /// on the same cadence so a dead connection is detected in both directions.
   static const Duration heartbeatInterval = Duration(seconds: 3);
 
+  /// Real-Time Telemetry Fix: cadence for [WebSocketService]'s app-level
+  /// PING envelope. Distinct from [heartbeatInterval] above, which is a
+  /// transport-level ws ping/pong invisible to application code -- this one
+  /// is a signed PING the bridge ACKs, so the existing ACK-timestamp
+  /// latency tracking (see WebSocketService._trackLatency) keeps producing
+  /// a fresh "ms" reading even while the trader isn't actively submitting
+  /// orders, instead of freezing at "--".
+  static const Duration appPingInterval = Duration(seconds: 2);
+
   static const Duration initialReconnectDelay = Duration(seconds: 1);
   static const Duration maxReconnectDelay = Duration(seconds: 15);
 

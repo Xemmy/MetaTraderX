@@ -41,6 +41,7 @@ class DashboardState {
     this.connectionStatus = WebSocketConnectionStatus.disconnected,
     this.lastConnectionError,
     this.latencyMs,
+    this.telemetryStale = false,
     this.riskPresetPercent = defaultRiskPreset,
     this.accounts = const {},
     this.selectedAccountId,
@@ -62,6 +63,16 @@ class DashboardState {
   /// milliseconds, for the Dashboard's VPS connection status indicator.
   /// Null until the first ACK is observed.
   final int? latencyMs;
+
+  /// True when the socket still reports [connectionStatus] ==
+  /// [WebSocketConnectionStatus.connected] but no inbound bridge message
+  /// (broadcast, ACK, or error) has landed in over 5 seconds -- a half-open
+  /// connection the transport layer hasn't noticed is dead yet. Distinct
+  /// from an outright disconnect: the UI treats this the same as
+  /// Reconnecting... (orange badge, BUY/SELL frozen) rather than surfacing
+  /// stale prices as if they were live. See DashboardNotifier's telemetry
+  /// watchdog.
+  final bool telemetryStale;
 
   final double riskPresetPercent;
 
@@ -139,6 +150,7 @@ class DashboardState {
     WebSocketConnectionStatus? connectionStatus,
     Object? lastConnectionError = _unset,
     Object? latencyMs = _unset,
+    bool? telemetryStale,
     double? riskPresetPercent,
     Map<String, AccountSnapshot>? accounts,
     String? selectedAccountId,
@@ -149,6 +161,7 @@ class DashboardState {
       lastConnectionError:
           identical(lastConnectionError, _unset) ? this.lastConnectionError : lastConnectionError as String?,
       latencyMs: identical(latencyMs, _unset) ? this.latencyMs : latencyMs as int?,
+      telemetryStale: telemetryStale ?? this.telemetryStale,
       riskPresetPercent: riskPresetPercent ?? this.riskPresetPercent,
       accounts: accounts ?? this.accounts,
       selectedAccountId: selectedAccountId ?? this.selectedAccountId,

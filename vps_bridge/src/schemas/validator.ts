@@ -25,6 +25,7 @@ import { resetZoneSchema } from "./resetZone.schema";
 import { enableAutoStrategySchema } from "./enableAutoStrategy.schema";
 import { disableAutoStrategySchema } from "./disableAutoStrategy.schema";
 import { subscribeSymbolsSchema } from "./subscribeSymbols.schema";
+import { pingSchema } from "./ping.schema";
 import type { MessageType } from "./types";
 
 // strictRequired disabled: it flags modifySlTpSchema's `not: { required:
@@ -64,6 +65,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   ENABLE_AUTO_STRATEGY: ajv.compile(enableAutoStrategySchema),
   DISABLE_AUTO_STRATEGY: ajv.compile(disableAutoStrategySchema),
   SUBSCRIBE_SYMBOLS: ajv.compile(subscribeSymbolsSchema),
+  PING: ajv.compile(pingSchema),
 };
 
 export interface ValidationResult {

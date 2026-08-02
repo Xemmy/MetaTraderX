@@ -26,6 +26,7 @@ import '../../../core/models/symbol_exposure.dart';
 import '../../../core/models/symbol_info.dart';
 import '../../../core/models/tick.dart';
 import '../../../core/models/trade_update.dart';
+import '../../../core/network/connection_status.dart';
 import '../../../core/network/websocket_service.dart';
 import '../../../core/security/nonce_generator.dart';
 import 'dashboard_state.dart';
@@ -43,7 +44,12 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       : _nonceGenerator = nonceGenerator ?? NonceGenerator(),
         super(const DashboardState()) {
     _statusSubscription = _webSocketService.statusStream.listen((status) {
-      state = state.copyWith(connectionStatus: status);
+      // A fresh transition into connected counts as a heartbeat on its own
+      // -- otherwise the watchdog below would see a null/stale
+      // [_lastTelemetryAt] and immediately flag the brand new connection as
+      // stale before the EA's first broadcast has had a chance to arrive.
+      if (status == WebSocketConnectionStatus.connected) _lastTelemetryAt = DateTime.now();
+      state = state.copyWith(connectionStatus: status, telemetryStale: false);
     });
     _errorSubscription = _webSocketService.errorStream.listen((error) {
       state = state.copyWith(lastConnectionError: error);
@@ -52,6 +58,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     _latencySubscription = _webSocketService.latencyStream.listen((ms) {
       state = state.copyWith(latencyMs: ms);
     });
+    // Error Handling & State Management: no telemetry packet (broadcast,
+    // ACK, or error) in [_telemetryStaleAfter] while the socket still
+    // reports connected means a half-open connection the transport layer
+    // hasn't noticed yet -- see DashboardState.telemetryStale's doc comment.
+    _staleWatchdog = Timer.periodic(const Duration(seconds: 1), (_) => _checkTelemetryStaleness());
   }
 
   final WebSocketService _webSocketService;
@@ -60,6 +71,20 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   late final StreamSubscription<dynamic> _errorSubscription;
   late final StreamSubscription<dynamic> _messageSubscription;
   late final StreamSubscription<dynamic> _latencySubscription;
+  late final Timer _staleWatchdog;
+
+  static const Duration _telemetryStaleAfter = Duration(seconds: 5);
+  DateTime? _lastTelemetryAt;
+
+  void _checkTelemetryStaleness() {
+    if (state.connectionStatus != WebSocketConnectionStatus.connected) {
+      if (state.telemetryStale) state = state.copyWith(telemetryStale: false);
+      return;
+    }
+    final lastAt = _lastTelemetryAt;
+    final stale = lastAt == null || DateTime.now().difference(lastAt) > _telemetryStaleAfter;
+    if (stale != state.telemetryStale) state = state.copyWith(telemetryStale: stale);
+  }
 
   void setRiskPreset(double percent) => state = state.copyWith(riskPresetPercent: percent);
 
@@ -446,6 +471,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   }
 
   void _handleMessage(BridgeInboundMessage message) {
+    _lastTelemetryAt = DateTime.now();
     switch (message) {
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.accountInfo:
         final info = AccountInfoPayload.fromJson(payload);
@@ -545,6 +571,14 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // same way everything else does.
         final recommendation = StrategyRecommendation.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(strategyRecommendation: recommendation));
+      // Real-Time Telemetry Fix: the idle app-level heartbeat's ACK is not
+      // order feedback -- surfacing "PING accepted" as a toast every couple
+      // seconds would be pure noise (same no-toast stance as
+      // GET_REGIME_SNAPSHOT's REGIME_SNAPSHOT reply below). The latency
+      // reading itself is already updated off this same ACK by
+      // [_latencySubscription], independent of this switch.
+      case AckMessage(ackType: 'PING'):
+        break;
       case AckMessage(:final ackType):
         state = state.copyWith(
           lastOrderFeedback: OrderFeedback(success: true, message: ackType == null ? 'Order accepted' : '$ackType accepted'),
@@ -587,6 +621,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     _errorSubscription.cancel();
     _messageSubscription.cancel();
     _latencySubscription.cancel();
+    _staleWatchdog.cancel();
     super.dispose();
   }
 }

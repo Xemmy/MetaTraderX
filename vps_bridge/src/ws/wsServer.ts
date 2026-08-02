@@ -529,6 +529,15 @@ export class WsRelayServer {
       return;
     }
 
+    // Real-Time Telemetry Fix: idle app-level heartbeat, answered here with
+    // a plain ACK (which already carries wsServer's own send-time -- see
+    // sendAck) and never forwarded to the EA. Kept ahead of the drawdown/
+    // risk guards below since it places nothing; there's nothing to guard.
+    if (type === "PING") {
+      this.sendAck(socket, type);
+      return;
+    }
+
     // Translate a canonical symbol id (what the app's picker sends after the
     // trader chose e.g. "XAUUSD" while a different broker was connected)
     // into this terminal's own spelling, BEFORE the guards below read
