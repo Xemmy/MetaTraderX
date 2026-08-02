@@ -48,7 +48,14 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       // -- otherwise the watchdog below would see a null/stale
       // [_lastTelemetryAt] and immediately flag the brand new connection as
       // stale before the EA's first broadcast has had a chance to arrive.
-      if (status == WebSocketConnectionStatus.connected) _lastTelemetryAt = DateTime.now();
+      if (status == WebSocketConnectionStatus.connected) {
+        _lastTelemetryAt = DateTime.now();
+        // SUBSCRIBE_SYMBOLS replaces the EA's watch list wholesale -- it has
+        // no memory of what this app asked for before a drop, so every
+        // reconnect has to re-declare the full set or those symbols simply
+        // stop streaming until something re-subscribes them by hand.
+        _resendWatchList();
+      }
       state = state.copyWith(connectionStatus: status, telemetryStale: false);
     });
     _errorSubscription = _webSocketService.errorStream.listen((error) {
@@ -75,6 +82,17 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
 
   static const Duration _telemetryStaleAfter = Duration(seconds: 5);
   DateTime? _lastTelemetryAt;
+
+  /// Ack types that are pure control-plane housekeeping, not something a
+  /// trader submitted and is waiting on -- see the `case AckMessage` arm in
+  /// [_handleMessage] for why this is an explicit deny-list rather than an
+  /// allow-list.
+  static const Set<String?> _silentAckTypes = {
+    'PING',
+    'SUBSCRIBE_SYMBOLS',
+    'GET_AVAILABLE_SYMBOLS',
+    'GET_REGIME_SNAPSHOT',
+  };
 
   void _checkTelemetryStaleness() {
     if (state.connectionStatus != WebSocketConnectionStatus.connected) {
@@ -450,13 +468,20 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   bool requestAvailableSymbols() =>
       _webSocketService.sendGetAvailableSymbols(accountId: state.selectedAccountId);
 
-  /// Multi-Symbol Price Streaming: asks the EA to also stream live
-  /// TICK/SYMBOL_INFO for [symbols], beyond its own attached chart symbol --
-  /// e.g. the Execution tab's typed/picked symbol, so a trader can get
-  /// pips-mode pricing for it without the terminal's chart being on that
-  /// symbol. Each call replaces the EA's extra watch-list wholesale (see
-  /// SubscribeSymbolsPayload's doc comment), so callers just resend the
-  /// current symbol rather than tracking adds/removes themselves.
+  /// Multi-Symbol Price Streaming: the union of every symbol any screen has
+  /// asked to watch (Execution's picked symbol, Positions' open symbols,
+  /// ...). SUBSCRIBE_SYMBOLS replaces the EA's watch list *wholesale*
+  /// (BridgeEA.mq5's `HandleSubscribeSymbols` does `ArrayResize(..., 0)`
+  /// before adding the sent list), so sending just "the symbol I care
+  /// about" from more than one screen means the second call silently drops
+  /// the first screen's symbol. This set is the single source of truth the
+  /// full list is always resent from -- see [watchSymbol]/[unwatchSymbol].
+  final Set<String> _watchedSymbols = {};
+
+  /// Starts (or keeps) watching [symbol] -- e.g. the Execution tab's picked
+  /// symbol, or a position's symbol while its detail sheet is open. Safe to
+  /// call repeatedly with the same symbol. Resends the *entire* watch set,
+  /// not just this symbol, since the EA has no incremental "add one" verb.
   ///
   /// Deliberately silent on failure, same reasoning as
   /// [requestAvailableSymbols]: the Execution tab already shows its own
@@ -464,10 +489,29 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// bridge" order feedback for a background subscription would read like a
   /// submitted trade was rejected. Returns whether the request actually
   /// went out.
-  bool subscribeToSymbols(List<String> symbols) {
-    final trimmed = symbols.map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+  bool watchSymbol(String symbol) {
+    final trimmed = symbol.trim();
     if (trimmed.isEmpty) return false;
-    return _webSocketService.sendSubscribeSymbols(trimmed, accountId: state.selectedAccountId);
+    _watchedSymbols.add(trimmed);
+    return _resendWatchList();
+  }
+
+  /// Stops watching [symbol] once nothing on screen needs it any more (e.g.
+  /// a position's detail sheet closed). No-op, and returns false, if it
+  /// wasn't being watched or nothing is connected.
+  bool unwatchSymbol(String symbol) {
+    final trimmed = symbol.trim();
+    if (!_watchedSymbols.remove(trimmed)) return false;
+    return _resendWatchList();
+  }
+
+  /// Re-declares the full watch set. Called after every add/remove, and
+  /// after every reconnect (the EA starts each connection with an empty
+  /// watch list, so a dropped-then-restored socket otherwise leaves every
+  /// previously-watched symbol frozen on its last price forever).
+  bool _resendWatchList() {
+    if (_watchedSymbols.isEmpty) return false;
+    return _webSocketService.sendSubscribeSymbols(_watchedSymbols.toList(), accountId: state.selectedAccountId);
   }
 
   void _handleMessage(BridgeInboundMessage message) {
@@ -571,13 +615,21 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // same way everything else does.
         final recommendation = StrategyRecommendation.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(strategyRecommendation: recommendation));
-      // Real-Time Telemetry Fix: the idle app-level heartbeat's ACK is not
-      // order feedback -- surfacing "PING accepted" as a toast every couple
-      // seconds would be pure noise (same no-toast stance as
-      // GET_REGIME_SNAPSHOT's REGIME_SNAPSHOT reply below). The latency
-      // reading itself is already updated off this same ACK by
-      // [_latencySubscription], independent of this switch.
-      case AckMessage(ackType: 'PING'):
+      // Real-Time Telemetry Fix / watch-list housekeeping: acks for the idle
+      // app-level heartbeat and other background control-plane requests are
+      // not order feedback -- surfacing "PING accepted" or "SUBSCRIBE_
+      // SYMBOLS accepted" as a toast every time a screen watches a new
+      // symbol would be pure noise (same no-toast stance as GET_REGIME_
+      // SNAPSHOT's REGIME_SNAPSHOT reply above, which is a broadcast-shaped
+      // reply rather than an ACK). The latency reading itself is already
+      // updated off every ACK by [_latencySubscription], independent of
+      // this switch, so PING's timing signal isn't lost by staying silent
+      // here. An allow-list (only toast for known order commands) was
+      // considered and rejected: a newly added order command would then
+      // silently lose its confirmation, whereas a newly added control
+      // message here just adds one extra toast that's easy to notice and
+      // add to this set.
+      case AckMessage(ackType: final ackType) when _silentAckTypes.contains(ackType):
         break;
       case AckMessage(:final ackType):
         state = state.copyWith(

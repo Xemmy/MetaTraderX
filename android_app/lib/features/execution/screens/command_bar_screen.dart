@@ -2,39 +2,58 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/analytics/execution_latency.dart';
 import '../../../core/models/broker_symbol.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/execution_preset.dart';
+import '../../../core/models/symbol_info.dart';
+import '../../../core/models/trade_update.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/execution_preset_repository.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/utils/order_validation.dart';
+import '../../../core/utils/risk_calculator.dart';
 import '../../../widgets/risk_preview_widget.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 
 /// Command Bar Execution screen: a compact, single-screen order ticket
-/// (symbol, strategy, lots, SL/TP in pips with live price translation, a
-/// Cumulative Risk Preview, and two-tap BUY/SELL) that trades directly off
-/// a manually entered lot size, sent as EXECUTE_ORDER.volume --
-/// BridgeEA.mq5's InpVolumeIsRiskPercent input decides whether that field
-/// means lots or risk %, so this screen assumes the connected EA is
-/// configured for literal lots. This is the entire Execution tab now
-/// (execution_tab.dart no longer wraps it in a TabBar) -- Strategy X Grid
-/// and Scalping (Strategy Z VWAP) deploys open as sheets from the Advanced
-/// Parameters panel below instead of living on their own tab.
+/// (symbol, strategy, named SL/TP presets, a Risk %/Lots sizer, live risk
+/// preview, and two-tap BUY/SELL) that sends its resolved lot size as
+/// EXECUTE_ORDER.volume -- BridgeEA.mq5's InpVolumeIsRiskPercent input
+/// decides whether that field means lots or risk % on the EA side, so this
+/// screen assumes the connected EA is configured for literal lots and does
+/// its own risk-%-to-lots conversion client-side when the trader picks that
+/// mode. This is the entire Execution tab (execution_tab.dart no longer
+/// wraps it in a TabBar) -- Strategy X Grid and Scalping (Strategy Z VWAP)
+/// deploys open as sheets from the Advanced Parameters panel below instead
+/// of living on their own tab.
+///
+/// Rewritten to fix a hard bug: BUY/SELL used to go permanently dead with no
+/// explanation whenever the live spread crossed a fixed 3-pip threshold (or
+/// the SL was tighter than the spread) -- routine on gold/indices. Risk is
+/// now always advisory (a banner, never a disabled button); only "not
+/// connected", "connection stale", "no price yet for this symbol", and an
+/// actually-inverted SL/TP still block sending.
 ///
 /// Battery/perf note: nothing here calls setState() in response to a live
-/// tick. The Bid/Ask row, the Spread/Floating-PnL row, and the calculated
-/// SL/TP price labels are each their own small [Consumer] (Riverpod's
-/// equivalent of a ValueListenableBuilder -- only the widget that actually
-/// calls `ref.watch` rebuilds), so a WebSocket tick only repaints those few
-/// Text widgets, never the whole screen.
-/// Blocks anything but digits and a decimal point from landing in the Lots/
-/// SL/TP fields -- doesn't guarantee a single dot or a parseable number by
-/// itself, but `double.tryParse` already rejects whatever slips through
-/// (e.g. "1.2.3") the same way an empty field does, so this is purely about
-/// keeping stray letters/symbols from ever appearing as the trader types.
+/// tick. The Bid/Ask row, the Spread/Floating-PnL row, the calculated
+/// SL/TP price labels, the sizer's computed lots, and the order status strip
+/// are each their own small [Consumer] (Riverpod's equivalent of a
+/// ValueListenableBuilder -- only the widget that actually calls
+/// `ref.watch` rebuilds), so a WebSocket tick only repaints those few Text
+/// widgets, never the whole screen.
+/// Blocks anything but digits and a decimal point from landing in the
+/// Size/SL/TP fields -- doesn't guarantee a single dot or a parseable
+/// number by itself, but `double.tryParse` already rejects whatever slips
+/// through (e.g. "1.2.3") the same way an empty field does, so this is
+/// purely about keeping stray letters/symbols from ever appearing as the
+/// trader types.
 final List<TextInputFormatter> _decimalInputFormatters = [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))];
+
+/// `Iterable.firstOrNull` lives in `package:collection`, which is only a
+/// transitive dependency here (not declared in pubspec.yaml) -- this avoids
+/// relying on that not being declared directly.
+T? _firstOrNull<T>(List<T> list) => list.isEmpty ? null : list.first;
 
 class CommandBarScreen extends ConsumerStatefulWidget {
   const CommandBarScreen({super.key, this.onOpenGridTab, this.onOpenScalpingTab});
@@ -50,33 +69,45 @@ class CommandBarScreen extends ConsumerStatefulWidget {
 }
 
 class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
-  final _lotsController = TextEditingController();
+  final _sizeController = TextEditingController(text: '1.0');
   final _slPipsController = TextEditingController();
   final _tpPipsController = TextEditingController();
   final _commentController = TextEditingController();
 
   String _symbol = '';
   ExecutionStrategy _strategy = ExecutionStrategy.scalper;
+  String? _selectedPresetId;
+  SizeMode _sizeMode = SizeMode.riskPercent;
   bool _advancedExpanded = false;
   bool _broadcast = false;
   bool _submitting = false;
   String? _submitError;
-  String? _subscribedSymbol;
+  String? _watchedSymbol;
+
+  /// The order this screen is currently waiting on a result for, so the
+  /// status strip below the buttons knows which [DashboardState.
+  /// recentTradeUpdates] entry (or bridge-level rejection) is "mine".
+  String? _pendingOrderId;
+  String? _pendingRejectReason;
 
   @override
   void initState() {
     super.initState();
     final state = ref.read(dashboardProvider);
     _symbol = state.symbolInfo?.name ?? '';
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _loadPresetForSymbol(_symbol, persistPrevious: false);
-      _syncSymbolSubscription();
-    });
+    // A settings read that's already resolved (e.g. this widget remounted
+    // after the very first load already completed) seeds immediately;
+    // otherwise build()'s ref.listen below catches the load transition.
+    final settings = ref.read(executionSettingsProvider);
+    if (settings.loaded) _applySettings(settings);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbolSubscription());
   }
 
   @override
   void dispose() {
-    _lotsController.dispose();
+    final symbol = _watchedSymbol;
+    if (symbol != null) ref.read(dashboardProvider.notifier).unwatchSymbol(symbol);
+    _sizeController.dispose();
     _slPipsController.dispose();
     _tpPipsController.dispose();
     _commentController.dispose();
@@ -86,55 +117,174 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
   void _syncSymbolSubscription() {
     if (!mounted) return;
     final typed = _symbol.trim();
-    if (typed.isEmpty || typed == _subscribedSymbol) return;
-    final sent = ref.read(dashboardProvider.notifier).subscribeToSymbols([typed]);
-    if (!sent) return;
-    setState(() => _subscribedSymbol = typed);
+    if (typed.isEmpty || typed == _watchedSymbol) return;
+    final previous = _watchedSymbol;
+    final notifier = ref.read(dashboardProvider.notifier);
+    if (notifier.watchSymbol(typed)) {
+      if (previous != null) notifier.unwatchSymbol(previous);
+      setState(() => _watchedSymbol = typed);
+    }
   }
 
-  /// Loads [symbol]'s saved preset (or the 10-pip-SL default when it has
-  /// never been saved) into the fields -- Local Persistence's "switching
-  /// symbols instantly loads their last saved preset". Persists the
-  /// outgoing symbol's current field values first, unless this is the very
-  /// first load (nothing to persist yet).
-  void _loadPresetForSymbol(String symbol, {String? previousSymbol, bool persistPrevious = true}) {
-    if (persistPrevious && previousSymbol != null && previousSymbol.isNotEmpty) {
-      _savePreset(previousSymbol);
-    }
-    final preset = ref.read(executionPresetsProvider.notifier).forSymbol(symbol);
+  /// Applies the trader's saved strategy/preset/size-mode once
+  /// [ExecutionSettingsState.loaded] actually goes true -- see
+  /// ExecutionPresetRepository's doc comment for why this waits for a real
+  /// load signal instead of assuming a single post-frame read wins the
+  /// race against the async SharedPreferences read.
+  void _applySettings(ExecutionSettingsState settings) {
+    final prefs = settings.prefs;
+    final preset = settings.book.findById(prefs.strategy, prefs.presetId) ??
+        _firstOrNull(settings.book.forStrategy(prefs.strategy));
     setState(() {
-      _strategy = preset.strategy;
-      _lotsController.text = _formatLots(preset.lots);
-      _slPipsController.text = _formatPips(preset.stopLossPips);
-      _tpPipsController.text = _formatPips(preset.takeProfitPips);
+      _strategy = prefs.strategy;
+      _selectedPresetId = preset?.id;
+      _sizeMode = prefs.sizeMode;
+      _sizeController.text = _formatSizeValue(prefs.sizeValue);
+      if (preset != null) {
+        _slPipsController.text = _formatPips(preset.stopLossPips);
+        _tpPipsController.text = _formatPips(preset.takeProfitPips);
+      }
     });
   }
 
-  void _savePreset(String symbol) {
-    if (symbol.trim().isEmpty) return;
-    final lots = double.tryParse(_lotsController.text.trim());
-    final sl = double.tryParse(_slPipsController.text.trim());
-    final tp = double.tryParse(_tpPipsController.text.trim());
-    ref.read(executionPresetsProvider.notifier).save(
-          symbol,
-          ExecutionPreset(
+  void _persistPrefs() {
+    ref.read(executionSettingsProvider.notifier).updatePrefs(
+          ExecutionPrefs(
             strategy: _strategy,
-            lots: lots ?? 0.10,
-            stopLossPips: sl ?? ExecutionPreset.defaultStopLossPips,
-            takeProfitPips: tp ?? 20.0,
+            presetId: _selectedPresetId,
+            sizeMode: _sizeMode,
+            sizeValue: double.tryParse(_sizeController.text.trim()) ?? 1.0,
           ),
         );
   }
 
+  void _onStrategyChanged(ExecutionStrategy value) {
+    if (value == _strategy) return;
+    final first = _firstOrNull(ref.read(executionSettingsProvider).book.forStrategy(value));
+    setState(() {
+      _strategy = value;
+      _selectedPresetId = first?.id;
+      if (first != null) {
+        _slPipsController.text = _formatPips(first.stopLossPips);
+        _tpPipsController.text = _formatPips(first.takeProfitPips);
+      }
+    });
+    _persistPrefs();
+  }
+
+  void _applyPreset(NamedPreset preset) {
+    setState(() {
+      _selectedPresetId = preset.id;
+      _slPipsController.text = _formatPips(preset.stopLossPips);
+      _tpPipsController.text = _formatPips(preset.takeProfitPips);
+    });
+    _persistPrefs();
+  }
+
+  /// Hand-editing SL/TP no longer matches whatever preset was selected --
+  /// deselect the chip so the row stops claiming a stale one is active.
+  /// Deliberately local-only (no [_persistPrefs] call): the previous
+  /// per-symbol design auto-saved on every keystroke, which is exactly what
+  /// let a half-typed value or a parse failure overwrite a real saved
+  /// preset. A preset's own stored SL/TP is only ever changed by an
+  /// explicit rename/save action.
+  void _onSlTpEditedByHand() {
+    if (_selectedPresetId == null) return;
+    setState(() => _selectedPresetId = null);
+  }
+
+  void _onSizeModeChanged(SizeMode mode) {
+    if (mode == _sizeMode) return;
+    setState(() {
+      _sizeMode = mode;
+      // Switching modes resets to a sane default rather than attempting a
+      // lossy risk%<->lots conversion without knowing which SL the trader
+      // actually intends to keep -- the live "= X lots" label below
+      // recomputes from whatever they type next.
+      _sizeController.text = mode == SizeMode.riskPercent ? '1.0' : '0.10';
+    });
+    _persistPrefs();
+  }
+
+  Future<void> _saveCurrentAsPreset() async {
+    final sl = double.tryParse(_slPipsController.text.trim());
+    if (sl == null || sl <= 0) {
+      setState(() => _submitError = 'Enter a valid SL (pips) before saving a preset');
+      return;
+    }
+    final tp = double.tryParse(_tpPipsController.text.trim()) ?? 0;
+    final name = await _promptForPresetName(context, title: 'New preset');
+    if (name == null || name.trim().isEmpty) return;
+    final preset = NamedPreset(
+      id: '${_strategy.name}_${DateTime.now().microsecondsSinceEpoch}',
+      name: name.trim(),
+      stopLossPips: sl,
+      takeProfitPips: tp,
+    );
+    ref.read(executionSettingsProvider.notifier).savePreset(_strategy, preset);
+    setState(() => _selectedPresetId = preset.id);
+    _persistPrefs();
+  }
+
+  Future<void> _editPreset(NamedPreset preset) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Rename'),
+              onTap: () => Navigator.of(sheetContext).pop('rename'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('Delete'),
+              onTap: () => Navigator.of(sheetContext).pop('delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'rename') {
+      final name = await _promptForPresetName(context, title: 'Rename preset', initial: preset.name);
+      if (name != null && name.trim().isNotEmpty) {
+        ref.read(executionSettingsProvider.notifier).savePreset(_strategy, preset.copyWith(name: name.trim()));
+      }
+    } else if (action == 'delete') {
+      ref.read(executionSettingsProvider.notifier).deletePreset(_strategy, preset.id);
+      if (_selectedPresetId == preset.id) setState(() => _selectedPresetId = null);
+    }
+  }
+
+  Future<String?> _promptForPresetName(BuildContext context, {required String title, String initial = ''}) {
+    final controller = TextEditingController(text: initial);
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: TextField(controller: controller, autofocus: true, textCapitalization: TextCapitalization.words),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(controller.text), child: const Text('Save')),
+        ],
+      ),
+    );
+  }
+
   void _onSymbolChanged(String newSymbol) {
     if (newSymbol == _symbol) return;
-    final previous = _symbol;
-    setState(() => _symbol = newSymbol);
-    _loadPresetForSymbol(newSymbol, previousSymbol: previous);
+    setState(() {
+      _symbol = newSymbol;
+      _pendingOrderId = null;
+      _pendingRejectReason = null;
+    });
     _syncSymbolSubscription();
   }
 
-  String _formatLots(double value) => value.toStringAsFixed(2);
+  String _formatSizeValue(double value) => value % 1 == 0 ? value.toStringAsFixed(0) : value.toStringAsFixed(2);
   String _formatPips(double value) => value % 1 == 0 ? value.toStringAsFixed(0) : value.toStringAsFixed(1);
 
   @override
@@ -142,124 +292,192 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbolSubscription());
     final flags = ref.watch(featureFlagsProvider);
 
+    // See ExecutionPresetRepository's doc comment: this is the one-time
+    // "load finished" transition, not a live rebuild trigger. A plain
+    // ref.watch here would seed fields correctly on the frame the load
+    // resolves, but a plain post-frame read in initState (the old bug) can
+    // fire before that frame -- ref.listen guarantees the transition itself
+    // is never missed, no matter how build() happens to be scheduled.
+    ref.listen(executionSettingsProvider, (previous, next) {
+      if (!next.loaded || (previous?.loaded ?? false)) return;
+      _applySettings(next);
+    });
+
+    // A bridge-level rejection (e.g. schema validation failing before the
+    // EA ever sees the order) never produces a TRADE_UPDATE, since the EA
+    // never received it -- it only ever shows up as lastOrderFeedback. It's
+    // consumed-and-cleared by MainScreen's own listener as soon as it
+    // fires, so ref.watch here could easily observe null on the very next
+    // build; ref.listen guarantees this screen still sees the transition
+    // that matters.
+    ref.listen(dashboardProvider.select((s) => s.lastOrderFeedback), (previous, feedback) {
+      if (feedback == null || feedback.success || _pendingOrderId == null) return;
+      setState(() {
+        _pendingRejectReason = feedback.message;
+        _pendingOrderId = null;
+      });
+    });
+
     return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _SymbolAndStatusRow(symbol: _symbol, onSymbolChanged: _onSymbolChanged),
-            const SizedBox(height: 8),
-            _BidAskRow(symbol: _symbol),
-            const Divider(height: 24),
-            Text('EXECUTION PRESETS', style: Theme.of(context).textTheme.labelMedium),
-            const SizedBox(height: 8),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<ExecutionStrategy>(
-                    initialValue: _strategy,
-                    decoration: const InputDecoration(labelText: 'Strategy', isDense: true),
-                    items: [
-                      for (final s in ExecutionStrategy.values) DropdownMenuItem(value: s, child: Text(s.label)),
+      child: Column(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _SymbolAndStatusRow(symbol: _symbol, onSymbolChanged: _onSymbolChanged),
+                  const SizedBox(height: 8),
+                  _PriceRow(symbol: _symbol, onRetry: () => ref.read(dashboardProvider.notifier).watchSymbol(_symbol)),
+                  const Divider(height: 24),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<ExecutionStrategy>(
+                          initialValue: _strategy,
+                          decoration: const InputDecoration(labelText: 'Strategy', isDense: true),
+                          items: [
+                            for (final s in ExecutionStrategy.values) DropdownMenuItem(value: s, child: Text(s.label)),
+                          ],
+                          onChanged: (value) {
+                            if (value != null) _onStrategyChanged(value);
+                          },
+                        ),
+                      ),
                     ],
-                    onChanged: (value) {
-                      if (value == null) return;
-                      setState(() => _strategy = value);
-                      _savePreset(_symbol);
-                    },
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: _lotsController,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: _decimalInputFormatters,
-                    decoration: const InputDecoration(labelText: 'Lots', isDense: true),
-                    onChanged: (_) {
-                      setState(() {});
-                      _savePreset(_symbol);
-                    },
+                  const SizedBox(height: 8),
+                  Text('PRESETS', style: Theme.of(context).textTheme.labelMedium),
+                  const SizedBox(height: 4),
+                  _PresetChipRow(
+                    strategy: _strategy,
+                    selectedPresetId: _selectedPresetId,
+                    onSelect: _applyPreset,
+                    onLongPress: _editPreset,
+                    onAdd: _saveCurrentAsPreset,
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: _PipsWithPriceField(
-                    controller: _slPipsController,
-                    label: 'SL (Pips)',
+                  const SizedBox(height: 12),
+                  _SizeRow(
                     symbol: _symbol,
-                    isStopLoss: true,
-                    onChanged: () {
+                    mode: _sizeMode,
+                    sizeController: _sizeController,
+                    slPipsController: _slPipsController,
+                    onModeChanged: _onSizeModeChanged,
+                    onSizeChanged: () {
                       setState(() {});
-                      _savePreset(_symbol);
+                      _persistPrefs();
                     },
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _PipsWithPriceField(
-                    controller: _tpPipsController,
-                    label: 'TP (Pips)',
+                  const SizedBox(height: 12),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: _PipsWithPriceField(
+                          controller: _slPipsController,
+                          label: 'SL (Pips)',
+                          symbol: _symbol,
+                          isStopLoss: true,
+                          onChanged: () {
+                            setState(() {});
+                            _onSlTpEditedByHand();
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _PipsWithPriceField(
+                          controller: _tpPipsController,
+                          label: 'TP (Pips)',
+                          symbol: _symbol,
+                          isStopLoss: false,
+                          onChanged: () {
+                            setState(() {});
+                            _onSlTpEditedByHand();
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  _RiskPreviewSection(
                     symbol: _symbol,
-                    isStopLoss: false,
-                    onChanged: () {
-                      setState(() {});
-                      _savePreset(_symbol);
-                    },
+                    sizeMode: _sizeMode,
+                    sizeController: _sizeController,
+                    slPipsController: _slPipsController,
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            _RiskPreviewSection(symbol: _symbol, strategy: _strategy, lotsController: _lotsController, slPipsController: _slPipsController),
-            const SizedBox(height: 12),
-            if (_submitError != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(_submitError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  const SizedBox(height: 8),
+                  _RiskWarningBanner(symbol: _symbol, slPipsController: _slPipsController),
+                  const SizedBox(height: 12),
+                  _AdvancedParametersPanel(
+                    expanded: _advancedExpanded,
+                    onExpansionChanged: (expanded) => setState(() => _advancedExpanded = expanded),
+                    commentController: _commentController,
+                    broadcast: _broadcast,
+                    onBroadcastChanged: flags.enableTradeCopierBroadcast ? (v) => setState(() => _broadcast = v) : null,
+                    onOpenGridTab: widget.onOpenGridTab,
+                    onOpenScalpingTab: widget.onOpenScalpingTab,
+                  ),
+                  const SizedBox(height: 12),
+                ],
               ),
-            _BuySellButtons(
-              symbol: _symbol,
-              submitting: _submitting,
-              slPipsController: _slPipsController,
-              onBuy: () => _submit(OrderSide.buy),
-              onSell: () => _submit(OrderSide.sell),
             ),
-            const SizedBox(height: 12),
-            _AdvancedParametersPanel(
-              expanded: _advancedExpanded,
-              onExpansionChanged: (expanded) => setState(() => _advancedExpanded = expanded),
-              commentController: _commentController,
-              broadcast: _broadcast,
-              onBroadcastChanged: flags.enableTradeCopierBroadcast ? (v) => setState(() => _broadcast = v) : null,
-              onOpenGridTab: widget.onOpenGridTab,
-              onOpenScalpingTab: widget.onOpenScalpingTab,
+          ),
+          // Sticky footer: BUY/SELL stay thumb-reachable regardless of how
+          // far the ticket above has scrolled, and the status strip always
+          // renders right above them so a fresh "Sending..." is never
+          // scrolled out of view the moment it appears.
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+            decoration: BoxDecoration(
+              color: Theme.of(context).scaffoldBackgroundColor,
+              border: Border(top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant)),
             ),
-          ],
-        ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_submitError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(_submitError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  ),
+                _OrderStatusStrip(pendingOrderId: _pendingOrderId, pendingRejectReason: _pendingRejectReason),
+                if (_pendingOrderId != null || _pendingRejectReason != null) const SizedBox(height: 8),
+                _BuySellButtons(
+                  symbol: _symbol,
+                  submitting: _submitting,
+                  onBuy: () => _submit(OrderSide.buy),
+                  onSell: () => _submit(OrderSide.sell),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 
   Future<void> _submit(OrderSide side) async {
-    setState(() => _submitError = null);
+    setState(() {
+      _submitError = null;
+      _pendingOrderId = null;
+      _pendingRejectReason = null;
+    });
     final symbol = _symbol.trim();
     if (symbol.isEmpty) {
       setState(() => _submitError = 'Choose a symbol first');
       return;
     }
-    final lots = double.tryParse(_lotsController.text.trim());
-    if (lots == null || lots <= 0) {
-      setState(() => _submitError = 'Lots must be a positive number');
+
+    final state = ref.read(dashboardProvider);
+    final symbolInfo = state.symbolInfoForSymbol(symbol);
+    final tick = state.tickForSymbol(symbol);
+    if (symbolInfo == null || tick == null) {
+      setState(() => _submitError = 'No price for $symbol yet -- try again in a moment');
       return;
     }
+
     final slPips = double.tryParse(_slPipsController.text.trim());
     if (slPips == null || slPips <= 0) {
       setState(() => _submitError = 'SL (pips) must be a positive number');
@@ -267,11 +485,21 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
     }
     final tpPips = double.tryParse(_tpPipsController.text.trim());
 
-    final state = ref.read(dashboardProvider);
-    final symbolInfo = state.symbolInfoForSymbol(symbol);
-    final tick = state.tickForSymbol(symbol);
-    if (symbolInfo == null || tick == null) {
-      setState(() => _submitError = 'No live price for $symbol yet');
+    final sizeValue = double.tryParse(_sizeController.text.trim());
+    final sizing = _computeSizing(
+      mode: _sizeMode,
+      sizeValue: sizeValue,
+      slPips: slPips,
+      symbolInfo: symbolInfo,
+      accountValue: state.equity ?? state.balance,
+    );
+    final lots = sizing.lots;
+    if (lots == null || lots <= 0) {
+      setState(() {
+        _submitError = _sizeMode == SizeMode.riskPercent
+            ? 'Enter a risk % once account equity and a live price are available'
+            : 'Lots must be a positive number';
+      });
       return;
     }
 
@@ -291,8 +519,6 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
       return;
     }
 
-    _savePreset(symbol);
-
     setState(() => _submitting = true);
     final notifier = ref.read(dashboardProvider.notifier);
     final orderId = notifier.submitOrder(
@@ -306,10 +532,14 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
       price: side == OrderSide.buy ? tick.ask : tick.bid,
     );
     if (!mounted) return;
-    setState(() => _submitting = false);
-    if (orderId == null) {
-      setState(() => _submitError = 'Order was not sent -- check the connection.');
-    }
+    setState(() {
+      _submitting = false;
+      if (orderId == null) {
+        _submitError = 'Order was not sent -- check the connection.';
+      } else {
+        _pendingOrderId = orderId;
+      }
+    });
   }
 }
 
@@ -410,7 +640,7 @@ class _SymbolDropdown extends StatelessWidget {
 
 /// Live / Reconnecting... / Offline dot -- the connection half of "freeze
 /// the Buy/Sell buttons and show a clean Offline or Reconnecting... badge
-/// instead of the live price" (see _BidAskRow/_BuySellButtons, which each
+/// instead of the live price" (see _PriceRow/_BuySellButtons, which each
 /// read the same [WebSocketConnectionStatus] independently).
 class _ConnectionDot extends ConsumerWidget {
   const _ConnectionDot();
@@ -483,14 +713,24 @@ class _SpreadAndPnlLabel extends ConsumerWidget {
   }
 }
 
-/// `BID: 1.08502  |  ASK: 1.08514` -- its own narrow [Consumer] so a tick
-/// only repaints this one row. Replaced with a clean Offline/Reconnecting...
-/// badge whenever the socket isn't connected, rather than a stale or null
-/// price -- see this file's Robust Error Handling section.
-class _BidAskRow extends ConsumerWidget {
-  const _BidAskRow({required this.symbol});
+/// `BID: 1.08502  |  ASK: 1.08514` when a fresh price is in hand, but no
+/// longer a dead end when it isn't: shows a `Fetching price...` + Retry
+/// state while nothing has arrived yet, and marks a known-but-aging price
+/// `Indicative` rather than hiding it -- see this file's doc comment on the
+/// silent-kill-switch bug this replaces. [onRetry] re-sends the watch
+/// request (DashboardNotifier.watchSymbol), for a symbol that was only
+/// just added to the EA's Market Watch and hasn't produced a quote yet.
+class _PriceRow extends ConsumerWidget {
+  const _PriceRow({required this.symbol, required this.onRetry});
 
   final String symbol;
+  final VoidCallback onRetry;
+
+  /// A tick older than this is shown as `Indicative` rather than a plain
+  /// live price -- computed at build time from the tick's own timestamp,
+  /// not a ticking clock, so this never triggers a rebuild on its own (see
+  /// this file's battery/perf note).
+  static const _indicativeAfter = Duration(seconds: 8);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -501,18 +741,29 @@ class _BidAskRow extends ConsumerWidget {
     final theme = Theme.of(context);
 
     if (status != WebSocketConnectionStatus.connected) {
-      return Text(
-        _connectionLabel(status),
-        style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.error),
-      );
+      return Text(_connectionLabel(status), style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.error));
+    }
+
+    if (symbol.isEmpty) {
+      return Text('Choose a symbol to see live pricing.', style: theme.textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic, color: theme.colorScheme.outline));
     }
 
     if (tick == null) {
-      return Text(
-        symbol.isEmpty ? 'Choose a symbol to see live pricing.' : 'No live price for $symbol yet.',
-        style: theme.textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic, color: theme.colorScheme.outline),
+      return Row(
+        children: [
+          SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: theme.colorScheme.outline)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text('Fetching price for $symbol...', style: theme.textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic, color: theme.colorScheme.outline)),
+          ),
+          TextButton(onPressed: onRetry, child: const Text('Retry')),
+        ],
       );
     }
+
+    final age = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(tick.timestamp));
+    final indicative = age > _indicativeAfter;
+
     return Row(
       children: [
         Text('BID: ${tick.bid.toStringAsFixed(digits)}', style: theme.textTheme.titleSmall),
@@ -520,6 +771,10 @@ class _BidAskRow extends ConsumerWidget {
         Text('|', style: TextStyle(color: theme.colorScheme.outlineVariant)),
         const SizedBox(width: 8),
         Text('ASK: ${tick.ask.toStringAsFixed(digits)}', style: theme.textTheme.titleSmall),
+        if (indicative) ...[
+          const SizedBox(width: 8),
+          Text('Indicative', style: theme.textTheme.labelSmall?.copyWith(color: Colors.orange.shade700, fontWeight: FontWeight.w600)),
+        ],
       ],
     );
   }
@@ -588,20 +843,199 @@ class _PipsWithPriceField extends StatelessWidget {
   }
 }
 
+/// One row of tap-to-apply SL/TP chips for the currently selected strategy.
+/// Long-press opens rename/delete; the trailing `+` chip saves whatever
+/// SL/TP is currently typed as a new named preset.
+class _PresetChipRow extends ConsumerWidget {
+  const _PresetChipRow({
+    required this.strategy,
+    required this.selectedPresetId,
+    required this.onSelect,
+    required this.onLongPress,
+    required this.onAdd,
+  });
+
+  final ExecutionStrategy strategy;
+  final String? selectedPresetId;
+  final ValueChanged<NamedPreset> onSelect;
+  final ValueChanged<NamedPreset> onLongPress;
+  final VoidCallback onAdd;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final presets = ref.watch(executionSettingsProvider.select((s) => s.book.forStrategy(strategy)));
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        for (final preset in presets)
+          GestureDetector(
+            onLongPress: () => onLongPress(preset),
+            child: ChoiceChip(
+              label: Text('${preset.name} (${_fmt(preset.stopLossPips)}/${_fmt(preset.takeProfitPips)})'),
+              selected: preset.id == selectedPresetId,
+              onSelected: (_) => onSelect(preset),
+            ),
+          ),
+        ActionChip(avatar: const Icon(Icons.add, size: 18), label: const Text('Save current'), onPressed: onAdd),
+      ],
+    );
+  }
+
+  String _fmt(double value) => value % 1 == 0 ? value.toStringAsFixed(0) : value.toStringAsFixed(1);
+}
+
+/// Result of resolving the trader's Size row input into an actual lot size,
+/// shared between the live "= X lots ($Y)" label and [_submit]'s wire
+/// payload so the number shown is always the number sent.
+class _SizingResult {
+  const _SizingResult({this.lots, this.riskUsd, this.warning});
+
+  final double? lots;
+  final double? riskUsd;
+  final String? warning;
+}
+
+_SizingResult _computeSizing({
+  required SizeMode mode,
+  required double? sizeValue,
+  required double slPips,
+  required SymbolInfo? symbolInfo,
+  required double? accountValue,
+}) {
+  if (sizeValue == null || sizeValue <= 0) return const _SizingResult();
+
+  if (mode == SizeMode.lots) {
+    final riskUsd = (symbolInfo == null || slPips <= 0)
+        ? null
+        : pipsToPoints(pips: slPips, pipSize: symbolInfo.pipSize, point: symbolInfo.point) * symbolInfo.tickValue * sizeValue;
+    return _SizingResult(lots: sizeValue, riskUsd: riskUsd);
+  }
+
+  if (symbolInfo == null || slPips <= 0 || accountValue == null || accountValue <= 0) return const _SizingResult();
+  final stopLossPoints = pipsToPoints(pips: slPips, pipSize: symbolInfo.pipSize, point: symbolInfo.point);
+  if (stopLossPoints <= 0 || symbolInfo.tickValue <= 0) return const _SizingResult();
+
+  try {
+    final result = RiskCalculator.calculateLotSize(
+      accountValue: accountValue,
+      riskPercent: sizeValue,
+      stopLossPoints: stopLossPoints,
+      tickValue: symbolInfo.tickValue,
+      lotStep: symbolInfo.volumeStep > 0 ? symbolInfo.volumeStep : 0.01,
+      minLot: symbolInfo.volumeMin > 0 ? symbolInfo.volumeMin : 0.01,
+      maxLot: symbolInfo.volumeMax > 0 ? symbolInfo.volumeMax : 100.0,
+    );
+    String? warning;
+    if (result.isBelowBrokerMinimum) {
+      warning = 'Below broker minimum -- using ${result.lotSize.toStringAsFixed(2)} lots';
+    } else if (result.isAboveBrokerMaximum) {
+      warning = 'Above broker maximum -- capped at ${result.lotSize.toStringAsFixed(2)} lots';
+    }
+    return _SizingResult(lots: result.lotSize, riskUsd: result.riskAmount, warning: warning);
+  } on ArgumentError {
+    return const _SizingResult();
+  }
+}
+
+/// `[Risk % | Lots]  [ 1.0 ]  = 0.24 lots ($100.00)` -- the position-size
+/// input. In Risk % mode the lots actually sent are derived live from
+/// account equity and the current SL distance via [RiskCalculator], the
+/// same math the rest of the app already uses for lot sizing.
+class _SizeRow extends StatelessWidget {
+  const _SizeRow({
+    required this.symbol,
+    required this.mode,
+    required this.sizeController,
+    required this.slPipsController,
+    required this.onModeChanged,
+    required this.onSizeChanged,
+  });
+
+  final String symbol;
+  final SizeMode mode;
+  final TextEditingController sizeController;
+  final TextEditingController slPipsController;
+  final ValueChanged<SizeMode> onModeChanged;
+  final VoidCallback onSizeChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            SegmentedButton<SizeMode>(
+              segments: const [
+                ButtonSegment(value: SizeMode.riskPercent, label: Text('Risk %')),
+                ButtonSegment(value: SizeMode.lots, label: Text('Lots')),
+              ],
+              selected: {mode},
+              onSelectionChanged: (selection) => onModeChanged(selection.first),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: sizeController,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: _decimalInputFormatters,
+                decoration: InputDecoration(labelText: mode == SizeMode.riskPercent ? 'Risk %' : 'Lots', isDense: true),
+                onChanged: (_) => onSizeChanged(),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ListenableBuilder(
+          listenable: Listenable.merge([sizeController, slPipsController]),
+          builder: (context, _) => Consumer(
+            builder: (context, ref, __) {
+              final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
+              final accountValue = ref.watch(dashboardProvider.select((s) => s.equity ?? s.balance));
+              final theme = Theme.of(context);
+              final sizing = _computeSizing(
+                mode: mode,
+                sizeValue: double.tryParse(sizeController.text.trim()),
+                slPips: double.tryParse(slPipsController.text.trim()) ?? 0,
+                symbolInfo: symbolInfo,
+                accountValue: accountValue,
+              );
+              if (sizing.lots == null) {
+                final reason = mode == SizeMode.riskPercent ? 'set a SL and wait for a live price' : 'enter lots';
+                return Text('= -- ($reason)', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline));
+              }
+              final riskText = sizing.riskUsd == null ? '' : ' (\$${sizing.riskUsd!.toStringAsFixed(2)} risk)';
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('= ${sizing.lots!.toStringAsFixed(2)} lots$riskText', style: theme.textTheme.bodySmall),
+                  if (sizing.warning != null)
+                    Text(sizing.warning!, style: theme.textTheme.bodySmall?.copyWith(color: Colors.orange.shade700)),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// Wires the live SYMBOL_EXPOSURE snapshot and the trader's in-progress
 /// inputs into [CumulativeRiskPreview]. Its own [Consumer] so live exposure
 /// updates repaint just this card.
 class _RiskPreviewSection extends ConsumerWidget {
   const _RiskPreviewSection({
     required this.symbol,
-    required this.strategy,
-    required this.lotsController,
+    required this.sizeMode,
+    required this.sizeController,
     required this.slPipsController,
   });
 
   final String symbol;
-  final ExecutionStrategy strategy;
-  final TextEditingController lotsController;
+  final SizeMode sizeMode;
+  final TextEditingController sizeController;
   final TextEditingController slPipsController;
 
   @override
@@ -609,29 +1043,133 @@ class _RiskPreviewSection extends ConsumerWidget {
     final exposure = ref.watch(dashboardProvider.select((s) => s.exposureForSymbol(symbol)));
     final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
     final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
+    final accountValue = ref.watch(dashboardProvider.select((s) => s.equity ?? s.balance));
 
-    final lots = double.tryParse(lotsController.text.trim()) ?? 0;
     final slPips = double.tryParse(slPipsController.text.trim()) ?? 0;
-    // Same stopLossPoints*tickValue convention the rest of the app uses
-    // (RiskCalculator.calculateLotSize / FloatingTradeBar) -- pips fed
-    // straight in as "points" against tickValue, so this stays consistent
-    // with every other risk figure shown elsewhere for the same symbol.
-    final newRiskUsd = (symbolInfo == null || slPips <= 0) ? 0.0 : slPips * symbolInfo.tickValue * lots;
+    final sizing = _computeSizing(
+      mode: sizeMode,
+      sizeValue: double.tryParse(sizeController.text.trim()),
+      slPips: slPips,
+      symbolInfo: symbolInfo,
+      accountValue: accountValue,
+    );
+
+    final warning = symbolInfo == null || tick == null
+        ? null
+        : describeExecutionRisk(slPips: slPips, spreadPoints: tick.spreadPoints, point: symbolInfo.point, pipSize: symbolInfo.pipSize);
 
     return CumulativeRiskPreview(
       openLots: exposure?.openLots ?? 0,
       pendingLots: exposure?.pendingLots ?? 0,
-      newLots: lots * strategy.multiplier,
+      newLots: sizing.lots ?? 0,
       activeRiskUsd: exposure?.activeRiskUsd ?? 0,
-      newRiskUsd: newRiskUsd,
-      isDanger: symbolInfo != null &&
-          tick != null &&
-          isExecutionRiskDangerous(
-            slPips: slPips,
-            spreadPoints: tick.spreadPoints,
-            point: symbolInfo.point,
-            pipSize: symbolInfo.pipSize,
+      newRiskUsd: sizing.riskUsd ?? 0,
+      isDanger: warning != null,
+    );
+  }
+}
+
+/// The advisory banner that replaces the old hard block: names the exact
+/// reason (spread too wide, SL tighter than spread) instead of just going
+/// dark. Never disables BUY/SELL -- see this file's top doc comment.
+class _RiskWarningBanner extends ConsumerWidget {
+  const _RiskWarningBanner({required this.symbol, required this.slPipsController});
+
+  final String symbol;
+  final TextEditingController slPipsController;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ListenableBuilder(
+      listenable: slPipsController,
+      builder: (context, _) {
+        final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
+        final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
+        if (tick == null || symbolInfo == null) return const SizedBox.shrink();
+        final slPips = double.tryParse(slPipsController.text.trim()) ?? 0;
+        final reason = describeExecutionRisk(
+          slPips: slPips,
+          spreadPoints: tick.spreadPoints,
+          point: symbolInfo.point,
+          pipSize: symbolInfo.pipSize,
+        );
+        if (reason == null) return const SizedBox.shrink();
+        final theme = Theme.of(context);
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          margin: const EdgeInsets.only(top: 4),
+          decoration: BoxDecoration(
+            color: Colors.orange.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.orange.shade700, width: 1),
           ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.warning_amber_rounded, size: 16, color: Colors.orange.shade700),
+              const SizedBox(width: 8),
+              Expanded(child: Text(reason, style: theme.textTheme.bodySmall)),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// `Sending...` -> `Filled @1.08514 - Executed in 42ms` / `Rejected: ...`.
+/// Resolved from [DashboardState.recentTradeUpdates] (which does carry a
+/// real orderId, unlike the bridge's plain ACK/ERROR envelope -- see
+/// OrderFeedback's doc comment) for a fill/reject the EA actually saw, or
+/// from [pendingRejectReason] for a bridge-level rejection that happened
+/// before the EA ever received the order.
+class _OrderStatusStrip extends ConsumerWidget {
+  const _OrderStatusStrip({required this.pendingOrderId, required this.pendingRejectReason});
+
+  final String? pendingOrderId;
+  final String? pendingRejectReason;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+
+    if (pendingRejectReason != null) {
+      return _strip(theme, icon: Icons.error_outline, color: theme.colorScheme.error, text: 'Rejected: $pendingRejectReason');
+    }
+    if (pendingOrderId == null) return const SizedBox.shrink();
+
+    final update = ref.watch(dashboardProvider.select((s) {
+      for (final u in s.recentTradeUpdates) {
+        if (u.orderId == pendingOrderId) return u;
+      }
+      return null;
+    }));
+
+    if (update == null) {
+      return _strip(theme, icon: null, color: theme.colorScheme.onSurfaceVariant, text: 'Sending...', spinner: true);
+    }
+    if (update.status == TradeStatus.rejected) {
+      return _strip(theme, icon: Icons.error_outline, color: theme.colorScheme.error, text: 'Rejected by broker');
+    }
+    final price = update.price;
+    final latency = formatExecutionLatencyBadge(update);
+    final text = [
+      if (price != null) 'Filled @${price.toStringAsFixed(5)}' else 'Filled',
+      if (latency != null) latency,
+    ].join(' -- ');
+    return _strip(theme, icon: Icons.check_circle_outline, color: Colors.green.shade700, text: text);
+  }
+
+  Widget _strip(ThemeData theme, {required IconData? icon, required Color color, required String text, bool spinner = false}) {
+    return Row(
+      children: [
+        if (spinner)
+          SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: color))
+        else if (icon != null)
+          Icon(icon, size: 16, color: color),
+        const SizedBox(width: 6),
+        Expanded(child: Text(text, style: theme.textTheme.bodySmall?.copyWith(color: color, fontWeight: FontWeight.w600))),
+      ],
     );
   }
 }
@@ -640,14 +1178,12 @@ class _BuySellButtons extends ConsumerWidget {
   const _BuySellButtons({
     required this.symbol,
     required this.submitting,
-    required this.slPipsController,
     required this.onBuy,
     required this.onSell,
   });
 
   final String symbol;
   final bool submitting;
-  final TextEditingController slPipsController;
   final VoidCallback onBuy;
   final VoidCallback onSell;
 
@@ -656,21 +1192,14 @@ class _BuySellButtons extends ConsumerWidget {
     final connected = ref.watch(dashboardProvider.select((s) => s.connectionStatus == WebSocketConnectionStatus.connected));
     // Half-open connection: still "connected" at the transport level but no
     // telemetry has landed in 5+ seconds -- treat it like Reconnecting...
-    // rather than let the trader fire an order into a dead link.
+    // rather than let the trader fire an order into a dead link. This and
+    // "no price at all yet" are the only remaining hard blocks: a wide
+    // spread or a tight SL is advisory only now (see _RiskWarningBanner).
     final stale = ref.watch(dashboardProvider.select((s) => s.telemetryStale));
     final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
     final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
     final digits = symbolInfo?.digits ?? 5;
-    final slPips = double.tryParse(slPipsController.text.trim()) ?? 0;
-    final isDanger = symbolInfo != null &&
-        tick != null &&
-        isExecutionRiskDangerous(
-          slPips: slPips,
-          spreadPoints: tick.spreadPoints,
-          point: symbolInfo.point,
-          pipSize: symbolInfo.pipSize,
-        );
-    final enabled = connected && !stale && !submitting && tick != null && !isDanger;
+    final enabled = connected && !stale && !submitting && tick != null;
 
     return Row(
       children: [
@@ -724,7 +1253,13 @@ class _AdvancedParametersPanel extends StatelessWidget {
         child: ExpansionTile(
           leading: const Icon(Icons.settings_outlined),
           title: const Text('Advanced Parameters'),
-          subtitle: const Text('TWAP / Grid / Indicators'),
+          // Honest label: this panel only ever held Comment / Trade Copier /
+          // deploy shortcuts for the Grid and VWAP strategy sheets. The
+          // previous "TWAP / Grid / Indicators" subtitle promised a TWAP
+          // slicer and technical indicators that don't exist anywhere in
+          // this app -- TWAP is EA-side only, indicators aren't implemented
+          // at all.
+          subtitle: const Text('Comment / Trade Copier / Strategies'),
           initiallyExpanded: expanded,
           onExpansionChanged: onExpansionChanged,
           children: [

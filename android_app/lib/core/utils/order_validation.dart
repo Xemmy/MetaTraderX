@@ -49,25 +49,47 @@ String? validateStopLossPrice({
   return null;
 }
 
-/// True when this trade shouldn't be sent as-is: either [slPips] is tighter
-/// than the live spread -- an order that close almost certainly violates
-/// the broker's minimum stop level (`SYMBOL_TRADE_STOPS_LEVEL`), which the
-/// app has no live reading of, so the spread itself is the best available
-/// proxy for "too tight" -- or the live spread has itself widened past
-/// [dangerousSpreadPips], which alone makes any fresh entry a bad idea.
-/// Callers gray out execution and flag the Cumulative Risk Pill red when
-/// this is true.
-bool isExecutionRiskDangerous({
+/// Converts a stop-loss/take-profit distance in pips into the symbol's raw
+/// point units -- the unit [SymbolInfo.tickValue] is actually priced in.
+///
+/// Feeding pips straight into a `points * tickValue` risk calculation (as
+/// the Cumulative Risk Preview used to) understates risk by up to 10x on
+/// 3/5-digit symbols, where one pip is 10 points: a 10-pip SL on 1 lot of a
+/// 5-digit EURUSD is a $100 risk, not the $10 that math produced.
+double pipsToPoints({required double pips, required double pipSize, required double point}) {
+  if (point <= 0) return pips;
+  return pips * pipSize / point;
+}
+
+/// Explains why this trade is worth a second look, or null when there's
+/// nothing to flag. Never a reason to disable BUY/SELL -- the trader always
+/// has the final call; a wide spread or a tight stop on a volatile symbol is
+/// routine on gold/indices, not a broker error, and the previous hard block
+/// left the buttons dead with no explanation at all whenever it fired. The
+/// EA and vps_bridge still reject whatever the broker's own
+/// `SYMBOL_TRADE_STOPS_LEVEL` won't accept; this is purely advisory.
+String? describeExecutionRisk({
   required double slPips,
   required double spreadPoints,
   required double point,
   required double pipSize,
-  double dangerousSpreadPips = 3.0,
+  double wideSpreadPips = 3.0,
 }) {
-  if (pipSize <= 0) return false;
+  if (pipSize <= 0) return null;
   final spreadPips = (spreadPoints * point) / pipSize;
-  if (spreadPips >= dangerousSpreadPips) return true;
-  return slPips > 0 && slPips <= spreadPips;
+  final tightAgainstSpread = slPips > 0 && slPips <= spreadPips;
+  final wideSpread = spreadPips >= wideSpreadPips;
+
+  if (tightAgainstSpread && wideSpread) {
+    return 'Spread is ${spreadPips.toStringAsFixed(1)} pips -- wider than your ${slPips.toStringAsFixed(1)} pip SL. The broker will likely reject this stop.';
+  }
+  if (tightAgainstSpread) {
+    return 'Your ${slPips.toStringAsFixed(1)} pip SL is inside the ${spreadPips.toStringAsFixed(1)} pip spread -- the broker will likely reject this stop.';
+  }
+  if (wideSpread) {
+    return 'Spread is ${spreadPips.toStringAsFixed(1)} pips, wider than usual -- entry price may slip.';
+  }
+  return null;
 }
 
 String? validateTakeProfitPrice({

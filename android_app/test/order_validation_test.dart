@@ -74,31 +74,63 @@ void main() {
     });
   });
 
-  group('isExecutionRiskDangerous', () {
+  group('describeExecutionRisk', () {
     // 5-digit symbol: pipSize = point * 10.
     const point = 0.00001;
     const pipSize = 0.0001;
 
-    test('flags a stop loss tighter than the live spread', () {
+    test('flags a stop loss tighter than the live spread, with a reason', () {
       // 12-point spread = 1.2 pips; a 1-pip SL sits inside it.
-      final result = isExecutionRiskDangerous(slPips: 1, spreadPoints: 12, point: point, pipSize: pipSize);
-      expect(result, isTrue);
+      final result = describeExecutionRisk(slPips: 1, spreadPoints: 12, point: point, pipSize: pipSize);
+      expect(result, isNotNull);
+      expect(result, contains('1.2'));
     });
 
     test('allows a stop loss comfortably beyond the live spread', () {
-      final result = isExecutionRiskDangerous(slPips: 20, spreadPoints: 12, point: point, pipSize: pipSize);
-      expect(result, isFalse);
+      final result = describeExecutionRisk(slPips: 20, spreadPoints: 12, point: point, pipSize: pipSize);
+      expect(result, isNull);
     });
 
-    test('flags a dangerously wide spread even with a generous SL', () {
-      // 40-point spread = 4 pips, past the 3-pip default danger threshold.
-      final result = isExecutionRiskDangerous(slPips: 20, spreadPoints: 40, point: point, pipSize: pipSize);
-      expect(result, isTrue);
+    test('flags a dangerously wide spread even with a generous SL, with a reason', () {
+      // 40-point spread = 4 pips, past the 3-pip default threshold.
+      final result = describeExecutionRisk(slPips: 20, spreadPoints: 40, point: point, pipSize: pipSize);
+      expect(result, isNotNull);
+      expect(result, contains('4.0'));
     });
 
-    test('treats a zero/unset SL as not (yet) dangerous on its own', () {
-      final result = isExecutionRiskDangerous(slPips: 0, spreadPoints: 12, point: point, pipSize: pipSize);
-      expect(result, isFalse);
+    test('treats a zero/unset SL as not (yet) worth flagging on its own', () {
+      final result = describeExecutionRisk(slPips: 0, spreadPoints: 12, point: point, pipSize: pipSize);
+      expect(result, isNull);
+    });
+
+    test('never signals danger via a boolean -- callers must not disable execution on this', () {
+      // Regression guard for the bug this replaced: describeExecutionRisk
+      // returns a String? (a reason to show), never a bool a caller could
+      // wire straight into a button's `enabled` gate the way the old
+      // isExecutionRiskDangerous flag was.
+      final wideSpread = describeExecutionRisk(slPips: 20, spreadPoints: 40, point: point, pipSize: pipSize);
+      expect(wideSpread, isA<String>());
+    });
+  });
+
+  group('pipsToPoints', () {
+    test('converts pips to points on a 5-digit symbol (10 points per pip)', () {
+      // Regression guard: the old Cumulative Risk Preview fed pips straight
+      // into a points*tickValue formula, understating risk 10x on 5-digit
+      // symbols. 10 pips must resolve to 100 points here.
+      const point = 0.00001;
+      const pipSize = 0.0001;
+      expect(pipsToPoints(pips: 10, pipSize: pipSize, point: point), closeTo(100, 1e-9));
+    });
+
+    test('is a no-op on a 2-digit symbol (1 point per pip)', () {
+      const point = 0.01;
+      const pipSize = 0.01;
+      expect(pipsToPoints(pips: 10, pipSize: pipSize, point: point), closeTo(10, 1e-9));
+    });
+
+    test('falls back to the raw pip count when point is zero/unset', () {
+      expect(pipsToPoints(pips: 10, pipSize: 0.0001, point: 0), 10);
     });
   });
 }

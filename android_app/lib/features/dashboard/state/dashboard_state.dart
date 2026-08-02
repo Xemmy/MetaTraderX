@@ -17,6 +17,13 @@ const Object _unset = Object();
 
 /// Feedback for the most recently submitted order, from the bridge's
 /// ACK/ERROR reply. Cleared once the user dismisses it.
+///
+/// Note this never carries an orderId -- vps_bridge's ACK/ERROR envelope
+/// (`sendAck`, wsServer.ts) is `{type, ackType/code, timestamp}` only, with
+/// nothing that ties it back to which order it answers. A screen that needs
+/// to know "is this feedback about *my* in-flight order" (the Command Bar's
+/// status strip) has to reason about that itself from local "am I waiting
+/// on a submit right now" state, not from this class.
 class OrderFeedback {
   const OrderFeedback({required this.success, required this.message});
 

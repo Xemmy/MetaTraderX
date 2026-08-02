@@ -773,9 +773,12 @@ class _ScaleInSheetState extends ConsumerState<_ScaleInSheet> {
     // Multi-Symbol Price Streaming: this group's symbol may not be the EA's
     // own attached chart symbol, so ask it to also stream live TICK/
     // SYMBOL_INFO for it -- otherwise [_newRiskUsd] has no price to work
-    // from. Fire-and-forget, same as the Execution tab's own subscription.
+    // from. Added to the shared watch set (see DashboardNotifier.watchSymbol)
+    // rather than sent alone, so this doesn't clobber whatever the Execution
+    // tab is already watching. Fire-and-forget: this sheet already shows its
+    // own "no live price" fallback if the request never lands.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) ref.read(dashboardProvider.notifier).subscribeToSymbols([widget.symbol]);
+      if (mounted) ref.read(dashboardProvider.notifier).watchSymbol(widget.symbol);
     });
   }
 
@@ -783,6 +786,10 @@ class _ScaleInSheetState extends ConsumerState<_ScaleInSheet> {
   void dispose() {
     _volumeController.dispose();
     _slController.dispose();
+    // Stop watching once this sheet closes -- the Execution tab (or another
+    // still-open sheet) keeps its own symbol watched independently, since
+    // the set is shared and additive.
+    ref.read(dashboardProvider.notifier).unwatchSymbol(widget.symbol);
     super.dispose();
   }
 

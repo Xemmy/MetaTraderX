@@ -2130,13 +2130,34 @@ void HandleSubscribeSymbols(const string &payloadJson)
       SendSymbolInfo(symbol);
 
       MqlTick tick;
-      if(SymbolInfoTick(symbol, tick))
+      double bid, ask;
+      bool haveQuote = SymbolInfoTick(symbol, tick);
+      if(haveQuote)
       {
-         g_watchedSymbols[n].lastBid = tick.bid;
-         g_watchedSymbols[n].lastAsk = tick.ask;
+         bid = tick.bid;
+         ask = tick.ask;
+      }
+      else
+      {
+         // SymbolInfoTick can fail right after SymbolSelect(true) -- the
+         // terminal hasn't pulled a fresh tick for a symbol it just added to
+         // Market Watch yet. Fall back to the last cached quote
+         // (SYMBOL_BID/SYMBOL_ASK) rather than sending nothing: the app's
+         // "at least the current price" contract for a freshly picked symbol
+         // depends on getting *something* back from this call, not waiting
+         // for the next OnTimer poll (see SendWatchedSymbolUpdates below).
+         bid = SymbolInfoDouble(symbol, SYMBOL_BID);
+         ask = SymbolInfoDouble(symbol, SYMBOL_ASK);
+         haveQuote = bid > 0 && ask > 0;
+      }
+
+      if(haveQuote)
+      {
+         g_watchedSymbols[n].lastBid = bid;
+         g_watchedSymbols[n].lastAsk = ask;
          double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
-         int spreadPoints = (point > 0) ? (int)MathRound((tick.ask - tick.bid) / point) : 0;
-         SendTickUpdate(symbol, tick.bid, tick.ask, spreadPoints);
+         int spreadPoints = (point > 0) ? (int)MathRound((ask - bid) / point) : 0;
+         SendTickUpdate(symbol, bid, ask, spreadPoints);
       }
    }
 
