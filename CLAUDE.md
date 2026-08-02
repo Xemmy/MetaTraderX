@@ -1,29 +1,41 @@
-# Trade Manager Ecosystem Architecture
+# MetaTraderX Claude Trade Manager Ecosystem
 
-## Project Overview
-A high-frequency trade position manager and execution ecosystem spanning:
-1. `android_app/`: Android mobile interface (Flutter / Kotlin) featuring a floating overlay UI.
-2. `vps_bridge/`: Node.js / Go middleware running on VPS, handling WSS WebSockets and HMAC authentication.
-3. `mt5_ea/`: Native MQL5 Expert Advisor hosting a local socket server to execute trades on MetaTrader 5.
+## 🛑 STRICT SYSTEM DIRECTIVES (CRITICAL)
+1. **NO HALLUCINATIONS:** You must never invent APIs, libraries, or data structures. If you do not know the exact MQL5 standard library function, Flutter widget, or TypeScript schema, you must SEARCH the workspace or ask the user.
+2. **MQL5 IS NOT C++:** When working in `mt5_ea/`, strictly use MQL5 syntax. Do not use standard C++ libraries (e.g., `<iostream>`, `<vector>`). Do not confuse MQL5 with MQL4 (e.g., use `OrderSend` properly for MT5).
+3. **SOURCE OF TRUTH:** The JSON schemas in `vps_bridge/src/schemas/` are the absolute source of truth for all communication. Never invent a new WebSocket payload field without first defining it in the TypeScript schemas and updating the corresponding Dart models and MQL5 parsers.
+4. **NO DESTRUCTIVE ASSUMPTIONS:** When touching trading logic (e.g., Risk Guards, Drawdown limits), prioritize code safety. A bug here costs real money.
 
-## Safety & Security Rules
-- NEVER hardcode secrets or private keys in source files.
-- ALWAYS sign WebSocket payloads using HMAC-SHA256 with timestamp + nonce (3-second expiration window).
-- Enforce hard position-size limits (max lot size cap) inside the MQL5 EA directly.
-- The EA must reject any order sent without a Stop Loss (SL).
+## 🏗️ Architecture & Tech Stack
+This repository contains a tripartite trading ecosystem. When modifying features, consider the impact across all three environments:
 
-## System Protocols
-- Communication: WSS WebSockets (Port 443 via Nginx reverse proxy) -> Local TCP -> MT5 EA.
-- Data Format: JSON payloads over socket.
-- Trade Execution: Async order execution via MQL5 `OrderSendAsync()`.
+### 1. VPS Bridge (`vps_bridge/`)
+*   **Role:** The central nervous system. Relays WebSockets between the Flutter App and MT5 EA.
+*   **Tech:** Node.js, TypeScript.
+*   **Key Files:** `src/relay.ts` (WebSocket logic), `src/schemas/*.schema.ts` (Payload validation).
+*   **Commands:** 
+    *   Install: `cd vps_bridge && npm install`
+    *   Type Check: `npm run tsc --noEmit`
 
-## Core Features
-- Account Profiling: Auto-detect broker properties (`AccountInfoString`, `SymbolInfoDouble`) for Exness, FTMO, JustMarkets.
-- Fee-Inclusive Breakeven Lock (FIBL): Auto-adjust SL to `Entry + Spread + Commission + Swap + 1 Pip` when Tranche A hits TP1.
-- Lot Splitting: Split position into 3 tranches (Scalp TP1, Structure TP2, Runner with Chandelier trail).
-- Stealth / Virtual SL: Internal trigger on VPS to avoid broker stop-hunting, with a hard disaster backup SL on server.
+### 2. MetaTrader 5 EA (`mt5_ea/`)
+*   **Role:** The execution engine. Manages trades, monitors market regimes, and executes automated strategies.
+*   **Tech:** Strict MQL5.
+*   **Key Files:** `BridgeEA.mq5` (Main entry point), `BasketManager.mqh`, `StrategyXGrid.mqh`.
+*   **Rules:** Always implement robust error handling (e.g., checking `GetLastError()`) after execution attempts. 
 
-## Code Standards
-- Android: Clean Architecture with state management (BLoC or Provider/Riverpod).
-- VPS Bridge: Asynchronous I/O, auto-reconnect loops, zero memory leaks.
-- MQL5: Modular, tick-performant logic (<10ms processing time per tick loop).
+### 3. Flutter App (`android_app/`)
+*   **Role:** The mobile client for monitoring and manual intervention.
+*   **Tech:** Flutter, Dart.
+*   **Key Files:** `lib/core/network/websocket_service.dart`, `lib/features/dashboard/`.
+*   **Commands:**
+    *   Install: `cd android_app && flutter pub get`
+    *   Test: `flutter test`
+
+## 🔄 Development & Workflow Rules
+*   **Adding a New Feature (e.g., a new order type):**
+    1.  Define the schema in `vps_bridge/src/schemas/`.
+    2.  Update the validator in `vps_bridge/src/schemas/validator.ts`.
+    3.  Create the corresponding Dart model in `android_app/lib/core/models/`.
+    4.  Implement the parsing and execution logic in `mt5_ea/BridgeEA.mq5`.
+*   **Testing:** Always write or update corresponding tests in `android_app/test/` when modifying Dart logic.
+*   **Security:** Respect the HMAC signing (`hmac_signer.dart` / `canonicalJson.ts`). Do not bypass authentication protocols.
