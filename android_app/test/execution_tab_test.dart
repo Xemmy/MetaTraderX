@@ -32,9 +32,18 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// The Command Bar Execution screen is the default tab; these tests
+  /// exercise the detailed Market Order form specifically, so switch to it
+  /// first.
+  Future<void> openMarketOrderTab(WidgetTester tester) async {
+    await tester.tap(find.text('Market Order'));
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('Order Breakdown card renders its waiting state with no live data', (tester) async {
     await tester.pumpWidget(appWithFakeSocket());
     await tester.pumpAndSettle();
+    await openMarketOrderTab(tester);
     await scrollToOrderBreakdown(tester);
 
     expect(find.text('Order Breakdown'), findsOneWidget);
@@ -45,6 +54,7 @@ void main() {
   testWidgets('Review Order button reflects disconnected state, not a lot-size block, with no data', (tester) async {
     await tester.pumpWidget(appWithFakeSocket());
     await tester.pumpAndSettle();
+    await openMarketOrderTab(tester);
 
     // The button is below the fold; scroll it into the sliver's cache extent.
     await tester.drag(find.byType(ListView).first, const Offset(0, -600));
@@ -57,6 +67,7 @@ void main() {
   testWidgets('typing a stop loss does not crash the breakdown card without live symbol data', (tester) async {
     await tester.pumpWidget(appWithFakeSocket());
     await tester.pumpAndSettle();
+    await openMarketOrderTab(tester);
 
     await tester.enterText(find.widgetWithText(TextFormField, 'Stop loss (price)'), '150');
     await tester.pump();

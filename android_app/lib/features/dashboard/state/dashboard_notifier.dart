@@ -22,6 +22,7 @@ import '../../../core/models/reset_zone.dart';
 import '../../../core/models/set_global_breakeven.dart';
 import '../../../core/models/set_runner_isolation.dart';
 import '../../../core/models/strategy_recommendation.dart';
+import '../../../core/models/symbol_exposure.dart';
 import '../../../core/models/symbol_info.dart';
 import '../../../core/models/tick.dart';
 import '../../../core/models/trade_update.dart';
@@ -529,6 +530,14 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // describing the same Market Watch.
         final catalog = SymbolCatalog.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(symbolCatalog: catalog));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.symbolExposure:
+        // Cumulative Exposure & Risk Engine: a full per-symbol snapshot,
+        // same replace-wholesale contract as MARKET_WATCH_SYMBOLS above --
+        // rebuild the keyed map from vps_bridge's `entries` list rather than
+        // merging into the previous one.
+        final exposure = SymbolExposurePayload.fromJson(payload);
+        final exposureBySymbol = <String, SymbolExposureEntry>{for (final entry in exposure.entries) entry.symbol: entry};
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(exposureBySymbol: exposureBySymbol));
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.regimeSnapshot:
         // Reply to this app's own GET_REGIME_SNAPSHOT, not an EA broadcast
         // -- it arrives on the same stream and carries the same

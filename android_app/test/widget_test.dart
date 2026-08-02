@@ -102,6 +102,10 @@ void main() {
     await tester.tap(find.text('Execution'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Execution'), findsOneWidget);
+    // The Command Bar Execution screen is the default sub-tab; switch to
+    // the detailed Market Order form to check the Order Breakdown card.
+    await tester.tap(find.text('Market Order'));
+    await tester.pumpAndSettle();
     // Same below-the-fold situation the Positions branch below describes:
     // the Order Breakdown card sits under the tab bar, the recommendation
     // card and the symbol picker, far enough down that the sliver hasn't

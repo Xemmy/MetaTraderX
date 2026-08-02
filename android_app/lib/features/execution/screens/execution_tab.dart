@@ -21,6 +21,7 @@ import '../../dashboard/widgets/risk_preset_selector.dart';
 import '../../dashboard/widgets/strategy_x_grid_form.dart';
 import '../../dashboard/widgets/strategy_z_vwap_form.dart';
 import '../widgets/recommendation_card.dart';
+import 'command_bar_screen.dart';
 
 /// Common quick-set pip distances offered under the Stop Loss/Take Profit
 /// fields whenever a live tick is available for the typed symbol.
@@ -63,13 +64,15 @@ class ExecutionTab extends ConsumerStatefulWidget {
 }
 
 class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProviderStateMixin {
-  static const int _marketOrderTabIndex = 0;
+  static const int _marketOrderTabIndex = 1;
 
-  // Grid/Scalping tabs are each independently gated by a Dynamic Visibility
-  // Engine flag (showStrategyXMode/showStrategyZVwapMode), so the tab count
-  // -- and which index is which -- varies at runtime; _ensureTabController
-  // recreates the controller whenever that count changes (flags only ever
-  // change on the Settings tab, so this is a rare rebuild, not a per-frame one).
+  // Command Bar and Market Order are always present; Grid/Scalping tabs are
+  // each independently gated by a Dynamic Visibility Engine flag
+  // (showStrategyXMode/showStrategyZVwapMode), so the tab count -- and which
+  // index is which beyond the first two -- varies at runtime;
+  // _ensureTabController recreates the controller whenever that count
+  // changes (flags only ever change on the Settings tab, so this is a rare
+  // rebuild, not a per-frame one).
   late TabController _tabController;
   int _tabControllerLength = 0;
 
@@ -77,12 +80,6 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProvider
   /// Tracked so a symbol change re-requests exactly once, rather than on
   /// every rebuild.
   String? _requestedSymbol;
-
-  /// The symbol the in-flight/most recent SUBSCRIBE_SYMBOLS (Multi-Symbol
-  /// Price Streaming) was for -- tracked so a symbol change resubscribes
-  /// exactly once, same pattern as [_requestedSymbol]/
-  /// [_syncRecommendationRequest].
-  String? _subscribedSymbol;
 
   /// Set when the trader explicitly dismisses a "don't grid a trend"
   /// warning. Reset on every fresh symbol so an override never silently
@@ -92,15 +89,12 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProvider
   @override
   void initState() {
     super.initState();
-    _tabControllerLength = 1;
+    _tabControllerLength = 2;
     _tabController = TabController(length: _tabControllerLength, vsync: this);
     // The first request has to wait for the frame: the WebSocket connection
     // (and the account the request is routed to) is resolved through
     // providers that aren't safe to read during initState.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _syncRecommendationRequest();
-      _syncSymbolSubscription();
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncRecommendationRequest());
   }
 
   @override
@@ -155,24 +149,6 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProvider
     ref.read(dashboardProvider.notifier).requestRegimeSnapshot(symbol);
   }
 
-  /// Issues a SUBSCRIBE_SYMBOLS (Multi-Symbol Price Streaming) when the
-  /// order form's own typed/picked symbol ([_symbol]) has changed since the
-  /// last one -- unlike [_syncRecommendationRequest] this tracks [_symbol],
-  /// not [_activeSymbol]: the whole point is live pricing for a symbol other
-  /// than the one the EA's chart happens to be attached to. A failed send
-  /// (no connection yet) leaves [_subscribedSymbol] unset, so the next
-  /// rebuild retries on its own, same resilience as
-  /// [_syncRecommendationRequest].
-  void _syncSymbolSubscription() {
-    if (!mounted) return;
-    final typed = _symbol.trim();
-    if (typed.isEmpty || typed == _subscribedSymbol) return;
-
-    final sent = ref.read(dashboardProvider.notifier).subscribeToSymbols([typed]);
-    if (!sent) return;
-    setState(() => _subscribedSymbol = typed);
-  }
-
   @override
   Widget build(BuildContext context) {
     final showStrategyX = ref.watch(featureFlagsProvider.select((f) => f.showStrategyXMode));
@@ -183,18 +159,17 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProvider
     // Covers both "the EA's symbol just arrived/changed" and "the
     // connection came back after a drop" -- either way the request is
     // idempotent per symbol.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _syncRecommendationRequest();
-      _syncSymbolSubscription();
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncRecommendationRequest());
 
-    // Each strategy tab beyond Market Order is independently gated by its
-    // own Dynamic Visibility Engine flag, so its index shifts depending on
+    // Command Bar (index 0) and Market Order (index 1) are always present;
+    // each strategy tab beyond them is independently gated by its own
+    // Dynamic Visibility Engine flag, so its index shifts depending on
     // which of the others are also on.
-    int nextIndex = 1;
+    int nextIndex = 2;
     final gridTabIndex = showStrategyX ? nextIndex++ : null;
-    if (showStrategyZVwap) nextIndex++;
+    final scalpingTabIndex = showStrategyZVwap ? nextIndex++ : null;
     final tabCount = nextIndex;
+    _ensureTabController(tabCount);
 
     final card = RecommendationCard(
       recommendation: recommendation,
@@ -207,17 +182,6 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProvider
       onOpenGridTab: gridTabIndex == null ? () {} : () => _tabController.animateTo(gridTabIndex),
       onOpenMarketOrderTab: () => _tabController.animateTo(_marketOrderTabIndex),
     );
-
-    if (tabCount == 1) {
-      return Column(
-        children: [
-          card,
-          const Expanded(child: _MarketOrderTab()),
-        ],
-      );
-    }
-
-    _ensureTabController(tabCount);
 
     // A recommendation for a different symbol is ignored for tab styling
     // for the same reason the card ignores it -- it describes a market the
@@ -237,6 +201,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProvider
             isScrollable: true,
             tabAlignment: TabAlignment.start,
             tabs: [
+              const Tab(icon: Icon(Icons.bolt, size: 18), text: 'Command Bar'),
               _StrategyTab(
                 label: 'Market Order',
                 infoTitle: 'Market Order',
@@ -279,6 +244,10 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with TickerProvider
           child: TabBarView(
             controller: _tabController,
             children: [
+              CommandBarScreen(
+                onOpenGridTab: gridTabIndex == null ? null : () => _tabController.animateTo(gridTabIndex),
+                onOpenScalpingTab: scalpingTabIndex == null ? null : () => _tabController.animateTo(scalpingTabIndex),
+              ),
               const _MarketOrderTab(),
               if (showStrategyX) const StrategyXGridForm(),
               if (showStrategyZVwap) const StrategyZVwapForm(),
@@ -390,6 +359,28 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
     _riskPercent = state.riskPresetPercent;
     // Drives the Order Summary card's real-time recompute as the trader types.
     _slController.addListener(() => setState(() {}));
+    // The first request has to wait for the frame, same reasoning as
+    // _ExecutionTabState's own postFrameCallback pattern.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbolSubscription());
+  }
+
+  /// The symbol the in-flight/most recent SUBSCRIBE_SYMBOLS (Multi-Symbol
+  /// Price Streaming) was for -- tracked so a symbol change resubscribes
+  /// exactly once. A failed send (no connection yet) leaves this unset, so
+  /// the next rebuild retries on its own.
+  String? _subscribedSymbol;
+
+  /// Issues a SUBSCRIBE_SYMBOLS when this form's own typed/picked symbol
+  /// ([_symbol]) has changed since the last one -- the whole point is live
+  /// pricing for a symbol other than the one the EA's chart happens to be
+  /// attached to.
+  void _syncSymbolSubscription() {
+    if (!mounted) return;
+    final typed = _symbol.trim();
+    if (typed.isEmpty || typed == _subscribedSymbol) return;
+    final sent = ref.read(dashboardProvider.notifier).subscribeToSymbols([typed]);
+    if (!sent) return;
+    setState(() => _subscribedSymbol = typed);
   }
 
   @override
@@ -536,10 +527,13 @@ class _MarketOrderTabState extends ConsumerState<_MarketOrderTab> {
             SymbolSelectorWidget(
               selected: _symbol.isEmpty ? const [] : [_symbol],
               errorText: _symbolError,
-              onSelectionChanged: (symbols) => setState(() {
-                _symbol = symbols.isEmpty ? '' : symbols.first;
-                _symbolError = null;
-              }),
+              onSelectionChanged: (symbols) {
+                setState(() {
+                  _symbol = symbols.isEmpty ? '' : symbols.first;
+                  _symbolError = null;
+                });
+                _syncSymbolSubscription();
+              },
             ),
             const SizedBox(height: 16),
             SegmentedButton<OrderSide>(

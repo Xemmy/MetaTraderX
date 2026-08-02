@@ -5,6 +5,7 @@ import '../../../core/models/broker_symbol.dart';
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/models/strategy_recommendation.dart';
+import '../../../core/models/symbol_exposure.dart';
 import '../../../core/models/symbol_info.dart';
 import '../../../core/models/tick.dart';
 import '../../../core/models/trade_update.dart';
@@ -96,6 +97,9 @@ class DashboardState {
 
   /// Multi-Symbol Price Streaming: see [AccountSnapshot.tickForSymbol].
   TickPayload? tickForSymbol(String symbol) => _selected.tickForSymbol(symbol);
+
+  /// Cumulative Exposure & Risk Engine: see [AccountSnapshot.exposureForSymbol].
+  SymbolExposureEntry? exposureForSymbol(String symbol) => _selected.exposureForSymbol(symbol);
   List<TradeUpdatePayload> get recentTradeUpdates => _selected.recentTradeUpdates;
   BasketStatusPayload? get basketStatus => _selected.basketStatus;
   bool get globalBreakevenEnabled => _selected.globalBreakevenEnabled;

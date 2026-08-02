@@ -4,6 +4,7 @@ import 'broker_symbol.dart';
 import 'emergency_halt.dart';
 import 'market_regime.dart';
 import 'strategy_recommendation.dart';
+import 'symbol_exposure.dart';
 import 'symbol_info.dart';
 import 'tick.dart';
 import 'trade_update.dart';
@@ -45,6 +46,7 @@ class AccountSnapshot {
     this.strategyRecommendation,
     this.autoStrategyActive = false,
     this.symbolCatalog = const SymbolCatalog(),
+    this.exposureBySymbol = const {},
   });
 
   static const int maxRecentTradeUpdates = 50;
@@ -150,6 +152,24 @@ class AccountSnapshot {
   /// is a full snapshot, so this is always replaced wholesale, never merged.
   final SymbolCatalog symbolCatalog;
 
+  /// Cumulative Exposure & Risk Engine: the most recent SYMBOL_EXPOSURE
+  /// entry per symbol, keyed by [SymbolExposureEntry.symbol]. Replaced
+  /// wholesale on every SYMBOL_EXPOSURE broadcast (each one is a full
+  /// snapshot of every symbol with an open position), same contract as
+  /// [symbolInfoBySymbol]. Use [exposureForSymbol] to look a symbol up.
+  final Map<String, SymbolExposureEntry> exposureBySymbol;
+
+  /// Case-insensitive lookup into [exposureBySymbol], same tolerance as
+  /// [symbolInfoForSymbol]. Null (not [SymbolExposureEntry.zero]) when this
+  /// symbol has no open exposure -- callers decide their own zero-state.
+  SymbolExposureEntry? exposureForSymbol(String symbol) {
+    final wanted = symbol.trim().toUpperCase();
+    for (final entry in exposureBySymbol.entries) {
+      if (entry.key.toUpperCase() == wanted) return entry.value;
+    }
+    return null;
+  }
+
   AccountSnapshot copyWith({
     BrokerProfile? detectedBrokerProfile,
     String? brokerCompanyRaw,
@@ -176,6 +196,7 @@ class AccountSnapshot {
     StrategyRecommendation? strategyRecommendation,
     bool? autoStrategyActive,
     SymbolCatalog? symbolCatalog,
+    Map<String, SymbolExposureEntry>? exposureBySymbol,
   }) {
     return AccountSnapshot(
       detectedBrokerProfile: detectedBrokerProfile ?? this.detectedBrokerProfile,
@@ -205,6 +226,7 @@ class AccountSnapshot {
       strategyRecommendation: strategyRecommendation ?? this.strategyRecommendation,
       autoStrategyActive: autoStrategyActive ?? this.autoStrategyActive,
       symbolCatalog: symbolCatalog ?? this.symbolCatalog,
+      exposureBySymbol: exposureBySymbol ?? this.exposureBySymbol,
     );
   }
 

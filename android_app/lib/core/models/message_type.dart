@@ -37,7 +37,14 @@ enum MessageType {
   /// [accountInfo]'s embedded `symbol` block, but keyed by [SymbolInfo.name]
   /// rather than tied to the EA's own attached chart symbol -- see
   /// [DashboardState.symbolInfoForSymbol].
-  symbolInfo('SYMBOL_INFO');
+  symbolInfo('SYMBOL_INFO'),
+
+  /// Cumulative Exposure & Risk Engine: bridge-derived (not an EA broadcast)
+  /// per-symbol open_lots/pending_lots/active_risk_usd snapshot, pushed
+  /// immediately after every BASKET_STATUS relay (vps_bridge's
+  /// SymbolExposurePayload). Backs [CumulativeRiskPreview] on the Command
+  /// Bar Execution screen and the Positions screen's Scale-In modal.
+  symbolExposure('SYMBOL_EXPOSURE');
 
   const MessageType(this.wireValue);
 

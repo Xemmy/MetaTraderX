@@ -22,11 +22,14 @@ import type {
   MarketWatchSymbolsBroadcast,
   MarketWatchSymbolsPayload,
   MessageType,
+  SymbolExposurePayload,
+  SymbolInfoPayload,
   TickPayload,
   TradeUpdatePayload,
 } from "../schemas/types";
 import { symbolCatalog, withResolvedSymbol } from "../utils/symbolMapper";
 import { recommendStrategy } from "../analysis/strategyRecommender";
+import { computeSymbolExposure, type ExposurePosition, type SymbolExposureMeta } from "../analysis/symbolExposure";
 import {
   checkGridRisk,
   checkGridMarginRequirement,
@@ -108,6 +111,17 @@ export class WsRelayServer {
     string,
     { point: number; digits: number; tickValue: number; tickSize: number; contractSize: number }
   >();
+
+  /**
+   * Cumulative Exposure & Risk Engine: tickValue/tickSize per (account_id,
+   * symbol), unlike [lastSymbolMetaByAccount] above which only ever tracks
+   * the EA's own attached chart symbol. Populated from the same ACCOUNT_INFO
+   * `symbol` block (keyed by its own name) plus every standalone SYMBOL_INFO
+   * broadcast (Multi-Symbol Price Streaming) -- so an open position on a
+   * symbol other than the chart one can still get an accurate USD risk
+   * figure, as long as the app has asked the EA to watch it at least once.
+   */
+  private readonly lastSymbolMetaBySymbolByAccount = new Map<string, Map<string, SymbolExposureMeta>>();
 
   /** Latest TICK (bid/ask for whichever symbol it was reported for) per account_id, used by the max-slippage guard. */
   private readonly lastTickByAccount = new Map<string, { symbol: string; bid: number; ask: number }>();
@@ -257,6 +271,23 @@ export class WsRelayServer {
           tickSize: symbol.tickSize,
           contractSize: symbol.contractSize,
         });
+        if (typeof symbol.name === "string" && symbol.name.length > 0) {
+          this.setSymbolExposureMeta(accountId, symbol.name, symbol.tickValue, symbol.tickSize);
+        }
+      }
+    } else if ((type as string) === "SYMBOL_INFO") {
+      // Multi-Symbol Price Streaming: same EA-originated-only caveat as
+      // TICK/BASKET_STATUS below. Feeds the Cumulative Exposure & Risk
+      // Engine's per-symbol tick meta cache for any symbol beyond the chart
+      // one -- see [lastSymbolMetaBySymbolByAccount]'s doc comment.
+      const info = payload as Partial<SymbolInfoPayload> | undefined;
+      if (
+        typeof info?.name === "string" &&
+        info.name.length > 0 &&
+        typeof info.tickValue === "number" &&
+        typeof info.tickSize === "number"
+      ) {
+        this.setSymbolExposureMeta(accountId, info.name, info.tickValue, info.tickSize);
       }
     } else if ((type as string) === "TICK") {
       // TICK is EA-originated only (never sent by the app), so it isn't a
@@ -271,6 +302,13 @@ export class WsRelayServer {
       const status = payload as Partial<BasketStatusPayload> | undefined;
       if (typeof status?.totalFloatingPnl === "number") {
         this.lastFloatingPnlByAccount.set(accountId, status.totalFloatingPnl);
+      }
+      // Cumulative Exposure & Risk Engine: every BASKET_STATUS relay is a
+      // full snapshot of this account's open positions, so it's also the
+      // natural trigger to recompute and push a fresh SYMBOL_EXPOSURE right
+      // behind it -- see [broadcastSymbolExposure].
+      if (Array.isArray(status?.positions)) {
+        this.broadcastSymbolExposure(accountId, status.positions);
       }
     } else if (type === "TRADE_UPDATE") {
       // Feeds the rolling 24h daily-loss cap guard: a CLOSED fill's net
@@ -339,6 +377,51 @@ export class WsRelayServer {
       if (socket.readyState === WebSocket.OPEN) {
         socket.send(message);
       }
+    }
+  }
+
+  private setSymbolExposureMeta(accountId: string, symbol: string, tickValue: number, tickSize: number): void {
+    let bySymbol = this.lastSymbolMetaBySymbolByAccount.get(accountId);
+    if (!bySymbol) {
+      bySymbol = new Map();
+      this.lastSymbolMetaBySymbolByAccount.set(accountId, bySymbol);
+    }
+    bySymbol.set(symbol, { tickValue, tickSize });
+  }
+
+  /**
+   * Cumulative Exposure & Risk Engine: computes each open symbol's
+   * open_lots/pending_lots/active_risk_usd (analysis/symbolExposure.ts) from
+   * a just-relayed BASKET_STATUS's raw `positions` and pushes it straight to
+   * every connected client as its own SYMBOL_EXPOSURE frame -- point-to-all,
+   * like every other broadcast, since more than one client may be looking at
+   * this account. `positions` is defensively narrowed here (it's `unknown[]`
+   * on the wire) rather than trusted, same stance the rest of this file takes
+   * toward EA-originated payloads.
+   */
+  private broadcastSymbolExposure(accountId: string, rawPositions: unknown[]): void {
+    const positions: ExposurePosition[] = [];
+    for (const raw of rawPositions) {
+      if (typeof raw !== "object" || raw === null) continue;
+      const candidate = raw as Record<string, unknown>;
+      if (typeof candidate.symbol !== "string" || typeof candidate.volume !== "number") continue;
+      positions.push({
+        symbol: candidate.symbol,
+        volume: candidate.volume,
+        openPrice: typeof candidate.openPrice === "number" ? candidate.openPrice : undefined,
+        sl: typeof candidate.sl === "number" ? candidate.sl : undefined,
+      });
+    }
+
+    const metaBySymbol = this.lastSymbolMetaBySymbolByAccount.get(accountId) ?? new Map<string, SymbolExposureMeta>();
+    const payload: SymbolExposurePayload = {
+      entries: computeSymbolExposure(positions, metaBySymbol),
+      timestamp: Date.now(),
+    };
+
+    const message = JSON.stringify({ type: "SYMBOL_EXPOSURE", accountId, payload, timestamp: Date.now() });
+    for (const socket of this.clients.keys()) {
+      if (socket.readyState === WebSocket.OPEN) socket.send(message);
     }
   }
 

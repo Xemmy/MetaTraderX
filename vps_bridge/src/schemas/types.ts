@@ -195,6 +195,39 @@ export interface BasketStatusPayload {
   timestamp: number;
 }
 
+/**
+ * One symbol's aggregated exposure -- see [SymbolExposurePayload].
+ * `activeRiskUsd` is the sum of every protected open position's
+ * price-distance-to-stop for this symbol, converted to account-currency
+ * dollars; a position with no stop-loss set contributes 0 risk but still
+ * counts toward `openLots`.
+ */
+export interface SymbolExposureEntry {
+  symbol: string;
+  openLots: number;
+  /** Always 0 today -- BASKET_STATUS only reports open positions, not working/pending orders. See analysis/symbolExposure.ts's doc comment. */
+  pendingLots: number;
+  activeRiskUsd: number;
+}
+
+/**
+ * Bridge-derived, not EA-originated -- computed by wsServer.ts
+ * (analysis/symbolExposure.ts's computeSymbolExposure) from every
+ * BASKET_STATUS it relays, and broadcast immediately afterward under its own
+ * `SYMBOL_EXPOSURE` type. Not part of MessageType (nothing sends this
+ * upstream) or payloadValidators, same as TICK/BASKET_STATUS.
+ *
+ * Backs the Cumulative Exposure & Risk Engine's CumulativeRiskPreview widget
+ * on the Flutter app's Command Bar Execution screen and the Positions
+ * screen's Scale-In modal: `entries` covers every symbol with at least one
+ * open position on this account, so the app looks up the one entry matching
+ * whatever symbol the trader currently has selected.
+ */
+export interface SymbolExposurePayload {
+  entries: SymbolExposureEntry[];
+  timestamp: number;
+}
+
 export interface ExecuteOrderPayload {
   orderId: string;
   symbol: string;
