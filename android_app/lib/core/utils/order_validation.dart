@@ -49,6 +49,27 @@ String? validateStopLossPrice({
   return null;
 }
 
+/// True when this trade shouldn't be sent as-is: either [slPips] is tighter
+/// than the live spread -- an order that close almost certainly violates
+/// the broker's minimum stop level (`SYMBOL_TRADE_STOPS_LEVEL`), which the
+/// app has no live reading of, so the spread itself is the best available
+/// proxy for "too tight" -- or the live spread has itself widened past
+/// [dangerousSpreadPips], which alone makes any fresh entry a bad idea.
+/// Callers gray out execution and flag the Cumulative Risk Pill red when
+/// this is true.
+bool isExecutionRiskDangerous({
+  required double slPips,
+  required double spreadPoints,
+  required double point,
+  required double pipSize,
+  double dangerousSpreadPips = 3.0,
+}) {
+  if (pipSize <= 0) return false;
+  final spreadPips = (spreadPoints * point) / pipSize;
+  if (spreadPips >= dangerousSpreadPips) return true;
+  return slPips > 0 && slPips <= spreadPips;
+}
+
 String? validateTakeProfitPrice({
   required OrderSide side,
   required double? takeProfitPrice,

@@ -55,7 +55,9 @@
 //                 force-close by ticket), SET_GLOBAL_BREAKEVEN (toggle),
 //                 DEPLOY_STRATEGY_X (price-range grid, see StrategyXGrid.mqh),
 //                 DEPLOY_STRATEGY_Z_VWAP (standing XAUUSD VWAP-fade scalp, see
-//                 StrategyZ_VWAP.mqh), ENABLE_AUTO_STRATEGY / DISABLE_AUTO_STRATEGY
+//                 StrategyZ_VWAP.mqh), DEPLOY_STRATEGY_ENVELOPES (standing
+//                 MA-envelope fade scalp, see StrategyEnvelopes.mqh),
+//                 ENABLE_AUTO_STRATEGY / DISABLE_AUTO_STRATEGY
 //                 (Dashboard Auto-Strategy toggle: arms/disarms every
 //                 autonomous entry-triggering call in OnTick, including the
 //                 Staggered/TWAP Execution Engine's slice queue -- disabling
@@ -165,6 +167,7 @@
 
 #include "StrategyXGrid.mqh"
 #include "StrategyZ_VWAP.mqh"
+#include "StrategyEnvelopes.mqh"
 #include "BasketManager.mqh"
 #include "MarketRegimeAnalyzer.mqh"
 
@@ -218,7 +221,7 @@ input bool   InpGlobalBEEnabledDefault  = false;      // initial state; toggle a
 input double InpGlobalBEThresholdMoney  = 50.0;        // total basket floating profit (account currency) that arms the lock
 
 input group "=== Basket Status Broadcast ==="
-input int    InpBasketStatusIntervalSec = 3;          // wall-clock cadence for BASKET_STATUS (only sent while positions are open)
+input int    InpBasketStatusIntervalSec = 1;          // wall-clock cadence for BASKET_STATUS (only sent while positions are open) -- feeds the app's Cumulative Risk Engine, so this stays at CLAUDE.md's "every second" cadence
 
 input group "=== Execution Performance ==="
 input bool   InpProductionMode      = false;          // suppress high-frequency diagnostic Print() calls during active execution (CLAUDE.md <10ms tick budget)
@@ -570,6 +573,11 @@ void OnTick()
       // Cheap when nothing is deployed.
       StrategyZVwapUpdate();
 
+      // Strategy Envelopes: evaluates the MA-envelope fade entry/time-exit
+      // signals once per closed candle for every armed deploy (see
+      // StrategyEnvelopes.mqh). Cheap when nothing is deployed.
+      StrategyEnvelopesUpdate();
+
       // Staggered / TWAP Execution Engine: drips out any queued market
       // slices due this tick (see StrategyXGrid.mqh's StaggeredQueueUpdate).
       // Cheap when no queue is active.
@@ -676,6 +684,12 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
    long magic = (long)HistoryDealGetInteger(trans.deal, DEAL_MAGIC);
    if(!IsOurMagic(magic))
       return;
+
+   if(IsEnvelopesMagic(magic))
+   {
+      HandleEnvelopesDealTransaction(magic, trans.deal);
+      return;
+   }
 
    if(IsZVwapMagic(magic))
    {
@@ -1022,6 +1036,16 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleDeployStrategyZVwap(payload);
+   }
+   else if(type == "DEPLOY_STRATEGY_ENVELOPES")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: DEPLOY_STRATEGY_ENVELOPES missing payload object: ", line);
+         return;
+      }
+      HandleDeployStrategyEnvelopes(payload);
    }
    else if(type == "CANCEL_PENDINGS")
    {
@@ -1830,6 +1854,13 @@ bool IsOurMagic(long magic)
 // ParseMagic/FindGroup path, so grid legs reported an empty orderId).
 string ResolveOrderIdForMagic(long magic, string &label)
 {
+   if(IsEnvelopesMagic(magic))
+   {
+      int envIdx = ParseEnvelopesDeployIdx(magic);
+      int ei = FindEnvelopesDeployByIdx(envIdx);
+      label = "ENVELOPES";
+      return (ei >= 0) ? g_envelopesDeploys[ei].deployId : "";
+   }
    if(IsZVwapMagic(magic))
    {
       int deployIdx = ParseZVwapDeployIdx(magic);

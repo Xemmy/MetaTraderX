@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/broker_symbol.dart';
@@ -14,11 +15,13 @@ import '../../dashboard/providers/dashboard_providers.dart';
 /// Command Bar Execution screen: a compact, single-screen order ticket
 /// (symbol, strategy, lots, SL/TP in pips with live price translation, a
 /// Cumulative Risk Preview, and two-tap BUY/SELL) that trades directly off
-/// a manually entered lot size, unlike the Market Order tab's risk-percent
-/// -> calculated-lot-size flow. Sent through the same EXECUTE_ORDER.volume
-/// wire field either way -- BridgeEA.mq5's InpVolumeIsRiskPercent input
-/// decides whether that field means lots or risk %, so this screen assumes
-/// the connected EA is configured for literal lots.
+/// a manually entered lot size, sent as EXECUTE_ORDER.volume --
+/// BridgeEA.mq5's InpVolumeIsRiskPercent input decides whether that field
+/// means lots or risk %, so this screen assumes the connected EA is
+/// configured for literal lots. This is the entire Execution tab now
+/// (execution_tab.dart no longer wraps it in a TabBar) -- Strategy X Grid
+/// and Scalping (Strategy Z VWAP) deploys open as sheets from the Advanced
+/// Parameters panel below instead of living on their own tab.
 ///
 /// Battery/perf note: nothing here calls setState() in response to a live
 /// tick. The Bid/Ask row, the Spread/Floating-PnL row, and the calculated
@@ -26,6 +29,13 @@ import '../../dashboard/providers/dashboard_providers.dart';
 /// equivalent of a ValueListenableBuilder -- only the widget that actually
 /// calls `ref.watch` rebuilds), so a WebSocket tick only repaints those few
 /// Text widgets, never the whole screen.
+/// Blocks anything but digits and a decimal point from landing in the Lots/
+/// SL/TP fields -- doesn't guarantee a single dot or a parseable number by
+/// itself, but `double.tryParse` already rejects whatever slips through
+/// (e.g. "1.2.3") the same way an empty field does, so this is purely about
+/// keeping stray letters/symbols from ever appearing as the trader types.
+final List<TextInputFormatter> _decimalInputFormatters = [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))];
+
 class CommandBarScreen extends ConsumerStatefulWidget {
   const CommandBarScreen({super.key, this.onOpenGridTab, this.onOpenScalpingTab});
 
@@ -166,6 +176,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                   child: TextField(
                     controller: _lotsController,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: _decimalInputFormatters,
                     decoration: const InputDecoration(labelText: 'Lots', isDense: true),
                     onChanged: (_) {
                       setState(() {});
@@ -217,6 +228,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
             _BuySellButtons(
               symbol: _symbol,
               submitting: _submitting,
+              slPipsController: _slPipsController,
               onBuy: () => _submit(OrderSide.buy),
               onSell: () => _submit(OrderSide.sell),
             ),
@@ -396,25 +408,42 @@ class _SymbolDropdown extends StatelessWidget {
   }
 }
 
+/// Live / Reconnecting... / Offline dot -- the connection half of "freeze
+/// the Buy/Sell buttons and show a clean Offline or Reconnecting... badge
+/// instead of the live price" (see _BidAskRow/_BuySellButtons, which each
+/// read the same [WebSocketConnectionStatus] independently).
 class _ConnectionDot extends ConsumerWidget {
   const _ConnectionDot();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final connected = ref.watch(dashboardProvider.select((s) => s.connectionStatus == WebSocketConnectionStatus.connected));
+    final status = ref.watch(dashboardProvider.select((s) => s.connectionStatus));
+    final label = _connectionLabel(status);
+    final color = switch (status) {
+      WebSocketConnectionStatus.connected => Colors.green,
+      WebSocketConnectionStatus.connecting || WebSocketConnectionStatus.reconnecting => Colors.orange,
+      WebSocketConnectionStatus.disconnected => Colors.grey,
+    };
     return Tooltip(
-      message: connected ? 'Live' : 'Not connected',
+      message: label,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.circle, size: 10, color: connected ? Colors.green : Colors.grey),
+          Icon(Icons.circle, size: 10, color: color),
           const SizedBox(width: 4),
-          Text(connected ? 'Live' : 'Offline', style: Theme.of(context).textTheme.bodySmall),
+          Text(label, style: Theme.of(context).textTheme.bodySmall),
         ],
       ),
     );
   }
 }
+
+String _connectionLabel(WebSocketConnectionStatus status) => switch (status) {
+      WebSocketConnectionStatus.connected => 'Live',
+      WebSocketConnectionStatus.connecting => 'Connecting...',
+      WebSocketConnectionStatus.reconnecting => 'Reconnecting...',
+      WebSocketConnectionStatus.disconnected => 'Offline',
+    };
 
 /// Spread (from the symbol's live tick) and floating P&L (the account's
 /// BASKET_STATUS total) -- there is no realized "Daily PnL" figure
@@ -450,7 +479,9 @@ class _SpreadAndPnlLabel extends ConsumerWidget {
 }
 
 /// `BID: 1.08502  |  ASK: 1.08514` -- its own narrow [Consumer] so a tick
-/// only repaints this one row.
+/// only repaints this one row. Replaced with a clean Offline/Reconnecting...
+/// badge whenever the socket isn't connected, rather than a stale or null
+/// price -- see this file's Robust Error Handling section.
 class _BidAskRow extends ConsumerWidget {
   const _BidAskRow({required this.symbol});
 
@@ -458,10 +489,18 @@ class _BidAskRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final status = ref.watch(dashboardProvider.select((s) => s.connectionStatus));
     final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
     final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
     final digits = symbolInfo?.digits ?? 5;
     final theme = Theme.of(context);
+
+    if (status != WebSocketConnectionStatus.connected) {
+      return Text(
+        _connectionLabel(status),
+        style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.error),
+      );
+    }
 
     if (tick == null) {
       return Text(
@@ -509,6 +548,7 @@ class _PipsWithPriceField extends StatelessWidget {
         TextField(
           controller: controller,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: _decimalInputFormatters,
           decoration: InputDecoration(labelText: label, isDense: true),
           onChanged: (_) => onChanged(),
         ),
@@ -521,11 +561,11 @@ class _PipsWithPriceField extends StatelessWidget {
               final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
               final theme = Theme.of(context);
               if (tick == null || symbolInfo == null) {
-                return Text('-> --', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline));
+                return Text('@ --', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline));
               }
               final pips = double.tryParse(controller.text.trim());
               if (pips == null || pips <= 0) {
-                return Text('-> --', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline));
+                return Text('@ --', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline));
               }
               // BUY is the assumed side for this preview -- SELL mirrors the
               // same distance on the other side of the market, so this is
@@ -534,7 +574,7 @@ class _PipsWithPriceField extends StatelessWidget {
               final price = isStopLoss
                   ? stopLossPriceFromPoints(side: OrderSide.buy, points: pips, point: symbolInfo.pipSize, bid: tick.bid, ask: tick.ask)
                   : takeProfitPriceFromPoints(side: OrderSide.buy, points: pips, point: symbolInfo.pipSize, bid: tick.bid, ask: tick.ask);
-              return Text('-> ${price.toStringAsFixed(symbolInfo.digits)}', style: theme.textTheme.bodySmall);
+              return Text('@${price.toStringAsFixed(symbolInfo.digits)}', style: theme.textTheme.bodySmall);
             },
           ),
         ),
@@ -563,6 +603,7 @@ class _RiskPreviewSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final exposure = ref.watch(dashboardProvider.select((s) => s.exposureForSymbol(symbol)));
     final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
+    final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
 
     final lots = double.tryParse(lotsController.text.trim()) ?? 0;
     final slPips = double.tryParse(slPipsController.text.trim()) ?? 0;
@@ -578,15 +619,30 @@ class _RiskPreviewSection extends ConsumerWidget {
       newLots: lots * strategy.multiplier,
       activeRiskUsd: exposure?.activeRiskUsd ?? 0,
       newRiskUsd: newRiskUsd,
+      isDanger: symbolInfo != null &&
+          tick != null &&
+          isExecutionRiskDangerous(
+            slPips: slPips,
+            spreadPoints: tick.spreadPoints,
+            point: symbolInfo.point,
+            pipSize: symbolInfo.pipSize,
+          ),
     );
   }
 }
 
 class _BuySellButtons extends ConsumerWidget {
-  const _BuySellButtons({required this.symbol, required this.submitting, required this.onBuy, required this.onSell});
+  const _BuySellButtons({
+    required this.symbol,
+    required this.submitting,
+    required this.slPipsController,
+    required this.onBuy,
+    required this.onSell,
+  });
 
   final String symbol;
   final bool submitting;
+  final TextEditingController slPipsController;
   final VoidCallback onBuy;
   final VoidCallback onSell;
 
@@ -596,7 +652,16 @@ class _BuySellButtons extends ConsumerWidget {
     final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
     final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
     final digits = symbolInfo?.digits ?? 5;
-    final enabled = connected && !submitting && tick != null;
+    final slPips = double.tryParse(slPipsController.text.trim()) ?? 0;
+    final isDanger = symbolInfo != null &&
+        tick != null &&
+        isExecutionRiskDangerous(
+          slPips: slPips,
+          spreadPoints: tick.spreadPoints,
+          point: symbolInfo.point,
+          pipSize: symbolInfo.pipSize,
+        );
+    final enabled = connected && !submitting && tick != null && !isDanger;
 
     return Row(
       children: [

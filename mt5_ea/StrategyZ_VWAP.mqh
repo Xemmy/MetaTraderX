@@ -396,9 +396,15 @@ long MagicForZVwapDeploy(int deployIdx)
    return InpMagicBase + InpZVwapMagicOffset + deployIdx;
 }
 
+// Bounded above by InpEnvelopesMagicOffset (StrategyEnvelopes.mqh) so the
+// two sub-schemes can never misclassify each other's magics in shared
+// sweeps (RunnerIsolationUpdate, OnTradeTransaction dispatch,
+// ResolveOrderIdForMagic) -- see that file's header comment for why
+// InpEnvelopesMagicOffset must stay numerically above InpZVwapMagicOffset.
 bool IsZVwapMagic(long magic)
 {
-   return IsOurMagic(magic) && (magic - InpMagicBase) >= InpZVwapMagicOffset;
+   long rel = magic - InpMagicBase;
+   return IsOurMagic(magic) && rel >= InpZVwapMagicOffset && rel < InpEnvelopesMagicOffset;
 }
 
 int ParseZVwapDeployIdx(long magic)

@@ -14,6 +14,7 @@ import type {
   AutoStrategyStatusPayload,
   AvailableSymbolsPayload,
   BasketStatusPayload,
+  DeployStrategyEnvelopesPayload,
   DeployStrategyXPayload,
   DeployStrategyZVwapPayload,
   ExecuteOrderPayload,
@@ -563,7 +564,12 @@ export class WsRelayServer {
     // configured ceiling, independent of the per-order/per-grid risk
     // guards below. Checked first so a drawdown-blocked account never
     // falls through to the (cheaper to satisfy) grid/slippage checks.
-    if (type === "EXECUTE_ORDER" || type === "DEPLOY_STRATEGY_X" || type === "DEPLOY_STRATEGY_Z_VWAP") {
+    if (
+      type === "EXECUTE_ORDER" ||
+      type === "DEPLOY_STRATEGY_X" ||
+      type === "DEPLOY_STRATEGY_Z_VWAP" ||
+      type === "DEPLOY_STRATEGY_ENVELOPES"
+    ) {
       const drawdownCheck = checkDrawdown({
         floatingPnl: accountId ? this.lastFloatingPnlByAccount.get(accountId) : undefined,
         accountBalance,
@@ -696,6 +702,20 @@ export class WsRelayServer {
       // Registered so a later TRADE_UPDATE CLOSED for this deployId can be
       // correlated back to this strategy/account by the loss guard above.
       if (accountId) this.zVwapLossGuard.registerDeploy(zVwapPayload.deployId, accountId);
+    }
+
+    if (type === "DEPLOY_STRATEGY_ENVELOPES") {
+      const envelopesPayload = envelope.payload as DeployStrategyEnvelopesPayload;
+
+      // Same account-risk ceiling DEPLOY_STRATEGY_X/DEPLOY_STRATEGY_Z_VWAP
+      // enforce (checkGridRisk is generic over totalRiskPercent/
+      // accountBalance, not grid-specific).
+      const riskCheck = checkGridRisk({ totalRiskPercent: envelopesPayload.totalRiskPercent, accountBalance });
+      if (!riskCheck.allowed) {
+        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
+        logger.warn("Rejected DEPLOY_STRATEGY_ENVELOPES: risk guard tripped", { clientId, reason: riskCheck.reason });
+        return;
+      }
     }
 
     if (type === "EXECUTE_ORDER") {

@@ -6,6 +6,7 @@ export type MessageType =
   | "SET_GLOBAL_BREAKEVEN"
   | "DEPLOY_STRATEGY_X"
   | "DEPLOY_STRATEGY_Z_VWAP"
+  | "DEPLOY_STRATEGY_ENVELOPES"
   | "CANCEL_PENDINGS"
   | "CLOSE_ALL"
   | "NUKE_ALL"
@@ -337,6 +338,25 @@ export interface DeployStrategyZVwapPayload {
   /** VWAP +/- ATR(14) * this defines the fade band; defaults to the EA's own InpZVwapDefaultAtrMultiplier when omitted. */
   atrMultiplier?: number;
   /** Force-closes at market if still open after this many closed candles with no TP fill; defaults to the EA's own InpZVwapDefaultTimeExitCandles when omitted. */
+  timeExitCandles?: number;
+}
+
+/**
+ * Standing Moving Average Envelopes fade scalp deploy (see
+ * mt5_ea/StrategyEnvelopes.mqh). Like DeployStrategyZVwapPayload this doesn't
+ * describe a fixed set of legs -- it arms a per-symbol watcher on the EA
+ * that keeps evaluating the entry signal on every closed candle until the
+ * EA is restarted.
+ */
+export interface DeployStrategyEnvelopesPayload {
+  deployId: string;
+  symbol: string;
+  totalRiskPercent: number;
+  /** Moving-average period the envelope bands are computed from; defaults to the EA's own InpEnvelopesDefaultMaPeriod when omitted. */
+  maPeriod?: number;
+  /** Band width as +/- this percent of the MA; defaults to the EA's own InpEnvelopesDefaultDeviationPercent when omitted. */
+  deviationPercent?: number;
+  /** Force-closes at market if still open after this many closed candles with no TP fill; defaults to the EA's own InpEnvelopesDefaultTimeExitCandles when omitted. */
   timeExitCandles?: number;
 }
 

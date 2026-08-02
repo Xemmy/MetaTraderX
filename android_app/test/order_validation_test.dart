@@ -73,4 +73,32 @@ void main() {
       expect(validateTakeProfitPrice(side: OrderSide.sell, takeProfitPrice: bid - 0.001, bid: bid, ask: ask), isNull);
     });
   });
+
+  group('isExecutionRiskDangerous', () {
+    // 5-digit symbol: pipSize = point * 10.
+    const point = 0.00001;
+    const pipSize = 0.0001;
+
+    test('flags a stop loss tighter than the live spread', () {
+      // 12-point spread = 1.2 pips; a 1-pip SL sits inside it.
+      final result = isExecutionRiskDangerous(slPips: 1, spreadPoints: 12, point: point, pipSize: pipSize);
+      expect(result, isTrue);
+    });
+
+    test('allows a stop loss comfortably beyond the live spread', () {
+      final result = isExecutionRiskDangerous(slPips: 20, spreadPoints: 12, point: point, pipSize: pipSize);
+      expect(result, isFalse);
+    });
+
+    test('flags a dangerously wide spread even with a generous SL', () {
+      // 40-point spread = 4 pips, past the 3-pip default danger threshold.
+      final result = isExecutionRiskDangerous(slPips: 20, spreadPoints: 40, point: point, pipSize: pipSize);
+      expect(result, isTrue);
+    });
+
+    test('treats a zero/unset SL as not (yet) dangerous on its own', () {
+      final result = isExecutionRiskDangerous(slPips: 0, spreadPoints: 12, point: point, pipSize: pipSize);
+      expect(result, isFalse);
+    });
+  });
 }

@@ -102,19 +102,11 @@ void main() {
     await tester.tap(find.text('Execution'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Execution'), findsOneWidget);
-    // The Command Bar Execution screen is the default sub-tab; switch to
-    // the detailed Market Order form to check the Order Breakdown card.
-    await tester.tap(find.text('Market Order'));
-    await tester.pumpAndSettle();
-    // Same below-the-fold situation the Positions branch below describes:
-    // the Order Breakdown card sits under the tab bar, the recommendation
-    // card and the symbol picker, far enough down that the sliver hasn't
-    // built it on first pump. Scroll to it the way execution_tab_test.dart's
-    // own scrollToOrderBreakdown helper does rather than weakening the
-    // assertion -- this test is here to prove the tab really rendered.
-    await tester.drag(find.byType(ListView).first, const Offset(0, -400));
-    await tester.pumpAndSettle();
-    expect(find.text('Order Breakdown', skipOffstage: false), findsOneWidget);
+    // The Execution tab is now a single, unified Command Bar ticket -- no
+    // sub-tabs to switch into. "BUY"/"SELL" (disconnected placeholder text)
+    // is enough to confirm the tab really rendered.
+    expect(find.text('BUY', skipOffstage: false), findsOneWidget);
+    expect(find.text('SELL', skipOffstage: false), findsOneWidget);
 
     await tester.tap(find.text('Positions'));
     await tester.pumpAndSettle();

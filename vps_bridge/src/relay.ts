@@ -32,6 +32,7 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
     "SET_GLOBAL_BREAKEVEN",
     "DEPLOY_STRATEGY_X",
     "DEPLOY_STRATEGY_Z_VWAP",
+    "DEPLOY_STRATEGY_ENVELOPES",
     "CANCEL_PENDINGS",
     "CLOSE_ALL",
     "NUKE_ALL",

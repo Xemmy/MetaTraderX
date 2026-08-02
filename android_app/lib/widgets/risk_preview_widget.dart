@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
-/// Cumulative Exposure & Risk Engine: renders the `[ Existing + New = Total ]`
-/// breakdown for both lot exposure and dollar risk, combining vps_bridge's
-/// live SYMBOL_EXPOSURE snapshot for a symbol ([openLots]/[pendingLots]/
-/// [activeRiskUsd]) with whatever a trader currently has entered but hasn't
-/// submitted yet ([newLots]/[newRiskUsd]).
+/// Cumulative Exposure & Risk Engine: renders a single-line
+/// `Exposure: [Open] + [New] = [Total] Lots | Max Risk: $[USD]` pill,
+/// combining vps_bridge's live SYMBOL_EXPOSURE snapshot for a symbol
+/// ([openLots]/[pendingLots]/[activeRiskUsd]) with whatever a trader
+/// currently has entered but hasn't submitted yet ([newLots]/[newRiskUsd]).
 ///
 /// Shared verbatim between the Command Bar Execution screen (above the
 /// Buy/Sell buttons) and the Positions screen's Scale-In modal (above the
@@ -19,6 +19,7 @@ class CumulativeRiskPreview extends StatelessWidget {
     required this.activeRiskUsd,
     required this.newRiskUsd,
     this.lotDecimals = 2,
+    this.isDanger = false,
   });
 
   /// Backend.open_lots -- already-open volume on this symbol.
@@ -40,6 +41,13 @@ class CumulativeRiskPreview extends StatelessWidget {
 
   final int lotDecimals;
 
+  /// True when the trade this preview describes shouldn't be sent as-is
+  /// (e.g. the stop loss is tighter than the broker's stop level, or the
+  /// spread is dangerously wide) -- renders the pill in the theme's error
+  /// color instead of neutral. Purely visual: the caller is responsible for
+  /// actually disabling execution when this is true.
+  final bool isDanger;
+
   double get _existingLots => openLots + pendingLots;
   double get _totalLots => _existingLots + newLots;
   double get _totalRiskUsd => activeRiskUsd + newRiskUsd;
@@ -47,87 +55,55 @@ class CumulativeRiskPreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final warningColor = Colors.orange.shade800;
     final riskColor = theme.colorScheme.error;
+    final background = isDanger
+        ? riskColor.withValues(alpha: 0.12)
+        : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5);
 
-    return Card(
-      margin: EdgeInsets.zero,
-      color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _PreviewRow(
-              icon: Icons.warning_amber_rounded,
-              iconColor: warningColor,
-              label: 'Exposure',
-              child: Text.rich(
-                TextSpan(
-                  style: theme.textTheme.bodyMedium,
-                  children: [
-                    TextSpan(text: '${_existingLots.toStringAsFixed(lotDecimals)} (Open) + '),
-                    TextSpan(
-                      text: '${newLots.toStringAsFixed(lotDecimals)} (New)',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    const TextSpan(text: ' = '),
-                    TextSpan(
-                      text: '${_totalLots.toStringAsFixed(lotDecimals)} Lots Total',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 4),
-            _PreviewRow(
-              icon: Icons.shield_outlined,
-              iconColor: riskColor,
-              label: 'Projected Risk',
-              child: Text.rich(
-                TextSpan(
-                  style: theme.textTheme.bodyMedium,
-                  children: [
-                    TextSpan(text: '\$${activeRiskUsd.toStringAsFixed(2)} (Active) + '),
-                    TextSpan(
-                      text: '\$${newRiskUsd.toStringAsFixed(2)} (New)',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    const TextSpan(text: ' = '),
-                    TextSpan(
-                      text: '\$${_totalRiskUsd.toStringAsFixed(2)}',
-                      style: TextStyle(fontWeight: FontWeight.bold, color: riskColor),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(10),
+        border: isDanger ? Border.all(color: riskColor, width: 1.5) : null,
       ),
-    );
-  }
-}
-
-class _PreviewRow extends StatelessWidget {
-  const _PreviewRow({required this.icon, required this.iconColor, required this.label, required this.child});
-
-  final IconData icon;
-  final Color iconColor;
-  final String label;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: 16, color: iconColor),
-        const SizedBox(width: 6),
-        Expanded(child: child),
-      ],
+      child: Row(
+        children: [
+          Icon(
+            isDanger ? Icons.warning_amber_rounded : Icons.shield_outlined,
+            size: 16,
+            color: isDanger ? riskColor : theme.colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                style: theme.textTheme.bodySmall,
+                children: [
+                  const TextSpan(text: 'Exposure: '),
+                  TextSpan(text: '${_existingLots.toStringAsFixed(lotDecimals)} (Open) + '),
+                  TextSpan(
+                    text: '${newLots.toStringAsFixed(lotDecimals)} (New)',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const TextSpan(text: ' = '),
+                  TextSpan(
+                    text: '${_totalLots.toStringAsFixed(lotDecimals)} Lots',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const TextSpan(text: '  |  Max Risk: '),
+                  TextSpan(
+                    text: '\$${_totalRiskUsd.toStringAsFixed(2)}',
+                    style: TextStyle(fontWeight: FontWeight.bold, color: isDanger ? riskColor : null),
+                  ),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

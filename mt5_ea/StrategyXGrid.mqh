@@ -182,13 +182,14 @@ input group "=== Strategy X Grid ==="
 input int    InpGridMagicOffset     = 500000;      // offset added to InpMagicBase so grid magics never collide with tranche groups
 input double InpGridSlippagePips    = 2.0;          // OrderSendAsync deviation tolerance for grid legs, broker-normalized (see PipsToPoints)
 input int    InpMaxGridLevels       = 10;           // hard local ceiling on gridLevels per deploy (CLAUDE.md-style position-size cap)
+input double InpLotMultiplier       = 1.0;          // scales each level's risk-computed lot size by this factor raised to the level's index (0 = nearest lo, increasing toward hi) -- 1.0 keeps the original equal-risk-per-level split; >1.0 grows deeper levels' size as the grid expands further against the initial entry, still bounded by InpMaxLotCap
 input double InpGridTP1ClosePct     = 50.0;         // % of this grid's remaining legs (worst floating P&L/lot first) closed when a TP1 leg fills
 input double InpRunnerProtectPct    = 33.0;         // Runner Isolation: % of a grid's best legs (highest floating P&L/lot) never harvested
 input double InpRunnerBufferPips    = 1.0;          // Runner Isolation: pips past fee-inclusive breakeven a worst leg must recover before it's harvested
 input int    InpMaxZoneRearms       = 3;            // Zone Exhaustion Guard: total TP wins allowed at one grid level before it stops re-arming ("Last Trade Trap" cap)
 
 input group "=== Staggered / TWAP Execution Engine ==="
-input double InpTotalVolume            = 1.0;   // hard cap (lots) on any single staggered market entry's total volume (CLAUDE.md-style position-size cap, mirrors InpMaxLotCap)
+input double InpTotalVolume            = 0.50;  // hard cap (lots) on any single staggered market entry's total volume (CLAUDE.md-style position-size cap, mirrors InpMaxLotCap) -- e.g. 0.50 lots sliced into InpSliceCount=5 clips of 0.10 each
 input int    InpSliceCount             = 5;      // number of slices a staggered market entry is split into (Slice #1 fires immediately, the rest drip out below)
 input int    InpStaggerIntervalSeconds = 30;     // wall-clock delay between each slice after Slice #1
 input double InpStaggerMaxSlippagePips = 3.0;    // max acceptable price drift from Slice #1's price before the remaining queue is cancelled, broker-normalized (see PipSize)
@@ -487,6 +488,8 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
          continue; // outerSL coincides with this level -- can't size risk, skip it
 
       double rawLots = CalculateLotSize(symbolName, riskPerLevel, slDistance);
+      if(InpLotMultiplier != 1.0)
+         rawLots *= MathPow(InpLotMultiplier, level); // grid expansion sizing: deeper levels scale up (or down) from the nearest one
       rawLots = MathMin(rawLots, InpMaxLotCap); // hard position-size cap (CLAUDE.md), same as EXECUTE_ORDER
       double lots = NormalizeVolume(symbolName, rawLots);
       if(lots < minVol)

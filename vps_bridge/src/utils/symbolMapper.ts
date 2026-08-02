@@ -316,7 +316,12 @@ export class SymbolCatalog {
 export const symbolCatalog = new SymbolCatalog();
 
 /** Payload fields carrying a symbol that should be broker-resolved before delivery. */
-const SYMBOL_BEARING_TYPES = new Set(["EXECUTE_ORDER", "DEPLOY_STRATEGY_X", "DEPLOY_STRATEGY_Z_VWAP"]);
+const SYMBOL_BEARING_TYPES = new Set([
+  "EXECUTE_ORDER",
+  "DEPLOY_STRATEGY_X",
+  "DEPLOY_STRATEGY_Z_VWAP",
+  "DEPLOY_STRATEGY_ENVELOPES",
+]);
 
 /**
  * Returns `payload` with its `symbol` field resolved to `accountId`'s
