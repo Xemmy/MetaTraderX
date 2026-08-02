@@ -133,4 +133,89 @@ void main() {
       expect(pipsToPoints(pips: 10, pipSize: 0.0001, point: 0), 10);
     });
   });
+
+  group('pipsFromStopLossPrice', () {
+    // 5-digit EURUSD: pipSize 0.0001, market 1.08500 / 1.08520.
+    const pipSize = 0.0001;
+    const bid = 1.08500;
+    const ask = 1.08520;
+
+    test('a price below the market reads as a BUY stop', () {
+      final r = pipsFromStopLossPrice(price: 1.08320, pipSize: pipSize, bid: bid, ask: ask);
+      expect(r, isNotNull);
+      expect(r!.side, OrderSide.buy);
+      expect(r.pips, closeTo(20, 1e-9));
+    });
+
+    test('a price above the market reads as a SELL stop', () {
+      final r = pipsFromStopLossPrice(price: 1.08700, pipSize: pipSize, bid: bid, ask: ask);
+      expect(r, isNotNull);
+      expect(r!.side, OrderSide.sell);
+      expect(r.pips, closeTo(20, 1e-9));
+    });
+
+    test('round-trips exactly against stopLossPriceFromPoints for both sides', () {
+      for (final side in OrderSide.values) {
+        final price = stopLossPriceFromPoints(side: side, points: 35, point: pipSize, bid: bid, ask: ask);
+        final back = pipsFromStopLossPrice(price: price, pipSize: pipSize, bid: bid, ask: ask);
+        expect(back, isNotNull, reason: '\$side');
+        expect(back!.side, side, reason: '\$side');
+        expect(back.pips, closeTo(35, 1e-9), reason: '\$side');
+      }
+    });
+
+    test('works on a 3-digit JPY-style symbol (pipSize 0.01)', () {
+      final r = pipsFromStopLossPrice(price: 156.800, pipSize: 0.01, bid: 157.000, ask: 157.020);
+      expect(r, isNotNull);
+      expect(r!.side, OrderSide.buy);
+      expect(r.pips, closeTo(22, 1e-9));
+    });
+
+    test('rejects a non-positive price and an unset pip size', () {
+      expect(pipsFromStopLossPrice(price: 0, pipSize: pipSize, bid: bid, ask: ask), isNull);
+      expect(pipsFromStopLossPrice(price: -1.5, pipSize: pipSize, bid: bid, ask: ask), isNull);
+      expect(pipsFromStopLossPrice(price: 1.08320, pipSize: 0, bid: bid, ask: ask), isNull);
+    });
+  });
+
+  group('pipsFromTakeProfitPrice', () {
+    const pipSize = 0.0001;
+    const bid = 1.08500;
+    const ask = 1.08520;
+
+    test('a price above the market reads as a BUY target', () {
+      final r = pipsFromTakeProfitPrice(price: 1.08800, pipSize: pipSize, bid: bid, ask: ask);
+      expect(r, isNotNull);
+      expect(r!.side, OrderSide.buy);
+      expect(r.pips, closeTo(28, 1e-9));
+    });
+
+    test('a price below the market reads as a SELL target', () {
+      final r = pipsFromTakeProfitPrice(price: 1.08300, pipSize: pipSize, bid: bid, ask: ask);
+      expect(r, isNotNull);
+      expect(r!.side, OrderSide.sell);
+      expect(r.pips, closeTo(20, 1e-9));
+    });
+
+    test('round-trips exactly against takeProfitPriceFromPoints for both sides', () {
+      for (final side in OrderSide.values) {
+        final price = takeProfitPriceFromPoints(side: side, points: 42, point: pipSize, bid: bid, ask: ask);
+        final back = pipsFromTakeProfitPrice(price: price, pipSize: pipSize, bid: bid, ask: ask);
+        expect(back, isNotNull, reason: '\$side');
+        expect(back!.side, side, reason: '\$side');
+        expect(back.pips, closeTo(42, 1e-9), reason: '\$side');
+      }
+    });
+
+    test('rejects a target resting inside the spread (neither side is possible)', () {
+      // Unlike a stop, a TP between bid and ask is genuinely ambiguous
+      // rather than merely tight, so there is no distance to report.
+      expect(pipsFromTakeProfitPrice(price: 1.08510, pipSize: pipSize, bid: bid, ask: ask), isNull);
+    });
+
+    test('rejects a non-positive price and an unset pip size', () {
+      expect(pipsFromTakeProfitPrice(price: 0, pipSize: pipSize, bid: bid, ask: ask), isNull);
+      expect(pipsFromTakeProfitPrice(price: 1.08800, pipSize: 0, bid: bid, ask: ask), isNull);
+    });
+  });
 }

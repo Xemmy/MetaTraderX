@@ -26,6 +26,49 @@ double takeProfitPriceFromPoints({
   return side == OrderSide.buy ? ask + distance : bid - distance;
 }
 
+/// The inverse of [stopLossPriceFromPoints]: reads an absolute stop-loss
+/// price back as a pips distance, inferring which side the trader must mean
+/// from where the price sits relative to the market.
+///
+/// The Command Bar has no side selected until BUY or SELL is actually
+/// tapped, so an exact price is the only thing that can disambiguate: a stop
+/// *below* the market can only belong to a BUY, one *above* it only to a
+/// SELL. Returns null when the price is unusable (non-positive, or the
+/// symbol has no pip size yet), so callers can leave the pips box alone
+/// rather than writing a nonsense distance.
+({double pips, OrderSide side})? pipsFromStopLossPrice({
+  required double price,
+  required double pipSize,
+  required double bid,
+  required double ask,
+}) {
+  if (price <= 0 || pipSize <= 0) return null;
+  // Mirrors stopLossPriceFromPoints' own reference prices (ask for BUY, bid
+  // for SELL), so price -> pips -> price is lossless.
+  if (price < ask) return (pips: (ask - price) / pipSize, side: OrderSide.buy);
+  if (price > bid) return (pips: (price - bid) / pipSize, side: OrderSide.sell);
+  return null;
+}
+
+/// The inverse of [takeProfitPriceFromPoints] -- see [pipsFromStopLossPrice]
+/// for why the side has to be inferred. A take profit is on the opposite
+/// side of the market from a stop, so the comparisons flip.
+///
+/// Unlike a stop, a take profit resting *inside* the spread is genuinely
+/// ambiguous rather than merely tight (it is neither above the ask nor below
+/// the bid), so that case returns null too.
+({double pips, OrderSide side})? pipsFromTakeProfitPrice({
+  required double price,
+  required double pipSize,
+  required double bid,
+  required double ask,
+}) {
+  if (price <= 0 || pipSize <= 0) return null;
+  if (price > ask) return (pips: (price - ask) / pipSize, side: OrderSide.buy);
+  if (price < bid) return (pips: (bid - price) / pipSize, side: OrderSide.sell);
+  return null;
+}
+
 /// Validates that a stop-loss price is actually on the correct side of the
 /// market for the order's direction.
 ///

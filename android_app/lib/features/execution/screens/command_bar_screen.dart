@@ -15,6 +15,7 @@ import '../../../core/utils/order_validation.dart';
 import '../../../core/utils/risk_calculator.dart';
 import '../../../widgets/risk_preview_widget.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
+import '../../dashboard/widgets/feature_info_icon.dart';
 
 /// Command Bar Execution screen: a compact, single-screen order ticket
 /// (symbol, strategy, named SL/TP presets, a Risk %/Lots sizer, live risk
@@ -371,12 +372,42 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                   ),
                   const SizedBox(height: 12),
                   Row(
+                    children: [
+                      Text('Stop Loss / Take Profit', style: Theme.of(context).textTheme.labelLarge),
+                      const SizedBox(width: 4),
+                      const FeatureInfoIcon(
+                        title: 'SL/TP in pips or exact price',
+                        explanation:
+                            'Each of Stop Loss and Take Profit has two boxes: a pips distance and an exact price. '
+                            'They stay in sync -- type in either one and the other updates instantly, so you can '
+                            'think in whichever unit suits the moment.\n\n'
+                            'Because this ticket has no direction chosen until you tap BUY or SELL, a price you type '
+                            'tells the app which side you mean: a stop below the current market can only belong to a '
+                            'BUY, one above it only to a SELL (take profits are the other way round). The pips box '
+                            'then fills in with that distance.\n\n'
+                            'The pips distance is what actually gets sent. So if you type a stop price that implies '
+                            'BUY and then press SELL, the stop is placed the same distance on the other side of the '
+                            'market -- not at the price you typed. Check the price box after switching sides.\n\n'
+                            'As the market moves, whichever box you did not just edit is the one that updates: a '
+                            'price you typed stays put while its pip distance shifts, and a pip distance you typed '
+                            'stays put while its price shifts.',
+                        example:
+                            'EURUSD trading 1.08500 / 1.08520.\n\n'
+                            'Type 20 into SL (Pips) -> SL (Price) shows 1.08320 (20 pips under the ask, a BUY stop).\n\n'
+                            'Or type 1.08700 into SL (Price) -> that is above the market, so it reads as a SELL stop '
+                            'and SL (Pips) fills in with 18.\n\n'
+                            'Type 1.08800 into TP (Price) -> above the ask, so a BUY target, and TP (Pips) shows 28.',
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        child: _PipsWithPriceField(
-                          controller: _slPipsController,
-                          label: 'SL (Pips)',
+                        child: _PipsAndPriceField(
+                          pipsController: _slPipsController,
+                          label: 'SL',
                           symbol: _symbol,
                           isStopLoss: true,
                           onChanged: () {
@@ -387,9 +418,9 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: _PipsWithPriceField(
-                          controller: _tpPipsController,
-                          label: 'TP (Pips)',
+                        child: _PipsAndPriceField(
+                          pipsController: _tpPipsController,
+                          label: 'TP',
                           symbol: _symbol,
                           isStopLoss: false,
                           onChanged: () {
@@ -780,63 +811,193 @@ class _PriceRow extends ConsumerWidget {
   }
 }
 
-/// A pips text field with the exact target price it currently resolves to
-/// shown alongside it -- Dynamic Price Translation. The price label is a
-/// [Consumer] nested under a [ListenableBuilder] on [controller], so it
-/// recomputes on both a keystroke and a live tick without the parent screen
-/// rebuilding.
-class _PipsWithPriceField extends StatelessWidget {
-  const _PipsWithPriceField({
-    required this.controller,
+/// Which of the two boxes the trader touched last, so a live tick only ever
+/// rewrites the *other* one (see [_PipsAndPriceFieldState._onTick]).
+enum _LastEdited { pips, price }
+
+/// A pips box and an exact-price box for one of SL/TP, kept in sync -- type
+/// in either and the other follows (Dynamic Price Translation, now
+/// bidirectional: the resolved price used to be read-only text under the
+/// pips field).
+///
+/// [pipsController] stays owned by the screen and remains the canonical
+/// value: the sizer, risk preview, risk banner, preset save and preset chips
+/// all read it as pips, and `_submit` converts it to a price with the side
+/// the trader actually pressed. The price box is an input surface over that
+/// same number, not a second source of truth.
+///
+/// The ticket has no side selected until BUY or SELL is tapped, so a typed
+/// price infers one: an SL below the market can only be a BUY stop, above it
+/// only a SELL stop (TP mirrored). That inferred side is what the pips box
+/// is then rendered back through. Consequence worth knowing: because pips is
+/// what gets submitted, typing an SL price that implies BUY and then
+/// pressing SELL places the stop that same *distance* on the other side of
+/// the market, not at the price that was typed.
+class _PipsAndPriceField extends ConsumerStatefulWidget {
+  const _PipsAndPriceField({
+    required this.pipsController,
     required this.label,
     required this.symbol,
     required this.isStopLoss,
     required this.onChanged,
   });
 
-  final TextEditingController controller;
+  /// Canonical pips value, owned by the parent screen.
+  final TextEditingController pipsController;
+
+  /// `'SL'` or `'TP'` -- each box appends its own unit.
   final String label;
   final String symbol;
   final bool isStopLoss;
   final VoidCallback onChanged;
 
   @override
+  ConsumerState<_PipsAndPriceField> createState() => _PipsAndPriceFieldState();
+}
+
+class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
+  final _priceController = TextEditingController();
+
+  /// Inferred from the last price the trader typed. BUY is the default, the
+  /// same assumption the old read-only price label made.
+  OrderSide _side = OrderSide.buy;
+  _LastEdited _lastEdited = _LastEdited.pips;
+
+  /// Guards the two controllers against feeding each other in a loop: every
+  /// programmatic write sets this, and both listeners bail out while it's up.
+  bool _syncing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Preset chips, a strategy change and restored settings all write pips
+    // straight into the parent's controller -- keep the price box honest
+    // when they do.
+    widget.pipsController.addListener(_onPipsControllerChanged);
+    // The tick listener in build() only fires on a *change*, so seed the
+    // price box once from whatever pips the screen restored, rather than
+    // leaving it blank until the next tick happens to arrive.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncPriceFromPips();
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _PipsAndPriceField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.symbol == widget.symbol) return;
+    // A different symbol means a different market and pip size, so the price
+    // box is stale even though the pips distance still reads fine. Recompute
+    // it from pips, and drop back to the default side -- the old inference
+    // was made against the previous symbol's prices.
+    _side = OrderSide.buy;
+    _lastEdited = _LastEdited.pips;
+    _syncPriceFromPips();
+  }
+
+  @override
+  void dispose() {
+    widget.pipsController.removeListener(_onPipsControllerChanged);
+    _priceController.dispose();
+    super.dispose();
+  }
+
+  void _write(TextEditingController controller, String text) {
+    if (controller.text == text) return;
+    _syncing = true;
+    controller.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+    _syncing = false;
+  }
+
+  void _onPipsControllerChanged() {
+    if (_syncing) return;
+    _lastEdited = _LastEdited.pips;
+    _syncPriceFromPips();
+  }
+
+  void _onPriceChanged(String _) {
+    _lastEdited = _LastEdited.price;
+    _syncPipsFromPrice();
+    widget.onChanged();
+  }
+
+  /// pips -> price, rendered through the currently inferred side.
+  void _syncPriceFromPips() {
+    final state = ref.read(dashboardProvider);
+    final tick = state.tickForSymbol(widget.symbol);
+    final info = state.symbolInfoForSymbol(widget.symbol);
+    if (tick == null || info == null || info.pipSize <= 0) return;
+
+    final pips = double.tryParse(widget.pipsController.text.trim());
+    if (pips == null || pips <= 0) {
+      _write(_priceController, '');
+      return;
+    }
+    final price = widget.isStopLoss
+        ? stopLossPriceFromPoints(side: _side, points: pips, point: info.pipSize, bid: tick.bid, ask: tick.ask)
+        : takeProfitPriceFromPoints(side: _side, points: pips, point: info.pipSize, bid: tick.bid, ask: tick.ask);
+    _write(_priceController, price.toStringAsFixed(info.digits));
+  }
+
+  /// price -> pips, also re-inferring which side the trader must mean.
+  void _syncPipsFromPrice() {
+    final state = ref.read(dashboardProvider);
+    final tick = state.tickForSymbol(widget.symbol);
+    final info = state.symbolInfoForSymbol(widget.symbol);
+    if (tick == null || info == null) return;
+
+    final price = double.tryParse(_priceController.text.trim());
+    if (price == null) return;
+    final resolved = widget.isStopLoss
+        ? pipsFromStopLossPrice(price: price, pipSize: info.pipSize, bid: tick.bid, ask: tick.ask)
+        : pipsFromTakeProfitPrice(price: price, pipSize: info.pipSize, bid: tick.bid, ask: tick.ask);
+    // An unusable price (non-positive, or a TP sitting inside the spread)
+    // leaves the pips box untouched rather than writing a nonsense distance
+    // -- the trader is most likely still mid-keystroke.
+    if (resolved == null) return;
+    _side = resolved.side;
+    _write(widget.pipsController, resolved.pips.toStringAsFixed(1));
+  }
+
+  /// A new tick moves the market under both boxes. Recompute only the one
+  /// the trader did *not* just edit, so a typed target price stays exactly
+  /// where they put it (its pip distance shifts instead), while a typed pip
+  /// distance stays fixed (its price shifts instead).
+  void _onTick() {
+    if (_lastEdited == _LastEdited.price) {
+      _syncPipsFromPrice();
+    } else {
+      _syncPriceFromPips();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    ref.listen(dashboardProvider.select((s) => s.tickForSymbol(widget.symbol)), (_, __) => _onTick());
+    final hasPrice = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(widget.symbol) != null && s.symbolInfoForSymbol(widget.symbol) != null));
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         TextField(
-          controller: controller,
+          controller: widget.pipsController,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           inputFormatters: _decimalInputFormatters,
-          decoration: InputDecoration(labelText: label, isDense: true),
-          onChanged: (_) => onChanged(),
+          decoration: InputDecoration(labelText: '${widget.label} (Pips)', isDense: true),
+          onChanged: (_) => widget.onChanged(),
         ),
-        const SizedBox(height: 4),
-        ListenableBuilder(
-          listenable: controller,
-          builder: (context, _) => Consumer(
-            builder: (context, ref, __) {
-              final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
-              final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
-              final theme = Theme.of(context);
-              if (tick == null || symbolInfo == null) {
-                return Text('@ --', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline));
-              }
-              final pips = double.tryParse(controller.text.trim());
-              if (pips == null || pips <= 0) {
-                return Text('@ --', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline));
-              }
-              // BUY is the assumed side for this preview -- SELL mirrors the
-              // same distance on the other side of the market, so this is
-              // still the right magnitude even before the trader taps a
-              // BUY/SELL button.
-              final price = isStopLoss
-                  ? stopLossPriceFromPoints(side: OrderSide.buy, points: pips, point: symbolInfo.pipSize, bid: tick.bid, ask: tick.ask)
-                  : takeProfitPriceFromPoints(side: OrderSide.buy, points: pips, point: symbolInfo.pipSize, bid: tick.bid, ask: tick.ask);
-              return Text('@${price.toStringAsFixed(symbolInfo.digits)}', style: theme.textTheme.bodySmall);
-            },
+        const SizedBox(height: 8),
+        TextField(
+          controller: _priceController,
+          enabled: hasPrice,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: _decimalInputFormatters,
+          decoration: InputDecoration(
+            labelText: '${widget.label} (Price)',
+            isDense: true,
+            hintText: hasPrice ? null : '--',
           ),
+          onChanged: _onPriceChanged,
         ),
       ],
     );

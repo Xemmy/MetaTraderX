@@ -147,6 +147,22 @@ release key instead -- out of scope while distributing via GitHub Releases.
 - `RiskCalculator` and `TrancheSplitter` are pure functions with no Flutter
   dependency — safe to unit test and reuse from the auto-strategy engine
   later.
+- The Execution tab's Stop Loss and Take Profit each have **two synced
+  boxes** (`_PipsAndPriceField` in
+  `features/execution/screens/command_bar_screen.dart`): a pips distance and
+  an exact price. Typing in either updates the other. Since the ticket has no
+  direction until BUY or SELL is tapped, a typed price infers one — a stop
+  below the market can only be a BUY stop, above it only a SELL stop (take
+  profits mirrored), via `pipsFromStopLossPrice`/`pipsFromTakeProfitPrice` in
+  `core/utils/order_validation.dart` (exact inverses of the
+  `*PriceFromPoints` pair already there). **Pips stays the canonical value**:
+  it's what the sizer, risk preview, risk banner and saved presets all read,
+  and what `_submit` converts to a price using the side actually pressed — so
+  typing a stop price that implies BUY and then pressing SELL places the stop
+  that same *distance* on the other side of the market, not at the typed
+  price. When a tick moves the market, only the box the trader did *not* just
+  edit is recomputed (same approach as `PricePointsCalculator`), so a typed
+  target price stays put while its pip distance shifts, and vice versa.
 - `StrategyXGridForm`'s optional TP1/TP2/TP3 fields (see `mt5_ea/README.md`'s
   Strategy X Grid section for the bucketing/breakeven/partial-close
   behaviour they arm) are validated by `grid_calculator.dart`'s
