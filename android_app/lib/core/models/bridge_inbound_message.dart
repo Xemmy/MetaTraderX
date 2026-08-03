@@ -17,6 +17,7 @@ sealed class BridgeInboundMessage {
         return BridgeErrorMessage(
           code: json['code'] as String? ?? 'UNKNOWN',
           detail: json['detail'] as String?,
+          orderId: json['orderId'] as String?,
           timestamp: json['timestamp'] as int,
         );
       default:
@@ -42,10 +43,17 @@ class AckMessage extends BridgeInboundMessage {
 }
 
 class BridgeErrorMessage extends BridgeInboundMessage {
-  const BridgeErrorMessage({required this.code, this.detail, required this.timestamp});
+  const BridgeErrorMessage({required this.code, this.detail, this.orderId, required this.timestamp});
 
   final String code;
   final String? detail;
+
+  /// The deployId/orderId of the command this rejection refers to, when the
+  /// bridge tagged it. Without it a client can only guess "the last thing I
+  /// sent", which races with multiple commands in flight -- so the Trade
+  /// Anyway retry needs this to resubmit the right payload. Null against an
+  /// older bridge that doesn't tag errors yet.
+  final String? orderId;
   final int timestamp;
 }
 

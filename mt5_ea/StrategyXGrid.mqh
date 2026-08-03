@@ -974,6 +974,57 @@ void HandleZoneRearm(int gridId, int level)
 }
 
 //+------------------------------------------------------------------+
+//| ACTIVATE_DORMANT_GRID handler -- the "Trade Anyway" override for  |
+//| a grid the Distance-Aware Deployment Guard parked.                 |
+//|                                                                    |
+//| DormantGridUpdate normally waits for two things at once: price    |
+//| reaching the range, AND the ADX re-check dropping back below      |
+//| InpRegimeAdxTrendThreshold. This skips both, on the trader's       |
+//| explicit instruction, and places every leg immediately.            |
+//|                                                                    |
+//| Placing legs while price is still outside the range is well-      |
+//| defined: SubmitGridLevel decides market-vs-pending per level off   |
+//| the live tick, so a range below price simply becomes a set of      |
+//| resting limit orders -- exactly what a deploy in a Ranging market  |
+//| would have produced.                                               |
+//+------------------------------------------------------------------+
+void HandleActivateDormantGrid(const string &payloadJson)
+{
+   string orderId = "";
+   if(!JsonExtractString(payloadJson, "orderId", orderId) || StringLen(orderId) == 0)
+   {
+      Print("BridgeEA: ACTIVATE_DORMANT_GRID missing orderId (the grid's deployId): ", payloadJson);
+      return;
+   }
+   int gi = FindGridDeployByOrderId(orderId);
+   if(gi < 0)
+   {
+      Print("BridgeEA: ACTIVATE_DORMANT_GRID rejected - no grid deploy known for orderId ", orderId);
+      return;
+   }
+   if(!g_gridDeploys[gi].isDormant)
+   {
+      // Already live -- activating again would place a second full set of
+      // legs on top of the existing ones. Never silently double up.
+      Print("BridgeEA: ACTIVATE_DORMANT_GRID ignored - grid ", orderId, " is not dormant (already active)");
+      return;
+   }
+
+   MqlTick tick;
+   if(!SymbolInfoTick(g_gridDeploys[gi].symbol, tick))
+   {
+      Print("BridgeEA: ACTIVATE_DORMANT_GRID rejected - no tick data for ", g_gridDeploys[gi].symbol);
+      return;
+   }
+
+   PrintFormat("BridgeEA: ACTIVATE_DORMANT_GRID - trader override, activating dormant grid %s early (range [%s, %s], trend re-check skipped)",
+               orderId,
+               DoubleToString(g_gridDeploys[gi].dormantLower, (int)SymbolInfoInteger(g_gridDeploys[gi].symbol, SYMBOL_DIGITS)),
+               DoubleToString(g_gridDeploys[gi].dormantUpper, (int)SymbolInfoInteger(g_gridDeploys[gi].symbol, SYMBOL_DIGITS)));
+   ActivateDormantGrid(gi, tick);
+}
+
+//+------------------------------------------------------------------+
 //| RESET_ZONE handler -- manually clears is_exhausted/rearm_count    |
 //| for one level (payload.level given) or every exhausted level in   |
 //| the named grid (payload.level omitted), and immediately resubmits |

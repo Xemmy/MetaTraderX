@@ -1156,6 +1156,16 @@ void HandleIncomingMessage(const string &line)
       }
       HandleResetZone(payload);
    }
+   else if(type == "ACTIVATE_DORMANT_GRID")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: ACTIVATE_DORMANT_GRID missing payload object: ", line);
+         return;
+      }
+      HandleActivateDormantGrid(payload);
+   }
    else if(type == "RESET_SAFETY_LOCKOUT")
    {
       HandleResetSafetyLockout();

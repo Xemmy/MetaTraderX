@@ -46,6 +46,7 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
     "SET_RUNNER_ISOLATION",
     "RESET_ZONE",
     "RESET_SAFETY_LOCKOUT",
+    "ACTIVATE_DORMANT_GRID",
     "ENABLE_AUTO_STRATEGY",
     "DISABLE_AUTO_STRATEGY",
     "SUBSCRIBE_SYMBOLS",

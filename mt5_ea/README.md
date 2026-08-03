@@ -197,6 +197,14 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   resubmits a fresh pending order at each level actually reset (see the Strategy X Grid section
   below for what "exhausted" means and why a plain flag clear alone wouldn't put an order back).
   `orderId` unknown to this EA's grid registry is rejected, same as `SET_RUNNER_ISOLATION`.
+- `ACTIVATE_DORMANT_GRID` — `{ orderId }`. **"Trade Anyway"** for a grid this EA parked as
+  Dormant/Pending (see the Distance-Aware Grid Deployment Guard below): places every leg now
+  instead of waiting for price to reach the range *and* ADX to drop back below
+  `InpRegimeAdxTrendThreshold`. `orderId` is the grid's deployId. Rejected with a log if the
+  deployId is unknown, and **ignored if the grid is already active** — activating twice would
+  stack a second full set of legs on the first. Placing legs while price is still outside the
+  range is well-defined: `SubmitGridLevel` picks market-vs-pending per level off the live tick,
+  so a range below price simply becomes resting limit orders.
 - `RESET_SAFETY_LOCKOUT` — `{}`. Unlatches the equity kill-switch (`g_emergencyHalt`) after a
   `MAX_DRAWDOWN` halt, re-enabling trading without restarting the EA. Runs exactly what `OnInit`
   does: clears the latch **and re-seeds `g_peakEquity` from current equity**, so the next

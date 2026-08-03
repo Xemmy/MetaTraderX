@@ -230,6 +230,15 @@ class WebSocketService {
     return _sendSigned('RESET_ZONE', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends an ACTIVATE_DORMANT_GRID envelope: the "Trade Anyway"
+  /// override for a Strategy X grid the EA parked as Dormant/Pending. Places
+  /// every leg immediately instead of waiting for price to reach the range
+  /// and the trend to cool. Single-`accountId` routing only, never
+  /// `broadcast` -- same stance as [sendResetZone].
+  bool sendActivateDormantGrid(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('ACTIVATE_DORMANT_GRID', payloadJson, accountId: accountId);
+  }
+
   /// Signs and sends a RESET_SAFETY_LOCKOUT envelope (no fields): unlatches
   /// the EA's equity kill-switch after a MAX_DRAWDOWN halt, re-enabling
   /// trading. The EA confirms back with a SAFETY_LOCKOUT_CLEARED broadcast

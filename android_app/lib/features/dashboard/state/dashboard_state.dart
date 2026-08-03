@@ -10,6 +10,7 @@ import '../../../core/models/symbol_info.dart';
 import '../../../core/models/tick.dart';
 import '../../../core/models/trade_update.dart';
 import '../../../core/network/connection_status.dart';
+import '../../../core/models/blocked_action.dart';
 
 /// Sentinel used by [DashboardState.copyWith] to tell "no value passed,
 /// keep the current one" apart from "explicitly clear this to null".
@@ -144,6 +145,15 @@ class DashboardState {
   /// Phase RISK Safety Lockout status for the currently selected account.
   /// See [AccountSnapshot.emergencyHalt].
   EmergencyHaltStatus? get emergencyHalt => _selected.emergencyHalt;
+
+  /// Strategy X grids the EA registered but parked -- see
+  /// [AccountSnapshot.pendingDeploys]. Nothing else in the app surfaces
+  /// these; they have no positions and no pending orders.
+  Map<String, PendingDeploy> get pendingDeploys => _selected.pendingDeploys;
+
+  /// Commands a bridge guard refused, newest first -- see
+  /// [AccountSnapshot.blockedActions].
+  List<BlockedAction> get blockedActions => _selected.blockedActions;
 
   /// Phase 13 Smart Market Regime Detection status for the currently
   /// selected account. See [AccountSnapshot.marketRegime].

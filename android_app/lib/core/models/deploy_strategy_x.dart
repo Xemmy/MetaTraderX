@@ -25,6 +25,7 @@ class DeployStrategyXPayload {
     this.tp1,
     this.tp2,
     this.tp3,
+    this.overrideGuard,
   });
 
   final String deployId;
@@ -44,6 +45,29 @@ class DeployStrategyXPayload {
   final double? tp2;
   final double? tp3;
 
+  /// "Trade Anyway": names one guard the trader has deliberately chosen to
+  /// override for this deploy (e.g. `MARKET_REGIME_TRENDING`). Scoped by
+  /// name on purpose -- the bridge honours it only for the guard actually
+  /// named, and only if that guard is on its own allow-list
+  /// (risk/overridableGuards.ts), so every other guard still applies.
+  /// Null on a normal deploy.
+  final String? overrideGuard;
+
+  DeployStrategyXPayload withOverrideGuard(String code) => DeployStrategyXPayload(
+        deployId: deployId,
+        symbol: symbol,
+        direction: direction,
+        rangeStart: rangeStart,
+        rangeEnd: rangeEnd,
+        gridLevels: gridLevels,
+        outerSL: outerSL,
+        totalRiskPercent: totalRiskPercent,
+        tp1: tp1,
+        tp2: tp2,
+        tp3: tp3,
+        overrideGuard: code,
+      );
+
   Map<String, Object?> toJson() => {
         'deployId': deployId,
         'symbol': symbol,
@@ -56,5 +80,6 @@ class DeployStrategyXPayload {
         if (tp1 != null) 'tp1': tp1,
         if (tp2 != null) 'tp2': tp2,
         if (tp3 != null) 'tp3': tp3,
+        if (overrideGuard != null) 'overrideGuard': overrideGuard,
       };
 }

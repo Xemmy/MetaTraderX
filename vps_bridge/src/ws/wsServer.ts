@@ -40,6 +40,7 @@ import {
 } from "../risk/gridRiskGuard";
 import { checkSlippage, pipSizeFromDigits } from "../risk/slippageGuard";
 import { checkDrawdown } from "../risk/drawdownGuard";
+import { isOverridden } from "../risk/overridableGuards";
 import { ZVwapConsecutiveLossGuard } from "../risk/zVwapRiskGuard";
 
 const logger = createLogger("wss");
@@ -639,14 +640,32 @@ export class WsRelayServer {
         currentBid: tickMatchesGridSymbol ? cachedTick?.bid : undefined,
         currentAsk: tickMatchesGridSymbol ? cachedTick?.ask : undefined,
       });
-      if (!regimeCheck.allowed) {
-        this.sendError(socket, "MARKET_REGIME_TRENDING", regimeCheck.reason);
+      // "Trade Anyway": the trader may deliberately override this one guard
+      // (risk/overridableGuards.ts). Scoped by name, so it cannot carry past
+      // the drawdown/daily-loss/grid-risk/margin checks that run alongside
+      // it -- those have no override path at all.
+      const regimeOverridden = isOverridden("MARKET_REGIME_TRENDING", gridPayload.overrideGuard);
+      if (!regimeCheck.allowed && !regimeOverridden) {
+        this.sendError(socket, "MARKET_REGIME_TRENDING", regimeCheck.reason, gridPayload.deployId);
         logger.warn("Rejected DEPLOY_STRATEGY_X: market regime guard tripped", {
           clientId,
           reason: regimeCheck.reason,
+          deployId: gridPayload.deployId,
         });
         return;
       }
+      if (!regimeCheck.allowed && regimeOverridden) {
+        // Deliberate guard bypass -- always audit-visible in the log, even
+        // though it was the trader's explicit choice.
+        logger.warn("DEPLOY_STRATEGY_X: MARKET_REGIME_TRENDING overridden by client (Trade Anyway)", {
+          clientId,
+          deployId: gridPayload.deployId,
+          reason: regimeCheck.reason,
+        });
+      }
+      // An override never implies "deploy immediately" on its own: a range
+      // still clear of price is dormant regardless, since there is nothing
+      // to trade there yet. Activating one of those is ACTIVATE_DORMANT_GRID.
       if (regimeCheck.isDormant) {
         gridPayload.is_dormant = true;
         logger.info("DEPLOY_STRATEGY_X allowed as Dormant/Pending: range clear of a Trending market", {
@@ -897,9 +916,16 @@ export class WsRelayServer {
     }
   }
 
-  private sendError(socket: WebSocket, code: string, detail?: string): void {
+  /**
+   * `orderId` (a deployId or an EXECUTE_ORDER orderId) lets the app tie a
+   * rejection back to the command that caused it -- without it the client
+   * can only guess "the last thing I sent", which races whenever more than
+   * one command is in flight. Required for the "Trade Anyway" retry to
+   * resubmit the right payload.
+   */
+  private sendError(socket: WebSocket, code: string, detail?: string, orderId?: string): void {
     if (socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "ERROR", code, detail, timestamp: Date.now() }));
+      socket.send(JSON.stringify({ type: "ERROR", code, detail, orderId, timestamp: Date.now() }));
     }
   }
 

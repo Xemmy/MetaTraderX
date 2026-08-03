@@ -32,6 +32,7 @@ export const envelopeSchema = {
         "SUBSCRIBE_SYMBOLS",
         "RESET_ZONE",
         "RESET_SAFETY_LOCKOUT",
+        "ACTIVATE_DORMANT_GRID",
         "ENABLE_AUTO_STRATEGY",
         "DISABLE_AUTO_STRATEGY",
         "PING",

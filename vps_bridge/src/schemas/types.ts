@@ -22,6 +22,7 @@ export type MessageType =
   | "GET_AVAILABLE_SYMBOLS"
   | "RESET_ZONE"
   | "RESET_SAFETY_LOCKOUT"
+  | "ACTIVATE_DORMANT_GRID"
   | "ENABLE_AUTO_STRATEGY"
   | "DISABLE_AUTO_STRATEGY"
   | "SUBSCRIBE_SYMBOLS"
@@ -350,6 +351,14 @@ export interface DeployStrategyXPayload {
    * dormant-grid handling.
    */
   is_dormant?: boolean;
+
+  /**
+   * "Trade Anyway": names one guard the trader has deliberately overridden
+   * for this deploy. Honoured only when the code matches the guard actually
+   * firing AND is on risk/overridableGuards.ts's allow-list; every other
+   * guard still runs. Unlike is_dormant this IS app-originated.
+   */
+  overrideGuard?: string;
 }
 
 /**

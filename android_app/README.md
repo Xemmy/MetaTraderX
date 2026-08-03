@@ -147,6 +147,23 @@ release key instead -- out of scope while distributing via GitHub Releases.
 - `RiskCalculator` and `TrancheSplitter` are pure functions with no Flutter
   dependency — safe to unit test and reuse from the auto-strategy engine
   later.
+- **Pending & Blocked** (top of the Positions tab, `BlockedActionCard`) shows
+  anything the system is holding back, with a **Trade Anyway** override:
+  Strategy X grids the EA parked as Dormant/Pending (Distance-Aware Grid
+  Deployment Guard — these have no positions *and* no pending orders, so
+  they appear nowhere else in the app), and commands a bridge guard refused.
+  The button is offered only for guards on `kOverridableGuardCodes`
+  (`core/models/blocked_action.dart`), which mirrors the bridge's own
+  `OVERRIDABLE_GUARDS`; the confirmation names the guard being bypassed and
+  states that every other guard still applies. Drawdown, daily-loss,
+  grid-risk, margin and slippage are deliberately absent from that list and
+  stay hard blocks with no button. Adding a future overridable guard is a
+  bridge-side change (see `vps_bridge/README.md`) — this UI needs no edit.
+- `TradeStatus.fromWireValue` returns **null** rather than throwing on an
+  unrecognised status, and `DashboardNotifier` wraps its message handler in
+  a try/catch. Both matter: `DORMANT` used to throw straight through the
+  WebSocket listener, which has no error handler, so a parked grid was
+  dropped as an uncaught async error and never appeared at all.
 - The **Safety Lockout** banner (`SafetyLockoutBanner`, shown app-wide from
   `main_screen.dart` once the EA's equity kill-switch fires) now carries a
   Reset button that sends `RESET_SAFETY_LOCKOUT`, with the same action

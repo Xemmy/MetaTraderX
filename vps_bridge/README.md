@@ -279,6 +279,10 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     `mt5_ea/README.md`'s Trading model section) for one level if `level` is given, or every
     currently-exhausted level in the grid if omitted. Same single-`accountId`, never-`broadcast`
     stance as `SET_RUNNER_ISOLATION`; whether the deployId/level actually exist is an EA-side check.
+  - `ACTIVATE_DORMANT_GRID` (`activateDormantGrid.schema.ts`) — `orderId` (the grid's deployId)
+    required, the only field. "Trade Anyway" for a grid the EA already parked as Dormant/Pending;
+    whether that deployId names a live, still-dormant grid is an EA-side check. Single-`accountId`
+    routing only, never `broadcast`.
   - `RESET_SAFETY_LOCKOUT` (`resetSafetyLockout.schema.ts`) — no fields; the envelope's own
     `accountId` picks the terminal. Unlatches that EA's equity kill-switch after a `MAX_DRAWDOWN`
     halt (see `mt5_ea/README.md`). Deliberately field-less: letting the app supply the re-armed
@@ -308,6 +312,31 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     (`{ active, timestamp }`), which this bridge caches per `accountId` and replays to newly
     connecting clients the same way it does `ACCOUNT_INFO`/`EMERGENCY_HALT`/`MARKET_REGIME` (see
     `wsServer.ts`'s `lastAutoStrategyStatusByAccount`).
+
+### Overridable guards ("Trade Anyway")
+
+`src/risk/overridableGuards.ts` is the single extension point for the app's Trade Anyway button.
+A `DEPLOY_STRATEGY_X` may carry `overrideGuard: "<CODE>"`, naming **one** guard the trader has
+deliberately chosen to bypass. `isOverridden(code, requested)` honours it only when the requested
+code matches the guard actually firing *and* that code is on `OVERRIDABLE_GUARDS` — so an
+override for one guard can never carry past a different guard firing on the same message, and an
+unrecognised code is ignored rather than honoured even if it slips past schema validation.
+
+Deliberately **scoped, never a blanket `force: true`**. Only strategy-preference guards are
+eligible: today just `MARKET_REGIME_TRENDING` ("a range strategy is a poor fit while the market
+trends"), which is a judgement the trader is entitled to overrule. The capital-protection guards
+— `DRAWDOWN_LIMIT_EXCEEDED`, `DAILY_LOSS_LIMIT_EXCEEDED`, `GRID_RISK_EXCEEDED`,
+`MARGIN_REQUIREMENT_EXCEEDED`, `SLIPPAGE_EXCEEDED`, `ZVWAP_CONSECUTIVE_LOSS_LIMIT` — are absent
+and must stay that way; there is no UI path to bypass them. Every honoured override is logged at
+`warn` so a deliberate bypass stays audit-visible.
+
+Making a future guard overridable is three steps: add its code to `OVERRIDABLE_GUARDS`, wrap that
+guard's rejection in `!isOverridden(code, payload.overrideGuard)`, and add the code to
+`deployStrategyX.schema.ts`'s `overrideGuard` enum. The app needs no change — it offers the button
+off the same list.
+
+`ERROR` frames now also carry the rejected command's `orderId`/deployId, so a client can tie a
+rejection back to the payload that caused it instead of guessing "the last thing I sent".
 
 ### Dynamic Symbol Synchronization
 

@@ -23,6 +23,7 @@ import { getRegimeSnapshotSchema } from "./getRegimeSnapshot.schema";
 import { getAvailableSymbolsSchema } from "./getAvailableSymbols.schema";
 import { resetZoneSchema } from "./resetZone.schema";
 import { resetSafetyLockoutSchema } from "./resetSafetyLockout.schema";
+import { activateDormantGridSchema } from "./activateDormantGrid.schema";
 import { enableAutoStrategySchema } from "./enableAutoStrategy.schema";
 import { disableAutoStrategySchema } from "./disableAutoStrategy.schema";
 import { subscribeSymbolsSchema } from "./subscribeSymbols.schema";
@@ -64,6 +65,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   GET_AVAILABLE_SYMBOLS: ajv.compile(getAvailableSymbolsSchema),
   RESET_ZONE: ajv.compile(resetZoneSchema),
   RESET_SAFETY_LOCKOUT: ajv.compile(resetSafetyLockoutSchema),
+  ACTIVATE_DORMANT_GRID: ajv.compile(activateDormantGridSchema),
   ENABLE_AUTO_STRATEGY: ajv.compile(enableAutoStrategySchema),
   DISABLE_AUTO_STRATEGY: ajv.compile(disableAutoStrategySchema),
   SUBSCRIBE_SYMBOLS: ajv.compile(subscribeSymbolsSchema),

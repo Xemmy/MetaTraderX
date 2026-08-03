@@ -3,17 +3,34 @@ enum TradeStatus {
   partial('PARTIAL'),
   rejected('REJECTED'),
   closed('CLOSED'),
-  modified('MODIFIED');
+  modified('MODIFIED'),
+
+  /// Distance-Aware Grid Deployment Guard: a Strategy X grid the EA has
+  /// registered but deliberately not placed any legs for, because the market
+  /// was Trending and the requested range was still clear of price. It stays
+  /// parked until price reaches the range *and* ADX has dropped back below
+  /// threshold -- or until the trader overrides it with
+  /// ACTIVATE_DORMANT_GRID. See StrategyXGrid.mqh's DormantGridUpdate.
+  dormant('DORMANT');
 
   const TradeStatus(this.wireValue);
 
   final String wireValue;
 
-  static TradeStatus fromWireValue(String value) {
-    return TradeStatus.values.firstWhere(
-      (status) => status.wireValue == value,
-      orElse: () => throw ArgumentError('Unknown trade status: $value'),
-    );
+  /// Null for a status this build doesn't know, rather than throwing.
+  ///
+  /// This used to throw an ArgumentError, which was a live bug: the EA
+  /// already sends DORMANT, and the throw happened inside the
+  /// `messages.listen(_handleMessage)` callback in DashboardNotifier, which
+  /// has no error handler -- so the update was dropped as an uncaught async
+  /// error and the parked grid was invisible in the app. Returning null
+  /// keeps a newer EA's unknown status a skipped message instead of a
+  /// broken stream.
+  static TradeStatus? fromWireValue(String? value) {
+    for (final status in TradeStatus.values) {
+      if (status.wireValue == value) return status;
+    }
+    return null;
   }
 }
 
@@ -40,11 +57,18 @@ class TradeUpdatePayload {
     this.executionLatencyMs,
   });
 
+  /// Throws [FormatException] on a status this build doesn't recognise --
+  /// caught and logged by DashboardNotifier's message handler, so one
+  /// message from a newer EA is skipped rather than taking down the stream.
   factory TradeUpdatePayload.fromJson(Map<String, dynamic> json) {
+    final status = TradeStatus.fromWireValue(json['status'] as String?);
+    if (status == null) {
+      throw FormatException('Unknown trade status: ${json['status']}');
+    }
     return TradeUpdatePayload(
       orderId: json['orderId'] as String,
       ticket: json['ticket'] as int,
-      status: TradeStatus.fromWireValue(json['status'] as String),
+      status: status,
       timestamp: json['timestamp'] as int,
       price: (json['price'] as num?)?.toDouble(),
       volume: (json['volume'] as num?)?.toDouble(),

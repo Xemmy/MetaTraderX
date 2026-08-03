@@ -13,6 +13,7 @@ import '../../dashboard/state/dashboard_state.dart';
 import '../../dashboard/widgets/emergency_actions_panel.dart';
 import '../../dashboard/widgets/emergency_panel.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
+import '../widgets/blocked_action_card.dart';
 
 /// Positions tab (CLAUDE.md Phase 1): a red, collapsed-by-default
 /// [EmergencyPanel] for the most destructive actions (Close All/Nuke
@@ -43,6 +44,22 @@ class PositionsTab extends ConsumerWidget {
       child: ListView(
         padding: const EdgeInsets.all(12),
         children: [
+          // Pending & Blocked: parked grids and refused commands. Deliberately
+          // first -- a dormant grid has no positions and no pending orders, so
+          // it appears nowhere in the groups below and would otherwise be
+          // completely invisible.
+          for (final pending in state.pendingDeploys.values)
+            BlockedActionCard.forPending(
+              pending: pending,
+              onDismiss: () => notifier.dismissPendingDeploy(pending.deployId),
+              onTradeAnyway: connected ? () => notifier.activateDormantGrid(pending.deployId) : null,
+            ),
+          for (final blocked in state.blockedActions)
+            BlockedActionCard.forBlocked(
+              blocked: blocked,
+              onDismiss: () => notifier.dismissBlockedAction(blocked),
+              onTradeAnyway: connected ? () => notifier.retryWithOverride(blocked) : null,
+            ),
           if (flags.showEmergencyNukeButtons) ...[
             EmergencyPanel(
               connected: connected,

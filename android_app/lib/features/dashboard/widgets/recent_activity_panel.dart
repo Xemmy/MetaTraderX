@@ -114,6 +114,9 @@ class _ActivityRow extends StatelessWidget {
       TradeStatus.modified => (Colors.blueAccent, Icons.tune),
       TradeStatus.closed => (theme.colorScheme.outline, Icons.flag_outlined),
       TradeStatus.rejected => (theme.colorScheme.error, Icons.error_outline),
+      // A grid registered but deliberately not placed -- see the Pending &
+      // Blocked section on the Positions tab for the Trade Anyway override.
+      TradeStatus.dormant => (Colors.amber, Icons.pause_circle_outline),
     };
     final time = DateTime.fromMillisecondsSinceEpoch(update.timestamp);
     final timeLabel = '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';

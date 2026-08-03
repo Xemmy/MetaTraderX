@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/account_info.dart';
@@ -7,6 +9,8 @@ import '../../../core/models/account_snapshot.dart';
 import '../../../core/models/auto_strategy_status.dart';
 import '../../../core/models/basket_control.dart';
 import '../../../core/models/basket_status.dart';
+import '../../../core/models/blocked_action.dart';
+import '../../../core/models/grid_warning.dart';
 import '../../../core/models/bridge_inbound_message.dart';
 import '../../../core/models/broker_profile.dart';
 import '../../../core/models/broker_symbol.dart';
@@ -61,7 +65,18 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     _errorSubscription = _webSocketService.errorStream.listen((error) {
       state = state.copyWith(lastConnectionError: error);
     });
-    _messageSubscription = _webSocketService.messages.listen(_handleMessage);
+    // Guarded: a single malformed or not-yet-understood broadcast (a status
+    // or field a newer EA build sends that this app doesn't know) must not
+    // take the message stream down with it. Parsing DORMANT used to throw
+    // straight through here, dropping the message as an uncaught async
+    // error -- the same stance vps_bridge already takes on EA payloads.
+    _messageSubscription = _webSocketService.messages.listen((message) {
+      try {
+        _handleMessage(message);
+      } catch (error, stackTrace) {
+        debugPrint('DashboardNotifier: dropped an unparseable bridge message: $error\n$stackTrace');
+      }
+    });
     _latencySubscription = _webSocketService.latencyStream.listen((ms) {
       state = state.copyWith(latencyMs: ms);
     });
@@ -311,6 +326,51 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// never got the command -- carries on rejecting every order, leaving no
   /// visible reason why. The banner clears only when the EA's own
   /// SAFETY_LOCKOUT_CLEARED broadcast arrives (see [_handleMessage]).
+  /// Recent grid deploys keyed by deployId, so a rejection tagged with that
+  /// id can be resubmitted verbatim with an override. Bounded -- a rejection
+  /// arrives within moments of the send, so there is no reason to hold more
+  /// than the last handful.
+  final Map<String, DeployStrategyXPayload> _recentGridDeploys = {};
+  static const int _maxRememberedDeploys = 10;
+
+  /// Re-sends a rejected grid deploy with `overrideGuard` set to the guard
+  /// that blocked it ("Trade Anyway"). Scoped by name: the bridge honours it
+  /// only for that one guard, and only if it is on the bridge's own
+  /// allow-list, so every other guard still runs.
+  bool retryWithOverride(BlockedAction blocked) {
+    final payload = blocked.gridPayload;
+    if (payload == null || !blocked.overridable) return false;
+    final sent = _sendOrReportDisconnected(
+      () => _webSocketService.sendDeployStrategyX(
+        payload.withOverrideGuard(blocked.code).toJson(),
+        accountId: state.selectedAccountId,
+      ),
+    );
+    if (sent) dismissBlockedAction(blocked);
+    return sent;
+  }
+
+  /// "Trade Anyway" for a grid the EA already parked as Dormant/Pending:
+  /// places every leg now instead of waiting for price to reach the range
+  /// and the trend to cool. The card clears when the resulting fills arrive,
+  /// not optimistically -- an EA that never got the command leaves the
+  /// pending entry visible.
+  bool activateDormantGrid(String deployId) => _sendOrReportDisconnected(
+        () => _webSocketService.sendActivateDormantGrid({'orderId': deployId}, accountId: state.selectedAccountId),
+      );
+
+  void dismissBlockedAction(BlockedAction blocked) {
+    final id = state.selectedAccountId;
+    if (id == null) return;
+    _updateAccount(id, (s) => s.copyWith(blockedActions: s.blockedActions.where((b) => b != blocked).toList()));
+  }
+
+  void dismissPendingDeploy(String deployId) {
+    final id = state.selectedAccountId;
+    if (id == null) return;
+    _updateAccount(id, (s) => s.copyWith(pendingDeploys: {...s.pendingDeploys}..remove(deployId)));
+  }
+
   bool resetSafetyLockout() => _sendOrReportDisconnected(
         () => _webSocketService.sendResetSafetyLockout(accountId: state.selectedAccountId),
       );
@@ -400,6 +460,10 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       tp2: tp2,
       tp3: tp3,
     );
+    _recentGridDeploys[deployId] = payload;
+    if (_recentGridDeploys.length > _maxRememberedDeploys) {
+      _recentGridDeploys.remove(_recentGridDeploys.keys.first);
+    }
     final sent = _webSocketService.sendDeployStrategyX(
       payload.toJson(),
       accountId: broadcast ? null : state.selectedAccountId,
@@ -581,6 +645,19 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         final update = TradeUpdatePayload.fromJson(payload);
         final id = _resolveAccountId(accountId);
         final current = state.accounts[id] ?? const AccountSnapshot();
+        // Distance-Aware Grid Deployment Guard: a parked grid has no
+        // positions and no pending orders, so this record is the only thing
+        // that makes it visible anywhere in the app. A later FILLED on the
+        // same deployId means it activated, so the entry goes away.
+        if (update.status == TradeStatus.dormant) {
+          _updateAccount(id, (s) {
+            final pending = {...s.pendingDeploys};
+            pending[update.orderId] = PendingDeploy(deployId: update.orderId, at: DateTime.now());
+            return s.copyWith(pendingDeploys: pending);
+          });
+        } else if (update.status == TradeStatus.filled && current.pendingDeploys.containsKey(update.orderId)) {
+          _updateAccount(id, (s) => s.copyWith(pendingDeploys: {...s.pendingDeploys}..remove(update.orderId)));
+        }
         final updated = [update, ...current.recentTradeUpdates];
         _updateAccount(
           id,
@@ -604,6 +681,19 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // payload carries the re-armed equity/floor for logging on the EA
         // side; nothing here needs it, the null is the whole message.
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(emergencyHalt: null));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.gridWarning:
+        // Price reached a parked grid's range but the trend re-check still
+        // blocked activation -- attach the reason to the pending entry so
+        // the card can explain why nothing has happened yet.
+        final warning = GridWarning.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) {
+          final existing = s.pendingDeploys[warning.deployId];
+          if (existing == null) return s;
+          final pending = {...s.pendingDeploys};
+          pending[warning.deployId] =
+              existing.copyWith(lastWarning: GridWarningSummary(reason: warning.reason, adx: warning.adx));
+          return s.copyWith(pendingDeploys: pending);
+        });
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.marketRegime:
         final regime = MarketRegimeStatus.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(marketRegime: regime));
@@ -654,10 +744,27 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         state = state.copyWith(
           lastOrderFeedback: OrderFeedback(success: true, message: ackType == null ? 'Order accepted' : '$ackType accepted'),
         );
-      case BridgeErrorMessage(:final code, :final detail):
+      case BridgeErrorMessage(:final code, :final detail, :final orderId):
         state = state.copyWith(
           lastOrderFeedback: OrderFeedback(success: false, message: detail == null ? code : '$code: $detail'),
         );
+        // Beyond the transient snackbar above, keep an overridable rejection
+        // around so the trader can act on it -- a "Trade Anyway" button needs
+        // something to retry, and a snackbar is gone in seconds.
+        final blockedPayload = orderId == null ? null : _recentGridDeploys[orderId];
+        if (blockedPayload != null && kOverridableGuardCodes.contains(code)) {
+          final blocked = BlockedAction(
+            code: code,
+            reason: detail ?? code,
+            at: DateTime.now(),
+            deployId: orderId,
+            gridPayload: blockedPayload,
+          );
+          final id = state.selectedAccountId;
+          if (id != null) {
+            _updateAccount(id, (s) => s.copyWith(blockedActions: [blocked, ...s.blockedActions].take(5).toList()));
+          }
+        }
       case BridgeBroadcastMessage():
       case UnknownBridgeMessage():
         break;

@@ -41,5 +41,14 @@ export const deployStrategyXSchema = {
     tp1: { type: "number", exclusiveMinimum: 0 },
     tp2: { type: "number", exclusiveMinimum: 0 },
     tp3: { type: "number", exclusiveMinimum: 0 },
+    /**
+     * Names one guard the trader has deliberately chosen to override for
+     * this deploy ("Trade Anyway"). Enumerated rather than free-form so an
+     * unrecognised -- or capital-protection -- code is rejected here at the
+     * boundary; risk/overridableGuards.ts re-checks it against the same
+     * allow-list before honouring it. Every guard other than the one named
+     * still runs.
+     */
+    overrideGuard: { type: "string", enum: ["MARKET_REGIME_TRENDING"] },
   },
 } as const;

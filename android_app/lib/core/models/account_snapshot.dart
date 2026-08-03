@@ -1,4 +1,5 @@
 import 'basket_status.dart';
+import 'blocked_action.dart';
 import 'broker_profile.dart';
 import 'broker_symbol.dart';
 import 'emergency_halt.dart';
@@ -42,6 +43,8 @@ class AccountSnapshot {
     this.timeExitMaxMinutes,
     this.runnerIsolationOrderIds = const {},
     this.emergencyHalt,
+    this.pendingDeploys = const {},
+    this.blockedActions = const [],
     this.marketRegime,
     this.strategyRecommendation,
     this.autoStrategyActive = false,
@@ -129,6 +132,19 @@ class AccountSnapshot {
   /// the lockout, omitting the argument keeps whatever is there.
   final EmergencyHaltStatus? emergencyHalt;
 
+  /// Strategy X grids the EA has registered but parked (Distance-Aware Grid
+  /// Deployment Guard), keyed by deployId. These have no open positions and
+  /// no pending orders, so they appear nowhere in the Positions tab's
+  /// position groups -- this map is the only record that they exist.
+  /// Entries clear when any leg of that deployId reports FILLED (the grid
+  /// activated) or the trader dismisses it.
+  final Map<String, PendingDeploy> pendingDeploys;
+
+  /// Commands the bridge refused, newest first, retained so an overridable
+  /// rejection can offer a "Trade Anyway" button instead of vanishing with
+  /// a snackbar. Capped in the notifier; see [BlockedAction.overridable].
+  final List<BlockedAction> blockedActions;
+
   /// Phase 13 Smart Market Regime Detection: the most recent MARKET_REGIME
   /// broadcast for this account, null until the EA's first post-connect
   /// candle close. See [MarketRegimeStatus].
@@ -196,6 +212,8 @@ class AccountSnapshot {
     Object? timeExitMaxMinutes = _unset,
     Set<String>? runnerIsolationOrderIds,
     Object? emergencyHalt = _unset,
+    Map<String, PendingDeploy>? pendingDeploys,
+    List<BlockedAction>? blockedActions,
     MarketRegimeStatus? marketRegime,
     StrategyRecommendation? strategyRecommendation,
     bool? autoStrategyActive,
@@ -226,6 +244,8 @@ class AccountSnapshot {
       timeExitMaxMinutes: identical(timeExitMaxMinutes, _unset) ? this.timeExitMaxMinutes : timeExitMaxMinutes as int?,
       runnerIsolationOrderIds: runnerIsolationOrderIds ?? this.runnerIsolationOrderIds,
       emergencyHalt: identical(emergencyHalt, _unset) ? this.emergencyHalt : emergencyHalt as EmergencyHaltStatus?,
+      pendingDeploys: pendingDeploys ?? this.pendingDeploys,
+      blockedActions: blockedActions ?? this.blockedActions,
       marketRegime: marketRegime ?? this.marketRegime,
       strategyRecommendation: strategyRecommendation ?? this.strategyRecommendation,
       autoStrategyActive: autoStrategyActive ?? this.autoStrategyActive,
