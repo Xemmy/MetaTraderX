@@ -46,10 +46,12 @@ class PositionsTab extends ConsumerWidget {
           if (flags.showEmergencyNukeButtons) ...[
             EmergencyPanel(
               connected: connected,
+              lockoutActive: state.emergencyHalt != null,
               onCloseAll: notifier.closeAllPositions,
               onNukeAll: notifier.nukeAll,
               onReverseAll: notifier.reverseAllPositions,
               onPanicBreakeven: notifier.panicBreakeven,
+              onResetSafetyLockout: notifier.resetSafetyLockout,
             ),
             const SizedBox(height: 10),
             _ColorAccentExpansionPanel(

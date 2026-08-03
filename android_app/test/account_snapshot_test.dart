@@ -1,4 +1,5 @@
 import 'package:android_app/core/models/account_snapshot.dart';
+import 'package:android_app/core/models/emergency_halt.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -21,6 +22,35 @@ void main() {
     test('null when balance is zero or negative', () {
       expect(const AccountSnapshot(balance: 0, equity: 100).marginLevelEstimate, isNull);
       expect(const AccountSnapshot(balance: -50, equity: 100).marginLevelEstimate, isNull);
+    });
+  });
+
+  group('copyWith emergencyHalt (Safety Lockout)', () {
+    const halt = EmergencyHaltStatus(
+      reason: 'MAX_DRAWDOWN',
+      equity: 8500,
+      peakEquity: 10000,
+      drawdownPercent: 15.3,
+      maxDrawdownPercent: 15.0,
+      timestamp: 1700000000000,
+    );
+
+    test('survives an unrelated copyWith', () {
+      const snapshot = AccountSnapshot(emergencyHalt: halt);
+      expect(snapshot.copyWith(equity: 9000).emergencyHalt, same(halt));
+    });
+
+    test('an explicit null clears it', () {
+      // The whole point of the _unset sentinel: SAFETY_LOCKOUT_CLEARED has
+      // to be able to clear the lockout. Under the previous `?? this.x`
+      // copyWith this was impossible and the banner was stuck for the
+      // lifetime of the app session.
+      const snapshot = AccountSnapshot(emergencyHalt: halt);
+      expect(snapshot.copyWith(emergencyHalt: null).emergencyHalt, isNull);
+    });
+
+    test('can be set from clear', () {
+      expect(const AccountSnapshot().copyWith(emergencyHalt: halt).emergencyHalt, same(halt));
     });
   });
 }

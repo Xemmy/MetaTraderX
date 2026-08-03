@@ -21,6 +21,7 @@ export type MessageType =
   | "GET_REGIME_SNAPSHOT"
   | "GET_AVAILABLE_SYMBOLS"
   | "RESET_ZONE"
+  | "RESET_SAFETY_LOCKOUT"
   | "ENABLE_AUTO_STRATEGY"
   | "DISABLE_AUTO_STRATEGY"
   | "SUBSCRIBE_SYMBOLS"
@@ -81,16 +82,41 @@ export interface AccountInfoPayload {
  * peakEquity * (1 - MaxAccountDrawdownPercent/100)): the EA has already
  * cancelled every pending order and force-closed every position it owns,
  * and will keep rejecting new EXECUTE_ORDER/DEPLOY_STRATEGY_X commands
- * until it's restarted. The bridge caches the latest one per account_id
- * (wsServer.ts's lastEmergencyHaltByAccount) and replays it to newly
- * connecting clients, same as ACCOUNT_INFO, so the app's Safety Lockout
- * banner is correct even for a client that connects after the halt fired.
+ * until the latch is deliberately cleared -- by restarting the EA, or by a
+ * RESET_SAFETY_LOCKOUT (see SafetyLockoutClearedPayload below). The bridge
+ * caches the latest one per account_id (wsServer.ts's
+ * lastEmergencyHaltByAccount) and replays it to newly connecting clients,
+ * same as ACCOUNT_INFO, so the app's Safety Lockout banner is correct even
+ * for a client that connects after the halt fired.
  */
 export interface EmergencyHaltPayload {
   reason: string;
   equity: number;
   peakEquity: number;
   drawdownPercent: number;
+  maxDrawdownPercent: number;
+  timestamp: number;
+}
+
+/**
+ * EA->bridge->app only (BridgeEA.mq5's SendSafetyLockoutCleared), not
+ * app-originated -- the inverse of EmergencyHaltPayload above, sent in
+ * response to a RESET_SAFETY_LOCKOUT once the EA has actually unlatched.
+ *
+ * Receiving this is what drops the cached EMERGENCY_HALT for the account
+ * (wsServer.ts), so the halt stops being replayed to newly connecting
+ * clients; the app clears its Safety Lockout banner on this message and
+ * never optimistically on send, so a reset that never reached a
+ * disconnected EA correctly leaves the banner up.
+ *
+ * `peakEquity` is the freshly re-seeded high-water mark -- equal to
+ * `equity`, since the EA re-seeds from current equity and discards the
+ * pre-halt peak. There is no `reason`/`drawdownPercent`: nothing is in
+ * drawdown at the moment the latch clears.
+ */
+export interface SafetyLockoutClearedPayload {
+  equity: number;
+  peakEquity: number;
   maxDrawdownPercent: number;
   timestamp: number;
 }

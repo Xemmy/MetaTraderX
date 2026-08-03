@@ -230,6 +230,18 @@ class WebSocketService {
     return _sendSigned('RESET_ZONE', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a RESET_SAFETY_LOCKOUT envelope (no fields): unlatches
+  /// the EA's equity kill-switch after a MAX_DRAWDOWN halt, re-enabling
+  /// trading. The EA confirms back with a SAFETY_LOCKOUT_CLEARED broadcast
+  /// on [messages], which is the only thing that clears the app's Safety
+  /// Lockout banner -- nothing here is applied optimistically, so a reset
+  /// that never reached a disconnected EA leaves the banner up.
+  ///
+  /// Always routed to a single `accountId` (never `broadcast`): re-arming
+  /// one terminal's capital protection must never fan out to the others.
+  bool sendResetSafetyLockout({String? accountId}) =>
+      _sendSigned('RESET_SAFETY_LOCKOUT', const <String, Object?>{}, accountId: accountId);
+
   /// Signs and sends an ENABLE_AUTO_STRATEGY envelope (Dashboard
   /// Auto-Strategy toggle -- no fields). The EA confirms back with an
   /// AUTO_STRATEGY_STATUS broadcast on [messages].

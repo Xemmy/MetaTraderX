@@ -330,6 +330,19 @@ export class WsRelayServer {
       // and replayed to new clients same as ACCOUNT_INFO -- see
       // EmergencyHaltPayload's doc comment in schemas/types.ts.
       this.lastEmergencyHaltByAccount.set(accountId, payload);
+    } else if ((type as string) === "SAFETY_LOCKOUT_CLEARED") {
+      // The EA confirming it unlatched its equity kill-switch, in response
+      // to a RESET_SAFETY_LOCKOUT. Dropping the cached halt here is the
+      // whole point: without it, handleConnection would keep replaying the
+      // stale EMERGENCY_HALT to every newly connecting client and the app's
+      // Safety Lockout banner would come straight back on reconnect.
+      //
+      // The message itself still falls through to the broadcast below --
+      // that is what tells already-connected apps to clear the banner. They
+      // deliberately do not clear it optimistically on send, so a reset that
+      // never reached a disconnected EA leaves the banner up.
+      this.lastEmergencyHaltByAccount.delete(accountId);
+      logger.info("Safety lockout cleared by EA; dropped cached EMERGENCY_HALT", { accountId });
     } else if ((type as string) === "MARKET_REGIME") {
       // Phase 13: same EA-originated-only caveat as TICK/BASKET_STATUS
       // above. Cached for checkMarketRegimeForGrid and replayed to new

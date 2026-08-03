@@ -302,6 +302,19 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         () => _webSocketService.sendResetZone(payload.toJson(), accountId: state.selectedAccountId),
       );
 
+  /// Unlatches the EA's equity kill-switch after a MAX_DRAWDOWN Safety
+  /// Lockout, re-enabling trading on [state.selectedAccountId] only.
+  ///
+  /// Deliberately does *not* touch [AccountSnapshot.emergencyHalt] here.
+  /// Unlike the optimistic Target/Trail/Runner-Isolation switches, clearing
+  /// this one early would hide the lockout banner while the EA -- if it
+  /// never got the command -- carries on rejecting every order, leaving no
+  /// visible reason why. The banner clears only when the EA's own
+  /// SAFETY_LOCKOUT_CLEARED broadcast arrives (see [_handleMessage]).
+  bool resetSafetyLockout() => _sendOrReportDisconnected(
+        () => _webSocketService.sendResetSafetyLockout(accountId: state.selectedAccountId),
+      );
+
   bool _sendOrReportDisconnected(bool Function() send) {
     final sent = send();
     if (!sent) {
@@ -585,6 +598,12 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.emergencyHalt:
         final halt = EmergencyHaltStatus.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(emergencyHalt: halt));
+      case BridgeBroadcastMessage(:final type, :final accountId) when type == MessageType.safetyLockoutCleared:
+        // The EA confirming it actually unlatched (see [resetSafetyLockout])
+        // -- the only path that clears the Safety Lockout banner. The
+        // payload carries the re-armed equity/floor for logging on the EA
+        // side; nothing here needs it, the null is the whole message.
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(emergencyHalt: null));
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.marketRegime:
         final regime = MarketRegimeStatus.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(marketRegime: regime));

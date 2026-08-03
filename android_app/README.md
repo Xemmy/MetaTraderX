@@ -147,6 +147,19 @@ release key instead -- out of scope while distributing via GitHub Releases.
 - `RiskCalculator` and `TrancheSplitter` are pure functions with no Flutter
   dependency — safe to unit test and reuse from the auto-strategy engine
   later.
+- The **Safety Lockout** banner (`SafetyLockoutBanner`, shown app-wide from
+  `main_screen.dart` once the EA's equity kill-switch fires) now carries a
+  Reset button that sends `RESET_SAFETY_LOCKOUT`, with the same action
+  repeated in the Positions tab's red `EmergencyPanel`. Two things worth
+  knowing: the confirmation dialog spells out that the guard **re-arms from
+  your current equity, not the pre-drawdown peak**, so the next drawdown
+  limit is measured from the lower balance (this is unavoidable — keeping
+  the old peak would re-trip the guard instantly); and the banner is cleared
+  *only* by the EA's `SAFETY_LOCKOUT_CLEARED` broadcast, never optimistically
+  on send, so a reset that never reached a disconnected EA leaves the banner
+  up rather than hiding a lockout that is still rejecting orders. This is
+  why `AccountSnapshot.emergencyHalt` reads through the `_unset` sentinel in
+  `copyWith` — an explicit null has to be able to clear it.
 - The Execution tab's Stop Loss and Take Profit each have **two synced
   boxes** (`_PipsAndPriceField` in
   `features/execution/screens/command_bar_screen.dart`): a pips distance and

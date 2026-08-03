@@ -119,10 +119,14 @@ class AccountSnapshot {
   final Set<String> runnerIsolationOrderIds;
 
   /// Phase RISK Safety Lockout: set once the EA's local hard equity
-  /// kill-switch has fired for this account. There is no "un-halt"
-  /// broadcast -- the EA only clears this on its own restart -- so once
-  /// set it stays set for the lifetime of this app session (matching the
-  /// EA's own latch, see EmergencyHaltStatus's doc comment).
+  /// kill-switch has fired for this account, and cleared only by the EA's
+  /// SAFETY_LOCKOUT_CLEARED confirmation (see
+  /// [MessageType.safetyLockoutCleared]) -- mirroring the EA's own latch,
+  /// which a RESET_SAFETY_LOCKOUT or an EA restart is the only way out of.
+  ///
+  /// Because clearing this is meaningful, [copyWith] reads it through the
+  /// [_unset] sentinel rather than `??`: passing an explicit null clears
+  /// the lockout, omitting the argument keeps whatever is there.
   final EmergencyHaltStatus? emergencyHalt;
 
   /// Phase 13 Smart Market Regime Detection: the most recent MARKET_REGIME
@@ -191,7 +195,7 @@ class AccountSnapshot {
     bool? timeExitEnabled,
     Object? timeExitMaxMinutes = _unset,
     Set<String>? runnerIsolationOrderIds,
-    EmergencyHaltStatus? emergencyHalt,
+    Object? emergencyHalt = _unset,
     MarketRegimeStatus? marketRegime,
     StrategyRecommendation? strategyRecommendation,
     bool? autoStrategyActive,
@@ -221,7 +225,7 @@ class AccountSnapshot {
       timeExitEnabled: timeExitEnabled ?? this.timeExitEnabled,
       timeExitMaxMinutes: identical(timeExitMaxMinutes, _unset) ? this.timeExitMaxMinutes : timeExitMaxMinutes as int?,
       runnerIsolationOrderIds: runnerIsolationOrderIds ?? this.runnerIsolationOrderIds,
-      emergencyHalt: emergencyHalt ?? this.emergencyHalt,
+      emergencyHalt: identical(emergencyHalt, _unset) ? this.emergencyHalt : emergencyHalt as EmergencyHaltStatus?,
       marketRegime: marketRegime ?? this.marketRegime,
       strategyRecommendation: strategyRecommendation ?? this.strategyRecommendation,
       autoStrategyActive: autoStrategyActive ?? this.autoStrategyActive,

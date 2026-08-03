@@ -139,8 +139,15 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         bottom: haltStatus == null
             ? null
             : PreferredSize(
-                preferredSize: const Size.fromHeight(40),
-                child: SafetyLockoutBanner(status: haltStatus),
+                // Taller than the text-only banner used to need: it now
+                // carries the Reset button that unlatches the EA's
+                // kill-switch.
+                preferredSize: const Size.fromHeight(56),
+                child: SafetyLockoutBanner(
+                  status: haltStatus,
+                  liveEquity: state.equity,
+                  onReset: notifier.resetSafetyLockout,
+                ),
               ),
       ),
       body: PageView(

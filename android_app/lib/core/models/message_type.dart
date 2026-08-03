@@ -7,6 +7,17 @@ enum MessageType {
   tick('TICK'),
   basketStatus('BASKET_STATUS'),
   emergencyHalt('EMERGENCY_HALT'),
+
+  /// The EA's confirmation that its equity kill-switch has been unlatched,
+  /// sent once per RESET_SAFETY_LOCKOUT it processes (BridgeEA.mq5's
+  /// SendSafetyLockoutCleared). Receiving this is the *only* thing that
+  /// clears [AccountSnapshot.emergencyHalt] -- the app never clears it
+  /// optimistically on send, so a reset that never reached a disconnected
+  /// EA correctly leaves the Safety Lockout banner up. The bridge also
+  /// drops its cached EMERGENCY_HALT when it sees this, so the halt stops
+  /// being replayed on connect.
+  safetyLockoutCleared('SAFETY_LOCKOUT_CLEARED'),
+
   marketRegime('MARKET_REGIME'),
 
   /// Bridge's point-to-point reply to a GET_REGIME_SNAPSHOT request (Smart

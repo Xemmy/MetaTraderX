@@ -13,17 +13,31 @@ class EmergencyPanel extends StatelessWidget {
   const EmergencyPanel({
     super.key,
     required this.connected,
+    this.lockoutActive = false,
     this.onCloseAll,
     this.onNukeAll,
     this.onReverseAll,
     this.onPanicBreakeven,
+    this.onResetSafetyLockout,
   });
 
   final bool connected;
+
+  /// Whether the EA's equity kill-switch is currently latched for this
+  /// account. Gates the Reset Safety Lockout button -- there is nothing to
+  /// reset otherwise, and offering it would invite pre-emptively clearing a
+  /// guard that hasn't fired.
+  final bool lockoutActive;
+
   final VoidCallback? onCloseAll;
   final VoidCallback? onNukeAll;
   final VoidCallback? onReverseAll;
   final VoidCallback? onPanicBreakeven;
+
+  /// Unlatches the equity kill-switch after a MAX_DRAWDOWN halt. The banner
+  /// at the top of the app carries the same action -- this is the copy for
+  /// traders who go looking in the danger zone for it.
+  final VoidCallback? onResetSafetyLockout;
 
   @override
   Widget build(BuildContext context) {
@@ -56,7 +70,7 @@ class EmergencyPanel extends StatelessWidget {
             style: theme.textTheme.titleMedium?.copyWith(color: titleColor, fontWeight: FontWeight.bold),
           ),
           subtitle: Text(
-            'Close All · Nuke All · Reverse All · Panic Break-Even',
+            'Close All · Nuke All · Reverse All · Panic Break-Even · Reset Lockout',
             style: theme.textTheme.bodySmall?.copyWith(color: subtitleColor),
           ),
           children: [
@@ -120,6 +134,21 @@ class EmergencyPanel extends StatelessWidget {
                                   'fee-inclusive breakeven (entry + spread + commission + swap). Positions '
                                   'still underwater relative to their own fees are left untouched.',
                               onPanicBreakeven,
+                            )
+                        : null,
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: dangerColor, side: BorderSide(color: dangerColor)),
+                    icon: const Icon(Icons.lock_open),
+                    label: const Text('Reset Safety Lockout'),
+                    onPressed: connected && lockoutActive
+                        ? () => _confirm(
+                              context,
+                              'Reset Safety Lockout',
+                              'Unlatches the EA\'s equity kill-switch so trading resumes. The guard re-arms '
+                                  'from your CURRENT equity, not the pre-drawdown peak -- so the next drawdown '
+                                  'limit is measured from this lower balance.',
+                              onResetSafetyLockout,
                             )
                         : null,
                   ),

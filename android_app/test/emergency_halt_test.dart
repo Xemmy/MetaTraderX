@@ -1,7 +1,19 @@
 import 'package:android_app/core/models/emergency_halt.dart';
+import 'package:android_app/core/models/message_type.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  group('Safety Lockout wire types', () {
+    test('EMERGENCY_HALT and SAFETY_LOCKOUT_CLEARED resolve to their enum values', () {
+      // These strings are produced verbatim by BridgeEA.mq5's
+      // SendEmergencyHalt/SendSafetyLockoutCleared and listed in
+      // vps_bridge/src/schemas/types.ts -- a typo here silently strands the
+      // Safety Lockout banner, since an unmatched type is dropped.
+      expect(MessageType.fromWireValue('EMERGENCY_HALT'), MessageType.emergencyHalt);
+      expect(MessageType.fromWireValue('SAFETY_LOCKOUT_CLEARED'), MessageType.safetyLockoutCleared);
+    });
+  });
+
   group('EmergencyHaltStatus.fromJson', () {
     test('parses every field from a well-formed EMERGENCY_HALT payload', () {
       final status = EmergencyHaltStatus.fromJson({

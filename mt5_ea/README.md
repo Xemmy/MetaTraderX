@@ -197,6 +197,14 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   resubmits a fresh pending order at each level actually reset (see the Strategy X Grid section
   below for what "exhausted" means and why a plain flag clear alone wouldn't put an order back).
   `orderId` unknown to this EA's grid registry is rejected, same as `SET_RUNNER_ISOLATION`.
+- `RESET_SAFETY_LOCKOUT` — `{}`. Unlatches the equity kill-switch (`g_emergencyHalt`) after a
+  `MAX_DRAWDOWN` halt, re-enabling trading without restarting the EA. Runs exactly what `OnInit`
+  does: clears the latch **and re-seeds `g_peakEquity` from current equity**, so the next
+  `MaxAccountDrawdownPercent` is measured from the drawn-down balance rather than the old peak —
+  keeping the old peak would put equity back under the floor and re-trip the guard on the next
+  tick. Always answered with a `SAFETY_LOCKOUT_CLEARED` broadcast, *including* when the latch was
+  already clear, so the command doubles as a way to clear a stale lockout banner left behind by an
+  EA that was restarted by hand.
 - `ENABLE_AUTO_STRATEGY` / `DISABLE_AUTO_STRATEGY` — `{}`. Arms/disarms `g_AutoStrategyActive` (see
   Auto-Strategy toggle below), then replies with `AUTO_STRATEGY_STATUS`. Disarming also instantly
   clears any in-flight Staggered/TWAP execution queue (Emergency Cancel — see the Strategy X Grid

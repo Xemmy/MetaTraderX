@@ -344,7 +344,7 @@ bool   g_watchdogTripped  = false; // latched per outage so a sustained silence 
 
 //--- Account Capital Protection hard equity kill-switch (see CheckEquityKillSwitch) ------
 double g_peakEquity     = 0.0;   // this session's high-water mark for ACCOUNT_EQUITY
-bool   g_emergencyHalt  = false; // latched true once tripped; only cleared by restarting the EA (OnInit)
+bool   g_emergencyHalt  = false; // latched true once tripped; cleared only by an EA restart (OnInit) or RESET_SAFETY_LOCKOUT
 
 //--- Dashboard Auto-Strategy toggle -------------------------------------------
 // Gates every autonomous entry-triggering call in OnTick (Distance-Aware Grid
@@ -664,9 +664,12 @@ void OnTimer()
 //| the bridge (best-effort -- SendLine no-ops safely if disconnected)  |
 //| so the Android app's Safety Lockout banner can react. Once tripped, |
 //| g_emergencyHalt stays latched -- and HandleExecuteOrder/            |
-//| HandleDeployStrategyX keep rejecting every new order -- until the   |
-//| EA itself is restarted (see OnInit), matching a hard-stop kill-      |
-//| switch's intent: this is not a rule that quietly re-arms itself.    |
+//| HandleDeployStrategyX keep rejecting every new order -- until it is  |
+//| cleared deliberately, either by restarting the EA (see OnInit) or   |
+//| by an explicit RESET_SAFETY_LOCKOUT from the app (see              |
+//| HandleResetSafetyLockout, which runs those same two lines). Both    |
+//| are manual acts, matching a hard-stop kill-switch's intent: this is  |
+//| not a rule that quietly re-arms itself on a timer or on recovery.   |
 //+------------------------------------------------------------------+
 void CheckEquityKillSwitch()
 {
@@ -1153,6 +1156,10 @@ void HandleIncomingMessage(const string &line)
       }
       HandleResetZone(payload);
    }
+   else if(type == "RESET_SAFETY_LOCKOUT")
+   {
+      HandleResetSafetyLockout();
+   }
    else if(type == "ENABLE_AUTO_STRATEGY")
    {
       HandleSetAutoStrategy(true);
@@ -1306,7 +1313,8 @@ void HandleExecuteOrder(const string &payloadJson, long tMobileSentMs = -1, long
    }
    // Account Capital Protection (Phase RISK): the equity kill-switch has
    // latched -- every position/pending order is already flat, and stays
-   // that way until the EA is restarted. Reject any new entry outright,
+   // that way until the latch is deliberately cleared (an EA restart, or a
+   // RESET_SAFETY_LOCKOUT from the app). Reject any new entry outright,
    // same rejection path every other validation failure here uses.
    if(g_emergencyHalt)
    {
@@ -2204,6 +2212,63 @@ void SendEmergencyHalt(string reason, double equity, double peakEquity, double d
       JsonEscape(reason), DoubleToString(equity, 2), DoubleToString(peakEquity, 2),
       DoubleToString(drawdownPercent, 2), DoubleToString(MaxAccountDrawdownPercent, 2), EpochMillis());
    SendLine(BuildEnvelope("EMERGENCY_HALT", payload));
+}
+
+// Confirms the equity kill-switch has been unlatched, in response to a
+// RESET_SAFETY_LOCKOUT (see HandleResetSafetyLockout). The app clears its
+// Safety Lockout banner only on this message -- never optimistically on
+// send -- so a reset that never reached a disconnected EA correctly leaves
+// the banner up. The bridge also drops its cached EMERGENCY_HALT for this
+// account when it sees this, so the halt stops being replayed to every
+// newly connecting client (vps_bridge/src/ws/wsServer.ts).
+//
+// `peakEquity` here is the freshly re-seeded high-water mark, i.e. current
+// equity -- not the pre-halt peak, which is deliberately discarded.
+void SendSafetyLockoutCleared(double equity, double peakEquity)
+{
+   string payload = StringFormat(
+      "{\"equity\":%s,\"peakEquity\":%s,\"maxDrawdownPercent\":%s,\"timestamp\":%d}",
+      DoubleToString(equity, 2), DoubleToString(peakEquity, 2),
+      DoubleToString(MaxAccountDrawdownPercent, 2), EpochMillis());
+   SendLine(BuildEnvelope("SAFETY_LOCKOUT_CLEARED", payload));
+}
+
+//+------------------------------------------------------------------+
+//| RESET_SAFETY_LOCKOUT handler -- the in-app equivalent of          |
+//| restarting the EA, for the equity kill-switch specifically.       |
+//|                                                                    |
+//| Runs exactly the two lines OnInit does (clear the latch, re-seed   |
+//| the high-water mark from *current* equity), so a reset from the    |
+//| app and an EA restart leave identical state. The old peak is       |
+//| deliberately discarded: keeping it would put equity back below the  |
+//| floor immediately and re-trip the guard on the next tick. The      |
+//| trade-off is that the next MaxAccountDrawdownPercent is measured   |
+//| from the drawn-down balance -- the app's confirmation dialog spells |
+//| this out before sending.                                           |
+//|                                                                    |
+//| Deliberately idempotent: the confirmation goes out even when the   |
+//| latch was already clear, so pressing Reset also clears a *stale*   |
+//| cached halt in the bridge/app left behind by an EA that was        |
+//| restarted by hand.                                                 |
+//+------------------------------------------------------------------+
+void HandleResetSafetyLockout()
+{
+   double equity = AccountInfoDouble(ACCOUNT_EQUITY);
+   bool wasHalted = g_emergencyHalt;
+   double previousPeak = g_peakEquity;
+
+   g_emergencyHalt = false;
+   g_peakEquity = equity;
+
+   double newFloor = g_peakEquity * (1.0 - MaxAccountDrawdownPercent / 100.0);
+   if(wasHalted)
+      PrintFormat("BridgeEA: SAFETY LOCKOUT RESET - kill-switch unlatched, trading re-enabled. Peak equity re-seeded %.2f -> %.2f; new %.1f%% floor is %.2f.",
+                  previousPeak, g_peakEquity, MaxAccountDrawdownPercent, newFloor);
+   else
+      PrintFormat("BridgeEA: RESET_SAFETY_LOCKOUT - kill-switch was not latched; peak equity re-seeded %.2f -> %.2f (new %.1f%% floor %.2f) and confirmation re-sent to clear any stale banner.",
+                  previousPeak, g_peakEquity, MaxAccountDrawdownPercent, newFloor);
+
+   SendSafetyLockoutCleared(equity, g_peakEquity);
 }
 
 // Heartbeat reply to the bridge's PING (see HandleIncomingMessage and the

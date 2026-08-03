@@ -279,6 +279,20 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     `mt5_ea/README.md`'s Trading model section) for one level if `level` is given, or every
     currently-exhausted level in the grid if omitted. Same single-`accountId`, never-`broadcast`
     stance as `SET_RUNNER_ISOLATION`; whether the deployId/level actually exist is an EA-side check.
+  - `RESET_SAFETY_LOCKOUT` (`resetSafetyLockout.schema.ts`) — no fields; the envelope's own
+    `accountId` picks the terminal. Unlatches that EA's equity kill-switch after a `MAX_DRAWDOWN`
+    halt (see `mt5_ea/README.md`). Deliberately field-less: letting the app supply the re-armed
+    high-water mark would let it hand itself an arbitrary drawdown allowance, so the EA reads its
+    own live equity instead. Single-`accountId` routing only, never `broadcast` — re-arming one
+    terminal's capital protection must not fan out to the others.
+
+    The EA answers with a `SAFETY_LOCKOUT_CLEARED` broadcast
+    (`{ equity, peakEquity, maxDrawdownPercent, timestamp }`). Receiving it **deletes** this
+    bridge's cached `EMERGENCY_HALT` for the account (`wsServer.ts`'s
+    `lastEmergencyHaltByAccount`), which is what stops the halt being replayed to every newly
+    connecting client; the message itself is also relayed on, and that is what clears the Safety
+    Lockout banner in already-connected apps. The app never clears the banner optimistically on
+    send, so a reset that never reached a disconnected EA correctly leaves it up.
   - `GET_REGIME_SNAPSHOT` (`getRegimeSnapshot.schema.ts`) — `symbol`, required, the only field.
     One of two app-originated types the bridge **answers itself instead of relaying** — see the
     Smart Strategy Recommendation Engine below.
