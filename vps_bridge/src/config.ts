@@ -138,5 +138,15 @@ export const config = {
     // EA rebroadcasts at least once a minute (InpRegimeBroadcastSeconds),
     // so anything past a few minutes means the EA link is degraded.
     regimeStaleAfterMs: Number(process.env.REGIME_STALE_AFTER_MS ?? 5 * 60 * 1000),
+    // Multi-Timeframe Structure & POI Engine (analysis/structureSnapshot.ts):
+    // the same idea as regimeStaleAfterMs, but a longer window because the
+    // EA's structural broadcast is far slower -- InpMtfBroadcastSeconds
+    // (mt5_ea/MtfStructureAnalyzer.mqh) defaults to 300s against the regime
+    // analyzer's 60s, since D1/H4 structure does not move minute to minute.
+    // Reusing the 5-minute regime threshold here would flag a perfectly
+    // healthy reading as stale on most polls. Keep this comfortably above
+    // InpMtfBroadcastSeconds; 15 minutes is three broadcast intervals, so it
+    // only trips once the EA link has actually degraded.
+    structureStaleAfterMs: Number(process.env.STRUCTURE_STALE_AFTER_MS ?? 15 * 60 * 1000),
   },
 } as const;

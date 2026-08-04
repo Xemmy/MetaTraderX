@@ -28,6 +28,8 @@ export const envelopeSchema = {
         "MODIFY_SL_TP",
         "SET_RUNNER_ISOLATION",
         "GET_REGIME_SNAPSHOT",
+        "GET_STRUCTURE_SNAPSHOT",
+        "REQUEST_STRUCTURE_ANALYSIS",
         "GET_AVAILABLE_SYMBOLS",
         "SUBSCRIBE_SYMBOLS",
         "RESET_ZONE",

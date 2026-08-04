@@ -1,0 +1,166 @@
+import 'package:android_app/core/models/mtf_structure.dart';
+import 'package:android_app/core/network/websocket_service.dart';
+import 'package:android_app/features/activity/providers/chart_trading_provider.dart';
+import 'package:android_app/features/activity/screens/structure_map_screen.dart';
+import 'package:android_app/features/dashboard/providers/dashboard_providers.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'mtf_structure_test.dart' show broadcast;
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues(const {});
+  });
+
+  // The screen is a long scrolling breakdown; the default 800x600 test
+  // viewport leaves most of it unbuilt, which would make these assertions
+  // fail for reasons that have nothing to do with the screen's behaviour.
+  // A tall surface renders the whole thing in one pass.
+  setUpAll(() {
+    final view = TestWidgetsFlutterBinding.ensureInitialized().platformDispatcher.views.first;
+    view.physicalSize = const Size(1200, 4000);
+    view.devicePixelRatio = 1.0;
+  });
+
+  tearDownAll(() {
+    final view = TestWidgetsFlutterBinding.ensureInitialized().platformDispatcher.views.first;
+    view.resetPhysicalSize();
+    view.resetDevicePixelRatio();
+  });
+
+  // No live socket, so the screen's own requests never go out and no reply
+  // ever arrives -- everything it renders comes from the overridden
+  // providers below, the same stance execution_tab_test.dart takes.
+  Widget screenWith({MtfStructureMap? map, MtfStructureSnapshot? snapshot}) {
+    return ProviderScope(
+      overrides: [
+        webSocketServiceProvider.overrideWithValue(WebSocketService()),
+        mtfStructureProvider.overrideWithValue(map),
+        structureSnapshotProvider.overrideWithValue(snapshot),
+      ],
+      child: const MaterialApp(home: StructureMapScreen()),
+    );
+  }
+
+  testWidgets('shows an explicit waiting state, not a skeleton of zeros', (tester) async {
+    await tester.pumpWidget(screenWith());
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Waiting for the first reading'), findsOneWidget);
+    // The real-data rule: nothing that looks like a measured level.
+    expect(find.textContaining('0.00'), findsNothing);
+  });
+
+  testWidgets('renders every section from the reading', (tester) async {
+    await tester.pumpWidget(screenWith(map: MtfStructureMap.fromJson(broadcast())));
+    await tester.pumpAndSettle();
+
+    expect(find.text('XAUUSD'), findsOneWidget);
+    expect(find.text('D1 — Macro Baseline'), findsOneWidget);
+    expect(find.text('H4 — Swing Structure & Liquidity'), findsOneWidget);
+    expect(find.text('M15 — Intraday Session Setup'), findsOneWidget);
+    expect(find.text('POI Map'), findsOneWidget);
+    expect(find.text('Range Compression'), findsOneWidget);
+  });
+
+  testWidgets('labels sections from the reading, not the selected preset', (tester) async {
+    // A SCALP reading must read M15/M5/M1 even though the selector still
+    // sits on its Swing default -- mislabelling a reading is the one thing
+    // the screen must never do while a re-run is in flight.
+    await tester.pumpWidget(screenWith(
+      map: MtfStructureMap.fromJson(broadcast(overrides: {
+        'preset': 'SCALP',
+        'macroTf': 'M15',
+        'swingTf': 'M5',
+        'entryTf': 'M1',
+      })),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('M15 — Macro Baseline'), findsOneWidget);
+    expect(find.text('M5 — Swing Structure & Liquidity'), findsOneWidget);
+    expect(find.text('M1 — Intraday Session Setup'), findsOneWidget);
+  });
+
+  testWidgets('surfaces the resolved broker clock offset', (tester) async {
+    await tester.pumpWidget(screenWith(map: MtfStructureMap.fromJson(broadcast())));
+    await tester.pumpAndSettle();
+
+    // The only place a misdetected offset is catchable by the trader.
+    expect(find.textContaining('Broker clock: GMT+2'), findsOneWidget);
+  });
+
+  testWidgets('reports the session as unavailable instead of showing zeroes', (tester) async {
+    await tester.pumpWidget(screenWith(
+      map: MtfStructureMap.fromJson(broadcast(overrides: {
+        'asianValid': false,
+        'entryBias': 'UNKNOWN',
+        'asianHigh': 0.0,
+        'asianLow': 0.0,
+        'pois': <dynamic>[],
+      })),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Asian session not available'), findsOneWidget);
+    expect(find.text('Session high'), findsNothing);
+  });
+
+  testWidgets('orders the POI ladder high to low with a price marker', (tester) async {
+    await tester.pumpWidget(screenWith(map: MtfStructureMap.fromJson(broadcast())));
+    await tester.pumpAndSettle();
+
+    final resistance = tester.getTopLeft(find.text('HTF Resistance / Supply')).dy;
+    final sweep = tester.getTopLeft(find.text('Session Sweep High')).dy;
+    final support = tester.getTopLeft(find.text('HTF Support / Demand')).dy;
+
+    expect(resistance, lessThan(sweep));
+    expect(sweep, lessThan(support));
+    expect(find.textContaining('price 4130.55'), findsOneWidget);
+  });
+
+  testWidgets('offers all three timeframe presets with their triplets spelled out', (tester) async {
+    await tester.pumpWidget(screenWith(map: MtfStructureMap.fromJson(broadcast())));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Swing · D1/H4/M15'), findsOneWidget);
+    expect(find.text('Intraday · H4/M15/M5'), findsOneWidget);
+    expect(find.text('Scalp · M15/M5/M1'), findsOneWidget);
+    expect(find.text('Re-run analysis'), findsOneWidget);
+  });
+
+  testWidgets('carries the advisory caption', (tester) async {
+    await tester.pumpWidget(screenWith(map: MtfStructureMap.fromJson(broadcast())));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Reference levels — analysis only, not a trade signal.'), findsOneWidget);
+  });
+
+  /// The read-only contract, machine-checked.
+  ///
+  /// This screen deliberately departs from SmartAnalysisPanel, whose
+  /// Auto-Grid Suggestion chip pre-fills a Strategy X draft. A structural
+  /// level is a place to watch, not a place to enter, and the moment one
+  /// becomes a tap away from a ticket it starts being read as a signal. If
+  /// this test fails because a button was added, that is the conversation it
+  /// exists to force -- not a line to delete.
+  testWidgets('exposes no control that could submit or pre-fill a trade', (tester) async {
+    await tester.pumpWidget(screenWith(map: MtfStructureMap.fromJson(broadcast())));
+    await tester.pumpAndSettle();
+
+    // Order submission in this app is always a FilledButton or ElevatedButton
+    // (see the Command Bar's BUY/SELL and every deploy form).
+    expect(find.byType(FilledButton), findsNothing);
+    expect(find.byType(ElevatedButton), findsNothing);
+
+    // The only interactive controls are the three preset chips and the
+    // single Re-run button. bySubtype, because OutlinedButton.icon builds a
+    // private subclass that byType would miss.
+    expect(find.byType(ChoiceChip), findsNWidgets(3));
+    expect(find.bySubtype<OutlinedButton>(), findsOneWidget);
+    expect(find.bySubtype<TextButton>(), findsNothing);
+  });
+}

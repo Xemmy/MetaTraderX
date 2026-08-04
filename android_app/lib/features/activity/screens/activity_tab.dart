@@ -5,13 +5,19 @@ import '../../../core/models/trade_update.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/recent_activity_panel.dart';
+import '../providers/chart_trading_provider.dart';
 import '../widgets/market_watch_panel.dart';
+import '../widgets/structure_map_card.dart';
 
 /// Activity tab (CLAUDE.md Phase 1): the Market Watch favorites list
 /// (reorderable, chart-per-pair via TradingView -- see MarketWatchPanel),
 /// then a historical ledger of realized P&L, win rate, execution
 /// slippage/latency, and the raw system/trade log -- the latter all
 /// derived from the selected account's recent TRADE_UPDATE broadcasts.
+///
+/// Also hosts the entry point to the Structure Map screen (Multi-Timeframe
+/// Structure & POI Engine), gated behind the `showStructureMap` visibility
+/// flag.
 class ActivityTab extends ConsumerWidget {
   const ActivityTab({super.key});
 
@@ -19,6 +25,8 @@ class ActivityTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(dashboardProvider);
     final showLatency = ref.watch(featureFlagsProvider.select((f) => f.showNetworkLatency));
+    final showStructureMap = ref.watch(featureFlagsProvider.select((f) => f.showStructureMap));
+    final structure = ref.watch(mtfStructureProvider);
     final stats = _ActivityStats.from(state.recentTradeUpdates);
 
     return SafeArea(
@@ -28,6 +36,12 @@ class ActivityTab extends ConsumerWidget {
           Text('Market Watch', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           const MarketWatchPanel(),
+          if (showStructureMap) ...[
+            const SizedBox(height: 24),
+            Text('Structure Map', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            StructureMapCard(structure: structure),
+          ],
           const SizedBox(height: 24),
           _StatsGrid(stats: stats, showLatency: showLatency),
           const SizedBox(height: 24),

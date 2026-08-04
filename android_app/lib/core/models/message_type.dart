@@ -20,6 +20,24 @@ enum MessageType {
 
   marketRegime('MARKET_REGIME'),
 
+  /// Multi-Timeframe Structure & POI Engine: the EA's structural map of its
+  /// attached chart symbol -- macro corridor, swing range, session window,
+  /// and the points of interest between them
+  /// (mt5_ea/MtfStructureAnalyzer.mqh's BroadcastStructure). Cached and
+  /// replayed by the bridge like [accountInfo]/[marketRegime], so the
+  /// Structure Map screen is populated the moment it opens.
+  ///
+  /// Arrives on two paths: the EA's own periodic broadcast, and a one-off
+  /// answer to a REQUEST_STRUCTURE_ANALYSIS re-run (which carries
+  /// `onDemand: true` and echoes the app's `requestId`). Purely advisory --
+  /// unlike [marketRegime], no guard on either side reads it.
+  mtfStructure('MTF_STRUCTURE'),
+
+  /// Bridge's point-to-point reply to a GET_STRUCTURE_SNAPSHOT -- the cached
+  /// [mtfStructure] for one symbol plus availability and freshness. Not an EA
+  /// broadcast, same status as [regimeSnapshot]/[availableSymbols].
+  structureSnapshot('STRUCTURE_SNAPSHOT'),
+
   /// Distance-Aware Grid Deployment Guard: fired once per touch when price
   /// reaches a Dormant/Pending grid's range but the regime re-check still
   /// says trending, so the grid stays parked (StrategyXGrid.mqh's

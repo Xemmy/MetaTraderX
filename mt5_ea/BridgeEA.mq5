@@ -170,6 +170,7 @@
 #include "StrategyEnvelopes.mqh"
 #include "BasketManager.mqh"
 #include "MarketRegimeAnalyzer.mqh"
+#include "MtfStructureAnalyzer.mqh"
 
 //--- inputs -----------------------------------------------------------------
 input group "=== Bridge Connection ==="
@@ -459,6 +460,11 @@ GlobalBreakevenManager g_globalBE;
 // Phase 13 Smart Market Regime Detection (see MarketRegimeAnalyzer.mqh).
 MarketRegimeAnalyzer g_regimeAnalyzer;
 
+// Multi-Timeframe Structure & POI Engine (see MtfStructureAnalyzer.mqh).
+// Read-only: it broadcasts a structural map and never trades, and unlike
+// g_regimeAnalyzer above nothing consults it to allow or block an order.
+MtfStructureAnalyzer g_mtfStructure;
+
 //--- ATR handle cache (per symbol, for the Chandelier trail) -----------------
 string g_atrSymbols[];
 int    g_atrHandles[];
@@ -501,6 +507,7 @@ int OnInit()
    g_AutoStrategyActive = InpAutoStrategyActiveDefault || (IsTesterMode() && InpTesterAutoTrade);
 
    g_regimeAnalyzer.Init(_Symbol);
+   g_mtfStructure.Init(_Symbol);
    g_globalBE.Init(InpGlobalBEEnabledDefault, InpGlobalBEThresholdMoney);
    g_basketTarget.Init(InpBasketTargetEnabledDefault, InpBasketTargetMoneyDefault);
    g_basketEquityTrail.Init(InpBasketEquityTrailEnabledDefault, InpBasketEquityTrailMoneyDefault);
@@ -530,6 +537,7 @@ void OnDeinit(const int reason)
 {
    EventKillTimer();
    g_regimeAnalyzer.Deinit();
+   g_mtfStructure.Deinit();
    if(g_socket != INVALID_HANDLE)
    {
       SocketClose(g_socket);
@@ -557,6 +565,16 @@ void OnTick()
    // the app asks for a pre-trade strategy recommendation, regardless of
    // which timeframe this EA happens to be attached to.
    g_regimeAnalyzer.Update();
+
+   // Multi-Timeframe Structure & POI Engine. Same "only do the real work
+   // once per bar" gate, anchored on the entry timeframe with a 5-minute
+   // floor (InpMtfBroadcastSeconds) -- D1/H4 structure does not move minute
+   // to minute, and its CopyRates cost is real.
+   //
+   // Deliberately OUTSIDE the g_AutoStrategyActive block below: that gate
+   // exists to stop autonomous *entries*, and this triggers none. It reads
+   // history and broadcasts a map; it places nothing.
+   g_mtfStructure.Update();
 
    // Dashboard Auto-Strategy toggle: every autonomous entry-triggering call
    // below is gated behind it -- while off, dormant grids stay dormant,
@@ -1197,6 +1215,25 @@ void HandleIncomingMessage(const string &line)
       }
       HandleSubscribeSymbols(payload);
    }
+   else if(type == "REQUEST_STRUCTURE_ANALYSIS")
+   {
+      // Multi-Timeframe Structure & POI Engine, on-demand half: the app asks
+      // for the same structural read on a different timeframe preset ("show
+      // me this as if it were 1m"). The bridge cannot answer it from cache --
+      // those bars were never fetched -- which is why this is the one
+      // analysis type relay.ts forwards here.
+      //
+      // Read-only: it answers with a single MTF_STRUCTURE broadcast and
+      // nothing else. No order is placed, sized, or modified, which is why
+      // this sits with the read handlers rather than the order commands.
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: REQUEST_STRUCTURE_ANALYSIS missing payload object: ", line);
+         return;
+      }
+      HandleRequestStructureAnalysis(payload);
+   }
    // Other message types are not consumed by the EA and are ignored.
 }
 
@@ -1275,6 +1312,41 @@ void HandleSetGlobalBreakeven(const string &payloadJson)
 
    g_globalBE.SetEnabled(enabled);
    PrintFormat("BridgeEA: Global Basket Breakeven %s", enabled ? "ENABLED" : "disabled");
+}
+
+//+------------------------------------------------------------------+
+//| Multi-Timeframe Structure & POI Engine: on-demand re-run           |
+//+------------------------------------------------------------------+
+// Read-only handler. Parses the requested preset and correlation id, then
+// asks the analyzer for one extra reading. Nothing here trades.
+//
+// The preset is matched against a strict allow-list and an unrecognized
+// value is REJECTED rather than defaulted to SWING: silently answering about
+// a timeframe the trader did not ask for would be worse than not answering,
+// because the reply looks identical either way.
+void HandleRequestStructureAnalysis(const string &payloadJson)
+{
+   string presetStr;
+   if(!JsonExtractString(payloadJson, "preset", presetStr))
+   {
+      Print("BridgeEA: REQUEST_STRUCTURE_ANALYSIS missing preset: ", payloadJson);
+      return;
+   }
+
+   ENUM_MTF_PRESET preset;
+   if(!MtfPresetFromString(presetStr, preset))
+   {
+      PrintFormat("BridgeEA: REQUEST_STRUCTURE_ANALYSIS rejected unknown preset '%s'", presetStr);
+      return;
+   }
+
+   // Optional: the app uses it to tell its own re-run's answer apart from
+   // the EA's periodic broadcast. Absent is fine -- it just means nobody is
+   // waiting on a specific reply.
+   string requestId = "";
+   JsonExtractString(payloadJson, "requestId", requestId);
+
+   g_mtfStructure.RunOnDemand(preset, requestId);
 }
 
 //+------------------------------------------------------------------+

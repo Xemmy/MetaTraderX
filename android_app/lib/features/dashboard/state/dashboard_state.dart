@@ -4,6 +4,7 @@ import '../../../core/models/broker_profile.dart';
 import '../../../core/models/broker_symbol.dart';
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/market_regime.dart';
+import '../../../core/models/mtf_structure.dart';
 import '../../../core/models/strategy_recommendation.dart';
 import '../../../core/models/symbol_exposure.dart';
 import '../../../core/models/symbol_info.dart';
@@ -162,6 +163,14 @@ class DashboardState {
   /// Smart Strategy Recommendation Engine verdict for the currently
   /// selected account. See [AccountSnapshot.strategyRecommendation].
   StrategyRecommendation? get strategyRecommendation => _selected.strategyRecommendation;
+
+  /// Multi-Timeframe Structure & POI Engine map for the currently selected
+  /// account. See [AccountSnapshot.mtfStructure].
+  MtfStructureMap? get mtfStructure => _selected.mtfStructure;
+
+  /// The bridge's cached-map reply for the currently selected account. See
+  /// [AccountSnapshot.structureSnapshot].
+  MtfStructureSnapshot? get structureSnapshot => _selected.structureSnapshot;
 
   DashboardState copyWith({
     WebSocketConnectionStatus? connectionStatus,

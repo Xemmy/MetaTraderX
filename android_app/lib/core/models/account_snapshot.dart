@@ -4,6 +4,7 @@ import 'broker_profile.dart';
 import 'broker_symbol.dart';
 import 'emergency_halt.dart';
 import 'market_regime.dart';
+import 'mtf_structure.dart';
 import 'strategy_recommendation.dart';
 import 'symbol_exposure.dart';
 import 'symbol_info.dart';
@@ -47,6 +48,8 @@ class AccountSnapshot {
     this.blockedActions = const [],
     this.marketRegime,
     this.strategyRecommendation,
+    this.mtfStructure,
+    this.structureSnapshot,
     this.autoStrategyActive = false,
     this.symbolCatalog = const SymbolCatalog(),
     this.exposureBySymbol = const {},
@@ -157,6 +160,19 @@ class AccountSnapshot {
   /// in response to a request the app made.
   final StrategyRecommendation? strategyRecommendation;
 
+  /// Multi-Timeframe Structure & POI Engine: the most recent MTF_STRUCTURE
+  /// broadcast for this account, null until the EA's first structural
+  /// reading arrives. A push broadcast, same as [marketRegime] -- including
+  /// the on-demand re-runs the Structure Map screen asks for, which arrive
+  /// on this same channel carrying a `requestId`. See [MtfStructureMap].
+  final MtfStructureMap? mtfStructure;
+
+  /// The bridge's most recent STRUCTURE_SNAPSHOT reply for this account.
+  /// Strictly pull-based like [strategyRecommendation] -- it only changes in
+  /// response to a GET_STRUCTURE_SNAPSHOT the app sent, and it carries the
+  /// bridge's own availability/freshness verdict alongside the map.
+  final MtfStructureSnapshot? structureSnapshot;
+
   /// Dashboard Auto-Strategy toggle: mirrors the EA's confirmed
   /// g_AutoStrategyActive state (see [AutoStrategyStatus]). Updated
   /// optimistically on toggle, then reconciled by the next
@@ -216,6 +232,8 @@ class AccountSnapshot {
     List<BlockedAction>? blockedActions,
     MarketRegimeStatus? marketRegime,
     StrategyRecommendation? strategyRecommendation,
+    MtfStructureMap? mtfStructure,
+    MtfStructureSnapshot? structureSnapshot,
     bool? autoStrategyActive,
     SymbolCatalog? symbolCatalog,
     Map<String, SymbolExposureEntry>? exposureBySymbol,
@@ -248,6 +266,8 @@ class AccountSnapshot {
       blockedActions: blockedActions ?? this.blockedActions,
       marketRegime: marketRegime ?? this.marketRegime,
       strategyRecommendation: strategyRecommendation ?? this.strategyRecommendation,
+      mtfStructure: mtfStructure ?? this.mtfStructure,
+      structureSnapshot: structureSnapshot ?? this.structureSnapshot,
       autoStrategyActive: autoStrategyActive ?? this.autoStrategyActive,
       symbolCatalog: symbolCatalog ?? this.symbolCatalog,
       exposureBySymbol: exposureBySymbol ?? this.exposureBySymbol,

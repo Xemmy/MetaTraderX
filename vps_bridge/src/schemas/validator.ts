@@ -20,6 +20,8 @@ import { setTimeExitRuleSchema } from "./setTimeExitRule.schema";
 import { modifySlTpSchema } from "./modifySlTp.schema";
 import { setRunnerIsolationSchema } from "./setRunnerIsolation.schema";
 import { getRegimeSnapshotSchema } from "./getRegimeSnapshot.schema";
+import { getStructureSnapshotSchema } from "./getStructureSnapshot.schema";
+import { requestStructureAnalysisSchema } from "./requestStructureAnalysis.schema";
 import { getAvailableSymbolsSchema } from "./getAvailableSymbols.schema";
 import { resetZoneSchema } from "./resetZone.schema";
 import { resetSafetyLockoutSchema } from "./resetSafetyLockout.schema";
@@ -62,6 +64,8 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   MODIFY_SL_TP: ajv.compile(modifySlTpSchema),
   SET_RUNNER_ISOLATION: ajv.compile(setRunnerIsolationSchema),
   GET_REGIME_SNAPSHOT: ajv.compile(getRegimeSnapshotSchema),
+  GET_STRUCTURE_SNAPSHOT: ajv.compile(getStructureSnapshotSchema),
+  REQUEST_STRUCTURE_ANALYSIS: ajv.compile(requestStructureAnalysisSchema),
   GET_AVAILABLE_SYMBOLS: ajv.compile(getAvailableSymbolsSchema),
   RESET_ZONE: ajv.compile(resetZoneSchema),
   RESET_SAFETY_LOCKOUT: ajv.compile(resetSafetyLockoutSchema),

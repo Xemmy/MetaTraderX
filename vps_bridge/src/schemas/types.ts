@@ -19,6 +19,8 @@ export type MessageType =
   | "MODIFY_SL_TP"
   | "SET_RUNNER_ISOLATION"
   | "GET_REGIME_SNAPSHOT"
+  | "GET_STRUCTURE_SNAPSHOT"
+  | "REQUEST_STRUCTURE_ANALYSIS"
   | "GET_AVAILABLE_SYMBOLS"
   | "RESET_ZONE"
   | "RESET_SAFETY_LOCKOUT"
@@ -148,6 +150,194 @@ export interface MarketRegimePayload {
   atr: number;
   smaSlopePips: number;
   timestamp: number;
+}
+
+/**
+ * Which timeframe triplet a structural reading was computed on. A closed set
+ * rather than three free-form timeframe fields, so the app can never ask the
+ * EA for an arbitrary combination -- mt5_ea/MtfStructureAnalyzer.mqh's
+ * MtfResolvePreset is the single place the mapping lives:
+ *
+ *   SWING    -> D1  / H4  / M15   (the default; what the EA broadcasts on its own cadence)
+ *   INTRADAY -> H4  / M15 / M5
+ *   SCALP    -> M15 / M5  / M1
+ */
+export type StructurePreset = "SWING" | "INTRADAY" | "SCALP";
+
+export type StructureMacroBias = "RANGE_COMPRESSION" | "EXPANSION" | "UNKNOWN";
+export type StructureSwingBias = "CONSOLIDATION" | "NEUTRAL" | "UNKNOWN";
+export type StructureEntryBias = "SWEEP_REVERT" | "NEUTRAL" | "UNKNOWN";
+
+export type StructurePoiKind =
+  | "SESSION_SWEEP_HIGH"
+  | "SESSION_SWEEP_LOW"
+  | "MID_RANGE_EQUILIBRIUM"
+  | "HTF_SUPPORT_DEMAND"
+  | "HTF_RESISTANCE_SUPPLY";
+
+/**
+ * One point of interest on the structural map.
+ *
+ * `side` is deliberately geometric (ABOVE/BELOW/AT, relative to mid price)
+ * and never "BUY"/"SELL": every payload in this protocol carrying BUY/SELL is
+ * an execution payload (ExecuteOrderPayload, DeployStrategyXPayload), and
+ * reusing that vocabulary here is the easiest way for an advisory level to be
+ * mistaken for a signal.
+ */
+export interface MtfPoi {
+  kind: StructurePoiKind;
+  /** MQL5 period name of the timeframe this level was derived from ("D1", "H4", "M15", "M5", "M1"). */
+  timeframe: string;
+  price: number;
+  side: "ABOVE" | "BELOW" | "AT";
+  distancePips: number;
+  /** True when `distancePips` is inside the EA's InpMtfProximityPips watch band. */
+  near: boolean;
+}
+
+/**
+ * EA->bridge->app only (mt5_ea/MtfStructureAnalyzer.mqh's BroadcastStructure),
+ * not app-originated -- not part of MessageType/payloadValidators, same as
+ * TickPayload/MarketRegimePayload above.
+ *
+ * Unlike MarketRegimePayload, **nothing on the bridge reads this payload for
+ * any guard decision**. It is cached purely so a newly connecting client sees
+ * the current map immediately (wsServer.ts's lastMtfStructureByAccount), and
+ * no risk module imports it. Keep it that way: turning a structural level into
+ * a trade gate would change this from an advisory read into execution logic.
+ *
+ * Emitted on two paths: the EA's own periodic broadcast for
+ * InpMtfDefaultPreset (`onDemand: false`), and a one-off answer to a
+ * REQUEST_STRUCTURE_ANALYSIS (`onDemand: true`, `requestId` echoed). Only the
+ * former is cached -- see wsServer.ts.
+ */
+export interface MtfStructurePayload {
+  symbol: string;
+  preset: StructurePreset;
+  /** MQL5 period names for the resolved triplet, echoed so the app labels sections without re-deriving the mapping. */
+  macroTf: string;
+  swingTf: string;
+  entryTf: string;
+  /** Present only when this run answered a REQUEST_STRUCTURE_ANALYSIS, so the app can match it to its in-flight re-run. */
+  requestId?: string;
+  onDemand: boolean;
+  macroBias: StructureMacroBias;
+  swingBias: StructureSwingBias;
+  entryBias: StructureEntryBias;
+  macroHigh: number;
+  macroLow: number;
+  macroRangePips: number;
+  macroAtr: number;
+  swingHigh: number;
+  swingLow: number;
+  swingRangePips: number;
+  swingAtr: number;
+  /**
+   * False when the Asian window produced too few bars to trust (a symbol that
+   * doesn't trade during Asia, a holiday, a thin Sunday open). Both sweep POIs
+   * are then omitted and `entryBias` is "UNKNOWN" -- the app must render the
+   * absence, never a level at price 0.
+   */
+  asianValid: boolean;
+  /** True once the window has fully elapsed; false while it is still forming. */
+  asianComplete: boolean;
+  asianHigh: number;
+  asianLow: number;
+  asianRangePips: number;
+  asianBars: number;
+  asianStartHourGmt: number;
+  asianEndHourGmt: number;
+  /**
+   * The broker/GMT offset the EA actually resolved for this run. Echoed (and
+   * surfaced in the app) so a misdetected offset is visible rather than
+   * silently anchoring every session level to the wrong hours.
+   */
+  serverGmtOffsetMinutes: number;
+  midPrice: number;
+  poiCount: number;
+  pois: MtfPoi[];
+  timestamp: number;
+}
+
+/**
+ * App->bridge only, answered by the bridge itself -- never forwarded to the EA
+ * (relay.ts's forwardedToEa deliberately omits it), same stance as
+ * GetRegimeSnapshotPayload below. Asks for the cached structural map for
+ * `symbol`; the bridge replies with a single STRUCTURE_SNAPSHOT frame built by
+ * analysis/structureSnapshot.ts. Read-only: no order fields, no trading
+ * command results from it.
+ */
+export interface GetStructureSnapshotPayload {
+  symbol: string;
+}
+
+/**
+ * App->bridge->EA. The one analysis type that IS in relay.ts's forwardedToEa,
+ * because it cannot be answered from cache: a re-run on a different preset
+ * reads timeframes the EA has never reported, so the request has to reach MT5.
+ *
+ * Still strictly read-only -- it carries no order fields, the EA answers it
+ * with an MTF_STRUCTURE broadcast and nothing else, and no code path from it
+ * reaches OrderSend. Because it does consume MT5 tick budget on demand, the EA
+ * rate-limits it (InpMtfMinManualIntervalSeconds).
+ */
+export interface RequestStructureAnalysisPayload {
+  symbol: string;
+  preset: StructurePreset;
+  /** Opaque correlation id the EA echoes on the resulting MTF_STRUCTURE, so the app can match the reply to its in-flight re-run. */
+  requestId?: string;
+}
+
+/**
+ * Bridge->app reply to GET_STRUCTURE_SNAPSHOT. Sent point-to-point to the
+ * requesting socket only, not broadcast, and never relayed to the EA.
+ *
+ * Deliberately carries no risk budget, unlike RegimeSnapshotPayload: a risk
+ * budget belongs to a pre-trade sizing decision, and this feature makes none.
+ */
+export interface StructureSnapshotPayload {
+  /** Echoes the requested symbol, so a reply arriving after the trader switched symbols can be discarded app-side. */
+  symbol: string;
+  /**
+   * False when no MTF_STRUCTURE has been cached for this account yet, or the
+   * cached one is for a different symbol. The app must render "no data", never
+   * another instrument's levels.
+   */
+  available: boolean;
+  preset: StructurePreset | null;
+  macroTf: string | null;
+  swingTf: string | null;
+  entryTf: string | null;
+  macroBias: StructureMacroBias;
+  swingBias: StructureSwingBias;
+  entryBias: StructureEntryBias;
+  macroHigh: number | null;
+  macroLow: number | null;
+  macroRangePips: number | null;
+  macroAtr: number | null;
+  swingHigh: number | null;
+  swingLow: number | null;
+  swingRangePips: number | null;
+  swingAtr: number | null;
+  asianValid: boolean;
+  asianComplete: boolean;
+  asianHigh: number | null;
+  asianLow: number | null;
+  asianRangePips: number | null;
+  asianBars: number | null;
+  asianStartHourGmt: number | null;
+  asianEndHourGmt: number | null;
+  serverGmtOffsetMinutes: number | null;
+  midPrice: number | null;
+  /** Empty whenever `available` is false. */
+  pois: MtfPoi[];
+  /** Human-readable rationale, rendered verbatim by the app. */
+  message: string;
+  /** Epoch ms the EA stamped on the reading; null when there is none. */
+  asOfMs: number | null;
+  ageMs: number | null;
+  /** True when `ageMs` exceeds config.analysis.structureStaleAfterMs -- still returned, just flagged. */
+  stale: boolean;
 }
 
 /**

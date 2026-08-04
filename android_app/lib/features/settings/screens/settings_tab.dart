@@ -58,6 +58,12 @@ class SettingsTab extends ConsumerWidget {
             value: flags.showNetworkLatency,
             onChanged: notifier.setShowNetworkLatency,
           ),
+          _FlagTile(
+            title: 'Structure Map',
+            subtitle: 'Show the multi-timeframe structure and points-of-interest map on the Activity tab.',
+            value: flags.showStructureMap,
+            onChanged: notifier.setShowStructureMap,
+          ),
           const Divider(height: 32),
           Text('Multi-Account', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),

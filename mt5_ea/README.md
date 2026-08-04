@@ -121,6 +121,15 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   (512), in which case `truncated` is `true` and this list is a prefix. Read-only — nothing here
   selects, modifies or trades a symbol, and it is never called from `OnTick`. Backs the app's
   symbol picker and the bridge's symbol normalization (`vps_bridge/src/utils/symbolMapper.ts`).
+- `MTF_STRUCTURE` — the structural map of this EA's attached chart symbol: `symbol`, `preset`,
+  `macroTf`/`swingTf`/`entryTf`, `requestId`, `onDemand`, `macroBias`/`swingBias`/`entryBias`,
+  `macroHigh`/`macroLow`/`macroRangePips`/`macroAtr`, the same four `swing*` fields, `asianValid`,
+  `asianComplete`, `asianHigh`/`asianLow`/`asianRangePips`/`asianBars`,
+  `asianStartHourGmt`/`asianEndHourGmt`, `serverGmtOffsetMinutes`, `midPrice`, `poiCount`, a `pois`
+  array (`kind`, `timeframe`, `price`, `side`, `distancePips`, `near`), and `timestamp`. Sent on a
+  new entry-timeframe bar or every `InpMtfBroadcastSeconds` (whichever comes first), and once more
+  per `REQUEST_STRUCTURE_ANALYSIS` answered. Read-only — nothing here selects, modifies or trades a
+  symbol. See Multi-Timeframe Structure & POI Engine below.
 
 ### Inbound (bridge -> EA)
 
@@ -221,6 +230,113 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   Market Watch export, answered with one `MARKET_WATCH_SYMBOLS` line. The bridge only sends it when
   it finds nothing cached for this account (see `vps_bridge/README.md`'s Dynamic Symbol
   Synchronization) — the unprompted export on connect is the normal path.
+
+- `REQUEST_STRUCTURE_ANALYSIS` — `{ symbol, preset, requestId? }`. Re-runs the structural read on a
+  different timeframe preset (`"SWING"`/`"INTRADAY"`/`"SCALP"`). The only analysis message the
+  bridge relays here rather than answering itself, because a different preset reads bars the bridge
+  has never seen. Answered with one `MTF_STRUCTURE` line echoing `requestId`, and nothing else —
+  it places no order. An unrecognized preset is rejected and logged, never defaulted. See below.
+
+## Multi-Timeframe Structure & POI Engine
+
+`MtfStructureAnalyzer.mqh` builds a read-only structural map of the attached chart symbol across
+three timeframes and locates the Points of Interest between them. It places no trades, holds no
+ticket state, contains no `OrderSend`/`MqlTradeRequest`, and — unlike `MarketRegimeAnalyzer.mqh`,
+whose verdict gates `DEPLOY_STRATEGY_X` — **no guard on either side of the bridge reads its
+output**. Its `Update()` call sits outside `OnTick`'s `g_AutoStrategyActive` block on purpose: that
+gate stops autonomous *entries*, and this triggers none.
+
+### Timeframe presets
+
+A closed set, so the app can never ask the terminal to read an arbitrary amount of history.
+`MtfResolvePreset` is the single place the mapping lives:
+
+| Preset | Macro | Swing | Entry |
+|---|---|---|---|
+| `SWING` (default) | D1 | H4 | M15 |
+| `INTRADAY` | H4 | M15 | M5 |
+| `SCALP` | M15 | M5 | M1 |
+
+The compression/consolidation thresholds are ratios of a timeframe's range to that same
+timeframe's ATR, so one multiplier pair serves every preset without retuning.
+
+### Points of interest
+
+| Kind | Derived from | Timeframe |
+|---|---|---|
+| `SESSION_SWEEP_HIGH` / `SESSION_SWEEP_LOW` | Asian extreme ± `InpMtfSweepBufferPips` | entry |
+| `MID_RANGE_EQUILIBRIUM` | midpoint of the union of the macro and swing corridors | swing |
+| `HTF_SUPPORT_DEMAND` | the lower of the two corridor floors | macro |
+| `HTF_RESISTANCE_SUPPLY` | the higher of the two corridor ceilings | macro |
+
+`side` is `ABOVE`/`BELOW`/`AT` relative to mid price — deliberately never `BUY`/`SELL`, which in
+this protocol always means an execution payload.
+
+Both sweep levels are **omitted entirely** when `asianValid` is false (too few entry-timeframe bars
+in the window — a symbol that doesn't trade during Asia, a holiday, a thin Sunday open), and
+`entryBias` is then `UNKNOWN`. A level at price 0 would be worse than no level.
+
+### Session timezone
+
+The highest-risk part of this file, and worth checking after any broker change. MT5 bar timestamps
+(`MqlRates.time`, `iTime`, `iBarShift`) are in **broker server time**, while "the Asian session" is
+a GMT concept; broker offsets span GMT+0 to GMT+3 and most shift with DST, so nothing can be
+hardcoded.
+
+- With `InpMtfAutoDetectServerOffset` (default), the offset is recomputed on **every** evaluation
+  from `TimeCurrent() - TimeGMT()`, snapped to a quarter hour. Recomputing rather than caching at
+  `Init` is what lets it survive a DST rollover without an EA restart.
+- Otherwise `InpMtfServerGmtOffsetMinutes` is used verbatim.
+- The window rolls back a day when today's session hasn't opened yet — without it the London-open
+  read, the entire point of the sweep POI, would see a zero-width session every morning.
+- The resolved offset is echoed on the wire as `serverGmtOffsetMinutes` and shown in the app's
+  Structure Map header. **If that reads wrong for your broker, every session level is shifted by
+  hours** — set the manual offset.
+- **Strategy Tester:** `TimeGMT()` is derived from the simulated server clock there, so
+  auto-detection degenerates toward 0. Set the manual offset when backtesting.
+
+### Inputs
+
+| Input | Default | Purpose |
+|---|---|---|
+| `InpMtfEnabled` | `true` | master switch |
+| `InpMtfDefaultPreset` | `SWING` | preset the periodic broadcast uses |
+| `InpMtfMacroBars` | `20` | closed macro-TF bars forming the corridor |
+| `InpMtfSwingBars` | `30` | closed swing-TF bars forming the range |
+| `InpMtfAtrPeriod` | `14` | ATR period, macro and swing |
+| `InpMtfMacroCompressionAtrMult` | `4.0` | macro range ≤ this × macro ATR ⇒ `RANGE_COMPRESSION` |
+| `InpMtfSwingConsolidationAtrMult` | `5.0` | swing range ≤ this × swing ATR ⇒ `CONSOLIDATION` |
+| `InpMtfAutoDetectServerOffset` | `true` | derive the broker GMT offset at runtime |
+| `InpMtfServerGmtOffsetMinutes` | `120` | signed manual offset when auto-detect is off |
+| `InpMtfAsianStartHourGmt` | `0` | Asian session open, GMT |
+| `InpMtfAsianEndHourGmt` | `7` | Asian session close, GMT (exclusive) |
+| `InpMtfSweepBufferPips` | `3.0` | how far beyond the Asian extreme the sweep POI sits |
+| `InpMtfSweepLookbackBars` | `8` | entry-TF bars scanned for a sweep-and-revert |
+| `InpMtfProximityPips` | `25.0` | POI within this distance of mid price is flagged `near` |
+| `InpMtfBroadcastSeconds` | `300` | cadence floor for the periodic broadcast |
+| `InpMtfMinManualIntervalSeconds` | `5` | minimum gap between on-demand re-runs |
+| `InpMtfMaxSessionBars` | `600` | cap on entry-TF bars read for the session window |
+
+The bar counts and their multipliers are calibrated together: widening `InpMtfMacroBars` without
+raising `InpMtfMacroCompressionAtrMult` silently flips every symbol to `EXPANSION`, because a
+longer window spans more ATRs by construction.
+
+`InpMtfMaxSessionBars` matters once M1 is the entry timeframe — a 7-hour window is ~28 M15 bars but
+~420 M1 bars.
+
+### Cost and limitations
+
+`Update()` runs on every `OnTick` but is cheap on all but a handful: a `TimeCurrent()` comparison
+first, an `iTime()` call only when the interval hasn't elapsed, and history reads only when a
+trigger actually fired. At the 300s default that is at most ~288 evaluations a day.
+
+A series the terminal hasn't downloaded yet makes `CopyRates` return ≤ 0 and starts an async fetch;
+that is treated as "warming up" (logged once, retried on the next tick), which is why no history is
+touched from `OnInit`.
+
+**The EA analyses only the chart it is attached to.** For a XAUUSD map, attach it to a XAUUSD
+chart — the same limitation `MARKET_REGIME` already has. The bridge answers a request for any other
+symbol with "unavailable" rather than another instrument's levels.
 
 ## Disconnect Watchdog
 

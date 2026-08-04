@@ -24,6 +24,7 @@ export default defineConfig({
       MAX_ZVWAP_CONSECUTIVE_LOSSES: "3",
       ADX_TREND_THRESHOLD: "25",
       REGIME_STALE_AFTER_MS: "300000",
+      STRUCTURE_STALE_AFTER_MS: "900000",
     },
   },
 });

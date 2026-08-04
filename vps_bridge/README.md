@@ -300,6 +300,13 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
   - `GET_REGIME_SNAPSHOT` (`getRegimeSnapshot.schema.ts`) — `symbol`, required, the only field.
     One of two app-originated types the bridge **answers itself instead of relaying** — see the
     Smart Strategy Recommendation Engine below.
+  - `GET_STRUCTURE_SNAPSHOT` (`getStructureSnapshot.schema.ts`) — `symbol`, required, the only
+    field. Answered by this bridge from its cached `MTF_STRUCTURE`, never relayed — see the
+    Multi-Timeframe Structure & POI Engine below.
+  - `REQUEST_STRUCTURE_ANALYSIS` (`requestStructureAnalysis.schema.ts`) — `symbol` and `preset`
+    (`"SWING"`/`"INTRADAY"`/`"SCALP"`) required, optional `requestId` (1-32) for reply
+    correlation. Unlike the two reads above this one **is** relayed to the EA, because a different
+    preset reads bars this bridge has never seen. Carries no order fields and results in no trade.
   - `GET_AVAILABLE_SYMBOLS` (`getAvailableSymbols.schema.ts`) — no fields; the envelope's own
     `accountId` (or the lone connected terminal) says whose Market Watch is wanted. The other
     self-answered type — see Dynamic Symbol Synchronization below.
@@ -310,8 +317,9 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     Guard activation, Strategy Z VWAP signal evaluation, the Staggered/TWAP Execution Engine's
     slice queue) -- see `mt5_ea/README.md`. The EA replies with `AUTO_STRATEGY_STATUS`
     (`{ active, timestamp }`), which this bridge caches per `accountId` and replays to newly
-    connecting clients the same way it does `ACCOUNT_INFO`/`EMERGENCY_HALT`/`MARKET_REGIME` (see
-    `wsServer.ts`'s `lastAutoStrategyStatusByAccount`).
+    connecting clients the same way it does
+    `ACCOUNT_INFO`/`EMERGENCY_HALT`/`MARKET_REGIME`/`MTF_STRUCTURE` (see `wsServer.ts`'s
+    `lastAutoStrategyStatusByAccount`).
 
 ### Overridable guards ("Trade Anyway")
 
@@ -404,6 +412,51 @@ floating plus trailing-24h realized losses have already spent, what's left, and 
 remaining headroom)`). Advisory only — it lets the app pre-empt a rejection instead of letting the
 trader build a deploy the guards would refuse at submit time. Readings older than
 `REGIME_STALE_AFTER_MS` are still returned, flagged `stale`.
+
+### Multi-Timeframe Structure & POI Engine
+
+`src/analysis/structureSnapshot.ts` answers the app's Structure Map screen out of one cached EA
+reading. Four message types, and the split between them is deliberate:
+
+| Type | Direction | Schema-validated | In `forwardedToEa` |
+|---|---|---|---|
+| `MTF_STRUCTURE` | EA → bridge → app | no (EA-originated, like `TICK`/`MARKET_REGIME`) | n/a |
+| `GET_STRUCTURE_SNAPSHOT` | app → bridge | yes | **no** — answered here |
+| `STRUCTURE_SNAPSHOT` | bridge → app, point-to-point | n/a | no |
+| `REQUEST_STRUCTURE_ANALYSIS` | app → bridge → EA | yes | **yes** |
+
+`REQUEST_STRUCTURE_ANALYSIS` is the only analysis type this bridge relays to MT5, and it has to be:
+the cache holds exactly one reading per account — the EA's default `SWING` preset — so a re-run on
+`SCALP` reads M15/M5/M1 bars that were never fetched, and no cache can answer it. It stays
+read-only regardless (no order fields; the EA answers with one `MTF_STRUCTURE` and nothing else),
+and its `preset` is a closed `SWING|INTRADAY|SCALP` enum so a client cannot name an arbitrary
+timeframe. The EA rate-limits consecutive runs.
+
+`GET_STRUCTURE_SNAPSHOT` is answered with a `STRUCTURE_SNAPSHOT` frame **instead of** the usual
+`ACK`, same reasoning as `GET_REGIME_SNAPSHOT`: the app renders every `ACK` as order feedback, and
+a background read must not look like a submitted trade.
+
+Caching (`wsServer.ts`'s `lastMtfStructureByAccount`) takes the EA's **periodic** broadcasts only —
+frames with `onDemand: true` are relayed to clients but never stored, because one trader inspecting
+`SCALP` for a moment must not become what every newly connecting client is replayed. Incoming
+frames are narrowed defensively before caching: unknown bias strings reject the frame, POI entries
+with an unknown `kind` or non-numeric price are dropped, and the list is clamped to 8.
+
+The POIs themselves are derived entirely in MQL5 (see `mt5_ea/README.md` for the definitions and
+the broker-vs-GMT session caveat); this side only reports availability and freshness. A request for
+a symbol the EA isn't attached to comes back `available: false` naming the symbol it *is* reporting
+on — never another instrument's levels. Session fields come back null when the EA flagged the
+window untrustworthy, so the app renders the absence rather than a level at zero.
+
+`STRUCTURE_STALE_AFTER_MS` (default 15 min) flags an aged reading; it is longer than
+`REGIME_STALE_AFTER_MS` because the EA's structural cadence (`InpMtfBroadcastSeconds`, 300s) is
+five times slower than its regime cadence, and a 5-minute threshold would call healthy readings
+stale on most polls.
+
+**No guard reads this payload.** Unlike `MARKET_REGIME`, which `checkMarketRegimeForGrid` gates
+`DEPLOY_STRATEGY_X` on, nothing in `src/risk/` imports `MtfStructurePayload`. Keep it that way:
+turning a structural level into a trade gate would change this from an advisory read into
+execution logic.
 
 ### Max-drawdown guard
 

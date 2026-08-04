@@ -196,6 +196,29 @@ class WebSocketService {
     return _sendSigned('GET_REGIME_SNAPSHOT', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a GET_STRUCTURE_SNAPSHOT envelope (Multi-Timeframe
+  /// Structure & POI Engine): asks the bridge for its cached structural map
+  /// of [payloadJson]'s symbol. Read-only and answered by the bridge from its
+  /// own cache -- never relayed to MT5 -- so it's cheap enough to fire on
+  /// every Structure Map screen open. The reply arrives asynchronously as a
+  /// STRUCTURE_SNAPSHOT message on [messages].
+  bool sendGetStructureSnapshot(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('GET_STRUCTURE_SNAPSHOT', payloadJson, accountId: accountId);
+  }
+
+  /// Signs and sends a REQUEST_STRUCTURE_ANALYSIS envelope: re-runs the
+  /// structural read on a different timeframe preset.
+  ///
+  /// Unlike [sendGetStructureSnapshot] above, this one **is** relayed to MT5
+  /// -- the bridge caches only the EA's default preset, so a re-run on
+  /// SCALP needs bars the bridge has never seen. Still read-only: the EA
+  /// answers with a single MTF_STRUCTURE broadcast and places nothing. The
+  /// answer therefore arrives on the broadcast channel, not as a reply, and
+  /// is matched to this request by the `requestId` in [payloadJson].
+  bool sendRequestStructureAnalysis(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('REQUEST_STRUCTURE_ANALYSIS', payloadJson, accountId: accountId);
+  }
+
   /// Signs and sends a GET_AVAILABLE_SYMBOLS envelope (Dynamic Symbol
   /// Synchronization): asks the bridge which symbols the connected MT5
   /// terminal actually carries in its Market Watch. No fields -- the

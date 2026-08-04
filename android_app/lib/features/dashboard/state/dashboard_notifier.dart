@@ -22,6 +22,7 @@ import '../../../core/models/execute_order.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/models/message_type.dart';
 import '../../../core/models/modify_sl_tp.dart';
+import '../../../core/models/mtf_structure.dart';
 import '../../../core/models/reset_zone.dart';
 import '../../../core/models/set_global_breakeven.dart';
 import '../../../core/models/set_runner_isolation.dart';
@@ -107,6 +108,12 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     'SUBSCRIBE_SYMBOLS',
     'GET_AVAILABLE_SYMBOLS',
     'GET_REGIME_SNAPSHOT',
+    'GET_STRUCTURE_SNAPSHOT',
+    // Unlike the reads above, this one is relayed to MT5 and so does get a
+    // real ACK back. It still isn't order feedback -- it asks the EA to
+    // re-measure structure, not to trade -- so it stays silent for exactly
+    // the same reason.
+    'REQUEST_STRUCTURE_ANALYSIS',
   };
 
   void _checkTelemetryStaleness() {
@@ -541,6 +548,45 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     );
   }
 
+  /// Cached structural map for [symbol] (Multi-Timeframe Structure & POI
+  /// Engine). Fired by the Structure Map screen on open and on symbol
+  /// change. Answered by the bridge from its own cache, so it costs MT5
+  /// nothing.
+  ///
+  /// Deliberately silent on failure, same reasoning as
+  /// [requestRegimeSnapshot]. Returns whether the request actually went out.
+  bool requestStructureSnapshot(String symbol) {
+    final trimmed = symbol.trim();
+    if (trimmed.isEmpty) return false;
+    return _webSocketService.sendGetStructureSnapshot(
+      {'symbol': trimmed},
+      accountId: state.selectedAccountId,
+    );
+  }
+
+  /// Re-runs the structural read on a different timeframe preset, driven by
+  /// the Structure Map screen's Re-run button.
+  ///
+  /// Unlike [requestStructureSnapshot] this reaches the EA, because the
+  /// bridge caches only the default preset. It is still read-only -- the EA
+  /// answers with an MTF_STRUCTURE broadcast and trades nothing.
+  ///
+  /// Returns the generated `requestId` on success, or null when the send
+  /// failed. The caller holds that id and matches it against the `requestId`
+  /// on arriving MTF_STRUCTURE broadcasts, so a late answer to a superseded
+  /// request -- or the EA's own periodic broadcast -- can't be mistaken for
+  /// the reply it is waiting on.
+  String? requestStructureAnalysis(String symbol, StructurePreset preset) {
+    final trimmed = symbol.trim();
+    if (trimmed.isEmpty) return null;
+    final requestId = 'sr${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}';
+    final sent = _webSocketService.sendRequestStructureAnalysis(
+      {'symbol': trimmed, 'preset': preset.wireValue, 'requestId': requestId},
+      accountId: state.selectedAccountId,
+    );
+    return sent ? requestId : null;
+  }
+
   /// Asks the bridge which symbols the selected account's MT5 terminal
   /// actually has in its Market Watch (Dynamic Symbol Synchronization).
   /// Fired when the symbol picker opens and on its pull-to-refresh.
@@ -707,6 +753,19 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.marketRegime:
         final regime = MarketRegimeStatus.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(marketRegime: regime));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.mtfStructure:
+        // Multi-Timeframe Structure & POI Engine. Covers both the EA's
+        // periodic broadcast and the answer to a Structure Map re-run --
+        // they are the same frame, distinguished only by `onDemand` and the
+        // echoed `requestId`, and the screen (not this notifier) decides
+        // whether a given arrival settles its in-flight request.
+        final structure = MtfStructureMap.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(mtfStructure: structure));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.structureSnapshot:
+        // Reply to this app's own GET_STRUCTURE_SNAPSHOT, not an EA
+        // broadcast -- same routing as REGIME_SNAPSHOT below.
+        final snapshot = MtfStructureSnapshot.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(structureSnapshot: snapshot));
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.autoStrategyStatus:
         final autoStrategy = AutoStrategyStatus.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(autoStrategyActive: autoStrategy.active));

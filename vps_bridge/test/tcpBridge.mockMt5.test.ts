@@ -400,4 +400,44 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
     await waitFor(() => !bridge.isConnected("555"));
     expect(bridge.listAccountIds()).toEqual([]);
   });
+
+  // Multi-Timeframe Structure & POI Engine. The engine's two read requests
+  // are routed deliberately differently, and getting either backwards is a
+  // silent behavioural change -- a cached read that suddenly costs MT5 time
+  // on every screen open, or a re-run that can never reach the EA and so
+  // never answers. These two tests pin the split.
+  it("does not forward GET_STRUCTURE_SNAPSHOT to the EA (the bridge answers it from cache)", async () => {
+    const t = terminal({ accountId: "acct-structure-read" });
+    await t.connect();
+    await waitFor(() => bridge.isConnected("acct-structure-read"));
+
+    ws.emitFromApp("GET_STRUCTURE_SNAPSHOT", { symbol: "XAUUSD" }, {
+      clientId: "client-1",
+      timestamp: Date.now(),
+      broadcast: false,
+      vpsReceivedMs: Date.now(),
+    });
+
+    await sleep(150);
+    expect(t.received).toHaveLength(0);
+  });
+
+  it("forwards REQUEST_STRUCTURE_ANALYSIS to the EA, since no cache can answer a different preset", async () => {
+    const t = terminal({ accountId: "acct-structure-rerun" });
+    await t.connect();
+    await waitFor(() => bridge.isConnected("acct-structure-rerun"));
+
+    ws.emitFromApp("REQUEST_STRUCTURE_ANALYSIS", { symbol: "XAUUSD", preset: "SCALP", requestId: "sr-1" }, {
+      clientId: "client-1",
+      timestamp: Date.now(),
+      broadcast: false,
+      vpsReceivedMs: Date.now(),
+    });
+
+    await t.waitForMessages(1);
+    expect(t.received[0]).toMatchObject({
+      type: "REQUEST_STRUCTURE_ANALYSIS",
+      payload: { symbol: "XAUUSD", preset: "SCALP", requestId: "sr-1" },
+    });
+  });
 });

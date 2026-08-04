@@ -22,10 +22,19 @@ interface EaEnvelope {
  *     routed there (single-account setups don't need to specify it).
  */
 export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): void {
-  // GET_REGIME_SNAPSHOT and GET_AVAILABLE_SYMBOLS are absent by design:
-  // wsServer.ts answers both from its own caches and returns before ever
-  // reaching this handler, so the EA never sees a pre-trade analysis
-  // request or a symbol-picker refresh.
+  // Read requests split two ways, and the split is deliberate:
+  //
+  //   - GET_REGIME_SNAPSHOT, GET_STRUCTURE_SNAPSHOT and GET_AVAILABLE_SYMBOLS
+  //     are absent by design: wsServer.ts answers all three from its own
+  //     caches and returns before ever reaching this handler, so the EA never
+  //     sees a pre-trade analysis request or a symbol-picker refresh.
+  //   - REQUEST_STRUCTURE_ANALYSIS *is* forwarded, and is the only analysis
+  //     type that is. It cannot be answered from cache: the bridge holds one
+  //     structural reading per account (the EA's default preset), and a re-run
+  //     on another preset reads timeframes that were never fetched. It stays
+  //     read-only regardless -- the EA answers it with an MTF_STRUCTURE
+  //     broadcast and nothing else, and rate-limits it so a client cannot
+  //     spend unbounded MT5 tick budget.
   const forwardedToEa: MessageType[] = [
     "EXECUTE_ORDER",
     "CLOSE_POSITION",
@@ -50,6 +59,7 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
     "ENABLE_AUTO_STRATEGY",
     "DISABLE_AUTO_STRATEGY",
     "SUBSCRIBE_SYMBOLS",
+    "REQUEST_STRUCTURE_ANALYSIS",
   ];
 
   wsServer.onMessage((type, payload, meta) => {

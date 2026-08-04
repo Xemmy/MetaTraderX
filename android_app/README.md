@@ -68,6 +68,43 @@ warning badge when it hasn't -- including symbols reached through the sheet's
 free-text fallback, which exists so a terminal that hasn't reported its Market
 Watch yet can't lock the trader out of placing an order entirely.
 
+## Structure Map
+
+The Activity tab carries an entry to the **Structure Map** screen
+(`features/activity/screens/structure_map_screen.dart`), the app's view of the
+Multi-Timeframe Structure & POI Engine: a macro corridor, a swing range, an
+intraday session window, and the points of interest between them, each section
+foldable and each carrying derived suggestion points.
+
+Two rules govern it, and both are enforced by tests rather than convention:
+
+- **Read-only.** The only messages it can send are the two analysis reads
+  (`GET_STRUCTURE_SNAPSHOT` on open, `REQUEST_STRUCTURE_ANALYSIS` on Re-run).
+  There is no path from it to an order and it never pre-fills a draft -- a
+  deliberate departure from `SmartAnalysisPanel`'s Auto-Grid Suggestion chip,
+  which does. `test/structure_map_screen_test.dart` asserts the absence of any
+  submitting control.
+- **Real data only.** Nothing is defaulted, sampled, or filled in. A missing
+  reading renders as an explicit waiting state, a session the EA could not
+  measure renders as unavailable, and a stale reading is labelled with its age.
+  Every suggestion point cites a figure from the payload;
+  `test/structure_notes_test.dart` asserts that each derived note contains a
+  digit.
+
+The **Re-run** button re-runs the analysis on a different timeframe scale
+(`Swing · D1/H4/M15`, `Intraday · H4/M15/M5`, `Scalp · M15/M5/M1`). Picking a
+preset sends nothing; only Re-run does, and that request reaches MT5 because no
+cache can answer a preset whose bars were never read. The EA answers with a
+broadcast rather than a reply, so the button settles only on a matching
+`requestId` and otherwise times out with a stated reason.
+
+The EA analyses only its attached chart symbol, so the map is always for that
+symbol; asking about another returns "unavailable" naming the one it is
+reporting on. The screen's header also shows the broker/GMT offset the EA
+resolved -- if that reads wrong, every session level is shifted by hours.
+
+Hidden by the `showStructureMap` visibility flag on the Settings tab.
+
 ## Background connection keep-alive
 
 Android tears down the socket almost immediately when the app is

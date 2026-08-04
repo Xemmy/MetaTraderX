@@ -1,6 +1,9 @@
 import 'package:android_app/core/models/account_snapshot.dart';
 import 'package:android_app/core/models/emergency_halt.dart';
+import 'package:android_app/core/models/mtf_structure.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'mtf_structure_test.dart' show broadcast;
 
 void main() {
   group('marginLevelEstimate', () {
@@ -51,6 +54,40 @@ void main() {
 
     test('can be set from clear', () {
       expect(const AccountSnapshot().copyWith(emergencyHalt: halt).emergencyHalt, same(halt));
+    });
+  });
+
+  group('copyWith structure fields (Multi-Timeframe Structure & POI Engine)', () {
+    final map = MtfStructureMap.fromJson(broadcast());
+    final snapshot = MtfStructureSnapshot.fromJson({
+      ...broadcast(),
+      'available': true,
+      'message': 'D1 is compressing.',
+      'asOfMs': DateTime.now().millisecondsSinceEpoch,
+      'ageMs': 0,
+      'stale': false,
+    });
+
+    test('round-trips both fields', () {
+      final updated = const AccountSnapshot().copyWith(mtfStructure: map, structureSnapshot: snapshot);
+      expect(updated.mtfStructure, same(map));
+      expect(updated.structureSnapshot, same(snapshot));
+    });
+
+    test('survives an unrelated copyWith', () {
+      final base = const AccountSnapshot().copyWith(mtfStructure: map, structureSnapshot: snapshot);
+      final updated = base.copyWith(equity: 9000);
+      expect(updated.mtfStructure, same(map));
+      expect(updated.structureSnapshot, same(snapshot));
+    });
+
+    test('a new broadcast replaces the map without touching the pull-based snapshot', () {
+      final base = const AccountSnapshot().copyWith(mtfStructure: map, structureSnapshot: snapshot);
+      final next = MtfStructureMap.fromJson(broadcast(overrides: {'macroBias': 'EXPANSION'}));
+      final updated = base.copyWith(mtfStructure: next);
+
+      expect(updated.mtfStructure!.macroBias, StructureMacroBias.expansion);
+      expect(updated.structureSnapshot, same(snapshot));
     });
   });
 }

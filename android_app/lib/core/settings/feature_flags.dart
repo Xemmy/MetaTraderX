@@ -12,6 +12,7 @@ class FeatureFlags {
     this.showEmergencyNukeButtons = true,
     this.showNetworkLatency = true,
     this.enableTradeCopierBroadcast = false,
+    this.showStructureMap = true,
   });
 
   /// Execution tab: the Price <-> Points calculator card.
@@ -42,6 +43,12 @@ class FeatureFlags {
   /// selected account only.
   final bool enableTradeCopierBroadcast;
 
+  /// Activity tab: the Structure Map card and its screen (Multi-Timeframe
+  /// Structure & POI Engine). Off hides the entry point entirely for
+  /// traders who work purely from the chart -- the EA keeps broadcasting
+  /// either way, since the reading costs nothing to receive.
+  final bool showStructureMap;
+
   FeatureFlags copyWith({
     bool? showPricePointsCalc,
     bool? showStrategyXMode,
@@ -50,6 +57,7 @@ class FeatureFlags {
     bool? showEmergencyNukeButtons,
     bool? showNetworkLatency,
     bool? enableTradeCopierBroadcast,
+    bool? showStructureMap,
   }) {
     return FeatureFlags(
       showPricePointsCalc: showPricePointsCalc ?? this.showPricePointsCalc,
@@ -59,6 +67,7 @@ class FeatureFlags {
       showEmergencyNukeButtons: showEmergencyNukeButtons ?? this.showEmergencyNukeButtons,
       showNetworkLatency: showNetworkLatency ?? this.showNetworkLatency,
       enableTradeCopierBroadcast: enableTradeCopierBroadcast ?? this.enableTradeCopierBroadcast,
+      showStructureMap: showStructureMap ?? this.showStructureMap,
     );
   }
 }

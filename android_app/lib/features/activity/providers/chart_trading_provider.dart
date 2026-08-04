@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/market_regime.dart';
+import '../../../core/models/mtf_structure.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 
 /// Phase RISK: Account Capital Protection & Hard Emergency Kill-Switch --
@@ -29,6 +30,23 @@ final emergencyHaltStatusProvider = Provider<EmergencyHaltStatus?>((ref) {
 /// Grid Suggestion.
 final marketRegimeStatusProvider = Provider<MarketRegimeStatus?>((ref) {
   return ref.watch(dashboardProvider.select((s) => s.marketRegime));
+});
+
+/// Multi-Timeframe Structure & POI Engine: the selected account's latest
+/// MTF_STRUCTURE broadcast (see mt5_ea/MtfStructureAnalyzer.mqh), null until
+/// the EA's first structural reading. Backs the Structure Map screen.
+///
+/// Advisory only -- unlike [marketRegimeStatusProvider], nothing derived
+/// from this gates or pre-fills a trade.
+final mtfStructureProvider = Provider<MtfStructureMap?>((ref) {
+  return ref.watch(dashboardProvider.select((s) => s.mtfStructure));
+});
+
+/// The bridge's STRUCTURE_SNAPSHOT reply, carrying its own availability and
+/// freshness verdict alongside the map. Pull-based: only changes in response
+/// to a GET_STRUCTURE_SNAPSHOT the app sent.
+final structureSnapshotProvider = Provider<MtfStructureSnapshot?>((ref) {
+  return ref.watch(dashboardProvider.select((s) => s.structureSnapshot));
 });
 
 /// Backs the mobile UI header's "PANIC: CLOSE ALL POSITIONS" button.

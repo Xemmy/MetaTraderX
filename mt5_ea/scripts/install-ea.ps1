@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
   Installs BridgeEA.mq5 (and its StrategyXGrid.mqh / StrategyZ_VWAP.mqh /
-  StrategyEnvelopes.mqh / BasketManager.mqh / MarketRegimeAnalyzer.mqh
+  StrategyEnvelopes.mqh / BasketManager.mqh / MarketRegimeAnalyzer.mqh /
+  MtfStructureAnalyzer.mqh
   includes) into a MetaTrader 5 terminal's Experts folder, and optionally
   compiles it via MetaEditor's command line.
 
@@ -9,7 +10,8 @@
   Auto-detects installed MetaTrader 5 terminal data folders under
   %APPDATA%\MetaQuotes\Terminal\*\MQL5\Experts and copies BridgeEA.mq5 --
   plus StrategyXGrid.mqh, StrategyZ_VWAP.mqh, StrategyEnvelopes.mqh,
-  BasketManager.mqh and MarketRegimeAnalyzer.mqh, which it #includes and
+  BasketManager.mqh, MarketRegimeAnalyzer.mqh and MtfStructureAnalyzer.mqh,
+  which it #includes and
   will not compile without -- into the one you pick (or the only one found).
   Compilation still requires MetaEditor -- pass -MetaEditorPath to have this
   script invoke it for you, or leave it out and compile manually (open
@@ -61,7 +63,8 @@ function Write-Warn {
 $eaRoot = Split-Path -Parent $PSScriptRoot
 $sourceFile = Join-Path $eaRoot "BridgeEA.mq5"
 # StrategyXGrid.mqh, StrategyZ_VWAP.mqh, StrategyEnvelopes.mqh,
-# BasketManager.mqh and MarketRegimeAnalyzer.mqh are #include'd by
+# BasketManager.mqh, MarketRegimeAnalyzer.mqh and MtfStructureAnalyzer.mqh
+# are #include'd by
 # BridgeEA.mq5 -- they have to sit next to it in the terminal's Experts
 # folder too, or the includes (and therefore the whole compile) fail. A
 # missing include here is fatal to the whole compile pass and manifests as a
@@ -73,7 +76,8 @@ $includeFiles = @(
     (Join-Path $eaRoot "StrategyZ_VWAP.mqh"),
     (Join-Path $eaRoot "StrategyEnvelopes.mqh"),
     (Join-Path $eaRoot "BasketManager.mqh"),
-    (Join-Path $eaRoot "MarketRegimeAnalyzer.mqh")
+    (Join-Path $eaRoot "MarketRegimeAnalyzer.mqh"),
+    (Join-Path $eaRoot "MtfStructureAnalyzer.mqh")
 )
 
 if (-not (Test-Path $sourceFile)) {

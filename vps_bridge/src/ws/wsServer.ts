@@ -19,6 +19,9 @@ import type {
   DeployStrategyZVwapPayload,
   ExecuteOrderPayload,
   GetRegimeSnapshotPayload,
+  GetStructureSnapshotPayload,
+  MtfPoi,
+  MtfStructurePayload,
   MarketRegimePayload,
   MarketWatchSymbolsBroadcast,
   MarketWatchSymbolsPayload,
@@ -30,6 +33,7 @@ import type {
 } from "../schemas/types";
 import { symbolCatalog, withResolvedSymbol } from "../utils/symbolMapper";
 import { recommendStrategy } from "../analysis/strategyRecommender";
+import { buildStructureSnapshot } from "../analysis/structureSnapshot";
 import { computeSymbolExposure, type ExposurePosition, type SymbolExposureMeta } from "../analysis/symbolExposure";
 import {
   checkGridRisk,
@@ -44,6 +48,29 @@ import { isOverridden } from "../risk/overridableGuards";
 import { ZVwapConsecutiveLossGuard } from "../risk/zVwapRiskGuard";
 
 const logger = createLogger("wss");
+
+// Allowed vocabularies for the EA-originated MTF_STRUCTURE frame. Kept as
+// explicit sets rather than trusting the payload's own strings, so a future
+// EA build emitting an unrecognized bias is dropped at the boundary instead
+// of reaching the app as a state its enums can't represent.
+const STRUCTURE_PRESETS = new Set(["SWING", "INTRADAY", "SCALP"]);
+const MACRO_BIASES = new Set(["RANGE_COMPRESSION", "EXPANSION", "UNKNOWN"]);
+const SWING_BIASES = new Set(["CONSOLIDATION", "NEUTRAL", "UNKNOWN"]);
+const ENTRY_BIASES = new Set(["SWEEP_REVERT", "NEUTRAL", "UNKNOWN"]);
+const POI_KINDS = new Set([
+  "SESSION_SWEEP_HIGH",
+  "SESSION_SWEEP_LOW",
+  "MID_RANGE_EQUILIBRIUM",
+  "HTF_SUPPORT_DEMAND",
+  "HTF_RESISTANCE_SUPPLY",
+]);
+
+/**
+ * The EA emits at most 5 (MTF_POI_MAX). The extra headroom absorbs a future
+ * POI kind without a bridge change, while still bounding what a malformed or
+ * runaway build can push into the connect-time replay burst.
+ */
+const MAX_RELAYED_POIS = 8;
 
 interface ClientState {
   id: string;
@@ -155,6 +182,24 @@ export class WsRelayServer {
    * by the DEPLOY_STRATEGY_X handler below via checkMarketRegimeForGrid.
    */
   private readonly lastMarketRegimeByAccount = new Map<string, MarketRegimePayload>();
+
+  /**
+   * Latest *periodic* MTF_STRUCTURE per account_id (Multi-Timeframe Structure
+   * & POI Engine), replayed to newly connecting clients same as
+   * ACCOUNT_INFO/MARKET_REGIME so the Structure Map screen isn't blank until
+   * the EA's next scheduled broadcast.
+   *
+   * Two things this cache is deliberately NOT:
+   *
+   *   - It is not consulted by any guard. Unlike lastMarketRegimeByAccount,
+   *     which checkMarketRegimeForGrid gates DEPLOY_STRATEGY_X on, nothing
+   *     reads this to allow or block a trade. Keep it that way.
+   *   - It does not hold on-demand runs. A REQUEST_STRUCTURE_ANALYSIS answer
+   *     (`onDemand: true`) is one trader inspecting one preset; caching it
+   *     would make every newly connecting client replay that instead of the
+   *     account's default reading. Those frames are relayed, never stored.
+   */
+  private readonly lastMtfStructureByAccount = new Map<string, MtfStructurePayload>();
 
   /**
    * Latest MARKET_WATCH_SYMBOLS per account_id (Dynamic Symbol
@@ -359,6 +404,15 @@ export class WsRelayServer {
       ) {
         this.lastMarketRegimeByAccount.set(accountId, regime as MarketRegimePayload);
       }
+    } else if ((type as string) === "MTF_STRUCTURE") {
+      // Multi-Timeframe Structure & POI Engine: same EA-originated-only
+      // caveat as TICK/BASKET_STATUS/MARKET_REGIME above. Narrowed
+      // defensively rather than trusted, then cached only when it is the
+      // EA's own periodic reading -- see lastMtfStructureByAccount.
+      const structure = this.narrowMtfStructure(payload);
+      if (structure && !structure.onDemand) {
+        this.lastMtfStructureByAccount.set(accountId, structure);
+      }
     } else if ((type as string) === "AUTO_STRATEGY_STATUS") {
       // Dashboard Auto-Strategy toggle: EA-originated only, same
       // EA-broadcast-only caveat as TICK/BASKET_STATUS/MARKET_REGIME above.
@@ -454,6 +508,9 @@ export class WsRelayServer {
     }
     for (const [accountId, payload] of this.lastMarketRegimeByAccount) {
       socket.send(JSON.stringify({ type: "MARKET_REGIME", accountId, payload, timestamp: Date.now() }));
+    }
+    for (const [accountId, payload] of this.lastMtfStructureByAccount) {
+      socket.send(JSON.stringify({ type: "MTF_STRUCTURE", accountId, payload, timestamp: Date.now() }));
     }
     for (const [accountId, payload] of this.lastAutoStrategyStatusByAccount) {
       socket.send(JSON.stringify({ type: "AUTO_STRATEGY_STATUS", accountId, payload, timestamp: Date.now() }));
@@ -579,6 +636,20 @@ export class WsRelayServer {
     // be noise. The reply itself is the acknowledgement.
     if (type === "GET_REGIME_SNAPSHOT") {
       this.sendRegimeSnapshot(socket, clientId, envelope.payload as GetRegimeSnapshotPayload, accountId, accountBalance);
+      return;
+    }
+
+    // Multi-Timeframe Structure & POI Engine, cached read half. Same stance
+    // as GET_REGIME_SNAPSHOT above in every respect: answered from this
+    // bridge's own cache, handled before the risk guards because it places
+    // nothing, and answered with a STRUCTURE_SNAPSHOT frame instead of an
+    // ACK so it doesn't surface as order feedback.
+    //
+    // Its sibling REQUEST_STRUCTURE_ANALYSIS is deliberately absent here: a
+    // re-run on a different timeframe preset reads bars this bridge has never
+    // seen, so it falls through to relay.ts and reaches the EA.
+    if (type === "GET_STRUCTURE_SNAPSHOT") {
+      this.sendStructureSnapshot(socket, clientId, envelope.payload as GetStructureSnapshotPayload, accountId);
       return;
     }
 
@@ -845,6 +916,100 @@ export class WsRelayServer {
   private resolveImplicitRegimeAccountId(): string | undefined {
     const ids = [...this.lastMarketRegimeByAccount.keys()];
     return ids.length === 1 ? ids[0] : undefined;
+  }
+
+  /**
+   * Builds and sends the one-shot STRUCTURE_SNAPSHOT reply to a
+   * GET_STRUCTURE_SNAPSHOT. Point-to-point to the asking socket only, same
+   * reasoning as [sendRegimeSnapshot]: it answers one client's question about
+   * one symbol, and is meaningless to clients looking at another.
+   *
+   * Answered *instead of* the usual ACK, because the app renders every ACK as
+   * order feedback and a background analysis read must not look like a
+   * submitted trade.
+   */
+  private sendStructureSnapshot(
+    socket: WebSocket,
+    clientId: string,
+    payload: GetStructureSnapshotPayload,
+    accountId: string | undefined
+  ): void {
+    const resolvedAccountId = accountId ?? this.resolveImplicitStructureAccountId();
+    const snapshot = buildStructureSnapshot({
+      requestedSymbol: payload.symbol,
+      structure: resolvedAccountId ? this.lastMtfStructureByAccount.get(resolvedAccountId) : undefined,
+    });
+
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(
+        JSON.stringify({
+          type: "STRUCTURE_SNAPSHOT",
+          accountId: resolvedAccountId,
+          payload: snapshot,
+          timestamp: Date.now(),
+        })
+      );
+    }
+    logger.debug("Answered GET_STRUCTURE_SNAPSHOT", {
+      clientId,
+      accountId: resolvedAccountId,
+      symbol: payload.symbol,
+      available: snapshot.available,
+      preset: snapshot.preset,
+    });
+  }
+
+  /** Same single-account convenience as [resolveImplicitRegimeAccountId], keyed on which terminals have reported a structural map. */
+  private resolveImplicitStructureAccountId(): string | undefined {
+    const ids = [...this.lastMtfStructureByAccount.keys()];
+    return ids.length === 1 ? ids[0] : undefined;
+  }
+
+  /**
+   * Defensively narrows an EA-originated MTF_STRUCTURE before it is cached.
+   * Returns undefined when the frame doesn't hold up, so a malformed payload
+   * degrades to "no reading" rather than poisoning the cache and, through the
+   * replay loop, every future client connection.
+   *
+   * The POI list is filtered rather than rejected wholesale -- one unusable
+   * entry shouldn't discard four good levels -- and length-clamped so a
+   * runaway EA build can't turn the connect-time replay burst into a flood.
+   */
+  private narrowMtfStructure(payload: unknown): MtfStructurePayload | undefined {
+    const s = payload as Partial<MtfStructurePayload> | undefined;
+    if (
+      typeof s?.symbol !== "string" ||
+      typeof s.timestamp !== "number" ||
+      !STRUCTURE_PRESETS.has(s.preset as string) ||
+      !MACRO_BIASES.has(s.macroBias as string) ||
+      !SWING_BIASES.has(s.swingBias as string) ||
+      !ENTRY_BIASES.has(s.entryBias as string)
+    ) {
+      return undefined;
+    }
+
+    // `unknown[]`, not the declared MtfPoi[]: this frame came off the wire
+    // from the EA, so the static type is an expectation rather than a fact.
+    const rawPois: unknown[] = Array.isArray(s.pois) ? s.pois : [];
+    const pois: MtfPoi[] = [];
+    for (const raw of rawPois) {
+      if (typeof raw !== "object" || raw === null) continue;
+      const poi = raw as Record<string, unknown>;
+      if (!POI_KINDS.has(poi.kind as string)) continue;
+      if (typeof poi.price !== "number" || typeof poi.distancePips !== "number") continue;
+      if (poi.side !== "ABOVE" && poi.side !== "BELOW" && poi.side !== "AT") continue;
+      pois.push({
+        kind: poi.kind as MtfPoi["kind"],
+        timeframe: typeof poi.timeframe === "string" ? poi.timeframe : "",
+        price: poi.price,
+        side: poi.side,
+        distancePips: poi.distancePips,
+        near: poi.near === true,
+      });
+      if (pois.length >= MAX_RELAYED_POIS) break;
+    }
+
+    return { ...(s as MtfStructurePayload), pois, poiCount: pois.length };
   }
 
   /**
