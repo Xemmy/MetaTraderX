@@ -30,7 +30,9 @@
 //   {"type":"DEPLOY_STRATEGY_X","payload":{"deployId":"...","symbol":"...",
 //    "direction":"BUY"|"SELL","rangeStart":N,"rangeEnd":N,"gridLevels":N,
 //    "outerSL":N,"totalRiskPercent":N,"tp1":N,"tp2":N,"tp3":N,
-//    "is_dormant":true|false}}
+//    "is_dormant":true|false,"gridTpPercent":N,"gridTrailArmPercent":N,
+//    "gridTrailGiveBackPercent":N,"gridCycles":N,"autoRecenter":true|false}}
+// (the last five are the Scalp Grid profit cycle -- see its own section below)
 //
 // Distance-Aware Grid Deployment Guard (is_dormant): bridge-injected only,
 // never sent by the app directly -- vps_bridge/src/ws/wsServer.ts sets it
@@ -165,9 +167,99 @@
 // assumes fewer than InpGridMagicOffset/10 tranche groups (g_groupSeq) are
 // ever open across the EA's lifetime, which holds comfortably in practice.
 //
+// SCALP GRID PROFIT CYCLE (gridTpPercent / gridTrailArmPercent +
+// gridTrailGiveBackPercent / gridCycles / autoRecenter -- all optional, all
+// off when absent, so a deploy that omits them behaves exactly as it did
+// before this existed). Everything above exits per leg: a bucket TP price the
+// broker enforces, the shared outerSL, Runner Isolation harvesting the worst
+// entries. This exits on what the grid is worth AS A WHOLE, which is the one
+// thing none of them can express -- a cycle can bank a net win while several
+// legs are still underwater.
+//
+//   Target      -- close every leg of THIS grid once ComputeGridFloatingProfit
+//                  (the per-grid twin of BasketManager's
+//                  ComputeBasketFloatingProfit: P&L + swap + commission)
+//                  reaches gridTpPercent of balance. Scoped to one gridId,
+//                  unlike SET_BASKET_TARGET, which measures every position the
+//                  EA owns and flattens all of them via NukeAll.
+//   Give-back   -- arm once peak profit clears gridTrailArmPercent of balance,
+//                  then close when the grid hands back gridTrailGiveBackPercent
+//                  of that peak. Same high-water shape as
+//                  BasketEquityTrailManager, but per grid and as a percent of
+//                  peak rather than a fixed money give-back, so the allowance
+//                  scales with how good the cycle got.
+//
+// Both percents are resolved to money against AccountInfoDouble(ACCOUNT_BALANCE)
+// at the START OF EVERY CYCLE (ResolveGridCycleTargets), not once at deploy:
+// the balance moves as cycles bank, and a target expressed as a percent has to
+// move with it.
+//
+// Evaluated by GridProfitUpdate on OnTimer's InpChandelierCheckSec cadence,
+// right after RunnerIsolationUpdate -- not per tick.
+//
+// The cycle close is a three-phase state machine, because closes are async
+// (ClosePositionAsync/OrderSendAsync return long before the server acts) and
+// re-arming a grid whose magics are still in use would mix two cycles'
+// bookkeeping together:
+//   1. BeginGridCycleClose latches closingCycle + the reason, cancels this
+//      grid's pendings, deactivates its staggered queues, and orders its legs
+//      closed.
+//   2. Every later sweep retries the stragglers (same retry-next-sweep pattern
+//      Runner Isolation and SET_TIME_EXIT_RULE use) until GridIsEmpty reports
+//      zero positions AND zero pendings under this grid's magics. A close that
+//      is still stuck after InpGridCycleCloseTimeoutSec gives up and disarms
+//      recycling rather than looping forever against a rejecting broker.
+//   3. The cycle is counted, GRID_CYCLE is broadcast, and -- if cycles remain,
+//      the kill-switch hasn't latched, and InpMaxGridCycles allows it -- the
+//      grid is re-armed via RecycleGrid.
+//
+// closingCycle is set ONLY by BeginGridCycleClose, and that is the entire
+// mechanism separating a banked cycle from every other way a grid can empty.
+// Legs stopping out at outerSL, a manual CLOSE_ALL/NUKE_ALL, and the equity
+// kill-switch all leave the flag false, so none of them produces a GRID_CYCLE
+// or triggers a redeploy. The EA cannot reliably reconstruct "why did this
+// grid go flat" after the fact, so it never tries -- it only ever recognises
+// the closes it ordered itself.
+//
+// RecycleGrid re-arms through ArmDormantGrid rather than calling
+// PlaceGridLevels directly, which is the point: DormantGridUpdate (OnTick,
+// already gated behind g_AutoStrategyActive) sees price touching the freshly
+// anchored range on the next tick, re-checks ADX against
+// InpRegimeAdxTrendThreshold, and activates through the same
+// ActivateDormantGrid -> PlaceGridLevels path a first deploy uses. So every
+// recycle inherits the auto-strategy gate, the trend re-check, and the "trend
+// still active" GRID_WARNING for free, with no second entry path to keep in
+// sync.
+//
+// autoRecenter slides the ladder onto the live tick -- at deploy (the
+// re-anchor block in HandleDeployStrategyX) and again at each recycle
+// (DeriveAnchoredRange) -- while preserving the range width and outer-SL
+// offset exactly as sent. Position is re-derived; shape never is. Two reasons:
+// per-level lot size is driven by |levelPrice - outerSL|, so a rigid
+// translation keeps the margin estimate the bridge already approved honest;
+// and re-deriving the width from live volatility would silently discard
+// whatever the trader hand-tuned in the app. The accepted cost is that across
+// a long recycle chain the original width can drift out of step with current
+// volatility -- predictable risk per cycle is worth more, and a trader who
+// wants a new width redeploys.
+//
+// NOTE the bridge's guards (checkGridRisk, checkGridMarginRequirement,
+// checkMarketRegimeForGrid, checkDailyLossLimit) run ONCE, when the deploy
+// payload arrives. They do not see recycles. What bounds a recycling grid is
+// local: InpMaxGridCycles, the per-activation ADX re-check above,
+// g_AutoStrategyActive, and CheckEquityKillSwitch's peak-equity floor.
+//
+// Wire format (EA -> bridge -> app only, broadcast-only like MARKET_REGIME --
+// see vps_bridge/src/schemas/types.ts's GridCyclePayload):
+//   {"type":"GRID_CYCLE","payload":{"deployId":"...","gridId":N,"cycle":N,
+//    "cyclesTotal":N,"reason":"TARGET"|"TRAIL","realizedProfit":N,
+//    "peakProfit":N,"cyclesRemaining":N,"timestamp":N}}
+//
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*,
 // SendTradeUpdate, NormalizePrice, NormalizeVolume, CalculateLotSize,
-// GetFillingMode, IsOurMagic, PipsToPoints, PipSize, RecordPendingEntrySubmit,
+// GetFillingMode, IsOurMagic, GetPositionCommission, ClosePositionAsync,
+// SendLine, BuildEnvelope, JsonEscape, EpochMillis, g_emergencyHalt,
+// PipsToPoints, PipSize, RecordPendingEntrySubmit,
 // TakePendingEntryLatency, TakePendingCloseLatency, EALog (InpProductionMode-
 // gated diagnostic logging), and g_AutoStrategyActive (Dashboard
 // Auto-Strategy toggle -- StaggeredQueueUpdate is only called while it's
@@ -187,6 +279,9 @@ input double InpGridTP1ClosePct     = 50.0;         // % of this grid's remainin
 input double InpRunnerProtectPct    = 33.0;         // Runner Isolation: % of a grid's best legs (highest floating P&L/lot) never harvested
 input double InpRunnerBufferPips    = 1.0;          // Runner Isolation: pips past fee-inclusive breakeven a worst leg must recover before it's harvested
 input int    InpMaxZoneRearms       = 3;            // Zone Exhaustion Guard: total TP wins allowed at one grid level before it stops re-arming ("Last Trade Trap" cap)
+input int    InpMaxGridCycles       = 10;           // Scalp Grid: hard local ceiling on total cycles per deploy, independent of the payload's gridCycles (CLAUDE.md-style cap, mirrors InpMaxGridLevels)
+input double InpMaxGridTpPercent    = 5.0;          // Scalp Grid: hard local ceiling on gridTpPercent/gridTrailArmPercent, independent of the payload
+input int    InpGridCycleCloseTimeoutSec = 60;      // Scalp Grid: stop retrying a cycle close after this long and disarm recycling for that grid (never loop forever against a rejecting broker)
 
 input group "=== Staggered / TWAP Execution Engine ==="
 input double InpTotalVolume            = 0.50;  // hard cap (lots) on any single staggered market entry's total volume (CLAUDE.md-style position-size cap, mirrors InpMaxLotCap) -- e.g. 0.50 lots sliced into InpSliceCount=5 clips of 0.10 each
@@ -227,7 +322,56 @@ struct GridDeployInfo
    double dormantUpper;
    double dormantTotalRiskPercent;
    bool   dormantTriggerWarned; // latches so the "still active" warning fires once per touch, not every tick it stays touched
+
+   // --- Scalp Grid profit cycle (see this file's header comment) ----------
+   // Config as sent, already clamped to the InpMaxGrid* ceilings at deploy.
+   // 0 means "that exit is disabled", the same absent-==-0 convention tp1/2/3
+   // use, so a deploy carrying none of these behaves exactly as it did before
+   // this feature existed.
+   double tpPercent;          // close the grid when its own floating P&L reaches this % of balance
+   double trailArmPercent;    // peak P&L (% of balance) at which the give-back lock arms
+   double trailGiveBackPct;   // % of that peak given back that closes the grid
+
+   // Money equivalents of the two percents above, re-resolved from
+   // AccountInfoDouble(ACCOUNT_BALANCE) at the start of every cycle so a
+   // target means the same thing on cycle 5 as it did on cycle 1.
+   double cycleTargetMoney;
+   double cycleArmMoney;
+
+   double peakProfit;         // high-water floating P&L for this cycle -- what trailGiveBackPct trails
+   bool   trailArmed;         // peakProfit has cleared cycleArmMoney at least once this cycle
+
+   int    cyclesRemaining;    // recycles still allowed after the current cycle; 0 = this is the last one
+   int    cyclesDone;         // cycles completed so far, for the GRID_CYCLE broadcast and the InpMaxGridCycles ceiling
+   int    cyclesTotal;        // what the deploy was armed for, held separately rather than derived from the two counters above (they move at different moments, and a guard can zero cyclesRemaining early)
+   bool   autoRecenter;       // slide the ladder onto the live tick at deploy and at each recycle
+
+   // Ladder geometry captured at deploy, replayed on every recycle. Width and
+   // SL offset are preserved rather than recomputed: they're what drive
+   // per-level lot size (slDistance = |levelPrice - outerSL|), so translating
+   // the ladder keeps risk and margin per cycle predictable -- and keeps
+   // whatever the trader hand-tuned in the app intact.
+   double cycleWidth;         // |hi - lo| of the ladder
+   double cycleSlOffset;      // |outerSL - far edge|, i.e. how far past the ladder the shared stop sits
+   double cycleRiskPercent;   // totalRiskPercent, replayed into PlaceGridLevels each cycle
+
+   // Cycle-close state machine. closingCycle is set ONLY by
+   // BeginGridCycleClose, which is the entire mechanism keeping a stop-out
+   // sweep, a manual CLOSE_ALL/NUKE_ALL, or the equity kill-switch from ever
+   // being mistaken for a banked cycle and triggering a redeploy.
+   bool     closingCycle;
+   int      closeReason;      // GRID_CLOSE_REASON_* -- meaningful only while closingCycle is true
+   double   closeProfit;      // the grid's P&L on the sweep that ordered the close, reported as the cycle's result
+   double   closePeak;        // peakProfit at that same moment (peakProfit itself is reset for the next cycle)
+   datetime closeStartedAt;   // for the InpGridCycleCloseTimeoutSec giveup
 };
+
+//--- Why a cycle ended, as reported on GRID_CYCLE. Only these two ever
+// produce a broadcast or allow a recycle; every other way a grid can empty
+// leaves closingCycle false and simply ends the deploy. ------------------
+#define GRID_CLOSE_REASON_NONE   0
+#define GRID_CLOSE_REASON_TARGET 1
+#define GRID_CLOSE_REASON_TRAIL  2
 
 GridDeployInfo g_gridDeploys[];
 int            g_gridSeq = 0;
@@ -247,6 +391,16 @@ struct GridLevel
    int    rearm_count;   // total TP wins at this level so far, including the very first fill
    int    max_rearms;    // from InpMaxZoneRearms at registration time
    bool   is_exhausted;  // true once rearm_count reached max_rearms -- no further order is placed here
+
+   // Retirement flag rather than array removal. A Scalp Grid recycle re-runs
+   // PlaceGridLevels for the same gridId, and RegisterGridLevel appends
+   // unconditionally -- without this, the previous cycle's entry would still
+   // be the first (hi) match for FindGridLevel and would shadow the new one
+   // with its stale rearm_count/is_exhausted. Flagged rather than compacted
+   // to match how StaggeredQueue retires its entries, and to avoid the
+   // index-invalidation hazards of shrinking a dynamic array mid-sweep.
+   // Growth is bounded by InpMaxGridLevels * InpMaxGridCycles per deploy.
+   bool   active;
 };
 
 GridLevel g_gridLevels[];
@@ -307,6 +461,18 @@ void HandleDeployStrategyX(const string &payloadJson)
    bool isDormant = false;
    JsonExtractBool(payloadJson, "is_dormant", isDormant);
 
+   // Scalp Grid profit cycle -- all optional, absent == 0/false == disabled.
+   // Note there is no JsonExtractInt: gridCycles comes through
+   // JsonExtractNumber and is rounded, same as gridLevels above.
+   double gridTpPercent = 0, gridTrailArmPercent = 0, gridTrailGiveBackPercent = 0, gridCyclesField = 0;
+   JsonExtractNumber(payloadJson, "gridTpPercent", gridTpPercent);
+   JsonExtractNumber(payloadJson, "gridTrailArmPercent", gridTrailArmPercent);
+   JsonExtractNumber(payloadJson, "gridTrailGiveBackPercent", gridTrailGiveBackPercent);
+   bool hasCycles = JsonExtractNumber(payloadJson, "gridCycles", gridCyclesField);
+   int  gridCycles = hasCycles ? (int)MathRound(gridCyclesField) : 1;
+   bool autoRecenter = false;
+   JsonExtractBool(payloadJson, "autoRecenter", autoRecenter);
+
    if(!hasDeployId)
    {
       Print("BridgeEA: DEPLOY_STRATEGY_X missing deployId, cannot report status, discarding: ", payloadJson);
@@ -357,6 +523,18 @@ void HandleDeployStrategyX(const string &payloadJson)
    if(totalRiskPercent <= 0 || totalRiskPercent > 100)
    {
       Print("BridgeEA: rejecting grid deploy ", deployId, " - invalid totalRiskPercent");
+      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      return;
+   }
+
+   // A give-back percent outside (0, 100) can never describe "gave back this
+   // much of the peak" -- 0 would fire the instant the lock armed, 100+ can
+   // never be reached while the grid is still worth anything. Rejected rather
+   // than clamped: unlike the percent-of-balance ceilings, there is no
+   // safe-by-construction value to silently substitute here.
+   if(gridTrailGiveBackPercent != 0 && (gridTrailGiveBackPercent <= 0 || gridTrailGiveBackPercent >= 100))
+   {
+      Print("BridgeEA: rejecting grid deploy ", deployId, " - gridTrailGiveBackPercent must be between 0 and 100 exclusive");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -438,9 +616,52 @@ void HandleDeployStrategyX(const string &payloadJson)
       return;
    }
 
+   // Scalp Grid ladder re-anchoring: slide the WHOLE geometry -- both range
+   // edges, the shared outerSL, and every TP bucket price -- onto the live
+   // tick, so the near edge sits at the current price however long the
+   // payload spent in flight.
+   //
+   // A rigid translation on purpose. Every check above compares two of these
+   // quantities to each other (outerSL against lo/hi, each TP against its
+   // bucket's price span), and adding one delta to all of them preserves each
+   // of those inequalities exactly -- so nothing validated above can be
+   // invalidated here, and none of it needs re-checking. It also leaves the
+   // range width and SL distance untouched, which is what keeps per-level lot
+   // sizing (slDistance = |levelPrice - outerSL|) and therefore the bridge's
+   // already-approved margin estimate honest.
+   //
+   // The near edge is the one at market: hi for a BUY ladder hanging below
+   // the ask, lo for a SELL ladder standing above the bid.
+   if(autoRecenter)
+   {
+      double anchorNow = isBuySide ? tick.ask : tick.bid;
+      double delta     = anchorNow - (isBuySide ? hi : lo);
+      // outerSL is the only quantity a translation could push non-positive
+      // (an instrument trading near zero); everything else stays valid by
+      // construction. Bail rather than submit a stop of 0, which would be a
+      // "no SL" order (CLAUDE.md).
+      if(outerSL + delta <= 0)
+      {
+         Print("BridgeEA: rejecting grid deploy ", deployId, " - autoRecenter would move outerSL to/below zero");
+         SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+         return;
+      }
+      lo      += delta;
+      hi      += delta;
+      outerSL += delta;
+      if(hasTp1) tp1 += delta;
+      if(hasTp2) tp2 += delta;
+      if(hasTp3) tp3 += delta;
+      PrintFormat("BridgeEA: grid deploy %s re-anchored by %s onto the live %s (width and SL offset unchanged)",
+                  deployId, DoubleToString(delta, (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS)),
+                  isBuySide ? "ask" : "bid");
+   }
+
    int gridId = ++g_gridSeq;
    RegisterGridDeploy(gridId, deployId, symbolName, gridLevels, hasTp1 ? tp1 : 0, hasTp2 ? tp2 : 0, hasTp3 ? tp3 : 0,
                        isBuySide, outerSL);
+   ArmGridProfitCycle(FindGridDeploy(gridId), gridTpPercent, gridTrailArmPercent, gridTrailGiveBackPercent,
+                       gridCycles, autoRecenter, lo, hi, outerSL, isBuySide, totalRiskPercent);
 
    if(isDormant)
    {
@@ -794,6 +1015,87 @@ void RegisterGridDeploy(int gridId, string deployId, string symbolName, int grid
    g_gridDeploys[n].outerSL       = outerSL;
    g_gridDeploys[n].isDormant = false;
    g_gridDeploys[n].dormantTriggerWarned = false;
+
+   // Scalp Grid profit cycle: every field explicitly off, so a deploy that
+   // carries none of the new payload fields is byte-for-byte the old
+   // behaviour. HandleDeployStrategyX overwrites these via
+   // ArmGridProfitCycle only when the payload actually asked for them.
+   g_gridDeploys[n].tpPercent        = 0;
+   g_gridDeploys[n].trailArmPercent  = 0;
+   g_gridDeploys[n].trailGiveBackPct = 0;
+   g_gridDeploys[n].cycleTargetMoney = 0;
+   g_gridDeploys[n].cycleArmMoney    = 0;
+   g_gridDeploys[n].peakProfit       = 0;
+   g_gridDeploys[n].trailArmed       = false;
+   g_gridDeploys[n].cyclesRemaining  = 0;
+   g_gridDeploys[n].cyclesDone       = 0;
+   g_gridDeploys[n].cyclesTotal      = 1;
+   g_gridDeploys[n].autoRecenter     = false;
+   g_gridDeploys[n].cycleWidth       = 0;
+   g_gridDeploys[n].cycleSlOffset    = 0;
+   g_gridDeploys[n].cycleRiskPercent = 0;
+   g_gridDeploys[n].closingCycle     = false;
+   g_gridDeploys[n].closeReason      = GRID_CLOSE_REASON_NONE;
+   g_gridDeploys[n].closeProfit      = 0;
+   g_gridDeploys[n].closePeak        = 0;
+   g_gridDeploys[n].closeStartedAt   = 0;
+}
+
+//+------------------------------------------------------------------+
+//| Latches a deploy's Scalp Grid config onto its GridDeployInfo and   |
+//| resolves the first cycle's money targets. Percents are clamped to  |
+//| the EA's own InpMaxGridTpPercent/InpMaxGridCycles here rather than |
+//| rejected: the bridge schema already bounded them, and these local  |
+//| ceilings exist to be the stricter backstop when the bridge is out  |
+//| of date or bypassed -- silently trading a smaller target is safe,  |
+//| refusing the whole deploy over it is not.                          |
+//+------------------------------------------------------------------+
+void ArmGridProfitCycle(int gi, double tpPercent, double trailArmPercent, double trailGiveBackPct,
+                         int cycles, bool autoRecenter, double lo, double hi, double outerSL,
+                         bool isBuySide, double totalRiskPercent)
+{
+   double maxPct = MathMax(0.0, InpMaxGridTpPercent);
+   g_gridDeploys[gi].tpPercent        = MathMax(0.0, MathMin(tpPercent, maxPct));
+   g_gridDeploys[gi].trailArmPercent  = MathMax(0.0, MathMin(trailArmPercent, maxPct));
+   g_gridDeploys[gi].trailGiveBackPct = MathMax(0.0, MathMin(trailGiveBackPct, 100.0));
+   g_gridDeploys[gi].autoRecenter     = autoRecenter;
+
+   // cyclesRemaining counts the recycles AFTER the current one, so a
+   // one-shot deploy (cycles == 1) leaves it at 0. Both the payload's own
+   // count and InpMaxGridCycles bound it.
+   int cappedCycles = (int)MathMax(1, MathMin(cycles, InpMaxGridCycles));
+   g_gridDeploys[gi].cyclesRemaining  = cappedCycles - 1;
+   g_gridDeploys[gi].cyclesDone       = 0;
+   g_gridDeploys[gi].cyclesTotal      = cappedCycles;
+
+   // Ladder geometry, replayed verbatim on every recycle. The far edge is
+   // the one outerSL sits beyond -- lo for a BUY, hi for a SELL.
+   g_gridDeploys[gi].cycleWidth       = MathAbs(hi - lo);
+   g_gridDeploys[gi].cycleSlOffset    = isBuySide ? MathAbs(lo - outerSL) : MathAbs(outerSL - hi);
+   g_gridDeploys[gi].cycleRiskPercent = totalRiskPercent;
+
+   ResolveGridCycleTargets(gi);
+}
+
+//+------------------------------------------------------------------+
+//| Converts this grid's percent-of-balance targets into money for the |
+//| cycle that is about to start, and clears the previous cycle's      |
+//| high-water state. Re-run at the start of EVERY cycle, deliberately: |
+//| the balance moves as cycles bank, and a target expressed as a       |
+//| percent has to move with it. Uses AccountInfoDouble(ACCOUNT_BALANCE)|
+//| -- the same source CalculateLotSize sizes legs from, so targets and |
+//| sizing never disagree about what the account is worth.              |
+//+------------------------------------------------------------------+
+void ResolveGridCycleTargets(int gi)
+{
+   double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+   if(balance <= 0)
+      balance = 0; // no balance reading -> both targets resolve to 0, i.e. disabled, rather than to a garbage figure
+
+   g_gridDeploys[gi].cycleTargetMoney = balance * (g_gridDeploys[gi].tpPercent / 100.0);
+   g_gridDeploys[gi].cycleArmMoney    = balance * (g_gridDeploys[gi].trailArmPercent / 100.0);
+   g_gridDeploys[gi].peakProfit       = 0;
+   g_gridDeploys[gi].trailArmed       = false;
 }
 
 //+------------------------------------------------------------------+
@@ -825,6 +1127,10 @@ void ActivateDormantGrid(int gi, const MqlTick &tick)
    g_gridDeploys[gi].isDormant = false;
    PrintFormat("BridgeEA: grid %d (%s) activated - price reached the dormant range and ADX dropped below %.1f",
                g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId, InpRegimeAdxTrendThreshold);
+   // Retire any level state left over from a previous Scalp Grid cycle
+   // before PlaceGridLevels appends this cycle's. A no-op on a first
+   // activation, which has nothing to retire.
+   PurgeGridLevels(g_gridDeploys[gi].gridId);
    PlaceGridLevels(g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId, g_gridDeploys[gi].symbol,
                     g_gridDeploys[gi].directionBuy, g_gridDeploys[gi].dormantLower, g_gridDeploys[gi].dormantUpper,
                     g_gridDeploys[gi].gridLevels, g_gridDeploys[gi].outerSL, g_gridDeploys[gi].dormantTotalRiskPercent,
@@ -904,7 +1210,7 @@ void SendGridWarning(string deployId, string reason, double adx)
 int FindGridLevel(int gridId, int level)
 {
    for(int i = 0; i < ArraySize(g_gridLevels); i++)
-      if(g_gridLevels[i].gridId == gridId && g_gridLevels[i].level_id == level)
+      if(g_gridLevels[i].active && g_gridLevels[i].gridId == gridId && g_gridLevels[i].level_id == level)
          return i;
    return -1;
 }
@@ -921,6 +1227,23 @@ void RegisterGridLevel(int gridId, int level, double priceLevel, double lots, do
    g_gridLevels[n].rearm_count  = 0;
    g_gridLevels[n].max_rearms   = InpMaxZoneRearms;
    g_gridLevels[n].is_exhausted = false;
+   g_gridLevels[n].active       = true;
+}
+
+//+------------------------------------------------------------------+
+//| Retires every tracked level of one grid (see GridLevel.active).   |
+//| Called before any re-placement of a grid's levels -- a Scalp Grid |
+//| recycle, and (harmlessly, since a first activation has nothing to |
+//| retire) a Dormant/Pending activation. Zone Exhaustion state is    |
+//| deliberately NOT carried across: a fresh cycle is a fresh deploy  |
+//| as far as the "Last Trade Trap" counter is concerned, the same    |
+//| reset condition a brand-new DEPLOY_STRATEGY_X gets.               |
+//+------------------------------------------------------------------+
+void PurgeGridLevels(int gridId)
+{
+   for(int i = 0; i < ArraySize(g_gridLevels); i++)
+      if(g_gridLevels[i].gridId == gridId)
+         g_gridLevels[i].active = false;
 }
 
 //+------------------------------------------------------------------+
@@ -1054,6 +1377,12 @@ void HandleResetZone(const string &payloadJson)
    int resetCount = 0;
    for(int i = 0; i < ArraySize(g_gridLevels); i++)
    {
+      // Retired entries belong to an earlier Scalp Grid cycle -- their
+      // levels have no live order to return to, so re-arming one would
+      // resurrect a price the current cycle isn't trading (see
+      // GridLevel.active / PurgeGridLevels).
+      if(!g_gridLevels[i].active)
+         continue;
       if(g_gridLevels[i].gridId != gridId)
          continue;
       if(hasLevel && g_gridLevels[i].level_id != targetLevel)
@@ -1144,10 +1473,19 @@ void HandleGridDealTransaction(long magic, ulong dealTicket)
       // either mechanic below.
       bool isGenuineTp = !stillOpen && HistoryDealGetInteger(dealTicket, DEAL_REASON) == DEAL_REASON_TP;
 
+      // A Scalp Grid cycle that is already closing must not grow legs back.
+      // A leg can genuinely hit its own TP in the same moment the cycle-close
+      // sweep is flattening the grid; re-arming that level would put a fresh
+      // pending order into a grid the EA is trying to empty, which stalls
+      // GridIsEmpty until the close times out. The TP1 cascade is suppressed
+      // for the same window -- moving stops and part-closing the worst legs
+      // is meaningless when every leg is on its way out anyway.
+      bool cycleClosing = (gi >= 0 && g_gridDeploys[gi].closingCycle);
+
       // Max Re-Arm Limit Counter & Zone Exhaustion Guard: ANY bucket's
       // genuine TP win counts toward this level's own re-arm cap (unlike
       // the TP1-only trigger below, this isn't gated to bucket 0).
-      if(gi >= 0 && isGenuineTp)
+      if(gi >= 0 && isGenuineTp && !cycleClosing)
          HandleZoneRearm(gridId, level);
 
       // TP1 trigger: only an actual broker-side take-profit fill on a
@@ -1155,7 +1493,7 @@ void HandleGridDealTransaction(long magic, ulong dealTicket)
       // manual closes are excluded (moving the rest of the grid to
       // breakeven and partial-closing its worst legs off the back of a
       // loss, not a win, would be wrong).
-      if(gi >= 0 && isGenuineTp && GridBucketForLevel(level, g_gridDeploys[gi].gridLevels) == 0)
+      if(gi >= 0 && isGenuineTp && !cycleClosing && GridBucketForLevel(level, g_gridDeploys[gi].gridLevels) == 0)
       {
          HandleGridTp1Hit(gridId);
       }
@@ -1306,6 +1644,12 @@ void RunnerIsolationUpdate()
    {
       if(!g_gridDeploys[gi].runnerIsolation)
          continue;
+      // A Scalp Grid cycle that is closing has already ordered every one of
+      // these legs down (BeginGridCycleClose). Harvesting them again here
+      // would put a second close request on positions whose first one is
+      // still in flight.
+      if(g_gridDeploys[gi].closingCycle)
+         continue;
 
       ulong  tickets[];
       double pnlPerLot[];
@@ -1353,6 +1697,479 @@ void RunnerIsolationUpdate()
          if(ClosePositionAsync(tickets[i]))
             EALog(StringFormat("BridgeEA: Runner Isolation harvested leg %I64u of grid %d (floating P&L/lot %.2f, best %d leg(s) protected)",
                         tickets[i], g_gridDeploys[gi].gridId, pnlPerLot[i], protectCount));
+      }
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Scalp Grid profit cycle (see this file's header comment)          |
+//+------------------------------------------------------------------+
+
+//+------------------------------------------------------------------+
+//| One grid's own combined floating profit. Mirrors BasketManager's  |
+//| ComputeBasketFloatingProfit formula for formula (P&L + swap +     |
+//| commission) so "profit" means exactly the same thing whether it's |
+//| measured per grid here or basket-wide there -- the two are        |
+//| reported side by side in the app and must never disagree about    |
+//| what they're counting. The only difference is the filter: this    |
+//| one narrows IsOurMagic down to IsGridMagic plus a matching gridId.|
+//|                                                                   |
+//| `openLegs` comes back from the same pass because the caller needs |
+//| both, and a profit of 0 is ambiguous on its own -- it means "flat"|
+//| for a grid with legs open and "there is nothing here" for a grid  |
+//| that has none. GridProfitUpdate must never confuse the two: a     |
+//| give-back lock measuring an empty grid would read the full drop   |
+//| from peak to zero as a give-back and "bank" a cycle that was       |
+//| actually wiped out by stop-outs.                                  |
+//+------------------------------------------------------------------+
+double ComputeGridFloatingProfit(int gridId, int &openLegs)
+{
+   double total = 0.0;
+   openLegs = 0;
+   int totalPositions = PositionsTotal();
+   for(int i = 0; i < totalPositions; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      long magic = (long)PositionGetInteger(POSITION_MAGIC);
+      if(!IsGridMagic(magic))
+         continue;
+      int legGridId, legLevel;
+      ParseGridMagic(magic, legGridId, legLevel);
+      if(legGridId != gridId)
+         continue;
+
+      openLegs++;
+      total += PositionGetDouble(POSITION_PROFIT);
+      total += PositionGetDouble(POSITION_SWAP);
+      total += GetPositionCommission(ticket);
+   }
+   return total;
+}
+
+//+------------------------------------------------------------------+
+//| Cancels every pending order belonging to ONE grid. Same request   |
+//| shape as BasketManager's CancelAllPendingOrders, narrowed from    |
+//| IsOurMagic to this grid's own magics -- a Scalp Grid cycle must    |
+//| never cancel another grid's resting levels, let alone a tranche    |
+//| group's.                                                           |
+//+------------------------------------------------------------------+
+int CancelGridPendings(int gridId)
+{
+   int cancelled = 0;
+   int total = OrdersTotal();
+   for(int i = 0; i < total; i++)
+   {
+      ulong ticket = OrderGetTicket(i);
+      if(ticket == 0)
+         continue;
+      long magic = (long)OrderGetInteger(ORDER_MAGIC);
+      if(!IsGridMagic(magic))
+         continue;
+      int orderGridId, orderLevel;
+      ParseGridMagic(magic, orderGridId, orderLevel);
+      if(orderGridId != gridId)
+         continue;
+
+      MqlTradeRequest req;
+      MqlTradeResult  res;
+      ZeroMemory(req);
+      ZeroMemory(res);
+      req.action = TRADE_ACTION_REMOVE;
+      req.order  = ticket;
+
+      if(OrderSendAsync(req, res))
+         cancelled++;
+      else
+         EALog(StringFormat("BridgeEA: grid %d cancel-pending submit failed for #%I64u, err=%d", gridId, ticket, GetLastError()));
+   }
+   return cancelled;
+}
+
+//+------------------------------------------------------------------+
+//| Closes every open leg of ONE grid, reusing CollectGridLegsRanked  |
+//| as the per-grid position iterator (its ordering is irrelevant     |
+//| here -- everything goes -- but sharing the collector keeps        |
+//| "belongs to this grid" defined in exactly one place).             |
+//+------------------------------------------------------------------+
+int CloseGridPositions(int gridId)
+{
+   ulong  tickets[];
+   double pnlPerLot[];
+   int count = CollectGridLegsRanked(gridId, tickets, pnlPerLot);
+   int closed = 0;
+   for(int i = 0; i < count; i++)
+      if(ClosePositionAsync(tickets[i]))
+         closed++;
+   return closed;
+}
+
+//+------------------------------------------------------------------+
+//| Deactivates any in-flight staggered/TWAP entry belonging to ONE   |
+//| grid, so no queued slice fires into a cycle that is closing.      |
+//| Same flag-based retirement StaggeredQueueUpdate already uses when |
+//| a queue runs out.                                                  |
+//+------------------------------------------------------------------+
+void ClearGridStaggerQueues(int gridId)
+{
+   for(int i = 0; i < ArraySize(g_staggerQueues); i++)
+   {
+      if(!g_staggerQueues[i].active || g_staggerQueues[i].gridId != gridId)
+         continue;
+      g_staggerQueues[i].active          = false;
+      g_staggerQueues[i].slicesRemaining = 0;
+   }
+}
+
+//+------------------------------------------------------------------+
+//| True when a grid has no open positions AND no pending orders left |
+//| under its magics.                                                  |
+//|                                                                    |
+//| Both halves matter. Closes and cancellations are submitted with    |
+//| OrderSendAsync/ClosePositionAsync, which return long before the    |
+//| server has acted, so "we sent the close" is not "the grid is       |
+//| flat" -- and re-arming a grid whose magics are still in use would  |
+//| mix the old cycle's legs into the new one's bookkeeping.           |
+//+------------------------------------------------------------------+
+bool GridIsEmpty(int gridId)
+{
+   int totalPositions = PositionsTotal();
+   for(int i = 0; i < totalPositions; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      long magic = (long)PositionGetInteger(POSITION_MAGIC);
+      if(!IsGridMagic(magic))
+         continue;
+      int legGridId, legLevel;
+      ParseGridMagic(magic, legGridId, legLevel);
+      if(legGridId == gridId)
+         return false;
+   }
+
+   int totalOrders = OrdersTotal();
+   for(int i = 0; i < totalOrders; i++)
+   {
+      ulong ticket = OrderGetTicket(i);
+      if(ticket == 0)
+         continue;
+      long magic = (long)OrderGetInteger(ORDER_MAGIC);
+      if(!IsGridMagic(magic))
+         continue;
+      int orderGridId, orderLevel;
+      ParseGridMagic(magic, orderGridId, orderLevel);
+      if(orderGridId == gridId)
+         return false;
+   }
+
+   return true;
+}
+
+//+------------------------------------------------------------------+
+//| Rebuilds a grid's ladder around the live tick, preserving the      |
+//| width and outer-SL offset captured at deploy. Shared by the        |
+//| recycle path; the deploy-time equivalent is the autoRecenter block |
+//| in HandleDeployStrategyX.                                          |
+//|                                                                    |
+//| Deliberately takes no ATR reading. Only the ladder's position is   |
+//| ever re-derived, never its shape -- re-sizing from live volatility |
+//| would discard whatever the trader tuned in the app and would       |
+//| invalidate the margin estimate the bridge approved at deploy. If a |
+//| future change does need volatility here, it must use               |
+//| g_regimeAnalyzer.Evaluate's ATR (InpRegimeAtrPeriod), the only ATR |
+//| the app ever sees, and NOT GetOrCreateATRHandle's, which runs on a |
+//| different period/timeframe and would silently disagree.            |
+//|                                                                    |
+//| Returns false if the geometry can't be rebuilt (no width captured, |
+//| or a translated stop that isn't a positive price).                 |
+//+------------------------------------------------------------------+
+bool DeriveAnchoredRange(int gi, const MqlTick &tick, double &lo, double &hi, double &sl)
+{
+   double width    = g_gridDeploys[gi].cycleWidth;
+   double slOffset = g_gridDeploys[gi].cycleSlOffset;
+   if(width <= 0 || slOffset <= 0)
+      return false;
+
+   // The near edge is the one at market -- hi for a BUY ladder hanging below
+   // the ask, lo for a SELL ladder standing above the bid -- and the shared
+   // stop always sits beyond the far edge.
+   if(g_gridDeploys[gi].directionBuy)
+   {
+      hi = tick.ask;
+      lo = hi - width;
+      sl = lo - slOffset;
+   }
+   else
+   {
+      lo = tick.bid;
+      hi = lo + width;
+      sl = hi + slOffset;
+   }
+   return (sl > 0);
+}
+
+//+------------------------------------------------------------------+
+//| GRID_CYCLE broadcast -- one completed Scalp Grid cycle. Mirrors    |
+//| SendGridWarning's best-effort shape (SendLine no-ops safely if the |
+//| bridge link is down). Fired once the grid is verifiably flat, not  |
+//| when the close was ordered, so the figures describe legs that      |
+//| actually closed.                                                   |
+//+------------------------------------------------------------------+
+void SendGridCycle(int gi)
+{
+   int    cyclesTotal = g_gridDeploys[gi].cyclesTotal;
+   string reason      = (g_gridDeploys[gi].closeReason == GRID_CLOSE_REASON_TRAIL) ? "TRAIL" : "TARGET";
+   string payload = StringFormat(
+      "{\"deployId\":\"%s\",\"gridId\":%d,\"cycle\":%d,\"cyclesTotal\":%d,\"reason\":\"%s\","
+      "\"realizedProfit\":%s,\"peakProfit\":%s,\"cyclesRemaining\":%d,\"timestamp\":%d}",
+      JsonEscape(g_gridDeploys[gi].deployId), g_gridDeploys[gi].gridId,
+      g_gridDeploys[gi].cyclesDone, cyclesTotal, reason,
+      DoubleToString(g_gridDeploys[gi].closeProfit, 2), DoubleToString(g_gridDeploys[gi].closePeak, 2),
+      g_gridDeploys[gi].cyclesRemaining, EpochMillis());
+   SendLine(BuildEnvelope("GRID_CYCLE", payload));
+   EALog(StringFormat("BridgeEA: grid %d (%s) cycle %d/%d closed on %s - profit %.2f (peak %.2f), %d cycle(s) remaining",
+               g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId, g_gridDeploys[gi].cyclesDone, cyclesTotal,
+               reason, g_gridDeploys[gi].closeProfit, g_gridDeploys[gi].closePeak, g_gridDeploys[gi].cyclesRemaining));
+}
+
+//+------------------------------------------------------------------+
+//| Phase 1 of the cycle close: order everything down and latch the    |
+//| reason. Setting closingCycle here is the ONLY thing that marks a   |
+//| grid as having banked a cycle -- which is precisely what keeps a   |
+//| stop-out sweep, a manual CLOSE_ALL/NUKE_ALL, or the equity         |
+//| kill-switch from ever being mistaken for one and triggering a      |
+//| redeploy. The EA cannot reliably tell those apart after the fact,  |
+//| so it never tries: it only recognises the closes it ordered itself.|
+//+------------------------------------------------------------------+
+void BeginGridCycleClose(int gi, int reason, double profit)
+{
+   g_gridDeploys[gi].closingCycle   = true;
+   g_gridDeploys[gi].closeReason    = reason;
+   g_gridDeploys[gi].closeProfit    = profit;
+   g_gridDeploys[gi].closePeak      = g_gridDeploys[gi].peakProfit;
+   g_gridDeploys[gi].closeStartedAt = TimeCurrent();
+
+   ClearGridStaggerQueues(g_gridDeploys[gi].gridId);
+   int cancelled = CancelGridPendings(g_gridDeploys[gi].gridId);
+   int closed    = CloseGridPositions(g_gridDeploys[gi].gridId);
+
+   EALog(StringFormat("BridgeEA: grid %d (%s) closing cycle on %s - profit %.2f (peak %.2f), %d leg(s) and %d pending(s) ordered down",
+               g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId,
+               reason == GRID_CLOSE_REASON_TRAIL ? "give-back lock" : "profit target",
+               profit, g_gridDeploys[gi].peakProfit, closed, cancelled));
+}
+
+//+------------------------------------------------------------------+
+//| Phase 3: the grid is flat and the cycle it just banked was one we  |
+//| ordered. Re-arm it around the live price for the next cycle.       |
+//|                                                                    |
+//| Re-arms as Dormant/Pending rather than placing legs directly, and  |
+//| that is the whole point: DormantGridUpdate (OnTick, already gated  |
+//| behind g_AutoStrategyActive) will see price touching the freshly   |
+//| anchored range on the next tick, re-check ADX against              |
+//| InpRegimeAdxTrendThreshold, and activate through the exact same    |
+//| ActivateDormantGrid -> PlaceGridLevels path a first deploy uses.   |
+//| So a recycle inherits the auto-strategy gate, the trend re-check,  |
+//| and the "trend still active" GRID_WARNING for free, with no second |
+//| entry path to keep in sync.                                        |
+//+------------------------------------------------------------------+
+void RecycleGrid(int gi)
+{
+   double lo, hi, sl;
+   if(g_gridDeploys[gi].autoRecenter)
+   {
+      // Only the re-anchoring path needs a quote. A tick we can't read, or
+      // geometry we can't rebuild, ends the deploy rather than silently
+      // re-arming a ladder somewhere other than where it was asked for --
+      // "not re-anchored after all" is exactly the kind of quiet substitution
+      // that makes an autonomous strategy untrustworthy.
+      MqlTick tick;
+      if(!SymbolInfoTick(g_gridDeploys[gi].symbol, tick) || !DeriveAnchoredRange(gi, tick, lo, hi, sl))
+      {
+         g_gridDeploys[gi].cyclesRemaining = 0;
+         SendGridWarning(g_gridDeploys[gi].deployId,
+                         "Scalp Grid recycle abandoned: could not re-anchor the ladder on a live price", 0);
+         return;
+      }
+      g_gridDeploys[gi].outerSL = NormalizePrice(g_gridDeploys[gi].symbol, sl);
+   }
+   else
+   {
+      // Not re-anchoring: replay the previous cycle's ladder exactly where it
+      // was, reconstructed from the stored width and the stop that is still
+      // on the deploy record.
+      double slOffset = g_gridDeploys[gi].cycleSlOffset;
+      if(g_gridDeploys[gi].directionBuy)
+      {
+         lo = g_gridDeploys[gi].outerSL + slOffset;
+         hi = lo + g_gridDeploys[gi].cycleWidth;
+      }
+      else
+      {
+         hi = g_gridDeploys[gi].outerSL - slOffset;
+         lo = hi - g_gridDeploys[gi].cycleWidth;
+      }
+   }
+
+   // Retire the finished cycle's level records before the re-armed grid
+   // appends its own -- RegisterGridLevel appends unconditionally, and a
+   // stale entry would still be the first match for FindGridLevel and would
+   // shadow the new one with its old rearm_count/is_exhausted.
+   PurgeGridLevels(g_gridDeploys[gi].gridId);
+   g_gridDeploys[gi].tp1Triggered = false;
+   // closingCycle/closeReason are already cleared by the caller once the
+   // cycle was counted and broadcast (see GridProfitUpdate).
+   ResolveGridCycleTargets(gi); // re-read the balance: it moved when the last cycle banked
+   ArmDormantGrid(gi, MathMin(lo, hi), MathMax(lo, hi), g_gridDeploys[gi].cycleRiskPercent);
+
+   PrintFormat("BridgeEA: grid %d (%s) re-armed for cycle %d - range [%s, %s], SL %s, target %.2f",
+               g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId, g_gridDeploys[gi].cyclesDone + 1,
+               DoubleToString(MathMin(lo, hi), (int)SymbolInfoInteger(g_gridDeploys[gi].symbol, SYMBOL_DIGITS)),
+               DoubleToString(MathMax(lo, hi), (int)SymbolInfoInteger(g_gridDeploys[gi].symbol, SYMBOL_DIGITS)),
+               DoubleToString(g_gridDeploys[gi].outerSL, (int)SymbolInfoInteger(g_gridDeploys[gi].symbol, SYMBOL_DIGITS)),
+               g_gridDeploys[gi].cycleTargetMoney);
+}
+
+//+------------------------------------------------------------------+
+//| Scalp Grid standing-rule sweep, called from OnTimer's periodic     |
+//| block in BridgeEA.mq5 alongside RunnerIsolationUpdate and the      |
+//| BasketManager rules. Cheap when nothing is armed (two double       |
+//| comparisons per deploy).                                            |
+//|                                                                    |
+//| Two exits, checked in that order because the target is the outcome |
+//| the trader actually asked for and the give-back lock is the        |
+//| consolation prize:                                                  |
+//|   TARGET -- the grid's own floating P&L reached cycleTargetMoney.   |
+//|   TRAIL  -- peak P&L cleared cycleArmMoney at some point, and the   |
+//|             grid has since handed back trailGiveBackPct% of that    |
+//|             peak.                                                   |
+//| Both act on the grid as a whole, so a cycle can bank a net win      |
+//| while individual legs are still underwater -- which is the entire   |
+//| difference between this and the per-leg TP1/TP2/TP3 ladder.         |
+//+------------------------------------------------------------------+
+void GridProfitUpdate()
+{
+   for(int gi = 0; gi < ArraySize(g_gridDeploys); gi++)
+   {
+      int gridId = g_gridDeploys[gi].gridId;
+
+      // --- Already closing: wait for flat, then settle and maybe re-arm ---
+      if(g_gridDeploys[gi].closingCycle)
+      {
+         if(!GridIsEmpty(gridId))
+         {
+            // Straggler retry, same pattern Runner Isolation and
+            // SET_TIME_EXIT_RULE use for a close the server didn't take.
+            if(InpGridCycleCloseTimeoutSec > 0 &&
+               TimeCurrent() - g_gridDeploys[gi].closeStartedAt > InpGridCycleCloseTimeoutSec)
+            {
+               // Something is refusing to close. Stop retrying and stop
+               // recycling -- looping forever against a rejecting broker
+               // would be worse than leaving the remaining legs to the
+               // trader and the outer SL.
+               g_gridDeploys[gi].closingCycle    = false;
+               g_gridDeploys[gi].closeReason     = GRID_CLOSE_REASON_NONE;
+               g_gridDeploys[gi].cyclesRemaining = 0;
+               SendGridWarning(g_gridDeploys[gi].deployId,
+                               "Scalp Grid cycle close timed out with legs still open - recycling disarmed", 0);
+               continue;
+            }
+            ClearGridStaggerQueues(gridId);
+            CancelGridPendings(gridId);
+            CloseGridPositions(gridId);
+            continue;
+         }
+
+         // Flat, and this close was one we ordered: the cycle counts.
+         g_gridDeploys[gi].cyclesDone++;
+
+         // Decide (and record) whether another cycle follows BEFORE
+         // broadcasting, so cyclesRemaining on the wire is what will actually
+         // happen rather than what was planned -- a kill-switch latch or the
+         // InpMaxGridCycles ceiling can end a deploy early, and the app
+         // shouldn't be left waiting for a re-arm that isn't coming.
+         bool mayRecycle = !g_emergencyHalt
+                           && g_gridDeploys[gi].cyclesRemaining > 0
+                           && g_gridDeploys[gi].cyclesDone < InpMaxGridCycles;
+         if(mayRecycle)
+            g_gridDeploys[gi].cyclesRemaining--;
+         else
+            g_gridDeploys[gi].cyclesRemaining = 0;
+
+         SendGridCycle(gi);
+
+         // The cycle is settled the moment it has been counted and reported,
+         // so drop out of the closing phase HERE rather than inside
+         // RecycleGrid. If clearing it were left to the re-arm, any early
+         // return in there would leave the grid still flagged as closing and
+         // still flat -- and the next sweep would count and broadcast the
+         // very same cycle a second time.
+         g_gridDeploys[gi].closingCycle = false;
+         g_gridDeploys[gi].closeReason  = GRID_CLOSE_REASON_NONE;
+
+         if(mayRecycle)
+            RecycleGrid(gi);
+         continue;
+      }
+
+      // --- Not armed for either exit: nothing to measure ---------------
+      if(g_gridDeploys[gi].cycleTargetMoney <= 0 && g_gridDeploys[gi].cycleArmMoney <= 0)
+         continue;
+      // A dormant grid has no legs yet; its peak belongs to the cycle that
+      // hasn't started, so leave the high-water alone until it activates.
+      if(g_gridDeploys[gi].isDormant)
+         continue;
+
+      int    openLegs = 0;
+      double profit   = ComputeGridFloatingProfit(gridId, openLegs);
+
+      if(openLegs == 0)
+      {
+         // No legs to measure. Two very different situations, and only one of
+         // them is the end of the deploy:
+         //
+         //   Pendings still resting -- the ladder was just placed (or
+         //   re-armed) and nothing has filled yet. Wait; a peak of 0 against
+         //   a profit of 0 triggers nothing either way.
+         //
+         //   Nothing left at all -- every leg was stopped out at outerSL, or
+         //   a manual CLOSE_ALL/NUKE_ALL took them, or the kill-switch did.
+         //   This grid is over. Disarm it rather than keep measuring: with a
+         //   stale peakProfit still on the record, the give-back test would
+         //   read the drop from that peak to zero as a give-back and close
+         //   "successfully" -- counting a wipe-out as a banked cycle and
+         //   re-arming the grid straight back into whatever destroyed it.
+         if(GridIsEmpty(gridId))
+         {
+            g_gridDeploys[gi].cycleTargetMoney = 0;
+            g_gridDeploys[gi].cycleArmMoney    = 0;
+            g_gridDeploys[gi].cyclesRemaining  = 0;
+            g_gridDeploys[gi].peakProfit       = 0;
+            g_gridDeploys[gi].trailArmed       = false;
+            EALog(StringFormat("BridgeEA: grid %d (%s) emptied without a cycle close - profit cycle disarmed, no recycle",
+                        gridId, g_gridDeploys[gi].deployId));
+         }
+         continue;
+      }
+
+      if(profit > g_gridDeploys[gi].peakProfit)
+         g_gridDeploys[gi].peakProfit = profit;
+      if(g_gridDeploys[gi].cycleArmMoney > 0 && g_gridDeploys[gi].peakProfit >= g_gridDeploys[gi].cycleArmMoney)
+         g_gridDeploys[gi].trailArmed = true;
+
+      if(g_gridDeploys[gi].cycleTargetMoney > 0 && profit >= g_gridDeploys[gi].cycleTargetMoney)
+      {
+         BeginGridCycleClose(gi, GRID_CLOSE_REASON_TARGET, profit);
+         continue;
+      }
+
+      if(g_gridDeploys[gi].trailArmed && g_gridDeploys[gi].trailGiveBackPct > 0)
+      {
+         double giveBack = g_gridDeploys[gi].peakProfit * (g_gridDeploys[gi].trailGiveBackPct / 100.0);
+         if(g_gridDeploys[gi].peakProfit - profit >= giveBack)
+            BeginGridCycleClose(gi, GRID_CLOSE_REASON_TRAIL, profit);
       }
    }
 }

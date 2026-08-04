@@ -1,3 +1,29 @@
+/**
+ * Pre-trade guards for DEPLOY_STRATEGY_X. All of them run exactly once, when
+ * the deploy payload arrives.
+ *
+ * That "once" is worth stating plainly now that Scalp Grid mode exists: a
+ * deploy carrying `gridCycles > 1` re-enters the market up to that many times
+ * (StrategyXGrid.mqh's GridProfitUpdate closes a cycle on its profit target or
+ * give-back lock, then re-arms the grid), and none of those recycles come back
+ * through the bridge. Nothing here sees them, so nothing here bounds them.
+ *
+ * What actually bounds a recycling grid is EA-local:
+ *   - InpMaxGridCycles, a hard ceiling on total cycles that clamps whatever
+ *     `gridCycles` asked for, independent of this payload;
+ *   - the ADX re-check every recycle inherits by re-arming through
+ *     ArmDormantGrid/DormantGridUpdate, which refuses to place legs into an
+ *     active trend;
+ *   - g_AutoStrategyActive, since a recycle activates on the same gated
+ *     OnTick path as every other autonomous entry;
+ *   - CheckEquityKillSwitch (BridgeEA.mq5), the 10% peak-equity floor that
+ *     latches g_emergencyHalt and blocks all further entries.
+ *
+ * Deliberately NOT scaled here: multiplying `totalRiskPercent` by `gridCycles`
+ * would be wrong. Each cycle runs flat-to-flat -- the grid is fully closed
+ * before the next one arms -- so risk is not held concurrently across cycles
+ * and a product would reject sound deploys.
+ */
 import { config } from "../config";
 
 export interface GridRiskCheckInput {

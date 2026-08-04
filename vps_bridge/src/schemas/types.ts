@@ -353,12 +353,68 @@ export interface DeployStrategyXPayload {
   is_dormant?: boolean;
 
   /**
+   * Scalp Grid mode (deployStrategyX.schema.ts carries the full rules for
+   * each). All optional, all default to off in the EA, so a payload without
+   * them behaves exactly as it did before they existed.
+   *
+   * gridTpPercent          -- close this grid once its OWN floating P&L hits
+   *                           this percent of balance.
+   * gridTrailArmPercent    -- peak profit (percent of balance) at which the
+   *                           give-back lock arms.
+   * gridTrailGiveBackPercent -- percent of that peak given back that closes
+   *                           the grid.
+   * gridCycles             -- total cycles including the first; 1 = one-shot.
+   * autoRecenter           -- EA slides the ladder onto the live tick at
+   *                           deploy (and each recycle), preserving width and
+   *                           outer-SL offset.
+   */
+  gridTpPercent?: number;
+  gridTrailArmPercent?: number;
+  gridTrailGiveBackPercent?: number;
+  gridCycles?: number;
+  autoRecenter?: boolean;
+
+  /**
    * "Trade Anyway": names one guard the trader has deliberately overridden
    * for this deploy. Honoured only when the code matches the guard actually
    * firing AND is on risk/overridableGuards.ts's allow-list; every other
    * guard still runs. Unlike is_dormant this IS app-originated.
    */
   overrideGuard?: string;
+}
+
+/**
+ * EA->bridge->app only (StrategyXGrid.mqh's SendGridCycle), not
+ * app-originated -- not part of MessageType/payloadValidators, same as
+ * MarketRegimePayload/AutoStrategyStatusPayload above. Emitted once per
+ * completed Scalp Grid cycle, at the moment the grid is verifiably empty of
+ * both positions and pending orders, so `realizedProfit` reflects legs that
+ * actually closed rather than a floating figure at the instant the close was
+ * ordered.
+ *
+ * Fired on every completed cycle, including the final one where no recycle
+ * follows (`cyclesRemaining: 0`), so the app always learns how a Scalp Grid
+ * ended rather than inferring it from silence. Not cached or replayed by the
+ * bridge -- it's a point-in-time event, unlike ACCOUNT_INFO/MARKET_REGIME.
+ */
+export interface GridCyclePayload {
+  /** The grid's deployId, i.e. the same orderId SET_RUNNER_ISOLATION/RESET_ZONE address it by. */
+  deployId: string;
+  /** The EA's internal grid id (StrategyXGrid.mqh's g_gridSeq), for log correlation. */
+  gridId: number;
+  /** 1-based number of the cycle that just finished. */
+  cycle: number;
+  /** Total cycles this deploy was armed for (the payload's `gridCycles`). */
+  cyclesTotal: number;
+  /** Which exit ended the cycle. */
+  reason: "TARGET" | "TRAIL";
+  /** Combined P&L of the grid measured on the sweep before the close was ordered (profit + swap + commission). */
+  realizedProfit: number;
+  /** Highest combined P&L this cycle reached, i.e. what the give-back lock trailed. */
+  peakProfit: number;
+  /** Cycles left after this one; 0 means the grid is finished and will not re-arm. */
+  cyclesRemaining: number;
+  timestamp: number;
 }
 
 /**

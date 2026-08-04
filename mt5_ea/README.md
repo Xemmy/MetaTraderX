@@ -371,6 +371,75 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   queue outright and sends a one-shot `GRID_WARNING`). Toggling Auto-Strategy off
   (`DISABLE_AUTO_STRATEGY`) instantly clears every in-flight queue (Emergency Cancel) -- slices that
   already filled stay filled, only the remainder is stopped.
+  **Scalp Grid profit cycle** (`gridTpPercent`, `gridTrailArmPercent` +
+  `gridTrailGiveBackPercent`, `gridCycles`, `autoRecenter` -- all optional, all off when absent, so a
+  deploy that omits them behaves exactly as it did before) exits on what the grid is worth *as a
+  whole*, which none of the mechanics above can express. TP1/TP2/TP3 are per-leg prices the broker
+  enforces; `outerSL` is per leg; Runner Isolation harvests individual worst entries. A scalp cycle
+  instead closes every leg of one grid at once, so it can bank a net win while several legs are still
+  underwater.
+  - **Target**: close the grid once `ComputeGridFloatingProfit` -- the per-grid twin of
+    `ComputeBasketFloatingProfit`, same P&L + swap + commission formula, narrowed from `IsOurMagic()`
+    to `IsGridMagic()` plus a matching `gridId` -- reaches `gridTpPercent` of balance. Scoped to one
+    grid, unlike `SET_BASKET_TARGET`, which measures every position the EA owns and flattens all of
+    them via `NUKE_ALL`.
+  - **Give-back lock**: arms once peak profit clears `gridTrailArmPercent` of balance, then closes the
+    grid when it hands back `gridTrailGiveBackPercent` of that peak. Same high-water shape as
+    `SET_BASKET_EQUITY_TRAIL`, but per grid and as a percent of peak rather than a fixed money
+    give-back, so the allowance scales with how good the cycle got.
+
+  Both percents are re-resolved to money from `AccountInfoDouble(ACCOUNT_BALANCE)` at the start of
+  *every* cycle, not once at deploy -- the balance moves as cycles bank, and a target expressed as a
+  percent has to move with it. Evaluated by `GridProfitUpdate` on the same `OnTimer` cadence as
+  `RunnerIsolationUpdate` and the `BasketManager` standing rules, not per tick.
+
+  Because closes are async, the close is a three-phase state machine: `BeginGridCycleClose` latches
+  the reason and orders the grid's pendings, staggered queues and legs down; later sweeps retry
+  stragglers until `GridIsEmpty` reports zero positions **and** zero pendings under that grid's
+  magics (a close still stuck after `InpGridCycleCloseTimeoutSec` gives up and disarms recycling
+  rather than looping forever against a rejecting broker); then the cycle is counted, `GRID_CYCLE` is
+  broadcast, and the grid is re-armed if cycles remain.
+
+  **Only a Target or Give-back close ever recycles.** `closingCycle` is set solely by
+  `BeginGridCycleClose`, and that flag is the entire mechanism separating a banked cycle from every
+  other way a grid can empty -- legs stopping out at `outerSL`, a manual `CLOSE_ALL`/`NUKE_ALL`, and
+  the equity kill-switch all leave it false, so none of them produces a `GRID_CYCLE` or a redeploy.
+  The EA never tries to reconstruct *why* a grid went flat after the fact; it only recognises the
+  closes it ordered itself. A grid that empties any other way has its profit cycle disarmed outright,
+  specifically so a stale `peakProfit` can't make the give-back test read the drop from peak to zero
+  as a give-back and "bank" a wipe-out.
+
+  `RecycleGrid` re-arms through `ArmDormantGrid` rather than calling `PlaceGridLevels` directly, which
+  is the point: `DormantGridUpdate` (already gated behind `g_AutoStrategyActive`) sees price touching
+  the freshly anchored range on the next tick, re-checks ADX against `InpRegimeAdxTrendThreshold`, and
+  activates through the same path a first deploy uses -- so every recycle inherits the auto-strategy
+  gate, the trend re-check and the "trend still active" `GRID_WARNING` for free.
+
+  `autoRecenter` slides the ladder onto the live tick, at deploy and again at each recycle, preserving
+  the range width and outer-SL offset exactly as sent. Position is re-derived; shape never is. It is a
+  rigid translation of the range edges, the shared stop *and* every TP bucket price by one delta, so
+  every inequality the deploy validated (stop clears the whole range, each TP clears its bucket) is
+  preserved by construction. Two reasons for keeping the shape fixed: per-level lot size is driven by
+  `|levelPrice - outerSL|`, so a translation leaves the margin estimate the bridge already approved
+  honest; and re-deriving the width from live volatility would silently discard whatever the trader
+  hand-tuned in the app. The accepted cost is that across a long recycle chain the original width can
+  drift out of step with current volatility -- predictable risk per cycle is worth more, and a trader
+  who wants a new width redeploys.
+
+  **The bridge's guards run once.** `checkGridRisk`, `checkGridMarginRequirement`,
+  `checkMarketRegimeForGrid` and `checkDailyLossLimit` all fire when the deploy payload arrives and
+  never see a recycle. What bounds a recycling grid is local: `InpMaxGridCycles` (a hard ceiling that
+  clamps whatever `gridCycles` asked for), the per-activation ADX re-check above, `g_AutoStrategyActive`,
+  and `CheckEquityKillSwitch`'s peak-equity floor. Note also that a live grid does not survive an EA
+  restart -- all grid state is in memory and `g_gridSeq` restarts at 0 -- so a restart mid-cycle
+  orphans the legs and the cycle is lost; that is pre-existing, but a recycling grid widens the window
+  in which it can happen.
+
+  Reported back as a broadcast-only `GRID_CYCLE` (never app-originated, same status as
+  `MARKET_REGIME`/`GRID_WARNING`):
+  `{"type":"GRID_CYCLE","payload":{"deployId","gridId","cycle","cyclesTotal","reason":"TARGET"|"TRAIL",
+  "realizedProfit","peakProfit","cyclesRemaining","timestamp"}}`. Fired for every completed cycle
+  including the last one, so a finished Scalp Grid announces itself rather than going quiet.
 - **Basket & Execution Control Tools** (`BasketManager.mqh`, `#include`d into `BridgeEA.mq5`):
   one-shot commands (`CANCEL_PENDINGS`, `CLOSE_ALL`, `NUKE_ALL`, `SCALE_OUT`, `MODIFY_SL_TP`) and
   standing rules evaluated on the same `OnTimer` cadence as `GlobalBreakevenManager`

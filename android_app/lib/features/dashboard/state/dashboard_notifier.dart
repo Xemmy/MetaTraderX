@@ -444,6 +444,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     double? tp1,
     double? tp2,
     double? tp3,
+    double? gridTpPercent,
+    double? gridTrailArmPercent,
+    double? gridTrailGiveBackPercent,
+    int? gridCycles,
+    bool? autoRecenter,
     bool broadcast = false,
   }) {
     final deployId = _nonceGenerator.generate();
@@ -459,6 +464,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       tp1: tp1,
       tp2: tp2,
       tp3: tp3,
+      gridTpPercent: gridTpPercent,
+      gridTrailArmPercent: gridTrailArmPercent,
+      gridTrailGiveBackPercent: gridTrailGiveBackPercent,
+      gridCycles: gridCycles,
+      autoRecenter: autoRecenter,
     );
     _recentGridDeploys[deployId] = payload;
     if (_recentGridDeploys.length > _maxRememberedDeploys) {

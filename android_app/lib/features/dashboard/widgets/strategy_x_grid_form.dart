@@ -24,6 +24,22 @@ const _rangeWidthPresets = [50.0, 100.0, 200.0, 500.0];
 const _outerSlOffsetPresets = [20.0, 50.0, 100.0];
 const _riskRewardRatios = [1.0, 2.0, 3.0];
 
+/// Scalp Grid preset shape. A tighter step than the general Auto-Grid
+/// Suggestion's 1.5x ATR -- a scalp ladder wants levels close enough together
+/// that ordinary noise fills several of them -- and a stop a full 2x ATR
+/// beyond the far edge so the shared outer SL isn't the thing that ends a
+/// cycle. Defaults only: every field the preset fills stays editable.
+const _scalpStepAtrMultiplier = 0.5;
+const _scalpSlAtrMultiplier = 2.0;
+const _scalpGridLevels = 5;
+
+/// Scalp Grid defaults for the Profit Cycle section, applied when the preset
+/// button is tapped. Small on purpose: the point of the mode is banking many
+/// small cycles, not holding out for one large one.
+const _scalpTpPercent = 0.25;
+const _scalpTrailArmPercent = 0.15;
+const _scalpTrailGiveBackPercent = 40.0;
+
 /// Strategy X Grid tab: deploys a price-range grid (Direction, Range Start,
 /// Range End, Grid Levels, Outer SL, Total Risk %) via DEPLOY_STRATEGY_X.
 /// Every level shares the same direction and the one outer SL -- a BUY
@@ -53,9 +69,20 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   final _tp2Controller = TextEditingController();
   final _tp3Controller = TextEditingController();
 
+  /// Profit Cycle fields. Blank means "off" for each of them independently,
+  /// which is why they're free-text controllers rather than sliders with a
+  /// floor -- there has to be a way to express "don't arm this at all".
+  final _gridTpPercentController = TextEditingController();
+  final _gridTrailArmPercentController = TextEditingController();
+  final _gridTrailGiveBackPercentController = TextEditingController();
+
   OrderSide _direction = OrderSide.buy;
   double _totalRiskPercent = 2.0;
   bool _broadcast = false;
+
+  /// Total cycles including the first. 1 is the historical one-shot deploy.
+  int _gridCycles = 1;
+  bool _autoRecenter = false;
 
   /// Broker spelling chosen in the symbol picker (Dynamic Symbol
   /// Synchronization). Seeded from the EA's own attached chart symbol, which
@@ -78,6 +105,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       _tp1Controller,
       _tp2Controller,
       _tp3Controller,
+      _gridTpPercentController,
+      _gridTrailArmPercentController,
+      _gridTrailGiveBackPercentController,
     ]) {
       controller.addListener(() => setState(() {}));
     }
@@ -92,6 +122,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     _tp1Controller.dispose();
     _tp2Controller.dispose();
     _tp3Controller.dispose();
+    _gridTpPercentController.dispose();
+    _gridTrailArmPercentController.dispose();
+    _gridTrailGiveBackPercentController.dispose();
     super.dispose();
   }
 
@@ -102,6 +135,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   double? get _tp1 => double.tryParse(_tp1Controller.text.trim());
   double? get _tp2 => double.tryParse(_tp2Controller.text.trim());
   double? get _tp3 => double.tryParse(_tp3Controller.text.trim());
+  double? get _gridTpPercent => double.tryParse(_gridTpPercentController.text.trim());
+  double? get _gridTrailArmPercent => double.tryParse(_gridTrailArmPercentController.text.trim());
+  double? get _gridTrailGiveBackPercent => double.tryParse(_gridTrailGiveBackPercentController.text.trim());
 
   /// Live tick-value/tick-size/volume specs for the typed symbol -- only
   /// ever available when it matches the EA's own attached chart symbol,
@@ -134,6 +170,63 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     if (symbolInfo.name.toUpperCase() != typed.toUpperCase()) return null;
     if (tick.symbol.toUpperCase() != typed.toUpperCase()) return null;
     return (bid: tick.bid, ask: tick.ask, pipSize: symbolInfo.pipSize, digits: symbolInfo.digits);
+  }
+
+  /// The EA's latest broadcast ATR for the typed symbol, or null when no
+  /// reading applies yet.
+  ///
+  /// Symbol-matched on purpose: the EA only ever reports on its own attached
+  /// chart symbol (MarketRegimeAnalyzer.mqh), so a cached reading for
+  /// something else says nothing about this one and must not silently size a
+  /// ladder for it -- the same stance strategyRecommender.ts takes when it
+  /// answers UNKNOWN rather than reusing another symbol's ADX.
+  double? _liveAtr() {
+    final regime = ref.read(dashboardProvider).marketRegime;
+    final typed = _symbol.trim();
+    if (regime == null || typed.isEmpty || regime.atr <= 0) return null;
+    if (regime.symbol.toUpperCase() != typed.toUpperCase()) return null;
+    return regime.atr;
+  }
+
+  /// Scalp Grid one-tap preset: fills Range Start/End, Grid Levels, Outer SL
+  /// and the whole Profit Cycle section from the live ATR reading, replacing
+  /// the nine fields this form otherwise asks for by hand.
+  ///
+  /// Everything it writes stays an ordinary editable field -- the preset is a
+  /// starting point, same stance as [_applyRiskRewardTps]. It deliberately
+  /// does NOT touch Total Risk %, which stays whatever the trader chose.
+  void _applyScalpPreset(
+    double atr,
+    ({double bid, double ask, double pipSize, int digits}) market,
+  ) {
+    final preset = buildScalpGridPreset(
+      atr: atr,
+      bid: market.bid,
+      ask: market.ask,
+      direction: _direction,
+      gridLevels: _scalpGridLevels,
+      stepAtrMultiplier: _scalpStepAtrMultiplier,
+      slAtrMultiplier: _scalpSlAtrMultiplier,
+    );
+    _rangeStartController.text = preset.rangeStart.toStringAsFixed(market.digits);
+    _rangeEndController.text = preset.rangeEnd.toStringAsFixed(market.digits);
+    _gridLevelsController.text = preset.gridLevels.toString();
+    _outerSlController.text = preset.outerStopLoss.toStringAsFixed(market.digits);
+    // A scalp cycle exits on the grid's aggregate profit, not on per-bucket
+    // prices -- leaving a stale TP ladder behind would close individual legs
+    // out from under the cycle it's meant to bank as a whole.
+    _tp1Controller.clear();
+    _tp2Controller.clear();
+    _tp3Controller.clear();
+    _gridTpPercentController.text = _scalpTpPercent.toString();
+    _gridTrailArmPercentController.text = _scalpTrailArmPercent.toString();
+    _gridTrailGiveBackPercentController.text = _scalpTrailGiveBackPercent.toStringAsFixed(0);
+    // The controllers' listeners rebuild for their own fields; these two are
+    // plain state, so they need the explicit setState.
+    setState(() {
+      _gridCycles = 3;
+      _autoRecenter = true;
+    });
   }
 
   /// Sets Range Start/Range End from the current mid-price, extending
@@ -273,6 +366,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     final plan = _computeGridPlan(state.balance);
     final blockedByEmptyPlan = plan != null && plan.levels.isEmpty;
     final market = _liveMarket();
+    final atr = _liveAtr();
 
     return SafeArea(
       child: Form(
@@ -302,6 +396,12 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
             Text(
               'Every level in the grid is a $_directionLabel order -- a shared outer SL can only be valid on one side.',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
+            ),
+            const SizedBox(height: 16),
+            _ScalpPresetButton(
+              atr: atr,
+              hasMarket: market != null,
+              onPressed: (atr != null && market != null) ? () => _applyScalpPreset(atr, market) : null,
             ),
             const SizedBox(height: 16),
             Row(
@@ -444,6 +544,98 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 ),
               ],
             ),
+            const SizedBox(height: 24),
+            Row(
+              children: [
+                Text('Profit Cycle (optional)', style: Theme.of(context).textTheme.titleMedium),
+                const FeatureInfoIcon(
+                  title: 'Profit Cycle (Scalp Grid)',
+                  explanation:
+                      'Exits on what the grid is worth as a whole, rather than on each leg\'s own '
+                      'take-profit price. Target % closes every leg of THIS grid once its combined '
+                      'floating profit reaches that percent of your balance -- so a cycle can bank a '
+                      'net win even while some legs are still red. Give-back arms once the grid has '
+                      'been up by the arm %, then closes it if it hands back that percent of its best '
+                      'moment. Both are scoped to this one grid: no other grid and no other account is '
+                      'ever touched. Cycles is how many times the grid re-arms itself after banking, '
+                      'and it only ever re-arms after one of these two exits -- legs stopping out, a '
+                      'manual close, or the equity kill-switch all end the grid for good. Leave the '
+                      'fields blank to deploy exactly as before.',
+                  example: 'Balance 10,000, Target 0.25%, Give-back arm 0.15% / 40%, Cycles 3. The grid '
+                      'closes as soon as it is up \$25. If it only ever reaches \$18 and then slips '
+                      'back to \$10.80 (40% off that peak), the give-back lock banks the \$10.80 '
+                      'instead of waiting. Either way the grid re-arms at the new price, up to 3 '
+                      'cycles total.',
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _gridTpPercentController,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'Target %', helperText: 'of balance'),
+                    validator: (value) => _validateOptionalPercent(value, 'Target %', max: 5),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextFormField(
+                    controller: _gridTrailArmPercentController,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'Give-back arm %', helperText: 'of balance'),
+                    validator: (value) => _validateOptionalPercent(value, 'Give-back arm %', max: 5),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextFormField(
+                    controller: _gridTrailGiveBackPercentController,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'Give-back %', helperText: 'of peak'),
+                    validator: _validateGiveBackPercent,
+                  ),
+                ),
+              ],
+            ),
+            if (_targetMoneyEstimate(state.balance) != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Target is about \$${_targetMoneyEstimate(state.balance)!.toStringAsFixed(2)} at the current '
+                'balance -- an estimate; the EA re-reads your balance at the start of every cycle.',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
+              ),
+            ],
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Text('Cycles: $_gridCycles${_gridCycles == 1 ? ' (one-shot)' : ''}'),
+                ),
+                IconButton(
+                  onPressed: _gridCycles > 1 ? () => setState(() => _gridCycles--) : null,
+                  icon: const Icon(Icons.remove_circle_outline),
+                  tooltip: 'Fewer cycles',
+                ),
+                IconButton(
+                  onPressed: _gridCycles < 10 ? () => setState(() => _gridCycles++) : null,
+                  icon: const Icon(Icons.add_circle_outline),
+                  tooltip: 'More cycles',
+                ),
+              ],
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Re-anchor ladder at deploy'),
+              subtitle: const Text(
+                'The EA slides the whole ladder onto the live price when it deploys, and again at each '
+                'cycle. Width and stop distance stay exactly as set here.',
+              ),
+              value: _autoRecenter,
+              onChanged: (value) => setState(() => _autoRecenter = value),
+            ),
             const SizedBox(height: 16),
             Text('Total Risk: ${_totalRiskPercent.toStringAsFixed(1)}%', style: Theme.of(context).textTheme.titleMedium),
             Slider(
@@ -502,6 +694,44 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     return null;
   }
 
+  /// Blank is valid for every Profit Cycle field -- that's how each of them is
+  /// individually switched off. Bounds mirror deployStrategyX.schema.ts so a
+  /// value that would be rejected at the bridge is caught here first.
+  String? _validateOptionalPercent(String? value, String label, {required double max}) {
+    if (value == null || value.trim().isEmpty) return null;
+    final parsed = double.tryParse(value.trim());
+    if (parsed == null || parsed <= 0) return '$label must be a positive number';
+    if (parsed > max) return 'Must be at most $max%';
+    return null;
+  }
+
+  /// Give-back % is a fraction of the grid's own peak profit, so 100% or more
+  /// would mean "close when it has given back everything", which the lock can
+  /// never usefully detect. Also flags the combination that silently does
+  /// nothing: a give-back with no arm never fires, because the lock has to arm
+  /// before it can trail.
+  String? _validateGiveBackPercent(String? value) {
+    final hasArm = _gridTrailArmPercent != null;
+    if (value == null || value.trim().isEmpty) {
+      return hasArm ? 'Required when Give-back arm % is set' : null;
+    }
+    final parsed = double.tryParse(value.trim());
+    if (parsed == null || parsed <= 0) return 'Give-back % must be a positive number';
+    if (parsed >= 100) return 'Must be under 100%';
+    if (!hasArm) return 'Set Give-back arm % too, or this never fires';
+    return null;
+  }
+
+  /// The `$` the Target % works out to at the currently cached balance.
+  /// Advisory: the EA re-resolves the same percent against its own live
+  /// balance at the start of each cycle (grid_calculator.dart's
+  /// estimateGridCycleTargetMoney).
+  double? _targetMoneyEstimate(double? balance) {
+    final percent = _gridTpPercent;
+    if (percent == null || percent <= 0 || balance == null || balance <= 0) return null;
+    return estimateGridCycleTargetMoney(balance: balance, gridTpPercent: percent);
+  }
+
   Future<void> _onDeployPressed(BuildContext context, DashboardNotifier notifier) async {
     setState(() => _submitError = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;
@@ -525,6 +755,16 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     final tp2 = _tp2;
     final tp3 = _tp3;
 
+    final gridTpPercent = _gridTpPercent;
+    final gridTrailArmPercent = _gridTrailArmPercent;
+    final gridTrailGiveBackPercent = _gridTrailGiveBackPercent;
+    // Only send the cycle count when it means something. A grid armed for
+    // more than one cycle with neither exit set could never bank one, so it
+    // would just sit there -- treat that as "one-shot" rather than sending a
+    // count the EA can't act on.
+    final hasCycleExit = gridTpPercent != null || (gridTrailArmPercent != null && gridTrailGiveBackPercent != null);
+    final gridCycles = hasCycleExit && _gridCycles > 1 ? _gridCycles : null;
+
     final confirmed = await _showConfirmationDialog(
       context,
       symbol: symbol,
@@ -537,6 +777,11 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       tp1: tp1,
       tp2: tp2,
       tp3: tp3,
+      gridTpPercent: gridTpPercent,
+      gridTrailArmPercent: gridTrailArmPercent,
+      gridTrailGiveBackPercent: gridTrailGiveBackPercent,
+      gridCycles: gridCycles,
+      autoRecenter: _autoRecenter,
       broadcast: _broadcast,
     );
     if (confirmed != true || !context.mounted) return;
@@ -553,6 +798,11 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       tp1: tp1,
       tp2: tp2,
       tp3: tp3,
+      gridTpPercent: gridTpPercent,
+      gridTrailArmPercent: gridTrailArmPercent,
+      gridTrailGiveBackPercent: gridTrailGiveBackPercent,
+      gridCycles: gridCycles,
+      autoRecenter: _autoRecenter ? true : null,
       broadcast: _broadcast,
     );
     if (!context.mounted) return;
@@ -568,6 +818,13 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     _tp1Controller.clear();
     _tp2Controller.clear();
     _tp3Controller.clear();
+    _gridTpPercentController.clear();
+    _gridTrailArmPercentController.clear();
+    _gridTrailGiveBackPercentController.clear();
+    setState(() {
+      _gridCycles = 1;
+      _autoRecenter = false;
+    });
   }
 
   Future<bool?> _showConfirmationDialog(
@@ -582,6 +839,11 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     double? tp1,
     double? tp2,
     double? tp3,
+    double? gridTpPercent,
+    double? gridTrailArmPercent,
+    double? gridTrailGiveBackPercent,
+    int? gridCycles,
+    required bool autoRecenter,
     required bool broadcast,
   }) {
     return showDialog<bool>(
@@ -600,6 +862,25 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
             if (tp1 != null) Text('TP1: $tp1'),
             if (tp2 != null) Text('TP2: $tp2'),
             if (tp3 != null) Text('TP3: $tp3'),
+            if (gridTpPercent != null) Text('Cycle target: ${gridTpPercent.toStringAsFixed(2)}% of balance'),
+            if (gridTrailArmPercent != null && gridTrailGiveBackPercent != null)
+              Text(
+                'Give-back lock: arms at ${gridTrailArmPercent.toStringAsFixed(2)}%, '
+                'closes on ${gridTrailGiveBackPercent.toStringAsFixed(0)}% off peak',
+              ),
+            if (autoRecenter) const Text('Ladder re-anchored at the live price on deploy'),
+            // Spelled out rather than shown as a bare number: this is the one
+            // setting that lets the grid re-enter the market on its own after
+            // the trader has walked away.
+            if (gridCycles != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  'Auto-recycles up to $gridCycles times -- after banking a cycle the grid re-arms '
+                  'itself at the new price without asking again.',
+                  style: TextStyle(color: Theme.of(dialogContext).colorScheme.error, fontWeight: FontWeight.bold),
+                ),
+              ),
             if (broadcast)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -717,6 +998,74 @@ class _GridSummaryCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// One-tap Scalp Grid setup, plus an honest explanation whenever it can't run.
+///
+/// The preset needs two live inputs the app can't synthesize: a tick (for the
+/// price to anchor at) and an ATR reading from the EA's MARKET_REGIME
+/// broadcast (for the spacing and stop distance). Both only exist for the EA's
+/// own attached chart symbol, so rather than silently disabling itself the
+/// button says which one is missing -- a greyed-out control with no reason is
+/// the thing that makes a feature look broken.
+class _ScalpPresetButton extends StatelessWidget {
+  const _ScalpPresetButton({required this.atr, required this.hasMarket, required this.onPressed});
+
+  final double? atr;
+  final bool hasMarket;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final String? blockedReason;
+    if (!hasMarket) {
+      blockedReason = 'Needs a live price for this symbol -- only the EA\'s attached chart symbol has one.';
+    } else if (atr == null) {
+      blockedReason = 'Waiting for the EA\'s first ATR reading for this symbol.';
+    } else {
+      blockedReason = null;
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: onPressed,
+                icon: const Icon(Icons.bolt),
+                label: const Text('Scalp Grid preset'),
+              ),
+            ),
+            const FeatureInfoIcon(
+              title: 'Scalp Grid preset',
+              explanation:
+                  'Fills the whole form in one tap from the EA\'s live ATR reading: a tight ladder '
+                  'anchored at the current price and running only in the direction you\'re trading, '
+                  'an outer SL clear of every level, and a Profit Cycle that banks the grid\'s '
+                  'combined profit and re-arms itself. Every field it writes stays editable -- it is '
+                  'a starting point, not a lock. It clears the TP ladder, because a scalp cycle exits '
+                  'on what the grid is worth as a whole rather than on each leg\'s own price, and it '
+                  'leaves Total Risk % alone.',
+              example: 'ATR 0.00120 on a BUY grid with the ask at 1.10000: 5 levels spaced 0.00060 '
+                  'apart running from 1.10000 down to 1.09760, outer SL at 1.09520, target 0.25% of '
+                  'balance, 3 cycles.',
+            ),
+          ],
+        ),
+        if (blockedReason != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              blockedReason,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+            ),
+          ),
+      ],
     );
   }
 }

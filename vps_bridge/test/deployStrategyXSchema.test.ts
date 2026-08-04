@@ -94,6 +94,77 @@ describe("DEPLOY_STRATEGY_X schema boundaries", () => {
     expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, tp1: 1.105, tp2: 1.11, tp3: 1.115 }).valid).toBe(true);
     expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, tp1: 0 }).valid).toBe(false);
   });
+
+  /**
+   * Scalp Grid profit cycle. The point of every one of these being optional
+   * is that the mode is opt-in: the first test here is the regression that
+   * matters most, since a payload with none of these fields must keep
+   * deploying exactly as it did before they existed.
+   */
+  describe("Scalp Grid profit cycle fields", () => {
+    it("accepts a payload carrying none of them (unchanged pre-Scalp-Grid behaviour)", () => {
+      expect(validatePayloadForType("DEPLOY_STRATEGY_X", basePayload).valid).toBe(true);
+    });
+
+    it("accepts a fully specified profit cycle", () => {
+      const result = validatePayloadForType("DEPLOY_STRATEGY_X", {
+        ...basePayload,
+        gridTpPercent: 0.25,
+        gridTrailArmPercent: 0.15,
+        gridTrailGiveBackPercent: 40,
+        gridCycles: 3,
+        autoRecenter: true,
+      });
+      expect(result.valid).toBe(true);
+    });
+
+    it("rejects a zero gridTpPercent (exclusiveMinimum -- omit the field to disable it, don't send 0)", () => {
+      expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridTpPercent: 0 }).valid).toBe(false);
+    });
+
+    it("accepts gridTpPercent at its schema ceiling and rejects it above", () => {
+      expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridTpPercent: 5 }).valid).toBe(true);
+      expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridTpPercent: 5.01 }).valid).toBe(false);
+    });
+
+    it("accepts gridTrailArmPercent at its schema ceiling and rejects it above", () => {
+      expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridTrailArmPercent: 5 }).valid).toBe(true);
+      expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridTrailArmPercent: 5.01 }).valid).toBe(false);
+    });
+
+    it("rejects a 100% give-back (exclusiveMaximum -- the lock could never detect it)", () => {
+      expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridTrailGiveBackPercent: 100 }).valid).toBe(false);
+    });
+
+    it("accepts a give-back just under 100%", () => {
+      expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridTrailGiveBackPercent: 99.9 }).valid).toBe(true);
+    });
+
+    it("accepts gridCycles: 1 (the one-shot deploy) as the minimum", () => {
+      expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridCycles: 1 }).valid).toBe(true);
+    });
+
+    it("rejects gridCycles: 0 -- a deploy that runs zero times is meaningless", () => {
+      expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridCycles: 0 }).valid).toBe(false);
+    });
+
+    it("accepts gridCycles at the ceiling and rejects it above", () => {
+      expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridCycles: 10 }).valid).toBe(true);
+      expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridCycles: 11 }).valid).toBe(false);
+    });
+
+    it("rejects a fractional gridCycles", () => {
+      expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridCycles: 2.5 }).valid).toBe(false);
+    });
+
+    it("rejects a non-boolean autoRecenter", () => {
+      expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, autoRecenter: "yes" }).valid).toBe(false);
+    });
+
+    it("still rejects an unknown field (additionalProperties stays closed)", () => {
+      expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridScalpMode: true }).valid).toBe(false);
+    });
+  });
 });
 
 describe("EXECUTE_ORDER schema boundaries", () => {

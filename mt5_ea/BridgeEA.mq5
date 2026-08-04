@@ -627,6 +627,7 @@ void OnTimer()
       g_basketEquityTrail.Update();
       g_timeExit.Update();
       RunnerIsolationUpdate();      // per-grid Runner Isolation standing rule (StrategyXGrid.mqh)
+      GridProfitUpdate();           // per-grid Scalp Grid profit cycle: target, give-back lock, recycle (StrategyXGrid.mqh)
    }
 
    if(now - g_lastBasketStatusTick >= (uint)(InpBasketStatusIntervalSec * 1000))

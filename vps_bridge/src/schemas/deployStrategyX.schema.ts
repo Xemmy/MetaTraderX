@@ -23,6 +23,14 @@
  * price at the schema level -- the EA is the one that validates a given
  * price actually clears every entry in its bucket for `direction`, same as
  * `outerSL`.
+ *
+ * Scalp Grid mode adds `gridTpPercent`, `gridTrailArmPercent`,
+ * `gridTrailGiveBackPercent`, `gridCycles` and `autoRecenter` below. All five
+ * are optional and all five default to "off" in the EA, so a payload that
+ * omits them deploys exactly as it did before they existed. Unlike
+ * `tp1`/`tp2`/`tp3`, which the broker enforces per leg, these are evaluated by
+ * the EA itself on its OnTimer sweep (StrategyXGrid.mqh's GridProfitUpdate)
+ * and act on the grid as a whole.
  */
 export const deployStrategyXSchema = {
   $id: "DEPLOY_STRATEGY_X",
@@ -41,6 +49,77 @@ export const deployStrategyXSchema = {
     tp1: { type: "number", exclusiveMinimum: 0 },
     tp2: { type: "number", exclusiveMinimum: 0 },
     tp3: { type: "number", exclusiveMinimum: 0 },
+    /**
+     * Scalp Grid per-grid profit target: close every leg of THIS grid once
+     * its own combined floating P&L (profit + swap + commission, summed over
+     * that grid's magics only -- StrategyXGrid.mqh's
+     * ComputeGridFloatingProfit) reaches this percent of account balance.
+     *
+     * Deliberately a percent rather than a money amount: the EA re-resolves
+     * it against the live balance at the start of every cycle, so a target
+     * still means the same thing on cycle 5 as it did on cycle 1. Omitted or
+     * 0 disables the target entirely.
+     *
+     * Scoped to one grid, unlike SET_BASKET_TARGET, which measures every
+     * position the EA owns and flattens all of them via NUKE_ALL.
+     *
+     * The 5% ceiling here is the schema's outer bound; the EA additionally
+     * clamps to its own InpMaxGridTpPercent input, which can only ever be
+     * more restrictive.
+     */
+    gridTpPercent: { type: "number", exclusiveMinimum: 0, maximum: 5 },
+    /**
+     * Scalp Grid give-back lock, part 1 of 2: the peak floating profit (as a
+     * percent of balance, same resolution rule as `gridTpPercent`) this grid
+     * must reach before the lock arms. Below it the lock does nothing, so a
+     * grid that never gets meaningfully green is never closed by it.
+     *
+     * Independent of `gridTpPercent` -- set both to bank at the target but
+     * still protect a cycle that stalls short of it, or set only this one to
+     * run purely on the trail. Omitted or 0 disables the lock.
+     */
+    gridTrailArmPercent: { type: "number", exclusiveMinimum: 0, maximum: 5 },
+    /**
+     * Scalp Grid give-back lock, part 2 of 2: once armed, close the whole
+     * grid when it has given back this percent of its own peak floating
+     * profit. A percent of peak rather than a fixed money give-back (which is
+     * what the account-wide SET_BASKET_EQUITY_TRAIL uses) so the allowance
+     * scales with how good the cycle actually got.
+     *
+     * Only meaningful alongside `gridTrailArmPercent`; on its own it never
+     * fires, since the lock has to arm first.
+     */
+    gridTrailGiveBackPercent: { type: "number", exclusiveMinimum: 0, exclusiveMaximum: 100 },
+    /**
+     * Scalp Grid auto-recycle: total cycles this deploy may run, including
+     * the first one. 1 (or omitted) is the historical one-shot behaviour --
+     * the grid runs once and is done.
+     *
+     * A cycle only ever recycles after the grid closed on its own
+     * `gridTpPercent` target or give-back lock. Legs stopping out at
+     * `outerSL`, a manual CLOSE_ALL/NUKE_ALL, and the EA's equity kill-switch
+     * all empty the grid without consuming or triggering a cycle.
+     *
+     * Note that the bridge's guards (checkGridRisk,
+     * checkGridMarginRequirement, checkMarketRegimeForGrid,
+     * checkDailyLossLimit) run once when this payload arrives and are NOT
+     * re-consulted on each recycle -- see the doc comment in
+     * risk/gridRiskGuard.ts for what does bound them.
+     */
+    gridCycles: { type: "integer", minimum: 1, maximum: 10 },
+    /**
+     * Scalp Grid ladder re-anchoring: when true, the EA slides the whole
+     * ladder onto the live tick at the instant it deploys (and again at the
+     * start of each recycle), preserving the range width and outer-SL offset
+     * distance exactly as sent.
+     *
+     * Only the ladder's position is re-derived, never its shape. That
+     * preserves whatever the trader hand-tuned in the app, and it keeps
+     * checkGridMarginRequirement's estimate honest -- per-level lot size is
+     * driven by |levelPrice - outerSL|, which a pure translation leaves
+     * unchanged.
+     */
+    autoRecenter: { type: "boolean" },
     /**
      * Names one guard the trader has deliberately chosen to override for
      * this deploy ("Trade Anyway"). Enumerated rather than free-form so an

@@ -27,6 +27,15 @@ enum MessageType {
   /// legs; the way past it is the Trade Anyway override.
   gridWarning('GRID_WARNING'),
 
+  /// Scalp Grid mode: one cycle of a grid finished on its own profit target
+  /// or give-back lock, and the grid is now verifiably flat
+  /// (StrategyXGrid.mqh's SendGridCycle). Carries what the cycle banked and
+  /// whether another one follows. A grid emptied any other way -- legs
+  /// stopped out, a manual CLOSE_ALL/NUKE_ALL, the equity kill-switch --
+  /// never produces this, which is exactly what keeps those cases from
+  /// triggering a redeploy.
+  gridCycle('GRID_CYCLE'),
+
   /// Bridge's point-to-point reply to a GET_REGIME_SNAPSHOT request (Smart
   /// Strategy Recommendation Engine) -- unlike every other value here it
   /// isn't an EA broadcast, it answers one request from this app.

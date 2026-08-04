@@ -25,6 +25,11 @@ class DeployStrategyXPayload {
     this.tp1,
     this.tp2,
     this.tp3,
+    this.gridTpPercent,
+    this.gridTrailArmPercent,
+    this.gridTrailGiveBackPercent,
+    this.gridCycles,
+    this.autoRecenter,
     this.overrideGuard,
   });
 
@@ -44,6 +49,41 @@ class DeployStrategyXPayload {
   final double? tp1;
   final double? tp2;
   final double? tp3;
+
+  /// Scalp Grid: close every leg of *this* grid once its own combined
+  /// floating P&L reaches this percent of account balance. Scoped to one
+  /// grid, unlike the account-wide basket target, which measures every
+  /// position the EA owns. A percent rather than a money amount because the
+  /// EA re-resolves it against the live balance at the start of each cycle --
+  /// see grid_calculator.dart's estimateGridCycleTargetMoney for the `$`
+  /// preview, which is advisory only. Null disables the target.
+  final double? gridTpPercent;
+
+  /// Scalp Grid give-back lock, part 1: peak floating profit (percent of
+  /// balance) this grid must reach before the lock arms. Independent of
+  /// [gridTpPercent] -- set both to bank at the target but still protect a
+  /// cycle that stalls short of it. Null disables the lock.
+  final double? gridTrailArmPercent;
+
+  /// Scalp Grid give-back lock, part 2: once armed, close the grid when it
+  /// has given back this percent of its own peak floating profit. A percent
+  /// of peak rather than a fixed money give-back so the allowance scales with
+  /// how good the cycle got. Only meaningful alongside [gridTrailArmPercent].
+  final double? gridTrailGiveBackPercent;
+
+  /// Scalp Grid auto-recycle: total cycles this deploy may run, including the
+  /// first. 1 (or null) is the one-shot behaviour -- the grid runs once and is
+  /// done. A cycle only ever recycles after the grid closed on its own target
+  /// or give-back lock; stop-outs, a manual CLOSE_ALL/NUKE_ALL, and the EA's
+  /// equity kill-switch all empty the grid without triggering a redeploy.
+  final int? gridCycles;
+
+  /// Scalp Grid: have the EA slide the whole ladder onto the live tick at the
+  /// instant it deploys (and again at each recycle), preserving the range
+  /// width and outer-SL offset exactly as sent. Only the ladder's *position*
+  /// is re-derived, never its shape -- so whatever was hand-tuned here
+  /// survives, and the bridge's margin estimate stays honest.
+  final bool? autoRecenter;
 
   /// "Trade Anyway": names one guard the trader has deliberately chosen to
   /// override for this deploy (e.g. `MARKET_REGIME_TRENDING`). Scoped by
@@ -65,6 +105,11 @@ class DeployStrategyXPayload {
         tp1: tp1,
         tp2: tp2,
         tp3: tp3,
+        gridTpPercent: gridTpPercent,
+        gridTrailArmPercent: gridTrailArmPercent,
+        gridTrailGiveBackPercent: gridTrailGiveBackPercent,
+        gridCycles: gridCycles,
+        autoRecenter: autoRecenter,
         overrideGuard: code,
       );
 
@@ -80,6 +125,11 @@ class DeployStrategyXPayload {
         if (tp1 != null) 'tp1': tp1,
         if (tp2 != null) 'tp2': tp2,
         if (tp3 != null) 'tp3': tp3,
+        if (gridTpPercent != null) 'gridTpPercent': gridTpPercent,
+        if (gridTrailArmPercent != null) 'gridTrailArmPercent': gridTrailArmPercent,
+        if (gridTrailGiveBackPercent != null) 'gridTrailGiveBackPercent': gridTrailGiveBackPercent,
+        if (gridCycles != null) 'gridCycles': gridCycles,
+        if (autoRecenter != null) 'autoRecenter': autoRecenter,
         if (overrideGuard != null) 'overrideGuard': overrideGuard,
       };
 }

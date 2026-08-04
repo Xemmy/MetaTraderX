@@ -280,4 +280,108 @@ void main() {
       );
     });
   });
+
+  group('buildScalpGridPreset', () {
+    // The reason this function exists: a level on the wrong side of price
+    // can't rest as a pending limit order, so the ladder is anchored at the
+    // current price and runs one way only.
+    test('BUY anchors at the ask and runs downward, never above it', () {
+      final preset = buildScalpGridPreset(atr: 0.0012, bid: 1.09990, ask: 1.10000, direction: OrderSide.buy);
+
+      expect(preset.rangeStart, 1.10000);
+      expect(preset.rangeEnd, lessThan(1.10000));
+      expect(preset.outerStopLoss, lessThan(preset.rangeEnd));
+    });
+
+    test('SELL anchors at the bid and runs upward, never below it', () {
+      final preset = buildScalpGridPreset(atr: 0.0012, bid: 1.09990, ask: 1.10000, direction: OrderSide.sell);
+
+      expect(preset.rangeStart, 1.09990);
+      expect(preset.rangeEnd, greaterThan(1.09990));
+      expect(preset.outerStopLoss, greaterThan(preset.rangeEnd));
+    });
+
+    test('produces an outer SL that clears the entire range, for both sides', () {
+      for (final side in OrderSide.values) {
+        final preset = buildScalpGridPreset(atr: 0.0012, bid: 1.09990, ask: 1.10000, direction: side);
+        expect(
+          validateGridOuterStopLoss(
+            direction: side,
+            outerStopLoss: preset.outerStopLoss,
+            rangeStart: preset.rangeStart,
+            rangeEnd: preset.rangeEnd,
+          ),
+          isNull,
+          reason: 'a shared outer SL has to be valid for every level of a $side ladder',
+        );
+      }
+    });
+
+    test('spaces levels at atr * stepAtrMultiplier', () {
+      final preset = buildScalpGridPreset(
+        atr: 0.0010,
+        bid: 1.09990,
+        ask: 1.10000,
+        direction: OrderSide.buy,
+        gridLevels: 5,
+        stepAtrMultiplier: 0.5,
+      );
+
+      expect(preset.step, closeTo(0.0005, 1e-12));
+      // 5 levels => 4 gaps.
+      expect((preset.rangeStart - preset.rangeEnd), closeTo(0.0005 * 4, 1e-12));
+    });
+
+    test('puts the stop slAtrMultiplier * atr beyond the far edge', () {
+      final preset = buildScalpGridPreset(
+        atr: 0.0010,
+        bid: 1.09990,
+        ask: 1.10000,
+        direction: OrderSide.buy,
+        slAtrMultiplier: 2.0,
+      );
+
+      expect(preset.rangeEnd - preset.outerStopLoss, closeTo(0.0020, 1e-12));
+    });
+
+    test('clamps gridLevels to the schema bounds rather than passing them through', () {
+      expect(buildScalpGridPreset(atr: 0.001, bid: 1.0999, ask: 1.1, direction: OrderSide.buy, gridLevels: 1).gridLevels, 2);
+      expect(buildScalpGridPreset(atr: 0.001, bid: 1.0999, ask: 1.1, direction: OrderSide.buy, gridLevels: 99).gridLevels, 20);
+    });
+
+    test('the resulting ladder actually sizes into placeable levels', () {
+      final preset = buildScalpGridPreset(atr: 0.0012, bid: 1.09990, ask: 1.10000, direction: OrderSide.buy);
+      final plan = calculateGridPlan(
+        balance: 10000,
+        totalRiskPercent: 2.0,
+        rangeStart: preset.rangeStart,
+        rangeEnd: preset.rangeEnd,
+        gridLevels: preset.gridLevels,
+        outerStopLoss: preset.outerStopLoss,
+        tickValue: 1.0,
+        tickSize: 0.00001,
+      );
+
+      expect(plan.levels, isNotEmpty);
+      expect(plan.skippedLevels, 0);
+    });
+
+    test('rejects a non-positive ATR instead of producing a zero-width ladder', () {
+      expect(
+        () => buildScalpGridPreset(atr: 0, bid: 1.0999, ask: 1.1, direction: OrderSide.buy),
+        throwsArgumentError,
+      );
+    });
+  });
+
+  group('estimateGridCycleTargetMoney', () {
+    test('converts a percent of balance into money', () {
+      expect(estimateGridCycleTargetMoney(balance: 10000, gridTpPercent: 0.25), closeTo(25.0, 1e-9));
+    });
+
+    test('returns 0 for an unknown balance or a disabled target', () {
+      expect(estimateGridCycleTargetMoney(balance: 0, gridTpPercent: 0.25), 0);
+      expect(estimateGridCycleTargetMoney(balance: 10000, gridTpPercent: 0), 0);
+    });
+  });
 }

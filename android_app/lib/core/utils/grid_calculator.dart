@@ -45,6 +45,112 @@ class GridPlan {
   final int skippedLevels;
 }
 
+/// A Scalp Grid ladder derived from a live ATR reading -- the numbers that
+/// fill Range Start / Range End / Outer SL / Grid Levels in one tap.
+class ScalpGridPreset {
+  const ScalpGridPreset({
+    required this.rangeStart,
+    required this.rangeEnd,
+    required this.outerStopLoss,
+    required this.gridLevels,
+    required this.step,
+  });
+
+  /// The near edge -- the level sitting at the current price, which is the one
+  /// that fills at market. Always the anchor, for both directions.
+  final double rangeStart;
+
+  /// The far edge, [step] * (gridLevels - 1) away from [rangeStart] on the
+  /// side the grid trades into.
+  final double rangeEnd;
+
+  final double outerStopLoss;
+  final int gridLevels;
+
+  /// Spacing between adjacent levels, i.e. `atr * stepAtrMultiplier`.
+  final double step;
+}
+
+/// Builds a Scalp Grid ladder from a live ATR reading: a tight, evenly spaced
+/// run of levels anchored at the current price and extending *only* in the
+/// direction the grid trades -- down from the ask for a BUY, up from the bid
+/// for a SELL.
+///
+/// Anchoring is the whole point, and it matches what the deploy form's
+/// `_applyRangeAroundMid` already does (strategy_x_grid_form.dart): a level on
+/// the wrong side of price cannot rest as a pending limit order. Only the
+/// level within one spread of price goes at market (see StrategyXGrid.mqh's
+/// SubmitGridLevel); everything else is submitted as a BUY_LIMIT/SELL_LIMIT,
+/// which the broker rejects outright if it sits on the wrong side.
+///
+/// [stepAtrMultiplier] defaults to 0.5 rather than the 1.5 the general
+/// Auto-Grid Suggestion uses -- a scalp ladder wants levels close enough
+/// together that ordinary noise fills several of them.
+///
+/// Only the ladder's *shape* is decided here. Its position is re-derived by
+/// the EA at deploy instant when `autoRecenter` is set, which is why nothing
+/// in this function needs to survive the round trip except the width and the
+/// outer-SL offset distance.
+ScalpGridPreset buildScalpGridPreset({
+  required double atr,
+  required double bid,
+  required double ask,
+  required OrderSide direction,
+  int gridLevels = 5,
+  double stepAtrMultiplier = 0.5,
+  double slAtrMultiplier = 2.0,
+  int maxGridLevels = 20,
+}) {
+  if (atr <= 0) throw ArgumentError.value(atr, 'atr', 'must be positive');
+  if (bid <= 0 || ask <= 0) throw ArgumentError('bid and ask must be positive');
+  if (stepAtrMultiplier <= 0) {
+    throw ArgumentError.value(stepAtrMultiplier, 'stepAtrMultiplier', 'must be positive');
+  }
+  if (slAtrMultiplier <= 0) {
+    throw ArgumentError.value(slAtrMultiplier, 'slAtrMultiplier', 'must be positive');
+  }
+
+  // 2 is the schema's floor for gridLevels; maxGridLevels mirrors its ceiling
+  // (the EA clamps again to its own, stricter InpMaxGridLevels).
+  final levels = gridLevels.clamp(2, maxGridLevels).toInt();
+  final step = atr * stepAtrMultiplier;
+  final width = step * (levels - 1);
+  final slOffset = atr * slAtrMultiplier;
+
+  final isBuy = direction == OrderSide.buy;
+  // A BUY ladder hangs below the ask and its shared stop sits below the whole
+  // range; a SELL ladder is the mirror. Deriving the stop from the far edge
+  // (not the anchor) is what guarantees it clears every level, which is what
+  // validateGridOuterStopLoss checks.
+  final anchor = isBuy ? ask : bid;
+  final far = isBuy ? anchor - width : anchor + width;
+  final outerStopLoss = isBuy ? far - slOffset : far + slOffset;
+
+  return ScalpGridPreset(
+    rangeStart: anchor,
+    rangeEnd: far,
+    outerStopLoss: outerStopLoss,
+    gridLevels: levels,
+    step: step,
+  );
+}
+
+/// The `$` a Scalp Grid cycle is aiming at, for display beside the percent the
+/// trader actually enters.
+///
+/// Advisory only: the EA re-resolves the same percent against
+/// AccountInfoDouble(ACCOUNT_BALANCE) at the start of every cycle, so this
+/// figure drifts from the real target as the balance moves and as the app's
+/// cached balance ages. Label it as an estimate rather than implying the two
+/// are the same number.
+double estimateGridCycleTargetMoney({
+  required double balance,
+  required double gridTpPercent,
+}) {
+  if (balance <= 0 || gridTpPercent <= 0) return 0;
+  return balance * (gridTpPercent / 100);
+}
+
 /// Validates that a shared outer stop loss is on the correct side of the
 /// *entire* range for [direction] -- every grid level shares this one stop,
 /// and a stop can only ever be valid on one side of an entry (below for a
