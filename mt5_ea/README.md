@@ -206,6 +206,19 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   resubmits a fresh pending order at each level actually reset (see the Strategy X Grid section
   below for what "exhausted" means and why a plain flag clear alone wouldn't put an order back).
   `orderId` unknown to this EA's grid registry is rejected, same as `SET_RUNNER_ISOLATION`.
+- `SET_GRID_RUN_MODE` — `{ orderId, giveBackEnabled, trailingStop }`. The **"Let it run"** control:
+  changes how one live Scalp Grid cycle is allowed to end. `giveBackEnabled: false` suspends that
+  grid's give-back exit, so the cycle runs on to its own profit target or the outer SL instead of
+  banking a percentage off the peak; `trailingStop: true` arms the Chandelier ATR trail for that
+  deployId, so whatever legs are open get a stop that only ever tightens. Both booleans are
+  required — the command replaces the grid's run mode outright, and a half-specified payload would
+  leave the app and the EA disagreeing about whether the lock is live.
+  Held as a flag (`giveBackSuspended`) rather than by rewriting the deploy's
+  `gridTrailGiveBackPercent`, so re-enabling restores the trader's original percent; like
+  `runnerIsolation` it belongs to the deploy, so it survives a recycle into the next cycle. Arming
+  the trail is one-way — there is no disarm, because removing it would mean widening a stop that is
+  already protecting an open position. Scoped strictly to the one named grid; `orderId` unknown to
+  this EA's registry is rejected, same as `SET_RUNNER_ISOLATION`.
 - **`trailingStop`** (optional, on `DEPLOY_STRATEGY_X` / `_Z_VWAP` / `_ENVELOPES`) — arms the
   **Chandelier ATR trailing stop** for that deploy's positions. Same maths the C-Runner tranche
   has always used (`ApplyChandelierTrailToTicket`: `highest_high - ATR x InpChandelierATRMult`
@@ -514,10 +527,26 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
     `SET_BASKET_EQUITY_TRAIL`, but per grid and as a percent of peak rather than a fixed money
     give-back, so the allowance scales with how good the cycle got.
 
+    **Floored at the arm level.** The give-back close is suppressed while the grid's profit is under
+    `cycleArmMoney` -- the money it took to arm the lock in the first place. Without that floor the
+    lock banks whatever is left at the moment it fires, which on a small cycle is routinely a
+    fraction of what armed it: the give-back is measured against the *peak*, and nothing measures the
+    *result*. A suppression is logged once per cycle. The accepted cost is real: a cycle that slides
+    from peak straight through the floor into the red never trips the lock at all, and the outer SL
+    becomes the backstop. Use `SET_GRID_RUN_MODE` to suspend the lock entirely for a grid.
+
   Both percents are re-resolved to money from `AccountInfoDouble(ACCOUNT_BALANCE)` at the start of
   *every* cycle, not once at deploy -- the balance moves as cycles bank, and a target expressed as a
-  percent has to move with it. Evaluated by `GridProfitUpdate` on the same `OnTimer` cadence as
-  `RunnerIsolationUpdate` and the `BasketManager` standing rules, not per tick.
+  percent has to move with it.
+
+  Both exits are measured by `GridCycleExitCheck`, driven from two places. `GridProfitUpdate` runs it
+  on the same `OnTimer` cadence as `RunnerIsolationUpdate` and the `BasketManager` standing rules,
+  and also owns the close/recycle state machine below. `GridProfitFastUpdate` runs it on **every
+  `OnTick`** for grids on the EA's own chart symbol: both exits are threshold crossings, and on a
+  fast symbol a 5s sample lets a grid run well past the level the trader asked to exit at. Only
+  detection is per-tick — the closing-phase straggler retry stays on the timer, since re-issuing
+  `CloseGridPositions` at tick rate would be a close-request storm. Grids on other symbols keep the
+  `OnTimer` cadence, because an `OnTick` for this chart says nothing about them.
 
   Because closes are async, the close is a three-phase state machine: `BeginGridCycleClose` latches
   the reason and orders the grid's pendings, staggered queues and legs down; later sweeps retry
@@ -540,6 +569,12 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   the freshly anchored range on the next tick, re-checks ADX against `InpRegimeAdxTrendThreshold`, and
   activates through the same path a first deploy uses -- so every recycle inherits the auto-strategy
   gate, the trend re-check and the "trend still active" `GRID_WARNING` for free.
+
+  A recycle also broadcasts a `DORMANT` `TRADE_UPDATE` for the deployId, exactly as the first deploy
+  does when it registers dormant. Without it the re-armed cycle has no positions, no pendings and no
+  broadcast of its own, so from the app a banked cycle looks like the grid vanished; with it, the
+  re-armed cycle appears in the Pending & Blocked section with the same "Trade Anyway" override a
+  first deploy gets. Idempotent -- the app keys parked deploys by deployId.
 
   `autoRecenter` slides the ladder onto the live tick, at deploy and again at each recycle, preserving
   the range width and outer-SL offset exactly as sent. Position is re-derived; shape never is. It is a

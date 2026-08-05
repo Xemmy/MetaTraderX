@@ -185,6 +185,15 @@ class WebSocketService {
     return _sendSigned('SET_RUNNER_ISOLATION', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a SET_GRID_RUN_MODE envelope: the "Let it run" control,
+  /// which suspends one grid's give-back lock and/or arms its Chandelier
+  /// trail. Always routed to a single `accountId` (never `broadcast`) --
+  /// it names one grid's deployId, which means nothing on another terminal,
+  /// same stance as [sendSetRunnerIsolation].
+  bool sendSetGridRunMode(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('SET_GRID_RUN_MODE', payloadJson, accountId: accountId);
+  }
+
   /// Signs and sends a GET_REGIME_SNAPSHOT envelope: asks the bridge for
   /// its cached market-regime reading on [payloadJson]'s symbol plus a
   /// Grid-vs-Pullback recommendation. Read-only and answered by the bridge

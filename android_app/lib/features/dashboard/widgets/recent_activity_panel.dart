@@ -2,17 +2,25 @@ import 'package:flutter/material.dart';
 
 import '../../../core/analytics/execution_latency.dart';
 import '../../../core/models/basket_status.dart';
+import '../../../core/models/grid_cycle.dart';
 import '../../../core/models/trade_update.dart';
 
 class RecentActivityPanel extends StatelessWidget {
   const RecentActivityPanel({
     super.key,
     required this.updates,
+    this.gridCycles = const [],
     this.basketStatus,
     this.onCloseRunner,
   });
 
   final List<TradeUpdatePayload> updates;
+
+  /// Scalp Grid cycles banked on this account, newest first. Shown above the
+  /// trade updates rather than merged into them: a banked cycle is the reason
+  /// a whole grid's worth of legs left the Positions tab at once, and the
+  /// individual closes below carry no hint that the grid ordered them.
+  final List<GridCycle> gridCycles;
 
   /// Null until the first BASKET_STATUS broadcast -- drives the "Open
   /// Positions" subsection (floating P&L, costs, Close Runner action).
@@ -36,11 +44,71 @@ class RecentActivityPanel extends StatelessWidget {
             _OpenPositionRow(position: position, onCloseRunner: onCloseRunner),
           const Divider(height: 24),
         ],
+        if (gridCycles.isNotEmpty) ...[
+          Text('Grid Cycles', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 4),
+          for (final cycle in gridCycles) _GridCycleRow(cycle: cycle),
+          const Divider(height: 24),
+        ],
         if (updates.isEmpty)
           const Text('No trade activity yet.')
         else
           for (final update in updates) _ActivityRow(update: update),
       ],
+    );
+  }
+}
+
+/// One banked Scalp Grid cycle. Reports what it banked against the peak it
+/// was trailing, because those two numbers together are the only way to tell
+/// a target hit from a give-back close that took what it could get.
+class _GridCycleRow extends StatelessWidget {
+  const _GridCycleRow({required this.cycle});
+
+  final GridCycle cycle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isProfit = cycle.realizedProfit >= 0;
+    final pnlColor = isProfit ? Colors.green : theme.colorScheme.error;
+    final (String reasonLabel, IconData icon) = switch (cycle.reason) {
+      GridCycleReason.target => ('profit target', Icons.flag_circle_outlined),
+      GridCycleReason.trail => ('give-back lock', Icons.trending_down),
+    };
+    final time = DateTime.fromMillisecondsSinceEpoch(cycle.timestamp);
+    final timeLabel = '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+    final followUp = cycle.isFinalCycle
+        ? 'grid finished'
+        : '${cycle.cyclesRemaining} cycle${cycle.cyclesRemaining == 1 ? '' : 's'} left -- re-armed, waiting for its range';
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: pnlColor, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Grid cycle ${cycle.cycle}/${cycle.cyclesTotal} closed on $reasonLabel',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                Text(
+                  'peak ${cycle.peakProfit.toStringAsFixed(2)} · $followUp',
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+                ),
+              ],
+            ),
+          ),
+          Text(cycle.realizedProfit.toStringAsFixed(2), style: theme.textTheme.titleSmall?.copyWith(color: pnlColor)),
+          const SizedBox(width: 8),
+          Text(timeLabel, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+        ],
+      ),
     );
   }
 }

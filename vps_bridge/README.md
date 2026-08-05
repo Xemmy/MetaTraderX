@@ -274,6 +274,15 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     deployId), both required — `orderId` even for disarm, since the EA's Runner Isolation rule is
     per grid (see `mt5_ea/README.md`). Whether the deployId names a live grid is an EA-side check,
     same split as `MODIFY_SL_TP` above. Single-`accountId` routing only, never `broadcast`.
+  - `SET_GRID_RUN_MODE` (`setGridRunMode.schema.ts`) — `orderId` (the grid's deployId),
+    `giveBackEnabled` and `trailingStop`, **all three required**. The "Let it run" control:
+    `giveBackEnabled: false` suspends that grid's give-back exit so the cycle runs to its profit
+    target or the outer SL, and `trailingStop: true` arms the EA's Chandelier ATR trail for the
+    deployId (see `mt5_ea/README.md`). Both booleans are required rather than optional because the
+    command replaces the grid's run mode outright — a half-specified payload would leave the app and
+    the EA disagreeing about whether the lock is still live, which a protection toggle cannot
+    afford. Whether the deployId names a live grid is an EA-side check, same split as
+    `SET_RUNNER_ISOLATION`. Single-`accountId` routing only, never `broadcast`.
   - `RESET_ZONE` (`resetZone.schema.ts`) — `orderId` (the grid's deployId) required, `level`
     (integer, `>= 0`) optional. Clears the EA's per-level Zone Exhaustion Guard state (see
     `mt5_ea/README.md`'s Trading model section) for one level if `level` is given, or every

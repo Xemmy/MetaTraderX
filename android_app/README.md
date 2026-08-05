@@ -313,6 +313,15 @@ release key instead -- out of scope while distributing via GitHub Releases.
   optimistic like the Basket Target/Trail/Time Exit ones, with one extra
   wrinkle its info icon spells out: the EA auto-disarms the rule itself once
   the grid empties -- by which point the card is gone anyway.
+- The same panel's first control is **"Let it run"** (`SET_GRID_RUN_MODE`,
+  see `mt5_ea/README.md`), with a confirmation dialog in *both* directions:
+  switching on suspends that grid's give-back lock so the cycle runs to its
+  profit target or outer SL and arms the Chandelier ATR trail on its open
+  legs; switching off re-arms the lock, which on a grid already past its arm
+  level and off its peak can close the cycle within seconds -- so it is
+  every bit as consequential as suspending it. Optimistic like the Runner
+  Isolation switch, and the trail is deliberately not disarmed on the way
+  back off (the EA never widens a stop that is protecting an open position).
 - The same grid group card also has a "Reset Zone" row (`RESET_ZONE`, see
   `mt5_ea/README.md`'s Zone Exhaustion Guard section) with a confirmation
   dialog before sending -- it clears every currently-exhausted level in
@@ -320,6 +329,16 @@ release key instead -- out of scope while distributing via GitHub Releases.
   Grid-wide only for now (no per-level picker): the app has no visibility
   into which individual levels are exhausted, since `BASKET_STATUS` only
   reports open positions, and an exhausted level by definition has none.
+- The Activity tab's Recent Activity panel opens with a **"Grid Cycles"**
+  section when a Scalp Grid has banked one (`GRID_CYCLE`, held in
+  `AccountSnapshot.recentGridCycles`, capped at 20): what the cycle banked
+  against the peak it was trailing, whether the profit target or the
+  give-back lock ended it, and whether another cycle follows. It exists
+  because a banked cycle closes every leg and cancels every pending at once
+  and leaves no other trace -- the legs simply leave `BASKET_STATUS`, and
+  the individual closes carry nothing that ties them back to the grid, so
+  without this a normal recycle is indistinguishable from the grid having
+  been deleted.
 - The Activity tab opens with a "Market Watch" section
   (`features/activity/widgets/market_watch_panel.dart`): a reorderable
   (long-press + drag, order persisted via SharedPreferences --

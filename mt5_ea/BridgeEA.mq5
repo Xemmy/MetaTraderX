@@ -676,6 +676,15 @@ void OnTick()
    g_lastBid = tick.bid;
    g_lastAsk = tick.ask;
 
+   // Scalp Grid cycle exits for grids on THIS chart's symbol, checked on the
+   // quote that moves them rather than up to InpChandelierCheckSec later (see
+   // StrategyXGrid.mqh's GridProfitFastUpdate). Deliberately outside the
+   // g_AutoStrategyActive block above and ahead of the tester return: a
+   // manually deployed grid needs its exits just as much as an autonomous
+   // one, and the tester should exercise the same path live trading does.
+   // OnTimer still owns the closing-phase retry and the recycle.
+   GridProfitFastUpdate();
+
    if(IsTesterMode())
       return; // no live bridge to push a quote to -- see this file's header comment
 
@@ -1222,6 +1231,16 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleSetRunnerIsolation(payload);
+   }
+   else if(type == "SET_GRID_RUN_MODE")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: SET_GRID_RUN_MODE missing payload object: ", line);
+         return;
+      }
+      HandleSetGridRunMode(payload);
    }
    else if(type == "RESET_ZONE")
    {

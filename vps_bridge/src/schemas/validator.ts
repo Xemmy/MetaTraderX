@@ -19,6 +19,7 @@ import { scaleOutSchema } from "./scaleOut.schema";
 import { setTimeExitRuleSchema } from "./setTimeExitRule.schema";
 import { modifySlTpSchema } from "./modifySlTp.schema";
 import { setRunnerIsolationSchema } from "./setRunnerIsolation.schema";
+import { setGridRunModeSchema } from "./setGridRunMode.schema";
 import { getRegimeSnapshotSchema } from "./getRegimeSnapshot.schema";
 import { getStructureSnapshotSchema } from "./getStructureSnapshot.schema";
 import { requestStructureAnalysisSchema } from "./requestStructureAnalysis.schema";
@@ -63,6 +64,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   SET_TIME_EXIT_RULE: ajv.compile(setTimeExitRuleSchema),
   MODIFY_SL_TP: ajv.compile(modifySlTpSchema),
   SET_RUNNER_ISOLATION: ajv.compile(setRunnerIsolationSchema),
+  SET_GRID_RUN_MODE: ajv.compile(setGridRunModeSchema),
   GET_REGIME_SNAPSHOT: ajv.compile(getRegimeSnapshotSchema),
   GET_STRUCTURE_SNAPSHOT: ajv.compile(getStructureSnapshotSchema),
   REQUEST_STRUCTURE_ANALYSIS: ajv.compile(requestStructureAnalysisSchema),

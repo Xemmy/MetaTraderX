@@ -189,13 +189,34 @@
 //                  peak rather than a fixed money give-back, so the allowance
 //                  scales with how good the cycle got.
 //
+// The give-back exit is FLOORED at cycleArmMoney: the lock exists to stop a
+// good cycle evaporating, not to bank crumbs, and without a floor a lock that
+// took cycleArmMoney to arm can close for a fraction of it (the give-back is
+// measured against the peak, and nothing measures the result). While profit
+// sits under the floor the lock holds -- logged once per cycle -- and the
+// cycle runs on to its target or the outer SL, which is the deliberate cost.
+//
 // Both percents are resolved to money against AccountInfoDouble(ACCOUNT_BALANCE)
 // at the START OF EVERY CYCLE (ResolveGridCycleTargets), not once at deploy:
 // the balance moves as cycles bank, and a target expressed as a percent has to
 // move with it.
 //
-// Evaluated by GridProfitUpdate on OnTimer's InpChandelierCheckSec cadence,
-// right after RunnerIsolationUpdate -- not per tick.
+// Evaluated by GridCycleExitCheck, driven from two places: GridProfitUpdate on
+// OnTimer's InpChandelierCheckSec cadence (which also owns the close/recycle
+// state machine), and GridProfitFastUpdate on every OnTick for grids on the
+// EA's own chart symbol -- both exits are threshold crossings, and a 5s sample
+// on a fast symbol lets the grid run well past the level the trader asked for.
+//
+// SET_GRID_RUN_MODE -- the "Let it run" control, per grid:
+//   {"type":"SET_GRID_RUN_MODE","payload":{"orderId":"<deployId>",
+//    "giveBackEnabled":false,"trailingStop":true}}
+// giveBackEnabled=false suspends that grid's give-back exit entirely (the
+// cycle runs to its target or the outer SL); trailingStop=true arms the
+// Chandelier ATR trail for the deployId so whatever legs are open get a stop
+// that only tightens. Held as giveBackSuspended rather than by rewriting
+// trailGiveBackPct, so re-enabling restores the trader's original percent, and
+// the setting survives a recycle -- like runnerIsolation it belongs to the
+// deploy, not to the cycle. Scoped strictly to the one named grid.
 //
 // The cycle close is a three-phase state machine, because closes are async
 // (ClosePositionAsync/OrderSendAsync return long before the server acts) and
@@ -340,6 +361,8 @@ struct GridDeployInfo
 
    double peakProfit;         // high-water floating P&L for this cycle -- what trailGiveBackPct trails
    bool   trailArmed;         // peakProfit has cleared cycleArmMoney at least once this cycle
+   bool   giveBackSuspended;  // "Let it run" override (SET_GRID_RUN_MODE): skip the give-back exit for THIS grid and let the cycle run to its target or the outer SL. A flag rather than a zeroed trailGiveBackPct so switching it back off restores the trader's original percent.
+   bool   giveBackFloorLogged;// one-shot guard so the "give-back suppressed by the arm-level floor" log fires once per cycle instead of on every tick the floor holds
 
    int    cyclesRemaining;    // recycles still allowed after the current cycle; 0 = this is the last one
    int    cyclesDone;         // cycles completed so far, for the GRID_CYCLE broadcast and the InpMaxGridCycles ceiling
@@ -1035,6 +1058,8 @@ void RegisterGridDeploy(int gridId, string deployId, string symbolName, int grid
    g_gridDeploys[n].cycleArmMoney    = 0;
    g_gridDeploys[n].peakProfit       = 0;
    g_gridDeploys[n].trailArmed       = false;
+   g_gridDeploys[n].giveBackSuspended   = false;
+   g_gridDeploys[n].giveBackFloorLogged = false;
    g_gridDeploys[n].cyclesRemaining  = 0;
    g_gridDeploys[n].cyclesDone       = 0;
    g_gridDeploys[n].cyclesTotal      = 1;
@@ -1104,6 +1129,13 @@ void ResolveGridCycleTargets(int gi)
    g_gridDeploys[gi].cycleArmMoney    = balance * (g_gridDeploys[gi].trailArmPercent / 100.0);
    g_gridDeploys[gi].peakProfit       = 0;
    g_gridDeploys[gi].trailArmed       = false;
+   // Per-cycle log guard only. giveBackSuspended is deliberately NOT reset
+   // here: like runnerIsolation it is a property of the deploy the trader
+   // set, not of the cycle, so "Let it run" survives a recycle -- silently
+   // re-arming the give-back lock on cycle 2 after they turned it off on
+   // cycle 1 would be exactly the quiet substitution RecycleGrid refuses to
+   // make with the ladder geometry.
+   g_gridDeploys[gi].giveBackFloorLogged = false;
 }
 
 //+------------------------------------------------------------------+
@@ -1643,6 +1675,67 @@ void HandleSetRunnerIsolation(const string &payloadJson)
 }
 
 //+------------------------------------------------------------------+
+//| SET_GRID_RUN_MODE handler -- the "Let it run" control. Changes how |
+//| ONE live grid's cycle is allowed to end (see the wire-format       |
+//| comment at the top of this file):                                  |
+//|                                                                    |
+//|   giveBackEnabled=false -- suspend this grid's give-back lock, so  |
+//|     the cycle runs on to cycleTargetMoney or the outer SL instead  |
+//|     of banking a percentage off the peak. Held as a flag rather    |
+//|     than by zeroing trailGiveBackPct, so re-enabling restores the  |
+//|     trader's original percent rather than a guess at it.           |
+//|                                                                    |
+//|   trailingStop=true -- arm the Chandelier ATR trail for this       |
+//|     deployId, so whatever legs are open get a stop that only ever  |
+//|     tightens. One-way on purpose: ArmTrailingForDeploy has no      |
+//|     disarm, and inventing one here would mean silently WIDENING a  |
+//|     stop that is already protecting live money.                     |
+//+------------------------------------------------------------------+
+void HandleSetGridRunMode(const string &payloadJson)
+{
+   string orderId = "";
+   if(!JsonExtractString(payloadJson, "orderId", orderId) || StringLen(orderId) == 0)
+   {
+      Print("BridgeEA: SET_GRID_RUN_MODE missing orderId (the grid's deployId): ", payloadJson);
+      return;
+   }
+   bool giveBackEnabled;
+   if(!JsonExtractBool(payloadJson, "giveBackEnabled", giveBackEnabled))
+   {
+      Print("BridgeEA: SET_GRID_RUN_MODE missing giveBackEnabled flag: ", payloadJson);
+      return;
+   }
+   bool trailingStop;
+   if(!JsonExtractBool(payloadJson, "trailingStop", trailingStop))
+   {
+      Print("BridgeEA: SET_GRID_RUN_MODE missing trailingStop flag: ", payloadJson);
+      return;
+   }
+   int gi = FindGridDeployByOrderId(orderId);
+   if(gi < 0)
+   {
+      Print("BridgeEA: SET_GRID_RUN_MODE rejected - no grid deploy known for orderId ", orderId);
+      return;
+   }
+
+   g_gridDeploys[gi].giveBackSuspended = !giveBackEnabled;
+   // Clear the floor's one-shot log guard too: re-enabling the lock starts a
+   // fresh question of whether the floor holds it back, and the trader should
+   // see that answered rather than silenced by a guard set before they
+   // touched anything.
+   if(giveBackEnabled)
+      g_gridDeploys[gi].giveBackFloorLogged = false;
+
+   if(trailingStop)
+      ArmTrailingForDeploy(orderId);
+
+   PrintFormat("BridgeEA: grid %d (%s) run mode set - give-back lock %s%s",
+               g_gridDeploys[gi].gridId, orderId,
+               giveBackEnabled ? "ACTIVE" : "SUSPENDED (running to target or the outer SL)",
+               trailingStop ? ", Chandelier trail armed" : "");
+}
+
+//+------------------------------------------------------------------+
 //| Runner Isolation standing-rule sweep, called from OnTimer's       |
 //| periodic block in BridgeEA.mq5 alongside the BasketManager rules. |
 //+------------------------------------------------------------------+
@@ -2038,6 +2131,15 @@ void RecycleGrid(int gi)
                DoubleToString(MathMax(lo, hi), (int)SymbolInfoInteger(g_gridDeploys[gi].symbol, SYMBOL_DIGITS)),
                DoubleToString(g_gridDeploys[gi].outerSL, (int)SymbolInfoInteger(g_gridDeploys[gi].symbol, SYMBOL_DIGITS)),
                g_gridDeploys[gi].cycleTargetMoney);
+
+   // Tell the app the deploy is parked again, exactly as the first deploy
+   // does when it registers dormant (see HandleDeployStrategyX). Without
+   // this the re-armed cycle has no positions, no pendings and no broadcast
+   // of its own, so from the phone the grid simply disappears when a cycle
+   // banks -- which is precisely how a normal recycle got reported as the
+   // EA having deleted the grid. The app keys pendingDeploys by deployId, so
+   // re-sending DORMANT for a deployId it already parked is idempotent.
+   SendTradeUpdate(g_gridDeploys[gi].deployId, 0, "DORMANT", 0, 0);
 }
 
 //+------------------------------------------------------------------+
@@ -2056,6 +2158,11 @@ void RecycleGrid(int gi)
 //| Both act on the grid as a whole, so a cycle can bank a net win      |
 //| while individual legs are still underwater -- which is the entire   |
 //| difference between this and the per-leg TP1/TP2/TP3 ladder.         |
+//|                                                                    |
+//| This function owns the closing-phase state machine and the recycle; |
+//| the measuring half lives in GridCycleExitCheck below, which OnTick  |
+//| also drives via GridProfitFastUpdate so a threshold crossing isn't  |
+//| detected up to InpChandelierCheckSec late.                          |
 //+------------------------------------------------------------------+
 void GridProfitUpdate()
 {
@@ -2122,62 +2229,131 @@ void GridProfitUpdate()
          continue;
       }
 
-      // --- Not armed for either exit: nothing to measure ---------------
-      if(g_gridDeploys[gi].cycleTargetMoney <= 0 && g_gridDeploys[gi].cycleArmMoney <= 0)
-         continue;
-      // A dormant grid has no legs yet; its peak belongs to the cycle that
-      // hasn't started, so leave the high-water alone until it activates.
-      if(g_gridDeploys[gi].isDormant)
-         continue;
+      GridCycleExitCheck(gi);
+   }
+}
 
-      int    openLegs = 0;
-      double profit   = ComputeGridFloatingProfit(gridId, openLegs);
+//+------------------------------------------------------------------+
+//| Fast half of the sweep above, called from OnTick in BridgeEA.mq5. |
+//|                                                                    |
+//| The give-back lock is a threshold crossing, and OnTimer only looks |
+//| every InpChandelierCheckSec (5s by default) -- long enough on a    |
+//| fast symbol for the grid to run well past the level the trader     |
+//| actually asked to exit at, and bank meaningfully less than the     |
+//| give-back percent described. Detection is what has to be quick, so |
+//| only detection moves here.                                          |
+//|                                                                    |
+//| The closing-phase state machine deliberately stays on the timer:   |
+//| it re-issues CancelGridPendings/CloseGridPositions on every pass as |
+//| the straggler retry, which at tick rate would be a close-request    |
+//| storm against the broker. Settlement is correctly paced at 5s.     |
+//|                                                                    |
+//| Symbol-scoped: OnTick only fires for the EA's own attached chart   |
+//| symbol, so a tick says nothing about a grid on any other symbol.   |
+//| Those keep the OnTimer cadence, which is the honest behaviour --   |
+//| measuring them here would just be the 5s sweep wearing a costume.  |
+//+------------------------------------------------------------------+
+void GridProfitFastUpdate()
+{
+   for(int gi = 0; gi < ArraySize(g_gridDeploys); gi++)
+   {
+      // Already ordered down: GridProfitUpdate owns it from here.
+      if(g_gridDeploys[gi].closingCycle)
+         continue;
+      if(g_gridDeploys[gi].symbol != _Symbol)
+         continue;
+      GridCycleExitCheck(gi);
+   }
+}
 
-      if(openLegs == 0)
+//+------------------------------------------------------------------+
+//| Measures ONE grid's cycle and initiates a close if either exit     |
+//| condition is met. Pure detection: its only side effect on a live   |
+//| grid is BeginGridCycleClose, which is what makes it safe to call   |
+//| from both OnTimer and OnTick.                                       |
+//+------------------------------------------------------------------+
+void GridCycleExitCheck(int gi)
+{
+   int gridId = g_gridDeploys[gi].gridId;
+
+   // --- Not armed for either exit: nothing to measure ---------------
+   if(g_gridDeploys[gi].cycleTargetMoney <= 0 && g_gridDeploys[gi].cycleArmMoney <= 0)
+      return;
+   // A dormant grid has no legs yet; its peak belongs to the cycle that
+   // hasn't started, so leave the high-water alone until it activates.
+   if(g_gridDeploys[gi].isDormant)
+      return;
+
+   int    openLegs = 0;
+   double profit   = ComputeGridFloatingProfit(gridId, openLegs);
+
+   if(openLegs == 0)
+   {
+      // No legs to measure. Two very different situations, and only one of
+      // them is the end of the deploy:
+      //
+      //   Pendings still resting -- the ladder was just placed (or
+      //   re-armed) and nothing has filled yet. Wait; a peak of 0 against
+      //   a profit of 0 triggers nothing either way.
+      //
+      //   Nothing left at all -- every leg was stopped out at outerSL, or
+      //   a manual CLOSE_ALL/NUKE_ALL took them, or the kill-switch did.
+      //   This grid is over. Disarm it rather than keep measuring: with a
+      //   stale peakProfit still on the record, the give-back test would
+      //   read the drop from that peak to zero as a give-back and close
+      //   "successfully" -- counting a wipe-out as a banked cycle and
+      //   re-arming the grid straight back into whatever destroyed it.
+      if(GridIsEmpty(gridId))
       {
-         // No legs to measure. Two very different situations, and only one of
-         // them is the end of the deploy:
-         //
-         //   Pendings still resting -- the ladder was just placed (or
-         //   re-armed) and nothing has filled yet. Wait; a peak of 0 against
-         //   a profit of 0 triggers nothing either way.
-         //
-         //   Nothing left at all -- every leg was stopped out at outerSL, or
-         //   a manual CLOSE_ALL/NUKE_ALL took them, or the kill-switch did.
-         //   This grid is over. Disarm it rather than keep measuring: with a
-         //   stale peakProfit still on the record, the give-back test would
-         //   read the drop from that peak to zero as a give-back and close
-         //   "successfully" -- counting a wipe-out as a banked cycle and
-         //   re-arming the grid straight back into whatever destroyed it.
-         if(GridIsEmpty(gridId))
-         {
-            g_gridDeploys[gi].cycleTargetMoney = 0;
-            g_gridDeploys[gi].cycleArmMoney    = 0;
-            g_gridDeploys[gi].cyclesRemaining  = 0;
-            g_gridDeploys[gi].peakProfit       = 0;
-            g_gridDeploys[gi].trailArmed       = false;
-            EALog(StringFormat("BridgeEA: grid %d (%s) emptied without a cycle close - profit cycle disarmed, no recycle",
-                        gridId, g_gridDeploys[gi].deployId));
-         }
-         continue;
+         g_gridDeploys[gi].cycleTargetMoney = 0;
+         g_gridDeploys[gi].cycleArmMoney    = 0;
+         g_gridDeploys[gi].cyclesRemaining  = 0;
+         g_gridDeploys[gi].peakProfit       = 0;
+         g_gridDeploys[gi].trailArmed       = false;
+         EALog(StringFormat("BridgeEA: grid %d (%s) emptied without a cycle close - profit cycle disarmed, no recycle",
+                     gridId, g_gridDeploys[gi].deployId));
       }
+      return;
+   }
 
-      if(profit > g_gridDeploys[gi].peakProfit)
-         g_gridDeploys[gi].peakProfit = profit;
-      if(g_gridDeploys[gi].cycleArmMoney > 0 && g_gridDeploys[gi].peakProfit >= g_gridDeploys[gi].cycleArmMoney)
-         g_gridDeploys[gi].trailArmed = true;
+   if(profit > g_gridDeploys[gi].peakProfit)
+      g_gridDeploys[gi].peakProfit = profit;
+   if(g_gridDeploys[gi].cycleArmMoney > 0 && g_gridDeploys[gi].peakProfit >= g_gridDeploys[gi].cycleArmMoney)
+      g_gridDeploys[gi].trailArmed = true;
 
-      if(g_gridDeploys[gi].cycleTargetMoney > 0 && profit >= g_gridDeploys[gi].cycleTargetMoney)
+   if(g_gridDeploys[gi].cycleTargetMoney > 0 && profit >= g_gridDeploys[gi].cycleTargetMoney)
+   {
+      BeginGridCycleClose(gi, GRID_CLOSE_REASON_TARGET, profit);
+      return;
+   }
+
+   if(g_gridDeploys[gi].trailArmed && g_gridDeploys[gi].trailGiveBackPct > 0 && !g_gridDeploys[gi].giveBackSuspended)
+   {
+      double giveBack = g_gridDeploys[gi].peakProfit * (g_gridDeploys[gi].trailGiveBackPct / 100.0);
+      if(g_gridDeploys[gi].peakProfit - profit >= giveBack)
       {
-         BeginGridCycleClose(gi, GRID_CLOSE_REASON_TARGET, profit);
-         continue;
-      }
-
-      if(g_gridDeploys[gi].trailArmed && g_gridDeploys[gi].trailGiveBackPct > 0)
-      {
-         double giveBack = g_gridDeploys[gi].peakProfit * (g_gridDeploys[gi].trailGiveBackPct / 100.0);
-         if(g_gridDeploys[gi].peakProfit - profit >= giveBack)
+         // Arm-level floor. The lock exists to stop a good cycle evaporating,
+         // not to bank crumbs: without this test a lock that took
+         // cycleArmMoney to arm can close for a fraction of it, because the
+         // give-back is measured against the peak and nothing measures the
+         // result. cycleArmMoney is always > 0 whenever trailArmed is true
+         // (see the test above), so no extra config is needed to express it.
+         //
+         // The cost, deliberately accepted: a cycle that slides from peak
+         // straight through the floor into the red never trips the lock at
+         // all, and the outer SL becomes the backstop -- which is what it is
+         // for. The one-shot log makes each suppression visible rather than
+         // leaving the trader wondering why the lock didn't fire.
+         if(profit >= g_gridDeploys[gi].cycleArmMoney)
             BeginGridCycleClose(gi, GRID_CLOSE_REASON_TRAIL, profit);
+         else if(!g_gridDeploys[gi].giveBackFloorLogged)
+         {
+            g_gridDeploys[gi].giveBackFloorLogged = true;
+            EALog(StringFormat("BridgeEA: grid %d (%s) give-back lock held back by the arm-level floor - profit %.2f is under the %.2f it took to arm (peak %.2f); running on to target %.2f or the outer SL",
+                        gridId, g_gridDeploys[gi].deployId, profit,
+                        g_gridDeploys[gi].cycleArmMoney, g_gridDeploys[gi].peakProfit,
+                        g_gridDeploys[gi].cycleTargetMoney));
+         }
       }
    }
 }

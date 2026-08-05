@@ -3,6 +3,7 @@ import 'blocked_action.dart';
 import 'broker_profile.dart';
 import 'broker_symbol.dart';
 import 'emergency_halt.dart';
+import 'grid_cycle.dart';
 import 'market_regime.dart';
 import 'mtf_structure.dart';
 import 'strategy_recommendation.dart';
@@ -34,6 +35,7 @@ class AccountSnapshot {
     this.symbolInfoBySymbol = const {},
     this.ticksBySymbol = const {},
     this.recentTradeUpdates = const [],
+    this.recentGridCycles = const [],
     this.basketStatus,
     this.globalBreakevenEnabled = false,
     this.basketTargetEnabled = false,
@@ -43,6 +45,7 @@ class AccountSnapshot {
     this.timeExitEnabled = false,
     this.timeExitMaxMinutes,
     this.runnerIsolationOrderIds = const {},
+    this.letItRunOrderIds = const {},
     this.emergencyHalt,
     this.pendingDeploys = const {},
     this.blockedActions = const [],
@@ -56,6 +59,7 @@ class AccountSnapshot {
   });
 
   static const int maxRecentTradeUpdates = 50;
+  static const int maxRecentGridCycles = 20;
 
   final BrokerProfile? detectedBrokerProfile;
   final String? brokerCompanyRaw;
@@ -108,6 +112,16 @@ class AccountSnapshot {
   /// Positions tab's fill history and the Activity tab's realized ledger.
   final List<TradeUpdatePayload> recentTradeUpdates;
 
+  /// Scalp Grid cycles this account's EA has banked, newest first, capped at
+  /// [maxRecentGridCycles].
+  ///
+  /// A banked cycle closes every leg and cancels every pending of the grid,
+  /// so it leaves no trace in [basketStatus] and produces no TRADE_UPDATE the
+  /// trader can tie back to a grid -- from the Positions tab the grid simply
+  /// vanishes. This list is the only record that the close was deliberate,
+  /// what it banked, and whether another cycle follows.
+  final List<GridCycle> recentGridCycles;
+
   final BasketStatusPayload? basketStatus;
   final bool globalBreakevenEnabled;
   final bool basketTargetEnabled;
@@ -123,6 +137,12 @@ class AccountSnapshot {
   /// auto-disarms on its own once a grid empties -- by which point the
   /// grid's card (and its switch) is gone anyway.
   final Set<String> runnerIsolationOrderIds;
+
+  /// deployIds of the grids "Let it run" is currently set for on this
+  /// account -- their give-back lock is suspended, so the cycle runs to its
+  /// profit target or the outer SL. Optimistic-only for the same reason
+  /// [runnerIsolationOrderIds] is: nothing reports the flag back from the EA.
+  final Set<String> letItRunOrderIds;
 
   /// Phase RISK Safety Lockout: set once the EA's local hard equity
   /// kill-switch has fired for this account, and cleared only by the EA's
@@ -218,6 +238,7 @@ class AccountSnapshot {
     Map<String, SymbolInfo>? symbolInfoBySymbol,
     Map<String, TickPayload>? ticksBySymbol,
     List<TradeUpdatePayload>? recentTradeUpdates,
+    List<GridCycle>? recentGridCycles,
     BasketStatusPayload? basketStatus,
     bool? globalBreakevenEnabled,
     bool? basketTargetEnabled,
@@ -227,6 +248,7 @@ class AccountSnapshot {
     bool? timeExitEnabled,
     Object? timeExitMaxMinutes = _unset,
     Set<String>? runnerIsolationOrderIds,
+    Set<String>? letItRunOrderIds,
     Object? emergencyHalt = _unset,
     Map<String, PendingDeploy>? pendingDeploys,
     List<BlockedAction>? blockedActions,
@@ -250,6 +272,7 @@ class AccountSnapshot {
       symbolInfoBySymbol: symbolInfoBySymbol ?? this.symbolInfoBySymbol,
       ticksBySymbol: ticksBySymbol ?? this.ticksBySymbol,
       recentTradeUpdates: recentTradeUpdates ?? this.recentTradeUpdates,
+      recentGridCycles: recentGridCycles ?? this.recentGridCycles,
       basketStatus: basketStatus ?? this.basketStatus,
       globalBreakevenEnabled: globalBreakevenEnabled ?? this.globalBreakevenEnabled,
       basketTargetEnabled: basketTargetEnabled ?? this.basketTargetEnabled,
@@ -261,6 +284,7 @@ class AccountSnapshot {
       timeExitEnabled: timeExitEnabled ?? this.timeExitEnabled,
       timeExitMaxMinutes: identical(timeExitMaxMinutes, _unset) ? this.timeExitMaxMinutes : timeExitMaxMinutes as int?,
       runnerIsolationOrderIds: runnerIsolationOrderIds ?? this.runnerIsolationOrderIds,
+      letItRunOrderIds: letItRunOrderIds ?? this.letItRunOrderIds,
       emergencyHalt: identical(emergencyHalt, _unset) ? this.emergencyHalt : emergencyHalt as EmergencyHaltStatus?,
       pendingDeploys: pendingDeploys ?? this.pendingDeploys,
       blockedActions: blockedActions ?? this.blockedActions,

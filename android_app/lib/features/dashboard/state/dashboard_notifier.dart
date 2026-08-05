@@ -10,6 +10,7 @@ import '../../../core/models/auto_strategy_status.dart';
 import '../../../core/models/basket_control.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/blocked_action.dart';
+import '../../../core/models/grid_cycle.dart';
 import '../../../core/models/grid_warning.dart';
 import '../../../core/models/bridge_inbound_message.dart';
 import '../../../core/models/broker_profile.dart';
@@ -25,6 +26,7 @@ import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/mtf_structure.dart';
 import '../../../core/models/reset_zone.dart';
 import '../../../core/models/set_global_breakeven.dart';
+import '../../../core/models/set_grid_run_mode.dart';
 import '../../../core/models/set_runner_isolation.dart';
 import '../../../core/models/strategy_recommendation.dart';
 import '../../../core/models/symbol_exposure.dart';
@@ -307,6 +309,48 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
           ids.remove(orderId);
         }
         return s.copyWith(runnerIsolationOrderIds: ids);
+      });
+    }
+    return sent;
+  }
+
+  /// "Let it run" for one grid deploy ([orderId]) on the active account --
+  /// never account-wide, never broadcast.
+  ///
+  /// [letItRun] true suspends that grid's give-back lock, so the cycle runs
+  /// on to its profit target or the outer SL instead of banking a percentage
+  /// off the peak, and (when [trailingStop] is set) arms the EA's Chandelier
+  /// ATR trail so the open legs are protected by a moving stop instead.
+  ///
+  /// Same optimistic-state caveat as [setRunnerIsolation]: nothing reports
+  /// the flag back, so [AccountSnapshot.letItRunOrderIds] is what this app
+  /// last asked for, not what the EA confirmed.
+  ///
+  /// Turning it back off re-enables the give-back lock but deliberately
+  /// leaves [trailingStop] to the caller: the EA has no disarm for the
+  /// Chandelier trail, and inventing one would mean widening a stop that is
+  /// already protecting live money.
+  bool setGridRunMode({required String orderId, required bool letItRun, required bool trailingStop}) {
+    final accountId = state.selectedAccountId;
+    final sent = _sendOrReportDisconnected(
+      () => _webSocketService.sendSetGridRunMode(
+        SetGridRunModePayload(
+          orderId: orderId,
+          giveBackEnabled: !letItRun,
+          trailingStop: trailingStop,
+        ).toJson(),
+        accountId: accountId,
+      ),
+    );
+    if (sent && accountId != null) {
+      _updateAccount(accountId, (s) {
+        final ids = Set<String>.of(s.letItRunOrderIds);
+        if (letItRun) {
+          ids.add(orderId);
+        } else {
+          ids.remove(orderId);
+        }
+        return s.copyWith(letItRunOrderIds: ids);
       });
     }
     return sent;
@@ -739,6 +783,22 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // payload carries the re-armed equity/floor for logging on the EA
         // side; nothing here needs it, the null is the whole message.
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(emergencyHalt: null));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.gridCycle:
+        // A Scalp Grid banked a cycle: every leg closed and every pending
+        // cancelled, deliberately, on its own target or its give-back lock.
+        // Nothing else reports this -- the legs simply leave BASKET_STATUS,
+        // and the closes carry the grid's magic rather than anything the
+        // trader can tie back to the deploy -- so without this the grid
+        // looks like it vanished on its own.
+        final cycle = GridCycle.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) {
+          final cycles = [cycle, ...s.recentGridCycles];
+          return s.copyWith(
+            recentGridCycles: cycles.length > DashboardState.maxRecentGridCycles
+                ? cycles.sublist(0, DashboardState.maxRecentGridCycles)
+                : cycles,
+          );
+        });
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.gridWarning:
         // Price reached a parked grid's range but the trend re-check still
         // blocked activation -- attach the reason to the pending entry so

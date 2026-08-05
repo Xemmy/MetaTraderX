@@ -3,6 +3,7 @@ import '../../../core/models/basket_status.dart';
 import '../../../core/models/broker_profile.dart';
 import '../../../core/models/broker_symbol.dart';
 import '../../../core/models/emergency_halt.dart';
+import '../../../core/models/grid_cycle.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/models/mtf_structure.dart';
 import '../../../core/models/strategy_recommendation.dart';
@@ -60,6 +61,7 @@ class DashboardState {
   static const List<double> riskPresets = [0.5, 1.0, 2.0];
   static const double defaultRiskPreset = 1.0;
   static const int maxRecentTradeUpdates = AccountSnapshot.maxRecentTradeUpdates;
+  static const int maxRecentGridCycles = AccountSnapshot.maxRecentGridCycles;
 
   final WebSocketConnectionStatus connectionStatus;
 
@@ -121,6 +123,10 @@ class DashboardState {
   /// Cumulative Exposure & Risk Engine: see [AccountSnapshot.exposureForSymbol].
   SymbolExposureEntry? exposureForSymbol(String symbol) => _selected.exposureForSymbol(symbol);
   List<TradeUpdatePayload> get recentTradeUpdates => _selected.recentTradeUpdates;
+
+  /// Scalp Grid cycles banked on this account: see
+  /// [AccountSnapshot.recentGridCycles].
+  List<GridCycle> get recentGridCycles => _selected.recentGridCycles;
   BasketStatusPayload? get basketStatus => _selected.basketStatus;
   bool get globalBreakevenEnabled => _selected.globalBreakevenEnabled;
   bool get basketTargetEnabled => _selected.basketTargetEnabled;
@@ -130,6 +136,9 @@ class DashboardState {
   bool get timeExitEnabled => _selected.timeExitEnabled;
   int? get timeExitMaxMinutes => _selected.timeExitMaxMinutes;
   Set<String> get runnerIsolationOrderIds => _selected.runnerIsolationOrderIds;
+
+  /// Grids "Let it run" is set for: see [AccountSnapshot.letItRunOrderIds].
+  Set<String> get letItRunOrderIds => _selected.letItRunOrderIds;
 
   /// Dashboard Auto-Strategy toggle state for the currently selected
   /// account. See [AccountSnapshot.autoStrategyActive].

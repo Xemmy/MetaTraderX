@@ -47,7 +47,7 @@ class ActivityTab extends ConsumerWidget {
           const SizedBox(height: 24),
           Text('Execution Log', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
-          RecentActivityPanel(updates: state.recentTradeUpdates),
+          RecentActivityPanel(updates: state.recentTradeUpdates, gridCycles: state.recentGridCycles),
           const SizedBox(height: 24),
         ],
       ),

@@ -18,6 +18,7 @@ export type MessageType =
   | "SET_TIME_EXIT_RULE"
   | "MODIFY_SL_TP"
   | "SET_RUNNER_ISOLATION"
+  | "SET_GRID_RUN_MODE"
   | "GET_REGIME_SNAPSHOT"
   | "GET_STRUCTURE_SNAPSHOT"
   | "REQUEST_STRUCTURE_ANALYSIS"
@@ -725,6 +726,32 @@ export interface ModifySlTpPayload {
 export interface SetRunnerIsolationPayload {
   enabled: boolean;
   orderId: string;
+}
+
+/**
+ * "Let it run": changes how ONE live Scalp Grid cycle is allowed to end,
+ * scoped strictly to the grid named by `orderId` (its deployId) -- never
+ * account-wide, never broadcast, same stance as SET_RUNNER_ISOLATION.
+ *
+ * `giveBackEnabled: false` suspends that grid's give-back lock, so the cycle
+ * runs on to its own profit target (or the outer SL) instead of banking a
+ * percentage off the peak. This is what the trader reaches for when the lock
+ * keeps closing cycles for less than they are worth.
+ *
+ * `trailingStop: true` arms the EA's Chandelier ATR trail for the grid's
+ * deployId, so whatever legs are open -- one or two is the common case, and
+ * the point -- get a stop that only ever tightens. Together the two fields
+ * are "stop banking small give-backs; protect it with a moving stop
+ * instead", but they are separate booleans so either can be changed alone.
+ *
+ * The EA holds this as a flag rather than by rewriting the deploy's
+ * gridTrailGiveBackPercent, so re-enabling restores the trader's original
+ * percent, and the setting survives a recycle into the next cycle.
+ */
+export interface SetGridRunModePayload {
+  orderId: string;
+  giveBackEnabled: boolean;
+  trailingStop: boolean;
 }
 
 /**

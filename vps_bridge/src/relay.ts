@@ -53,6 +53,7 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
     "SET_TIME_EXIT_RULE",
     "MODIFY_SL_TP",
     "SET_RUNNER_ISOLATION",
+    "SET_GRID_RUN_MODE",
     "RESET_ZONE",
     "RESET_SAFETY_LOCKOUT",
     "ACTIVATE_DORMANT_GRID",

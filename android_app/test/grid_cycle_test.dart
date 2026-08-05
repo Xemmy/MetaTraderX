@@ -1,6 +1,38 @@
+import 'dart:async';
+
+import 'package:android_app/core/models/bridge_inbound_message.dart';
 import 'package:android_app/core/models/grid_cycle.dart';
 import 'package:android_app/core/models/message_type.dart';
+import 'package:android_app/core/network/connection_status.dart';
+import 'package:android_app/core/network/websocket_service.dart';
+import 'package:android_app/features/dashboard/state/dashboard_notifier.dart';
+import 'package:android_app/features/dashboard/state/dashboard_state.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _FakeWebSocketService extends WebSocketService {
+  final _status = StreamController<WebSocketConnectionStatus>.broadcast();
+  final _msgs = StreamController<BridgeInboundMessage>.broadcast();
+  final _err = StreamController<String?>.broadcast();
+  final _latency = StreamController<int>.broadcast();
+
+  @override
+  Stream<WebSocketConnectionStatus> get statusStream => _status.stream;
+  @override
+  Stream<BridgeInboundMessage> get messages => _msgs.stream;
+  @override
+  Stream<String?> get errorStream => _err.stream;
+  @override
+  Stream<int> get latencyStream => _latency.stream;
+
+  void emitMessage(BridgeInboundMessage message) => _msgs.add(message);
+
+  Future<void> disposeFake() async {
+    await _status.close();
+    await _msgs.close();
+    await _err.close();
+    await _latency.close();
+  }
+}
 
 void main() {
   group('GridCycle', () {
@@ -68,6 +100,76 @@ void main() {
     test('maps the GRID_CYCLE wire value', () {
       expect(MessageType.fromWireValue('GRID_CYCLE'), MessageType.gridCycle);
       expect(MessageType.gridCycle.wireValue, 'GRID_CYCLE');
+    });
+  });
+
+  // Regression guard: GridCycle and MessageType.gridCycle both existed and
+  // were tested, but DashboardNotifier had no case for the broadcast, so
+  // every banked cycle was silently dropped -- which is why a grid closing
+  // its cycle and re-arming looked, from the app, like the EA had deleted it.
+  group('DashboardNotifier GRID_CYCLE handling', () {
+    late _FakeWebSocketService fakeService;
+    late DashboardNotifier notifier;
+
+    BridgeBroadcastMessage cycleMessage({required int cycle, int cyclesRemaining = 1}) {
+      return BridgeBroadcastMessage(
+        type: MessageType.gridCycle,
+        payload: {
+          'deployId': 'grid-1',
+          'gridId': 2,
+          'cycle': cycle,
+          'cyclesTotal': 3,
+          'reason': 'TRAIL',
+          'realizedProfit': 7.5,
+          'peakProfit': 17.04,
+          'cyclesRemaining': cyclesRemaining,
+          'timestamp': 1735689600000,
+        },
+        accountId: 'acct-1',
+        timestamp: 1735689600000,
+      );
+    }
+
+    setUp(() {
+      fakeService = _FakeWebSocketService();
+      notifier = DashboardNotifier(fakeService);
+    });
+
+    tearDown(() async {
+      notifier.dispose();
+      await fakeService.disposeFake();
+    });
+
+    test('a banked cycle reaches state instead of being dropped', () async {
+      fakeService.emitMessage(cycleMessage(cycle: 1));
+      await Future<void>.delayed(Duration.zero);
+
+      final cycles = notifier.state.recentGridCycles;
+      expect(cycles, hasLength(1));
+      expect(cycles.single.deployId, 'grid-1');
+      expect(cycles.single.realizedProfit, closeTo(7.5, 1e-9));
+      expect(cycles.single.peakProfit, closeTo(17.04, 1e-9));
+      expect(cycles.single.reason, GridCycleReason.trail);
+      expect(cycles.single.isFinalCycle, isFalse);
+    });
+
+    test('newest first', () async {
+      fakeService.emitMessage(cycleMessage(cycle: 1));
+      fakeService.emitMessage(cycleMessage(cycle: 2, cyclesRemaining: 0));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(notifier.state.recentGridCycles.map((c) => c.cycle), [2, 1]);
+      expect(notifier.state.recentGridCycles.first.isFinalCycle, isTrue);
+    });
+
+    test('bounded, so a long-running recycler cannot grow the list forever', () async {
+      for (var i = 0; i < DashboardState.maxRecentGridCycles + 5; i++) {
+        fakeService.emitMessage(cycleMessage(cycle: i));
+      }
+      await Future<void>.delayed(Duration.zero);
+
+      expect(notifier.state.recentGridCycles, hasLength(DashboardState.maxRecentGridCycles));
+      expect(notifier.state.recentGridCycles.first.cycle, DashboardState.maxRecentGridCycles + 4);
     });
   });
 }
