@@ -523,6 +523,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
       slPips: slPips,
       symbolInfo: symbolInfo,
       accountValue: state.equity ?? state.balance,
+      remainingDrawdownPercent: state.remainingDrawdownPercentFor(symbol),
     );
     final lots = sizing.lots;
     if (lots == null || lots <= 0) {
@@ -1063,40 +1064,72 @@ _SizingResult _computeSizing({
   required double slPips,
   required SymbolInfo? symbolInfo,
   required double? accountValue,
+  double? remainingDrawdownPercent,
 }) {
   if (sizeValue == null || sizeValue <= 0) return const _SizingResult();
 
+  double? lots;
+  double? riskUsd;
+  String? warning;
+
   if (mode == SizeMode.lots) {
-    final riskUsd = (symbolInfo == null || slPips <= 0)
+    lots = sizeValue;
+    riskUsd = (symbolInfo == null || slPips <= 0)
         ? null
         : pipsToPoints(pips: slPips, pipSize: symbolInfo.pipSize, point: symbolInfo.point) * symbolInfo.tickValue * sizeValue;
-    return _SizingResult(lots: sizeValue, riskUsd: riskUsd);
-  }
+  } else {
+    if (symbolInfo == null || slPips <= 0 || accountValue == null || accountValue <= 0) return const _SizingResult();
+    final stopLossPoints = pipsToPoints(pips: slPips, pipSize: symbolInfo.pipSize, point: symbolInfo.point);
+    if (stopLossPoints <= 0 || symbolInfo.tickValue <= 0) return const _SizingResult();
 
-  if (symbolInfo == null || slPips <= 0 || accountValue == null || accountValue <= 0) return const _SizingResult();
-  final stopLossPoints = pipsToPoints(pips: slPips, pipSize: symbolInfo.pipSize, point: symbolInfo.point);
-  if (stopLossPoints <= 0 || symbolInfo.tickValue <= 0) return const _SizingResult();
-
-  try {
-    final result = RiskCalculator.calculateLotSize(
-      accountValue: accountValue,
-      riskPercent: sizeValue,
-      stopLossPoints: stopLossPoints,
-      tickValue: symbolInfo.tickValue,
-      lotStep: symbolInfo.volumeStep > 0 ? symbolInfo.volumeStep : 0.01,
-      minLot: symbolInfo.volumeMin > 0 ? symbolInfo.volumeMin : 0.01,
-      maxLot: symbolInfo.volumeMax > 0 ? symbolInfo.volumeMax : 100.0,
-    );
-    String? warning;
-    if (result.isBelowBrokerMinimum) {
-      warning = 'Below broker minimum -- using ${result.lotSize.toStringAsFixed(2)} lots';
-    } else if (result.isAboveBrokerMaximum) {
-      warning = 'Above broker maximum -- capped at ${result.lotSize.toStringAsFixed(2)} lots';
+    try {
+      final result = RiskCalculator.calculateLotSize(
+        accountValue: accountValue,
+        riskPercent: sizeValue,
+        stopLossPoints: stopLossPoints,
+        tickValue: symbolInfo.tickValue,
+        lotStep: symbolInfo.volumeStep > 0 ? symbolInfo.volumeStep : 0.01,
+        minLot: symbolInfo.volumeMin > 0 ? symbolInfo.volumeMin : 0.01,
+        maxLot: symbolInfo.volumeMax > 0 ? symbolInfo.volumeMax : 100.0,
+      );
+      if (result.isBelowBrokerMinimum) {
+        warning = 'Below broker minimum -- using ${result.lotSize.toStringAsFixed(2)} lots';
+      } else if (result.isAboveBrokerMaximum) {
+        warning = 'Above broker maximum -- capped at ${result.lotSize.toStringAsFixed(2)} lots';
+      }
+      lots = result.lotSize;
+      riskUsd = result.riskAmount;
+    } on ArgumentError {
+      return const _SizingResult();
     }
-    return _SizingResult(lots: result.lotSize, riskUsd: result.riskAmount, warning: warning);
-  } on ArgumentError {
-    return const _SizingResult();
   }
+
+  // Account Capital Protection, preventive half: shrink the position so its
+  // worst case fits what's left of the drawdown allowance, rather than
+  // sending a trade that was always going to trip the kill-switch. Applies
+  // to both sizing modes -- a hand-typed lot size can breach the budget just
+  // as easily as a risk-% one. Fails open when the budget isn't known.
+  if (riskUsd != null && accountValue != null) {
+    final requested = lots;
+    final capped = capLotsToRemainingDrawdown(
+      requestedLots: requested,
+      riskUsdForRequestedLots: riskUsd,
+      accountValue: accountValue,
+      remainingDrawdownPercent: remainingDrawdownPercent,
+      lotStep: symbolInfo != null && symbolInfo.volumeStep > 0 ? symbolInfo.volumeStep : 0.01,
+      minLot: symbolInfo != null && symbolInfo.volumeMin > 0 ? symbolInfo.volumeMin : 0.01,
+    );
+    if (capped.wasTrimmed) {
+      warning = capped.lots <= 0
+          ? 'No size fits the \$${capped.budgetUsd.toStringAsFixed(2)} drawdown budget left'
+          : 'Trimmed ${requested.toStringAsFixed(2)} -> ${capped.lots.toStringAsFixed(2)} lots to fit the '
+              '\$${capped.budgetUsd.toStringAsFixed(2)} drawdown budget left';
+      lots = capped.lots;
+      riskUsd = capped.riskUsd;
+    }
+  }
+
+  return _SizingResult(lots: lots, riskUsd: riskUsd, warning: warning);
 }
 
 /// `[Risk % | Lots]  [ 1.0 ]  = 0.24 lots ($100.00)` -- the position-size
@@ -1155,12 +1188,15 @@ class _SizeRow extends StatelessWidget {
               final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
               final accountValue = ref.watch(dashboardProvider.select((s) => s.equity ?? s.balance));
               final theme = Theme.of(context);
+              final remainingDrawdown =
+                  ref.watch(dashboardProvider.select((s) => s.remainingDrawdownPercentFor(symbol)));
               final sizing = _computeSizing(
                 mode: mode,
                 sizeValue: double.tryParse(sizeController.text.trim()),
                 slPips: double.tryParse(slPipsController.text.trim()) ?? 0,
                 symbolInfo: symbolInfo,
                 accountValue: accountValue,
+                remainingDrawdownPercent: remainingDrawdown,
               );
               if (sizing.lots == null) {
                 final reason = mode == SizeMode.riskPercent ? 'set a SL and wait for a live price' : 'enter lots';

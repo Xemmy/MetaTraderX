@@ -194,11 +194,24 @@ input bool   InpVolumeIsRiskPercent = true;         // EXECUTE_ORDER.volume is R
 input double InpMaxLotCap           = 5.0;           // hard position-size cap enforced locally (CLAUDE.md)
 input double InpSlippagePips        = 2.0;           // OrderSendAsync deviation tolerance, broker-normalized (see PipsToPoints)
 
-// Phase 13: 10% Hard Risk Guard. Deliberately hardcoded, not an `input` --
-// CLAUDE.md's kill-switch is a non-negotiable safety ceiling, not a
-// per-deployment tuning knob (unlike e.g. InpMaxLotCap). See
-// CheckEquityKillSwitch for how this is enforced every OnTick.
-const double MaxAccountDrawdownPercent = 10.0;
+// Phase 13 Hard Risk Guard -- the equity kill-switch ceiling, enforced every
+// OnTick by CheckEquityKillSwitch.
+//
+// This was a hardcoded 10.0 const on the reasoning that a kill-switch is a
+// non-negotiable safety ceiling rather than a tuning knob. It is now an
+// input at the trader's explicit request, but the safety intent is kept by
+// a *hard compile-time bound*: whatever is typed here is clamped into
+// [kMinDrawdownPercent, kMaxDrawdownPercentCeiling] at OnInit, so a
+// mistyped 500 becomes 25, not an account with no kill-switch at all. The
+// bound itself is deliberately still not an input -- that is the part that
+// must stay non-negotiable.
+//
+// Read g_maxDrawdownPercent, never InpMaxAccountDrawdownPercent, everywhere
+// below: the input is raw trader entry, the global is the clamped value
+// actually enforced.
+const double kMinDrawdownPercent       = 1.0;
+const double kMaxDrawdownPercentCeiling = 25.0;
+input double InpMaxAccountDrawdownPercent = 10.0;   // equity kill-switch ceiling %, clamped to 1-25
 
 input group "=== Multi-Tranche Split ==="
 input double InpTrancheA_Pct        = 40.0;          // Scalp / TP1
@@ -346,6 +359,10 @@ bool   g_watchdogTripped  = false; // latched per outage so a sustained silence 
 //--- Account Capital Protection hard equity kill-switch (see CheckEquityKillSwitch) ------
 double g_peakEquity     = 0.0;   // this session's high-water mark for ACCOUNT_EQUITY
 bool   g_emergencyHalt  = false; // latched true once tripped; cleared only by an EA restart (OnInit) or RESET_SAFETY_LOCKOUT
+// The enforced kill-switch ceiling: InpMaxAccountDrawdownPercent clamped into
+// [kMinDrawdownPercent, kMaxDrawdownPercentCeiling] by OnInit. Always read
+// this, never the raw input.
+double g_maxDrawdownPercent = 10.0;
 
 //--- Dashboard Auto-Strategy toggle -------------------------------------------
 // Gates every autonomous entry-triggering call in OnTick (Distance-Aware Grid
@@ -499,6 +516,20 @@ int OnInit()
    // of the kill-switch, same as g_emergencyHalt below.
    g_peakEquity = AccountInfoDouble(ACCOUNT_EQUITY);
    g_emergencyHalt = false;
+
+   // Clamp the trader-supplied ceiling into its hard bounds. Loudly, because
+   // silently enforcing a different number than the one in the Inputs dialog
+   // is exactly the kind of mismatch that costs money.
+   g_maxDrawdownPercent = InpMaxAccountDrawdownPercent;
+   if(g_maxDrawdownPercent < kMinDrawdownPercent)
+      g_maxDrawdownPercent = kMinDrawdownPercent;
+   if(g_maxDrawdownPercent > kMaxDrawdownPercentCeiling)
+      g_maxDrawdownPercent = kMaxDrawdownPercentCeiling;
+   if(g_maxDrawdownPercent != InpMaxAccountDrawdownPercent)
+      PrintFormat("BridgeEA: WARNING - drawdown ceiling %.2f%% is outside the allowed %.0f-%.0f%% range; enforcing %.2f%% instead.",
+                  InpMaxAccountDrawdownPercent, kMinDrawdownPercent, kMaxDrawdownPercentCeiling, g_maxDrawdownPercent);
+   else
+      PrintFormat("BridgeEA: equity kill-switch ceiling set to %.2f%% of peak equity.", g_maxDrawdownPercent);
 
    // Dashboard Auto-Strategy toggle: defaults to InpAutoStrategyActiveDefault,
    // but the Strategy Tester harness (InpTesterAutoTrade) is self-contained --
@@ -677,7 +708,7 @@ void OnTimer()
 //|                                                                    |
 //| Tracks this session's peak ACCOUNT_EQUITY as a high-water mark; the |
 //| instant equity falls below                                         |
-//|   peakEquity * (1 - MaxAccountDrawdownPercent / 100)                |
+//|   peakEquity * (1 - g_maxDrawdownPercent / 100)                     |
 //| every pending order is cancelled, every position is force-closed,  |
 //| EMERGENCY_HALT latches on, and an EMERGENCY_HALT message is sent to |
 //| the bridge (best-effort -- SendLine no-ops safely if disconnected)  |
@@ -699,7 +730,7 @@ void CheckEquityKillSwitch()
    if(g_emergencyHalt || g_peakEquity <= 0)
       return;
 
-   double equityFloor = g_peakEquity * (1.0 - MaxAccountDrawdownPercent / 100.0);
+   double equityFloor = g_peakEquity * (1.0 - g_maxDrawdownPercent / 100.0);
    if(equity >= equityFloor)
       return;
 
@@ -708,7 +739,7 @@ void CheckEquityKillSwitch()
    int pendingsCancelled = CancelAllPendingOrders();
    int positionsClosed   = CloseAllPositions();
    PrintFormat("BridgeEA: EMERGENCY HALT - equity %.2f fell below the %.1f%% floor %.2f (peak %.2f). Cancelled %d pending order(s), closing %d position(s).",
-               equity, MaxAccountDrawdownPercent, equityFloor, g_peakEquity, pendingsCancelled, positionsClosed);
+               equity, g_maxDrawdownPercent, equityFloor, g_peakEquity, pendingsCancelled, positionsClosed);
    SendEmergencyHalt("MAX_DRAWDOWN", equity, g_peakEquity, drawdownPercent);
 }
 
@@ -2293,7 +2324,7 @@ void SendEmergencyHalt(string reason, double equity, double peakEquity, double d
    string payload = StringFormat(
       "{\"reason\":\"%s\",\"equity\":%s,\"peakEquity\":%s,\"drawdownPercent\":%s,\"maxDrawdownPercent\":%s,\"timestamp\":%d}",
       JsonEscape(reason), DoubleToString(equity, 2), DoubleToString(peakEquity, 2),
-      DoubleToString(drawdownPercent, 2), DoubleToString(MaxAccountDrawdownPercent, 2), EpochMillis());
+      DoubleToString(drawdownPercent, 2), DoubleToString(g_maxDrawdownPercent, 2), EpochMillis());
    SendLine(BuildEnvelope("EMERGENCY_HALT", payload));
 }
 
@@ -2312,7 +2343,7 @@ void SendSafetyLockoutCleared(double equity, double peakEquity)
    string payload = StringFormat(
       "{\"equity\":%s,\"peakEquity\":%s,\"maxDrawdownPercent\":%s,\"timestamp\":%d}",
       DoubleToString(equity, 2), DoubleToString(peakEquity, 2),
-      DoubleToString(MaxAccountDrawdownPercent, 2), EpochMillis());
+      DoubleToString(g_maxDrawdownPercent, 2), EpochMillis());
    SendLine(BuildEnvelope("SAFETY_LOCKOUT_CLEARED", payload));
 }
 
@@ -2325,7 +2356,7 @@ void SendSafetyLockoutCleared(double equity, double peakEquity)
 //| app and an EA restart leave identical state. The old peak is       |
 //| deliberately discarded: keeping it would put equity back below the  |
 //| floor immediately and re-trip the guard on the next tick. The      |
-//| trade-off is that the next MaxAccountDrawdownPercent is measured   |
+//| trade-off is that the next g_maxDrawdownPercent is measured        |
 //| from the drawn-down balance -- the app's confirmation dialog spells |
 //| this out before sending.                                           |
 //|                                                                    |
@@ -2343,13 +2374,13 @@ void HandleResetSafetyLockout()
    g_emergencyHalt = false;
    g_peakEquity = equity;
 
-   double newFloor = g_peakEquity * (1.0 - MaxAccountDrawdownPercent / 100.0);
+   double newFloor = g_peakEquity * (1.0 - g_maxDrawdownPercent / 100.0);
    if(wasHalted)
       PrintFormat("BridgeEA: SAFETY LOCKOUT RESET - kill-switch unlatched, trading re-enabled. Peak equity re-seeded %.2f -> %.2f; new %.1f%% floor is %.2f.",
-                  previousPeak, g_peakEquity, MaxAccountDrawdownPercent, newFloor);
+                  previousPeak, g_peakEquity, g_maxDrawdownPercent, newFloor);
    else
       PrintFormat("BridgeEA: RESET_SAFETY_LOCKOUT - kill-switch was not latched; peak equity re-seeded %.2f -> %.2f (new %.1f%% floor %.2f) and confirmation re-sent to clear any stale banner.",
-                  previousPeak, g_peakEquity, MaxAccountDrawdownPercent, newFloor);
+                  previousPeak, g_peakEquity, g_maxDrawdownPercent, newFloor);
 
    SendSafetyLockoutCleared(equity, g_peakEquity);
 }

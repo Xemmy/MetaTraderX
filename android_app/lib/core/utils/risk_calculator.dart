@@ -100,3 +100,80 @@ class RiskCalculator {
     return double.parse((steps * step).toStringAsFixed(8));
   }
 }
+
+/// The outcome of capping a proposed position against the account's
+/// remaining drawdown budget. [lots] is what should actually be sent.
+class DrawdownCapResult {
+  const DrawdownCapResult({
+    required this.lots,
+    required this.riskUsd,
+    required this.budgetUsd,
+    required this.wasTrimmed,
+  });
+
+  final double lots;
+  final double riskUsd;
+
+  /// What is left of the drawdown allowance, in account currency.
+  final double budgetUsd;
+
+  /// True when [lots] is smaller than what was asked for.
+  final bool wasTrimmed;
+}
+
+/// Shrinks a proposed position so its worst-case loss fits inside what is
+/// left of the account's drawdown allowance.
+///
+/// The kill-switch already force-closes everything once drawdown is
+/// breached, but that is a reaction *after* the damage. This is the
+/// preventive half: a trade sized to lose more than the remaining budget is
+/// scaled down to exactly fit rather than being sent and then tripping the
+/// switch it was always going to trip.
+///
+/// Returns the request unchanged (with `wasTrimmed: false`) when the budget
+/// isn't known -- no regime snapshot yet, or a stale one for another symbol.
+/// Failing open matches every other guard in this app: an unknown budget is
+/// not evidence of an exhausted one.
+///
+/// Trimmed lots are floored to [lotStep], never rounded up -- rounding up
+/// would re-breach the budget the cap exists to respect. A position that
+/// floors below [minLot] comes back as 0: there is no size that fits, and
+/// the caller must block rather than send the minimum anyway.
+DrawdownCapResult capLotsToRemainingDrawdown({
+  required double requestedLots,
+  required double riskUsdForRequestedLots,
+  required double accountValue,
+  required double? remainingDrawdownPercent,
+  double lotStep = 0.01,
+  double minLot = 0.01,
+}) {
+  final unchanged = DrawdownCapResult(
+    lots: requestedLots,
+    riskUsd: riskUsdForRequestedLots,
+    budgetUsd: double.infinity,
+    wasTrimmed: false,
+  );
+  if (remainingDrawdownPercent == null || accountValue <= 0) return unchanged;
+  if (requestedLots <= 0 || riskUsdForRequestedLots <= 0) return unchanged;
+
+  final budgetUsd = accountValue * (remainingDrawdownPercent.clamp(0, 100) / 100);
+  if (riskUsdForRequestedLots <= budgetUsd) {
+    return DrawdownCapResult(
+      lots: requestedLots,
+      riskUsd: riskUsdForRequestedLots,
+      budgetUsd: budgetUsd,
+      wasTrimmed: false,
+    );
+  }
+
+  final step = lotStep > 0 ? lotStep : 0.01;
+  final scaled = requestedLots * (budgetUsd / riskUsdForRequestedLots);
+  final floored = (scaled / step).floor() * step;
+  final capped = floored < minLot ? 0.0 : double.parse(floored.toStringAsFixed(8));
+  return DrawdownCapResult(
+    lots: capped,
+    riskUsd: capped * (riskUsdForRequestedLots / requestedLots),
+    budgetUsd: budgetUsd,
+    wasTrimmed: true,
+  );
+}

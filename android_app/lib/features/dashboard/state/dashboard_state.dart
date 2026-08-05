@@ -156,6 +156,22 @@ class DashboardState {
   /// [AccountSnapshot.blockedActions].
   List<BlockedAction> get blockedActions => _selected.blockedActions;
 
+  /// What is left of the account's drawdown allowance for [symbol], as a
+  /// percent, or null when it isn't known for *this* market.
+  ///
+  /// The figure rides on the Smart Strategy Recommendation snapshot, which
+  /// is per-symbol: a reading for a market the trader has since switched
+  /// away from says nothing about this one, so it is deliberately treated as
+  /// unknown rather than reused. Callers fail open on null -- an unknown
+  /// budget is not evidence of an exhausted one. Same staleness rule the
+  /// Drawdown Left chip uses in execution_tab.dart.
+  double? remainingDrawdownPercentFor(String? symbol) {
+    final recommendation = strategyRecommendation;
+    if (recommendation == null || symbol == null || symbol.trim().isEmpty) return null;
+    if (recommendation.symbol.trim().toUpperCase() != symbol.trim().toUpperCase()) return null;
+    return recommendation.risk.remainingDrawdownPercent;
+  }
+
   /// Phase 13 Smart Market Regime Detection status for the currently
   /// selected account. See [AccountSnapshot.marketRegime].
   MarketRegimeStatus? get marketRegime => _selected.marketRegime;

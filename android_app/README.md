@@ -184,6 +184,17 @@ release key instead -- out of scope while distributing via GitHub Releases.
 - `RiskCalculator` and `TrancheSplitter` are pure functions with no Flutter
   dependency — safe to unit test and reuse from the auto-strategy engine
   later.
+- **Drawdown-aware sizing.** Before an order is sent, `capLotsToRemainingDrawdown`
+  (`core/utils/risk_calculator.dart`) shrinks the position so its worst case fits
+  what is left of the account's drawdown allowance, and the sizer line says what it
+  trimmed (`Trimmed 0.30 -> 0.15 lots to fit the $300.00 drawdown budget left`).
+  This is the *preventive* half of Account Capital Protection — the EA's kill switch
+  only reacts after the breach. Applies to both Risk % and Lots modes, since a
+  hand-typed lot size breaches a budget just as easily. Trimmed lots are **floored**
+  to the broker step, never rounded up, and a position that floors below the broker
+  minimum comes back as zero rather than being sent at the minimum anyway. Fails open
+  when the budget is unknown (no regime snapshot, or a stale one for another symbol)
+  — an unknown budget is not evidence of an exhausted one.
 - **Pending & Blocked** (top of the Positions tab, `BlockedActionCard`) shows
   anything the system is holding back, with a **Trade Anyway** override:
   Strategy X grids the EA parked as Dormant/Pending (Distance-Aware Grid

@@ -217,7 +217,7 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
 - `RESET_SAFETY_LOCKOUT` — `{}`. Unlatches the equity kill-switch (`g_emergencyHalt`) after a
   `MAX_DRAWDOWN` halt, re-enabling trading without restarting the EA. Runs exactly what `OnInit`
   does: clears the latch **and re-seeds `g_peakEquity` from current equity**, so the next
-  `MaxAccountDrawdownPercent` is measured from the drawn-down balance rather than the old peak —
+  `InpMaxAccountDrawdownPercent` is measured from the drawn-down balance rather than the old peak —
   keeping the old peak would put equity back under the floor and re-trip the guard on the next
   tick. Always answered with a `SAFETY_LOCKOUT_CLEARED` broadcast, *including* when the latch was
   already clear, so the command doubles as a way to clear a stale lockout banner left behind by an
