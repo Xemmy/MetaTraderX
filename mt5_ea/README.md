@@ -206,6 +206,16 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   resubmits a fresh pending order at each level actually reset (see the Strategy X Grid section
   below for what "exhausted" means and why a plain flag clear alone wouldn't put an order back).
   `orderId` unknown to this EA's grid registry is rejected, same as `SET_RUNNER_ISOLATION`.
+- **`trailingStop`** (optional, on `DEPLOY_STRATEGY_X` / `_Z_VWAP` / `_ENVELOPES`) — arms the
+  **Chandelier ATR trailing stop** for that deploy's positions. Same maths the C-Runner tranche
+  has always used (`ApplyChandelierTrailToTicket`: `highest_high - ATR x InpChandelierATRMult`
+  for a BUY, mirrored for a SELL), ratcheting one way only so a stop never loosens.
+
+  Armed **per deploy, keyed by deployId** — not per leg. A grid's legs fill over time, so
+  `UpdateChandelierTrail` walks live positions rather than any leg list: a grid with one or two
+  legs filled trails exactly those, immediately, with no wait for the rest of the ladder. ATR
+  period/multiplier/timeframe stay EA inputs (`InpChandelierATRPeriod`/`ATRMult`/`Timeframe`)
+  rather than per-deploy fields. Omitted or false leaves behaviour exactly as before.
 - `ACTIVATE_DORMANT_GRID` — `{ orderId }`. **"Trade Anyway"** for a grid this EA parked as
   Dormant/Pending (see the Distance-Aware Grid Deployment Guard below): places every leg now
   instead of waiting for price to reach the range *and* ADX to drop back below

@@ -83,6 +83,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   /// Total cycles including the first. 1 is the historical one-shot deploy.
   int _gridCycles = 1;
   bool _autoRecenter = false;
+  bool _trailingStop = false;
 
   /// Broker spelling chosen in the symbol picker (Dynamic Symbol
   /// Synchronization). Seeded from the EA's own attached chart symbol, which
@@ -628,6 +629,17 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
+              title: const Text('Trailing stop on filled legs'),
+              subtitle: const Text(
+                'Each leg that fills gets a Chandelier ATR trailing stop that only ever tightens. '
+                'Armed for the whole grid, so one or two filled legs start trailing immediately '
+                'without waiting for the rest of the ladder.',
+              ),
+              value: _trailingStop,
+              onChanged: (value) => setState(() => _trailingStop = value),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
               title: const Text('Re-anchor ladder at deploy'),
               subtitle: const Text(
                 'The EA slides the whole ladder onto the live price when it deploys, and again at each '
@@ -803,6 +815,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       gridTrailGiveBackPercent: gridTrailGiveBackPercent,
       gridCycles: gridCycles,
       autoRecenter: _autoRecenter ? true : null,
+      trailingStop: _trailingStop,
       broadcast: _broadcast,
     );
     if (!context.mounted) return;
@@ -824,6 +837,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     setState(() {
       _gridCycles = 1;
       _autoRecenter = false;
+      _trailingStop = false;
     });
   }
 

@@ -364,6 +364,33 @@ bool   g_emergencyHalt  = false; // latched true once tripped; cleared only by a
 // this, never the raw input.
 double g_maxDrawdownPercent = 10.0;
 
+//--- Chandelier trail opt-in (grid legs + strategy positions) ----------------
+// deployIds whose positions should be ATR-trailed, armed by `trailingStop` on
+// DEPLOY_STRATEGY_X / _Z_VWAP / _ENVELOPES. Keyed by deployId rather than by
+// ticket because a grid's legs fill over time -- arming the deploy covers
+// whichever legs exist now and whichever fill later, with no bookkeeping per
+// leg. The C-Runner tranche is trailed unconditionally and is not listed here.
+string g_trailingDeployIds[];
+
+bool IsTrailingArmed(const string &deployId)
+{
+   for(int i = 0; i < ArraySize(g_trailingDeployIds); i++)
+      if(g_trailingDeployIds[i] == deployId)
+         return true;
+   return false;
+}
+
+void ArmTrailingForDeploy(const string &deployId)
+{
+   if(StringLen(deployId) == 0 || IsTrailingArmed(deployId))
+      return;
+   int n = ArraySize(g_trailingDeployIds);
+   ArrayResize(g_trailingDeployIds, n + 1);
+   g_trailingDeployIds[n] = deployId;
+   PrintFormat("BridgeEA: Chandelier trail armed for deploy %s (ATR(%d) x %.2f on %s)",
+               deployId, InpChandelierATRPeriod, InpChandelierATRMult, EnumToString(InpChandelierTimeframe));
+}
+
 //--- Dashboard Auto-Strategy toggle -------------------------------------------
 // Gates every autonomous entry-triggering call in OnTick (Distance-Aware Grid
 // Deployment Guard activation, Strategy Z VWAP signal evaluation, the
@@ -1720,7 +1747,72 @@ void ModifyStopLossAsync(ulong ticket, double newSL)
 }
 
 //+------------------------------------------------------------------+
-//| Chandelier trail for the Runner tranche (C)                       |
+//| Chandelier ATR trail for one open position.                       |
+//|                                                                    |
+//| Extracted from UpdateChandelierTrail so the identical maths backs  |
+//| both the C-Runner tranche (always trailed) and any grid leg or     |
+//| strategy position the trader armed via `trailingStop` -- one       |
+//| implementation, so the two can never drift apart.                  |
+//|                                                                    |
+//| Ratchets one way only: a BUY's stop never moves down, a SELL's     |
+//| never moves up. That is what makes it safe to call repeatedly on   |
+//| the same ticket from more than one sweep -- the second call is a   |
+//| no-op, and ModifySlTpAsync additionally drops sub-point changes so |
+//| the trade server isn't spammed.                                    |
+//+------------------------------------------------------------------+
+void ApplyChandelierTrailToTicket(ulong ticket)
+{
+   if(!PositionSelectByTicket(ticket))
+      return;
+
+   string symbol = PositionGetString(POSITION_SYMBOL);
+   long   type    = PositionGetInteger(POSITION_TYPE);
+   double curSL   = PositionGetDouble(POSITION_SL);
+
+   int atrHandle = GetOrCreateATRHandle(symbol);
+   if(atrHandle == INVALID_HANDLE)
+      return;
+
+   double atrBuf[];
+   ArraySetAsSeries(atrBuf, true);
+   if(CopyBuffer(atrHandle, 0, 0, 1, atrBuf) <= 0)
+      return;
+   double atr = atrBuf[0];
+
+   if(type == POSITION_TYPE_BUY)
+   {
+      double hh[];
+      ArraySetAsSeries(hh, true);
+      if(CopyHigh(symbol, InpChandelierTimeframe, 0, InpChandelierLookback, hh) <= 0)
+         return;
+      double highest = hh[ArrayMaximum(hh)];
+      double newSL = highest - atr * InpChandelierATRMult;
+      if(curSL == 0 || newSL > curSL) // trail upward only, never loosen
+         ModifyStopLossAsync(ticket, NormalizePrice(symbol, newSL));
+   }
+   else
+   {
+      double ll[];
+      ArraySetAsSeries(ll, true);
+      if(CopyLow(symbol, InpChandelierTimeframe, 0, InpChandelierLookback, ll) <= 0)
+         return;
+      double lowest = ll[ArrayMinimum(ll)];
+      double newSL = lowest + atr * InpChandelierATRMult;
+      if(curSL == 0 || newSL < curSL) // trail downward only, never loosen
+         ModifyStopLossAsync(ticket, NormalizePrice(symbol, newSL));
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Chandelier trail sweep: the Runner tranche (C), plus every grid    |
+//| leg / strategy position belonging to a deploy that armed           |
+//| `trailingStop`.                                                    |
+//|                                                                    |
+//| The second sweep walks live positions rather than any deploy's leg |
+//| list on purpose: a grid arms the trail for the whole deploy, but   |
+//| only the legs that have actually FILLED exist as positions. So a   |
+//| grid with one or two legs filled trails exactly those, immediately,|
+//| without waiting for the rest of the ladder to trigger.             |
 //+------------------------------------------------------------------+
 void UpdateChandelierTrail()
 {
@@ -1728,50 +1820,33 @@ void UpdateChandelierTrail()
    {
       if(g_tranches[i].trancheIdx != 2)
          continue;
-
       ulong ticket = g_tranches[i].ticket;
       if(!PositionSelectByTicket(ticket))
       {
          RemoveTrancheAt(i);
          continue;
       }
+      ApplyChandelierTrailToTicket(ticket);
+   }
 
-      string symbol = PositionGetString(POSITION_SYMBOL);
-      long   type    = PositionGetInteger(POSITION_TYPE);
-      double curSL   = PositionGetDouble(POSITION_SL);
+   if(ArraySize(g_trailingDeployIds) == 0)
+      return; // nothing armed -- skip the position walk entirely
 
-      int atrHandle = GetOrCreateATRHandle(symbol);
-      if(atrHandle == INVALID_HANDLE)
+   for(int p = PositionsTotal() - 1; p >= 0; p--)
+   {
+      ulong ticket = PositionGetTicket(p);
+      if(ticket == 0 || !PositionSelectByTicket(ticket))
+         continue;
+      long magic = (long)PositionGetInteger(POSITION_MAGIC);
+      if(!IsOurMagic(magic))
          continue;
 
-      double atrBuf[];
-      ArraySetAsSeries(atrBuf, true);
-      if(CopyBuffer(atrHandle, 0, 0, 1, atrBuf) <= 0)
+      string label = "";
+      string deployId = ResolveOrderIdForMagic(magic, label);
+      if(StringLen(deployId) == 0 || !IsTrailingArmed(deployId))
          continue;
-      double atr = atrBuf[0];
 
-      if(type == POSITION_TYPE_BUY)
-      {
-         double hh[];
-         ArraySetAsSeries(hh, true);
-         if(CopyHigh(symbol, InpChandelierTimeframe, 0, InpChandelierLookback, hh) <= 0)
-            continue;
-         double highest = hh[ArrayMaximum(hh)];
-         double newSL = highest - atr * InpChandelierATRMult;
-         if(curSL == 0 || newSL > curSL) // trail upward only, never loosen
-            ModifyStopLossAsync(ticket, NormalizePrice(symbol, newSL));
-      }
-      else
-      {
-         double ll[];
-         ArraySetAsSeries(ll, true);
-         if(CopyLow(symbol, InpChandelierTimeframe, 0, InpChandelierLookback, ll) <= 0)
-            continue;
-         double lowest = ll[ArrayMinimum(ll)];
-         double newSL = lowest + atr * InpChandelierATRMult;
-         if(curSL == 0 || newSL < curSL) // trail downward only, never loosen
-            ModifyStopLossAsync(ticket, NormalizePrice(symbol, newSL));
-      }
+      ApplyChandelierTrailToTicket(ticket);
    }
 }
 

@@ -26,5 +26,12 @@ export const deployStrategyEnvelopesSchema = {
     maPeriod: { type: "integer", minimum: 2, maximum: 500 },
     deviationPercent: { type: "number", exclusiveMinimum: 0, maximum: 10 },
     timeExitCandles: { type: "integer", minimum: 1, maximum: 50 },
+    /**
+     * Opt-in Chandelier ATR trailing stop for this deploy's positions
+     * (mt5_ea's UpdateChandelierTrail). Armed for the whole deploy, so
+     * whichever legs actually fill get trailed as soon as they exist. The
+     * ATR period/multiplier/timeframe are EA inputs, not per-deploy.
+     */
+    trailingStop: { type: "boolean" },
   },
 } as const;

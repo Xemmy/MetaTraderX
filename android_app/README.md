@@ -184,6 +184,13 @@ release key instead -- out of scope while distributing via GitHub Releases.
 - `RiskCalculator` and `TrancheSplitter` are pure functions with no Flutter
   dependency — safe to unit test and reuse from the auto-strategy engine
   later.
+- **Trailing stop on filled legs** (Strategy X Grid form, and the same
+  `trailingStop` field on the Z VWAP / Envelopes deploys) arms the EA's
+  Chandelier ATR trail for that deploy's positions — see `mt5_ea/README.md`.
+  Armed for the deploy as a whole, so one or two filled legs start trailing
+  straight away instead of waiting for the full ladder. Carried through
+  `withOverrideGuard`, so a Trade Anyway retry keeps the trail armed rather
+  than silently disarming it.
 - **Pips Fields** (Settings) hides the pips inputs and leaves exact price as
   the only unit for SL/TP, with `QuickOffsetChips` (10/20/50/100) under the
   price box for the common distances. Applies to the Execution ticket and the

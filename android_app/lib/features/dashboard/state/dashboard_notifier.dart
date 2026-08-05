@@ -456,6 +456,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     double? gridTrailGiveBackPercent,
     int? gridCycles,
     bool? autoRecenter,
+    bool trailingStop = false,
     bool broadcast = false,
   }) {
     final deployId = _nonceGenerator.generate();
@@ -471,6 +472,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       tp1: tp1,
       tp2: tp2,
       tp3: tp3,
+      trailingStop: trailingStop,
       gridTpPercent: gridTpPercent,
       gridTrailArmPercent: gridTrailArmPercent,
       gridTrailGiveBackPercent: gridTrailGiveBackPercent,

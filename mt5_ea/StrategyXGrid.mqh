@@ -658,6 +658,14 @@ void HandleDeployStrategyX(const string &payloadJson)
    }
 
    int gridId = ++g_gridSeq;
+   // Trailing SL opt-in: armed for the whole deploy, so whichever legs fill
+   // -- one, two, or the full ladder -- get trailed as soon as they exist,
+   // with no wait for the rest of the grid (see UpdateChandelierTrail).
+   bool trailingStop = false;
+   JsonExtractBool(payloadJson, "trailingStop", trailingStop);
+   if(trailingStop)
+      ArmTrailingForDeploy(deployId);
+
    RegisterGridDeploy(gridId, deployId, symbolName, gridLevels, hasTp1 ? tp1 : 0, hasTp2 ? tp2 : 0, hasTp3 ? tp3 : 0,
                        isBuySide, outerSL);
    ArmGridProfitCycle(FindGridDeploy(gridId), gridTpPercent, gridTrailArmPercent, gridTrailGiveBackPercent,

@@ -571,6 +571,14 @@ export interface DeployStrategyXPayload {
    * guard still runs. Unlike is_dormant this IS app-originated.
    */
   overrideGuard?: string;
+  /**
+   * Opt-in Chandelier ATR trailing stop for this deploy's positions (see
+   * mt5_ea's UpdateChandelierTrail). Armed per deploy, not per leg: a grid
+   * with one or two legs filled trails exactly those, immediately, without
+   * waiting for the rest of the ladder. ATR period/multiplier/timeframe are
+   * EA inputs rather than per-deploy fields.
+   */
+  trailingStop?: boolean;
 }
 
 /**
@@ -621,6 +629,14 @@ export interface DeployStrategyZVwapPayload {
   atrMultiplier?: number;
   /** Force-closes at market if still open after this many closed candles with no TP fill; defaults to the EA's own InpZVwapDefaultTimeExitCandles when omitted. */
   timeExitCandles?: number;
+  /**
+   * Opt-in Chandelier ATR trailing stop for this deploy's positions (see
+   * mt5_ea's UpdateChandelierTrail). Armed per deploy, not per leg: a grid
+   * with one or two legs filled trails exactly those, immediately, without
+   * waiting for the rest of the ladder. ATR period/multiplier/timeframe are
+   * EA inputs rather than per-deploy fields.
+   */
+  trailingStop?: boolean;
 }
 
 /**
@@ -640,6 +656,14 @@ export interface DeployStrategyEnvelopesPayload {
   deviationPercent?: number;
   /** Force-closes at market if still open after this many closed candles with no TP fill; defaults to the EA's own InpEnvelopesDefaultTimeExitCandles when omitted. */
   timeExitCandles?: number;
+  /**
+   * Opt-in Chandelier ATR trailing stop for this deploy's positions (see
+   * mt5_ea's UpdateChandelierTrail). Armed per deploy, not per leg: a grid
+   * with one or two legs filled trails exactly those, immediately, without
+   * waiting for the rest of the ladder. ATR period/multiplier/timeframe are
+   * EA inputs rather than per-deploy fields.
+   */
+  trailingStop?: boolean;
 }
 
 export interface CancelPendingsPayload {}

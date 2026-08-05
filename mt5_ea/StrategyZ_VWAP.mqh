@@ -107,6 +107,12 @@ void HandleDeployStrategyZVwap(const string &payloadJson)
    double timeExitField   = InpZVwapDefaultTimeExitCandles;
 
    bool hasDeployId = JsonExtractString(payloadJson, "deployId", deployId);
+   // Trailing SL opt-in -- same deployId-keyed registry the grid uses, so
+   // every strategy's positions trail through one implementation.
+   bool trailingStop = false;
+   JsonExtractBool(payloadJson, "trailingStop", trailingStop);
+   if(trailingStop && hasDeployId)
+      ArmTrailingForDeploy(deployId);
    bool hasSymbol   = JsonExtractString(payloadJson, "symbol", symbolName);
    bool hasRisk     = JsonExtractNumber(payloadJson, "totalRiskPercent", totalRiskPercent);
    JsonExtractNumber(payloadJson, "atrMultiplier", atrMultiplier);

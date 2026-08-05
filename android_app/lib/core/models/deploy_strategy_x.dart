@@ -31,6 +31,7 @@ class DeployStrategyXPayload {
     this.gridCycles,
     this.autoRecenter,
     this.overrideGuard,
+    this.trailingStop = false,
   });
 
   final String deployId;
@@ -93,6 +94,14 @@ class DeployStrategyXPayload {
   /// Null on a normal deploy.
   final String? overrideGuard;
 
+  /// Opt-in Chandelier ATR trailing stop for this deploy's positions (see
+  /// mt5_ea's UpdateChandelierTrail). Armed for the deploy as a whole, so
+  /// whichever legs actually fill -- one, two, or the full ladder -- start
+  /// trailing as soon as they exist, with no wait for the rest. The ATR
+  /// period/multiplier/timeframe are EA inputs, not per-deploy fields.
+  final bool trailingStop;
+
+
   DeployStrategyXPayload withOverrideGuard(String code) => DeployStrategyXPayload(
         deployId: deployId,
         symbol: symbol,
@@ -110,6 +119,7 @@ class DeployStrategyXPayload {
         gridTrailGiveBackPercent: gridTrailGiveBackPercent,
         gridCycles: gridCycles,
         autoRecenter: autoRecenter,
+        trailingStop: trailingStop,
         overrideGuard: code,
       );
 
@@ -130,6 +140,7 @@ class DeployStrategyXPayload {
         if (gridTrailGiveBackPercent != null) 'gridTrailGiveBackPercent': gridTrailGiveBackPercent,
         if (gridCycles != null) 'gridCycles': gridCycles,
         if (autoRecenter != null) 'autoRecenter': autoRecenter,
+        if (trailingStop) 'trailingStop': true,
         if (overrideGuard != null) 'overrideGuard': overrideGuard,
       };
 }

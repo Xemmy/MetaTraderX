@@ -17,6 +17,7 @@ class DeployStrategyZVwapPayload {
     required this.totalRiskPercent,
     this.atrMultiplier,
     this.timeExitCandles,
+    this.trailingStop = false,
   });
 
   final String deployId;
@@ -29,11 +30,17 @@ class DeployStrategyZVwapPayload {
   /// Force-closes at market if still open after this many closed candles with no TP fill.
   final int? timeExitCandles;
 
+  /// Opt-in Chandelier ATR trailing stop for this deploy's positions -- same
+  /// deployId-keyed registry the grid uses, so every strategy trails through
+  /// one implementation in the EA.
+  final bool trailingStop;
+
   Map<String, Object?> toJson() => {
         'deployId': deployId,
         'symbol': symbol,
         'totalRiskPercent': totalRiskPercent,
         if (atrMultiplier != null) 'atrMultiplier': atrMultiplier,
         if (timeExitCandles != null) 'timeExitCandles': timeExitCandles,
+        if (trailingStop) 'trailingStop': true,
       };
 }

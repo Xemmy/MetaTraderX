@@ -129,5 +129,12 @@ export const deployStrategyXSchema = {
      * still runs.
      */
     overrideGuard: { type: "string", enum: ["MARKET_REGIME_TRENDING"] },
+    /**
+     * Opt-in Chandelier ATR trailing stop for this deploy's positions
+     * (mt5_ea's UpdateChandelierTrail). Armed for the whole deploy, so
+     * whichever legs actually fill get trailed as soon as they exist. The
+     * ATR period/multiplier/timeframe are EA inputs, not per-deploy.
+     */
+    trailingStop: { type: "boolean" },
   },
 } as const;
