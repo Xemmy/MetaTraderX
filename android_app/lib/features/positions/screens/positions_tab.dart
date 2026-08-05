@@ -431,9 +431,12 @@ class _PositionGroupCard extends StatelessWidget {
     final result = await showModalBottomSheet<_ModifySlTpResult>(
       context: context,
       isScrollControlled: true,
-      builder: (sheetContext) => _ModifySlTpSheet(
-        title: '$symbol · $orderId',
-        subtitle: 'Applies to every leg in this group at once (${positions.length} tranche(s)).',
+      builder: (sheetContext) => Consumer(
+        builder: (_, ref, __) => _ModifySlTpSheet(
+          title: '$symbol · $orderId',
+          subtitle: 'Applies to every leg in this group at once (${positions.length} tranche(s)).',
+          showPipsFields: ref.watch(featureFlagsProvider).showPipsFields,
+        ),
       ),
     );
     if (result != null) {
@@ -555,17 +558,20 @@ class _TranchePositionRow extends StatelessWidget {
     final result = await showModalBottomSheet<_ModifySlTpResult>(
       context: context,
       isScrollControlled: true,
-      builder: (sheetContext) => _ModifySlTpSheet(
-        title: '${position.symbol} · ${position.tranche} · #${position.ticket}',
-        initialSl: position.sl,
-        initialTp: position.tp,
-        showApplyToAll: true,
-        applyToAllLabel: 'Apply to all active ${position.symbol} positions',
-        infoRows: [
-          _EditSheetRow(label: 'Floating P/L', value: position.floatingPnl.toStringAsFixed(2)),
-          _EditSheetRow(label: 'Swap', value: position.swap.toStringAsFixed(2)),
-          _EditSheetRow(label: 'Commission', value: position.commission.toStringAsFixed(2)),
-        ],
+      builder: (sheetContext) => Consumer(
+        builder: (_, ref, __) => _ModifySlTpSheet(
+          title: '${position.symbol} · ${position.tranche} · #${position.ticket}',
+          initialSl: position.sl,
+          initialTp: position.tp,
+          showApplyToAll: true,
+          applyToAllLabel: 'Apply to all active ${position.symbol} positions',
+          showPipsFields: ref.watch(featureFlagsProvider).showPipsFields,
+          infoRows: [
+            _EditSheetRow(label: 'Floating P/L', value: position.floatingPnl.toStringAsFixed(2)),
+            _EditSheetRow(label: 'Swap', value: position.swap.toStringAsFixed(2)),
+            _EditSheetRow(label: 'Commission', value: position.commission.toStringAsFixed(2)),
+          ],
+        ),
       ),
     );
     if (result != null) {
@@ -626,6 +632,7 @@ class _ModifySlTpSheet extends StatefulWidget {
     this.infoRows,
     this.showApplyToAll = false,
     this.applyToAllLabel,
+    this.showPipsFields = true,
   });
 
   final String title;
@@ -635,6 +642,14 @@ class _ModifySlTpSheet extends StatefulWidget {
   final List<Widget>? infoRows;
   final bool showApplyToAll;
   final String? applyToAllLabel;
+
+  /// When false the Price/Pips selector is hidden and the sheet works in
+  /// absolute price only (Settings -> Pips Fields). `_mode` already defaults
+  /// to [SlTpMode.price], so hiding the selector is enough -- nothing can
+  /// move it off price. Unambiguous here because both scopes target
+  /// positions on a single symbol, unlike the account-wide editor in Basket
+  /// Control where one price across several symbols would be meaningless.
+  final bool showPipsFields;
 
   @override
   State<_ModifySlTpSheet> createState() => _ModifySlTpSheetState();
@@ -672,18 +687,20 @@ class _ModifySlTpSheetState extends State<_ModifySlTpSheet> {
             ],
             if (widget.infoRows != null) ...[const SizedBox(height: 16), ...widget.infoRows!],
             const SizedBox(height: 16),
-            SegmentedButton<SlTpMode>(
-              segments: const [
-                ButtonSegment(value: SlTpMode.price, label: Text('Price')),
-                ButtonSegment(value: SlTpMode.pips, label: Text('Pips')),
-              ],
-              selected: {_mode},
-              onSelectionChanged: (selection) => setState(() {
-                _mode = selection.first;
-                _error = null;
-              }),
-            ),
-            const SizedBox(height: 12),
+            if (widget.showPipsFields) ...[
+              SegmentedButton<SlTpMode>(
+                segments: const [
+                  ButtonSegment(value: SlTpMode.price, label: Text('Price')),
+                  ButtonSegment(value: SlTpMode.pips, label: Text('Pips')),
+                ],
+                selected: {_mode},
+                onSelectionChanged: (selection) => setState(() {
+                  _mode = selection.first;
+                  _error = null;
+                }),
+              ),
+              const SizedBox(height: 12),
+            ],
             TextField(
               controller: _slController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),

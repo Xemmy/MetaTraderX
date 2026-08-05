@@ -15,6 +15,7 @@ class FeatureFlagsRepository {
   static const _showEmergencyNukeButtonsKey = 'feature_show_emergency_nuke_buttons';
   static const _showNetworkLatencyKey = 'feature_show_network_latency';
   static const _showStructureMapKey = 'feature_show_structure_map';
+  static const _showPipsFieldsKey = 'feature_show_pips_fields';
   static const _enableTradeCopierBroadcastKey = 'feature_enable_trade_copier_broadcast';
 
   Future<FeatureFlags> load() async {
@@ -28,6 +29,7 @@ class FeatureFlagsRepository {
       showEmergencyNukeButtons: prefs.getBool(_showEmergencyNukeButtonsKey) ?? defaults.showEmergencyNukeButtons,
       showNetworkLatency: prefs.getBool(_showNetworkLatencyKey) ?? defaults.showNetworkLatency,
       showStructureMap: prefs.getBool(_showStructureMapKey) ?? defaults.showStructureMap,
+      showPipsFields: prefs.getBool(_showPipsFieldsKey) ?? defaults.showPipsFields,
       enableTradeCopierBroadcast: prefs.getBool(_enableTradeCopierBroadcastKey) ?? defaults.enableTradeCopierBroadcast,
     );
   }
@@ -41,6 +43,7 @@ class FeatureFlagsRepository {
     await prefs.setBool(_showEmergencyNukeButtonsKey, flags.showEmergencyNukeButtons);
     await prefs.setBool(_showNetworkLatencyKey, flags.showNetworkLatency);
     await prefs.setBool(_showStructureMapKey, flags.showStructureMap);
+    await prefs.setBool(_showPipsFieldsKey, flags.showPipsFields);
     await prefs.setBool(_enableTradeCopierBroadcastKey, flags.enableTradeCopierBroadcast);
   }
 }

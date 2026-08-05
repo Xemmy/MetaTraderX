@@ -13,6 +13,7 @@ class FeatureFlags {
     this.showNetworkLatency = true,
     this.enableTradeCopierBroadcast = false,
     this.showStructureMap = true,
+    this.showPipsFields = true,
   });
 
   /// Execution tab: the Price <-> Points calculator card.
@@ -49,6 +50,16 @@ class FeatureFlags {
   /// either way, since the reading costs nothing to receive.
   final bool showStructureMap;
 
+  /// Whether SL/TP inputs offer a pips box alongside the exact-price one.
+  ///
+  /// Off leaves exact price as the only unit anywhere it is entered -- the
+  /// Execution ticket, the Positions Modify SL/TP sheet, the account-wide
+  /// SL/TP in Basket Control, and the Structure Map -- with quick-fill chips
+  /// covering the common distances instead. Nothing about what goes on the
+  /// wire changes: EXECUTE_ORDER and MODIFY_SL_TP already carry absolute
+  /// prices, so this is purely how much the ticket asks you to read.
+  final bool showPipsFields;
+
   FeatureFlags copyWith({
     bool? showPricePointsCalc,
     bool? showStrategyXMode,
@@ -58,6 +69,7 @@ class FeatureFlags {
     bool? showNetworkLatency,
     bool? enableTradeCopierBroadcast,
     bool? showStructureMap,
+    bool? showPipsFields,
   }) {
     return FeatureFlags(
       showPricePointsCalc: showPricePointsCalc ?? this.showPricePointsCalc,
@@ -68,6 +80,7 @@ class FeatureFlags {
       showNetworkLatency: showNetworkLatency ?? this.showNetworkLatency,
       enableTradeCopierBroadcast: enableTradeCopierBroadcast ?? this.enableTradeCopierBroadcast,
       showStructureMap: showStructureMap ?? this.showStructureMap,
+      showPipsFields: showPipsFields ?? this.showPipsFields,
     );
   }
 }

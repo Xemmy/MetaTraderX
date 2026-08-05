@@ -64,6 +64,13 @@ class SettingsTab extends ConsumerWidget {
             value: flags.showStructureMap,
             onChanged: notifier.setShowStructureMap,
           ),
+          _FlagTile(
+            title: 'Pips Fields',
+            subtitle: 'Show pips inputs alongside exact price for SL/TP. Off leaves exact price only, '
+                'with quick-fill chips for the common distances.',
+            value: flags.showPipsFields,
+            onChanged: notifier.setShowPipsFields,
+          ),
           const Divider(height: 32),
           Text('Multi-Account', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),

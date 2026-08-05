@@ -33,6 +33,7 @@ class FeatureFlagsNotifier extends StateNotifier<FeatureFlags> {
   void setShowEmergencyNukeButtons(bool value) => _update(state.copyWith(showEmergencyNukeButtons: value));
   void setShowNetworkLatency(bool value) => _update(state.copyWith(showNetworkLatency: value));
   void setShowStructureMap(bool value) => _update(state.copyWith(showStructureMap: value));
+  void setShowPipsFields(bool value) => _update(state.copyWith(showPipsFields: value));
   void setEnableTradeCopierBroadcast(bool value) => _update(state.copyWith(enableTradeCopierBroadcast: value));
 
   void _update(FeatureFlags next) {

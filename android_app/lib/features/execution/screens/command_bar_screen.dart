@@ -16,6 +16,7 @@ import '../../../core/utils/risk_calculator.dart';
 import '../../../widgets/risk_preview_widget.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
+import '../../dashboard/widgets/quick_offset_chips.dart';
 
 /// Command Bar Execution screen: a compact, single-screen order ticket
 /// (symbol, strategy, named SL/TP presets, a Risk %/Lots sizer, live risk
@@ -975,19 +976,27 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
   @override
   Widget build(BuildContext context) {
     ref.listen(dashboardProvider.select((s) => s.tickForSymbol(widget.symbol)), (_, __) => _onTick());
+    // Pips stays the canonical value that gets submitted even when hidden --
+    // this only decides whether the trader is asked to read it. The
+    // quick-fill chips below write pips, which flows straight through to the
+    // price box, so the price-only ticket keeps a fast path for the common
+    // distances instead of forcing arithmetic off the chart.
+    final showPips = ref.watch(featureFlagsProvider.select((f) => f.showPipsFields));
     final hasPrice = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(widget.symbol) != null && s.symbolInfoForSymbol(widget.symbol) != null));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        TextField(
-          controller: widget.pipsController,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: _decimalInputFormatters,
-          decoration: InputDecoration(labelText: '${widget.label} (Pips)', isDense: true),
-          onChanged: (_) => widget.onChanged(),
-        ),
-        const SizedBox(height: 8),
+        if (showPips) ...[
+          TextField(
+            controller: widget.pipsController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: _decimalInputFormatters,
+            decoration: InputDecoration(labelText: '${widget.label} (Pips)', isDense: true),
+            onChanged: (_) => widget.onChanged(),
+          ),
+          const SizedBox(height: 8),
+        ],
         TextField(
           controller: _priceController,
           enabled: hasPrice,
@@ -1000,6 +1009,18 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
           ),
           onChanged: _onPriceChanged,
         ),
+        if (!showPips && hasPrice) ...[
+          const SizedBox(height: 6),
+          QuickOffsetChips(
+            offsets: const [10, 20, 50, 100],
+            onSelected: (pips) {
+              _lastEdited = _LastEdited.pips;
+              _write(widget.pipsController, pips.toStringAsFixed(1));
+              _syncPriceFromPips();
+              widget.onChanged();
+            },
+          ),
+        ],
       ],
     );
   }

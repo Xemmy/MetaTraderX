@@ -184,6 +184,17 @@ release key instead -- out of scope while distributing via GitHub Releases.
 - `RiskCalculator` and `TrancheSplitter` are pure functions with no Flutter
   dependency — safe to unit test and reuse from the auto-strategy engine
   later.
+- **Pips Fields** (Settings) hides the pips inputs and leaves exact price as
+  the only unit for SL/TP, with `QuickOffsetChips` (10/20/50/100) under the
+  price box for the common distances. Applies to the Execution ticket and the
+  Positions Modify SL/TP sheet — both target one symbol, so a price is an
+  unambiguous level there. Two places deliberately keep pips: the account-wide
+  SL/TP in Basket Control, where one price across positions on different
+  symbols has no meaning (pips there is "distance from each position's own
+  entry"), and the Structure Map, whose pips figures are *distances* (range
+  sizes, POI gaps) with no price equivalent to fall back on. Nothing on the
+  wire changes either way — pips remains the canonical value the ticket
+  submits, this only decides how much you are asked to read.
 - **Drawdown-aware sizing.** Before an order is sent, `capLotsToRemainingDrawdown`
   (`core/utils/risk_calculator.dart`) shrinks the position so its worst case fits
   what is left of the account's drawdown allowance, and the sizer line says what it
