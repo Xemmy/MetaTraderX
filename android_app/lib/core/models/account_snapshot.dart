@@ -56,6 +56,8 @@ class AccountSnapshot {
     this.autoStrategyActive = false,
     this.symbolCatalog = const SymbolCatalog(),
     this.exposureBySymbol = const {},
+    this.marginMode,
+    this.hedgingSupported,
   });
 
   static const int maxRecentTradeUpdates = 50;
@@ -63,6 +65,24 @@ class AccountSnapshot {
 
   final BrokerProfile? detectedBrokerProfile;
   final String? brokerCompanyRaw;
+
+  /// ACCOUNT_MARGIN_MODE as last reported in ACCOUNT_INFO: `HEDGING`,
+  /// `NETTING`, `EXCHANGE` or `UNKNOWN`. Null until an EA build that reports
+  /// it has been seen.
+  final String? marginMode;
+
+  /// Whether this account can hold opposite positions on one symbol. Null
+  /// when unknown -- see [canHedge], which fails closed on that.
+  final bool? hedgingSupported;
+
+  /// Whether a hedge can be opened on this account at all.
+  ///
+  /// Fails CLOSED when unknown. Every other unknown in this app fails open,
+  /// but an unknown margin mode means we cannot predict what an
+  /// opposite-side order would do -- on a netting account it closes the
+  /// position instead of hedging it -- and firing one blind would do
+  /// something other than what the button says.
+  bool get canHedge => hedgingSupported == true;
   final double? balance;
   final double? equity;
   final double? spread;
@@ -229,6 +249,8 @@ class AccountSnapshot {
   AccountSnapshot copyWith({
     BrokerProfile? detectedBrokerProfile,
     String? brokerCompanyRaw,
+    String? marginMode,
+    bool? hedgingSupported,
     double? balance,
     double? equity,
     double? spread,
@@ -263,6 +285,8 @@ class AccountSnapshot {
     return AccountSnapshot(
       detectedBrokerProfile: detectedBrokerProfile ?? this.detectedBrokerProfile,
       brokerCompanyRaw: brokerCompanyRaw ?? this.brokerCompanyRaw,
+      marginMode: marginMode ?? this.marginMode,
+      hedgingSupported: hedgingSupported ?? this.hedgingSupported,
       balance: balance ?? this.balance,
       equity: equity ?? this.equity,
       spread: spread ?? this.spread,

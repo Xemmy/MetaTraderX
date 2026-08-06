@@ -45,8 +45,18 @@ class PositionsTab extends ConsumerWidget {
     // for a grid that has filled nothing yet: it has no positions at all,
     // and grouping only over `positions` (as this did before pending orders
     // were reported) left it invisible.
+    //
+    // Unmanaged (hand-opened / foreign-EA) positions are split out BEFORE
+    // grouping rather than keyed alongside. They report `orderId: ""`, so
+    // the empty-orderId fallback below would key them by symbol and merge
+    // them into whichever managed card shares that symbol -- putting
+    // positions the EA cannot touch behind controls that would silently
+    // refuse them. They get their own section instead.
+    final managedPositions = positions.where((p) => p.isManaged).toList();
+    final unmanagedPositions = positions.where((p) => !p.isManaged).toList();
+
     final grouped = <String, List<BasketPosition>>{};
-    for (final position in positions) {
+    for (final position in managedPositions) {
       grouped.putIfAbsent(position.orderId.isEmpty ? position.symbol : position.orderId, () => []).add(position);
     }
     final pendingGrouped = <String, List<PendingOrder>>{};
@@ -147,7 +157,153 @@ class PositionsTab extends ConsumerWidget {
                 onResetZone: (orderId) => notifier.resetZone(ResetZonePayload(orderId: orderId)),
                 onModifyGrid: notifier.modifyGrid,
               ),
+          if (unmanagedPositions.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _UnmanagedSectionHeader(
+              count: unmanagedPositions.length,
+              truncated: state.basketStatus?.unmanagedTruncated ?? false,
+            ),
+            for (final position in unmanagedPositions)
+              _UnmanagedPositionCard(position: position),
+          ],
         ],
+      ),
+    );
+  }
+}
+
+/// Heading for the not-EA-managed positions section.
+class _UnmanagedSectionHeader extends StatelessWidget {
+  const _UnmanagedSectionHeader({required this.count, required this.truncated});
+
+  final int count;
+  final bool truncated;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
+      child: Row(
+        children: [
+          Icon(Icons.pan_tool_outlined, size: 18, color: theme.colorScheme.onSurfaceVariant),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              truncated
+                  ? 'Not EA-managed ($count shown, more open)'
+                  : 'Not EA-managed ($count)',
+              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          const FeatureInfoIcon(
+            title: 'Not EA-managed positions',
+            explanation:
+                'These are positions the EA can see but does not own — trades you opened '
+                'by hand in the MT5 terminal, or ones belonging to a different EA on the '
+                'same terminal.\n\n'
+                'The EA deliberately never touches a position it did not open. That is why '
+                'these cards carry no Close, Modify SL/TP or Scale In buttons: every basket '
+                'command (Close All, Nuke All, Scale Out) skips them by design, so a button '
+                'here would silently do nothing.\n\n'
+                'They are shown so their real exposure is visible alongside the EA\'s own, '
+                'and so a Rescue Hedge can be offered on one.',
+            example:
+                'You open 0.5 lot BUY XAUUSD by hand. It appears here, and its floating P&L '
+                'counts toward the account total — but pressing Close All still closes only '
+                'the EA\'s own trades and leaves this one exactly where it is.',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A read-only card for a position the EA does not own.
+///
+/// Deliberately offers none of the controls a managed position gets: the EA
+/// refuses CLOSE_POSITION, MODIFY_SL_TP and every basket command on a magic
+/// it does not own, so rendering those buttons here would promise an action
+/// that silently fails.
+class _UnmanagedPositionCard extends StatelessWidget {
+  const _UnmanagedPositionCard({required this.position});
+
+  final BasketPosition position;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final net = position.floatingPnl + position.swap + position.commission;
+    final positive = net >= 0;
+    final direction = position.direction;
+    final directionColor = direction == null
+        ? theme.colorScheme.outline
+        : direction == OrderSide.buy
+            ? Colors.green.shade600
+            : Colors.red.shade600;
+
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(left: BorderSide(color: directionColor, width: 4)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      position.symbol,
+                      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  Text(
+                    '${positive ? '+' : ''}${net.toStringAsFixed(2)}',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: positive ? Colors.green.shade600 : Colors.red.shade600,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                [
+                  if (direction != null) direction == OrderSide.buy ? 'BUY' : 'SELL',
+                  if (position.volume != null) '${position.volume!.toStringAsFixed(2)} lots',
+                  '#${position.ticket}',
+                ].join(' · '),
+                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Icon(
+                    position.isHandOpened ? Icons.back_hand_outlined : Icons.smart_toy_outlined,
+                    size: 14,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      position.isHandOpened
+                          ? 'Opened by hand — the EA will not act on it'
+                          : 'Another EA owns this (magic ${position.magic ?? '?'})',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        fontStyle: FontStyle.italic,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -135,7 +135,14 @@ class _OpenPositionRow extends StatelessWidget {
               children: [
                 Text('${position.symbol} · ${position.tranche} · #${position.ticket}', style: theme.textTheme.bodyMedium),
                 Text(
-                  'swap ${position.swap.toStringAsFixed(2)} · comm ${position.commission.toStringAsFixed(2)}',
+                  // Unmanaged positions appear in this list too (BASKET_STATUS
+                  // reports them read-only), and they carry no controls -- the
+                  // Close Runner button below can never apply, since their
+                  // tranche is "Manual" rather than "C-Runner". Say so, rather
+                  // than letting them read as EA-owned trades.
+                  position.isManaged
+                      ? 'swap ${position.swap.toStringAsFixed(2)} · comm ${position.commission.toStringAsFixed(2)}'
+                      : 'not EA-managed · swap ${position.swap.toStringAsFixed(2)} · comm ${position.commission.toStringAsFixed(2)}',
                   style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
                 ),
               ],

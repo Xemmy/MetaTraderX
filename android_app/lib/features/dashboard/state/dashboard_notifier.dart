@@ -729,6 +729,8 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
               symbolInfoBySymbol: symbolInfoBySymbol,
               detectedBrokerProfile: BrokerProfile.fromAccountCompany(info.broker),
               brokerCompanyRaw: info.broker,
+              marginMode: info.marginMode,
+              hedgingSupported: info.hedgingSupported,
             );
           },
         );

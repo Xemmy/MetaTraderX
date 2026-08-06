@@ -58,6 +58,21 @@ export interface ExposurePendingOrder {
  * known, but only contributes to `active_risk_usd` when its entry price, a
  * real (non-zero) stop-loss, and this symbol's tick meta are all known --
  * there is no reliable USD conversion without all three.
+ *
+ * Positions the EA does NOT own (hand-opened, or another EA's) are counted
+ * here, deliberately and unlike `totalFloatingPnl`. Exposure is a question
+ * about the account, not about the EA: a 0.5-lot hand-opened gold position
+ * is half a lot of real gold risk whoever opened it, and leaving it out
+ * under-reported exactly the thing this engine exists to show. That is safe
+ * here precisely because nothing BLOCKS on this number -- it feeds the app's
+ * CumulativeRiskPreview display only, whereas `totalFloatingPnl` gates new
+ * orders through drawdownGuard.ts and therefore stays EA-owned-only.
+ *
+ * One consequence worth knowing when reading the output: a hand-opened
+ * position usually carries no stop, so it adds to `open_lots` while adding
+ * nothing to `active_risk_usd`. That combination is honest -- unbounded risk
+ * genuinely cannot be expressed as a dollar figure -- but it means the two
+ * columns can look inconsistent for accounts trading by hand.
  */
 export function computeSymbolExposure(
   positions: readonly ExposurePosition[],

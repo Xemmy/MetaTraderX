@@ -18,5 +18,10 @@ export const accountInfoSchema = {
     // AccountInfoPayload doc comment) -- declared here purely so the shape
     // stays honest if that ever changes.
     marginFree: { type: "number" },
+    // Rescue Hedge gate -- see AccountInfoPayload's doc comment. Optional for
+    // the same reason marginFree is: an older EA build omits it, and the app
+    // fails closed (hides the hedge control) rather than guessing.
+    marginMode: { type: "string", enum: ["HEDGING", "NETTING", "EXCHANGE", "UNKNOWN"] },
+    hedgingSupported: { type: "boolean" },
   },
 } as const;

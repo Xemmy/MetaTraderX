@@ -16,6 +16,8 @@ class BasketPosition {
     this.volume,
     this.openPrice,
     this.currentPrice,
+    this.isManaged = true,
+    this.magic,
   });
 
   factory BasketPosition.fromJson(Map<String, dynamic> json) {
@@ -42,6 +44,12 @@ class BasketPosition {
       // the compact trade card simply omits the entry/current price chips.
       openPrice: (json['openPrice'] as num?)?.toDouble(),
       currentPrice: (json['currentPrice'] as num?)?.toDouble(),
+      // Defaults to TRUE when absent: an EA build older than this field only
+      // ever reported positions it owned, so every position in such a frame
+      // is by definition managed. Defaulting to false would strip the
+      // controls off every position against an older EA.
+      isManaged: json['isManaged'] as bool? ?? true,
+      magic: (json['magic'] as num?)?.toInt(),
     );
   }
 
@@ -70,6 +78,25 @@ class BasketPosition {
   /// BASKET_STATUS. Null when talking to an EA older than these fields.
   final double? openPrice;
   final double? currentPrice;
+
+  /// Whether the EA owns this position and can act on it.
+  ///
+  /// False for hand-opened trades (magic 0) and for positions belonging to a
+  /// different EA on the same terminal. The EA reports these read-only so a
+  /// Rescue Hedge can be offered on one, but every basket command
+  /// (CLOSE_ALL, NUKE_ALL, SCALE_OUT, MODIFY_SL_TP, CLOSE_POSITION) will
+  /// refuse them -- so the UI must not offer those controls here.
+  final bool isManaged;
+
+  /// The MT5 magic number. 0 means hand-opened in the terminal; any other
+  /// non-EA value means another EA owns it. Only the former is safe to
+  /// adopt for a rescue. Null on EA builds older than this field.
+  final int? magic;
+
+  /// True only for a position opened by hand in the terminal, as opposed to
+  /// one owned by a different EA. A foreign EA's position must not be
+  /// adopted -- two systems managing one position is how orders fight.
+  bool get isHandOpened => !isManaged && magic == 0;
 
   bool get isRunner => tranche == 'C-Runner';
 }
@@ -192,6 +219,8 @@ class BasketStatusPayload {
     required this.timestamp,
     this.pendingOrders = const [],
     this.pendingTruncated = false,
+    this.unmanagedFloatingPnl,
+    this.unmanagedTruncated = false,
   });
 
   factory BasketStatusPayload.fromJson(Map<String, dynamic> json) {
@@ -210,10 +239,16 @@ class BasketStatusPayload {
           ? pendingJson.map((o) => PendingOrder.fromJson((o as Map).cast<String, dynamic>())).toList()
           : const [],
       pendingTruncated: json['pendingTruncated'] as bool? ?? false,
+      unmanagedFloatingPnl: (json['unmanagedFloatingPnl'] as num?)?.toDouble(),
+      unmanagedTruncated: json['unmanagedTruncated'] as bool? ?? false,
       timestamp: json['timestamp'] as int,
     );
   }
 
+  /// Floating P&L across the positions the EA OWNS. Deliberately excludes
+  /// hand-opened positions -- the bridge's drawdown guard blocks new orders
+  /// off this number and must keep meaning "the drawdown the EA is
+  /// responsible for". See [unmanagedFloatingPnl] for the rest.
   final double totalFloatingPnl;
   final bool breakevenEnabled;
   final bool breakevenLocked;
@@ -226,6 +261,22 @@ class BasketStatusPayload {
   /// True when the EA capped [pendingOrders] and it doesn't list every
   /// working order it owns.
   final bool pendingTruncated;
+
+  /// Floating P&L across positions the EA does NOT own. Null against an EA
+  /// build older than this field, or when unmanaged reporting is off.
+  final double? unmanagedFloatingPnl;
+
+  /// True when the EA capped the unmanaged positions it reported.
+  final bool unmanagedTruncated;
+
+  /// Every position the EA owns and can act on.
+  List<BasketPosition> get managedPositions => positions.where((p) => p.isManaged).toList();
+
+  /// Positions visible but not controllable -- hand-opened, or another EA's.
+  List<BasketPosition> get unmanagedPositions => positions.where((p) => !p.isManaged).toList();
+
+  /// Floating P&L across every position on the account, managed or not.
+  double get accountFloatingPnl => totalFloatingPnl + (unmanagedFloatingPnl ?? 0);
 
   final int timestamp;
 }

@@ -77,6 +77,22 @@ export interface AccountInfoPayload {
    * stance every other risk guard here takes) until it's known.
    */
   marginFree?: number;
+  /**
+   * ACCOUNT_MARGIN_MODE, reported so the app can gate the Rescue Hedge
+   * before offering it. On NETTING and EXCHANGE accounts an opposite-side
+   * order REDUCES the existing position rather than opening a hedge
+   * alongside it, so a hedge control there would do something completely
+   * different from what its label says.
+   *
+   * Optional for the same reason `marginFree` is: an older EA build that
+   * predates this field must not break ACCOUNT_INFO parsing. Consumers
+   * treat `undefined` as "unknown" and fail CLOSED (hide the control) --
+   * unlike the risk guards above, which fail open, because here the unknown
+   * case would fire a trade command whose behaviour we cannot predict.
+   */
+  marginMode?: "HEDGING" | "NETTING" | "EXCHANGE" | "UNKNOWN";
+  /** Convenience mirror of `marginMode === "HEDGING"`, sent by the same EA build. */
+  hedgingSupported?: boolean;
 }
 
 /**
@@ -447,7 +463,30 @@ export interface PendingOrderPayload {
 
 /** EA->bridge->app only (BridgeEA.mq5's SendBasketStatus), not app-originated -- not part of MessageType/payloadValidators. */
 export interface BasketStatusPayload {
+  /**
+   * Floating P&L across the positions this EA OWNS -- deliberately narrow.
+   *
+   * risk/drawdownGuard.ts blocks new EXECUTE_ORDER/DEPLOY_STRATEGY_X off
+   * this number, and analysis/strategyRecommender.ts reads it too. It must
+   * keep meaning "the drawdown this EA is responsible for", so hand-opened
+   * positions are reported in `unmanagedFloatingPnl` instead of being
+   * folded in here -- otherwise the trader's own manual loss would start
+   * refusing their EA orders.
+   */
   totalFloatingPnl: number;
+  /**
+   * Floating P&L across positions this EA does NOT own (hand-opened, or
+   * belonging to another EA on the same terminal), when the EA is
+   * configured to report them. Absent on older EA builds. Display and
+   * rescue sizing only -- no risk guard reads it.
+   */
+  unmanagedFloatingPnl?: number;
+  /** `totalFloatingPnl + unmanagedFloatingPnl`, precomputed for display. */
+  accountFloatingPnl?: number;
+  /** How many unmanaged positions are in `positions`. */
+  unmanagedCount?: number;
+  /** True when unmanaged positions were capped and the list is incomplete. */
+  unmanagedTruncated?: boolean;
   breakevenEnabled: boolean;
   breakevenLocked: boolean;
   positions: unknown[];

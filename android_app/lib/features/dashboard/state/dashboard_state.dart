@@ -107,6 +107,12 @@ class DashboardState {
 
   BrokerProfile? get detectedBrokerProfile => _selected.detectedBrokerProfile;
   String? get brokerCompanyRaw => _selected.brokerCompanyRaw;
+  String? get marginMode => _selected.marginMode;
+  bool? get hedgingSupported => _selected.hedgingSupported;
+
+  /// Whether a hedge can be opened on the selected account. Fails closed on
+  /// an unknown margin mode -- see [AccountSnapshot.canHedge].
+  bool get canHedge => _selected.canHedge;
   double? get balance => _selected.balance;
   double? get equity => _selected.equity;
   double? get spread => _selected.spread;

@@ -220,6 +220,14 @@ input double InpTrancheC_Pct        = 30.0;          // Runner / Chandelier trai
 input double InpTrancheB_RMultiple  = 2.0;           // TP2 = entry +/- slDistance * this
 input int    InpMagicBase           = 900000;        // magic = base + groupId*10 + trancheIdx
 
+input group "=== Unmanaged (hand-opened) position reporting ==="
+// REPORTING ONLY. Turning this on lets the app SEE positions this EA does not
+// own so a Rescue Hedge can be offered on one; it does NOT let any basket
+// command touch them. Every mutation path keeps its own IsOurMagic filter --
+// see the comment in SendBasketStatus.
+input bool   InpReportUnmanagedPositions = true;     // report hand-opened / foreign-EA positions in BASKET_STATUS (read-only)
+input int    InpMaxUnmanagedReported     = 50;       // cap on unmanaged positions per frame, so a busy account can't bloat the wire
+
 input group "=== Fee-Inclusive Breakeven Lock ==="
 input double InpFIBL_BufferPips     = 1.0;           // buffer added on top of spread+commission+swap
 
@@ -523,9 +531,13 @@ int OnInit()
    if(!MQLInfoInteger(MQL_TRADE_ALLOWED) || !TerminalInfoInteger(TERMINAL_TRADE_ALLOWED))
       Print("BridgeEA: WARNING - Algo trading is disabled. Enable AutoTrading before EXECUTE_ORDER can be processed.");
 
-   ENUM_ACCOUNT_MARGIN_MODE marginMode = (ENUM_ACCOUNT_MARGIN_MODE)AccountInfoInteger(ACCOUNT_MARGIN_MODE);
-   if(marginMode == ACCOUNT_MARGIN_MODE_RETAIL_NETTING)
-      Print("BridgeEA: WARNING - account is in netting mode; independent per-tranche SL/TP requires a hedging account. Same-symbol tranches will be merged by the broker.");
+   // Anything that needs two positions to coexist on one symbol -- per-tranche
+   // SL/TP, and the Rescue Hedge -- needs a hedging account. Warn on every
+   // mode that isn't hedging, not just netting: EXCHANGE merges same-symbol
+   // positions too, and the old netting-only check left it silent.
+   if(!IsHedgingAccount())
+      PrintFormat("BridgeEA: WARNING - account margin mode is %s, not HEDGING; independent per-tranche SL/TP requires a hedging account (same-symbol tranches will be merged by the broker), and the Rescue Hedge is unavailable.",
+                  AccountMarginModeName());
 
    g_socket = INVALID_HANDLE;
    g_reconnectDelayMs = InpReconnectBaseMs;
@@ -2191,6 +2203,36 @@ bool IsOurMagic(long magic)
    return magic >= InpMagicBase;
 }
 
+//+------------------------------------------------------------------+
+//| Account margin mode.                                              |
+//|                                                                    |
+//| Tested as `== RETAIL_HEDGING` rather than `!= RETAIL_NETTING`      |
+//| because THREE modes exist, not two: ACCOUNT_MARGIN_MODE_EXCHANGE   |
+//| also cannot hold independent opposite positions on one symbol, so  |
+//| a `!= NETTING` test would wrongly report an exchange account as    |
+//| hedge-capable. Anything that opens a position against another      |
+//| position (Rescue Hedge) must gate on this: on a non-hedging        |
+//| account an opposite-side order REDUCES the existing position       |
+//| instead of opening a second one, which is a completely different   |
+//| operation from the one the trader asked for.                       |
+//+------------------------------------------------------------------+
+bool IsHedgingAccount()
+{
+   return (ENUM_ACCOUNT_MARGIN_MODE)AccountInfoInteger(ACCOUNT_MARGIN_MODE)
+          == ACCOUNT_MARGIN_MODE_RETAIL_HEDGING;
+}
+
+string AccountMarginModeName()
+{
+   switch((ENUM_ACCOUNT_MARGIN_MODE)AccountInfoInteger(ACCOUNT_MARGIN_MODE))
+   {
+      case ACCOUNT_MARGIN_MODE_RETAIL_HEDGING: return "HEDGING";
+      case ACCOUNT_MARGIN_MODE_RETAIL_NETTING: return "NETTING";
+      case ACCOUNT_MARGIN_MODE_EXCHANGE:        return "EXCHANGE";
+   }
+   return "UNKNOWN";
+}
+
 // Resolves the orderId/deployId string and a human display label for any
 // EA-owned magic number, whether it's a tranche-group leg or a Strategy X
 // Grid leg -- shared by SendBasketStatus and MODIFY_SL_TP's orderId scope
@@ -2683,6 +2725,9 @@ void SendBasketStatus()
    int totalPositions = PositionsTotal();
    string positionsJson = "";
    int ourCount = 0;
+   int    unmanagedCount     = 0;
+   bool   unmanagedTruncated = false;
+   double unmanagedPnl       = 0;
 
    for(int i = 0; i < totalPositions; i++)
    {
@@ -2690,11 +2735,40 @@ void SendBasketStatus()
       if(ticket == 0)
          continue;
       long magic = (long)PositionGetInteger(POSITION_MAGIC);
-      if(!IsOurMagic(magic))
-         continue;
+
+      // REPORTING widens to positions this EA does not own; CONTROL does not.
+      //
+      // Everything that WRITES to a position -- CloseAllPositions,
+      // ScaleOutAll, NukeAll, HandleReverseAll, TimeExitManager,
+      // LockAllWinningLegsToBreakeven, UpdateChandelierTrail,
+      // HandleClosePosition, HandleModifySlTp, CancelAllPendingOrders --
+      // walks PositionsTotal() itself and keeps its own IsOurMagic filter.
+      // None of them reads this broadcast, so widening it here cannot widen
+      // any of them. That separation is the entire safety property: the app
+      // can SEE a hand-opened position (and therefore offer a Rescue Hedge
+      // on it) without NUKE_ALL suddenly being able to close it.
+      //
+      // The ONE documented exception is RescueCloseHost, which closes a
+      // single explicitly-adopted host ticket during RESCUE_CLOSING only.
+      bool managed = IsOurMagic(magic);
+      if(!managed)
+      {
+         if(!InpReportUnmanagedPositions)
+            continue;
+         if(unmanagedCount >= InpMaxUnmanagedReported)
+         {
+            // Bounded the same way the pendings loop below bounds itself --
+            // an account with hundreds of hand-opened positions must not
+            // produce a frame the bridge or app chokes on.
+            unmanagedTruncated = true;
+            continue;
+         }
+      }
 
       string label;
-      string orderId = ResolveOrderIdForMagic(magic, label);
+      string orderId = managed ? ResolveOrderIdForMagic(magic, label) : "";
+      if(!managed)
+         label = "Manual";
       string symbol    = PositionGetString(POSITION_SYMBOL);
       int    digits     = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
 
@@ -2711,13 +2785,22 @@ void SendBasketStatus()
       if(ourCount > 0)
          positionsJson += ",";
       positionsJson += StringFormat(
-         "{\"ticket\":%d,\"orderId\":\"%s\",\"tranche\":\"%s\",\"symbol\":\"%s\",\"direction\":\"%s\",\"volume\":%s,\"floatingPnl\":%s,\"swap\":%s,\"commission\":%s,\"sl\":%s,\"tp\":%s,\"openPrice\":%s,\"currentPrice\":%s}",
+         "{\"ticket\":%d,\"orderId\":\"%s\",\"tranche\":\"%s\",\"symbol\":\"%s\",\"direction\":\"%s\",\"volume\":%s,\"floatingPnl\":%s,\"swap\":%s,\"commission\":%s,\"sl\":%s,\"tp\":%s,\"openPrice\":%s,\"currentPrice\":%s,\"isManaged\":%s,\"magic\":%d}",
          ticket, JsonEscape(orderId), JsonEscape(label), JsonEscape(symbol),
          isBuy ? "BUY" : "SELL", DoubleToString(volume, 2),
          DoubleToString(floatingPnl, 2), DoubleToString(swap, 2), DoubleToString(commission, 2),
          DoubleToString(sl, digits), DoubleToString(tp, digits),
-         DoubleToString(openPrice, digits), DoubleToString(currentPrice, digits));
+         DoubleToString(openPrice, digits), DoubleToString(currentPrice, digits),
+         // `magic` rides along so the app can tell a hand-opened position
+         // (magic 0) from one owned by a DIFFERENT EA on the same terminal --
+         // both are unmanaged to us, but only the first is safe to adopt.
+         managed ? "true" : "false", magic);
       ourCount++;
+      if(!managed)
+      {
+         unmanagedCount++;
+         unmanagedPnl += floatingPnl + swap + commission;
+      }
    }
 
    // Working (pending) orders -- a grid's legs that haven't filled yet.
@@ -2798,9 +2881,24 @@ void SendBasketStatus()
    if(ourCount == 0 && pendingCount == 0)
       return;
 
+   // totalFloatingPnl DELIBERATELY stays IsOurMagic-narrow.
+   //
+   // vps_bridge/src/risk/drawdownGuard.ts blocks every new EXECUTE_ORDER and
+   // DEPLOY_STRATEGY_X off this number, and analysis/strategyRecommender.ts
+   // reads it too. Folding a hand-opened position's floating loss into it
+   // would start refusing the trader's own orders, citing a drawdown this EA
+   // neither owns nor can act on. Widening what that guard measures is a
+   // risk-policy decision in its own right, not a side effect of a reporting
+   // change -- so the widened view goes in its own fields instead, and
+   // nothing existing changes meaning.
+   double ourFloating = g_globalBE.ComputeTotalBasketProfit();
    string payload = StringFormat(
-      "{\"totalFloatingPnl\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"timestamp\":%d}",
-      DoubleToString(g_globalBE.ComputeTotalBasketProfit(), 2),
+      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"timestamp\":%d}",
+      DoubleToString(ourFloating, 2),
+      DoubleToString(unmanagedPnl, 2),
+      DoubleToString(ourFloating + unmanagedPnl, 2),
+      unmanagedCount,
+      unmanagedTruncated ? "true" : "false",
       g_globalBE.IsEnabled() ? "true" : "false",
       g_globalBE.IsLocked() ? "true" : "false",
       positionsJson,
@@ -2887,7 +2985,7 @@ string BuildAccountInfoJson()
    string symbolBlock = BuildSymbolInfoJson(_Symbol);
 
    return StringFormat(
-      "{\"broker\":\"%s\",\"accountId\":\"%s\",\"balance\":%s,\"equity\":%s,\"currency\":\"%s\",\"leverage\":%d,\"server\":\"%s\",\"symbol\":%s,\"marginFree\":%s}",
+      "{\"broker\":\"%s\",\"accountId\":\"%s\",\"balance\":%s,\"equity\":%s,\"currency\":\"%s\",\"leverage\":%d,\"server\":\"%s\",\"symbol\":%s,\"marginFree\":%s,\"marginMode\":\"%s\",\"hedgingSupported\":%s}",
       JsonEscape(AccountInfoString(ACCOUNT_COMPANY)),
       JsonEscape(IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN))),
       DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2),
@@ -2899,7 +2997,14 @@ string BuildAccountInfoJson()
       // Phase RISK: ACCOUNT_MARGIN_FREE, consumed by the bridge's Free
       // Margin Ratio guard (vps_bridge/src/risk/gridRiskGuard.ts's
       // checkGridMarginRequirement).
-      DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_FREE), 2));
+      DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_FREE), 2),
+      // Rescue Hedge gate: the app must know whether this account can hold
+      // opposite positions at all before it offers a hedge control, since on
+      // a netting/exchange account the same order would close the position
+      // rather than hedge it. Both fields, not just the boolean, so the app
+      // can explain WHICH mode blocked it.
+      AccountMarginModeName(),
+      IsHedgingAccount() ? "true" : "false");
 }
 
 long EpochMillis()
