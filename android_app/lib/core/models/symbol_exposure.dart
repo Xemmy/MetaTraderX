@@ -23,10 +23,10 @@ class SymbolExposureEntry {
   final String symbol;
   final double openLots;
 
-  /// Always 0 from a current bridge build -- BASKET_STATUS only reports
-  /// open positions, not working/pending orders. Kept as a real field
-  /// rather than dropped so the UI contract doesn't need to change if a
-  /// future bridge/EA build starts reporting them.
+  /// Total volume resting in working/pending orders on this symbol, summed
+  /// by the bridge from BASKET_STATUS's `pendingOrders` (a grid's legs that
+  /// haven't filled yet). Stays 0 against an EA build older than that
+  /// field, which reported open positions only.
   final double pendingLots;
   final double activeRiskUsd;
 

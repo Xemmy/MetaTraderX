@@ -283,6 +283,33 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     the EA disagreeing about whether the lock is still live, which a protection toggle cannot
     afford. Whether the deployId names a live grid is an EA-side check, same split as
     `SET_RUNNER_ISOLATION`. Single-`accountId` routing only, never `broadcast`.
+  - `MODIFY_GRID` (`modifyGrid.schema.ts`) — `orderId` (the grid's deployId) required, plus at
+    least one of `outerSL`, `tp1`, `tp2`, `tp3`, `legVolumes` (an `anyOf`, so a payload naming only
+    a grid is refused here rather than costing the EA a full sweep for no change). Edits a live
+    Strategy X grid in place: its shared outer stop, its three TP bucket prices, and the size of
+    individual resting legs (`legVolumes` is `[{level, volume}]`, addressing legs by their 0-based
+    level rather than by ticket, since a resize is a cancel-and-re-place on the EA side and the
+    replacement gets a new ticket). `outerSL` must be positive — a grid's stop can be moved but
+    never cleared, same asymmetry `MODIFY_SL_TP` enforces — while a `0` take profit legitimately
+    clears that bucket. Deploy-keyed rather than ticket-keyed because the outer stop belongs to the
+    whole ladder and because a Dormant/Pending grid has no tickets at all until price reaches it.
+    Single-`accountId` routing only, never `broadcast`.
+
+    **Risk-checked here, not only in the EA.** When the payload moves `outerSL`,
+    `risk/gridModifyRiskGuard.ts`'s `checkGridModifyRisk` reconstructs the grid's legs from the
+    last `BASKET_STATUS` this account broadcast (cached as `lastBasketPositionsByAccount` /
+    `lastPendingOrdersByAccount`) and sums `(|entryPrice - newOuterSL| / tickSize) * tickValue *
+    volume` across **open and pending legs together** — the same conversion
+    `analysis/symbolExposure.ts` uses, so the two can never disagree. That combined scope is the
+    whole point: a grid's stop is shared, so widening it re-prices the legs that have *already
+    filled*, and a guard scoped to the resting orders would wave through a change that doubles the
+    real exposure. Over `config.risk.maxGridRiskPercent` is rejected with `GRID_RISK_EXCEEDED` —
+    but only when the change also *increases* risk, so a grid already over the cap (balance
+    dropped, or the cap was lowered) can still be tightened rather than trapped. Fails open on
+    unknown balance/tick meta/legs, same stance as every other guard here. Deliberately **not**
+    added to `OVERRIDABLE_GUARDS`: there is no "Trade Anyway" for this one. Everything the guard
+    cannot know — whether the stop clears the whole ladder, the broker's stops/freeze levels,
+    whether the grid is mid-cycle-close — stays an EA-side check, the same split as `MODIFY_SL_TP`.
   - `RESET_ZONE` (`resetZone.schema.ts`) — `orderId` (the grid's deployId) required, `level`
     (integer, `>= 0`) optional. Clears the EA's per-level Zone Exhaustion Guard state (see
     `mt5_ea/README.md`'s Trading model section) for one level if `level` is given, or every

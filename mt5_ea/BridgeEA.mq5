@@ -668,6 +668,16 @@ void OnTick()
          TesterDriverOnTick();
    }
 
+   // MODIFY_GRID leg resizes: re-places any leg whose cancellation the
+   // server has now confirmed (see StrategyXGrid.mqh's GridResizeQueueUpdate).
+   // Deliberately outside the g_AutoStrategyActive block above -- a resize is
+   // something the trader explicitly asked for, and leaving a cancelled leg
+   // un-replaced because autonomous entry happens to be off would be a hole
+   // in the ladder nobody asked for. Also ahead of the unchanged-tick return
+   // below, so a confirmation isn't left waiting on the next price move.
+   // Cheap when no resize is queued.
+   GridResizeQueueUpdate();
+
    MqlTick tick;
    if(!SymbolInfoTick(_Symbol, tick))
       return;
@@ -1242,6 +1252,16 @@ void HandleIncomingMessage(const string &line)
       }
       HandleSetGridRunMode(payload);
    }
+   else if(type == "MODIFY_GRID")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: MODIFY_GRID missing payload object: ", line);
+         return;
+      }
+      HandleModifyGrid(payload);
+   }
    else if(type == "RESET_ZONE")
    {
       string payload;
@@ -1763,6 +1783,99 @@ void ModifySlTpAsync(ulong ticket, double newSL, bool setSL, double newTP, bool 
 void ModifyStopLossAsync(ulong ticket, double newSL)
 {
    ModifySlTpAsync(ticket, newSL, true, 0, false);
+}
+
+//+------------------------------------------------------------------+
+//| Re-stops one PENDING order (TRADE_ACTION_MODIFY), the resting-leg  |
+//| counterpart to ModifySlTpAsync's TRADE_ACTION_SLTP on positions.   |
+//|                                                                    |
+//| CRITICAL: TRADE_ACTION_MODIFY is NOT a partial update. MT5 applies |
+//| the whole request, so every one of price/sl/tp/type_time/          |
+//| expiration must be present -- any field left at its ZeroMemory 0   |
+//| is written as 0, which for `sl` means silently REMOVING the stop   |
+//| from a resting order. That is why this reads all five current      |
+//| values first and re-sends the ones it isn't changing.              |
+//|                                                                    |
+//| Volume is deliberately absent: MT5 cannot resize a pending order   |
+//| in place at all, which is why a resize is a cancel + re-place      |
+//| (see StrategyXGrid.mqh's grid replace queue) rather than a flag    |
+//| here.                                                              |
+//+------------------------------------------------------------------+
+bool ModifyPendingOrderStops(ulong ticket, double newSL, bool setSL, double newTP, bool setTP)
+{
+   if(!setSL && !setTP)
+      return true;
+   if(!OrderSelect(ticket))
+   {
+      EALog(StringFormat("BridgeEA: pending modify - order #%I64u not selectable, err=%d", ticket, GetLastError()));
+      return false;
+   }
+   if(!IsOurMagic((long)OrderGetInteger(ORDER_MAGIC)))
+   {
+      EALog(StringFormat("BridgeEA: pending modify refused for #%I64u - not an EA-owned order", ticket));
+      return false;
+   }
+
+   string symbol = OrderGetString(ORDER_SYMBOL);
+   double curPrice = OrderGetDouble(ORDER_PRICE_OPEN);
+   double curSL     = OrderGetDouble(ORDER_SL);
+   double curTP     = OrderGetDouble(ORDER_TP);
+   double point     = SymbolInfoDouble(symbol, SYMBOL_POINT);
+
+   double sl = setSL ? NormalizePrice(symbol, newSL) : curSL;
+   double tp = setTP ? NormalizePrice(symbol, newTP) : curTP;
+
+   // Same anti-spam guard ModifySlTpAsync applies -- don't hand the trade
+   // server a request that changes nothing.
+   if(MathAbs(sl - curSL) < point && MathAbs(tp - curTP) < point)
+      return true;
+
+   // Broker minimum stop distance, measured from the order's own resting
+   // price (that is where it will fill, so that is what the broker checks
+   // the stop against). Skipped rather than submitted -- a rejected request
+   // costs a round trip and tells the trader nothing.
+   long stopsLevel = SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL);
+   if(stopsLevel > 0 && point > 0)
+   {
+      double minDistance = stopsLevel * point;
+      if(sl > 0 && MathAbs(curPrice - sl) < minDistance)
+      {
+         EALog(StringFormat("BridgeEA: pending modify skipped for #%I64u - SL %s is inside the broker's %d-point stops level of entry %s",
+                             ticket, DoubleToString(sl, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)), (int)stopsLevel,
+                             DoubleToString(curPrice, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS))));
+         return false;
+      }
+      if(tp > 0 && MathAbs(tp - curPrice) < minDistance)
+      {
+         EALog(StringFormat("BridgeEA: pending modify skipped for #%I64u - TP is inside the broker's %d-point stops level",
+                             ticket, (int)stopsLevel));
+         return false;
+      }
+   }
+
+   MqlTradeRequest req;
+   MqlTradeResult  res;
+   ZeroMemory(req);
+   ZeroMemory(res);
+   req.action     = TRADE_ACTION_MODIFY;
+   req.order      = ticket;   // an ORDER, not req.position
+   req.symbol     = symbol;
+   req.price      = curPrice; // unchanged, but must be re-sent
+   req.sl         = sl;
+   req.tp         = tp;
+   req.type_time  = (ENUM_ORDER_TYPE_TIME)OrderGetInteger(ORDER_TYPE_TIME);
+   req.expiration = (datetime)OrderGetInteger(ORDER_TIME_EXPIRATION);
+
+   if(!OrderSendAsync(req, res))
+   {
+      // retcode as well as GetLastError: it is what distinguishes an invalid
+      // stop from a freeze-level rejection (inside SYMBOL_TRADE_FREEZE_LEVEL
+      // an order cannot be modified at all), which look identical otherwise.
+      EALog(StringFormat("BridgeEA: pending modify submit failed for #%I64u, err=%d retcode=%d",
+                          ticket, GetLastError(), res.retcode));
+      return false;
+   }
+   return true;
 }
 
 //+------------------------------------------------------------------+
@@ -2607,18 +2720,138 @@ void SendBasketStatus()
       ourCount++;
    }
 
-   if(ourCount == 0)
-      return; // nothing open -- no need to spam the wire
+   // Working (pending) orders -- a grid's legs that haven't filled yet.
+   // Reported alongside positions rather than on their own broadcast so the
+   // app and the bridge's risk engine always see both halves of a grid from
+   // the SAME instant: a shared outer stop is priced against open and
+   // resting legs together, and two frames on separate cadences could not
+   // guarantee they agree.
+   bool   pendingTruncated = false;
+   string pendingJson      = "";
+   int    pendingCount     = 0;
+   int    maxPending       = InpMaxGridLevels * 4; // bound the frame, same stance SendMarketWatchSymbols takes
+   int    totalOrders      = OrdersTotal();
+
+   for(int i = 0; i < totalOrders; i++)
+   {
+      ulong ticket = OrderGetTicket(i); // also selects the order for the getters below
+      if(ticket == 0)
+         continue;
+      long magic = (long)OrderGetInteger(ORDER_MAGIC);
+      if(!IsOurMagic(magic))
+         continue;
+
+      if(pendingCount >= maxPending)
+      {
+         pendingTruncated = true;
+         break;
+      }
+
+      string label;
+      string orderId = ResolveOrderIdForMagic(magic, label);
+      string symbol  = OrderGetString(ORDER_SYMBOL);
+      int    digits  = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+
+      ENUM_ORDER_TYPE orderType = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+      string typeName = PendingOrderTypeName(orderType);
+      if(StringLen(typeName) == 0)
+         continue; // a market order caught mid-flight, not something resting -- skip rather than mislabel
+
+      double volume = OrderGetDouble(ORDER_VOLUME_CURRENT);
+      double price  = OrderGetDouble(ORDER_PRICE_OPEN);
+      double sl     = OrderGetDouble(ORDER_SL);
+      double tp     = OrderGetDouble(ORDER_TP);
+
+      if(pendingCount > 0)
+         pendingJson += ",";
+      pendingJson += StringFormat(
+         "{\"ticket\":%d,\"orderId\":\"%s\",\"tranche\":\"%s\",\"symbol\":\"%s\",\"type\":\"%s\",\"direction\":\"%s\",\"volume\":%s,\"price\":%s,\"sl\":%s,\"tp\":%s",
+         ticket, JsonEscape(orderId), JsonEscape(label), JsonEscape(symbol),
+         typeName, IsBuyOrderType(orderType) ? "BUY" : "SELL",
+         DoubleToString(volume, 2), DoubleToString(price, digits),
+         DoubleToString(sl, digits), DoubleToString(tp, digits));
+
+      // gridId/level only exist for Strategy X legs -- they're what
+      // MODIFY_GRID's legVolumes addresses a leg by, so anything outside
+      // that magic band simply omits them.
+      if(IsGridMagic(magic))
+      {
+         int orderGridId, orderLevel;
+         ParseGridMagic(magic, orderGridId, orderLevel);
+         pendingJson += StringFormat(",\"gridId\":%d,\"level\":%d", orderGridId, orderLevel);
+      }
+
+      // Carried for round-trip fidelity, not display: TRADE_ACTION_MODIFY is
+      // not a partial update, so anything re-issuing this order has to know
+      // them (see ModifyPendingOrderStops).
+      pendingJson += StringFormat(",\"typeTime\":\"%s\",\"expiry\":%d",
+                                   OrderTimeTypeName((ENUM_ORDER_TYPE_TIME)OrderGetInteger(ORDER_TYPE_TIME)),
+                                   (long)OrderGetInteger(ORDER_TIME_EXPIRATION));
+      pendingJson += "}";
+      pendingCount++;
+   }
+
+   // Nothing open AND nothing resting -- no need to spam the wire. The
+   // pending half of this test is what makes a fully-unfilled grid visible:
+   // before working orders were reported, such a grid had no positions, so
+   // this returned early and the app saw nothing at all.
+   if(ourCount == 0 && pendingCount == 0)
+      return;
 
    string payload = StringFormat(
-      "{\"totalFloatingPnl\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"timestamp\":%d}",
+      "{\"totalFloatingPnl\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"timestamp\":%d}",
       DoubleToString(g_globalBE.ComputeTotalBasketProfit(), 2),
       g_globalBE.IsEnabled() ? "true" : "false",
       g_globalBE.IsLocked() ? "true" : "false",
       positionsJson,
+      pendingJson,
+      pendingTruncated ? "true" : "false",
       EpochMillis());
 
    SendLine(BuildEnvelope("BASKET_STATUS", payload));
+}
+
+//+------------------------------------------------------------------+
+//| Wire name for a pending order type, or "" for anything that is    |
+//| not a resting order (a market BUY/SELL caught mid-transaction).   |
+//+------------------------------------------------------------------+
+string PendingOrderTypeName(ENUM_ORDER_TYPE type)
+{
+   switch(type)
+   {
+      case ORDER_TYPE_BUY_LIMIT:       return "BUY_LIMIT";
+      case ORDER_TYPE_SELL_LIMIT:      return "SELL_LIMIT";
+      case ORDER_TYPE_BUY_STOP:        return "BUY_STOP";
+      case ORDER_TYPE_SELL_STOP:       return "SELL_STOP";
+      case ORDER_TYPE_BUY_STOP_LIMIT:  return "BUY_STOP_LIMIT";
+      case ORDER_TYPE_SELL_STOP_LIMIT: return "SELL_STOP_LIMIT";
+   }
+   return "";
+}
+
+//+------------------------------------------------------------------+
+//| Whether a pending order type is on the BUY side.                   |
+//+------------------------------------------------------------------+
+bool IsBuyOrderType(ENUM_ORDER_TYPE type)
+{
+   return type == ORDER_TYPE_BUY || type == ORDER_TYPE_BUY_LIMIT ||
+          type == ORDER_TYPE_BUY_STOP || type == ORDER_TYPE_BUY_STOP_LIMIT;
+}
+
+//+------------------------------------------------------------------+
+//| Wire name for an order's expiration mode. Reported so a modify     |
+//| can re-send it verbatim -- TRADE_ACTION_MODIFY wipes any field it  |
+//| isn't given.                                                       |
+//+------------------------------------------------------------------+
+string OrderTimeTypeName(ENUM_ORDER_TYPE_TIME typeTime)
+{
+   switch(typeTime)
+   {
+      case ORDER_TIME_DAY:           return "DAY";
+      case ORDER_TIME_SPECIFIED:     return "SPECIFIED";
+      case ORDER_TIME_SPECIFIED_DAY: return "SPECIFIED_DAY";
+   }
+   return "GTC";
 }
 
 // Shared by ACCOUNT_INFO's embedded `symbol` block (this EA's own attached
@@ -2803,6 +3036,79 @@ bool JsonExtractStringArray(const string json, const string key, string &out[])
       int n = ArraySize(out);
       ArrayResize(out, n + 1);
       out[n] = value;
+   }
+   return true;
+}
+
+// Array of flat objects ([{"level":0,"volume":0.05}, ...]) -- returns each
+// element's raw JSON text, so callers re-use the scalar Json* helpers on
+// them rather than this needing to know any particular shape. Used for
+// MODIFY_GRID.legVolumes.
+//
+// Stays within this file's "flat shapes only" scope in the sense that
+// matters: it tracks brace depth to find element boundaries, but assumes no
+// element contains a nested object or a brace inside a string -- neither
+// occurs in this protocol, and inventing a general JSON parser here would
+// be far more code than every payload combined.
+//
+// Returns true (with out left empty) for a present-but-empty array, same
+// "found the field" contract as JsonExtractStringArray; false only when the
+// key or its opening bracket is missing entirely.
+bool JsonExtractObjectArray(const string json, const string key, string &out[])
+{
+   ArrayResize(out, 0);
+
+   string pattern = "\"" + key + "\"";
+   int pos = StringFind(json, pattern);
+   if(pos < 0)
+      return false;
+   int colon = StringFind(json, ":", pos + StringLen(pattern));
+   if(colon < 0)
+      return false;
+
+   int i = colon + 1;
+   int len = StringLen(json);
+   while(i < len && StringGetCharacter(json, i) != '[')
+      i++;
+   if(i >= len)
+      return false;
+   i++; // skip '['
+
+   while(i < len)
+   {
+      ushort c = StringGetCharacter(json, i);
+      if(c == ']')
+         return true;
+      if(c != '{')
+      {
+         i++;
+         continue;
+      }
+
+      int start = i;
+      int depth = 0;
+      while(i < len)
+      {
+         ushort ch = StringGetCharacter(json, i);
+         if(ch == '{')
+            depth++;
+         else if(ch == '}')
+         {
+            depth--;
+            if(depth == 0)
+            {
+               i++;
+               break;
+            }
+         }
+         i++;
+      }
+      if(depth != 0)
+         return true; // unterminated element -- keep whatever parsed cleanly
+
+      int n = ArraySize(out);
+      ArrayResize(out, n + 1);
+      out[n] = StringSubstr(json, start, i - start);
    }
    return true;
 }

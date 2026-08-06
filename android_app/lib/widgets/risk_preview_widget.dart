@@ -81,7 +81,14 @@ class CumulativeRiskPreview extends StatelessWidget {
                 style: theme.textTheme.bodySmall,
                 children: [
                   const TextSpan(text: 'Exposure: '),
-                  TextSpan(text: '${_existingLots.toStringAsFixed(lotDecimals)} (Open) + '),
+                  // "(Open)" alone would misdescribe the figure once resting
+                  // orders actually contribute to it -- pendingLots was
+                  // hardcoded 0 upstream until BASKET_STATUS began reporting
+                  // working orders.
+                  TextSpan(
+                    text: '${_existingLots.toStringAsFixed(lotDecimals)} '
+                        '${pendingLots > 0 ? '(Open+Pending)' : '(Open)'} + ',
+                  ),
                   TextSpan(
                     text: '${newLots.toStringAsFixed(lotDecimals)} (New)',
                     style: const TextStyle(fontWeight: FontWeight.bold),

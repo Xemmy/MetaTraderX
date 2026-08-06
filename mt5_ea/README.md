@@ -99,8 +99,9 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   broker/server-triggered events like a TP/SL hit or a Chandelier trail modification, which have
   no corresponding submit to measure from).
 - `PONG` — `{}`, sent immediately in reply to the bridge's `PING` (see Inbound below).
-- `BASKET_STATUS` — broadcast every `InpBasketStatusIntervalSec` while at least one of this EA's
-  positions is open (skipped entirely when the basket is flat, to avoid needless traffic):
+- `BASKET_STATUS` — broadcast every `InpBasketStatusIntervalSec` while this EA has at least one
+  open position **or** one working order (skipped entirely when it holds neither, to avoid
+  needless traffic):
   `totalFloatingPnl` (sum of floating P&L + swap + accrued commission across every position this
   EA owns), `breakevenEnabled`/`breakevenLocked` (GlobalBreakevenManager's current state),
   `positions` (array of `{ticket, orderId, tranche, symbol, direction, volume, floatingPnl, swap,
@@ -108,7 +109,23 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   feed the app's Scale In prefill), `sl`/`tp` are `0` when unset, `orderId` is a grid deploy's
   `deployId` for grid legs (tranche labels become `Grid-L<level>`) or a tranche group's `deployId`
   otherwise, empty for a leg not tracked in either bookkeeping table),
-  `timestamp`. Like `TICK`, not schema-validated by the bridge.
+  `pendingOrders`, `pendingTruncated`, `timestamp`. Like `TICK`, not schema-validated by the
+  bridge.
+
+  `pendingOrders` is the EA's **working orders** — a grid's legs that haven't filled yet — as
+  `{ticket, orderId, tranche, symbol, type, direction, volume, price, sl, tp, gridId?, level?,
+  typeTime, expiry}`. `price` is where the order rests (`ORDER_PRICE_OPEN`), i.e. where it would
+  fill; `gridId`/`level` are decoded from the leg's magic (`ParseGridMagic`) and present only for
+  Strategy X legs, `level` being what `MODIFY_GRID`'s `legVolumes` addresses a leg by;
+  `typeTime`/`expiry` are carried for round-trip fidelity rather than display, since
+  `TRADE_ACTION_MODIFY` wipes any field it isn't given. The array is capped at
+  `InpMaxGridLevels * 4` entries, with `pendingTruncated: true` when that trips.
+
+  The "or one working order" half of the send condition is what makes a **fully unfilled grid
+  visible at all**: such a grid has nothing in `positions`, so before working orders were
+  reported this broadcast was suppressed and the app showed nothing. An EA build older than this
+  field simply omits both keys, which the bridge and the app both read as "no working orders"
+  rather than as an error.
 - `AUTO_STRATEGY_STATUS` — `{ active, timestamp }`. Confirms `g_AutoStrategyActive`'s current state
   back to the Dashboard once after every `ENABLE_AUTO_STRATEGY`/`DISABLE_AUTO_STRATEGY` this EA
   processes (see Auto-Strategy toggle below). The bridge caches the latest one per account and
@@ -219,6 +236,59 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   the trail is one-way — there is no disarm, because removing it would mean widening a stop that is
   already protecting an open position. Scoped strictly to the one named grid; `orderId` unknown to
   this EA's registry is rejected, same as `SET_RUNNER_ISOLATION`.
+- `MODIFY_GRID` — `{ orderId, outerSL?, tp1?, tp2?, tp3?, legVolumes? }`. Edits a **live** grid in
+  place: the shared outer stop, the three TP bucket prices, and the size of individual resting
+  legs. At least one of those must be present. Before this existed, a grid's stop was fixed at
+  deploy — the only way to change it was `CANCEL_PENDINGS` plus a fresh `DEPLOY_STRATEGY_X`.
+
+  **The shared stop reaches every leg, filled or not.** `outerSL` is applied to this grid's
+  resting orders (`TRADE_ACTION_MODIFY`, via `ModifyPendingOrderStops`) *and* to its open
+  positions (`TRADE_ACTION_SLTP`, via `ModifySlTpAsync`), because every leg carries the same stop
+  by construction — that is what makes the deploy's equal-dollar-risk sizing hold. Widening it
+  therefore raises the risk on legs that already filled, which is why the bridge re-checks the
+  grid's combined open + pending risk before forwarding (`risk/gridModifyRiskGuard.ts`) and
+  refuses with `GRID_RISK_EXCEEDED`. That code is deliberately **not** overridable.
+
+  Splitting the sweep across orders and positions also settles the modify-vs-fill race: a leg
+  that filled between the app's read and this handler's write is missed by the order loop and
+  caught by the position loop, so it is covered on whichever side of the race it lands.
+
+  **EA records are written before any broker request**, and that ordering is load-bearing. Four
+  paths replay them and would otherwise resurrect the old geometry: `RearmGridLevel` (after a TP
+  win, and via `RESET_ZONE`) resubmits from `outerSL`/`legTp`; `ActivateDormantGrid` places a
+  parked ladder from `outerSL`/`tp1..3`; `RecycleGrid`'s non-recenter branch reconstructs the
+  ladder *from* `outerSL + cycleSlOffset`, so a stale offset would translate the whole grid by the
+  SL delta; and queued Staggered/TWAP slices carry their own `sl`/`tp` snapshot. `cycleWidth` is
+  left alone — the stop moved, the ladder's shape did not. Exhausted levels get their records
+  updated too (so a later `RESET_ZONE` re-arms with the new prices) but `is_exhausted` is never
+  cleared here — that stays `RESET_ZONE`'s job.
+
+  A **Dormant/Pending** grid is editable and stops after the record update: it has no orders on
+  the book, so the new geometry simply applies when price reaches its range and it activates.
+  This is the main reason the command is keyed by `orderId` rather than by ticket — a parked grid
+  has no tickets to name.
+
+  `legVolumes` (`[{ level, volume }]`) resizes resting legs, addressed by their 0-based level
+  rather than ticket. MT5 cannot change a pending order's volume at all — `TRADE_ACTION_MODIFY`
+  covers price/SL/TP/expiration only — so each resize is a cancel followed by a re-place at the
+  same price, which means the leg gets a **new ticket**. Both halves go out via `OrderSendAsync`,
+  which returns before the server has acted, so the re-place is held in a queue
+  (`g_gridResizes`, drained by `GridResizeQueueUpdate` from `OnTick`) and fires only once the
+  cancellation is *confirmed*. It gives up after `InpGridCycleCloseTimeoutSec`. Volumes are
+  normalized and clamped to `InpMaxLotCap` exactly as `PlaceGridLevels` does, and a level outside
+  the grid's own `gridLevels` is skipped. If a re-place is refused the ladder is one leg short
+  until a re-arm or redeploy — logged loudly, with `g_gridLevels[].lots` deliberately left at the
+  old value so a later re-arm restores the intended size.
+
+  Rejected when the grid is unknown to this EA's registry (which includes the post-restart case —
+  the broker's orders outlive `g_gridDeploys[]`), when the equity kill-switch is latched, and when
+  the grid is mid-cycle-close (`closingCycle`): its legs are already being torn down and anything
+  written would be overwritten by the recycle. `outerSL` must be positive — a grid's stop can be
+  moved but never cleared — and must clear the *entire* ladder on the correct side, the same
+  invariant `HandleDeployStrategyX` enforces at deploy. Stops closer to a leg than the broker's
+  `SYMBOL_TRADE_STOPS_LEVEL` are skipped rather than submitted, and every failure logs
+  `res.retcode` alongside `GetLastError()` so an invalid stop is distinguishable from a
+  `SYMBOL_TRADE_FREEZE_LEVEL` refusal.
 - **`trailingStop`** (optional, on `DEPLOY_STRATEGY_X` / `_Z_VWAP` / `_ENVELOPES`) — arms the
   **Chandelier ATR trailing stop** for that deploy's positions. Same maths the C-Runner tranche
   has always used (`ApplyChandelierTrailToTicket`: `highest_high - ATR x InpChandelierATRMult`

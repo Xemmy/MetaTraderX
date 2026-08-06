@@ -35,8 +35,25 @@ void main() {
       )),
     );
 
-    expect(find.textContaining('0.30 (Open) +'), findsOneWidget);
+    // The label names both halves once pending lots actually contribute:
+    // BASKET_STATUS now reports working orders, so this figure is no longer
+    // open volume alone the way it was when pendingLots was always 0.
+    expect(find.textContaining('0.30 (Open+Pending) +'), findsOneWidget);
     expect(find.textContaining('0.35 Lots'), findsOneWidget);
+  });
+
+  testWidgets('keeps the plain (Open) label when nothing is resting', (tester) async {
+    await tester.pumpWidget(
+      wrap(const CumulativeRiskPreview(
+        openLots: 0.20,
+        pendingLots: 0,
+        newLots: 0.05,
+        activeRiskUsd: 0,
+        newRiskUsd: 0,
+      )),
+    );
+
+    expect(find.textContaining('0.20 (Open) +'), findsOneWidget);
   });
 
   testWidgets('renders in the danger state without changing the underlying numbers', (tester) async {

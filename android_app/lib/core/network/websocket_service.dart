@@ -194,6 +194,20 @@ class WebSocketService {
     return _sendSigned('SET_GRID_RUN_MODE', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a MODIFY_GRID envelope: edits a live Strategy X grid's
+  /// shared outer stop, its TP buckets, and/or the size of individual
+  /// resting legs. Always routed to a single `accountId` (never
+  /// `broadcast`) -- it names one grid's deployId, which means nothing on
+  /// another terminal, same stance as [sendSetGridRunMode].
+  ///
+  /// The bridge may refuse this one: moving the shared stop is re-checked
+  /// against the grid's combined open + pending risk before it is
+  /// forwarded, and a rejection arrives as an ERROR frame
+  /// (`GRID_RISK_EXCEEDED`) rather than as a return value here.
+  bool sendModifyGrid(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('MODIFY_GRID', payloadJson, accountId: accountId);
+  }
+
   /// Signs and sends a GET_REGIME_SNAPSHOT envelope: asks the bridge for
   /// its cached market-regime reading on [payloadJson]'s symbol plus a
   /// Grid-vs-Pullback recommendation. Read-only and answered by the bridge

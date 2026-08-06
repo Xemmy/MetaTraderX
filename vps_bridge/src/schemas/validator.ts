@@ -18,6 +18,7 @@ import { setBasketEquityTrailSchema } from "./setBasketEquityTrail.schema";
 import { scaleOutSchema } from "./scaleOut.schema";
 import { setTimeExitRuleSchema } from "./setTimeExitRule.schema";
 import { modifySlTpSchema } from "./modifySlTp.schema";
+import { modifyGridSchema } from "./modifyGrid.schema";
 import { setRunnerIsolationSchema } from "./setRunnerIsolation.schema";
 import { setGridRunModeSchema } from "./setGridRunMode.schema";
 import { getRegimeSnapshotSchema } from "./getRegimeSnapshot.schema";
@@ -63,6 +64,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   SCALE_OUT: ajv.compile(scaleOutSchema),
   SET_TIME_EXIT_RULE: ajv.compile(setTimeExitRuleSchema),
   MODIFY_SL_TP: ajv.compile(modifySlTpSchema),
+  MODIFY_GRID: ajv.compile(modifyGridSchema),
   SET_RUNNER_ISOLATION: ajv.compile(setRunnerIsolationSchema),
   SET_GRID_RUN_MODE: ajv.compile(setGridRunModeSchema),
   GET_REGIME_SNAPSHOT: ajv.compile(getRegimeSnapshotSchema),

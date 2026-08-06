@@ -322,13 +322,47 @@ release key instead -- out of scope while distributing via GitHub Releases.
   every bit as consequential as suspending it. Optimistic like the Runner
   Isolation switch, and the trail is deliberately not disarmed on the way
   back off (the EA never widens a stop that is protecting an open position).
+- The same panel has an **"Edit grid"** row (`MODIFY_GRID`, see
+  `mt5_ea/README.md`) opening a sheet for the grid's shared outer stop, its
+  TP1/TP2/TP3 bucket prices, and the size of each resting leg. Before this,
+  a grid's stop was fixed at deploy -- the only way out was cancelling every
+  pending order and redeploying.
+
+  The sheet's risk rows are the point of it. A grid's outer stop is carried
+  by *every* leg, so moving it re-prices the legs that have already filled
+  as well as the ones still resting -- "I'm only moving the stop on the
+  orders that haven't triggered" is the natural and wrong reading. The sheet
+  therefore shows current vs. projected risk split by open/resting
+  (`core/utils/grid_modify_calculator.dart`, which mirrors the bridge's
+  `checkGridModifyRisk` exactly so the previewed figure is the one the
+  bridge decides on), and the confirmation dialog names how many legs in
+  total the change reaches. A stop on the wrong side of the ladder is caught
+  locally by the existing `validateGridOuterStopLoss` and never sent; one
+  that pushes combined risk over the bridge's ceiling comes back as a
+  `GRID_RISK_EXCEEDED` blocked-action card with **no** "Trade Anyway".
+
+  Resizing a resting leg cancels it and places a replacement at the same
+  price, so it gets a new ticket -- the sheet says so. Not optimistic: every
+  field this changes is reported on the next `BASKET_STATUS`, so showing a
+  new stop before the EA confirmed it would mean showing one the bridge or
+  the broker may have refused. A Dormant/Pending grid is editable too (via
+  the same sheet on its pending card); it has no orders yet, so the change
+  applies when it activates.
+- Resting orders render inside the same group card as a grid's filled legs,
+  under a "Resting orders" divider -- dimmed, with no P&L badge (they have
+  cost nothing yet) and no swipe actions, since the only edits offered on
+  them go through Edit grid where the change can be priced against the whole
+  ladder. A grid that has filled *nothing* still gets a card, built entirely
+  from its resting legs; before `BASKET_STATUS` reported working orders such
+  a grid was invisible, and the EA suppressed the broadcast outright. The
+  empty state is correspondingly "No open positions or pending orders."
 - The same grid group card also has a "Reset Zone" row (`RESET_ZONE`, see
   `mt5_ea/README.md`'s Zone Exhaustion Guard section) with a confirmation
   dialog before sending -- it clears every currently-exhausted level in
   that grid and has the EA immediately resubmit a fresh order at each one.
-  Grid-wide only for now (no per-level picker): the app has no visibility
-  into which individual levels are exhausted, since `BASKET_STATUS` only
-  reports open positions, and an exhausted level by definition has none.
+  Grid-wide only for now (no per-level picker): an exhausted level has
+  neither a position nor a resting order, so it appears in neither half of
+  `BASKET_STATUS` and the app cannot tell which levels they are.
 - The Activity tab's Recent Activity panel opens with a **"Grid Cycles"**
   section when a Scalp Grid has banked one (`GRID_CYCLE`, held in
   `AccountSnapshot.recentGridCycles`, capped at 20): what the cycle banked

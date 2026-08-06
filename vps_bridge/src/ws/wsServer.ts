@@ -26,6 +26,7 @@ import type {
   MarketWatchSymbolsBroadcast,
   MarketWatchSymbolsPayload,
   MessageType,
+  ModifyGridPayload,
   SymbolExposurePayload,
   SymbolInfoPayload,
   TickPayload,
@@ -34,7 +35,12 @@ import type {
 import { symbolCatalog, withResolvedSymbol } from "../utils/symbolMapper";
 import { recommendStrategy } from "../analysis/strategyRecommender";
 import { buildStructureSnapshot } from "../analysis/structureSnapshot";
-import { computeSymbolExposure, type ExposurePosition, type SymbolExposureMeta } from "../analysis/symbolExposure";
+import {
+  computeSymbolExposure,
+  type ExposurePendingOrder,
+  type ExposurePosition,
+  type SymbolExposureMeta,
+} from "../analysis/symbolExposure";
 import {
   checkGridRisk,
   checkGridMarginRequirement,
@@ -42,6 +48,7 @@ import {
   checkMarketRegimeForGrid,
   DailyRealizedLossTracker,
 } from "../risk/gridRiskGuard";
+import { checkGridModifyRisk, type GridLeg } from "../risk/gridModifyRiskGuard";
 import { checkSlippage, pipSizeFromDigits } from "../risk/slippageGuard";
 import { checkDrawdown } from "../risk/drawdownGuard";
 import { isOverridden } from "../risk/overridableGuards";
@@ -96,6 +103,16 @@ export interface MessageMeta {
 }
 
 export type MessageHandler = (type: MessageType, payload: unknown, meta: MessageMeta) => void;
+
+/**
+ * Narrows one entry of an EA-originated `unknown[]` (BASKET_STATUS's
+ * `positions`/`pendingOrders`) to a plain record, or null if it isn't one.
+ * Field-level types are still checked at each use site -- this only gets
+ * callers past the object check without repeating it.
+ */
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+}
 
 /**
  * Asks the EA-facing side to pull a fresh Market Watch export for
@@ -157,6 +174,21 @@ export class WsRelayServer {
 
   /** Latest BASKET_STATUS.totalFloatingPnl per account_id, used by the max-drawdown guard. */
   private readonly lastFloatingPnlByAccount = new Map<string, number>();
+
+  /**
+   * Raw `positions` and `pendingOrders` from the last BASKET_STATUS per
+   * account_id, used by the MODIFY_GRID risk guard to reconstruct the legs
+   * of the grid being edited. Held as the `unknown[]` they arrive as and
+   * narrowed at the point of use, same stance the rest of this file takes
+   * toward EA-originated payloads.
+   *
+   * This is the only guard input that comes from the EA's own telemetry
+   * rather than from the command being checked, and it has to: MODIFY_GRID
+   * names a grid, not a set of legs, so what that grid currently holds is
+   * knowable only from the last snapshot it broadcast.
+   */
+  private readonly lastBasketPositionsByAccount = new Map<string, unknown[]>();
+  private readonly lastPendingOrdersByAccount = new Map<string, unknown[]>();
 
   /** Latest ACCOUNT_INFO.marginFree per account_id, used by the Free Margin Ratio guard. */
   private readonly lastFreeMarginByAccount = new Map<string, number>();
@@ -351,11 +383,21 @@ export class WsRelayServer {
         this.lastFloatingPnlByAccount.set(accountId, status.totalFloatingPnl);
       }
       // Cumulative Exposure & Risk Engine: every BASKET_STATUS relay is a
-      // full snapshot of this account's open positions, so it's also the
-      // natural trigger to recompute and push a fresh SYMBOL_EXPOSURE right
-      // behind it -- see [broadcastSymbolExposure].
-      if (Array.isArray(status?.positions)) {
-        this.broadcastSymbolExposure(accountId, status.positions);
+      // full snapshot of this account's open positions AND working orders,
+      // so it's both the natural trigger to recompute and push a fresh
+      // SYMBOL_EXPOSURE right behind it (see [broadcastSymbolExposure]) and
+      // the only source for what a grid currently holds, which the
+      // MODIFY_GRID risk guard needs.
+      const hasPositions = Array.isArray(status?.positions);
+      // `pendingOrders` is absent entirely when talking to an EA build older
+      // than this field -- treated as "no working orders", never an error.
+      const hasPendingOrders = Array.isArray(status?.pendingOrders);
+      if (hasPositions || hasPendingOrders) {
+        const positions = hasPositions ? (status?.positions as unknown[]) : [];
+        const pendingOrders = hasPendingOrders ? (status?.pendingOrders as unknown[]) : [];
+        this.lastBasketPositionsByAccount.set(accountId, positions);
+        this.lastPendingOrdersByAccount.set(accountId, pendingOrders);
+        this.broadcastSymbolExposure(accountId, positions, pendingOrders);
       }
     } else if (type === "TRADE_UPDATE") {
       // Feeds the rolling 24h daily-loss cap guard: a CLOSED fill's net
@@ -464,11 +506,101 @@ export class WsRelayServer {
    * a just-relayed BASKET_STATUS's raw `positions` and pushes it straight to
    * every connected client as its own SYMBOL_EXPOSURE frame -- point-to-all,
    * like every other broadcast, since more than one client may be looking at
-   * this account. `positions` is defensively narrowed here (it's `unknown[]`
-   * on the wire) rather than trusted, same stance the rest of this file takes
-   * toward EA-originated payloads.
+   * this account. Both arrays are defensively narrowed here (they're
+   * `unknown[]` on the wire) rather than trusted, same stance the rest of
+   * this file takes toward EA-originated payloads.
+   *
+   * `rawPendingOrders` is empty against an EA build older than
+   * BASKET_STATUS's `pendingOrders` field, which is exactly the case
+   * computeSymbolExposure's defaulted parameter is there to keep reporting
+   * pending_lots: 0 for.
    */
-  private broadcastSymbolExposure(accountId: string, rawPositions: unknown[]): void {
+  /**
+   * Rebuilds the legs of one grid from the last BASKET_STATUS this account
+   * broadcast, for the MODIFY_GRID risk guard.
+   *
+   * Both halves matter and neither is optional. The open legs carry the risk
+   * the trader has already committed; the pending ones carry what the same
+   * shared stop would cost if they fill. Summing only one of them would
+   * under-report exactly the case this guard exists for -- a grid part-filled
+   * into a move, where widening the stop re-prices the fills as well as the
+   * rest of the ladder.
+   *
+   * `legVolumes` overrides are applied here rather than in the guard, so the
+   * guard only ever sees final post-modify volumes.
+   */
+  private collectGridLegs(accountId: string | undefined, payload: ModifyGridPayload): GridLeg[] {
+    if (!accountId) return [];
+    const legs: GridLeg[] = [];
+
+    for (const raw of this.lastBasketPositionsByAccount.get(accountId) ?? []) {
+      const leg = asRecord(raw);
+      if (!leg || leg.orderId !== payload.orderId) continue;
+      if (typeof leg.openPrice !== "number" || typeof leg.volume !== "number") continue;
+      // A filled leg's volume is not editable -- MODIFY_GRID's legVolumes
+      // only ever resizes resting orders (see modifyGrid.schema.ts).
+      legs.push({ kind: "OPEN", entryPrice: leg.openPrice, volume: leg.volume });
+    }
+
+    const volumeByLevel = new Map<number, number>();
+    for (const override of payload.legVolumes ?? []) {
+      volumeByLevel.set(override.level, override.volume);
+    }
+
+    for (const raw of this.lastPendingOrdersByAccount.get(accountId) ?? []) {
+      const order = asRecord(raw);
+      if (!order || order.orderId !== payload.orderId) continue;
+      if (typeof order.price !== "number" || typeof order.volume !== "number") continue;
+      const overridden = typeof order.level === "number" ? volumeByLevel.get(order.level) : undefined;
+      legs.push({ kind: "PENDING", entryPrice: order.price, volume: overridden ?? order.volume });
+    }
+
+    return legs;
+  }
+
+  /**
+   * The stop this grid's legs currently carry, read off whichever leg
+   * reports one. Every leg of a grid shares the one outer SL by
+   * construction (StrategyXGrid.mqh's SubmitGridLevel stamps it onto each),
+   * so the first non-zero value is the grid's. Undefined when no leg reports
+   * a stop, which the guard treats as "cannot prove this is a reduction".
+   */
+  private currentGridOuterSl(accountId: string | undefined, orderId: string): number | undefined {
+    if (!accountId) return undefined;
+    const all = [
+      ...(this.lastBasketPositionsByAccount.get(accountId) ?? []),
+      ...(this.lastPendingOrdersByAccount.get(accountId) ?? []),
+    ];
+    for (const raw of all) {
+      const leg = asRecord(raw);
+      if (!leg || leg.orderId !== orderId) continue;
+      if (typeof leg.sl === "number" && leg.sl > 0) return leg.sl;
+    }
+    return undefined;
+  }
+
+  /**
+   * tickValue/tickSize for the symbol this grid trades, resolved from the
+   * per-symbol cache rather than the chart-symbol-only one so a grid on a
+   * symbol other than the EA's attached chart still gets a real figure (the
+   * app has to have subscribed to it, same precondition the exposure engine
+   * has). Undefined leaves the guard to fail open.
+   */
+  private gridSymbolMeta(accountId: string | undefined, orderId: string): SymbolExposureMeta | undefined {
+    if (!accountId) return undefined;
+    const all = [
+      ...(this.lastBasketPositionsByAccount.get(accountId) ?? []),
+      ...(this.lastPendingOrdersByAccount.get(accountId) ?? []),
+    ];
+    for (const raw of all) {
+      const leg = asRecord(raw);
+      if (!leg || leg.orderId !== orderId || typeof leg.symbol !== "string") continue;
+      return this.lastSymbolMetaBySymbolByAccount.get(accountId)?.get(leg.symbol);
+    }
+    return undefined;
+  }
+
+  private broadcastSymbolExposure(accountId: string, rawPositions: unknown[], rawPendingOrders: unknown[] = []): void {
     const positions: ExposurePosition[] = [];
     for (const raw of rawPositions) {
       if (typeof raw !== "object" || raw === null) continue;
@@ -482,9 +614,24 @@ export class WsRelayServer {
       });
     }
 
+    const pendingOrders: ExposurePendingOrder[] = [];
+    for (const raw of rawPendingOrders) {
+      if (typeof raw !== "object" || raw === null) continue;
+      const candidate = raw as Record<string, unknown>;
+      if (typeof candidate.symbol !== "string" || typeof candidate.volume !== "number") continue;
+      pendingOrders.push({
+        symbol: candidate.symbol,
+        volume: candidate.volume,
+        // A resting order's cost basis is its entry price, not an openPrice
+        // it doesn't have yet -- see ExposurePendingOrder.
+        price: typeof candidate.price === "number" ? candidate.price : undefined,
+        sl: typeof candidate.sl === "number" ? candidate.sl : undefined,
+      });
+    }
+
     const metaBySymbol = this.lastSymbolMetaBySymbolByAccount.get(accountId) ?? new Map<string, SymbolExposureMeta>();
     const payload: SymbolExposurePayload = {
-      entries: computeSymbolExposure(positions, metaBySymbol),
+      entries: computeSymbolExposure(positions, metaBySymbol, pendingOrders),
       timestamp: Date.now(),
     };
 
@@ -780,6 +927,36 @@ export class WsRelayServer {
           reason: marginCheck.reason,
         });
         return;
+      }
+    }
+
+    if (type === "MODIFY_GRID") {
+      const modifyPayload = envelope.payload as ModifyGridPayload;
+
+      // Only a stop change can move the risk figure -- re-pricing a TP
+      // bucket cannot make a loss larger, and a leg resize is already
+      // folded into the leg volumes below. So a payload with no `outerSL`
+      // skips the guard entirely rather than paying for a full leg sweep.
+      if (typeof modifyPayload.outerSL === "number") {
+        const legs = this.collectGridLegs(accountId, modifyPayload);
+        const riskCheck = checkGridModifyRisk({
+          legs,
+          currentOuterSL: this.currentGridOuterSl(accountId, modifyPayload.orderId),
+          newOuterSL: modifyPayload.outerSL,
+          symbolMeta: this.gridSymbolMeta(accountId, modifyPayload.orderId),
+          accountBalance,
+        });
+        if (!riskCheck.allowed) {
+          this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason, modifyPayload.orderId);
+          logger.warn("Rejected MODIFY_GRID: combined open+pending grid risk guard tripped", {
+            clientId,
+            orderId: modifyPayload.orderId,
+            reason: riskCheck.reason,
+            projectedRiskUsd: riskCheck.projectedRiskUsd,
+            currentRiskUsd: riskCheck.currentRiskUsd,
+          });
+          return;
+        }
       }
     }
 

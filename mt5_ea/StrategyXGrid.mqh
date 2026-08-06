@@ -276,9 +276,13 @@
 //    "cyclesTotal":N,"reason":"TARGET"|"TRAIL","realizedProfit":N,
 //    "peakProfit":N,"cyclesRemaining":N,"timestamp":N}}
 //
-// Relies on helpers already defined in BridgeEA.mq5: JsonExtract*,
+// Relies on helpers already defined in BridgeEA.mq5: JsonExtract* (including
+// JsonExtractObjectArray, for MODIFY_GRID's legVolumes),
 // SendTradeUpdate, NormalizePrice, NormalizeVolume, CalculateLotSize,
 // GetFillingMode, IsOurMagic, GetPositionCommission, ClosePositionAsync,
+// ModifySlTpAsync (TRADE_ACTION_SLTP, open positions) and
+// ModifyPendingOrderStops (TRADE_ACTION_MODIFY, resting orders) -- the two
+// halves MODIFY_GRID applies a new shared stop through,
 // SendLine, BuildEnvelope, JsonEscape, EpochMillis, g_emergencyHalt,
 // PipsToPoints, PipSize, RecordPendingEntrySubmit,
 // TakePendingEntryLatency, TakePendingCloseLatency, EALog (InpProductionMode-
@@ -427,6 +431,29 @@ struct GridLevel
 };
 
 GridLevel g_gridLevels[];
+
+//--- MODIFY_GRID leg-resize queue ----------------------------------------
+// MT5 cannot change a pending order's volume: TRADE_ACTION_MODIFY covers
+// price/sl/tp/expiration only. A resize is therefore a cancel followed by a
+// re-place at the same price -- and since both go out via OrderSendAsync,
+// which returns before the server has acted, the two halves cannot simply be
+// issued back to back. This queue holds the second half until the first is
+// confirmed (the old ticket is no longer selectable), which is the only
+// point at which re-placing cannot collide with the order it replaces.
+//
+// Same flag-based retirement and (gridId, level) keying g_gridLevels and
+// g_staggerQueues use. Drained by GridResizeQueueUpdate from OnTick.
+struct GridResize
+{
+   bool     active;
+   int      gridId;
+   int      level;
+   double   newLots;
+   ulong    oldTicket;   // what must disappear before the replacement is submitted
+   datetime queuedAt;    // for the InpGridCycleCloseTimeoutSec giveup
+};
+
+GridResize g_gridResizes[];
 
 //--- Staggered / TWAP Execution Engine state (see this file's header
 // comment). Replaces an immediate-market grid leg's single OrderSendAsync
@@ -1733,6 +1760,492 @@ void HandleSetGridRunMode(const string &payloadJson)
                g_gridDeploys[gi].gridId, orderId,
                giveBackEnabled ? "ACTIVE" : "SUSPENDED (running to target or the outer SL)",
                trailingStop ? ", Chandelier trail armed" : "");
+}
+
+//+------------------------------------------------------------------+
+//| MODIFY_GRID handler -- edits a live grid in place: the shared      |
+//| outer stop, the TP1/TP2/TP3 bucket prices, and the size of        |
+//| individual resting legs.                                           |
+//|                                                                    |
+//| ORDER OF OPERATIONS IS LOad-BEARING. This EA's own records are     |
+//| written BEFORE any broker request, because four separate paths     |
+//| replay them and would otherwise resurrect the old geometry:        |
+//|   - RearmGridLevel (after a TP win, and via RESET_ZONE) resubmits  |
+//|     from g_gridDeploys[].outerSL and g_gridLevels[].legTp;         |
+//|   - ActivateDormantGrid places a dormant ladder from .outerSL and  |
+//|     .tp1/.tp2/.tp3;                                                |
+//|   - RecycleGrid's non-recenter branch reconstructs lo/hi FROM      |
+//|     outerSL + cycleSlOffset, so a stale offset would translate the |
+//|     whole ladder by the SL delta -- the grid would silently move;  |
+//|   - queued Staggered/TWAP slices carry their own sl/tp snapshot.   |
+//|                                                                    |
+//| A modify racing a fill is handled by construction: the pending     |
+//| sweep misses a leg that just filled, and the position sweep        |
+//| catches it, so the leg is covered whichever side of the race it    |
+//| lands on.                                                          |
+//+------------------------------------------------------------------+
+void HandleModifyGrid(const string &payloadJson)
+{
+   string orderId = "";
+   if(!JsonExtractString(payloadJson, "orderId", orderId) || StringLen(orderId) == 0)
+   {
+      Print("BridgeEA: MODIFY_GRID missing orderId (the grid's deployId): ", payloadJson);
+      return;
+   }
+
+   int gi = FindGridDeployByOrderId(orderId);
+   if(gi < 0)
+   {
+      // Also the post-restart case: the broker's orders survive an EA
+      // restart but g_gridDeploys[] does not, so the grid is unaddressable
+      // until it is redeployed. Refuse rather than half-apply.
+      Print("BridgeEA: MODIFY_GRID rejected - no grid deploy known for orderId ", orderId);
+      return;
+   }
+
+   if(g_emergencyHalt)
+   {
+      Print("BridgeEA: MODIFY_GRID rejected - equity kill-switch is latched");
+      return;
+   }
+
+   // A cycle mid-close has already ordered every leg down (BeginGridCycleClose),
+   // all via OrderSendAsync and all still in flight. Anything written here
+   // would be overwritten by RecycleGrid moments later, and the pending
+   // sweep would race those cancellations.
+   // No GRID_WARNING here: the app only attaches warnings to deploys sitting
+   // in its pending list, and a grid closing a cycle is live rather than
+   // parked, so the broadcast would be dropped on arrival. The log is the
+   // record. A narrow race in practice -- a cycle closes within seconds --
+   // and the trader's next BASKET_STATUS shows the grid unchanged.
+   if(g_gridDeploys[gi].closingCycle)
+   {
+      Print("BridgeEA: MODIFY_GRID rejected - grid ", orderId, " is closing its cycle");
+      return;
+   }
+
+   string symbolName = g_gridDeploys[gi].symbol;
+   bool   isBuySide  = g_gridDeploys[gi].directionBuy;
+
+   double newSL;
+   bool   hasNewSL = JsonExtractNumber(payloadJson, "outerSL", newSL);
+   if(hasNewSL)
+   {
+      if(newSL <= 0)
+      {
+         // Same stance MODIFY_SL_TP takes: a stop can be moved, never
+         // cleared (CLAUDE.md -- no order without a Stop Loss).
+         Print("BridgeEA: MODIFY_GRID rejected - outerSL must be positive (a grid's stop cannot be cleared)");
+         return;
+      }
+
+      double lo, hi;
+      if(GridLadderBounds(gi, lo, hi))
+      {
+         // One stop shared by the whole ladder can only ever be valid on one
+         // side of it, so it must clear EVERY leg, not just the nearest --
+         // the same invariant HandleDeployStrategyX enforces at deploy time.
+         if(isBuySide && newSL >= lo)
+         {
+            PrintFormat("BridgeEA: MODIFY_GRID rejected - outerSL %s must be below the entire BUY ladder (lowest leg %s)",
+                        DoubleToString(newSL, _Digits), DoubleToString(lo, _Digits));
+            return;
+         }
+         if(!isBuySide && newSL <= hi)
+         {
+            PrintFormat("BridgeEA: MODIFY_GRID rejected - outerSL %s must be above the entire SELL ladder (highest leg %s)",
+                        DoubleToString(newSL, _Digits), DoubleToString(hi, _Digits));
+            return;
+         }
+      }
+   }
+
+   double newTp[3];
+   bool   hasNewTp[3];
+   hasNewTp[0] = JsonExtractNumber(payloadJson, "tp1", newTp[0]);
+   hasNewTp[1] = JsonExtractNumber(payloadJson, "tp2", newTp[1]);
+   hasNewTp[2] = JsonExtractNumber(payloadJson, "tp3", newTp[2]);
+   for(int b = 0; b < 3; b++)
+   {
+      if(!hasNewTp[b])
+         continue;
+      if(newTp[b] < 0)
+      {
+         Print("BridgeEA: MODIFY_GRID rejected - take profit prices must be zero (clear) or a positive price");
+         return;
+      }
+      // 0 clears the bucket, so only a real price has a side to check.
+      if(newTp[b] > 0)
+         newTp[b] = NormalizePrice(symbolName, newTp[b]);
+   }
+
+   //--- Records first (see this function's header comment) ---------------
+   if(hasNewSL)
+   {
+      double lo, hi;
+      bool   haveBounds = GridLadderBounds(gi, lo, hi);
+      g_gridDeploys[gi].outerSL = NormalizePrice(symbolName, newSL);
+      if(haveBounds)
+      {
+         // cycleSlOffset is |outerSL - far edge| (see ArmGridProfitCycle).
+         // Recomputed against the SAME far edge the deploy used, so a
+         // recycle reproduces this stop rather than the original one.
+         // cycleWidth is untouched: only the stop moved, not the ladder.
+         g_gridDeploys[gi].cycleSlOffset = isBuySide ? MathAbs(lo - g_gridDeploys[gi].outerSL)
+                                                      : MathAbs(g_gridDeploys[gi].outerSL - hi);
+      }
+   }
+   for(int b = 0; b < 3; b++)
+   {
+      if(!hasNewTp[b])
+         continue;
+      if(b == 0)      g_gridDeploys[gi].tp1 = newTp[0];
+      else if(b == 1) g_gridDeploys[gi].tp2 = newTp[1];
+      else            g_gridDeploys[gi].tp3 = newTp[2];
+   }
+
+   int gridId     = g_gridDeploys[gi].gridId;
+   int gridLevels = g_gridDeploys[gi].gridLevels;
+
+   // Re-bucket every tracked level's TP, including exhausted ones: they have
+   // no live order, but a later RESET_ZONE re-arms them from this record and
+   // must use the new prices. Deliberately does NOT clear is_exhausted --
+   // that is RESET_ZONE's job, and re-opening zones the guard closed would
+   // be a silent substitution nobody asked for.
+   if(hasNewTp[0] || hasNewTp[1] || hasNewTp[2])
+   {
+      for(int li = 0; li < ArraySize(g_gridLevels); li++)
+      {
+         if(!g_gridLevels[li].active || g_gridLevels[li].gridId != gridId)
+            continue;
+         g_gridLevels[li].legTp = GridTpForLevel(gi, g_gridLevels[li].level_id, gridLevels);
+      }
+   }
+
+   // Un-submitted Staggered/TWAP slices carry their own sl/tp snapshot taken
+   // when they were queued -- without this the next drip would enter at the
+   // stop this command just replaced.
+   if(hasNewSL || hasNewTp[0] || hasNewTp[1] || hasNewTp[2])
+   {
+      for(int qi = 0; qi < ArraySize(g_staggerQueues); qi++)
+      {
+         if(!g_staggerQueues[qi].active || g_staggerQueues[qi].gridId != gridId)
+            continue;
+         if(hasNewSL)
+            g_staggerQueues[qi].sl = g_gridDeploys[gi].outerSL;
+         g_staggerQueues[qi].tp = GridTpForLevel(gi, g_staggerQueues[qi].level, gridLevels);
+      }
+   }
+
+   //--- Leg resizes (cancel + confirmed re-place) -------------------------
+   int queuedResizes = QueueGridLegResizes(gi, payloadJson);
+
+   //--- Dormant grids stop here: nothing is on the book to modify ---------
+   if(g_gridDeploys[gi].isDormant)
+   {
+      PrintFormat("BridgeEA: MODIFY_GRID applied to DORMANT grid %d (%s) - stored ladder updated, takes effect on activation",
+                  gridId, orderId);
+      return;
+   }
+
+   //--- Broker-side: resting legs, then filled ones -----------------------
+   int pendingsModified = 0;
+   int legsModified     = 0;
+
+   if(hasNewSL || hasNewTp[0] || hasNewTp[1] || hasNewTp[2])
+   {
+      int totalOrders = OrdersTotal();
+      for(int i = 0; i < totalOrders; i++)
+      {
+         ulong ticket = OrderGetTicket(i);
+         if(ticket == 0)
+            continue;
+         long magic = (long)OrderGetInteger(ORDER_MAGIC);
+         if(!IsGridMagic(magic))
+            continue;
+         int orderGridId, orderLevel;
+         ParseGridMagic(magic, orderGridId, orderLevel);
+         if(orderGridId != gridId)
+            continue;
+
+         double legTp = GridTpForLevel(gi, orderLevel, gridLevels);
+         if(ModifyPendingOrderStops(ticket, g_gridDeploys[gi].outerSL, hasNewSL, legTp, true))
+            pendingsModified++;
+      }
+
+      int totalPositions = PositionsTotal();
+      for(int i = 0; i < totalPositions; i++)
+      {
+         ulong ticket = PositionGetTicket(i);
+         if(ticket == 0)
+            continue;
+         long magic = (long)PositionGetInteger(POSITION_MAGIC);
+         if(!IsGridMagic(magic))
+            continue;
+         int legGridId, legLevel;
+         ParseGridMagic(magic, legGridId, legLevel);
+         if(legGridId != gridId)
+            continue;
+
+         // The filled half of the shared stop. This is what makes widening
+         // it cost more than it looks: these legs are already exposed.
+         double legTp = GridTpForLevel(gi, legLevel, gridLevels);
+         ModifySlTpAsync(ticket, g_gridDeploys[gi].outerSL, hasNewSL, legTp, true);
+         legsModified++;
+      }
+   }
+
+   PrintFormat("BridgeEA: MODIFY_GRID applied to grid %d (%s) - %d pending, %d open leg(s), %d resize(s) queued",
+               gridId, orderId, pendingsModified, legsModified, queuedResizes);
+}
+
+//+------------------------------------------------------------------+
+//| MODIFY_GRID leg resizing (see the GridResize struct's comment).    |
+//| Parses `legVolumes`, cancels each named leg, and queues a          |
+//| re-place that fires only once the cancel is CONFIRMED.             |
+//| Returns how many resizes were queued.                              |
+//+------------------------------------------------------------------+
+int QueueGridLegResizes(int gi, const string &payloadJson)
+{
+   string entries[];
+   if(!JsonExtractObjectArray(payloadJson, "legVolumes", entries))
+      return 0;
+
+   int gridId     = g_gridDeploys[gi].gridId;
+   int gridLevels = g_gridDeploys[gi].gridLevels;
+   string symbolName = g_gridDeploys[gi].symbol;
+   int queued = 0;
+
+   for(int e = 0; e < ArraySize(entries); e++)
+   {
+      double levelValue, volumeValue;
+      if(!JsonExtractNumber(entries[e], "level", levelValue) ||
+         !JsonExtractNumber(entries[e], "volume", volumeValue))
+      {
+         Print("BridgeEA: MODIFY_GRID legVolumes entry missing level/volume: ", entries[e]);
+         continue;
+      }
+
+      int level = (int)levelValue;
+      // Validated against this grid's OWN level count, not the schema's
+      // ceiling -- InpMaxGridLevels is stricter, and a level beyond the
+      // ladder names no leg at all.
+      if(level < 0 || level >= gridLevels)
+      {
+         PrintFormat("BridgeEA: MODIFY_GRID resize skipped - level %d is outside grid %d's %d level(s)",
+                     level, gridId, gridLevels);
+         continue;
+      }
+
+      // Same normalization and hard cap PlaceGridLevels applies, so a resize
+      // can never put a leg somewhere a fresh deploy could not.
+      double lots = NormalizeVolume(symbolName, MathMin(volumeValue, InpMaxLotCap));
+      if(lots <= 0)
+      {
+         PrintFormat("BridgeEA: MODIFY_GRID resize skipped - level %d volume %s is below the broker minimum",
+                     level, DoubleToString(volumeValue, 2));
+         continue;
+      }
+
+      // Find the resting order for this level. A level that has already
+      // filled has no order to resize -- MT5 cannot change a live position's
+      // volume, and pretending otherwise by closing part of it would be a
+      // different operation than the one requested (that is SCALE_OUT).
+      ulong ticket = FindGridPendingTicket(gridId, level);
+      if(ticket == 0)
+      {
+         PrintFormat("BridgeEA: MODIFY_GRID resize skipped - grid %d level %d has no resting order (filled or exhausted)",
+                     gridId, level);
+         continue;
+      }
+
+      MqlTradeRequest req;
+      MqlTradeResult  res;
+      ZeroMemory(req);
+      ZeroMemory(res);
+      req.action = TRADE_ACTION_REMOVE;
+      req.order  = ticket;
+      if(!OrderSendAsync(req, res))
+      {
+         EALog(StringFormat("BridgeEA: MODIFY_GRID resize cancel failed for #%I64u, err=%d retcode=%d",
+                             ticket, GetLastError(), res.retcode));
+         continue;
+      }
+
+      int n = ArraySize(g_gridResizes);
+      ArrayResize(g_gridResizes, n + 1);
+      g_gridResizes[n].active    = true;
+      g_gridResizes[n].gridId    = gridId;
+      g_gridResizes[n].level     = level;
+      g_gridResizes[n].newLots   = lots;
+      g_gridResizes[n].oldTicket = ticket;
+      g_gridResizes[n].queuedAt  = TimeCurrent();
+      queued++;
+   }
+
+   return queued;
+}
+
+//+------------------------------------------------------------------+
+//| The resting order ticket for one grid level, or 0 if that level   |
+//| has nothing on the book right now.                                 |
+//+------------------------------------------------------------------+
+ulong FindGridPendingTicket(int gridId, int level)
+{
+   int total = OrdersTotal();
+   for(int i = 0; i < total; i++)
+   {
+      ulong ticket = OrderGetTicket(i);
+      if(ticket == 0)
+         continue;
+      long magic = (long)OrderGetInteger(ORDER_MAGIC);
+      if(!IsGridMagic(magic))
+         continue;
+      int orderGridId, orderLevel;
+      ParseGridMagic(magic, orderGridId, orderLevel);
+      if(orderGridId == gridId && orderLevel == level)
+         return ticket;
+   }
+   return 0;
+}
+
+//+------------------------------------------------------------------+
+//| Drains the resize queue, called from OnTick alongside              |
+//| StaggeredQueueUpdate.                                              |
+//|                                                                    |
+//| The whole reason this is a queue rather than two back-to-back      |
+//| calls: TRADE_ACTION_REMOVE goes out via OrderSendAsync, which      |
+//| returns long before the server has acted. Submitting the           |
+//| replacement immediately would risk two live orders on one magic    |
+//| (or a rejected replace against a level that still has one). So the |
+//| re-place waits until the old ticket is verifiably gone.            |
+//|                                                                    |
+//| g_gridLevels[].lots is written only once the replacement is        |
+//| actually submitted -- if the broker refuses it, the record keeps   |
+//| the old size so a later zone re-arm restores the intended leg      |
+//| rather than perpetuating a size that never existed.                |
+//+------------------------------------------------------------------+
+void GridResizeQueueUpdate()
+{
+   for(int i = 0; i < ArraySize(g_gridResizes); i++)
+   {
+      if(!g_gridResizes[i].active)
+         continue;
+
+      // Cancel not confirmed yet -- wait, unless it has taken so long that
+      // something is clearly wrong. Same never-loop-forever stance
+      // InpGridCycleCloseTimeoutSec takes on the cycle-close retry.
+      if(OrderSelect(g_gridResizes[i].oldTicket))
+      {
+         if(TimeCurrent() - g_gridResizes[i].queuedAt > InpGridCycleCloseTimeoutSec)
+         {
+            g_gridResizes[i].active = false;
+            PrintFormat("BridgeEA: MODIFY_GRID resize for grid %d level %d GIVEN UP - order #%I64u still live after %ds, leg keeps its original size",
+                        g_gridResizes[i].gridId, g_gridResizes[i].level, g_gridResizes[i].oldTicket,
+                        InpGridCycleCloseTimeoutSec);
+         }
+         continue;
+      }
+
+      g_gridResizes[i].active = false;
+
+      int gi = FindGridDeploy(g_gridResizes[i].gridId);
+      if(gi < 0)
+         continue; // deploy vanished between queueing and now -- nothing to re-place into
+
+      // A cycle that started closing while this was queued is tearing every
+      // leg down; adding one back would fight it.
+      if(g_gridDeploys[gi].closingCycle)
+      {
+         PrintFormat("BridgeEA: MODIFY_GRID resize for grid %d level %d dropped - the cycle began closing",
+                     g_gridResizes[i].gridId, g_gridResizes[i].level);
+         continue;
+      }
+
+      int li = FindGridLevel(g_gridResizes[i].gridId, g_gridResizes[i].level);
+      if(li < 0)
+      {
+         PrintFormat("BridgeEA: MODIFY_GRID resize for grid %d level %d dropped - no tracked level state",
+                     g_gridResizes[i].gridId, g_gridResizes[i].level);
+         continue;
+      }
+
+      MqlTick tick;
+      if(!SymbolInfoTick(g_gridDeploys[gi].symbol, tick))
+      {
+         PrintFormat("BridgeEA: MODIFY_GRID resize for grid %d level %d dropped - no tick data for %s; the leg is now MISSING from the ladder",
+                     g_gridResizes[i].gridId, g_gridResizes[i].level, g_gridDeploys[gi].symbol);
+         continue;
+      }
+
+      double legTp = GridTpForLevel(gi, g_gridResizes[i].level, g_gridDeploys[gi].gridLevels);
+      if(SubmitGridLevel(g_gridResizes[i].gridId, g_gridResizes[i].level, g_gridDeploys[gi].symbol, tick,
+                          g_gridLevels[li].price_level, g_gridDeploys[gi].directionBuy, g_gridResizes[i].newLots,
+                          g_gridDeploys[gi].outerSL, legTp, g_gridDeploys[gi].deployId))
+      {
+         g_gridLevels[li].lots = g_gridResizes[i].newLots;
+         g_gridLevels[li].legTp = legTp;
+         PrintFormat("BridgeEA: MODIFY_GRID resized grid %d level %d to %s lots",
+                     g_gridResizes[i].gridId, g_gridResizes[i].level, DoubleToString(g_gridResizes[i].newLots, 2));
+      }
+      else
+      {
+         // Loudly: the ladder is one leg short until a re-arm or redeploy.
+         PrintFormat("BridgeEA: MODIFY_GRID resize FAILED to re-place grid %d level %d - the leg is now MISSING from the ladder (original size %s kept in state)",
+                     g_gridResizes[i].gridId, g_gridResizes[i].level, DoubleToString(g_gridLevels[li].lots, 2));
+      }
+   }
+}
+
+//+------------------------------------------------------------------+
+//| The price span a grid's legs actually occupy, which is what a      |
+//| shared stop has to clear. Uses the tracked level prices (they      |
+//| survive fills, unlike the orders themselves) and falls back to the |
+//| dormant range for a grid that has never placed anything.           |
+//| Returns false when neither is known.                               |
+//+------------------------------------------------------------------+
+bool GridLadderBounds(int gi, double &lo, double &hi)
+{
+   bool found = false;
+   int gridId = g_gridDeploys[gi].gridId;
+   for(int i = 0; i < ArraySize(g_gridLevels); i++)
+   {
+      if(!g_gridLevels[i].active || g_gridLevels[i].gridId != gridId)
+         continue;
+      double price = g_gridLevels[i].price_level;
+      if(!found)
+      {
+         lo = price;
+         hi = price;
+         found = true;
+         continue;
+      }
+      if(price < lo) lo = price;
+      if(price > hi) hi = price;
+   }
+   if(found)
+      return true;
+
+   if(g_gridDeploys[gi].isDormant && g_gridDeploys[gi].dormantUpper > 0)
+   {
+      lo = g_gridDeploys[gi].dormantLower;
+      hi = g_gridDeploys[gi].dormantUpper;
+      return true;
+   }
+   return false;
+}
+
+//+------------------------------------------------------------------+
+//| This grid's current TP price for one level's bucket (0 = none),   |
+//| read from the deploy record so it always reflects the latest      |
+//| MODIFY_GRID rather than whatever the deploy shipped with.         |
+//+------------------------------------------------------------------+
+double GridTpForLevel(int gi, int level, int gridLevels)
+{
+   int bucket = GridBucketForLevel(level, gridLevels);
+   if(bucket == 0) return g_gridDeploys[gi].tp1;
+   if(bucket == 1) return g_gridDeploys[gi].tp2;
+   return g_gridDeploys[gi].tp3;
 }
 
 //+------------------------------------------------------------------+

@@ -3,12 +3,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/execute_order.dart';
+import '../../../core/models/modify_grid.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/reset_zone.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/utils/grid_calculator.dart';
+import '../../../core/utils/grid_modify_calculator.dart';
 import '../../../widgets/risk_preview_widget.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
+import '../../dashboard/state/dashboard_notifier.dart';
 import '../../dashboard/state/dashboard_state.dart';
 import '../../dashboard/widgets/emergency_actions_panel.dart';
 import '../../dashboard/widgets/emergency_panel.dart';
@@ -33,12 +37,28 @@ class PositionsTab extends ConsumerWidget {
     final notifier = ref.read(dashboardProvider.notifier);
     final flags = ref.watch(featureFlagsProvider);
     final positions = state.basketStatus?.positions ?? const <BasketPosition>[];
+    final pendingOrders = state.basketStatus?.pendingOrders ?? const <PendingOrder>[];
     final connected = state.connectionStatus == WebSocketConnectionStatus.connected;
 
+    // Positions and resting orders are grouped together under the same key,
+    // so one grid is one card showing its complete state. That matters most
+    // for a grid that has filled nothing yet: it has no positions at all,
+    // and grouping only over `positions` (as this did before pending orders
+    // were reported) left it invisible.
     final grouped = <String, List<BasketPosition>>{};
     for (final position in positions) {
       grouped.putIfAbsent(position.orderId.isEmpty ? position.symbol : position.orderId, () => []).add(position);
     }
+    final pendingGrouped = <String, List<PendingOrder>>{};
+    for (final order in pendingOrders) {
+      pendingGrouped.putIfAbsent(order.orderId.isEmpty ? order.symbol : order.orderId, () => []).add(order);
+    }
+    // Position groups first, in their existing order, then any group that
+    // exists purely as resting orders.
+    final groupKeys = <String>[
+      ...grouped.keys,
+      ...pendingGrouped.keys.where((key) => !grouped.containsKey(key)),
+    ];
 
     return SafeArea(
       child: ListView(
@@ -98,22 +118,23 @@ class PositionsTab extends ConsumerWidget {
             ),
             const SizedBox(height: 16),
           ],
-          if (positions.isEmpty)
+          if (positions.isEmpty && pendingOrders.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(child: Text('No open positions.')),
+              child: Center(child: Text('No open positions or pending orders.')),
             )
           else
-            for (final entry in grouped.entries)
+            for (final key in groupKeys)
               _PositionGroupCard(
-                groupKey: entry.key,
-                positions: entry.value,
+                groupKey: key,
+                positions: grouped[key] ?? const [],
+                pendingOrders: pendingGrouped[key] ?? const [],
                 onClose: notifier.closePosition,
                 onModify: notifier.modifySlTp,
-                runnerIsolationArmed: state.runnerIsolationOrderIds.contains(entry.value.first.orderId),
+                runnerIsolationArmed: state.runnerIsolationOrderIds.contains(key),
                 onSetRunnerIsolation: (orderId, enabled) =>
                     notifier.setRunnerIsolation(orderId: orderId, enabled: enabled),
-                letItRunArmed: state.letItRunOrderIds.contains(entry.value.first.orderId),
+                letItRunArmed: state.letItRunOrderIds.contains(key),
                 onSetLetItRun: (orderId, letItRun) =>
                     notifier.setGridRunMode(orderId: orderId, letItRun: letItRun, trailingStop: letItRun),
                 onScaleIn: (symbol, side, volume, stopLoss) => notifier.submitOrder(
@@ -124,6 +145,7 @@ class PositionsTab extends ConsumerWidget {
                   comment: 'scale-in',
                 ),
                 onResetZone: (orderId) => notifier.resetZone(ResetZonePayload(orderId: orderId)),
+                onModifyGrid: notifier.modifyGrid,
               ),
         ],
       ),
@@ -191,6 +213,7 @@ class _PositionGroupCard extends StatelessWidget {
   const _PositionGroupCard({
     required this.groupKey,
     required this.positions,
+    required this.pendingOrders,
     required this.onClose,
     required this.onModify,
     required this.runnerIsolationArmed,
@@ -199,10 +222,18 @@ class _PositionGroupCard extends StatelessWidget {
     required this.onSetLetItRun,
     required this.onScaleIn,
     required this.onResetZone,
+    required this.onModifyGrid,
   });
 
   final String groupKey;
+
+  /// This group's filled legs. May be empty: a grid whose legs are all still
+  /// resting has a card built entirely from [pendingOrders].
   final List<BasketPosition> positions;
+
+  /// This group's working orders -- the legs waiting at the broker.
+  final List<PendingOrder> pendingOrders;
+
   final ValueChanged<int> onClose;
   final bool Function(ModifySlTpPayload) onModify;
   final bool runnerIsolationArmed;
@@ -214,6 +245,7 @@ class _PositionGroupCard extends StatelessWidget {
   final void Function(String orderId, bool letItRun) onSetLetItRun;
   final void Function(String symbol, OrderSide side, double volume, double stopLoss) onScaleIn;
   final void Function(String orderId) onResetZone;
+  final bool Function(ModifyGridPayload) onModifyGrid;
 
   @override
   Widget build(BuildContext context) {
@@ -221,19 +253,31 @@ class _PositionGroupCard extends StatelessWidget {
     final totalPnl = positions.fold<double>(0, (sum, p) => sum + p.floatingPnl);
     final isProfit = totalPnl >= 0;
     final pnlColor = isProfit ? Colors.green.shade700 : theme.colorScheme.error;
-    final symbol = positions.first.symbol;
-    final direction = positions.first.direction;
+    // Identity comes from whichever legs this group actually has. A grid
+    // that has filled nothing yet is described entirely by its resting
+    // orders, which carry the same symbol/direction/orderId as the
+    // positions it will eventually have.
+    final symbol = positions.isNotEmpty ? positions.first.symbol : pendingOrders.first.symbol;
+    final direction = positions.isNotEmpty ? positions.first.direction : pendingOrders.first.direction;
     // `groupKey` falls back to the symbol when the leg has no real
     // orderId (a single, ungrouped position) -- a group-wide SL/TP edit
     // only makes sense when this card represents an actual grid/tranche
     // group the EA can match legs against by that id.
-    final rawOrderId = positions.first.orderId;
+    final rawOrderId = positions.isNotEmpty ? positions.first.orderId : pendingOrders.first.orderId;
     final isRealGroup = rawOrderId.isNotEmpty;
     // Runner Isolation only exists for Strategy X grids -- the EA looks the
     // orderId up in its grid-deploy registry and rejects anything else, so
-    // don't offer the switch on tranche (A/B/C) groups at all.
-    final isGridGroup = isRealGroup && positions.any((p) => p.tranche.startsWith('Grid-L'));
+    // don't offer the switch on tranche (A/B/C) groups at all. A grid with
+    // no fills yet is still a grid: its resting legs identify it just as
+    // well as filled ones would.
+    final isGridGroup = isRealGroup &&
+        (positions.any((p) => p.tranche.startsWith('Grid-L')) || pendingOrders.any((o) => o.isGridLeg));
     final directionColor = direction == OrderSide.sell ? Colors.deepOrange : Colors.blue;
+    final restingLegs = pendingOrders.toList()
+      ..sort((a, b) {
+        final byLevel = (a.level ?? 1 << 30).compareTo(b.level ?? 1 << 30);
+        return byLevel != 0 ? byLevel : a.price.compareTo(b.price);
+      });
 
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 4),
@@ -265,25 +309,30 @@ class _PositionGroupCard extends StatelessWidget {
               ),
               // Scale In needs the group's side to mirror it, which
               // only an EA that reports BASKET_STATUS `direction`
-              // provides.
-              if (direction != null)
+              // provides -- and something already open to mirror.
+              if (direction != null && positions.isNotEmpty)
                 IconButton(
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.add_circle_outline, size: 18),
                   tooltip: 'Scale In: add another $symbol position in this direction',
                   onPressed: () => _showScaleInSheet(context),
                 ),
-              if (isRealGroup)
+              // Group SL/TP editing goes through MODIFY_SL_TP, which only
+              // ever touches positions -- so it needs at least one.
+              // A grid with nothing filled edits through Edit grid instead.
+              if (isRealGroup && positions.isNotEmpty)
                 IconButton(
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.tune, size: 18),
                   tooltip: 'Edit SL/TP for this whole group',
                   onPressed: () => _showGroupEditSheet(context, rawOrderId, symbol),
                 ),
-              _PnlBadge(value: totalPnl, color: pnlColor),
+              // A group with nothing filled has no floating P&L to show --
+              // a resting order has cost nothing yet.
+              if (positions.isNotEmpty) _PnlBadge(value: totalPnl, color: pnlColor),
             ],
           ),
-          subtitle: Text('${positions.length} tranche(s) open', style: theme.textTheme.bodySmall),
+          subtitle: Text(_groupSubtitle(), style: theme.textTheme.bodySmall),
           children: [
             if (isGridGroup)
               Padding(
@@ -380,6 +429,48 @@ class _PositionGroupCard extends StatelessWidget {
                         contentPadding: EdgeInsets.zero,
                         title: Row(
                           children: [
+                            const Text('Edit grid'),
+                            const SizedBox(width: 6),
+                            const FeatureInfoIcon(
+                              title: 'Edit grid (shared stop, TP buckets, leg sizes)',
+                              explanation:
+                                  'A grid deploys one ladder of legs and gives every one of them the '
+                                  'SAME outer stop loss. Until now that stop was fixed at deploy: the '
+                                  'only way to change it was to cancel the whole grid and redeploy.\n\n'
+                                  'This edits it in place. The new stop is applied to the legs still '
+                                  'resting at the broker AND to the legs that have already filled, '
+                                  'because they all share it -- which is why widening it costs more '
+                                  'than it looks. A five-leg grid with two fills has all five exposed '
+                                  'to the new stop, so the sheet shows the projected risk across both, '
+                                  'not just the resting ones.\n\n'
+                                  'You can also re-price the TP1/TP2/TP3 buckets and resize individual '
+                                  'resting legs. Resizing cancels that leg and places a replacement at '
+                                  'the same price, so it gets a new ticket.\n\n'
+                                  'A grid that is still Dormant/Pending can be edited too -- it has no '
+                                  'orders yet, so the change simply applies when price reaches its '
+                                  'range and it activates.',
+                              example:
+                                  'BUY grid, outer SL 1.1900, 2 legs filled at 1.2000/1.1980,\n'
+                                  '3 resting at 1.1960/1.1940/1.1920, 0.10 lots each:\n'
+                                  'Widen SL to 1.1850\n'
+                                  '-> all 5 legs re-stopped, not just the 3 resting\n'
+                                  '-> projected risk rises on the 2 fills as well',
+                            ),
+                          ],
+                        ),
+                        subtitle: const Text(
+                          'Change this grid\'s shared stop loss, TP buckets, or the size of its resting legs',
+                        ),
+                        trailing: OutlinedButton(
+                          onPressed: () => _showModifyGridSheet(context, rawOrderId, symbol, restingLegs),
+                          child: const Text('Edit'),
+                        ),
+                      ),
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Row(
+                          children: [
                             const Text('Reset Zone'),
                             const SizedBox(width: 6),
                             const FeatureInfoIcon(
@@ -408,7 +499,7 @@ class _PositionGroupCard extends StatelessWidget {
                         ),
                         subtitle: const Text('Clear this grid\'s exhausted levels and re-arm fresh orders at each'),
                         trailing: OutlinedButton(
-                          onPressed: () => _confirmResetZone(context),
+                          onPressed: () => _confirmResetZone(context, rawOrderId, symbol),
                           child: const Text('Reset'),
                         ),
                       ),
@@ -418,10 +509,33 @@ class _PositionGroupCard extends StatelessWidget {
               ),
             for (final position in positions)
               _TranchePositionRow(position: position, onClose: onClose, onModify: onModify),
+            if (restingLegs.isNotEmpty) ...[
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: Text(
+                  'Resting orders',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.outline,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              for (final order in restingLegs) _PendingOrderRow(order: order),
+            ],
           ],
         ),
       ),
     );
+  }
+
+  /// "2 tranche(s) open · 3 pending", dropping whichever half is zero.
+  String _groupSubtitle() {
+    final parts = <String>[
+      if (positions.isNotEmpty) '${positions.length} tranche(s) open',
+      if (pendingOrders.isNotEmpty) '${pendingOrders.length} pending',
+    ];
+    return parts.join(' · ');
   }
 
   Future<void> _showScaleInSheet(BuildContext context) async {
@@ -501,14 +615,13 @@ class _PositionGroupCard extends StatelessWidget {
     if (confirmed == true) onSetLetItRun(orderId, letItRun);
   }
 
-  Future<void> _confirmResetZone(BuildContext context) async {
-    final orderId = positions.first.orderId;
+  Future<void> _confirmResetZone(BuildContext context, String orderId, String symbol) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Reset Zone?'),
         content: Text(
-          'This clears every currently-exhausted level in this ${positions.first.symbol} grid and '
+          'This clears every currently-exhausted level in this $symbol grid and '
           'immediately places a fresh pending order at each one. Only affects this grid -- never '
           'other grids or accounts.',
         ),
@@ -536,6 +649,56 @@ class _PositionGroupCard extends StatelessWidget {
     if (result != null) {
       onModify(ModifySlTpPayload(orderId: orderId, mode: result.mode, sl: result.sl, tp: result.tp));
     }
+  }
+
+  Future<void> _showModifyGridSheet(
+    BuildContext context,
+    String orderId,
+    String symbol,
+    List<PendingOrder> restingLegs,
+  ) async {
+    final currentOuterSl = _currentOuterSl();
+    final result = await showModalBottomSheet<_ModifyGridResult>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => _ModifyGridSheet(
+        orderId: orderId,
+        symbol: symbol,
+        positions: positions,
+        restingLegs: restingLegs,
+        currentOuterSl: currentOuterSl,
+      ),
+    );
+    if (result == null || !context.mounted) return;
+
+    // Spell out that a shared stop reaches the filled legs too -- the whole
+    // point the risk figure exists to make, and the one thing a trader
+    // moving "the grid's stop" is most likely to have not considered.
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Apply grid changes?'),
+        content: Text(result.confirmationText),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Apply')),
+        ],
+      ),
+    );
+    if (confirmed == true) onModifyGrid(result.payload);
+  }
+
+  /// The stop this grid's legs currently carry. Every leg of a grid shares
+  /// one outer SL by construction (the EA stamps it onto each at submit), so
+  /// the first leg reporting one -- filled or resting -- has the grid's.
+  double? _currentOuterSl() {
+    for (final position in positions) {
+      if (position.sl != null) return position.sl;
+    }
+    for (final order in pendingOrders) {
+      if (order.sl != null) return order.sl;
+    }
+    return null;
   }
 }
 
@@ -688,6 +851,69 @@ class _TranchePositionRow extends StatelessWidget {
         ),
       );
     }
+  }
+}
+
+/// One resting grid leg inside a group card -- an order waiting at the
+/// broker, not a position.
+///
+/// Deliberately quieter than [_TranchePositionRow] and with no swipe
+/// actions: it has no floating P&L to badge (it has cost nothing yet), and
+/// the only edits offered on a resting leg go through the group's Edit grid
+/// sheet, which can price the change against the whole ladder. A per-row
+/// cancel would be the one destructive action on this screen with no risk
+/// figure attached to it.
+class _PendingOrderRow extends StatelessWidget {
+  const _PendingOrderRow({required this.order});
+
+  final PendingOrder order;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    // Same heuristic _TranchePositionRow uses -- a pending order carries no
+    // digit count either.
+    final digits = order.price >= 50 ? 2 : 5;
+
+    return Opacity(
+      // Resting, not working for you yet -- dimmed so a glance down the card
+      // separates committed legs from waiting ones without reading labels.
+      opacity: 0.72,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.schedule, size: 13, color: muted),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    '${order.tranche.isEmpty ? 'Pending' : order.tranche} · #${order.ticket}',
+                    style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (order.type != null) _InfoChip(label: order.type!.label),
+                _InfoChip(label: '${order.volume.toStringAsFixed(2)} lots'),
+                _InfoChip(label: 'Entry ${order.price.toStringAsFixed(digits)}'),
+                if (order.sl != null) _InfoChip(label: 'SL ${order.sl!.toStringAsFixed(digits)}'),
+                if (order.tp != null) _InfoChip(label: 'TP ${order.tp!.toStringAsFixed(digits)}'),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -1028,6 +1254,416 @@ class _ScaleInSheetState extends ConsumerState<_ScaleInSheet> {
       return;
     }
     Navigator.of(context).pop((volume: volume, stopLoss: stopLoss));
+  }
+}
+
+/// What [_ModifyGridSheet] hands back: the payload to send, plus the
+/// sentence the confirm dialog shows. The text is built in the sheet
+/// because that is where the live projection lives.
+typedef _ModifyGridResult = ({ModifyGridPayload payload, String confirmationText});
+
+/// Bottom sheet for Grid Controls' "Edit grid": the shared outer stop, the
+/// TP1/TP2/TP3 bucket prices, and the size of each resting leg.
+///
+/// Deliberately not [_ModifySlTpSheet]. That sheet's Price/Pips model
+/// assumes a per-position entry to measure a distance from, and its
+/// "apply to all positions on this symbol" scope is account-shaped rather
+/// than grid-shaped -- neither maps onto a ladder with one shared stop and
+/// three price buckets.
+///
+/// The projection is the point of the sheet. A grid's outer stop is carried
+/// by every leg, so moving it re-prices the legs that have already filled
+/// as well as the ones still resting -- the risk row shows both, because
+/// "I'm only moving the stop on the orders that haven't triggered" is the
+/// natural and wrong reading of what this does.
+class _ModifyGridSheet extends ConsumerStatefulWidget {
+  const _ModifyGridSheet({
+    required this.orderId,
+    required this.symbol,
+    required this.positions,
+    required this.restingLegs,
+    required this.currentOuterSl,
+  });
+
+  final String orderId;
+  final String symbol;
+  final List<BasketPosition> positions;
+  final List<PendingOrder> restingLegs;
+  final double? currentOuterSl;
+
+  @override
+  ConsumerState<_ModifyGridSheet> createState() => _ModifyGridSheetState();
+}
+
+class _ModifyGridSheetState extends ConsumerState<_ModifyGridSheet> {
+  late final TextEditingController _slController = TextEditingController(
+    text: widget.currentOuterSl?.toString() ?? '',
+  );
+  final TextEditingController _tp1Controller = TextEditingController();
+  final TextEditingController _tp2Controller = TextEditingController();
+  final TextEditingController _tp3Controller = TextEditingController();
+
+  /// One volume field per resting leg, keyed by that leg's ticket and
+  /// prefilled with its current size. A field left at its prefill sends no
+  /// override, so an untouched sheet resizes nothing.
+  late final Map<int, TextEditingController> _volumeControllers = {
+    for (final leg in widget.restingLegs) leg.ticket: TextEditingController(text: leg.volume.toString()),
+  };
+
+  String? _error;
+
+  /// Captured in [initState] rather than read in [dispose]: `ref` is not
+  /// usable once this element is unmounted, and a bottom sheet can be torn
+  /// down together with the tree above it (which is exactly what happens
+  /// when a test ends with the sheet still open).
+  DashboardNotifier? _notifier;
+
+  @override
+  void initState() {
+    super.initState();
+    // Live-recompute the projection as the trader types, same pattern the
+    // Scale In sheet uses.
+    _slController.addListener(() => setState(() {}));
+    for (final controller in _volumeControllers.values) {
+      controller.addListener(() => setState(() {}));
+    }
+    // The grid's symbol may not be the EA's attached chart symbol, so ask it
+    // to stream SYMBOL_INFO for it -- without tick specs there is no USD
+    // conversion and the projection can only show lots.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _notifier = ref.read(dashboardProvider.notifier);
+      _notifier!.watchSymbol(widget.symbol);
+    });
+  }
+
+  @override
+  void dispose() {
+    _slController.dispose();
+    _tp1Controller.dispose();
+    _tp2Controller.dispose();
+    _tp3Controller.dispose();
+    for (final controller in _volumeControllers.values) {
+      controller.dispose();
+    }
+    _notifier?.unwatchSymbol(widget.symbol);
+    super.dispose();
+  }
+
+  /// A grid deploys on one side, so any leg's direction is the ladder's.
+  OrderSide? get _direction {
+    for (final position in widget.positions) {
+      if (position.direction != null) return position.direction;
+    }
+    for (final leg in widget.restingLegs) {
+      if (leg.direction != null) return leg.direction;
+    }
+    return null;
+  }
+
+  /// Every leg of this grid at its post-edit volume -- filled ones at their
+  /// real entry, resting ones at the price they would fill.
+  List<GridLegRisk> _legs() {
+    return [
+      for (final position in widget.positions)
+        if (position.openPrice != null && position.volume != null)
+          GridLegRisk(isOpen: true, entryPrice: position.openPrice!, volume: position.volume!),
+      for (final leg in widget.restingLegs)
+        GridLegRisk(isOpen: false, entryPrice: leg.price, volume: _volumeFor(leg)),
+    ];
+  }
+
+  double _volumeFor(PendingOrder leg) =>
+      double.tryParse(_volumeControllers[leg.ticket]?.text.trim() ?? '') ?? leg.volume;
+
+  /// The ladder's price span, which is what a shared stop has to clear.
+  ({double lo, double hi})? _ladderBounds() {
+    final prices = <double>[
+      for (final position in widget.positions)
+        if (position.openPrice != null) position.openPrice!,
+      for (final leg in widget.restingLegs) leg.price,
+    ];
+    if (prices.isEmpty) return null;
+    var lo = prices.first;
+    var hi = prices.first;
+    for (final price in prices) {
+      if (price < lo) lo = price;
+      if (price > hi) hi = price;
+    }
+    return (lo: lo, hi: hi);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final state = ref.watch(dashboardProvider);
+    final symbolInfo = state.symbolInfoForSymbol(widget.symbol);
+    final newSl = double.tryParse(_slController.text.trim());
+
+    final projection = (symbolInfo != null && newSl != null)
+        ? projectGridRiskForNewStop(
+            legs: _legs(),
+            currentOuterSl: widget.currentOuterSl,
+            newOuterSl: newSl,
+            tickValue: symbolInfo.tickValue,
+            tickSize: symbolInfo.tickSize,
+            accountBalance: state.balance,
+          )
+        : GridModifyProjection.zero;
+    final hasProjection = projection.projectedRiskUsd > 0;
+
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 20 + MediaQuery.of(context).viewInsets.bottom),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Edit grid · ${widget.symbol} · ${widget.orderId}', style: theme.textTheme.titleMedium),
+              const SizedBox(height: 4),
+              Text(
+                _scopeDescription(),
+                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _slController,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Outer stop loss (price, shared by every leg)',
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(child: _tpField(_tp1Controller, 'TP1')),
+                  const SizedBox(width: 8),
+                  Expanded(child: _tpField(_tp2Controller, 'TP2')),
+                  const SizedBox(width: 8),
+                  Expanded(child: _tpField(_tp3Controller, 'TP3')),
+                ],
+              ),
+              if (widget.restingLegs.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text('Resting leg sizes', style: theme.textTheme.labelMedium),
+                const SizedBox(height: 4),
+                Text(
+                  'Changing a size cancels that leg and places a replacement at the same price, so it '
+                  'gets a new ticket. Leave a field as-is to keep the leg untouched.',
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+                ),
+                for (final leg in widget.restingLegs)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: TextField(
+                      controller: _volumeControllers[leg.ticket],
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      // A leg with no decoded level can't be addressed by
+                      // MODIFY_GRID's legVolumes, so don't offer to resize it.
+                      enabled: leg.level != null,
+                      decoration: InputDecoration(
+                        labelText: leg.level != null
+                            ? '${leg.tranche} @ ${leg.price} (lots)'
+                            : '${leg.tranche} @ ${leg.price} - not resizable',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+              ],
+              const SizedBox(height: 16),
+              _EditSheetRow(
+                label: 'Legs affected',
+                value: '${widget.positions.length} open · ${widget.restingLegs.length} resting',
+              ),
+              if (hasProjection) ...[
+                _EditSheetRow(label: 'Risk now', value: projection.currentRiskUsd.toStringAsFixed(2)),
+                _EditSheetRow(label: 'Risk after', value: projection.projectedRiskUsd.toStringAsFixed(2)),
+                _EditSheetRow(
+                  label: '  of which already open',
+                  value: projection.openLegRiskUsd.toStringAsFixed(2),
+                ),
+                if (projection.projectedRiskPercent != null)
+                  _EditSheetRow(
+                    label: 'Risk after (% of balance)',
+                    value: '${projection.projectedRiskPercent!.toStringAsFixed(2)}%',
+                  ),
+              ] else
+                Text(
+                  newSl == null
+                      ? 'Enter a stop loss to see what it would cost.'
+                      : 'No live specs for ${widget.symbol} yet -- risk preview unavailable.',
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+                ),
+              if (hasProjection) ...[
+                const SizedBox(height: 12),
+                CumulativeRiskPreview(
+                  openLots: _openLots(),
+                  pendingLots: _pendingLots(),
+                  // A stop move adds no volume; a resize's net change is
+                  // already folded into the lot totals above.
+                  newLots: 0,
+                  activeRiskUsd: projection.currentRiskUsd,
+                  newRiskUsd: projection.deltaUsd,
+                  isDanger: projection.increasesRisk,
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
+              ],
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+                  const SizedBox(width: 8),
+                  FilledButton(onPressed: () => _submit(projection), child: const Text('Review')),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tpField(TextEditingController controller, String label) => TextField(
+        controller: controller,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        decoration: InputDecoration(labelText: label, hintText: 'blank = keep', isDense: true),
+      );
+
+  String _scopeDescription() {
+    if (widget.positions.isEmpty) {
+      return widget.restingLegs.isEmpty
+          ? 'This grid has no orders yet. Changes apply when it activates.'
+          : 'Applies to all ${widget.restingLegs.length} resting leg(s) in this grid.';
+    }
+    return 'The outer stop is shared, so it applies to this grid\'s '
+        '${widget.positions.length} open leg(s) as well as its ${widget.restingLegs.length} resting one(s).';
+  }
+
+  double _openLots() {
+    var total = 0.0;
+    for (final position in widget.positions) {
+      total += position.volume ?? 0;
+    }
+    return total;
+  }
+
+  double _pendingLots() {
+    var total = 0.0;
+    for (final leg in widget.restingLegs) {
+      total += _volumeFor(leg);
+    }
+    return total;
+  }
+
+  void _submit(GridModifyProjection projection) {
+    final slText = _slController.text.trim();
+    double? outerSl;
+    if (slText.isNotEmpty) {
+      outerSl = double.tryParse(slText);
+      if (outerSl == null || outerSl <= 0) {
+        setState(() => _error = 'Outer stop loss must be a positive price');
+        return;
+      }
+      // Same invariant the EA re-checks: one stop shared by the whole ladder
+      // can only be valid on one side of it, so it must clear every leg, not
+      // just the nearest.
+      final bounds = _ladderBounds();
+      final direction = _direction;
+      if (bounds != null && direction != null) {
+        final problem = validateGridOuterStopLoss(
+          direction: direction,
+          outerStopLoss: outerSl,
+          rangeStart: bounds.lo,
+          rangeEnd: bounds.hi,
+        );
+        if (problem != null) {
+          setState(() => _error = problem);
+          return;
+        }
+      }
+      // Unchanged from what the legs already carry -- send nothing rather
+      // than making the EA sweep every order and position for a no-op.
+      if (widget.currentOuterSl != null && outerSl == widget.currentOuterSl) {
+        outerSl = null;
+      }
+    }
+
+    final tps = <double?>[];
+    for (final controller in [_tp1Controller, _tp2Controller, _tp3Controller]) {
+      final text = controller.text.trim();
+      if (text.isEmpty) {
+        tps.add(null);
+        continue;
+      }
+      final value = double.tryParse(text);
+      // 0 is allowed and meaningful: it clears that bucket's take-profit.
+      if (value == null || value < 0) {
+        setState(() => _error = 'Take profit prices must be zero or more');
+        return;
+      }
+      tps.add(value);
+    }
+
+    final legVolumes = <GridLegVolume>[];
+    for (final leg in widget.restingLegs) {
+      final level = leg.level;
+      if (level == null) continue;
+      final text = _volumeControllers[leg.ticket]?.text.trim() ?? '';
+      if (text.isEmpty) continue;
+      final value = double.tryParse(text);
+      if (value == null || value <= 0) {
+        setState(() => _error = 'Leg sizes must be positive lot sizes');
+        return;
+      }
+      if (value == leg.volume) continue; // untouched
+      legVolumes.add(GridLegVolume(level: level, volume: value));
+    }
+
+    if (outerSl == null && tps.every((tp) => tp == null) && legVolumes.isEmpty) {
+      setState(() => _error = 'Nothing to change -- edit the stop, a take profit, or a leg size');
+      return;
+    }
+
+    final payload = ModifyGridPayload(
+      orderId: widget.orderId,
+      outerSL: outerSl,
+      tp1: tps[0],
+      tp2: tps[1],
+      tp3: tps[2],
+      legVolumes: legVolumes.isEmpty ? null : legVolumes,
+    );
+    Navigator.of(context).pop((payload: payload, confirmationText: _confirmationText(outerSl, projection)));
+  }
+
+  String _confirmationText(double? outerSl, GridModifyProjection projection) {
+    final buffer = StringBuffer();
+    if (outerSl != null && widget.positions.isNotEmpty) {
+      final total = widget.positions.length + widget.restingLegs.length;
+      buffer.write(
+        'This grid has ${widget.positions.length} open leg(s) and ${widget.restingLegs.length} resting. '
+        'Moving the shared stop to $outerSl changes the risk on all $total.',
+      );
+    } else if (outerSl != null) {
+      buffer.write('Moves this grid\'s shared stop to $outerSl.');
+    } else {
+      buffer.write('Applies the requested changes to this grid.');
+    }
+    if (projection.projectedRiskUsd > 0) {
+      buffer.write(
+        ' Projected max loss ${projection.projectedRiskUsd.toStringAsFixed(2)} '
+        '(currently ${projection.currentRiskUsd.toStringAsFixed(2)}).',
+      );
+    }
+    if (widget.positions.isEmpty && widget.restingLegs.isEmpty) {
+      buffer.write(' This grid has no orders yet, so the change takes effect when it activates.');
+    }
+    return buffer.toString();
   }
 }
 

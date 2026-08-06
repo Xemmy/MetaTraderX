@@ -17,6 +17,7 @@ export type MessageType =
   | "SCALE_OUT"
   | "SET_TIME_EXIT_RULE"
   | "MODIFY_SL_TP"
+  | "MODIFY_GRID"
   | "SET_RUNNER_ISOLATION"
   | "SET_GRID_RUN_MODE"
   | "GET_REGIME_SNAPSHOT"
@@ -406,12 +407,63 @@ export interface RegimeSnapshotRiskBudget {
   suggestedMaxRiskPercent: number;
 }
 
+/**
+ * One working (pending) order the EA owns, as reported on
+ * [BasketStatusPayload.pendingOrders]. Grid legs that haven't filled yet
+ * live here rather than in `positions` -- they are orders resting at the
+ * broker, with no floating P&L to report until one of them fills.
+ *
+ * `gridId`/`level` are present only for Strategy X grid legs (magics inside
+ * IsGridMagic's band, decoded via ParseGridMagic); a pending order belonging
+ * to any other magic scheme omits them. `level` is what MODIFY_GRID's
+ * `legVolumes` addresses a leg by.
+ *
+ * `typeTime`/`expiry` are carried for round-trip fidelity rather than
+ * display: MT5's TRADE_ACTION_MODIFY is not a partial update -- every one of
+ * price/sl/tp/type_time/expiration must be re-sent or the omitted ones are
+ * wiped to 0 -- so anything that re-issues an order needs to know them.
+ */
+export interface PendingOrderPayload {
+  ticket: number;
+  /** The owning deploy's id (ResolveOrderIdForMagic), empty when the magic maps to no known deploy. */
+  orderId: string;
+  /** Display label for the leg, e.g. "Grid-L3" -- same vocabulary as BasketStatus positions' `tranche`. */
+  tranche: string;
+  symbol: string;
+  type: "BUY_LIMIT" | "SELL_LIMIT" | "BUY_STOP" | "SELL_STOP" | "BUY_STOP_LIMIT" | "SELL_STOP_LIMIT";
+  direction: "BUY" | "SELL";
+  volume: number;
+  /** The resting entry price (ORDER_PRICE_OPEN). */
+  price: number;
+  /** 0 means unset, MT5's convention -- same as positions' sl/tp. */
+  sl: number;
+  tp: number;
+  gridId?: number;
+  level?: number;
+  typeTime: "GTC" | "DAY" | "SPECIFIED" | "SPECIFIED_DAY";
+  /** Epoch seconds, 0 = no expiration (the GTC case). */
+  expiry: number;
+}
+
 /** EA->bridge->app only (BridgeEA.mq5's SendBasketStatus), not app-originated -- not part of MessageType/payloadValidators. */
 export interface BasketStatusPayload {
   totalFloatingPnl: number;
   breakevenEnabled: boolean;
   breakevenLocked: boolean;
   positions: unknown[];
+  /**
+   * Working/pending orders this EA owns (see [PendingOrderPayload]).
+   * Optional because an EA build older than this field simply omits it --
+   * consumers must treat absent as empty, not as an error.
+   *
+   * Note that this array's presence is also why SendBasketStatus no longer
+   * returns early on zero open positions: a grid whose legs are all still
+   * resting has nothing in `positions` and would otherwise broadcast
+   * nothing at all, leaving it invisible to the app.
+   */
+  pendingOrders?: unknown[];
+  /** True when `pendingOrders` was capped and does not list every working order. */
+  pendingTruncated?: boolean;
   timestamp: number;
 }
 
@@ -425,7 +477,11 @@ export interface BasketStatusPayload {
 export interface SymbolExposureEntry {
   symbol: string;
   openLots: number;
-  /** Always 0 today -- BASKET_STATUS only reports open positions, not working/pending orders. See analysis/symbolExposure.ts's doc comment. */
+  /**
+   * Total volume resting in working/pending orders on this symbol, from
+   * BASKET_STATUS's `pendingOrders`. Stays 0 when talking to an EA build
+   * older than that field, which reports open positions only.
+   */
   pendingLots: number;
   activeRiskUsd: number;
 }
@@ -712,6 +768,44 @@ export interface ModifySlTpPayload {
   tp?: number;
   slPips?: number;
   tpPips?: number;
+}
+
+/**
+ * One resting leg's requested new size -- see [ModifyGridPayload.legVolumes].
+ * `level` is the leg's 0-based index within its grid, the same index encoded
+ * in its magic number (StrategyXGrid.mqh's MagicForGridLevel), and the same
+ * one reported on [PendingOrderPayload.level].
+ */
+export interface GridLegVolume {
+  level: number;
+  volume: number;
+}
+
+/**
+ * Edits a live Strategy X grid in place: the shared outer stop loss, the
+ * tp1/tp2/tp3 bucket prices, and/or the volume of individual resting legs.
+ * Scoped to one deploy by `orderId` (its deployId) -- never account-wide,
+ * never broadcast, same stance as SET_RUNNER_ISOLATION/SET_GRID_RUN_MODE.
+ *
+ * Deploy-keyed rather than ticket-keyed on purpose: the outer SL belongs to
+ * the whole ladder (every leg carries it), and a Dormant/Pending grid has no
+ * tickets at all until price reaches its range, so only a deploy-scoped
+ * command can reach it. See modifyGrid.schema.ts for the full semantics and
+ * for which cross-field rules the EA rather than the schema enforces.
+ *
+ * Checked against the grid's combined open + pending risk by
+ * risk/gridModifyRiskGuard.ts before it is forwarded -- widening a shared
+ * stop raises the risk on legs that have ALREADY filled, not just on the
+ * resting ones.
+ */
+export interface ModifyGridPayload {
+  orderId: string;
+  outerSL?: number;
+  /** 0 clears that bucket's take-profit, same "absent == 0" convention DEPLOY_STRATEGY_X uses. */
+  tp1?: number;
+  tp2?: number;
+  tp3?: number;
+  legVolumes?: GridLegVolume[];
 }
 
 /**

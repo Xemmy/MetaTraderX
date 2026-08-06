@@ -26,6 +26,7 @@ export const envelopeSchema = {
         "SCALE_OUT",
         "SET_TIME_EXIT_RULE",
         "MODIFY_SL_TP",
+        "MODIFY_GRID",
         "SET_RUNNER_ISOLATION",
         "SET_GRID_RUN_MODE",
         "GET_REGIME_SNAPSHOT",

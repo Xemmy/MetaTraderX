@@ -22,6 +22,7 @@ import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/models/message_type.dart';
+import '../../../core/models/modify_grid.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/mtf_structure.dart';
 import '../../../core/models/reset_zone.dart';
@@ -366,6 +367,20 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// exhausted in the first place.
   bool resetZone(ResetZonePayload payload) => _sendOrReportDisconnected(
         () => _webSocketService.sendResetZone(payload.toJson(), accountId: state.selectedAccountId),
+      );
+
+  /// Edits a live Strategy X grid in place: its shared outer stop, its TP
+  /// buckets, and/or the size of individual resting legs. Always scoped to
+  /// [state.selectedAccountId], never account-wide or broadcast, same as
+  /// [setRunnerIsolation]/[setGridRunMode].
+  ///
+  /// No optimistic state, deliberately -- unlike the Runner Isolation and
+  /// "Let it run" switches, which the EA never broadcasts back, every field
+  /// this changes is reported on the next BASKET_STATUS (within a second).
+  /// Showing a new stop before the EA confirmed it would be showing a stop
+  /// that may have been refused by the bridge's risk guard or by the broker.
+  bool modifyGrid(ModifyGridPayload payload) => _sendOrReportDisconnected(
+        () => _webSocketService.sendModifyGrid(payload.toJson(), accountId: state.selectedAccountId),
       );
 
   /// Unlatches the EA's equity kill-switch after a MAX_DRAWDOWN Safety

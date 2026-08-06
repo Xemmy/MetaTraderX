@@ -22,32 +22,61 @@ export interface ExposurePosition {
 }
 
 /**
- * Cumulative Exposure & Risk Engine (backend half): groups the EA's
- * currently open positions by symbol into the lightweight state object the
- * app's CumulativeRiskPreview widget renders -- `open_lots` (total volume),
- * `pending_lots`, and `active_risk_usd` (sum of each protected position's
- * price-distance-to-stop converted to account-currency dollars).
+ * One EA-reported working/pending order, same defensive extraction as
+ * [ExposurePosition]. `price` is the resting entry (ORDER_PRICE_OPEN) and
+ * stands in for `openPrice`: where the order WOULD fill is the only cost
+ * basis a not-yet-filled leg has.
+ */
+export interface ExposurePendingOrder {
+  symbol: string;
+  volume: number;
+  price?: number;
+  sl?: number;
+}
+
+/**
+ * Cumulative Exposure & Risk Engine (backend half): groups the EA's open
+ * positions and working orders by symbol into the lightweight state object
+ * the app's CumulativeRiskPreview widget renders -- `open_lots` (open
+ * volume), `pending_lots` (resting volume), and `active_risk_usd` (sum of
+ * each protected leg's price-distance-to-stop converted to account-currency
+ * dollars).
  *
- * `pending_lots` is always 0: BASKET_STATUS (mt5_ea/BasketManager.mqh's
- * SendBasketStatus) reports open positions only -- MT5 working/pending
- * orders aren't part of that broadcast, so there is nothing here to sum.
- * The field stays in the payload so the app's contract doesn't change if a
- * future EA build starts reporting them.
+ * `pendingOrders` defaults to empty so the pre-existing positions-only call
+ * shape keeps working unchanged -- including against an EA build older than
+ * BASKET_STATUS's `pendingOrders` field, which reports open positions only
+ * and for which `pending_lots` correctly stays 0.
  *
- * A position contributes to `open_lots` regardless of whether its stop-loss
- * is known, but only contributes to `active_risk_usd` when both its entry
- * price, a real (non-zero) stop-loss, and this symbol's tick meta are all
- * known -- there is no reliable USD conversion without all three.
+ * A resting order contributes to `active_risk_usd` on exactly the same terms
+ * an open position does, deliberately: a grid's pending legs all share the
+ * ladder's one outer stop, so the dollars at stake if they fill are already
+ * determined and belong in the same total. What differs is only the cost
+ * basis -- an open position risks from where it actually filled, a pending
+ * order from where it would.
+ *
+ * A leg contributes to its lot total regardless of whether its stop-loss is
+ * known, but only contributes to `active_risk_usd` when its entry price, a
+ * real (non-zero) stop-loss, and this symbol's tick meta are all known --
+ * there is no reliable USD conversion without all three.
  */
 export function computeSymbolExposure(
   positions: readonly ExposurePosition[],
-  metaBySymbol: ReadonlyMap<string, SymbolExposureMeta>
+  metaBySymbol: ReadonlyMap<string, SymbolExposureMeta>,
+  pendingOrders: readonly ExposurePendingOrder[] = []
 ): SymbolExposureEntry[] {
-  const bySymbol = new Map<string, { openLots: number; activeRiskUsd: number }>();
+  const bySymbol = new Map<string, { openLots: number; pendingLots: number; activeRiskUsd: number }>();
+
+  const entryFor = (symbol: string) => {
+    const existing = bySymbol.get(symbol);
+    if (existing) return existing;
+    const created = { openLots: 0, pendingLots: 0, activeRiskUsd: 0 };
+    bySymbol.set(symbol, created);
+    return created;
+  };
 
   for (const position of positions) {
     if (!position.symbol || !(position.volume > 0)) continue;
-    const entry = bySymbol.get(position.symbol) ?? { openLots: 0, activeRiskUsd: 0 };
+    const entry = entryFor(position.symbol);
     entry.openLots += position.volume;
 
     const meta = metaBySymbol.get(position.symbol);
@@ -55,15 +84,25 @@ export function computeSymbolExposure(
       const distance = Math.abs(position.openPrice - position.sl);
       entry.activeRiskUsd += (distance / meta.tickSize) * meta.tickValue * position.volume;
     }
+  }
 
-    bySymbol.set(position.symbol, entry);
+  for (const order of pendingOrders) {
+    if (!order.symbol || !(order.volume > 0)) continue;
+    const entry = entryFor(order.symbol);
+    entry.pendingLots += order.volume;
+
+    const meta = metaBySymbol.get(order.symbol);
+    if (meta && meta.tickSize > 0 && order.price && order.sl) {
+      const distance = Math.abs(order.price - order.sl);
+      entry.activeRiskUsd += (distance / meta.tickSize) * meta.tickValue * order.volume;
+    }
   }
 
   return [...bySymbol.entries()]
-    .map(([symbol, { openLots, activeRiskUsd }]) => ({
+    .map(([symbol, { openLots, pendingLots, activeRiskUsd }]) => ({
       symbol,
       openLots: round2(openLots),
-      pendingLots: 0,
+      pendingLots: round2(pendingLots),
       activeRiskUsd: round2(activeRiskUsd),
     }))
     .sort((a, b) => a.symbol.localeCompare(b.symbol));

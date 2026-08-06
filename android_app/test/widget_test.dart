@@ -79,13 +79,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Cancel Pendings'), findsOneWidget);
 
-    // "No open positions." is below the Emergency Actions/Basket Control panels.
+    // The empty state is below the Emergency Actions/Basket Control panels.
+    // It covers pending orders as well as positions now that BASKET_STATUS
+    // reports working orders -- a grid with nothing filled yet still has
+    // rows to show, so "no positions" alone would be the wrong message.
     await tester.dragUntilVisible(
-      find.text('No open positions.'),
+      find.text('No open positions or pending orders.'),
       find.byType(ListView),
       const Offset(0, -300),
     );
-    expect(find.text('No open positions.'), findsOneWidget);
+    expect(find.text('No open positions or pending orders.'), findsOneWidget);
   });
 
   testWidgets('Bottom navigation switches between all 5 tabs', (tester) async {
@@ -111,7 +114,7 @@ void main() {
     await tester.tap(find.text('Positions'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Positions'), findsOneWidget);
-    // "No open positions." is below the (now taller, with the account-wide
+    // The empty state is below the (now taller, with the account-wide
     // SL/TP section) Emergency Actions panel and outside the ListView's
     // lazy-build cache extent -- checked in the dedicated Positions test
     // below via dragUntilVisible instead. Here it's enough to confirm the
