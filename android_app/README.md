@@ -322,6 +322,41 @@ release key instead -- out of scope while distributing via GitHub Releases.
   every bit as consequential as suspending it. Optimistic like the Runner
   Isolation switch, and the trail is deliberately not disarmed on the way
   back off (the EA never widens a stop that is protecting an open position).
+- Positions the EA does **not** own -- hand-opened trades and other EAs' --
+  render in their own **"Not EA-managed"** section, separated out *before*
+  grouping (they report an empty `orderId`, which the empty-orderId fallback
+  would otherwise key by symbol and merge into whichever managed card shared
+  it). They deliberately carry no Close, Modify SL/TP or Scale In: the EA
+  refuses all three on a magic it does not own, and a button that silently
+  fails is worse than no button. They get two controls that *do* work on an
+  unowned ticket:
+  - **Reduce** (`REDUCE_POSITION`) -- a per-ticket partial close with a
+    percentage slider and a confirm dialog naming the resulting lot size.
+    Works on any account, and is the only honest way to reduce a position on
+    a netting one.
+  - **Rescue** (`RESCUE_HEDGE`, behind the `showRescueHedge` flag which
+    defaults **off**, unlike every other flag) -- freezes the position with
+    an opposite-side hedge and works that hedge toward flat.
+
+    The gate **fails closed**: the control is disabled and relabelled
+    "Rescue N/A" not only on a netting or exchange account but also when the
+    margin mode is *unknown* (an EA build older than `ACCOUNT_INFO`'s
+    `marginMode`). Every other unknown in this app fails open; this one must
+    not, because an opposite-side order on a netting account closes the
+    position rather than hedging it, and firing blind would do something
+    other than what the button says. The EA re-checks the same gate and
+    answers `RESCUE_REJECTED`, since the app's view is only as current as
+    the last `ACCOUNT_INFO` it saw.
+
+    The confirm sheet leads with the current loss beside the target and says
+    plainly that a hedge *freezes* a loss rather than reducing it, that it
+    costs spread, commission and swap to do so, that it only improves if
+    price swings enough for the harvest to out-earn those costs, and that
+    there is **no automatic abort**. A running rescue replaces both buttons
+    with a live panel -- progress bar, banked profit, cycles used, how much
+    is still to earn -- and a prominent Stop, which asks *which* of the three
+    endings is meant (close the hedge, close both, or just stop watching)
+    rather than guessing between outcomes that differ materially.
 - The same panel has an **"Edit grid"** row (`MODIFY_GRID`, see
   `mt5_ea/README.md`) opening a sheet for the grid's shared outer stop, its
   TP1/TP2/TP3 bucket prices, and the size of each resting leg. Before this,

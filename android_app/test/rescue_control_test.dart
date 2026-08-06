@@ -1,0 +1,374 @@
+import 'dart:async';
+
+import 'package:android_app/core/models/bridge_inbound_message.dart';
+import 'package:android_app/core/models/message_type.dart';
+import 'package:android_app/core/network/connection_status.dart';
+import 'package:android_app/core/network/websocket_service.dart';
+import 'package:android_app/features/dashboard/providers/dashboard_providers.dart';
+import 'package:android_app/features/positions/screens/positions_tab.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Feeds the Positions tab a hand-opened losing position plus an
+/// ACCOUNT_INFO that says whether hedging is possible, and records what the
+/// Reduce and Rescue controls actually send.
+class _FakeWebSocketService extends WebSocketService {
+  final _status = StreamController<WebSocketConnectionStatus>.broadcast();
+  final _msgs = StreamController<BridgeInboundMessage>.broadcast();
+  final _err = StreamController<String?>.broadcast();
+  final _latency = StreamController<int>.broadcast();
+
+  final List<Map<String, Object?>> rescueCalls = [];
+  final List<Map<String, Object?>> reduceCalls = [];
+
+  @override
+  Stream<WebSocketConnectionStatus> get statusStream => _status.stream;
+  @override
+  Stream<BridgeInboundMessage> get messages => _msgs.stream;
+  @override
+  Stream<String?> get errorStream => _err.stream;
+  @override
+  Stream<int> get latencyStream => _latency.stream;
+
+  @override
+  bool sendRescueHedge(Map<String, Object?> payloadJson, {String? accountId}) {
+    rescueCalls.add(payloadJson);
+    return true;
+  }
+
+  @override
+  bool sendReducePosition(Map<String, Object?> payloadJson, {String? accountId}) {
+    reduceCalls.add(payloadJson);
+    return true;
+  }
+
+  void connect_() => _status.add(WebSocketConnectionStatus.connected);
+
+  /// `marginMode` of null models an EA build older than the field, where the
+  /// app cannot tell what an opposite-side order would do.
+  void emitAccountInfo({String? marginMode, bool? hedgingSupported}) {
+    _msgs.add(
+      BridgeBroadcastMessage(
+        type: MessageType.accountInfo,
+        payload: {
+          'broker': 'Test Broker',
+          'accountId': 'acct-1',
+          'balance': 10000.0,
+          'equity': 9800.0,
+          'currency': 'USD',
+          'leverage': 500,
+          'server': 'Test-Demo',
+          if (marginMode != null) 'marginMode': marginMode,
+          if (hedgingSupported != null) 'hedgingSupported': hedgingSupported,
+        },
+        accountId: 'acct-1',
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
+  /// One hand-opened BUY 0.5 XAUUSD at -200 -- the exact case this feature
+  /// was built for.
+  void emitHandOpenedLoser() {
+    _msgs.add(
+      BridgeBroadcastMessage(
+        type: MessageType.basketStatus,
+        payload: const {
+          'totalFloatingPnl': 0.0,
+          'unmanagedFloatingPnl': -200.0,
+          'breakevenEnabled': false,
+          'breakevenLocked': false,
+          'timestamp': 1735689600000,
+          'positions': [
+            {
+              'ticket': 7001,
+              'orderId': '',
+              'tranche': 'Manual',
+              'symbol': 'XAUUSD',
+              'floatingPnl': -200.0,
+              'swap': 0.0,
+              'commission': 0.0,
+              'direction': 'BUY',
+              'volume': 0.5,
+              'isManaged': false,
+              'magic': 0,
+            },
+          ],
+        },
+        accountId: 'acct-1',
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
+  void emitRescueRunning() {
+    _msgs.add(
+      BridgeBroadcastMessage(
+        type: MessageType.rescueStatus,
+        payload: const {
+          'hedgingSupported': true,
+          'timestamp': 1735689600000,
+          'rescues': [
+            {
+              'rescueId': 'rescue-7001',
+              'hostTicket': 7001,
+              'hedgeTicket': 8001,
+              'symbol': 'XAUUSD',
+              'state': 'FROZEN',
+              'hostIsBuy': true,
+              'hostVolume': 0.5,
+              'hedgeVolume': 0.5,
+              'bankedProfit': 80.0,
+              'hostFloating': -200.0,
+              'hedgeFloating': 0.0,
+              'net': -120.0,
+              'baselineNet': -200.0,
+              'netTarget': 0.0,
+              'cycles': 2,
+              'maxCycles': 10,
+              'hedgesOpened': 3,
+            },
+          ],
+        },
+        accountId: 'acct-1',
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
+  Future<void> disposeFake() async {
+    await _status.close();
+    await _msgs.close();
+    await _err.close();
+    await _latency.close();
+  }
+}
+
+/// `OutlinedButton.icon` / `FilledButton.tonalIcon` build private subclasses
+/// (`_OutlinedButtonWithIcon` and friends), and `find.byType` demands an
+/// exact type match -- so widgetWithText(OutlinedButton, ...) silently finds
+/// nothing for them. Match on the supertype instead.
+Finder outlinedButtonWith(String text) => find.ancestor(
+      of: find.text(text),
+      matching: find.byWidgetPredicate((w) => w is OutlinedButton),
+    );
+
+Finder filledButtonWith(String text) => find.ancestor(
+      of: find.text(text),
+      matching: find.byWidgetPredicate((w) => w is FilledButton),
+    );
+
+void main() {
+  late _FakeWebSocketService fakeService;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues(const {});
+    fakeService = _FakeWebSocketService();
+  });
+
+  tearDown(() async {
+    await fakeService.disposeFake();
+  });
+
+  Future<void> pump(
+    WidgetTester tester, {
+    String? marginMode,
+    bool? hedgingSupported,
+    bool showRescue = true,
+    bool withRescueRunning = false,
+  }) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    // FeatureFlagsNotifier loads from SharedPreferences on construction, so
+    // the flag is seeded there rather than injected.
+    SharedPreferences.setMockInitialValues({'feature_show_rescue_hedge': showRescue});
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [webSocketServiceProvider.overrideWithValue(fakeService)],
+        child: const MaterialApp(home: Scaffold(body: PositionsTab())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    fakeService.connect_();
+    fakeService.emitAccountInfo(marginMode: marginMode, hedgingSupported: hedgingSupported);
+    fakeService.emitHandOpenedLoser();
+    if (withRescueRunning) fakeService.emitRescueRunning();
+    await tester.pumpAndSettle();
+  }
+
+  group('the hand-opened position is visible but not controllable', () {
+    testWidgets('shows in its own Not EA-managed section', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+
+      expect(find.textContaining('Not EA-managed'), findsOneWidget);
+      expect(find.textContaining('Opened by hand'), findsOneWidget);
+    });
+
+    testWidgets('offers no Close, Modify or Scale In -- the EA would refuse all three', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+
+      // These controls exist for MANAGED positions. Rendering them here
+      // would promise an action the EA silently refuses on a magic it does
+      // not own, which is worse than offering nothing.
+      expect(find.text('Close'), findsNothing);
+      expect(find.text('Modify SL/TP'), findsNothing);
+      expect(find.text('Scale In'), findsNothing);
+    });
+  });
+
+  group('the hedging gate', () {
+    testWidgets('offers Rescue on a hedging account', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      expect(outlinedButtonWith('Rescue'), findsOneWidget);
+    });
+
+    testWidgets('disables and relabels Rescue on a netting account', (tester) async {
+      // A sell against the buy would CLOSE it here, not hedge it. The button
+      // stays visible but dead, so the reason is where the action was.
+      await pump(tester, marginMode: 'NETTING', hedgingSupported: false);
+
+      expect(outlinedButtonWith('Rescue'), findsNothing);
+      final disabled = outlinedButtonWith('Rescue N/A');
+      expect(disabled, findsOneWidget);
+      expect(tester.widget<OutlinedButton>(disabled).onPressed, isNull);
+    });
+
+    testWidgets('fails CLOSED when the margin mode is unknown', (tester) async {
+      // An EA build older than the marginMode field. Every other unknown in
+      // this app fails open; this one must not, because firing blind would
+      // do something we cannot predict with the trader's money.
+      await pump(tester);
+
+      expect(outlinedButtonWith('Rescue'), findsNothing);
+      expect(outlinedButtonWith('Rescue N/A'), findsOneWidget);
+    });
+
+    testWidgets('hides Rescue entirely when the feature flag is off', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, showRescue: false);
+
+      expect(outlinedButtonWith('Rescue'), findsNothing);
+      expect(outlinedButtonWith('Rescue N/A'), findsNothing);
+      // Reduce is unaffected -- it works on any account.
+      expect(outlinedButtonWith('Reduce'), findsOneWidget);
+    });
+  });
+
+  group('arming a rescue', () {
+    testWidgets('confirms first, and says a hedge freezes rather than reduces', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+
+      await tester.tap(outlinedButtonWith('Rescue'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Start a rescue hedge?'), findsOneWidget);
+      expect(find.textContaining('FREEZES'), findsOneWidget);
+      expect(find.textContaining('no automatic abort'), findsOneWidget);
+      // Nothing reaches the EA before the trader confirms.
+      expect(fakeService.rescueCalls, isEmpty);
+    });
+
+    testWidgets('cancelling sends nothing', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+
+      await tester.tap(outlinedButtonWith('Rescue'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(fakeService.rescueCalls, isEmpty);
+    });
+
+    testWidgets('confirming arms it, naming no side and no volume', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+
+      await tester.tap(outlinedButtonWith('Rescue'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Start rescue'));
+      await tester.pumpAndSettle();
+
+      expect(fakeService.rescueCalls, hasLength(1));
+      final call = fakeService.rescueCalls.single;
+      expect(call['mode'], 'ARM');
+      expect(call['ticket'], 7001);
+      // The EA derives both, so neither may ever reach the wire.
+      expect(call.containsKey('side'), isFalse);
+      expect(call.containsKey('volume'), isFalse);
+    });
+  });
+
+  group('reducing a position', () {
+    testWidgets('confirms before trimming anything', (tester) async {
+      await pump(tester, marginMode: 'NETTING', hedgingSupported: false);
+
+      await tester.tap(outlinedButtonWith('Reduce'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Reduce position?'), findsOneWidget);
+      expect(fakeService.reduceCalls, isEmpty);
+    });
+
+    testWidgets('sends the ticket and percent once confirmed', (tester) async {
+      await pump(tester, marginMode: 'NETTING', hedgingSupported: false);
+
+      await tester.tap(outlinedButtonWith('Reduce'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Reduce'));
+      await tester.pumpAndSettle();
+
+      expect(fakeService.reduceCalls, hasLength(1));
+      expect(fakeService.reduceCalls.single['ticket'], 7001);
+      expect(fakeService.reduceCalls.single['percent'], 50.0);
+    });
+  });
+
+  group('a running rescue', () {
+    testWidgets('shows its progress and its only stop', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, withRescueRunning: true);
+
+      expect(find.textContaining('Rescue —'), findsOneWidget);
+      expect(find.textContaining('banked 80.00'), findsOneWidget);
+      expect(find.textContaining('2/10 cycles'), findsOneWidget);
+      expect(find.textContaining('120.00 still to earn'), findsOneWidget);
+      expect(filledButtonWith('Stop rescue'), findsOneWidget);
+    });
+
+    testWidgets('replaces the arm buttons rather than sitting beside them', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, withRescueRunning: true);
+
+      expect(outlinedButtonWith('Rescue'), findsNothing);
+      expect(outlinedButtonWith('Reduce'), findsNothing);
+    });
+
+    testWidgets('stopping asks WHICH ending is meant rather than guessing', (tester) async {
+      // Close the hedge, close both, or just stop watching are three
+      // materially different outcomes for the trader's money.
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, withRescueRunning: true);
+
+      await tester.tap(filledButtonWith('Stop rescue'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Stop the rescue how?'), findsOneWidget);
+      expect(find.text('Close the hedge only'), findsOneWidget);
+      expect(find.text('Close both sides'), findsOneWidget);
+      expect(find.text('Just stop managing'), findsOneWidget);
+      expect(fakeService.rescueCalls, isEmpty);
+    });
+
+    testWidgets('each ending sends its own mode', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, withRescueRunning: true);
+
+      await tester.tap(filledButtonWith('Stop rescue'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Close both sides'));
+      await tester.pumpAndSettle();
+
+      expect(fakeService.rescueCalls, hasLength(1));
+      expect(fakeService.rescueCalls.single['mode'], 'FLATTEN_BOTH');
+      expect(fakeService.rescueCalls.single['ticket'], 7001);
+    });
+  });
+}

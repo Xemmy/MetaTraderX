@@ -283,6 +283,33 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     the EA disagreeing about whether the lock is still live, which a protection toggle cannot
     afford. Whether the deployId names a live grid is an EA-side check, same split as
     `SET_RUNNER_ISOLATION`. Single-`accountId` routing only, never `broadcast`.
+  - `REDUCE_POSITION` (`reducePosition.schema.ts`) — `ticket` and `percent`, both required,
+    `percent` in `(0, 100]`. Partially closes ONE named position, the per-ticket counterpart to
+    basket-wide `SCALE_OUT` (which applies a single percent to every position the EA owns and so
+    cannot trim one trade). The EA accepts it on a position it owns, or on a hand-opened one an
+    active rescue has adopted; anything else is refused EA-side with a log. Also the honest answer
+    to "reduce this position" on a netting account, where a hedge is impossible and an opposite-side
+    order is a partial close anyway. Single-`accountId` routing only — a ticket number means nothing
+    on another terminal.
+  - `RESCUE_HEDGE` (`rescueHedge.schema.ts`) — `mode` (`ARM` | `RELEASE` | `FLATTEN_HEDGE` |
+    `FLATTEN_BOTH`) and `ticket` required, plus optional per-rescue tuning. Freezes a losing
+    position with an opposite-side hedge and works that hedge toward a net target.
+
+    **A hedge does not reduce a loss** — it freezes it, and costs entry spread, a second commission
+    and swap on both legs to do so, only improving if the market oscillates enough for the harvest
+    cycles to out-earn those costs. The app's confirm sheet must state that rather than promising a
+    recovery; see `mt5_ea/README.md` for the mechanism.
+
+    Note what the schema deliberately **cannot express**, each an invariant enforced by the shape of
+    the message rather than by validation: no `side` (derived EA-side, so no client can ask the EA
+    to average down), no `volume` (derived and capped at the host's, so no hedge can exceed the
+    position it protects — `hedgeRatio`'s `maximum: 1` mirrors that cap), and no absolute stop price
+    (only a pip *distance*, which cannot land on the wrong side of an entry the client cannot see).
+    `additionalProperties: false` is what makes those unrepresentable. `netTargetMoney` is
+    unbounded below on purpose — "get me out at -50 instead of -200" is the achievable ask. Every
+    numeric field is re-clamped EA-side regardless: a schema is advice to a well-behaved client, not
+    a safety boundary. Requires a hedging account; the EA refuses otherwise with `RESCUE_REJECTED`.
+    Single-`accountId` routing only, never `broadcast`.
   - `MODIFY_GRID` (`modifyGrid.schema.ts`) — `orderId` (the grid's deployId) required, plus at
     least one of `outerSL`, `tp1`, `tp2`, `tp3`, `legVolumes` (an `anyOf`, so a payload naming only
     a grid is refused here rather than costing the EA a full sweep for no change). Edits a live

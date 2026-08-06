@@ -26,6 +26,30 @@ describe("computeSymbolExposure", () => {
     ]);
   });
 
+  it("counts hand-opened positions too -- exposure is about the account, not the EA", () => {
+    // Deliberately unlike BASKET_STATUS's totalFloatingPnl, which stays
+    // EA-owned-only because the drawdown guard blocks new orders off it.
+    // Nothing blocks on exposure, and half a lot of gold is half a lot of
+    // gold whoever opened it -- leaving hand-opened volume out under-reported
+    // exactly the thing this engine exists to show.
+    //
+    // Note the honest asymmetry this produces: a hand-opened position
+    // usually carries no stop, so it adds to openLots while adding nothing
+    // to activeRiskUsd. Unbounded risk genuinely cannot be a dollar figure.
+    const result = computeSymbolExposure(
+      [
+        { symbol: "XAUUSD", volume: 0.1, openPrice: 4000, sl: 3990 }, // EA-owned, protected
+        { symbol: "XAUUSD", volume: 0.5 }, // hand-opened, no stop
+      ],
+      new Map([["XAUUSD", meta({ tickValue: 1, tickSize: 0.01 })]]),
+    );
+
+    expect(result).toHaveLength(1);
+    expect(result[0].openLots).toBeCloseTo(0.6, 9);
+    // Only the protected leg contributes dollars: (10/0.01)*1*0.1 = 100.
+    expect(result[0].activeRiskUsd).toBeCloseTo(100, 9);
+  });
+
   it("still counts open lots for a position with no stop-loss, contributing zero risk", () => {
     const result = computeSymbolExposure([{ symbol: "XAUUSD", volume: 0.5 }], new Map());
     expect(result).toEqual([{ symbol: "XAUUSD", openLots: 0.5, pendingLots: 0, activeRiskUsd: 0 }]);

@@ -686,3 +686,72 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   `FLIP_BASKET` from the original design (reversing every position to the opposite side) is **not**
   implemented -- it needs its own SL/sizing rule for the newly-opened reversed positions that hasn't
   been specified yet, deferred until that's defined.
+
+  **The one documented exception to the ownership rule** is `RescueCloseHost` (`RescueHedge.mqh`),
+  which closes a single hand-opened position the trader explicitly adopted by arming a Rescue Hedge
+  on it. Both of its gates are asserted inside the function rather than trusted to callers: the
+  ticket must be exactly that rescue slot's adopted host, **and** the slot must already be in its
+  `RESCUE_CLOSING` phase. Nothing else in this codebase may close a position it does not own; if a
+  second such path is ever needed it belongs beside that one, with its own gates, not scattered.
+- **Unmanaged position reporting** (`InpReportUnmanagedPositions`, default on): `SendBasketStatus`'s
+  positions loop reports positions the EA does *not* own -- hand-opened trades (magic 0) and other
+  EAs' -- flagged `"isManaged":false` with their raw `"magic"`, bounded by `InpMaxUnmanagedReported`.
+  This widens **reporting only**. Every path that WRITES to a position walks `PositionsTotal()`
+  itself and keeps its own `IsOurMagic` filter, so none of them can reach the newly-visible rows;
+  the app can show a hand-opened position (and offer a Rescue Hedge on it) without `NUKE_ALL`
+  suddenly being able to close it. The pendings loop keeps its hard `IsOurMagic` skip.
+
+  `totalFloatingPnl` deliberately stays EA-owned-only. `vps_bridge`'s `drawdownGuard.ts` blocks new
+  `EXECUTE_ORDER`/`DEPLOY_STRATEGY_X` off that number, so folding a hand-opened loss into it would
+  start refusing the trader's own orders citing a drawdown this EA neither owns nor can act on. The
+  widened view goes in `unmanagedFloatingPnl` / `accountFloatingPnl` instead.
+- **`REDUCE_POSITION`** (`BasketManager.mqh`): partially closes ONE named ticket, the per-ticket
+  counterpart to basket-wide `SCALE_OUT`. `ScaleOutAll`'s per-position body is factored into
+  `ReducePositionByTicket` and both callers share it, so the broker-minimum fallback and its
+  Error 4756 handling live in exactly one place. Accepts an EA-owned ticket, or an unmanaged one an
+  active rescue has adopted. Also the honest netting-account answer to "reduce this position", where
+  a hedge is impossible and an opposite-side order is a partial close anyway.
+- **Rescue Hedge** (`RescueHedge.mqh`, `RESCUE_HEDGE` / `RESCUE_STATUS` / `RESCUE_REJECTED`): freezes
+  a losing position with an opposite-side hedge, then lets the existing Chandelier trail harvest that
+  hedge -- as it profits its stop follows, and a bounce banks it -- until banked profit plus both
+  legs' floating P&L reaches a target, at which point both sides close.
+
+  **A hedge does not reduce a loss.** The instant it fills the combined P&L is *frozen* roughly where
+  it already was, minus the entry spread, minus the second leg's commission, minus both legs' swap
+  for as long as they stay open. On XAUUSD both legs typically carry negative swap. It only improves
+  if the harvest cycles bank more than those costs, which requires the market to *oscillate*; in a
+  one-way trend it cannot work. Read `RescueHedge.mqh`'s header before changing anything here.
+
+  Guardrails, each a checked precondition returning a human reason rather than a comment: hedge
+  volume never exceeds the host's **live** remaining volume with in-flight included (so the pair is
+  at worst flat, never net-reversed); the hedge side is *derived*, and the wire payload carries no
+  `side`, `volume` or absolute stop price at all, so no message can ask the EA to average down or
+  over-hedge; every leg carries a stop from a pip *distance*; hard caps on cycles and hedges; a
+  margin fraction, because a hedged pair is not margin-free and a margin call stops out the *losing*
+  leg first, leaving the hedge naked; hedging accounts only.
+
+  Notably **not** reused: `ScaleOutAll`'s round-up-to-broker-minimum fallback. Rounding a sub-minimum
+  hedge up would breach the volume ceiling whenever the minimum exceeds what remains of the host,
+  flipping the pair net-reversed. It refuses to arm instead.
+
+  Fills are confirmed through `OnTradeTransaction`, never by observing that an order left the active
+  list -- an order leaves it on *fill* as well as on cancel, which is a confirmed bug in
+  `GridResizeQueueUpdate`. `RescueNoticeHostDeal` runs *before* `OnTradeTransaction`'s `IsOurMagic`
+  early-out, since a deal on an adopted host carries magic 0 and is how the EA learns the trader
+  closed their position by hand mid-rescue.
+
+  `InpRescueMaxLossMoney` ships as `0` (**no automatic abort** -- the trader is the only stop, and
+  the app says so plainly). Set it non-zero to turn the combined-loss backstop on.
+- **Magic-number bands**, all relative to `InpMagicBase`, each bounded above by the next so shared
+  sweeps can never misclassify one scheme's magics as another's:
+  `[0, InpGridMagicOffset)` tranche groups · `[InpGridMagicOffset, InpZVwapMagicOffset)` grid legs ·
+  `[InpZVwapMagicOffset, InpEnvelopesMagicOffset)` Z VWAP ·
+  `[InpEnvelopesMagicOffset, InpRescueMagicOffset)` Envelopes ·
+  `[InpRescueMagicOffset, inf)` Rescue Hedge legs. `IsEnvelopesMagic` used to be open-ended, which
+  was correct only while Envelopes owned the top band -- adding the rescue band above it required
+  bounding that test, or every rescue magic would have been misrouted as an Envelopes position.
+- **Account margin mode**: `IsHedgingAccount()` tests `== ACCOUNT_MARGIN_MODE_RETAIL_HEDGING` rather
+  than `!= RETAIL_NETTING`, because three modes exist and `EXCHANGE` also cannot hold independent
+  opposite positions -- the old netting-only startup warning was silent on it. Reported to the app as
+  `ACCOUNT_INFO`'s `marginMode`/`hedgingSupported` so the Rescue control can be gated before it is
+  ever offered; the EA re-checks server-side regardless and answers `RESCUE_REJECTED`.
