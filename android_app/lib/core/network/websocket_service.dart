@@ -171,6 +171,13 @@ class WebSocketService {
     return _sendSigned('REDUCE_POSITION', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a RESCUE_HEDGE envelope. Always routed to a single
+  /// account -- a ticket number means nothing on another terminal, so this
+  /// must never be broadcast.
+  bool sendRescueHedge(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('RESCUE_HEDGE', payloadJson, accountId: accountId);
+  }
+
   /// Signs and sends a SET_TIME_EXIT_RULE envelope.
   bool sendSetTimeExitRule(Map<String, Object?> payloadJson, {String? accountId}) {
     return _sendSigned('SET_TIME_EXIT_RULE', payloadJson, accountId: accountId);

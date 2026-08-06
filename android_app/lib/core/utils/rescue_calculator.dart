@@ -1,0 +1,165 @@
+/// Pure helpers mirroring the Rescue Hedge guardrail arithmetic in
+/// mt5_ea/RescueHedge.mqh.
+///
+/// MQL5 has no unit-test harness in this repo, so the arithmetic that
+/// decides whether a hedge is safe to open is ported here and tested here,
+/// with the MQL5 kept as its mirror. Same arrangement as
+/// grid_calculator.dart <-> StrategyXGrid.mqh. When one side changes, both
+/// must -- the tests in test/rescue_calculator_test.dart are what catch the
+/// drift.
+library;
+
+/// The largest hedge that may be opened right now, in lots.
+///
+/// This is G1, the anti-reversal invariant: live hedge + in-flight +
+/// proposed must never exceed the host's REMAINING volume, so the pair is
+/// at worst flat and never net-reversed.
+///
+/// Returns 0 when no hedge may be opened. Note especially that it returns 0
+/// rather than [volumeMin] when the wanted size rounds below the broker
+/// minimum -- ScaleOutAll's round-up-to-minimum fallback is deliberately
+/// NOT reused here, because rounding a sub-minimum hedge up would breach
+/// the ceiling whenever the minimum exceeds what remains of the host,
+/// flipping the pair net-reversed. "This position is too small to hedge" is
+/// the correct answer, not "hedge it with more than it holds".
+double maxHedgeVolume({
+  required double hostRemaining,
+  required double liveHedge,
+  required double inFlight,
+  required double hedgeRatio,
+  required double volumeMin,
+  required double volumeStep,
+}) {
+  if (hostRemaining <= 0) return 0;
+  if (hedgeRatio <= 0) return 0;
+
+  // Mirrors the EA's cap: a ratio above 1.0 is clamped, never honoured.
+  final ratio = hedgeRatio > 1.0 ? 1.0 : hedgeRatio;
+
+  final headroom = hostRemaining - liveHedge - inFlight;
+  if (headroom <= 0) return 0;
+
+  var wanted = hostRemaining * ratio;
+  if (wanted > headroom) wanted = headroom;
+
+  final normalized = normalizeVolume(wanted, volumeMin: volumeMin, volumeStep: volumeStep);
+  if (normalized < volumeMin) return 0;
+
+  final eps = volumeStep > 0 ? volumeStep * 0.5 : 1e-7;
+  if (liveHedge + inFlight + normalized > hostRemaining + eps) return 0;
+
+  return normalized;
+}
+
+/// Rounds a volume down to the broker's step. Down, never up: rounding up
+/// is how a hedge ends up larger than the thing it protects.
+double normalizeVolume(double volume, {required double volumeMin, required double volumeStep}) {
+  if (volume <= 0) return 0;
+  final step = volumeStep > 0 ? volumeStep : 0.01;
+  final steps = (volume / step).floor();
+  final rounded = steps * step;
+  // Guard the classic binary-float residue (0.1 + 0.2 territory) so a
+  // volume that is exactly on a step doesn't fall a step short.
+  final snapped = double.parse(rounded.toStringAsFixed(8));
+  if (snapped < volumeMin) return snapped;
+  return snapped;
+}
+
+/// How much of the live hedge must be closed because the host shrank below
+/// it -- the trader partial-closed by hand, leaving the pair momentarily
+/// net-reversed by an act that wasn't the EA's.
+///
+/// Returns 0 when the hedge is within the ceiling.
+double hedgeTrimLots({
+  required double hostRemaining,
+  required double liveHedge,
+  required double volumeStep,
+}) {
+  if (liveHedge <= 0) return 0;
+  final eps = volumeStep > 0 ? volumeStep * 0.5 : 1e-7;
+  if (liveHedge <= hostRemaining + eps) return 0;
+  return liveHedge - hostRemaining;
+}
+
+/// The stop price for a hedge leg, from a pip DISTANCE.
+///
+/// A distance rather than an absolute price is itself the safety property:
+/// it cannot land on the wrong side of an entry the caller cannot see. A
+/// BUY's stop sits below entry, a SELL's above.
+double hedgeStopPrice({
+  required double entry,
+  required double slPips,
+  required bool hedgeIsBuy,
+  required double pipSize,
+}) {
+  final distance = slPips.abs() * pipSize;
+  return hedgeIsBuy ? entry - distance : entry + distance;
+}
+
+/// The one number the exit and the abort both judge: everything banked so
+/// far plus everything still floating on both legs.
+double rescueNet({
+  required double bankedProfit,
+  required double hostFloating,
+  required double hedgeFloating,
+}) =>
+    bankedProfit + hostFloating + hedgeFloating;
+
+/// Whether the rescue has reached its target and should close both sides.
+bool shouldClose({required double net, required double netTarget}) => net >= netTarget;
+
+/// Whether the optional combined-loss abort has tripped.
+///
+/// [abortLossMoney] of 0 (the shipped default) means no automatic abort at
+/// all -- the trader is the only stop. This returns false in that case, and
+/// the UI is responsible for saying so rather than leaving it implied.
+bool shouldAbort({required double net, required double abortLossMoney}) {
+  if (abortLossMoney <= 0) return false;
+  return net <= -abortLossMoney;
+}
+
+/// Clamps a requested rescue config to what the EA will actually honour, so
+/// the confirm sheet shows the values that will really be used rather than
+/// the ones that were asked for.
+class RescueConfig {
+  const RescueConfig({
+    required this.hedgeRatio,
+    required this.hedgeSlPips,
+    required this.netTargetMoney,
+    required this.maxCycles,
+    required this.abortLossMoney,
+  });
+
+  final double hedgeRatio;
+  final double hedgeSlPips;
+  final double netTargetMoney;
+  final int maxCycles;
+  final double abortLossMoney;
+
+  /// Whether the EA will stop this rescue on its own, or whether the trader
+  /// is the only stop.
+  bool get hasAutomaticAbort => abortLossMoney > 0;
+}
+
+RescueConfig clampRescueConfig({
+  double hedgeRatio = 1.0,
+  double hedgeSlPips = 60,
+  double netTargetMoney = 0,
+  int maxCycles = 10,
+  double abortLossMoney = 0,
+  int maxCyclesCeiling = 10,
+}) {
+  return RescueConfig(
+    // Never above 1.0: a hedge larger than the position it protects would
+    // leave the pair net-reversed, which is the thing the ceiling exists to
+    // prevent.
+    hedgeRatio: hedgeRatio.clamp(0.01, 1.0).toDouble(),
+    // Never 0: a hedge without a stop is never submitted.
+    hedgeSlPips: hedgeSlPips < 1.0 ? 1.0 : hedgeSlPips,
+    // Deliberately unclamped, and may be negative: "get me out at -50
+    // instead of -200" is the honest and most achievable ask.
+    netTargetMoney: netTargetMoney,
+    maxCycles: maxCycles.clamp(1, maxCyclesCeiling),
+    abortLossMoney: abortLossMoney < 0 ? 0 : abortLossMoney,
+  );
+}

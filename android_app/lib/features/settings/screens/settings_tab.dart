@@ -71,6 +71,13 @@ class SettingsTab extends ConsumerWidget {
             value: flags.showPipsFields,
             onChanged: notifier.setShowPipsFields,
           ),
+          _FlagTile(
+            title: 'Rescue Hedge',
+            subtitle: 'Offer a hedge on hand-opened losing positions. A hedge does not reduce a loss '
+                '-- it freezes it, and costs spread, commission and swap to do so. Off by default.',
+            value: flags.showRescueHedge,
+            onChanged: notifier.setShowRescueHedge,
+          ),
           const Divider(height: 32),
           Text('Multi-Account', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),

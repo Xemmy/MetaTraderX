@@ -6,6 +6,7 @@ import 'emergency_halt.dart';
 import 'grid_cycle.dart';
 import 'market_regime.dart';
 import 'mtf_structure.dart';
+import 'rescue_status.dart';
 import 'strategy_recommendation.dart';
 import 'symbol_exposure.dart';
 import 'symbol_info.dart';
@@ -58,6 +59,8 @@ class AccountSnapshot {
     this.exposureBySymbol = const {},
     this.marginMode,
     this.hedgingSupported,
+    this.rescues = const [],
+    this.lastRescueRejection,
   });
 
   static const int maxRecentTradeUpdates = 50;
@@ -83,6 +86,22 @@ class AccountSnapshot {
   /// position instead of hedging it -- and firing one blind would do
   /// something other than what the button says.
   bool get canHedge => hedgingSupported == true;
+
+  /// Every Rescue Hedge currently running on this account.
+  final List<RescueEntry> rescues;
+
+  /// The most recent rescue the EA refused, so the reason can be shown
+  /// rather than leaving a button that appeared to do nothing.
+  final RescueRejectedPayload? lastRescueRejection;
+
+  /// The running rescue on this position, or null if it has none.
+  RescueEntry? rescueForTicket(int ticket) {
+    for (final rescue in rescues) {
+      if (rescue.hostTicket == ticket) return rescue;
+    }
+    return null;
+  }
+
   final double? balance;
   final double? equity;
   final double? spread;
@@ -251,6 +270,8 @@ class AccountSnapshot {
     String? brokerCompanyRaw,
     String? marginMode,
     bool? hedgingSupported,
+    List<RescueEntry>? rescues,
+    RescueRejectedPayload? lastRescueRejection,
     double? balance,
     double? equity,
     double? spread,
@@ -287,6 +308,8 @@ class AccountSnapshot {
       brokerCompanyRaw: brokerCompanyRaw ?? this.brokerCompanyRaw,
       marginMode: marginMode ?? this.marginMode,
       hedgingSupported: hedgingSupported ?? this.hedgingSupported,
+      rescues: rescues ?? this.rescues,
+      lastRescueRejection: lastRescueRejection ?? this.lastRescueRejection,
       balance: balance ?? this.balance,
       equity: equity ?? this.equity,
       spread: spread ?? this.spread,

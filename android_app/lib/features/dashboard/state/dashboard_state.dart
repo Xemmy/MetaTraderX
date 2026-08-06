@@ -6,6 +6,7 @@ import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/grid_cycle.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/models/mtf_structure.dart';
+import '../../../core/models/rescue_status.dart';
 import '../../../core/models/strategy_recommendation.dart';
 import '../../../core/models/symbol_exposure.dart';
 import '../../../core/models/symbol_info.dart';
@@ -113,6 +114,16 @@ class DashboardState {
   /// Whether a hedge can be opened on the selected account. Fails closed on
   /// an unknown margin mode -- see [AccountSnapshot.canHedge].
   bool get canHedge => _selected.canHedge;
+
+  /// Every Rescue Hedge currently running on the selected account.
+  List<RescueEntry> get rescues => _selected.rescues;
+
+  /// The most recent rescue the EA refused, with its reason.
+  RescueRejectedPayload? get lastRescueRejection => _selected.lastRescueRejection;
+
+  /// The running rescue on this position, or null if it has none.
+  RescueEntry? rescueForTicket(int ticket) => _selected.rescueForTicket(ticket);
+
   double? get balance => _selected.balance;
   double? get equity => _selected.equity;
   double? get spread => _selected.spread;

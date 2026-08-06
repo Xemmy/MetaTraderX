@@ -14,6 +14,7 @@ class FeatureFlags {
     this.enableTradeCopierBroadcast = false,
     this.showStructureMap = true,
     this.showPipsFields = true,
+    this.showRescueHedge = false,
   });
 
   /// Execution tab: the Price <-> Points calculator card.
@@ -60,6 +61,15 @@ class FeatureFlags {
   /// prices, so this is purely how much the ticket asks you to read.
   final bool showPipsFields;
 
+  /// Positions tab: the Rescue Hedge control on a hand-opened position.
+  ///
+  /// Defaults OFF, unlike every other flag here. A hedge does not reduce a
+  /// loss -- it freezes it, and costs spread, commission and swap to do so,
+  /// only improving if the market oscillates enough for the harvest cycles
+  /// to out-earn those costs. That is a sharp tool that should be opted
+  /// into deliberately rather than found by accident on a losing trade.
+  final bool showRescueHedge;
+
   FeatureFlags copyWith({
     bool? showPricePointsCalc,
     bool? showStrategyXMode,
@@ -70,6 +80,7 @@ class FeatureFlags {
     bool? enableTradeCopierBroadcast,
     bool? showStructureMap,
     bool? showPipsFields,
+    bool? showRescueHedge,
   }) {
     return FeatureFlags(
       showPricePointsCalc: showPricePointsCalc ?? this.showPricePointsCalc,
@@ -81,6 +92,7 @@ class FeatureFlags {
       enableTradeCopierBroadcast: enableTradeCopierBroadcast ?? this.enableTradeCopierBroadcast,
       showStructureMap: showStructureMap ?? this.showStructureMap,
       showPipsFields: showPipsFields ?? this.showPipsFields,
+      showRescueHedge: showRescueHedge ?? this.showRescueHedge,
     );
   }
 }

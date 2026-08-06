@@ -25,6 +25,8 @@ import '../../../core/models/message_type.dart';
 import '../../../core/models/modify_grid.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/mtf_structure.dart';
+import '../../../core/models/rescue_hedge.dart';
+import '../../../core/models/rescue_status.dart';
 import '../../../core/models/reset_zone.dart';
 import '../../../core/models/set_global_breakeven.dart';
 import '../../../core/models/set_grid_run_mode.dart';
@@ -272,6 +274,47 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   bool reducePosition({required int ticket, required double percent}) => _sendOrReportDisconnected(
         () => _webSocketService.sendReducePosition(
           ReducePositionPayload(ticket: ticket, percent: percent).toJson(),
+          accountId: state.selectedAccountId,
+        ),
+      );
+
+  /// Arms a Rescue Hedge on [ticket]: adopt the position, open an
+  /// opposite-side hedge against it, and work that hedge toward
+  /// [netTargetMoney].
+  ///
+  /// The EA re-checks the hedging-account requirement itself and answers
+  /// RESCUE_REJECTED if it fails, so a stale local [DashboardState.canHedge]
+  /// can never fire a command that would do something other than hedge.
+  bool armRescue({
+    required int ticket,
+    double? hedgeRatio,
+    double? hedgeSlPips,
+    double? netTargetMoney,
+    double? abortLossMoney,
+    int? maxCycles,
+  }) =>
+      _sendOrReportDisconnected(
+        () => _webSocketService.sendRescueHedge(
+          RescueHedgePayload(
+            mode: RescueMode.arm,
+            ticket: ticket,
+            hedgeRatio: hedgeRatio,
+            hedgeSlPips: hedgeSlPips,
+            netTargetMoney: netTargetMoney,
+            abortLossMoney: abortLossMoney,
+            maxCycles: maxCycles,
+          ).toJson(),
+          accountId: state.selectedAccountId,
+        ),
+      );
+
+  /// Ends a running rescue. [mode] picks which of the three endings --
+  /// leave everything open, close just the hedge, or close both sides --
+  /// because they differ enough that guessing would be guessing with the
+  /// trader's money.
+  bool endRescue({required int ticket, required RescueMode mode}) => _sendOrReportDisconnected(
+        () => _webSocketService.sendRescueHedge(
+          RescueHedgePayload(mode: mode, ticket: ticket).toJson(),
           accountId: state.selectedAccountId,
         ),
       );
@@ -828,6 +871,22 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
                 : cycles,
           );
         });
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.rescueStatus:
+        // Replaces wholesale rather than merging: the EA reports every
+        // running rescue in each frame, so a rescue that has ended is
+        // reported by its ABSENCE. Merging would leave finished rescues on
+        // screen forever.
+        final status = RescueStatusPayload.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(
+              rescues: status.rescues,
+              hedgingSupported: status.hedgingSupported,
+            ));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.rescueRejected:
+        // Surfaced rather than swallowed: the app's own hedging gate can
+        // only be as current as the last ACCOUNT_INFO it saw, so the EA's
+        // refusal is the authoritative one and the trader needs its reason.
+        final rejection = RescueRejectedPayload.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(lastRescueRejection: rejection));
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.gridWarning:
         // Price reached a parked grid's range but the trend re-check still
         // blocked activation -- attach the reason to the pending entry so

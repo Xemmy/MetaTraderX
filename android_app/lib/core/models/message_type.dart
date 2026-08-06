@@ -54,6 +54,18 @@ enum MessageType {
   /// triggering a redeploy.
   gridCycle('GRID_CYCLE'),
 
+  /// Rescue Hedge state, broadcast on the BASKET_STATUS cadence and again
+  /// on every state change (RescueHedge.mqh's SendRescueStatus). Carries
+  /// what each running rescue has banked, what is still floating on both
+  /// legs, and how far that is from the target.
+  rescueStatus('RESCUE_STATUS'),
+
+  /// A RESCUE_HEDGE the EA refused, with the reason -- a netting account, a
+  /// position already managed by the EA, no free slot, and so on. Surfaced
+  /// rather than swallowed, because the app's own gate can only be as
+  /// current as the last ACCOUNT_INFO it saw.
+  rescueRejected('RESCUE_REJECTED'),
+
   /// Bridge's point-to-point reply to a GET_REGIME_SNAPSHOT request (Smart
   /// Strategy Recommendation Engine) -- unlike every other value here it
   /// isn't an EA broadcast, it answers one request from this app.

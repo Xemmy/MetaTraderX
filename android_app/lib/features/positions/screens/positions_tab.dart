@@ -5,6 +5,8 @@ import '../../../core/models/basket_status.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/modify_grid.dart';
 import '../../../core/models/modify_sl_tp.dart';
+import '../../../core/models/rescue_hedge.dart';
+import '../../../core/models/rescue_status.dart';
 import '../../../core/models/reset_zone.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
@@ -164,7 +166,17 @@ class PositionsTab extends ConsumerWidget {
               truncated: state.basketStatus?.unmanagedTruncated ?? false,
             ),
             for (final position in unmanagedPositions)
-              _UnmanagedPositionCard(position: position),
+              _UnmanagedPositionCard(
+                position: position,
+                rescue: state.rescueForTicket(position.ticket),
+                canHedge: state.canHedge,
+                hedgeUnavailableReason: _hedgeUnavailableReason(state.marginMode),
+                showRescue: flags.showRescueHedge,
+                enabled: connected,
+                onReduce: (ticket, percent) => notifier.reducePosition(ticket: ticket, percent: percent),
+                onArmRescue: (ticket, target) => notifier.armRescue(ticket: ticket, netTargetMoney: target),
+                onEndRescue: (ticket, mode) => notifier.endRescue(ticket: ticket, mode: mode),
+              ),
           ],
         ],
       ),
@@ -219,16 +231,51 @@ class _UnmanagedSectionHeader extends StatelessWidget {
   }
 }
 
-/// A read-only card for a position the EA does not own.
+/// Why hedging is unavailable on this account, or null when it is fine.
+String _hedgeUnavailableReason(String? marginMode) {
+  switch (marginMode) {
+    case 'NETTING':
+      return 'This is a netting account: a sell against your buy would close '
+          'it, not hedge it. Use Reduce instead.';
+    case 'EXCHANGE':
+      return 'This is an exchange-mode account: it holds one net position per '
+          'symbol, so a hedge cannot sit alongside. Use Reduce instead.';
+    default:
+      return 'The account margin mode is unknown — update and restart the EA '
+          'so it can report whether hedging is supported.';
+  }
+}
+
+/// A card for a position the EA does not own.
 ///
-/// Deliberately offers none of the controls a managed position gets: the EA
-/// refuses CLOSE_POSITION, MODIFY_SL_TP and every basket command on a magic
-/// it does not own, so rendering those buttons here would promise an action
-/// that silently fails.
+/// Deliberately offers none of the controls a MANAGED position gets -- no
+/// Close, no Modify SL/TP, no Scale In -- because the EA refuses all three
+/// on a magic it does not own, and a button that silently fails is worse
+/// than no button. The two it does offer both work on an unowned ticket:
+/// Reduce, which the EA accepts on an adopted host, and Rescue, which is
+/// what does the adopting.
 class _UnmanagedPositionCard extends StatelessWidget {
-  const _UnmanagedPositionCard({required this.position});
+  const _UnmanagedPositionCard({
+    required this.position,
+    required this.rescue,
+    required this.canHedge,
+    required this.hedgeUnavailableReason,
+    required this.showRescue,
+    required this.enabled,
+    required this.onReduce,
+    required this.onArmRescue,
+    required this.onEndRescue,
+  });
 
   final BasketPosition position;
+  final RescueEntry? rescue;
+  final bool canHedge;
+  final String hedgeUnavailableReason;
+  final bool showRescue;
+  final bool enabled;
+  final void Function(int ticket, double percent) onReduce;
+  final void Function(int ticket, double netTargetMoney) onArmRescue;
+  final void Function(int ticket, RescueMode mode) onEndRescue;
 
   @override
   Widget build(BuildContext context) {
@@ -301,11 +348,336 @@ class _UnmanagedPositionCard extends StatelessWidget {
                   ),
                 ],
               ),
+              if (rescue != null) ...[
+                const Divider(height: 20),
+                _RescuePanel(
+                  rescue: rescue!,
+                  enabled: enabled,
+                  onEnd: (mode) => onEndRescue(position.ticket, mode),
+                ),
+              ] else ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: enabled ? () => _confirmReduce(context) : null,
+                      icon: const Icon(Icons.content_cut, size: 16),
+                      label: const Text('Reduce'),
+                    ),
+                    const SizedBox(width: 8),
+                    if (showRescue)
+                      Expanded(
+                        child: canHedge
+                            ? OutlinedButton.icon(
+                                onPressed: enabled ? () => _confirmRescue(context) : null,
+                                icon: const Icon(Icons.shield_outlined, size: 16),
+                                label: const Text('Rescue'),
+                              )
+                            // Disabled and RELABELLED rather than hidden, so
+                            // the reason is visible where the action would
+                            // have been rather than being silently absent.
+                            : Tooltip(
+                                message: hedgeUnavailableReason,
+                                child: OutlinedButton.icon(
+                                  onPressed: null,
+                                  icon: const Icon(Icons.shield_outlined, size: 16),
+                                  label: const Text('Rescue N/A'),
+                                ),
+                              ),
+                      ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
       ),
     );
+  }
+
+  Future<void> _confirmReduce(BuildContext context) async {
+    final volume = position.volume;
+    var percent = 50.0;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (builderContext, setDialogState) => AlertDialog(
+          title: const Text('Reduce position?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Closes part of ${position.symbol} #${position.ticket} at market, '
+                'right now. The rest keeps running.',
+              ),
+              const SizedBox(height: 16),
+              Text('Close ${percent.round()}%', style: Theme.of(builderContext).textTheme.titleMedium),
+              Slider(
+                value: percent,
+                min: 10,
+                max: 100,
+                divisions: 9,
+                label: '${percent.round()}%',
+                onChanged: (value) => setDialogState(() => percent = value),
+              ),
+              if (volume != null)
+                Text(
+                  'About ${(volume * percent / 100).toStringAsFixed(2)} of '
+                  '${volume.toStringAsFixed(2)} lots, leaving '
+                  '${(volume * (100 - percent) / 100).toStringAsFixed(2)}.',
+                  style: Theme.of(builderContext).textTheme.bodySmall,
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Reduce')),
+          ],
+        ),
+      ),
+    );
+    if (confirmed == true) onReduce(position.ticket, percent);
+  }
+
+  Future<void> _confirmRescue(BuildContext context) async {
+    final loss = position.floatingPnl + position.swap + position.commission;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        return AlertDialog(
+          title: const Text('Start a rescue hedge?'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // The two numbers, side by side, first. This is a choice
+                // between them -- not a promise of recovery.
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Loss now', style: theme.textTheme.labelSmall),
+                        Text(
+                          loss.toStringAsFixed(2),
+                          style: theme.textTheme.titleLarge?.copyWith(color: Colors.red.shade600),
+                        ),
+                      ],
+                    ),
+                    const Icon(Icons.arrow_forward, size: 18),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text('Target', style: theme.textTheme.labelSmall),
+                        Text('flat', style: theme.textTheme.titleLarge),
+                      ],
+                    ),
+                  ],
+                ),
+                const Divider(height: 24),
+                Text(
+                  'A hedge does not reduce this loss. It FREEZES it — and costs '
+                  'spread, a second commission, and swap on both legs to do so, '
+                  'so the number gets slightly worse straight away.',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'It only improves if price swings enough for the EA to bank '
+                  'profit from the hedge repeatedly. In a one-way trend it '
+                  'cannot work.',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.errorContainer.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.warning_amber_rounded, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'There is no automatic abort. The EA will keep working '
+                          'this until you stop it. You are the stop.',
+                          style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'It will open a ${position.direction == OrderSide.buy ? 'SELL' : 'BUY'} of '
+                  '${position.volume?.toStringAsFixed(2) ?? '?'} lots on ${position.symbol}, '
+                  'with a stop, and close both sides once they net back to flat.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Start rescue')),
+          ],
+        );
+      },
+    );
+    if (confirmed == true) onArmRescue(position.ticket, 0);
+  }
+}
+
+/// Live state of a running rescue, plus the only stop it has.
+class _RescuePanel extends StatelessWidget {
+  const _RescuePanel({required this.rescue, required this.enabled, required this.onEnd});
+
+  final RescueEntry rescue;
+  final bool enabled;
+  final void Function(RescueMode mode) onEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final progress = rescue.progress;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.shield, size: 16, color: theme.colorScheme.primary),
+            const SizedBox(width: 6),
+            Text(
+              'Rescue — ${rescue.state.name.toUpperCase()}',
+              style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            const Spacer(),
+            Text(
+              rescue.isFrozen ? 'hedged' : 'unhedged',
+              style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (progress != null) ...[
+          LinearProgressIndicator(value: progress),
+          const SizedBox(height: 8),
+        ],
+        Text(
+          'Started at ${rescue.baselineNet.toStringAsFixed(2)}  ·  '
+          'now ${rescue.net.toStringAsFixed(2)}  ·  '
+          'target ${rescue.netTarget.toStringAsFixed(2)}',
+          style: theme.textTheme.bodySmall,
+        ),
+        const SizedBox(height: 2),
+        Text(
+          'banked ${rescue.bankedProfit.toStringAsFixed(2)}  ·  '
+          '${rescue.cycles}/${rescue.maxCycles} cycles  ·  '
+          '${rescue.hedgesOpened} hedge(s) opened',
+          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          rescue.remaining > 0 ? '${rescue.remaining.toStringAsFixed(2)} still to earn' : 'target reached',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: rescue.remaining > 0 ? theme.colorScheme.onSurfaceVariant : Colors.green.shade600,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: enabled ? () => _confirmEnd(context) : null,
+                icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                label: const Text('Stop rescue'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            const FeatureInfoIcon(
+              title: 'Rescue Hedge',
+              explanation:
+                  'The EA has opened a position on the opposite side of your trade, so the '
+                  'two together stop moving — your loss is frozen rather than growing.\n\n'
+                  'As price moves in the hedge\'s favour, the hedge\'s trailing stop follows '
+                  'it. When price turns back, that stop takes the hedge out at a profit, and '
+                  'the EA banks it. If price then moves against you again, it opens a fresh '
+                  'hedge. Each round adds to "banked".\n\n'
+                  'Once banked profit plus what both sides are floating reaches the target, '
+                  'both positions close and you are out.\n\n'
+                  'What this costs: spread and commission on every hedge it opens, plus swap '
+                  'on both legs overnight. In a market that only trends one way, the rounds '
+                  'never come and those costs are all you get.',
+              example:
+                  'Hand-opened BUY 0.5 gold, floating -200. The EA sells 0.5 gold, freezing '
+                  'the pair. Price falls another 80, the hedge\'s stop trails down behind it, '
+                  'price bounces and the stop banks +75. Now the buy is recovering on its own '
+                  'and 75 is already banked. Repeat until banked plus floating reaches 0, '
+                  'then both close.',
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Future<void> _confirmEnd(BuildContext context) async {
+    // Three genuinely different endings, so the trader picks rather than the
+    // app guessing which one "cancel" meant.
+    final mode = await showDialog<RescueMode>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Stop the rescue how?'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(dialogContext).pop(RescueMode.flattenHedge),
+            child: const ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Close the hedge only'),
+              subtitle: Text(
+                'Puts you back exactly where you were before the rescue: your '
+                'original position, unhedged and free to move again.',
+              ),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(dialogContext).pop(RescueMode.flattenBoth),
+            child: const ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Close both sides'),
+              subtitle: Text('Takes the loss as it stands right now and leaves you flat.'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(dialogContext).pop(RescueMode.release),
+            child: const ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Just stop managing'),
+              subtitle: Text(
+                'Leaves BOTH positions open with nothing watching them. The '
+                'hedge keeps its stop but nobody will harvest or re-open it.',
+              ),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Center(child: Text('Cancel')),
+          ),
+        ],
+      ),
+    );
+    if (mode != null) onEnd(mode);
   }
 }
 
