@@ -16,6 +16,8 @@ import { panicBreakevenSchema } from "./panicBreakeven.schema";
 import { setBasketTargetSchema } from "./setBasketTarget.schema";
 import { setBasketEquityTrailSchema } from "./setBasketEquityTrail.schema";
 import { scaleOutSchema } from "./scaleOut.schema";
+import { reducePositionSchema } from "./reducePosition.schema";
+import { rescueHedgeSchema } from "./rescueHedge.schema";
 import { setTimeExitRuleSchema } from "./setTimeExitRule.schema";
 import { modifySlTpSchema } from "./modifySlTp.schema";
 import { modifyGridSchema } from "./modifyGrid.schema";
@@ -62,6 +64,8 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   SET_BASKET_TARGET: ajv.compile(setBasketTargetSchema),
   SET_BASKET_EQUITY_TRAIL: ajv.compile(setBasketEquityTrailSchema),
   SCALE_OUT: ajv.compile(scaleOutSchema),
+  REDUCE_POSITION: ajv.compile(reducePositionSchema),
+  RESCUE_HEDGE: ajv.compile(rescueHedgeSchema),
   SET_TIME_EXIT_RULE: ajv.compile(setTimeExitRuleSchema),
   MODIFY_SL_TP: ajv.compile(modifySlTpSchema),
   MODIFY_GRID: ajv.compile(modifyGridSchema),

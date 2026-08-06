@@ -1,0 +1,1302 @@
+//+------------------------------------------------------------------+
+//|                                                  RescueHedge.mqh |
+//|                                          Trade Manager Ecosystem |
+//+------------------------------------------------------------------+
+//
+// RESCUE_HEDGE handling for BridgeEA.mq5: freezes a losing position by
+// opening an opposite-side hedge against it, then works that hedge to bank
+// realized profit against the frozen loss until the pair nets back to a
+// target.
+//
+// ============================ READ THIS FIRST =========================
+//
+// A hedge does NOT reduce a loss. The moment it fills, the combined P&L is
+// FROZEN at roughly where it already was, minus the entry spread, minus
+// commission on the second leg, and minus both legs' swap for as long as
+// they stay open. On XAUUSD both legs typically carry negative swap, so a
+// frozen pair bleeds carry every night. The number gets strictly worse at
+// the instant of hedging, and only improves if the harvest cycles bank more
+// than the costs -- which requires the market to OSCILLATE. In a one-way
+// trend this cannot work, and the per-cycle cost is a guaranteed drag.
+//
+// This file therefore never uses the word "reduce" toward the trader, and
+// the app's confirm sheet shows the current loss beside the target so the
+// choice is between two numbers rather than a promise.
+//
+// ========================= THE OWNERSHIP EXCEPTION ====================
+//
+// mt5_ea/README.md and BasketManager.mqh state the rule absolutely: this EA
+// never touches a position or pending order it does not own, even under
+// NUKE_ALL. RescueCloseHost below is the ONE documented exception, and it is
+// gated on two conditions asserted inside it:
+//
+//    1. the ticket is exactly the host this rescue slot adopted, and
+//    2. the slot is in RESCUE_CLOSING.
+//
+// Nothing else in this codebase may close a position it does not own. If a
+// second such path is ever needed, it belongs here, beside this comment,
+// with its own gates -- not scattered.
+//
+// ============================ THE GUARDRAILS ==========================
+//
+// The trader chose "no automatic abort", so the safety must be structural
+// rather than a backstop. Every hedge submit passes these checks first, each
+// implemented as a `bool RescueCheck*(..., string &reason)` that returns
+// false with a human reason rather than as a comment:
+//
+//   G1  live hedge volume + in-flight + proposed <= host remaining volume.
+//       The pair is at worst FLAT, never net-reversed. Volumes are read LIVE
+//       from the terminal every time, never from cached struct fields, so a
+//       dropped OnTradeTransaction can corrupt reporting but never the
+//       ceiling.
+//   G2  the hedge side is DERIVED from the host, never supplied. There is no
+//       `side` field in the wire payload and no code path here that submits
+//       an order on the host's own side. The EA never averages down.
+//   G3  every hedge leg carries a stop loss, from a pip DISTANCE (which
+//       cannot land on the wrong side of entry) and checked against
+//       SYMBOL_TRADE_STOPS_LEVEL. req.sl is never 0. There is no
+//       widen-the-stop path anywhere in this file.
+//   G4  hard caps on harvest cycles and on total hedges opened, both clamped
+//       EA-side against input ceilings regardless of what the payload asked.
+//   G5  optional hard abort on combined loss (InpRescueMaxLossMoney, 0 =
+//       disabled, which is the shipped default per the trader's choice).
+//   G6  at most ONE live hedge position per rescue. That single design
+//       choice is what makes G1 trivially enforceable.
+//   G7  the host's identity is re-verified every pass. Gone, or mutated
+//       (ticket reuse, netting merge, direction flip) -> unwind. Shrunk
+//       below the live hedge (trader partial-closed by hand) -> trim the
+//       hedge immediately, because the pair is momentarily net-reversed by
+//       an act that wasn't ours.
+//   G8  g_emergencyHalt and MQL_TRADE_ALLOWED block every submit, matching
+//       HandleReverseAll's stance.
+//   G9  margin: OrderCalcMargin must fit inside free margin *
+//       InpRescueMaxMarginFraction. A hedged pair is NOT margin-free at many
+//       brokers, and if free margin runs out mid-rescue the broker stops out
+//       the LOSING leg first -- that is the host -- leaving a naked hedge
+//       running in the trader's face. Hence a fraction, not all of it.
+//   G10 hedging accounts only. On NETTING/EXCHANGE an opposite-side order
+//       reduces the position instead of hedging it, so there is no honest
+//       automatic behaviour: refuse, and tell the app why.
+//   G11 one rescue per host ticket, at most InpRescueMaxConcurrent total.
+//   G12 adoption scope: an EA-owned host is refused (two systems on one
+//       position is how orders fight), and a foreign EA's position is
+//       refused unless InpRescueAdoptForeignMagic is explicitly on. The
+//       default accepts only magic == 0, i.e. genuinely hand-opened.
+//
+// ============================== THE LOOP ==============================
+//
+// Worked through the case this was built for: a hand-opened BUY 0.5 XAUUSD
+// sitting at -$200.
+//
+//   1. ARM       adopt the host, record baseline. No order yet.
+//   2. FREEZE    open SELL 0.5 with a stop, arm the Chandelier trail on it.
+//                The pair is flat; further downside costs nothing.
+//   3. HARVEST   price keeps falling, the hedge profits, its trail follows
+//                it down. Price bounces, the trail takes the hedge out at a
+//                profit, and that lands in realizedHedgePnl. THIS is the
+//                "closes parts of positions" the trader asked for -- the
+//                trail does the timing rather than a fixed step.
+//   4. RECOVER   unhedged now, but price is rising, so the BUY recovers on
+//                its own. If price instead turns back down past the re-hedge
+//                distance, open a fresh hedge and return to step 2.
+//   5. EXIT      when banked + host floating + hedge floating >= the target
+//                (0 = flat), close both sides. The -$200 is worked back to
+//                roughly nothing.
+//
+// Detection runs on OnTick (RescueHedgeFastUpdate) for the attached chart
+// symbol; settlement, timeouts and retries run on OnTimer
+// (RescueHedgeUpdate). Same split, and the same reasoning, as
+// GridProfitFastUpdate / GridProfitUpdate in StrategyXGrid.mqh: a threshold
+// crossing on gold must not be noticed up to InpChandelierCheckSec late,
+// but re-issuing closes at tick rate would be a close-request storm.
+//
+// Fills are confirmed POSITIVELY, through OnTradeTransaction. This file
+// deliberately does NOT use `!OrderSelect(ticket)` as proof that something
+// was cancelled -- an order also leaves the active list when it FILLS, and
+// GridResizeQueueUpdate (StrategyXGrid.mqh) has a confirmed bug from exactly
+// that conflation. Absence is not confirmation.
+//
+// Wire format (matches vps_bridge/src/schemas/rescueHedge.schema.ts):
+//   {"type":"RESCUE_HEDGE","payload":{"mode":"ARM"|"RELEASE"|"FLATTEN_HEDGE"
+//    |"FLATTEN_BOTH","ticket":N,"rescueId":"...","hedgeRatio":N,
+//    "triggerPips":N,"hedgeSlPips":N,"harvestMoney":N,"netTargetMoney":N,
+//    "maxCycles":N,"abortLossMoney":N}}
+// Note what is ABSENT and why: no `side` (derived, G2), no `volume`
+// (derived and ceilinged, G1), no absolute SL price (a distance cannot land
+// on the wrong side of entry, G3).
+//
+// Relies on helpers defined in BridgeEA.mq5: IsOurMagic, IsHedgingAccount,
+// NormalizeVolume, NormalizePrice, GetFillingMode, PipsToPoints,
+// GetPositionCommission, RecordPendingEntrySubmit, RecordPendingCloseSubmit,
+// ArmTrailingForDeploy, SendLine, BuildEnvelope, JsonEscape, EALog,
+// EpochMillis; and ReducePositionByTicket from BasketManager.mqh. MQL5
+// resolves these across the single compilation unit regardless of include
+// order, the same way BasketManager.mqh already calls IsOurMagic.
+//+------------------------------------------------------------------+
+
+input group "=== Rescue Hedge ==="
+input int    InpRescueMagicOffset       = 1700000; // offset added to InpMagicBase; must stay above InpEnvelopesMagicOffset (see StrategyEnvelopes.mqh's band table)
+input int    InpRescueMaxConcurrent     = 2;       // how many rescues may run at once
+input double InpRescueDefaultHedgeRatio = 1.0;     // hedge size as a fraction of the host's volume (1.0 = full freeze); hard-capped at 1.0
+input double InpRescueDefaultHedgeSlPips= 60.0;    // stop distance for each hedge leg, in pips -- never 0, a hedge without a stop is refused
+input double InpRescueDefaultHarvest    = 25.0;    // account-currency profit at which a hedge leg is considered worth banking
+input double InpRescueRehedgePips       = 30.0;    // how far price must move back against the host before re-hedging
+input int    InpRescueMaxCyclesCeiling  = 10;      // hard ceiling on harvest cycles, whatever the payload asks for
+input int    InpRescueMaxHedgesCeiling  = 12;      // hard ceiling on hedges opened per rescue (a stopped-out hedge spends one of these but not a cycle)
+input double InpRescueMaxLossMoney      = 0.0;     // combined-loss abort in account currency; 0 = DISABLED (no automatic abort -- you are the stop)
+input double InpRescueMaxMarginFraction = 0.5;     // a hedge may use at most this fraction of free margin
+input int    InpRescueSubmitTimeoutMs   = 10000;   // give up waiting for a hedge fill confirmation after this long
+input int    InpRescueCloseTimeoutSec   = 60;      // stop retrying a rescue's flatten after this long
+input int    InpRescueMaxFailedSubmits  = 3;       // abort the rescue after this many failed hedge submits
+input bool   InpRescueAdoptForeignMagic = false;   // allow rescuing a position owned by a DIFFERENT EA (default: only hand-opened, magic 0)
+
+//+------------------------------------------------------------------+
+//| State                                                             |
+//+------------------------------------------------------------------+
+enum ENUM_RESCUE_STATE
+{
+   RESCUE_IDLE          = 0, // slot free
+   RESCUE_ARMED         = 1, // host adopted, watching; no hedge live
+   RESCUE_HEDGE_PENDING = 2, // hedge submitted async, awaiting confirmation
+   RESCUE_HEDGE_OPEN    = 3, // hedge live; watching for harvest / target / abort
+   RESCUE_CLOSING       = 4, // flatten ordered; straggler retries happen here
+   RESCUE_ABORTED       = 5, // terminal: gave up, hedge flattened
+   RESCUE_DONE          = 6  // terminal: net target reached, both sides flat
+};
+
+// Why a rescue ended, for the log and the app.
+#define RESCUE_END_NONE           0
+#define RESCUE_END_TARGET         1
+#define RESCUE_END_LOSS_ABORT     2
+#define RESCUE_END_HOST_VANISHED  3
+#define RESCUE_END_HOST_MUTATED   4
+#define RESCUE_END_SUBMIT_FAILED  5
+#define RESCUE_END_CLOSE_TIMEOUT  6
+#define RESCUE_END_KILL_SWITCH    7
+#define RESCUE_END_USER           8
+#define RESCUE_END_BUDGET_SPENT   9
+
+struct RescueSlot
+{
+   bool     active;
+   int      slotIdx;             // encodes the magic
+   string   rescueId;            // wire id; also the Chandelier trail key
+   ulong    hostTicket;
+   long     hostMagic;           // at adoption (0 = hand-opened); re-verified each pass
+   string   symbol;
+   bool     hostIsBuy;
+   double   hostVolumeAtArm;
+   double   hostOpenPrice;
+   double   baselineNet;         // combined P&L at arm time, for reporting
+
+   ENUM_RESCUE_STATE state;
+   ulong    hedgeTicket;         // 0 when no hedge is live
+   double   hedgeInFlight;       // submitted but unconfirmed; counts against G1
+   uint     submitTick;          // GetTickCount() at submit, for the timeout
+   double   lastHedgeExitPrice;  // where the last hedge closed, for the re-hedge distance
+
+   double   realizedHedgePnl;    // banked deals: profit + commission + swap
+   int      cyclesDone;
+   int      hedgesOpened;
+   int      failedSubmits;
+
+   // Per-rescue config, all clamped at parse time against the input ceilings.
+   double   hedgeRatio;
+   double   hedgeSlPips;
+   double   harvestMoney;
+   double   netTargetMoney;
+   double   abortLossMoney;
+   int      maxCycles;
+
+   datetime armedAt;
+   datetime closeStartedAt;
+   int      endReason;
+};
+RescueSlot g_rescues[];
+
+//+------------------------------------------------------------------+
+//| Magic band. One magic per SLOT, not per leg -- only one hedge is  |
+//| ever live per rescue (G6), which is what makes the volume ceiling |
+//| a single comparison rather than a sweep.                          |
+//+------------------------------------------------------------------+
+long MagicForRescue(int slotIdx)
+{
+   return InpMagicBase + InpRescueMagicOffset + slotIdx;
+}
+
+bool IsRescueMagic(long magic)
+{
+   return IsOurMagic(magic) && (magic - InpMagicBase) >= InpRescueMagicOffset;
+}
+
+int ParseRescueSlotIdx(long magic)
+{
+   return (int)(magic - InpMagicBase - InpRescueMagicOffset);
+}
+
+//+------------------------------------------------------------------+
+//| Registry lookups                                                  |
+//+------------------------------------------------------------------+
+int FindRescueByHostTicket(ulong ticket)
+{
+   for(int i = 0; i < ArraySize(g_rescues); i++)
+      if(g_rescues[i].active && g_rescues[i].hostTicket == ticket)
+         return i;
+   return -1;
+}
+
+int FindRescueBySlotIdx(int slotIdx)
+{
+   for(int i = 0; i < ArraySize(g_rescues); i++)
+      if(g_rescues[i].active && g_rescues[i].slotIdx == slotIdx)
+         return i;
+   return -1;
+}
+
+int CountActiveRescues()
+{
+   int n = 0;
+   for(int i = 0; i < ArraySize(g_rescues); i++)
+      if(g_rescues[i].active)
+         n++;
+   return n;
+}
+
+// Whether this ticket is an adopted rescue host. REDUCE_POSITION consults
+// this to decide whether the trader has authorised the EA to act on a
+// position it does not own.
+bool IsRescueAdoptedTicket(ulong ticket)
+{
+   return FindRescueByHostTicket(ticket) >= 0;
+}
+
+// The lowest slot index not currently in use, or -1 when full.
+int AllocateRescueSlot()
+{
+   if(CountActiveRescues() >= InpRescueMaxConcurrent)
+      return -1;
+   for(int idx = 0; idx < InpRescueMaxConcurrent; idx++)
+      if(FindRescueBySlotIdx(idx) < 0)
+         return idx;
+   return -1;
+}
+
+int AppendRescueSlot()
+{
+   // Reuse a retired entry before growing the array, so a long session of
+   // arm/finish cycles doesn't leak entries.
+   for(int i = 0; i < ArraySize(g_rescues); i++)
+      if(!g_rescues[i].active)
+         return i;
+   int n = ArraySize(g_rescues);
+   ArrayResize(g_rescues, n + 1);
+   return n;
+}
+
+//+------------------------------------------------------------------+
+//| Live measurement. Every one of these reads the TERMINAL, never a   |
+//| cached struct field -- the guardrails are only as trustworthy as   |
+//| the numbers they compare, and OnTradeTransaction can be dropped    |
+//| under load.                                                        |
+//+------------------------------------------------------------------+
+double RescueHostVolume(int ri)
+{
+   if(!PositionSelectByTicket(g_rescues[ri].hostTicket))
+      return 0;
+   return PositionGetDouble(POSITION_VOLUME);
+}
+
+double RescueHedgeVolume(int ri)
+{
+   if(g_rescues[ri].hedgeTicket == 0)
+      return 0;
+   if(!PositionSelectByTicket(g_rescues[ri].hedgeTicket))
+      return 0;
+   return PositionGetDouble(POSITION_VOLUME);
+}
+
+// Profit + swap + commission -- the same accounting ComputeBasketFloatingProfit
+// uses, so this number and the app's never disagree.
+double RescuePositionNet(ulong ticket)
+{
+   if(ticket == 0 || !PositionSelectByTicket(ticket))
+      return 0;
+   return PositionGetDouble(POSITION_PROFIT)
+        + PositionGetDouble(POSITION_SWAP)
+        + GetPositionCommission(ticket);
+}
+
+double RescueHostFloating(int ri)  { return RescuePositionNet(g_rescues[ri].hostTicket);  }
+double RescueHedgeFloating(int ri) { return RescuePositionNet(g_rescues[ri].hedgeTicket); }
+
+// The one number the exit and the abort both judge: everything banked so
+// far, plus everything still floating on both legs.
+double RescueNetPnl(int ri)
+{
+   return g_rescues[ri].realizedHedgePnl + RescueHostFloating(ri) + RescueHedgeFloating(ri);
+}
+
+//+------------------------------------------------------------------+
+//| Guardrails (see this file's header for what each one defends)     |
+//+------------------------------------------------------------------+
+
+// G10
+bool RescueCheckAccountMode(string &reason)
+{
+   if(IsHedgingAccount())
+      return true;
+   reason = StringFormat("account margin mode is %s, not HEDGING - an opposite-side order here would CLOSE the position, not hedge it",
+                          AccountMarginModeName());
+   return false;
+}
+
+// G8
+bool RescueCheckTradingAllowed(string &reason)
+{
+   if(g_emergencyHalt)
+   {
+      reason = "the equity kill-switch has tripped";
+      return false;
+   }
+   if(!MQLInfoInteger(MQL_TRADE_ALLOWED) || !TerminalInfoInteger(TERMINAL_TRADE_ALLOWED))
+   {
+      reason = "AutoTrading is disabled";
+      return false;
+   }
+   return true;
+}
+
+// G12 + G11
+bool RescueCheckAdoptable(ulong ticket, string &reason)
+{
+   if(!PositionSelectByTicket(ticket))
+   {
+      reason = "no such open position";
+      return false;
+   }
+   long magic = (long)PositionGetInteger(POSITION_MAGIC);
+   if(IsOurMagic(magic))
+   {
+      reason = StringFormat("position #%I64u is already managed by this EA (magic %d) - rescuing it would put two systems on one position",
+                             ticket, magic);
+      return false;
+   }
+   if(magic != 0 && !InpRescueAdoptForeignMagic)
+   {
+      reason = StringFormat("position #%I64u belongs to another EA (magic %d); set InpRescueAdoptForeignMagic to allow adopting it",
+                             ticket, magic);
+      return false;
+   }
+   if(FindRescueByHostTicket(ticket) >= 0)
+   {
+      reason = StringFormat("position #%I64u already has a rescue running", ticket);
+      return false;
+   }
+   if(CountActiveRescues() >= InpRescueMaxConcurrent)
+   {
+      reason = StringFormat("already running %d rescue(s), the configured maximum", InpRescueMaxConcurrent);
+      return false;
+   }
+   return true;
+}
+
+// G1 -- the anti-reversal invariant. `proposed` is the volume about to be
+// submitted. Everything is read live; the in-flight amount is inside the
+// sum so an async double-submit cannot slip past.
+bool RescueCheckHedgeVolume(int ri, double proposed, string &reason)
+{
+   double step       = SymbolInfoDouble(g_rescues[ri].symbol, SYMBOL_VOLUME_STEP);
+   double eps        = (step > 0) ? step * 0.5 : 0.0000001;
+   double hostRemain = RescueHostVolume(ri);
+   double liveHedge  = RescueHedgeVolume(ri);
+   double after      = liveHedge + g_rescues[ri].hedgeInFlight + proposed;
+
+   if(hostRemain <= 0)
+   {
+      reason = "the host position is gone";
+      return false;
+   }
+   if(proposed <= 0)
+   {
+      reason = "the proposed hedge volume is zero";
+      return false;
+   }
+   if(after > hostRemain + eps)
+   {
+      reason = StringFormat("hedging %.2f would take the hedge to %.2f against a host of %.2f - that would leave the pair net-reversed",
+                             proposed, after, hostRemain);
+      return false;
+   }
+   return true;
+}
+
+// G3
+bool RescueCheckHedgeSl(int ri, double entry, double sl, bool hedgeIsBuy, string &reason)
+{
+   if(sl <= 0)
+   {
+      reason = "a hedge without a stop loss is never submitted";
+      return false;
+   }
+   // A BUY's stop sits below entry, a SELL's above. hedgeSlPips is a
+   // distance, so this can only fail on a nonsense input, but it is the
+   // cheapest possible check against the most expensive possible mistake.
+   if(hedgeIsBuy && sl >= entry)
+   {
+      reason = StringFormat("a BUY hedge's stop (%s) must sit below its entry (%s)",
+                             DoubleToString(sl, 5), DoubleToString(entry, 5));
+      return false;
+   }
+   if(!hedgeIsBuy && sl <= entry)
+   {
+      reason = StringFormat("a SELL hedge's stop (%s) must sit above its entry (%s)",
+                             DoubleToString(sl, 5), DoubleToString(entry, 5));
+      return false;
+   }
+
+   long   stopsLevel = SymbolInfoInteger(g_rescues[ri].symbol, SYMBOL_TRADE_STOPS_LEVEL);
+   double point      = SymbolInfoDouble(g_rescues[ri].symbol, SYMBOL_POINT);
+   if(stopsLevel > 0 && point > 0 && MathAbs(entry - sl) < stopsLevel * point)
+   {
+      reason = StringFormat("the stop is inside the broker's minimum stop distance (%d points)", (int)stopsLevel);
+      return false;
+   }
+   return true;
+}
+
+// G4
+bool RescueCheckCycleBudget(int ri, string &reason)
+{
+   if(g_rescues[ri].cyclesDone >= g_rescues[ri].maxCycles)
+   {
+      reason = StringFormat("all %d harvest cycle(s) have been spent", g_rescues[ri].maxCycles);
+      return false;
+   }
+   if(g_rescues[ri].hedgesOpened >= InpRescueMaxHedgesCeiling)
+   {
+      reason = StringFormat("all %d hedge(s) allowed for one rescue have been opened", InpRescueMaxHedgesCeiling);
+      return false;
+   }
+   return true;
+}
+
+// G9
+bool RescueCheckMargin(int ri, double volume, bool hedgeIsBuy, double price, string &reason)
+{
+   double margin = 0;
+   ENUM_ORDER_TYPE type = hedgeIsBuy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   if(!OrderCalcMargin(type, g_rescues[ri].symbol, volume, price, margin))
+      return true; // can't compute it -- fail open, same stance the bridge's guards take
+
+   double freeMargin = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
+   double allowed    = freeMargin * InpRescueMaxMarginFraction;
+   if(margin > allowed)
+   {
+      reason = StringFormat("the hedge needs %.2f margin but only %.2f of the %.2f free is allowed for it - if free margin runs out mid-rescue the broker stops out the LOSING leg first, which is your position, leaving the hedge naked",
+                             margin, allowed, freeMargin);
+      return false;
+   }
+   return true;
+}
+
+// G5. Returns a RESCUE_END_* reason, or RESCUE_END_NONE to carry on.
+int RescueCheckAbort(int ri)
+{
+   if(g_emergencyHalt)
+      return RESCUE_END_KILL_SWITCH;
+   if(g_rescues[ri].abortLossMoney > 0 && RescueNetPnl(ri) <= -g_rescues[ri].abortLossMoney)
+      return RESCUE_END_LOSS_ABORT;
+   return RESCUE_END_NONE;
+}
+
+//+------------------------------------------------------------------+
+//| Actions                                                           |
+//+------------------------------------------------------------------+
+
+// Opens the hedge: opposite side, at most the host's remaining volume, with
+// a stop. Every guardrail that can refuse a hedge is checked here, in one
+// place, before anything reaches the broker.
+bool RescueSubmitHedge(int ri)
+{
+   string reason = "";
+
+   if(!RescueCheckTradingAllowed(reason) ||
+      !RescueCheckAccountMode(reason)    ||
+      !RescueCheckCycleBudget(ri, reason))
+   {
+      EALog(StringFormat("BridgeEA: rescue %s - hedge not opened: %s", g_rescues[ri].rescueId, reason));
+      return false;
+   }
+
+   // G6: one live hedge at a time, in-flight included.
+   if(g_rescues[ri].hedgeTicket != 0 || g_rescues[ri].hedgeInFlight > 0)
+      return false;
+
+   string symbol = g_rescues[ri].symbol;
+   MqlTick tick;
+   if(!SymbolInfoTick(symbol, tick))
+   {
+      EALog(StringFormat("BridgeEA: rescue %s - hedge not opened: no tick data for %s", g_rescues[ri].rescueId, symbol));
+      return false;
+   }
+
+   // G2: the side is DERIVED. There is no path here that trades the host's
+   // own side, which is what makes averaging down structurally impossible.
+   bool hedgeIsBuy = !g_rescues[ri].hostIsBuy;
+
+   double hostRemain = RescueHostVolume(ri);
+   double wanted     = NormalizeVolume(symbol, hostRemain * g_rescues[ri].hedgeRatio);
+
+   // ScaleOutAll's broker-minimum fallback is deliberately NOT used here.
+   // Rounding a sub-minimum hedge UP to SYMBOL_VOLUME_MIN would breach G1
+   // whenever the minimum exceeds what remains of the host, flipping the
+   // pair net-reversed -- the precise outcome the ceiling exists to prevent.
+   // Refusing to hedge is the correct answer to "this position is too small
+   // to hedge".
+   double minVol = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+   if(wanted <= 0 || wanted < minVol)
+   {
+      EALog(StringFormat("BridgeEA: rescue %s - hedge not opened: %.2f lots is below the broker minimum %.2f for %s, and rounding UP would make the hedge bigger than the position it is protecting",
+                          g_rescues[ri].rescueId, wanted, minVol, symbol));
+      return false;
+   }
+
+   if(!RescueCheckHedgeVolume(ri, wanted, reason))
+   {
+      EALog(StringFormat("BridgeEA: rescue %s - hedge not opened: %s", g_rescues[ri].rescueId, reason));
+      return false;
+   }
+
+   double entry = hedgeIsBuy ? tick.ask : tick.bid;
+   double slDistance = PipsToPoints(symbol, g_rescues[ri].hedgeSlPips) * SymbolInfoDouble(symbol, SYMBOL_POINT);
+   double sl = NormalizePrice(symbol, hedgeIsBuy ? entry - slDistance : entry + slDistance);
+
+   if(!RescueCheckHedgeSl(ri, entry, sl, hedgeIsBuy, reason) ||
+      !RescueCheckMargin(ri, wanted, hedgeIsBuy, entry, reason))
+   {
+      EALog(StringFormat("BridgeEA: rescue %s - hedge not opened: %s", g_rescues[ri].rescueId, reason));
+      return false;
+   }
+
+   MqlTradeRequest req;
+   MqlTradeResult  res;
+   ZeroMemory(req);
+   ZeroMemory(res);
+   req.action       = TRADE_ACTION_DEAL;
+   req.symbol       = symbol;
+   req.volume       = wanted;
+   req.type         = hedgeIsBuy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   req.price        = entry;
+   req.sl           = sl; // G3: never 0
+   req.deviation    = PipsToPoints(symbol, InpSlippagePips);
+   req.magic        = (ulong)MagicForRescue(g_rescues[ri].slotIdx);
+   req.type_filling = GetFillingMode(symbol);
+   string tag       = StringFormat("Rescue-%d", g_rescues[ri].slotIdx);
+   req.comment      = StringSubstr(tag, 0, MathMin(31, StringLen(tag)));
+
+   // Reserve against the ceiling BEFORE sending: if the fill beats
+   // OrderSendAsync's return, G1 is already defending the reserved amount.
+   g_rescues[ri].hedgeInFlight = wanted;
+   g_rescues[ri].submitTick    = GetTickCount();
+   g_rescues[ri].state         = RESCUE_HEDGE_PENDING;
+
+   RecordPendingEntrySubmit((long)req.magic, GetTickCount());
+
+   if(!OrderSendAsync(req, res))
+   {
+      g_rescues[ri].hedgeInFlight = 0;
+      g_rescues[ri].state         = RESCUE_ARMED;
+      g_rescues[ri].failedSubmits++;
+      EALog(StringFormat("BridgeEA: rescue %s - hedge submit FAILED, err=%d retcode=%d (%d/%d)",
+                          g_rescues[ri].rescueId, GetLastError(), res.retcode,
+                          g_rescues[ri].failedSubmits, InpRescueMaxFailedSubmits));
+      return false;
+   }
+
+   g_rescues[ri].hedgesOpened++;
+   PrintFormat("BridgeEA: rescue %s - hedging %.2f %s %s against #%I64u, stop %s (host floating %.2f)",
+               g_rescues[ri].rescueId, wanted, hedgeIsBuy ? "BUY" : "SELL", symbol,
+               g_rescues[ri].hostTicket,
+               DoubleToString(sl, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)),
+               RescueHostFloating(ri));
+   return true;
+}
+
+// Closes the live hedge in full. Used by the exit, the abort and the trim.
+bool RescueCloseHedge(int ri)
+{
+   if(g_rescues[ri].hedgeTicket == 0)
+      return false;
+   return ReducePositionByTicket(g_rescues[ri].hedgeTicket, 100.0, "RESCUE hedge close");
+}
+
+// G7's remedy: the trader partial-closed the host by hand and the hedge is
+// now bigger than what it protects, i.e. the pair is net-reversed by an act
+// that wasn't ours. Trim the hedge back to the host's remaining size.
+bool RescueTrimHedgeToCeiling(int ri)
+{
+   double hostRemain = RescueHostVolume(ri);
+   double liveHedge  = RescueHedgeVolume(ri);
+   if(liveHedge <= 0)
+      return false;
+
+   double step = SymbolInfoDouble(g_rescues[ri].symbol, SYMBOL_VOLUME_STEP);
+   double eps  = (step > 0) ? step * 0.5 : 0.0000001;
+   if(liveHedge <= hostRemain + eps)
+      return false; // within the ceiling, nothing to do
+
+   double excess  = liveHedge - hostRemain;
+   double percent = (excess / liveHedge) * 100.0;
+   PrintFormat("BridgeEA: rescue %s - host shrank to %.2f but the hedge is %.2f; trimming %.1f%% off the hedge so the pair is not left net-reversed",
+               g_rescues[ri].rescueId, hostRemain, liveHedge, percent);
+   return ReducePositionByTicket(g_rescues[ri].hedgeTicket, percent, "RESCUE hedge trim");
+}
+
+//+------------------------------------------------------------------+
+//| THE OWNERSHIP EXCEPTION.                                          |
+//|                                                                    |
+//| The only function in this codebase that closes a position the EA   |
+//| does not own. Both gates are asserted here rather than trusted to  |
+//| the caller: the ticket must be exactly this slot's adopted host,   |
+//| and the slot must already be in RESCUE_CLOSING. Adoption is what   |
+//| makes this legitimate -- the trader named this ticket and asked    |
+//| for it. See mt5_ea/README.md's ownership paragraph.                |
+//+------------------------------------------------------------------+
+bool RescueCloseHost(int ri, ulong ticket)
+{
+   if(ticket != g_rescues[ri].hostTicket)
+   {
+      EALog(StringFormat("BridgeEA: rescue %s - REFUSED to close #%I64u: it is not this rescue's adopted host (#%I64u)",
+                          g_rescues[ri].rescueId, ticket, g_rescues[ri].hostTicket));
+      return false;
+   }
+   if(g_rescues[ri].state != RESCUE_CLOSING)
+   {
+      EALog(StringFormat("BridgeEA: rescue %s - REFUSED to close host #%I64u: the rescue is not in its closing phase",
+                          g_rescues[ri].rescueId, ticket));
+      return false;
+   }
+   return ReducePositionByTicket(ticket, 100.0, "RESCUE host close");
+}
+
+string RescueEndReasonName(int reason)
+{
+   switch(reason)
+   {
+      case RESCUE_END_TARGET:        return "TARGET_REACHED";
+      case RESCUE_END_LOSS_ABORT:    return "LOSS_LIMIT";
+      case RESCUE_END_HOST_VANISHED: return "HOST_CLOSED";
+      case RESCUE_END_HOST_MUTATED:  return "HOST_CHANGED";
+      case RESCUE_END_SUBMIT_FAILED: return "SUBMIT_FAILED";
+      case RESCUE_END_CLOSE_TIMEOUT: return "CLOSE_TIMEOUT";
+      case RESCUE_END_KILL_SWITCH:   return "KILL_SWITCH";
+      case RESCUE_END_USER:          return "USER";
+      case RESCUE_END_BUDGET_SPENT:  return "BUDGET_SPENT";
+   }
+   return "NONE";
+}
+
+// Begins the flatten. `closeHost` distinguishes the two very different
+// endings: reaching the target means the trader wanted out of BOTH sides,
+// while an abort means the rescue failed -- and force-closing their position
+// at the worst possible moment, uninstructed, is a bigger sin than restoring
+// the pre-rescue state and handing it back.
+void RescueBeginClose(int ri, int reason, bool closeHost)
+{
+   if(g_rescues[ri].state == RESCUE_CLOSING)
+      return;
+
+   g_rescues[ri].state          = RESCUE_CLOSING;
+   g_rescues[ri].endReason      = reason;
+   g_rescues[ri].closeStartedAt = TimeCurrent();
+
+   PrintFormat("BridgeEA: rescue %s - closing on %s: banked %.2f, host floating %.2f, hedge floating %.2f, net %.2f (started at %.2f) after %d cycle(s)",
+               g_rescues[ri].rescueId, RescueEndReasonName(reason),
+               g_rescues[ri].realizedHedgePnl, RescueHostFloating(ri), RescueHedgeFloating(ri),
+               RescueNetPnl(ri), g_rescues[ri].baselineNet, g_rescues[ri].cyclesDone);
+
+   if(g_rescues[ri].hedgeTicket != 0)
+      RescueCloseHedge(ri);
+   if(closeHost)
+      RescueCloseHost(ri, g_rescues[ri].hostTicket);
+}
+
+void RescueFinish(int ri, ENUM_RESCUE_STATE finalState)
+{
+   g_rescues[ri].state  = finalState;
+   g_rescues[ri].active = false;
+   PrintFormat("BridgeEA: rescue %s ENDED (%s) - %s %.2f against a starting %.2f, over %d cycle(s) and %d hedge(s)",
+               g_rescues[ri].rescueId,
+               finalState == RESCUE_DONE ? "completed" : "aborted",
+               RescueEndReasonName(g_rescues[ri].endReason),
+               g_rescues[ri].realizedHedgePnl,
+               g_rescues[ri].baselineNet,
+               g_rescues[ri].cyclesDone,
+               g_rescues[ri].hedgesOpened);
+   SendRescueStatus();
+}
+
+//+------------------------------------------------------------------+
+//| Detection, shared by the OnTick and OnTimer callers.               |
+//| Pure measurement plus one-shot transitions -- no retries here.     |
+//+------------------------------------------------------------------+
+void RescueEvaluate(int ri)
+{
+   if(!g_rescues[ri].active)
+      return;
+   if(g_rescues[ri].state == RESCUE_CLOSING ||
+      g_rescues[ri].state == RESCUE_DONE    ||
+      g_rescues[ri].state == RESCUE_ABORTED)
+      return;
+
+   // G7: is the host still the position we adopted?
+   if(!PositionSelectByTicket(g_rescues[ri].hostTicket))
+   {
+      // The trader closed it in the terminal, or it stopped out. The hedge
+      // is now naked and must not be left running.
+      PrintFormat("BridgeEA: rescue %s - host #%I64u is gone; flattening the hedge so it is not left running alone",
+                  g_rescues[ri].rescueId, g_rescues[ri].hostTicket);
+      RescueBeginClose(ri, RESCUE_END_HOST_VANISHED, false);
+      return;
+   }
+   bool nowIsBuy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+   if(nowIsBuy != g_rescues[ri].hostIsBuy ||
+      PositionGetString(POSITION_SYMBOL) != g_rescues[ri].symbol)
+   {
+      // Ticket reuse, or a netting-mode merge flipped it. Either way this is
+      // no longer the position the trader pointed at.
+      PrintFormat("BridgeEA: rescue %s - host #%I64u is no longer the position that was adopted (side or symbol changed); unwinding",
+                  g_rescues[ri].rescueId, g_rescues[ri].hostTicket);
+      RescueBeginClose(ri, RESCUE_END_HOST_MUTATED, false);
+      return;
+   }
+
+   // G5 (optional -- InpRescueMaxLossMoney defaults to 0/disabled).
+   int abortReason = RescueCheckAbort(ri);
+   if(abortReason != RESCUE_END_NONE)
+   {
+      RescueBeginClose(ri, abortReason, false);
+      return;
+   }
+
+   // G7's remedy: a hand partial-close of the host can leave the hedge over
+   // the ceiling. Fix it the moment it is seen, don't merely log it.
+   if(g_rescues[ri].hedgeTicket != 0)
+      RescueTrimHedgeToCeiling(ri);
+
+   double net = RescueNetPnl(ri);
+
+   // Exit: the whole point. Everything banked plus everything floating has
+   // reached the target (0 = flat), so take both sides off.
+   if(net >= g_rescues[ri].netTargetMoney)
+   {
+      RescueBeginClose(ri, RESCUE_END_TARGET, true);
+      return;
+   }
+
+   if(g_rescues[ri].state == RESCUE_HEDGE_OPEN)
+   {
+      // Harvest is handled by the Chandelier trail armed on this rescue's
+      // id: as the hedge profits the stop follows it, and a bounce takes it
+      // out at a profit. That close arrives through OnTradeTransaction,
+      // which banks it. Nothing to do here -- which is the point of reusing
+      // the trail rather than inventing a second timing rule.
+      return;
+   }
+
+   if(g_rescues[ri].state == RESCUE_ARMED)
+   {
+      // Re-hedge: unhedged, and price has moved back against the host far
+      // enough to be worth freezing again.
+      if(g_rescues[ri].hedgesOpened == 0)
+      {
+         RescueSubmitHedge(ri);
+         return;
+      }
+
+      string budgetReason = "";
+      if(!RescueCheckCycleBudget(ri, budgetReason))
+         return; // budget spent; the rescue simply rides on to the target or the trader's abort
+
+      MqlTick tick;
+      if(!SymbolInfoTick(g_rescues[ri].symbol, tick))
+         return;
+      double price     = g_rescues[ri].hostIsBuy ? tick.bid : tick.ask;
+      double rehedgeAt = PipsToPoints(g_rescues[ri].symbol, InpRescueRehedgePips)
+                       * SymbolInfoDouble(g_rescues[ri].symbol, SYMBOL_POINT);
+      double moved     = g_rescues[ri].hostIsBuy
+                            ? (g_rescues[ri].lastHedgeExitPrice - price)  // host is long: down is against it
+                            : (price - g_rescues[ri].lastHedgeExitPrice); // host is short: up is against it
+      if(g_rescues[ri].lastHedgeExitPrice > 0 && moved >= rehedgeAt)
+         RescueSubmitHedge(ri);
+   }
+}
+
+//+------------------------------------------------------------------+
+//| OnTick: detection only, and only for the attached chart symbol.    |
+//| Same split GridProfitFastUpdate uses -- a threshold crossing on    |
+//| gold must not be noticed a timer tick late, but the retry loops    |
+//| below must never run at tick rate.                                 |
+//+------------------------------------------------------------------+
+void RescueHedgeFastUpdate()
+{
+   for(int i = 0; i < ArraySize(g_rescues); i++)
+   {
+      if(!g_rescues[i].active)
+         continue;
+      if(g_rescues[i].symbol != _Symbol)
+         continue; // other symbols are covered at timer cadence
+      RescueEvaluate(i);
+   }
+}
+
+//+------------------------------------------------------------------+
+//| OnTimer: settlement. Submit timeouts, close retries, terminal      |
+//| resync, and detection for rescues on other symbols.                |
+//+------------------------------------------------------------------+
+void RescueHedgeUpdate()
+{
+   for(int i = 0; i < ArraySize(g_rescues); i++)
+   {
+      if(!g_rescues[i].active)
+         continue;
+
+      // Self-healing: MT5 drops OnTradeTransaction events under load, so
+      // reconcile the hedge against what the terminal actually holds before
+      // anything is judged. Combined with the live volume reads in G1, a
+      // lost event degrades reporting but never the safety ceiling.
+      RescueResyncFromTerminal(i);
+
+      if(g_rescues[i].state == RESCUE_CLOSING)
+      {
+         bool hedgeGone = (g_rescues[i].hedgeTicket == 0) || !PositionSelectByTicket(g_rescues[i].hedgeTicket);
+         bool hostGone  = !PositionSelectByTicket(g_rescues[i].hostTicket);
+         bool wantHostGone = (g_rescues[i].endReason == RESCUE_END_TARGET);
+
+         if(hedgeGone && (hostGone || !wantHostGone))
+         {
+            RescueFinish(i, g_rescues[i].endReason == RESCUE_END_TARGET ? RESCUE_DONE : RESCUE_ABORTED);
+            continue;
+         }
+
+         if(TimeCurrent() - g_rescues[i].closeStartedAt > InpRescueCloseTimeoutSec)
+         {
+            // Never loop forever against a rejecting broker -- the same
+            // stance InpGridCycleCloseTimeoutSec takes on the grid's
+            // cycle-close retry. Stop, say so loudly, hand back what's left.
+            EALog(StringFormat("BridgeEA: rescue %s - GIVING UP on the flatten after %ds; hedge %s, host %s. Close whatever is left by hand.",
+                                g_rescues[i].rescueId, InpRescueCloseTimeoutSec,
+                                hedgeGone ? "gone" : "STILL OPEN",
+                                hostGone ? "gone" : "still open"));
+            g_rescues[i].endReason = RESCUE_END_CLOSE_TIMEOUT;
+            RescueFinish(i, RESCUE_ABORTED);
+            continue;
+         }
+
+         // Retry whatever hasn't settled, at timer cadence.
+         if(!hedgeGone)
+            RescueCloseHedge(i);
+         if(wantHostGone && !hostGone)
+            RescueCloseHost(i, g_rescues[i].hostTicket);
+         continue;
+      }
+
+      if(g_rescues[i].state == RESCUE_HEDGE_PENDING)
+      {
+         if(GetTickCount() - g_rescues[i].submitTick > (uint)InpRescueSubmitTimeoutMs)
+         {
+            // The timeout is a GIVE-UP, never a confirmation. RescueResync
+            // above already adopted the position if one exists; reaching here
+            // means it does not.
+            g_rescues[i].hedgeInFlight = 0;
+            g_rescues[i].state         = RESCUE_ARMED;
+            g_rescues[i].failedSubmits++;
+            EALog(StringFormat("BridgeEA: rescue %s - no fill confirmation after %dms (%d/%d failed submits)",
+                                g_rescues[i].rescueId, InpRescueSubmitTimeoutMs,
+                                g_rescues[i].failedSubmits, InpRescueMaxFailedSubmits));
+            if(g_rescues[i].failedSubmits >= InpRescueMaxFailedSubmits)
+               RescueBeginClose(i, RESCUE_END_SUBMIT_FAILED, false);
+         }
+         continue;
+      }
+
+      // Rescues on a symbol other than the attached chart's don't get
+      // OnTick coverage, so they are evaluated here instead.
+      if(g_rescues[i].symbol != _Symbol)
+         RescueEvaluate(i);
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Reconciles a slot's hedge against what the terminal actually holds.|
+//| Runs every timer pass regardless of state, so a dropped            |
+//| OnTradeTransaction cannot strand the machine.                      |
+//+------------------------------------------------------------------+
+void RescueResyncFromTerminal(int ri)
+{
+   long   wantMagic  = MagicForRescue(g_rescues[ri].slotIdx);
+   ulong  foundTicket = 0;
+
+   for(int p = PositionsTotal() - 1; p >= 0; p--)
+   {
+      ulong ticket = PositionGetTicket(p);
+      if(ticket == 0 || !PositionSelectByTicket(ticket))
+         continue;
+      if((long)PositionGetInteger(POSITION_MAGIC) != wantMagic)
+         continue;
+      foundTicket = ticket;
+      break;
+   }
+
+   if(foundTicket != 0)
+   {
+      if(g_rescues[ri].hedgeTicket != foundTicket)
+      {
+         g_rescues[ri].hedgeTicket = foundTicket;
+         PrintFormat("BridgeEA: rescue %s - adopted hedge #%I64u found on the terminal (fill confirmation was missed)",
+                     g_rescues[ri].rescueId, foundTicket);
+      }
+      g_rescues[ri].hedgeInFlight = 0;
+      if(g_rescues[ri].state == RESCUE_HEDGE_PENDING)
+      {
+         g_rescues[ri].state = RESCUE_HEDGE_OPEN;
+         ArmTrailingForDeploy(g_rescues[ri].rescueId);
+      }
+   }
+   else if(g_rescues[ri].hedgeTicket != 0)
+   {
+      // The hedge is gone from the terminal but we still hold a ticket for
+      // it. The banking happens in OnTradeTransaction (which knows the deal's
+      // realized P&L); here we only correct the bookkeeping.
+      g_rescues[ri].hedgeTicket = 0;
+      if(g_rescues[ri].state == RESCUE_HEDGE_OPEN)
+         g_rescues[ri].state = RESCUE_ARMED;
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Fill/close confirmation. THE source of truth for a transition --   |
+//| never `!OrderSelect(...)`, which cannot tell a cancel from a fill  |
+//| (the bug GridResizeQueueUpdate has).                               |
+//+------------------------------------------------------------------+
+void HandleRescueDealTransaction(long magic, ulong dealTicket)
+{
+   int slotIdx = ParseRescueSlotIdx(magic);
+   int ri = FindRescueBySlotIdx(slotIdx);
+   if(ri < 0)
+      return;
+
+   if(!HistoryDealSelect(dealTicket))
+      return;
+
+   ENUM_DEAL_ENTRY entry = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(dealTicket, DEAL_ENTRY);
+   ulong positionId      = (ulong)HistoryDealGetInteger(dealTicket, DEAL_POSITION_ID);
+
+   if(entry == DEAL_ENTRY_IN)
+   {
+      g_rescues[ri].hedgeTicket   = positionId;
+      g_rescues[ri].hedgeInFlight = 0;
+      g_rescues[ri].state         = RESCUE_HEDGE_OPEN;
+      g_rescues[ri].failedSubmits = 0;
+      // Hand the harvest timing to the Chandelier trail rather than
+      // inventing a second one: as the hedge profits, its stop follows, and
+      // a bounce banks it. Keyed by rescueId, which ResolveOrderIdForMagic
+      // returns for this magic band.
+      ArmTrailingForDeploy(g_rescues[ri].rescueId);
+      PrintFormat("BridgeEA: rescue %s - hedge #%I64u is open; the pair is frozen at %.2f",
+                  g_rescues[ri].rescueId, positionId, RescueNetPnl(ri));
+      SendRescueStatus();
+      return;
+   }
+
+   if(entry == DEAL_ENTRY_OUT || entry == DEAL_ENTRY_OUT_BY)
+   {
+      double banked = HistoryDealGetDouble(dealTicket, DEAL_PROFIT)
+                    + HistoryDealGetDouble(dealTicket, DEAL_COMMISSION)
+                    + HistoryDealGetDouble(dealTicket, DEAL_SWAP);
+      g_rescues[ri].realizedHedgePnl += banked;
+      g_rescues[ri].lastHedgeExitPrice = HistoryDealGetDouble(dealTicket, DEAL_PRICE);
+
+      bool closing = (g_rescues[ri].state == RESCUE_CLOSING);
+
+      bool stillOpen = PositionSelectByTicket(positionId);
+      if(!stillOpen)
+      {
+         g_rescues[ri].hedgeTicket = 0;
+         // Only fall back to ARMED if we're not already tearing down --
+         // otherwise the closing state machine would lose its place.
+         if(g_rescues[ri].state == RESCUE_HEDGE_OPEN)
+            g_rescues[ri].state = RESCUE_ARMED;
+      }
+
+      // The final flatten is not a harvest. Counting it would spend a cycle
+      // the trader never got the benefit of, and would misreport how many
+      // times the rescue actually worked the hedge.
+      if(!closing)
+         g_rescues[ri].cyclesDone++;
+
+      PrintFormat("BridgeEA: rescue %s - banked %.2f from the hedge (total banked %.2f, net now %.2f); %s",
+                  g_rescues[ri].rescueId, banked, g_rescues[ri].realizedHedgePnl,
+                  RescueNetPnl(ri),
+                  closing
+                     ? "this was the closing leg, not a harvest"
+                     : StringFormat("cycle %d/%d", g_rescues[ri].cyclesDone, g_rescues[ri].maxCycles));
+      SendRescueStatus();
+   }
+}
+
+//+------------------------------------------------------------------+
+//| A deal on an ADOPTED HOST carries magic 0, so OnTradeTransaction's |
+//| IsOurMagic early-out would discard it. That deal is how we learn   |
+//| the trader closed their position in the terminal mid-rescue --     |
+//| without this hook the discovery waits for the next timer pass and  |
+//| the hedge runs naked in the meantime.                              |
+//|                                                                    |
+//| Returns true when the deal belonged to an adopted host, so the     |
+//| caller stops there.                                                |
+//+------------------------------------------------------------------+
+bool RescueNoticeHostDeal(ulong dealTicket, long magic)
+{
+   if(IsOurMagic(magic))
+      return false; // an EA-owned deal is not a host deal
+   if(dealTicket == 0 || !HistoryDealSelect(dealTicket))
+      return false;
+
+   ulong positionId = (ulong)HistoryDealGetInteger(dealTicket, DEAL_POSITION_ID);
+   int ri = FindRescueByHostTicket(positionId);
+   if(ri < 0)
+      return false;
+
+   ENUM_DEAL_ENTRY entry = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(dealTicket, DEAL_ENTRY);
+   if(entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY)
+      return true; // a deal on the host we don't need to act on, but still ours to swallow
+
+   if(!PositionSelectByTicket(positionId))
+   {
+      PrintFormat("BridgeEA: rescue %s - the host #%I64u was closed outside this EA; flattening the hedge immediately",
+                  g_rescues[ri].rescueId, positionId);
+      RescueBeginClose(ri, RESCUE_END_HOST_VANISHED, false);
+   }
+   else
+   {
+      // Partially closed by hand -- the hedge may now exceed what remains.
+      RescueTrimHedgeToCeiling(ri);
+   }
+   return true;
+}
+
+//+------------------------------------------------------------------+
+//| RESCUE_HEDGE command                                              |
+//+------------------------------------------------------------------+
+void SendRescueRejected(const string &rescueId, ulong ticket, const string &reason)
+{
+   string payload = StringFormat("{\"rescueId\":\"%s\",\"ticket\":%I64u,\"reason\":\"%s\",\"timestamp\":%d}",
+                                  JsonEscape(rescueId), ticket, JsonEscape(reason), EpochMillis());
+   SendLine(BuildEnvelope("RESCUE_REJECTED", payload));
+   PrintFormat("BridgeEA: RESCUE_HEDGE refused for #%I64u - %s", ticket, reason);
+}
+
+string RescueStateName(ENUM_RESCUE_STATE state)
+{
+   switch(state)
+   {
+      case RESCUE_ARMED:         return "ARMED";
+      case RESCUE_HEDGE_PENDING: return "HEDGING";
+      case RESCUE_HEDGE_OPEN:    return "FROZEN";
+      case RESCUE_CLOSING:       return "CLOSING";
+      case RESCUE_ABORTED:       return "ABORTED";
+      case RESCUE_DONE:          return "DONE";
+   }
+   return "IDLE";
+}
+
+void SendRescueStatus()
+{
+   string entries = "";
+   int    count   = 0;
+   for(int i = 0; i < ArraySize(g_rescues); i++)
+   {
+      if(!g_rescues[i].active)
+         continue;
+      if(count > 0)
+         entries += ",";
+      // bankedCost is reported separately from bankedProfit so the spread
+      // and swap the rescue is paying stays visible rather than being
+      // netted into a single number that only ever looks like progress.
+      entries += StringFormat(
+         "{\"rescueId\":\"%s\",\"hostTicket\":%I64u,\"hedgeTicket\":%I64u,\"symbol\":\"%s\",\"state\":\"%s\",\"hostIsBuy\":%s,\"hostVolume\":%s,\"hedgeVolume\":%s,\"bankedProfit\":%s,\"hostFloating\":%s,\"hedgeFloating\":%s,\"net\":%s,\"baselineNet\":%s,\"netTarget\":%s,\"cycles\":%d,\"maxCycles\":%d,\"hedgesOpened\":%d}",
+         JsonEscape(g_rescues[i].rescueId), g_rescues[i].hostTicket, g_rescues[i].hedgeTicket,
+         JsonEscape(g_rescues[i].symbol), RescueStateName(g_rescues[i].state),
+         g_rescues[i].hostIsBuy ? "true" : "false",
+         DoubleToString(RescueHostVolume(i), 2),
+         DoubleToString(RescueHedgeVolume(i), 2),
+         DoubleToString(g_rescues[i].realizedHedgePnl, 2),
+         DoubleToString(RescueHostFloating(i), 2),
+         DoubleToString(RescueHedgeFloating(i), 2),
+         DoubleToString(RescueNetPnl(i), 2),
+         DoubleToString(g_rescues[i].baselineNet, 2),
+         DoubleToString(g_rescues[i].netTargetMoney, 2),
+         g_rescues[i].cyclesDone, g_rescues[i].maxCycles, g_rescues[i].hedgesOpened);
+      count++;
+   }
+
+   string payload = StringFormat("{\"rescues\":[%s],\"hedgingSupported\":%s,\"timestamp\":%d}",
+                                  entries, IsHedgingAccount() ? "true" : "false", EpochMillis());
+   SendLine(BuildEnvelope("RESCUE_STATUS", payload));
+}
+
+void HandleRescueHedge(const string &payloadJson)
+{
+   string mode = "";
+   if(!JsonExtractString(payloadJson, "mode", mode) || StringLen(mode) == 0)
+   {
+      Print("BridgeEA: RESCUE_HEDGE rejected - missing mode: ", payloadJson);
+      return;
+   }
+
+   double ticketField;
+   if(!JsonExtractNumber(payloadJson, "ticket", ticketField) || ticketField <= 0)
+   {
+      Print("BridgeEA: RESCUE_HEDGE rejected - missing/invalid ticket: ", payloadJson);
+      return;
+   }
+   ulong ticket = (ulong)ticketField;
+
+   string rescueId = "";
+   JsonExtractString(payloadJson, "rescueId", rescueId);
+   if(StringLen(rescueId) == 0)
+      rescueId = StringFormat("rescue-%I64u", ticket);
+
+   if(mode == "ARM")
+   {
+      string reason = "";
+
+      // G10 first: on a netting account there is no honest automatic
+      // behaviour to offer, and the app is told so it can explain rather
+      // than leave a button that does something else.
+      if(!RescueCheckAccountMode(reason))
+      {
+         SendRescueRejected(rescueId, ticket, reason);
+         return;
+      }
+      if(!RescueCheckTradingAllowed(reason))
+      {
+         SendRescueRejected(rescueId, ticket, reason);
+         return;
+      }
+      if(!RescueCheckAdoptable(ticket, reason))
+      {
+         SendRescueRejected(rescueId, ticket, reason);
+         return;
+      }
+
+      int slotIdx = AllocateRescueSlot();
+      if(slotIdx < 0)
+      {
+         SendRescueRejected(rescueId, ticket, "no free rescue slot");
+         return;
+      }
+
+      // PositionSelectByTicket already succeeded inside RescueCheckAdoptable.
+      PositionSelectByTicket(ticket);
+
+      int ri = AppendRescueSlot();
+      g_rescues[ri].active            = true;
+      g_rescues[ri].slotIdx           = slotIdx;
+      g_rescues[ri].rescueId          = rescueId;
+      g_rescues[ri].hostTicket        = ticket;
+      g_rescues[ri].hostMagic         = (long)PositionGetInteger(POSITION_MAGIC);
+      g_rescues[ri].symbol            = PositionGetString(POSITION_SYMBOL);
+      g_rescues[ri].hostIsBuy         = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+      g_rescues[ri].hostVolumeAtArm   = PositionGetDouble(POSITION_VOLUME);
+      g_rescues[ri].hostOpenPrice     = PositionGetDouble(POSITION_PRICE_OPEN);
+      g_rescues[ri].state             = RESCUE_ARMED;
+      g_rescues[ri].hedgeTicket       = 0;
+      g_rescues[ri].hedgeInFlight     = 0;
+      g_rescues[ri].realizedHedgePnl  = 0;
+      g_rescues[ri].lastHedgeExitPrice= 0;
+      g_rescues[ri].cyclesDone        = 0;
+      g_rescues[ri].hedgesOpened      = 0;
+      g_rescues[ri].failedSubmits     = 0;
+      g_rescues[ri].armedAt           = TimeCurrent();
+      g_rescues[ri].endReason         = RESCUE_END_NONE;
+
+      // Every payload figure is clamped EA-side regardless of what the
+      // schema allowed -- a schema is advice to a well-behaved client, not
+      // a safety boundary.
+      double ratio = InpRescueDefaultHedgeRatio;
+      JsonExtractNumber(payloadJson, "hedgeRatio", ratio);
+      g_rescues[ri].hedgeRatio = MathMax(0.01, MathMin(1.0, ratio)); // G1's mirror: never above 1.0
+
+      double slPips = InpRescueDefaultHedgeSlPips;
+      JsonExtractNumber(payloadJson, "hedgeSlPips", slPips);
+      g_rescues[ri].hedgeSlPips = MathMax(1.0, slPips); // G3: never 0
+
+      double harvest = InpRescueDefaultHarvest;
+      JsonExtractNumber(payloadJson, "harvestMoney", harvest);
+      g_rescues[ri].harvestMoney = MathMax(0.0, harvest);
+
+      double target = 0; // 0 = flat, the shipped default
+      JsonExtractNumber(payloadJson, "netTargetMoney", target);
+      g_rescues[ri].netTargetMoney = target; // may be negative: "get me out at -50 instead of -200"
+
+      double abortLoss = InpRescueMaxLossMoney;
+      JsonExtractNumber(payloadJson, "abortLossMoney", abortLoss);
+      g_rescues[ri].abortLossMoney = MathMax(0.0, abortLoss); // 0 = no automatic abort
+
+      double cyclesField = InpRescueMaxCyclesCeiling;
+      JsonExtractNumber(payloadJson, "maxCycles", cyclesField);
+      g_rescues[ri].maxCycles = (int)MathMax(1, MathMin(InpRescueMaxCyclesCeiling, cyclesField));
+
+      g_rescues[ri].baselineNet = RescueHostFloating(ri);
+
+      PrintFormat("BridgeEA: rescue %s ARMED on #%I64u (%s %s %.2f lots, floating %.2f) - hedge %.0f%%, target %.2f, %s",
+                  rescueId, ticket, g_rescues[ri].symbol,
+                  g_rescues[ri].hostIsBuy ? "BUY" : "SELL",
+                  g_rescues[ri].hostVolumeAtArm, g_rescues[ri].baselineNet,
+                  g_rescues[ri].hedgeRatio * 100.0, g_rescues[ri].netTargetMoney,
+                  g_rescues[ri].abortLossMoney > 0
+                     ? StringFormat("abort at -%.2f", g_rescues[ri].abortLossMoney)
+                     : "NO automatic abort - you are the stop");
+
+      RescueSubmitHedge(ri);
+      SendRescueStatus();
+      return;
+   }
+
+   int ri = FindRescueByHostTicket(ticket);
+   if(ri < 0)
+   {
+      SendRescueRejected(rescueId, ticket, StringFormat("no rescue is running on #%I64u", ticket));
+      return;
+   }
+
+   if(mode == "RELEASE")
+   {
+      // Stop managing, leave both positions exactly where they are. The
+      // trader's call -- but it leaves a hedge that still has a stop and
+      // nothing watching it, so say so rather than reporting a clean stop.
+      PrintFormat("BridgeEA: rescue %s RELEASED on #%I64u - no longer managed. %s",
+                  g_rescues[ri].rescueId, ticket,
+                  g_rescues[ri].hedgeTicket != 0
+                     ? "The hedge is STILL OPEN and no longer being watched."
+                     : "No hedge was open.");
+      g_rescues[ri].endReason = RESCUE_END_USER;
+      RescueFinish(ri, RESCUE_ABORTED);
+      return;
+   }
+   if(mode == "FLATTEN_HEDGE")
+   {
+      RescueBeginClose(ri, RESCUE_END_USER, false);
+      SendRescueStatus();
+      return;
+   }
+   if(mode == "FLATTEN_BOTH")
+   {
+      RescueBeginClose(ri, RESCUE_END_USER, true);
+      SendRescueStatus();
+      return;
+   }
+
+   SendRescueRejected(rescueId, ticket, StringFormat("unknown mode '%s'", mode));
+}

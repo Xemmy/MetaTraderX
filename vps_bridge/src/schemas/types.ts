@@ -15,6 +15,8 @@ export type MessageType =
   | "SET_BASKET_TARGET"
   | "SET_BASKET_EQUITY_TRAIL"
   | "SCALE_OUT"
+  | "REDUCE_POSITION"
+  | "RESCUE_HEDGE"
   | "SET_TIME_EXIT_RULE"
   | "MODIFY_SL_TP"
   | "MODIFY_GRID"
@@ -780,6 +782,80 @@ export interface SetBasketEquityTrailPayload {
 
 export interface ScaleOutPayload {
   percent: number;
+}
+
+/** Partially closes one named position -- see reducePosition.schema.ts. */
+export interface ReducePositionPayload {
+  ticket: number;
+  percent: number;
+}
+
+export type RescueMode = "ARM" | "RELEASE" | "FLATTEN_HEDGE" | "FLATTEN_BOTH";
+
+/**
+ * Arms or ends a Rescue Hedge -- see rescueHedge.schema.ts for what the
+ * feature actually does and, importantly, what it does not.
+ *
+ * There is deliberately no `side` and no `volume`: both are derived EA-side
+ * from the host position, so no wire message can ask the EA to add to the
+ * losing side or to open a hedge larger than the position it protects.
+ */
+export interface RescueHedgePayload {
+  mode: RescueMode;
+  ticket: number;
+  rescueId?: string;
+  hedgeRatio?: number;
+  hedgeSlPips?: number;
+  harvestMoney?: number;
+  netTargetMoney?: number;
+  maxCycles?: number;
+  abortLossMoney?: number;
+}
+
+export type RescueState = "IDLE" | "ARMED" | "HEDGING" | "FROZEN" | "CLOSING" | "ABORTED" | "DONE";
+
+/** One running rescue, as reported by RESCUE_STATUS. */
+export interface RescueEntry {
+  rescueId: string;
+  hostTicket: number;
+  /** 0 when no hedge is currently live. */
+  hedgeTicket: number;
+  symbol: string;
+  state: RescueState;
+  hostIsBuy: boolean;
+  hostVolume: number;
+  hedgeVolume: number;
+  /** Realized P&L banked from closed hedge legs so far, costs included. */
+  bankedProfit: number;
+  hostFloating: number;
+  hedgeFloating: number;
+  /** bankedProfit + hostFloating + hedgeFloating -- the number the exit and abort both judge. */
+  net: number;
+  /** What `net` was when the rescue was armed, so progress is visible rather than implied. */
+  baselineNet: number;
+  netTarget: number;
+  cycles: number;
+  maxCycles: number;
+  hedgesOpened: number;
+}
+
+/**
+ * EA->bridge->app only (RescueHedge.mqh's SendRescueStatus), not
+ * app-originated -- not part of MessageType/payloadValidators, same as
+ * BasketStatusPayload.
+ */
+export interface RescueStatusPayload {
+  rescues: RescueEntry[];
+  hedgingSupported: boolean;
+  timestamp: number;
+}
+
+/** EA->bridge->app only: a RESCUE_HEDGE the EA refused, with the reason. */
+export interface RescueRejectedPayload {
+  rescueId: string;
+  ticket: number;
+  reason: string;
+  timestamp: number;
 }
 
 export interface SetTimeExitRulePayload {

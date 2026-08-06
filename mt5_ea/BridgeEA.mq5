@@ -169,6 +169,7 @@
 #include "StrategyZ_VWAP.mqh"
 #include "StrategyEnvelopes.mqh"
 #include "BasketManager.mqh"
+#include "RescueHedge.mqh"
 #include "MarketRegimeAnalyzer.mqh"
 #include "MtfStructureAnalyzer.mqh"
 
@@ -706,6 +707,10 @@ void OnTick()
    // one, and the tester should exercise the same path live trading does.
    // OnTimer still owns the closing-phase retry and the recycle.
    GridProfitFastUpdate();
+   // Rescue Hedge detection at tick rate, same split and same reasoning as
+   // GridProfitFastUpdate above: the net-target and abort thresholds must
+   // not be noticed a timer tick late. Settlement stays in OnTimer.
+   RescueHedgeFastUpdate();
 
    if(IsTesterMode())
       return; // no live bridge to push a quote to -- see this file's header comment
@@ -735,12 +740,14 @@ void OnTimer()
       g_timeExit.Update();
       RunnerIsolationUpdate();      // per-grid Runner Isolation standing rule (StrategyXGrid.mqh)
       GridProfitUpdate();           // per-grid Scalp Grid profit cycle: target, give-back lock, recycle (StrategyXGrid.mqh)
+      RescueHedgeUpdate();          // Rescue Hedge settlement: fill timeouts, flatten retries, terminal resync (RescueHedge.mqh)
    }
 
    if(now - g_lastBasketStatusTick >= (uint)(InpBasketStatusIntervalSec * 1000))
    {
       g_lastBasketStatusTick = now;
       SendBasketStatus();
+      SendRescueStatus();
    }
 
    // Real-time telemetry fix: ACCOUNT_INFO used to go out only once on
@@ -809,8 +816,23 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
       return;
 
    long magic = (long)HistoryDealGetInteger(trans.deal, DEAL_MAGIC);
+
+   // BEFORE the IsOurMagic early-out, deliberately. A deal on a rescue's
+   // adopted host carries the host's own magic -- 0 for a hand-opened
+   // position -- so it would be discarded below. That deal is precisely how
+   // we learn the trader closed their position in the terminal while a
+   // rescue was running, and until we know, the hedge is running naked.
+   if(RescueNoticeHostDeal(trans.deal, magic))
+      return;
+
    if(!IsOurMagic(magic))
       return;
+
+   if(IsRescueMagic(magic))
+   {
+      HandleRescueDealTransaction(magic, trans.deal);
+      return;
+   }
 
    if(IsEnvelopesMagic(magic))
    {
@@ -1223,6 +1245,26 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleScaleOut(payload);
+   }
+   else if(type == "REDUCE_POSITION")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: REDUCE_POSITION missing payload object: ", line);
+         return;
+      }
+      HandleReducePosition(payload);
+   }
+   else if(type == "RESCUE_HEDGE")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: RESCUE_HEDGE missing payload object: ", line);
+         return;
+      }
+      HandleRescueHedge(payload);
    }
    else if(type == "SET_TIME_EXIT_RULE")
    {
@@ -2241,6 +2283,16 @@ string AccountMarginModeName()
 // ParseMagic/FindGroup path, so grid legs reported an empty orderId).
 string ResolveOrderIdForMagic(long magic, string &label)
 {
+   // Checked first because the rescue band sits above every other one --
+   // and because the Chandelier trail resolves its arming key through here,
+   // so a rescue hedge that failed to resolve would never be trailed, which
+   // is the mechanism the whole harvest depends on.
+   if(IsRescueMagic(magic))
+   {
+      int ri = FindRescueBySlotIdx(ParseRescueSlotIdx(magic));
+      label = "Rescue";
+      return (ri >= 0) ? g_rescues[ri].rescueId : "";
+   }
    if(IsEnvelopesMagic(magic))
    {
       int envIdx = ParseEnvelopesDeployIdx(magic);

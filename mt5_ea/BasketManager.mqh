@@ -177,47 +177,75 @@ int ScaleOutAll(double percent)
       if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
          continue;
 
-      string symbol     = PositionGetString(POSITION_SYMBOL);
-      long   type         = PositionGetInteger(POSITION_TYPE);
-      double fullVolume  = PositionGetDouble(POSITION_VOLUME);
-      double minVol       = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
-      double closeVolume = NormalizeVolume(symbol, fullVolume * percent / 100.0);
-      if(closeVolume <= 0)
-      {
-         if(minVol <= 0 || minVol >= fullVolume)
-         {
-            EALog(StringFormat("BridgeEA: SCALE_OUT #%d - %.1f%% of %.2f lots is un-scalable (below broker minimum for %s), skipping",
-                                ticket, percent, fullVolume, symbol));
-            continue;
-         }
-         EALog(StringFormat("BridgeEA: SCALE_OUT #%d - %.1f%% of %.2f lots rounds below broker minimum, falling back to closing the %.2f lot minimum",
-                             ticket, percent, fullVolume, minVol));
-         closeVolume = minVol;
-      }
-      if(closeVolume >= fullVolume)
-         closeVolume = fullVolume;
-
-      MqlTradeRequest req;
-      MqlTradeResult  res;
-      ZeroMemory(req);
-      ZeroMemory(res);
-      req.action       = TRADE_ACTION_DEAL;
-      req.position     = ticket;
-      req.symbol       = symbol;
-      req.volume       = closeVolume;
-      req.type         = (type == POSITION_TYPE_BUY) ? ORDER_TYPE_SELL : ORDER_TYPE_BUY;
-      req.price        = (type == POSITION_TYPE_BUY) ? SymbolInfoDouble(symbol, SYMBOL_BID) : SymbolInfoDouble(symbol, SYMBOL_ASK);
-      req.deviation    = PipsToPoints(symbol, InpSlippagePips);
-      req.type_filling = GetFillingMode(symbol);
-
-      RecordPendingCloseSubmit(ticket, GetTickCount());
-
-      if(OrderSendAsync(req, res))
+      if(ReducePositionByTicket(ticket, percent, "SCALE_OUT"))
          scaledOut++;
-      else
-         EALog(StringFormat("BridgeEA: scale-out submit failed for #%d, err=%d", ticket, GetLastError()));
    }
    return scaledOut;
+}
+
+//+------------------------------------------------------------------+
+//| Partially closes `percent` of ONE position's volume.               |
+//|                                                                    |
+//| The shared body of ScaleOutAll (basket-wide) and HandleReducePosition|
+//| (one ticket), so the broker-minimum fallback and its Error 4756     |
+//| handling exist in exactly one place -- two copies of this would     |
+//| drift, and the one that drifted would be the one that under-closes. |
+//|                                                                    |
+//| Ownership is the CALLER's job: ScaleOutAll filters on IsOurMagic,   |
+//| HandleReducePosition checks ownership-or-adoption. This function    |
+//| deliberately does not re-check, because the rescue path needs it to |
+//| work on an adopted host that IsOurMagic would reject.               |
+//|                                                                    |
+//| `label` only names the command in the logs.                        |
+//+------------------------------------------------------------------+
+bool ReducePositionByTicket(ulong ticket, double percent, string label)
+{
+   if(!PositionSelectByTicket(ticket))
+   {
+      EALog(StringFormat("BridgeEA: %s #%d - position not found (already closed?)", label, ticket));
+      return false;
+   }
+
+   string symbol     = PositionGetString(POSITION_SYMBOL);
+   long   type        = PositionGetInteger(POSITION_TYPE);
+   double fullVolume  = PositionGetDouble(POSITION_VOLUME);
+   double minVol      = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+   double closeVolume = NormalizeVolume(symbol, fullVolume * percent / 100.0);
+   if(closeVolume <= 0)
+   {
+      if(minVol <= 0 || minVol >= fullVolume)
+      {
+         EALog(StringFormat("BridgeEA: %s #%d - %.1f%% of %.2f lots is un-scalable (below broker minimum for %s), skipping",
+                             label, ticket, percent, fullVolume, symbol));
+         return false;
+      }
+      EALog(StringFormat("BridgeEA: %s #%d - %.1f%% of %.2f lots rounds below broker minimum, falling back to closing the %.2f lot minimum",
+                          label, ticket, percent, fullVolume, minVol));
+      closeVolume = minVol;
+   }
+   if(closeVolume >= fullVolume)
+      closeVolume = fullVolume;
+
+   MqlTradeRequest req;
+   MqlTradeResult  res;
+   ZeroMemory(req);
+   ZeroMemory(res);
+   req.action       = TRADE_ACTION_DEAL;
+   req.position     = ticket;
+   req.symbol       = symbol;
+   req.volume       = closeVolume;
+   req.type         = (type == POSITION_TYPE_BUY) ? ORDER_TYPE_SELL : ORDER_TYPE_BUY;
+   req.price        = (type == POSITION_TYPE_BUY) ? SymbolInfoDouble(symbol, SYMBOL_BID) : SymbolInfoDouble(symbol, SYMBOL_ASK);
+   req.deviation    = PipsToPoints(symbol, InpSlippagePips);
+   req.type_filling = GetFillingMode(symbol);
+
+   RecordPendingCloseSubmit(ticket, GetTickCount());
+
+   if(OrderSendAsync(req, res))
+      return true;
+
+   EALog(StringFormat("BridgeEA: %s submit failed for #%d, err=%d", label, ticket, GetLastError()));
+   return false;
 }
 
 //+------------------------------------------------------------------+
@@ -529,6 +557,55 @@ void HandleScaleOut(const string &payloadJson)
    }
    int n = ScaleOutAll(percent);
    PrintFormat("BridgeEA: SCALE_OUT %.1f%% - submitted for %d position(s)", percent, n);
+}
+
+//+------------------------------------------------------------------+
+//| REDUCE_POSITION: partially close ONE named ticket.                 |
+//|                                                                    |
+//| The per-ticket counterpart to SCALE_OUT, which applies one percent |
+//| to every position the EA owns and so cannot trim a single trade.   |
+//| Also the honest netting-account answer to "reduce this position":  |
+//| on a netting account an opposite-side order IS a partial close, so |
+//| this does what a hedge would appear to do there, but labelled      |
+//| truthfully.                                                        |
+//|                                                                    |
+//| Accepts an EA-owned ticket, or an unmanaged one the trader has     |
+//| explicitly adopted via a rescue -- adoption is what converts "the  |
+//| EA must never touch this" into "the trader asked for this, on      |
+//| this ticket". Anything else is refused with a log, matching        |
+//| HandleClosePosition's shape.                                       |
+//+------------------------------------------------------------------+
+void HandleReducePosition(const string &payloadJson)
+{
+   double ticketField, percent;
+   if(!JsonExtractNumber(payloadJson, "ticket", ticketField) || ticketField <= 0)
+   {
+      Print("BridgeEA: REDUCE_POSITION rejected - missing/invalid ticket: ", payloadJson);
+      return;
+   }
+   if(!JsonExtractNumber(payloadJson, "percent", percent) || percent <= 0 || percent > 100)
+   {
+      Print("BridgeEA: REDUCE_POSITION rejected - percent must be in (0, 100]: ", payloadJson);
+      return;
+   }
+
+   ulong ticket = (ulong)ticketField;
+   if(!PositionSelectByTicket(ticket))
+   {
+      PrintFormat("BridgeEA: REDUCE_POSITION #%I64u refused - no such open position", ticket);
+      return;
+   }
+
+   long magic = (long)PositionGetInteger(POSITION_MAGIC);
+   if(!IsOurMagic(magic) && !IsRescueAdoptedTicket(ticket))
+   {
+      PrintFormat("BridgeEA: REDUCE_POSITION #%I64u refused - not managed by this EA (magic %d) and not adopted by a rescue",
+                  ticket, magic);
+      return;
+   }
+
+   if(ReducePositionByTicket(ticket, percent, "REDUCE_POSITION"))
+      PrintFormat("BridgeEA: REDUCE_POSITION #%I64u - %.1f%% submitted", ticket, percent);
 }
 
 void HandleSetTimeExitRule(const string &payloadJson)

@@ -264,6 +264,18 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         () => _webSocketService.sendScaleOut(ScaleOutPayload(percent: percent).toJson(), accountId: state.selectedAccountId),
       );
 
+  /// One-shot: partially closes [percent] of ONE position's volume.
+  ///
+  /// Works on a position the EA owns, and on a hand-opened one that a rescue
+  /// has adopted. On a netting account this is the only honest way to reduce
+  /// a position, since a hedge cannot be opened there at all.
+  bool reducePosition({required int ticket, required double percent}) => _sendOrReportDisconnected(
+        () => _webSocketService.sendReducePosition(
+          ReducePositionPayload(ticket: ticket, percent: percent).toJson(),
+          accountId: state.selectedAccountId,
+        ),
+      );
+
   /// Arms/disarms the EA's per-position max-age auto-close rule.
   bool setTimeExitRule({required bool enabled, int? maxMinutesOpen}) {
     final accountId = state.selectedAccountId;

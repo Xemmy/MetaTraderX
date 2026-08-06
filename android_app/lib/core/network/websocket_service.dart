@@ -164,6 +164,13 @@ class WebSocketService {
     return _sendSigned('SCALE_OUT', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a REDUCE_POSITION envelope. Always routed to a single
+  /// account -- a ticket number means nothing on another terminal, so this
+  /// must never be broadcast.
+  bool sendReducePosition(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('REDUCE_POSITION', payloadJson, accountId: accountId);
+  }
+
   /// Signs and sends a SET_TIME_EXIT_RULE envelope.
   bool sendSetTimeExitRule(Map<String, Object?> payloadJson, {String? accountId}) {
     return _sendSigned('SET_TIME_EXIT_RULE', payloadJson, accountId: accountId);

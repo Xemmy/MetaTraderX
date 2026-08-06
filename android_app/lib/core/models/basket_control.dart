@@ -43,6 +43,24 @@ class ScaleOutPayload {
   Map<String, Object?> toJson() => {'percent': percent};
 }
 
+/// One-shot: partially closes [percent] of ONE named position's volume.
+///
+/// The per-ticket counterpart to [ScaleOutPayload], which applies a single
+/// percent to every position the EA owns and so cannot trim one trade.
+///
+/// The EA accepts this on a position it owns, or on a hand-opened one the
+/// trader has explicitly adopted via a rescue. It is also the honest answer
+/// to "reduce this position" on a netting account, where a hedge is
+/// impossible and an opposite-side order is a partial close anyway.
+class ReducePositionPayload {
+  const ReducePositionPayload({required this.ticket, required this.percent});
+
+  final int ticket;
+  final double percent;
+
+  Map<String, Object?> toJson() => {'ticket': ticket, 'percent': percent};
+}
+
 /// A standing rule: every position older than [maxMinutesOpen] gets
 /// force-closed on its own, independently of the basket's total profit.
 class SetTimeExitRulePayload {

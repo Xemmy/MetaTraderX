@@ -50,7 +50,14 @@
 // above by it, mirroring how IsGridMagic is bounded above by
 // InpZVwapMagicOffset, so all three sub-schemes can never misclassify each
 // other's magics in shared sweeps (RunnerIsolationUpdate, OnTradeTransaction
-// dispatch, ResolveOrderIdForMagic).
+// dispatch, ResolveOrderIdForMagic). IsEnvelopesMagic is in turn bounded
+// above by InpRescueMagicOffset (RescueHedge.mqh), which owns the top band.
+// The full ordering, all relative to InpMagicBase:
+//   [0, InpGridMagicOffset)            tranche groups
+//   [InpGridMagicOffset, InpZVwap...)  Strategy X Grid legs
+//   [InpZVwapMagicOffset, InpEnv...)   Strategy Z VWAP
+//   [InpEnvelopesMagicOffset, InpRes.) Strategy Envelopes
+//   [InpRescueMagicOffset, inf)        Rescue Hedge legs
 //
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*,
 // SendTradeUpdate, CalculateLotSize, NormalizeVolume, NormalizePrice,
@@ -363,9 +370,16 @@ long MagicForEnvelopesDeploy(int deployIdx)
    return InpMagicBase + InpEnvelopesMagicOffset + deployIdx;
 }
 
+// Bounded ABOVE by InpRescueMagicOffset, exactly as IsZVwapMagic is bounded
+// by InpEnvelopesMagicOffset and IsGridMagic by InpZVwapMagicOffset. This
+// test used to be open-ended, which was correct only while Envelopes owned
+// the top band: once the Rescue Hedge band was added above it, every rescue
+// magic would have classified as an Envelopes position and been misrouted by
+// OnTradeTransaction's dispatch and ResolveOrderIdForMagic.
 bool IsEnvelopesMagic(long magic)
 {
-   return IsOurMagic(magic) && (magic - InpMagicBase) >= InpEnvelopesMagicOffset;
+   long rel = magic - InpMagicBase;
+   return IsOurMagic(magic) && rel >= InpEnvelopesMagicOffset && rel < InpRescueMagicOffset;
 }
 
 int ParseEnvelopesDeployIdx(long magic)

@@ -24,6 +24,8 @@ export const envelopeSchema = {
         "SET_BASKET_TARGET",
         "SET_BASKET_EQUITY_TRAIL",
         "SCALE_OUT",
+        "REDUCE_POSITION",
+        "RESCUE_HEDGE",
         "SET_TIME_EXIT_RULE",
         "MODIFY_SL_TP",
         "MODIFY_GRID",
