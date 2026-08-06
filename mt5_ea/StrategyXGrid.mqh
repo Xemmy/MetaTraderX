@@ -299,7 +299,7 @@ input group "=== Strategy X Grid ==="
 input int    InpGridMagicOffset     = 500000;      // offset added to InpMagicBase so grid magics never collide with tranche groups
 input double InpGridSlippagePips    = 2.0;          // OrderSendAsync deviation tolerance for grid legs, broker-normalized (see PipsToPoints)
 input int    InpMaxGridLevels       = 10;           // hard local ceiling on gridLevels per deploy (CLAUDE.md-style position-size cap)
-input double InpLotMultiplier       = 1.0;          // scales each level's risk-computed lot size by this factor raised to the level's index (0 = nearest lo, increasing toward hi) -- 1.0 keeps the original equal-risk-per-level split; >1.0 grows deeper levels' size as the grid expands further against the initial entry, still bounded by InpMaxLotCap
+input double InpLotMultiplier       = 1.0;          // scales each level's risk-computed lot size by this factor raised to how many levels it sits from the level nearest current market price (0 there, increasing toward the far end of the range) -- 1.0 keeps the original equal-risk-per-level split; >1.0 grows deeper levels' size as the grid expands further against the initial entry, still bounded by InpMaxLotCap
 input double InpGridTP1ClosePct     = 50.0;         // % of this grid's remaining legs (worst floating P&L/lot first) closed when a TP1 leg fills
 input double InpRunnerProtectPct    = 33.0;         // Runner Isolation: % of a grid's best legs (highest floating P&L/lot) never harvested
 input double InpRunnerBufferPips    = 1.0;          // Runner Isolation: pips past fee-inclusive breakeven a worst leg must recover before it's harvested
@@ -768,7 +768,18 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
 
       double rawLots = CalculateLotSize(symbolName, riskPerLevel, slDistance);
       if(InpLotMultiplier != 1.0)
-         rawLots *= MathPow(InpLotMultiplier, level); // grid expansion sizing: deeper levels scale up (or down) from the nearest one
+      {
+         // Exponent must count away from the level nearest market, not away
+         // from lo. lo is the near-market edge for a SELL grid (level 0 sits
+         // there) but the FAR edge for a BUY grid, where hi is near market
+         // (see the anchorNow/hi comparison in the auto-recenter delta) and
+         // level (gridLevels-1) sits there instead. Using the raw `level`
+         // unconditionally made a BUY grid's near-market leg -- the one that
+         // fills and re-arms most often -- carry the LARGEST multiplier
+         // instead of the smallest.
+         int levelsFromMarket = isBuySide ? (gridLevels - 1 - level) : level;
+         rawLots *= MathPow(InpLotMultiplier, levelsFromMarket); // grid expansion sizing: deeper levels scale up (or down) from the nearest one
+      }
       rawLots = MathMin(rawLots, InpMaxLotCap); // hard position-size cap (CLAUDE.md), same as EXECUTE_ORDER
       double lots = NormalizeVolume(symbolName, rawLots);
       if(lots < minVol)
