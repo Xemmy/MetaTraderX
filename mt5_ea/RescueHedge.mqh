@@ -1089,6 +1089,16 @@ bool RescueNoticeHostDeal(ulong dealTicket, long magic)
 
    if(!PositionSelectByTicket(positionId))
    {
+      if(g_rescues[ri].state == RESCUE_CLOSING)
+      {
+         // The EA's OWN RescueCloseHost order settling, not an external
+         // close: a closing deal on an adopted (magic 0) host carries that
+         // same magic 0, which looks identical here to the trader closing
+         // it by hand. RescueBeginClose is a no-op once already CLOSING, so
+         // there is nothing left to do -- just don't mislabel this as
+         // "outside this EA" when it is this rescue finishing its own exit.
+         return true;
+      }
       PrintFormat("BridgeEA: rescue %s - the host #%I64u was closed outside this EA; flattening the hedge immediately",
                   g_rescues[ri].rescueId, positionId);
       RescueBeginClose(ri, RESCUE_END_HOST_VANISHED, false);
