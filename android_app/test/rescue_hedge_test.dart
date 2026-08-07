@@ -21,14 +21,14 @@ void main() {
           mode: mode,
           ticket: 1,
           hedgeRatio: 1.0,
-          hedgeSlPips: 60,
+          hedgeSlUsd: 15,
           netTargetMoney: 0,
           maxCycles: 10,
           abortLossMoney: 300,
         ).toJson();
         expect(json.containsKey('side'), isFalse, reason: 'no side may ever reach the wire');
         expect(json.containsKey('volume'), isFalse, reason: 'no volume may ever reach the wire');
-        expect(json.containsKey('sl'), isFalse, reason: 'only a pip distance, never an absolute stop price');
+        expect(json.containsKey('sl'), isFalse, reason: 'only a price distance, never an absolute stop price');
       }
     });
 
@@ -38,7 +38,7 @@ void main() {
         ticket: 99,
         rescueId: 'r-99',
         hedgeRatio: 0.5,
-        hedgeSlPips: 40,
+        hedgeSlUsd: 40,
         harvestMoney: 25,
         netTargetMoney: -50,
         maxCycles: 4,
@@ -46,7 +46,7 @@ void main() {
       ).toJson();
       expect(json['rescueId'], 'r-99');
       expect(json['hedgeRatio'], 0.5);
-      expect(json['hedgeSlPips'], 40);
+      expect(json['hedgeSlUsd'], 40);
       expect(json['harvestMoney'], 25);
       expect(json['netTargetMoney'], -50);
       expect(json['maxCycles'], 4);

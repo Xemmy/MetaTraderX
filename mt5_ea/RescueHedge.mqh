@@ -52,10 +52,17 @@
 //   G2  the hedge side is DERIVED from the host, never supplied. There is no
 //       `side` field in the wire payload and no code path here that submits
 //       an order on the host's own side. The EA never averages down.
-//   G3  every hedge leg carries a stop loss, from a pip DISTANCE (which
-//       cannot land on the wrong side of entry) and checked against
-//       SYMBOL_TRADE_STOPS_LEVEL. req.sl is never 0. There is no
-//       widen-the-stop path anywhere in this file.
+//   G3  every hedge leg carries a stop loss, from a price DISTANCE in the
+//       symbol's own quote currency (which cannot land on the wrong side of
+//       entry) and checked against SYMBOL_TRADE_STOPS_LEVEL. req.sl is never
+//       0. There is no widen-the-stop path anywhere in this file.
+//       NOTE: this used to be pip-denominated, converted through the FX
+//       PipsToPoints/PipSize helper. That helper assumes a forex quote
+//       convention (a 3- or 5-digit quote gets a x10 pip multiplier); on a
+//       3-digit XAUUSD quote it silently made "150 pips" mean $1.50, which
+//       is inside normal gold noise and got rejected by the broker as
+//       TRADE_RETCODE_INVALID_STOPS (10016). Fixed by dropping the pip
+//       conversion entirely and taking the distance directly in price terms.
 //   G4  hard caps on harvest cycles and on total hedges opened, both clamped
 //       EA-side against input ceilings regardless of what the payload asked.
 //   G5  optional hard abort on combined loss (InpRescueMaxLossMoney, 0 =
@@ -119,11 +126,12 @@
 // Wire format (matches vps_bridge/src/schemas/rescueHedge.schema.ts):
 //   {"type":"RESCUE_HEDGE","payload":{"mode":"ARM"|"RELEASE"|"FLATTEN_HEDGE"
 //    |"FLATTEN_BOTH","ticket":N,"rescueId":"...","hedgeRatio":N,
-//    "triggerPips":N,"hedgeSlPips":N,"harvestMoney":N,"netTargetMoney":N,
+//    "hedgeSlUsd":N,"harvestMoney":N,"netTargetMoney":N,
 //    "maxCycles":N,"abortLossMoney":N}}
 // Note what is ABSENT and why: no `side` (derived, G2), no `volume`
 // (derived and ceilinged, G1), no absolute SL price (a distance cannot land
-// on the wrong side of entry, G3).
+// on the wrong side of entry, G3). hedgeSlUsd is a plain price distance in
+// the symbol's own quote currency, not a pip count -- see G3's note above.
 //
 // Relies on helpers defined in BridgeEA.mq5: IsOurMagic, IsHedgingAccount,
 // NormalizeVolume, NormalizePrice, GetFillingMode, PipsToPoints,
@@ -138,9 +146,9 @@ input group "=== Rescue Hedge ==="
 input int    InpRescueMagicOffset       = 1700000; // offset added to InpMagicBase; must stay above InpEnvelopesMagicOffset (see StrategyEnvelopes.mqh's band table)
 input int    InpRescueMaxConcurrent     = 1000;    // how many rescues may run at once -- raised from 2 so hedging every manual position on a busy account (e.g. via "Hedge All") is never refused for hitting this ceiling
 input double InpRescueDefaultHedgeRatio = 1.0;     // hedge size as a fraction of the host's volume (1.0 = full freeze); hard-capped at 1.0
-input double InpRescueDefaultHedgeSlPips= 150.0;   // stop distance for each hedge leg, in pips -- never 0, a hedge without a stop is refused. Widened from 60: on a choppy symbol/timeframe (e.g. XAUUSD M15) a 60-pip stop sits inside normal noise and gets picked off by the trailing SL's OWN initial leg before the Chandelier trail ever gets a chance to lock in a gain, banking a realized LOSS every cycle instead of a harvest
+input double InpRescueDefaultHedgeSlUsd = 15.0;    // stop distance for each hedge leg, as a price distance in the symbol's own quote currency (USD for XAUUSD) -- never 0, a hedge without a stop is refused. Was pip-denominated (150 pips) until that was found to silently mean $1.50 on a 3-digit gold quote via the FX pip-size convention, well inside normal noise and rejected by the broker as INVALID_STOPS; $15 preserves the same widen-from-the-original-default ratio in real price terms
 input double InpRescueDefaultHarvest    = 25.0;    // account-currency profit at which a hedge leg is considered worth banking
-input double InpRescueRehedgePips       = 75.0;    // how far price must move back against the host before re-hedging -- widened from 30 alongside the SL distance so a re-hedge doesn't walk straight back into the same chop that just stopped the previous one out
+input double InpRescueRehedgeUsd        = 7.5;     // how far price must move back against the host before re-hedging, as a price distance in the symbol's own quote currency -- was pip-denominated (75 pips) until that was found to silently mean $0.75 on a 3-digit gold quote, the same FX pip-size bug as InpRescueDefaultHedgeSlUsd; $7.5 preserves the same ratio to the SL distance
 input int    InpRescueMaxCyclesCeiling  = 10;      // hard ceiling on harvest cycles, whatever the payload asks for
 input int    InpRescueMaxHedgesCeiling  = 12;      // hard ceiling on hedges opened per rescue (a stopped-out hedge spends one of these but not a cycle)
 input double InpRescueMaxLossMoney      = 50.0;    // combined-loss abort in account currency; 0 = DISABLED. Shipped non-zero (was 0): with no cost-based backstop, a whipsaw market can spend the entire cycle-budget ceiling as realized hedge losses -- observed live at ~14x the original host loss -- before InpRescueMaxCyclesCeiling ever steps in. Set to 0 to go back to "you are the only stop"; the app does not override this per-arm today
@@ -202,7 +210,7 @@ struct RescueSlot
 
    // Per-rescue config, all clamped at parse time against the input ceilings.
    double   hedgeRatio;
-   double   hedgeSlPips;
+   double   hedgeSlDistance;   // price distance in the symbol's own quote currency, not pips
    double   harvestMoney;
    double   netTargetMoney;
    double   abortLossMoney;
@@ -438,7 +446,7 @@ bool RescueCheckHedgeSl(int ri, double entry, double sl, bool hedgeIsBuy, string
       reason = "a hedge without a stop loss is never submitted";
       return false;
    }
-   // A BUY's stop sits below entry, a SELL's above. hedgeSlPips is a
+   // A BUY's stop sits below entry, a SELL's above. hedgeSlDistance is a
    // distance, so this can only fail on a nonsense input, but it is the
    // cheapest possible check against the most expensive possible mistake.
    if(hedgeIsBuy && sl >= entry)
@@ -568,7 +576,7 @@ bool RescueSubmitHedge(int ri)
    }
 
    double entry = hedgeIsBuy ? tick.ask : tick.bid;
-   double slDistance = PipsToPoints(symbol, g_rescues[ri].hedgeSlPips) * SymbolInfoDouble(symbol, SYMBOL_POINT);
+   double slDistance = g_rescues[ri].hedgeSlDistance; // price distance, in the symbol's own quote currency -- not pips
    double sl = NormalizePrice(symbol, hedgeIsBuy ? entry - slDistance : entry + slDistance);
 
    if(!RescueCheckHedgeSl(ri, entry, sl, hedgeIsBuy, reason) ||
@@ -831,8 +839,7 @@ void RescueEvaluate(int ri)
       if(!SymbolInfoTick(g_rescues[ri].symbol, tick))
          return;
       double price     = g_rescues[ri].hostIsBuy ? tick.bid : tick.ask;
-      double rehedgeAt = PipsToPoints(g_rescues[ri].symbol, InpRescueRehedgePips)
-                       * SymbolInfoDouble(g_rescues[ri].symbol, SYMBOL_POINT);
+      double rehedgeAt = InpRescueRehedgeUsd; // price distance, in the symbol's own quote currency -- not pips
       double moved     = g_rescues[ri].hostIsBuy
                             ? (g_rescues[ri].lastHedgeExitPrice - price)  // host is long: down is against it
                             : (price - g_rescues[ri].lastHedgeExitPrice); // host is short: up is against it
@@ -1237,9 +1244,9 @@ void HandleRescueHedge(const string &payloadJson)
       JsonExtractNumber(payloadJson, "hedgeRatio", ratio);
       g_rescues[ri].hedgeRatio = MathMax(0.01, MathMin(1.0, ratio)); // G1's mirror: never above 1.0
 
-      double slPips = InpRescueDefaultHedgeSlPips;
-      JsonExtractNumber(payloadJson, "hedgeSlPips", slPips);
-      g_rescues[ri].hedgeSlPips = MathMax(1.0, slPips); // G3: never 0
+      double slDistance = InpRescueDefaultHedgeSlUsd;
+      JsonExtractNumber(payloadJson, "hedgeSlUsd", slDistance);
+      g_rescues[ri].hedgeSlDistance = MathMax(0.01, slDistance); // G3: never 0
 
       double harvest = InpRescueDefaultHarvest;
       JsonExtractNumber(payloadJson, "harvestMoney", harvest);

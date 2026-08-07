@@ -81,18 +81,25 @@ double hedgeTrimLots({
   return liveHedge - hostRemaining;
 }
 
-/// The stop price for a hedge leg, from a pip DISTANCE.
+/// The stop price for a hedge leg, from a price DISTANCE in the symbol's own
+/// quote currency (e.g. USD for XAUUSD).
 ///
 /// A distance rather than an absolute price is itself the safety property:
 /// it cannot land on the wrong side of an entry the caller cannot see. A
 /// BUY's stop sits below entry, a SELL's above.
+///
+/// This used to take a pip count plus a `pipSize` multiplier, mirroring the
+/// EA's old FX-style PipsToPoints/PipSize conversion. That convention
+/// assumes a forex quote (a 3- or 5-digit quote gets a x10 pip multiplier),
+/// which on a 3-digit XAUUSD quote silently turned "150 pips" into $1.50 --
+/// inside normal gold noise and rejected by the broker as INVALID_STOPS.
+/// Taking the distance directly avoids the ambiguity entirely.
 double hedgeStopPrice({
   required double entry,
-  required double slPips,
+  required double slDistance,
   required bool hedgeIsBuy,
-  required double pipSize,
 }) {
-  final distance = slPips.abs() * pipSize;
+  final distance = slDistance.abs();
   return hedgeIsBuy ? entry - distance : entry + distance;
 }
 
@@ -127,14 +134,14 @@ bool shouldAbort({required double net, required double abortLossMoney}) {
 class RescueConfig {
   const RescueConfig({
     required this.hedgeRatio,
-    required this.hedgeSlPips,
+    required this.hedgeSlUsd,
     required this.netTargetMoney,
     required this.maxCycles,
     required this.abortLossMoney,
   });
 
   final double hedgeRatio;
-  final double hedgeSlPips;
+  final double hedgeSlUsd;
   final double netTargetMoney;
   final int maxCycles;
   final double abortLossMoney;
@@ -146,7 +153,7 @@ class RescueConfig {
 
 RescueConfig clampRescueConfig({
   double hedgeRatio = 1.0,
-  double hedgeSlPips = 150,
+  double hedgeSlUsd = 15.0,
   double netTargetMoney = 0,
   int maxCycles = 10,
   double abortLossMoney = 50,
@@ -158,7 +165,7 @@ RescueConfig clampRescueConfig({
     // prevent.
     hedgeRatio: hedgeRatio.clamp(0.01, 1.0).toDouble(),
     // Never 0: a hedge without a stop is never submitted.
-    hedgeSlPips: hedgeSlPips < 1.0 ? 1.0 : hedgeSlPips,
+    hedgeSlUsd: hedgeSlUsd < 0.01 ? 0.01 : hedgeSlUsd,
     // Deliberately unclamped, and may be negative: "get me out at -50
     // instead of -200" is the honest and most achievable ask.
     netTargetMoney: netTargetMoney,

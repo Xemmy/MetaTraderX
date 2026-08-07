@@ -34,9 +34,10 @@
  *                at it, so the pair is at worst flat and never net-reversed.
  *                `hedgeRatio`'s `maximum: 1` mirrors that cap here.
  *   no absolute SL price
- *                only a pip DISTANCE, which cannot land on the wrong side of
- *                an entry the client cannot see. Every hedge leg carries a
- *                stop; there is no way to ask for one without.
+ *                only a price DISTANCE (in the symbol's own quote currency),
+ *                which cannot land on the wrong side of an entry the client
+ *                cannot see. Every hedge leg carries a stop; there is no way
+ *                to ask for one without.
  *
  * Every numeric field is re-clamped EA-side against a hard input ceiling
  * regardless of what passes here -- a schema is advice to a well-behaved
@@ -62,8 +63,14 @@ export const rescueHedgeSchema = {
 
     /** Hedge size as a fraction of the host's volume. Capped at 1.0 so the hedge can never exceed the position it protects. */
     hedgeRatio: { type: "number", exclusiveMinimum: 0, maximum: 1 },
-    /** Stop distance for each hedge leg, in pips. A distance, never a price. */
-    hedgeSlPips: { type: "number", exclusiveMinimum: 0, maximum: 10000 },
+    /**
+     * Stop distance for each hedge leg, as a price distance in the symbol's
+     * own quote currency (e.g. USD for XAUUSD) -- a distance, never a price.
+     * Was pip-denominated until that was found to run through an FX pip-size
+     * convention: on a 3-digit XAUUSD quote, "150 pips" silently meant $1.50,
+     * inside normal noise and rejected by the broker as INVALID_STOPS.
+     */
+    hedgeSlUsd: { type: "number", exclusiveMinimum: 0, maximum: 10000 },
     /** Account-currency profit at which a hedge leg is worth banking. */
     harvestMoney: { type: "number", exclusiveMinimum: 0 },
     /**

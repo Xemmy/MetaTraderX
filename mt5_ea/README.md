@@ -746,10 +746,15 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   (price crossing the stop distance repeatedly without ever running far enough to trail into profit)
   can spend the entire `InpRescueMaxCyclesCeiling` budget as realized hedge losses before that cap
   ever engages -- observed live reaching roughly 14x the original host loss on a single rescue. The
-  default hedge stop and re-hedge distances (`InpRescueDefaultHedgeSlPips`, `InpRescueRehedgePips`)
-  were widened from `60`/`30` to `150`/`75` pips for the same reason: a 60-pip stop sits inside
-  ordinary noise on a symbol like XAUUSD M15 and gets picked off by its own initial leg well before
-  the Chandelier trail has a chance to move it into profit.
+  default hedge stop and re-hedge distances (`InpRescueDefaultHedgeSlUsd`, `InpRescueRehedgeUsd`)
+  ship as `15.0`/`7.5` (price distance in the symbol's own quote currency, e.g. USD for XAUUSD) for
+  the same reason: too tight a stop sits inside ordinary noise on a symbol like XAUUSD M15 and gets
+  picked off by its own initial leg well before the Chandelier trail has a chance to move it into
+  profit. These were originally pip-denominated (`150`/`75` pips), but that went through the FX
+  `PipsToPoints`/`PipSize` helper, which assumes a forex quote convention -- on a 3-digit XAUUSD
+  quote it silently meant `150 pips == $1.50`, well inside normal gold noise, and was observed live
+  getting rejected by the broker as `TRADE_RETCODE_INVALID_STOPS` (10016). Both inputs now take a
+  plain price distance instead.
   `InpRescueMaxConcurrent` ships as `1000` (was `2`), so hedging every manual position on a busy
   account -- see `android_app/README.md`'s "Hedge All" -- is never refused for hitting the
   concurrency ceiling. That button sends one ordinary `ARM` per ticket; there is no bulk wire

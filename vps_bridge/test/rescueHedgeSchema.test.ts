@@ -59,9 +59,9 @@ describe("RESCUE_HEDGE", () => {
   });
 
   it("requires a non-zero stop distance -- a hedge without a stop is never submitted", () => {
-    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, hedgeSlPips: 60 }).valid).toBe(true);
-    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, hedgeSlPips: 0 }).valid).toBe(false);
-    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, hedgeSlPips: -60 }).valid).toBe(false);
+    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, hedgeSlUsd: 15 }).valid).toBe(true);
+    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, hedgeSlUsd: 0 }).valid).toBe(false);
+    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, hedgeSlUsd: -15 }).valid).toBe(false);
   });
 
   it("ACCEPTS a negative net target", () => {

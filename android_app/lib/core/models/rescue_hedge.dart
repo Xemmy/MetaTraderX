@@ -37,7 +37,7 @@ class RescueHedgePayload {
     required this.ticket,
     this.rescueId,
     this.hedgeRatio,
-    this.hedgeSlPips,
+    this.hedgeSlUsd,
     this.harvestMoney,
     this.netTargetMoney,
     this.maxCycles,
@@ -51,8 +51,9 @@ class RescueHedgePayload {
   /// Hedge size as a fraction of the host's volume. 1.0 is a full freeze.
   final double? hedgeRatio;
 
-  /// Stop distance for each hedge leg, in pips. A distance, never a price.
-  final double? hedgeSlPips;
+  /// Stop distance for each hedge leg, as a price distance in the symbol's
+  /// own quote currency (e.g. USD for XAUUSD). A distance, never a price.
+  final double? hedgeSlUsd;
 
   /// Account-currency profit at which a hedge leg is worth banking.
   final double? harvestMoney;
@@ -72,7 +73,7 @@ class RescueHedgePayload {
         'ticket': ticket,
         if (rescueId != null) 'rescueId': rescueId,
         if (hedgeRatio != null) 'hedgeRatio': hedgeRatio,
-        if (hedgeSlPips != null) 'hedgeSlPips': hedgeSlPips,
+        if (hedgeSlUsd != null) 'hedgeSlUsd': hedgeSlUsd,
         if (harvestMoney != null) 'harvestMoney': harvestMoney,
         if (netTargetMoney != null) 'netTargetMoney': netTargetMoney,
         if (maxCycles != null) 'maxCycles': maxCycles,

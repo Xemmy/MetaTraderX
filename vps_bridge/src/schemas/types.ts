@@ -805,7 +805,7 @@ export interface RescueHedgePayload {
   ticket: number;
   rescueId?: string;
   hedgeRatio?: number;
-  hedgeSlPips?: number;
+  hedgeSlUsd?: number;
   harvestMoney?: number;
   netTargetMoney?: number;
   maxCycles?: number;

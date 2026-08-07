@@ -152,22 +152,22 @@ void main() {
 
   group('hedgeStopPrice - every hedge carries a stop (G3)', () {
     test("a BUY hedge's stop sits below its entry", () {
-      final sl = hedgeStopPrice(entry: 4000, slPips: 60, hedgeIsBuy: true, pipSize: 0.1);
+      final sl = hedgeStopPrice(entry: 4000, slDistance: 6, hedgeIsBuy: true);
       expect(sl, lessThan(4000));
       expect(sl, closeTo(3994, 1e-9));
     });
 
     test("a SELL hedge's stop sits above its entry", () {
-      final sl = hedgeStopPrice(entry: 4000, slPips: 60, hedgeIsBuy: false, pipSize: 0.1);
+      final sl = hedgeStopPrice(entry: 4000, slDistance: 6, hedgeIsBuy: false);
       expect(sl, greaterThan(4000));
       expect(sl, closeTo(4006, 1e-9));
     });
 
-    test('a negative pip distance still lands on the correct side', () {
+    test('a negative distance still lands on the correct side', () {
       // A distance, not a price -- so even a nonsense sign cannot put the
       // stop on the wrong side of the entry.
-      expect(hedgeStopPrice(entry: 4000, slPips: -60, hedgeIsBuy: true, pipSize: 0.1), lessThan(4000));
-      expect(hedgeStopPrice(entry: 4000, slPips: -60, hedgeIsBuy: false, pipSize: 0.1), greaterThan(4000));
+      expect(hedgeStopPrice(entry: 4000, slDistance: -6, hedgeIsBuy: true), lessThan(4000));
+      expect(hedgeStopPrice(entry: 4000, slDistance: -6, hedgeIsBuy: false), greaterThan(4000));
     });
   });
 
@@ -222,8 +222,8 @@ void main() {
     });
 
     test('never lets the stop distance reach zero', () {
-      expect(clampRescueConfig(hedgeSlPips: 0).hedgeSlPips, 1.0);
-      expect(clampRescueConfig(hedgeSlPips: -50).hedgeSlPips, 1.0);
+      expect(clampRescueConfig(hedgeSlUsd: 0).hedgeSlUsd, 0.01);
+      expect(clampRescueConfig(hedgeSlUsd: -50).hedgeSlUsd, 0.01);
     });
 
     test('clamps cycles to the ceiling', () {
