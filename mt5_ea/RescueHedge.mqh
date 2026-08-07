@@ -610,6 +610,15 @@ bool RescueSubmitHedge(int ri)
       EALog(StringFormat("BridgeEA: rescue %s - hedge submit FAILED, err=%d retcode=%d (%d/%d)",
                           g_rescues[ri].rescueId, GetLastError(), res.retcode,
                           g_rescues[ri].failedSubmits, InpRescueMaxFailedSubmits));
+      // Mirrors the ceiling check in RescueHedgeUpdate's submit-timeout
+      // branch. Without it, a synchronous OrderSendAsync failure (e.g. a
+      // broker-rejected stop, retcode 10016) never trips
+      // InpRescueMaxFailedSubmits: RescueEvaluate keeps calling back into
+      // this function every tick while ARMED with hedgesOpened == 0, so the
+      // same rejected request gets resubmitted indefinitely instead of
+      // stopping after InpRescueMaxFailedSubmits attempts.
+      if(g_rescues[ri].failedSubmits >= InpRescueMaxFailedSubmits)
+         RescueBeginClose(ri, RESCUE_END_SUBMIT_FAILED, false);
       return false;
    }
 
