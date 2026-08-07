@@ -103,6 +103,52 @@ class _FakeWebSocketService extends WebSocketService {
     );
   }
 
+  /// Two hand-opened losers, for the "Hedge All" bulk action.
+  void emitTwoHandOpenedLosers() {
+    _msgs.add(
+      BridgeBroadcastMessage(
+        type: MessageType.basketStatus,
+        payload: const {
+          'totalFloatingPnl': 0.0,
+          'unmanagedFloatingPnl': -300.0,
+          'breakevenEnabled': false,
+          'breakevenLocked': false,
+          'timestamp': 1735689600000,
+          'positions': [
+            {
+              'ticket': 7001,
+              'orderId': '',
+              'tranche': 'Manual',
+              'symbol': 'XAUUSD',
+              'floatingPnl': -200.0,
+              'swap': 0.0,
+              'commission': 0.0,
+              'direction': 'BUY',
+              'volume': 0.5,
+              'isManaged': false,
+              'magic': 0,
+            },
+            {
+              'ticket': 7002,
+              'orderId': '',
+              'tranche': 'Manual',
+              'symbol': 'EURUSD',
+              'floatingPnl': -100.0,
+              'swap': 0.0,
+              'commission': 0.0,
+              'direction': 'SELL',
+              'volume': 0.3,
+              'isManaged': false,
+              'magic': 0,
+            },
+          ],
+        },
+        accountId: 'acct-1',
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
   void emitRescueRunning() {
     _msgs.add(
       BridgeBroadcastMessage(
@@ -178,6 +224,7 @@ void main() {
     bool? hedgingSupported,
     bool showRescue = true,
     bool withRescueRunning = false,
+    bool twoLosers = false,
   }) async {
     await tester.binding.setSurfaceSize(const Size(1000, 2400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -195,7 +242,11 @@ void main() {
     await tester.pumpAndSettle();
     fakeService.connect_();
     fakeService.emitAccountInfo(marginMode: marginMode, hedgingSupported: hedgingSupported);
-    fakeService.emitHandOpenedLoser();
+    if (twoLosers) {
+      fakeService.emitTwoHandOpenedLosers();
+    } else {
+      fakeService.emitHandOpenedLoser();
+    }
     if (withRescueRunning) fakeService.emitRescueRunning();
     await tester.pumpAndSettle();
   }
@@ -266,7 +317,7 @@ void main() {
 
       expect(find.text('Start a rescue hedge?'), findsOneWidget);
       expect(find.textContaining('FREEZES'), findsOneWidget);
-      expect(find.textContaining('no automatic abort'), findsOneWidget);
+      expect(find.textContaining('auto-aborts'), findsOneWidget);
       // Nothing reaches the EA before the trader confirms.
       expect(fakeService.rescueCalls, isEmpty);
     });
@@ -369,6 +420,88 @@ void main() {
       expect(fakeService.rescueCalls, hasLength(1));
       expect(fakeService.rescueCalls.single['mode'], 'FLATTEN_BOTH');
       expect(fakeService.rescueCalls.single['ticket'], 7001);
+    });
+  });
+
+  group('Hedge All', () {
+    testWidgets('shows one button counting every eligible position', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, twoLosers: true);
+
+      expect(outlinedButtonWith('Hedge All (2)'), findsOneWidget);
+    });
+
+    testWidgets('still offers it for a single eligible position', (tester) async {
+      // The per-card Rescue button already handles one position, but
+      // showing Hedge All too costs nothing and keeps the rule simple:
+      // any eligible position, bulk or not.
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      expect(outlinedButtonWith('Hedge All (1)'), findsOneWidget);
+    });
+
+    testWidgets('disables and relabels on a netting account, same as the per-card button', (tester) async {
+      await pump(tester, marginMode: 'NETTING', hedgingSupported: false, twoLosers: true);
+
+      expect(outlinedButtonWith('Hedge All (2)'), findsNothing);
+      final disabled = outlinedButtonWith('Hedge All N/A (2)');
+      expect(disabled, findsOneWidget);
+      expect(tester.widget<OutlinedButton>(disabled).onPressed, isNull);
+    });
+
+    testWidgets('hides entirely when the feature flag is off', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, twoLosers: true, showRescue: false);
+
+      expect(outlinedButtonWith('Hedge All (2)'), findsNothing);
+      expect(outlinedButtonWith('Hedge All N/A (2)'), findsNothing);
+    });
+
+    testWidgets('confirms first and shows the combined loss', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, twoLosers: true);
+
+      await tester.tap(outlinedButtonWith('Hedge All (2)'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Start 2 rescue hedges?'), findsOneWidget);
+      expect(find.textContaining('-300.00'), findsOneWidget);
+      expect(fakeService.rescueCalls, isEmpty);
+    });
+
+    testWidgets('cancelling sends nothing', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, twoLosers: true);
+
+      await tester.tap(outlinedButtonWith('Hedge All (2)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(fakeService.rescueCalls, isEmpty);
+    });
+
+    testWidgets('confirming arms an independent rescue on every eligible ticket', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, twoLosers: true);
+
+      await tester.tap(outlinedButtonWith('Hedge All (2)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Hedge all 2'));
+      await tester.pumpAndSettle();
+
+      expect(fakeService.rescueCalls, hasLength(2));
+      final tickets = fakeService.rescueCalls.map((c) => c['ticket']).toSet();
+      expect(tickets, {7001, 7002});
+      for (final call in fakeService.rescueCalls) {
+        expect(call['mode'], 'ARM');
+        // Same wire contract as a single arm: no side, no volume.
+        expect(call.containsKey('side'), isFalse);
+        expect(call.containsKey('volume'), isFalse);
+      }
+    });
+
+    testWidgets('a position already under a running rescue is not offered again', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, twoLosers: true);
+      fakeService.emitRescueRunning(); // rescue-7001 is now live on ticket 7001
+      await tester.pumpAndSettle();
+
+      // Only ticket 7002 is still eligible.
+      expect(outlinedButtonWith('Hedge All (1)'), findsOneWidget);
     });
   });
 }

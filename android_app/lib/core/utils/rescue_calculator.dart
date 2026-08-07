@@ -110,9 +110,12 @@ bool shouldClose({required double net, required double netTarget}) => net >= net
 
 /// Whether the optional combined-loss abort has tripped.
 ///
-/// [abortLossMoney] of 0 (the shipped default) means no automatic abort at
-/// all -- the trader is the only stop. This returns false in that case, and
-/// the UI is responsible for saying so rather than leaving it implied.
+/// [abortLossMoney] of 0 means no automatic abort at all -- the trader is
+/// the only stop. The EA's shipped default is 50, not 0: a whipsaw market
+/// can otherwise spend the entire cycle-budget ceiling as realized hedge
+/// losses before that cap ever engages. This returns false only when
+/// [abortLossMoney] is 0, and the UI is responsible for saying which
+/// applies rather than leaving it implied.
 bool shouldAbort({required double net, required double abortLossMoney}) {
   if (abortLossMoney <= 0) return false;
   return net <= -abortLossMoney;
@@ -143,10 +146,10 @@ class RescueConfig {
 
 RescueConfig clampRescueConfig({
   double hedgeRatio = 1.0,
-  double hedgeSlPips = 60,
+  double hedgeSlPips = 150,
   double netTargetMoney = 0,
   int maxCycles = 10,
-  double abortLossMoney = 0,
+  double abortLossMoney = 50,
   int maxCyclesCeiling = 10,
 }) {
   return RescueConfig(

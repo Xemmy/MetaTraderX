@@ -203,8 +203,9 @@ void main() {
     });
 
     test('an abort limit of 0 means NO automatic abort at all', () {
-      // The shipped default. The trader is the only stop, and the UI is
-      // responsible for saying so rather than leaving it implied.
+      // 0 opts all the way out -- the EA's shipped default is 50, not 0,
+      // but explicitly passing 0 is still how a trader says "I am the only
+      // stop" and the UI is responsible for saying which applies.
       expect(shouldAbort(net: -100000, abortLossMoney: 0), isFalse);
     });
 
@@ -235,7 +236,12 @@ void main() {
     });
 
     test('reports whether the trader is the only stop', () {
-      expect(clampRescueConfig().hasAutomaticAbort, isFalse);
+      // The mirrored default is non-zero (50), matching the EA's shipped
+      // InpRescueMaxLossMoney -- explicitly asking for 0 is what turns
+      // automatic abort off, not the default.
+      expect(clampRescueConfig().hasAutomaticAbort, isTrue);
+      expect(clampRescueConfig().abortLossMoney, 50);
+      expect(clampRescueConfig(abortLossMoney: 0).hasAutomaticAbort, isFalse);
       expect(clampRescueConfig(abortLossMoney: 300).hasAutomaticAbort, isTrue);
     });
   });

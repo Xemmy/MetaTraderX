@@ -308,6 +308,23 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         ),
       );
 
+  /// Arms a Rescue Hedge on every ticket in [tickets] at once -- the "Hedge
+  /// All" bulk action. There is no bulk wire command: this sends one
+  /// ordinary ARM per ticket via [armRescue], so each rescue it starts is
+  /// independent, gets its own slot, and can be stopped individually. All
+  /// tuning fields are omitted (as with a single [armRescue] call), so the
+  /// EA applies its own configured defaults to every one of them.
+  ///
+  /// Returns how many ARM commands were actually sent -- fewer than
+  /// `tickets.length` only if the connection drops partway through.
+  int armAllRescues({required List<int> tickets}) {
+    var sent = 0;
+    for (final ticket in tickets) {
+      if (armRescue(ticket: ticket)) sent++;
+    }
+    return sent;
+  }
+
   /// Ends a running rescue. [mode] picks which of the three endings --
   /// leave everything open, close just the hedge, or close both sides --
   /// because they differ enough that guessing would be guessing with the

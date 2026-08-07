@@ -164,6 +164,14 @@ class PositionsTab extends ConsumerWidget {
             _UnmanagedSectionHeader(
               count: unmanagedPositions.length,
               truncated: state.basketStatus?.unmanagedTruncated ?? false,
+              eligiblePositions: unmanagedPositions
+                  .where((p) => p.isHandOpened && state.rescueForTicket(p.ticket) == null)
+                  .toList(),
+              canHedge: state.canHedge,
+              hedgeUnavailableReason: _hedgeUnavailableReason(state.marginMode),
+              showRescue: flags.showRescueHedge,
+              enabled: connected,
+              onHedgeAll: (tickets) => notifier.armAllRescues(tickets: tickets),
             ),
             for (final position in unmanagedPositions)
               _UnmanagedPositionCard(
@@ -184,50 +192,180 @@ class PositionsTab extends ConsumerWidget {
   }
 }
 
-/// Heading for the not-EA-managed positions section.
+/// Heading for the not-EA-managed positions section, plus the bulk "Hedge
+/// All" action for arming a rescue on every eligible position at once.
 class _UnmanagedSectionHeader extends StatelessWidget {
-  const _UnmanagedSectionHeader({required this.count, required this.truncated});
+  const _UnmanagedSectionHeader({
+    required this.count,
+    required this.truncated,
+    required this.eligiblePositions,
+    required this.canHedge,
+    required this.hedgeUnavailableReason,
+    required this.showRescue,
+    required this.enabled,
+    required this.onHedgeAll,
+  });
 
   final int count;
   final bool truncated;
+
+  /// Hand-opened positions with no rescue already running -- what "Hedge
+  /// All" actually acts on. A position another EA owns is never included:
+  /// only a genuinely hand-opened one is safe to adopt (see
+  /// BasketPosition.isHandOpened), and one already under a rescue would
+  /// just be re-armed on top of itself.
+  final List<BasketPosition> eligiblePositions;
+  final bool canHedge;
+  final String hedgeUnavailableReason;
+  final bool showRescue;
+  final bool enabled;
+  final void Function(List<int> tickets) onHedgeAll;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.pan_tool_outlined, size: 18, color: theme.colorScheme.onSurfaceVariant),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              truncated
-                  ? 'Not EA-managed ($count shown, more open)'
-                  : 'Not EA-managed ($count)',
-              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+          Row(
+            children: [
+              Icon(Icons.pan_tool_outlined, size: 18, color: theme.colorScheme.onSurfaceVariant),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  truncated
+                      ? 'Not EA-managed ($count shown, more open)'
+                      : 'Not EA-managed ($count)',
+                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              const FeatureInfoIcon(
+                title: 'Not EA-managed positions',
+                explanation:
+                    'These are positions the EA can see but does not own — trades you opened '
+                    'by hand in the MT5 terminal, or ones belonging to a different EA on the '
+                    'same terminal.\n\n'
+                    'The EA deliberately never touches a position it did not open. That is why '
+                    'these cards carry no Close, Modify SL/TP or Scale In buttons: every basket '
+                    'command (Close All, Nuke All, Scale Out) skips them by design, so a button '
+                    'here would silently do nothing.\n\n'
+                    'They are shown so their real exposure is visible alongside the EA\'s own, '
+                    'and so a Rescue Hedge can be offered on one.',
+                example:
+                    'You open 0.5 lot BUY XAUUSD by hand. It appears here, and its floating P&L '
+                    'counts toward the account total — but pressing Close All still closes only '
+                    'the EA\'s own trades and leaves this one exactly where it is.',
+              ),
+            ],
+          ),
+          if (showRescue && eligiblePositions.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: canHedge
+                  ? OutlinedButton.icon(
+                      onPressed: enabled ? () => _confirmHedgeAll(context) : null,
+                      icon: const Icon(Icons.shield_outlined, size: 16),
+                      label: Text('Hedge All (${eligiblePositions.length})'),
+                    )
+                  : Tooltip(
+                      message: hedgeUnavailableReason,
+                      child: OutlinedButton.icon(
+                        onPressed: null,
+                        icon: const Icon(Icons.shield_outlined, size: 16),
+                        label: Text('Hedge All N/A (${eligiblePositions.length})'),
+                      ),
+                    ),
             ),
-          ),
-          const FeatureInfoIcon(
-            title: 'Not EA-managed positions',
-            explanation:
-                'These are positions the EA can see but does not own — trades you opened '
-                'by hand in the MT5 terminal, or ones belonging to a different EA on the '
-                'same terminal.\n\n'
-                'The EA deliberately never touches a position it did not open. That is why '
-                'these cards carry no Close, Modify SL/TP or Scale In buttons: every basket '
-                'command (Close All, Nuke All, Scale Out) skips them by design, so a button '
-                'here would silently do nothing.\n\n'
-                'They are shown so their real exposure is visible alongside the EA\'s own, '
-                'and so a Rescue Hedge can be offered on one.',
-            example:
-                'You open 0.5 lot BUY XAUUSD by hand. It appears here, and its floating P&L '
-                'counts toward the account total — but pressing Close All still closes only '
-                'the EA\'s own trades and leaves this one exactly where it is.',
-          ),
+          ],
         ],
       ),
     );
+  }
+
+  /// One tap arms an independent rescue on every eligible ticket. This is a
+  /// convenience over tapping "Rescue" on each card in turn -- it sends the
+  /// exact same ARM command once per ticket, nothing more, so the per-ticket
+  /// guardrails (G1-G12 in RescueHedge.mqh) apply to each exactly as they
+  /// would one at a time.
+  Future<void> _confirmHedgeAll(BuildContext context) async {
+    final n = eligiblePositions.length;
+    final totalLoss = eligiblePositions.fold<double>(
+      0,
+      (sum, p) => sum + p.floatingPnl + p.swap + p.commission,
+    );
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        return AlertDialog(
+          title: Text('Start $n rescue hedge${n == 1 ? '' : 's'}?'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Combined loss now', style: theme.textTheme.labelSmall),
+                Text(
+                  totalLoss.toStringAsFixed(2),
+                  style: theme.textTheme.titleLarge?.copyWith(color: Colors.red.shade600),
+                ),
+                const Divider(height: 24),
+                Text(
+                  'Arms a SEPARATE rescue on each of these $n position${n == 1 ? '' : 's'}, '
+                  'independently. Each one opens its own opposite-side hedge and works back '
+                  'toward flat on its own -- this is the same Rescue action you\'d start from '
+                  'each card, just fired for all of them in one tap.',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'A hedge does not reduce a loss. It FREEZES it — and costs spread, a second '
+                  'commission and swap per position, every time. It only improves if price '
+                  'swings enough for the EA to bank profit repeatedly; in a one-way trend it '
+                  'cannot work, and that cost is now paid on every position hedged here.',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.errorContainer.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.warning_amber_rounded, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'By default the EA auto-aborts a rescue once its combined loss '
+                          'reaches -\$50, set by InpRescueMaxLossMoney -- adjustable in the '
+                          'EA\'s inputs, or you can stop any of them manually at any time.',
+                          style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text('Hedge all $n'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed == true) onHedgeAll(eligiblePositions.map((p) => p.ticket).toList());
   }
 }
 
@@ -508,8 +646,9 @@ class _UnmanagedPositionCard extends StatelessWidget {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'There is no automatic abort. The EA will keep working '
-                          'this until you stop it. You are the stop.',
+                          'By default the EA auto-aborts and flattens this once the combined '
+                          'loss reaches -\$50 (InpRescueMaxLossMoney) -- adjustable in the '
+                          'EA\'s inputs. Either way, you can also stop it manually at any time.',
                           style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
                         ),
                       ),

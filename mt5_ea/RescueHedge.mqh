@@ -136,14 +136,14 @@
 
 input group "=== Rescue Hedge ==="
 input int    InpRescueMagicOffset       = 1700000; // offset added to InpMagicBase; must stay above InpEnvelopesMagicOffset (see StrategyEnvelopes.mqh's band table)
-input int    InpRescueMaxConcurrent     = 2;       // how many rescues may run at once
+input int    InpRescueMaxConcurrent     = 1000;    // how many rescues may run at once -- raised from 2 so hedging every manual position on a busy account (e.g. via "Hedge All") is never refused for hitting this ceiling
 input double InpRescueDefaultHedgeRatio = 1.0;     // hedge size as a fraction of the host's volume (1.0 = full freeze); hard-capped at 1.0
-input double InpRescueDefaultHedgeSlPips= 60.0;    // stop distance for each hedge leg, in pips -- never 0, a hedge without a stop is refused
+input double InpRescueDefaultHedgeSlPips= 150.0;   // stop distance for each hedge leg, in pips -- never 0, a hedge without a stop is refused. Widened from 60: on a choppy symbol/timeframe (e.g. XAUUSD M15) a 60-pip stop sits inside normal noise and gets picked off by the trailing SL's OWN initial leg before the Chandelier trail ever gets a chance to lock in a gain, banking a realized LOSS every cycle instead of a harvest
 input double InpRescueDefaultHarvest    = 25.0;    // account-currency profit at which a hedge leg is considered worth banking
-input double InpRescueRehedgePips       = 30.0;    // how far price must move back against the host before re-hedging
+input double InpRescueRehedgePips       = 75.0;    // how far price must move back against the host before re-hedging -- widened from 30 alongside the SL distance so a re-hedge doesn't walk straight back into the same chop that just stopped the previous one out
 input int    InpRescueMaxCyclesCeiling  = 10;      // hard ceiling on harvest cycles, whatever the payload asks for
 input int    InpRescueMaxHedgesCeiling  = 12;      // hard ceiling on hedges opened per rescue (a stopped-out hedge spends one of these but not a cycle)
-input double InpRescueMaxLossMoney      = 0.0;     // combined-loss abort in account currency; 0 = DISABLED (no automatic abort -- you are the stop)
+input double InpRescueMaxLossMoney      = 50.0;    // combined-loss abort in account currency; 0 = DISABLED. Shipped non-zero (was 0): with no cost-based backstop, a whipsaw market can spend the entire cycle-budget ceiling as realized hedge losses -- observed live at ~14x the original host loss -- before InpRescueMaxCyclesCeiling ever steps in. Set to 0 to go back to "you are the only stop"; the app does not override this per-arm today
 input double InpRescueMaxMarginFraction = 0.5;     // a hedge may use at most this fraction of free margin
 input int    InpRescueSubmitTimeoutMs   = 10000;   // give up waiting for a hedge fill confirmation after this long
 input int    InpRescueCloseTimeoutSec   = 60;      // stop retrying a rescue's flatten after this long

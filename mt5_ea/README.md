@@ -740,8 +740,20 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   early-out, since a deal on an adopted host carries magic 0 and is how the EA learns the trader
   closed their position by hand mid-rescue.
 
-  `InpRescueMaxLossMoney` ships as `0` (**no automatic abort** -- the trader is the only stop, and
-  the app says so plainly). Set it non-zero to turn the combined-loss backstop on.
+  `InpRescueMaxLossMoney` ships **non-zero** (`50`): the EA aborts and flattens automatically once
+  banked profit plus both legs' floating P&L reaches `-50`. Set it to `0` to go back to no automatic
+  abort at all -- the trader is the only stop. It shipped as `0` originally, but a whipsaw market
+  (price crossing the stop distance repeatedly without ever running far enough to trail into profit)
+  can spend the entire `InpRescueMaxCyclesCeiling` budget as realized hedge losses before that cap
+  ever engages -- observed live reaching roughly 14x the original host loss on a single rescue. The
+  default hedge stop and re-hedge distances (`InpRescueDefaultHedgeSlPips`, `InpRescueRehedgePips`)
+  were widened from `60`/`30` to `150`/`75` pips for the same reason: a 60-pip stop sits inside
+  ordinary noise on a symbol like XAUUSD M15 and gets picked off by its own initial leg well before
+  the Chandelier trail has a chance to move it into profit.
+  `InpRescueMaxConcurrent` ships as `1000` (was `2`), so hedging every manual position on a busy
+  account -- see `android_app/README.md`'s "Hedge All" -- is never refused for hitting the
+  concurrency ceiling. That button sends one ordinary `ARM` per ticket; there is no bulk wire
+  command, so every rescue it starts is independent and gets its own slot.
 - **Magic-number bands**, all relative to `InpMagicBase`, each bounded above by the next so shared
   sweeps can never misclassify one scheme's magics as another's:
   `[0, InpGridMagicOffset)` tranche groups · `[InpGridMagicOffset, InpZVwapMagicOffset)` grid legs ·

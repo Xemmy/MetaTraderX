@@ -352,11 +352,31 @@ release key instead -- out of scope while distributing via GitHub Releases.
     plainly that a hedge *freezes* a loss rather than reducing it, that it
     costs spread, commission and swap to do so, that it only improves if
     price swings enough for the harvest to out-earn those costs, and that
-    there is **no automatic abort**. A running rescue replaces both buttons
-    with a live panel -- progress bar, banked profit, cycles used, how much
-    is still to earn -- and a prominent Stop, which asks *which* of the three
-    endings is meant (close the hedge, close both, or just stop watching)
-    rather than guessing between outcomes that differ materially.
+    **by default the EA auto-aborts and flattens once the combined loss
+    reaches -$50** (`InpRescueMaxLossMoney`, adjustable in the EA's inputs;
+    it shipped as `0` -- no automatic abort at all -- originally, but a
+    choppy market can spend an entire cycle budget as realized hedge losses
+    before a cycle-count cap alone would ever step in). A running rescue
+    replaces both buttons with a live panel -- progress bar, banked profit,
+    cycles used, how much is still to earn -- and a prominent Stop, which
+    asks *which* of the three endings is meant (close the hedge, close both,
+    or just stop watching) rather than guessing between outcomes that differ
+    materially.
+  - **Hedge All** -- a button on the "Not EA-managed" section header,
+    visible whenever at least one hand-opened position has no rescue running
+    yet and behind the same `showRescueHedge` flag and hedging-account gate
+    as the per-card Rescue button (disabled and relabelled "Hedge All N/A"
+    on a netting/exchange/unknown-mode account, exactly like Rescue). One
+    tap arms an **independent** rescue on every eligible position: there is
+    no bulk wire command, it sends one ordinary `ARM` per ticket
+    (`DashboardNotifier.armAllRescues`), so each rescue gets its own slot,
+    its own progress, and its own Stop. The confirm dialog shows the
+    combined floating loss across every position about to be hedged and
+    carries the same freezes-not-reduces and default-abort wording as the
+    single-position sheet, multiplied by however many positions are
+    included. `InpRescueMaxConcurrent` ships as `1000` (was `2`) precisely
+    so this button is never refused for hitting the concurrency ceiling on
+    an account with many manual positions open.
 - The same panel has an **"Edit grid"** row (`MODIFY_GRID`, see
   `mt5_ea/README.md`) opening a sheet for the grid's shared outer stop, its
   TP1/TP2/TP3 bucket prices, and the size of each resting leg. Before this,
