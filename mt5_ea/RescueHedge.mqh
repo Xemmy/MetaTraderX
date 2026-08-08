@@ -79,7 +79,7 @@
 //       the live spread (InpRescueMinSlSpreadMult).
 //   G4  hard caps on harvest cycles and on total hedges opened, both clamped
 //       EA-side against input ceilings regardless of what the payload asked.
-//   G5  optional hard abort on combined loss (InpRescueMaxLossMoney, 0 =
+//   G5  optional hard abort on combined loss (g_rescueMaxLossMoney, 0 =
 //       disabled, which is the shipped default per the trader's choice).
 //   G6  at most ONE live hedge position per rescue. That single design
 //       choice is what makes G1 trivially enforceable.
@@ -98,7 +98,7 @@
 //   G10 hedging accounts only. On NETTING/EXCHANGE an opposite-side order
 //       reduces the position instead of hedging it, so there is no honest
 //       automatic behaviour: refuse, and tell the app why.
-//   G11 one rescue per host ticket, at most InpRescueMaxConcurrent total.
+//   G11 one rescue per host ticket, at most g_rescueMaxConcurrent total.
 //   G12 adoption scope: an EA-owned host is refused (two systems on one
 //       position is how orders fight), and a foreign EA's position is
 //       refused unless InpRescueAdoptForeignMagic is explicitly on. The
@@ -151,7 +151,7 @@
 // NormalizeVolume, NormalizePrice, GetFillingMode, PipsToPoints,
 // GetPositionCommission, RecordPendingEntrySubmit, RecordPendingCloseSubmit,
 // ArmTrailingForDeploy, GetOrCreateATRHandle, SendLine, BuildEnvelope,
-// JsonEscape, EALog, EpochMillis; and ReducePositionByTicket from
+// JsonEscape, JsonExtractObject, EALog, EpochMillis; and ReducePositionByTicket from
 // BasketManager.mqh. MQL5
 // resolves these across the single compilation unit regardless of include
 // order, the same way BasketManager.mqh already calls IsOurMagic.
@@ -167,12 +167,171 @@ input double InpRescueDefaultHarvest    = 25.0;    // account-currency profit at
 input double InpRescueRehedgeUsd        = 7.5;     // how far price must move back against the host before re-hedging, as a price distance in the symbol's own quote currency -- was pip-denominated (75 pips) until that was found to silently mean $0.75 on a 3-digit gold quote, the same FX pip-size bug as InpRescueDefaultHedgeSlUsd; $7.5 preserves the same ratio to the SL distance
 input int    InpRescueMaxCyclesCeiling  = 10;      // hard ceiling on harvest cycles, whatever the payload asks for
 input int    InpRescueMaxHedgesCeiling  = 12;      // hard ceiling on hedges opened per rescue (a stopped-out hedge spends one of these but not a cycle)
-input double InpRescueMaxLossMoney      = 50.0;    // combined-loss abort in account currency; 0 = DISABLED. Shipped non-zero (was 0): with no cost-based backstop, a whipsaw market can spend the entire cycle-budget ceiling as realized hedge losses -- observed live at ~14x the original host loss -- before InpRescueMaxCyclesCeiling ever steps in. Set to 0 to go back to "you are the only stop"; the app does not override this per-arm today
+input double InpRescueMaxLossMoney      = 50.0;    // combined-loss abort in account currency; 0 = DISABLED. Shipped non-zero (was 0): with no cost-based backstop, a whipsaw market can spend the entire cycle-budget ceiling as realized hedge losses -- observed live at ~14x the original host loss -- before InpRescueMaxCyclesCeiling ever steps in. Set to 0 to go back to "you are the only stop". Settable at runtime via SET_EA_CONFIG, but only for rescues armed AFTER the change -- tightening an abort closes both legs, which must never happen as a side effect of editing a setting
 input double InpRescueMaxMarginFraction = 0.5;     // a hedge may use at most this fraction of free margin
 input int    InpRescueSubmitTimeoutMs   = 10000;   // give up waiting for a hedge fill confirmation after this long
 input int    InpRescueCloseTimeoutSec   = 60;      // stop retrying a rescue's flatten after this long
 input int    InpRescueMaxFailedSubmits  = 3;       // abort the rescue after this many failed hedge submits
 input bool   InpRescueAdoptForeignMagic = false;   // allow rescuing a position owned by a DIFFERENT EA (default: only hand-opened, magic 0)
+
+//+------------------------------------------------------------------+
+//| Runtime override layer (SET_EA_CONFIG)                            |
+//|                                                                    |
+//| MQL5 `input` variables are READ-ONLY at runtime -- assigning to    |
+//| one is a compile error -- so the app cannot literally set an       |
+//| input. Each tunable input instead SEEDS a mutable global in        |
+//| OnInit, and every read site below uses the global.                 |
+//|                                                                    |
+//| This is the same arrangement g_maxDrawdownPercent already uses for |
+//| the equity kill-switch ceiling (BridgeEA.mq5), including its rule: |
+//| read the g_ global, never the Inp input, everywhere below. The     |
+//| input is raw trader entry; the global is the clamped value that is |
+//| actually enforced.                                                 |
+//|                                                                    |
+//| Every bound is a `const`, deliberately NOT an input -- exactly as  |
+//| BridgeEA.mq5 says of kMinDrawdownPercent/kMaxDrawdownPercentCeiling|
+//| ("the bound itself is deliberately still not an input -- that is   |
+//| the part that must stay non-negotiable"). If a bound were an input |
+//| the wire could widen the safety envelope, which defeats the point. |
+//|                                                                    |
+//| THE GOVERNING INVARIANT:                                           |
+//|                                                                    |
+//|    A live tuning change may only ever REFUSE a future action.      |
+//|    It may never CLOSE or OPEN a position.                          |
+//|                                                                    |
+//| That is what decides which values reach a RUNNING rescue:          |
+//|                                                                    |
+//|  - maxConcurrent, maxHedgesCeiling: read live. Both only ever      |
+//|    refuse a new arm / a new hedge submit. Verified: every caller   |
+//|    of RescueCheckCycleBudget logs and returns; none closes.        |
+//|  - maxCyclesCeiling: read live, and running slots are re-clamped   |
+//|    DOWNWARD only. Lowering can make cyclesDone >= maxCycles at     |
+//|    once, which merely stops re-hedging (RescueEvaluate's ARMED     |
+//|    branch returns). Raising never extends a running rescue's       |
+//|    budget -- the trader agreed to that budget at arm time.         |
+//|  - everything else is snapshotted into the slot at ARM, so it      |
+//|    applies only to rescues armed from now on. maxLossMoney most of |
+//|    all: tightening an abort CLOSES BOTH LEGS, which must never be  |
+//|    a side effect of editing a settings field.                      |
+//|                                                                    |
+//| Overrides are NOT persisted. An EA restart or recompile reverts to |
+//| the Inputs dialog. That matches how OnInit already treats a        |
+//| restart as a deliberate reset of g_emergencyHalt/g_peakEquity, and |
+//| it keeps MT5's Inputs dialog honest: a GlobalVariable override      |
+//| would survive a restart while being invisible in the terminal, so  |
+//| someone reading 15.0 in Inputs would be running 40.0. EA_CONFIG    |
+//| reports persisted:false so the app states this rather than assumes.|
+//+------------------------------------------------------------------+
+
+// Hard bounds. NOT inputs -- see above.
+const int    kRescueMinConcurrent      = 1;
+const int    kRescueMaxConcurrentCap   = 1000;
+const double kRescueMinHedgeRatio      = 0.01;
+const double kRescueMaxHedgeRatio      = 1.0;    // G1's mirror: never above the host's volume
+const double kRescueMinHedgeSlUsd      = 0.01;
+const double kRescueMaxHedgeSlUsd      = 10000.0;
+const double kRescueMinHarvest         = 0.0;
+const double kRescueMaxHarvest         = 1000000.0;
+const double kRescueMinRehedgeUsd      = 0.01;
+const double kRescueMaxRehedgeUsd      = 100000.0;
+const int    kRescueMinCyclesCeiling   = 1;
+// 20 matches rescueHedge.schema.ts's own maxCycles maximum -- a ceiling
+// above what an ARM payload can express would be a knob with no effect.
+const int    kRescueMaxCyclesCeilingCap = 20;
+const int    kRescueMinHedgesCeiling   = 1;
+const int    kRescueMaxHedgesCeilingCap = 50;
+const double kRescueMinLossMoney       = 0.0;    // 0 = abort disabled
+const double kRescueMaxLossMoney       = 1000000.0;
+
+// The values actually read. Seeded from the inputs by RescueInitConfig.
+int    g_rescueMaxConcurrent     = 1000;
+double g_rescueDefaultHedgeRatio = 1.0;
+double g_rescueDefaultHedgeSlUsd = 15.0;
+double g_rescueDefaultHarvest    = 25.0;
+double g_rescueRehedgeUsd        = 7.5;
+int    g_rescueMaxCyclesCeiling  = 10;
+int    g_rescueMaxHedgesCeiling  = 12;
+double g_rescueMaxLossMoney      = 50.0;
+
+// The OnInit-clamped input values, kept so EA_CONFIG can report `seed`
+// alongside `effective` -- which is how the app knows a field is overridden
+// and what "revert" would restore.
+int    g_rescueSeedMaxConcurrent     = 1000;
+double g_rescueSeedDefaultHedgeRatio = 1.0;
+double g_rescueSeedDefaultHedgeSlUsd = 15.0;
+double g_rescueSeedDefaultHarvest    = 25.0;
+double g_rescueSeedRehedgeUsd        = 7.5;
+int    g_rescueSeedMaxCyclesCeiling  = 10;
+int    g_rescueSeedMaxHedgesCeiling  = 12;
+double g_rescueSeedMaxLossMoney      = 50.0;
+
+double RescueClampD(double value, double lo, double hi)
+{
+   if(value < lo) return lo;
+   if(value > hi) return hi;
+   return value;
+}
+
+int RescueClampI(int value, int lo, int hi)
+{
+   if(value < lo) return lo;
+   if(value > hi) return hi;
+   return value;
+}
+
+//+------------------------------------------------------------------+
+//| Seeds every runtime global from its input, clamping into the hard |
+//| bounds and saying so loudly when the clamp bites. Mirrors the     |
+//| drawdown-ceiling block in BridgeEA.mq5's OnInit, whose comment    |
+//| makes the point this shares: silently enforcing a different       |
+//| number than the one in the Inputs dialog is exactly the kind of   |
+//| mismatch that costs money.                                        |
+//+------------------------------------------------------------------+
+void RescueInitConfig()
+{
+   g_rescueMaxConcurrent     = RescueClampI(InpRescueMaxConcurrent, kRescueMinConcurrent, kRescueMaxConcurrentCap);
+   g_rescueDefaultHedgeRatio = RescueClampD(InpRescueDefaultHedgeRatio, kRescueMinHedgeRatio, kRescueMaxHedgeRatio);
+   g_rescueDefaultHedgeSlUsd = RescueClampD(InpRescueDefaultHedgeSlUsd, kRescueMinHedgeSlUsd, kRescueMaxHedgeSlUsd);
+   g_rescueDefaultHarvest    = RescueClampD(InpRescueDefaultHarvest, kRescueMinHarvest, kRescueMaxHarvest);
+   g_rescueRehedgeUsd        = RescueClampD(InpRescueRehedgeUsd, kRescueMinRehedgeUsd, kRescueMaxRehedgeUsd);
+   g_rescueMaxCyclesCeiling  = RescueClampI(InpRescueMaxCyclesCeiling, kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap);
+   g_rescueMaxHedgesCeiling  = RescueClampI(InpRescueMaxHedgesCeiling, kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap);
+   g_rescueMaxLossMoney      = RescueClampD(InpRescueMaxLossMoney, kRescueMinLossMoney, kRescueMaxLossMoney);
+
+   if(g_rescueMaxConcurrent != InpRescueMaxConcurrent)
+      PrintFormat("BridgeEA: InpRescueMaxConcurrent %d is outside [%d, %d]; enforcing %d.",
+                  InpRescueMaxConcurrent, kRescueMinConcurrent, kRescueMaxConcurrentCap, g_rescueMaxConcurrent);
+   if(g_rescueDefaultHedgeRatio != InpRescueDefaultHedgeRatio)
+      PrintFormat("BridgeEA: InpRescueDefaultHedgeRatio %.4f is outside [%.2f, %.2f]; enforcing %.4f.",
+                  InpRescueDefaultHedgeRatio, kRescueMinHedgeRatio, kRescueMaxHedgeRatio, g_rescueDefaultHedgeRatio);
+   if(g_rescueDefaultHedgeSlUsd != InpRescueDefaultHedgeSlUsd)
+      PrintFormat("BridgeEA: InpRescueDefaultHedgeSlUsd %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpRescueDefaultHedgeSlUsd, kRescueMinHedgeSlUsd, kRescueMaxHedgeSlUsd, g_rescueDefaultHedgeSlUsd);
+   if(g_rescueDefaultHarvest != InpRescueDefaultHarvest)
+      PrintFormat("BridgeEA: InpRescueDefaultHarvest %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpRescueDefaultHarvest, kRescueMinHarvest, kRescueMaxHarvest, g_rescueDefaultHarvest);
+   if(g_rescueRehedgeUsd != InpRescueRehedgeUsd)
+      PrintFormat("BridgeEA: InpRescueRehedgeUsd %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpRescueRehedgeUsd, kRescueMinRehedgeUsd, kRescueMaxRehedgeUsd, g_rescueRehedgeUsd);
+   if(g_rescueMaxCyclesCeiling != InpRescueMaxCyclesCeiling)
+      PrintFormat("BridgeEA: InpRescueMaxCyclesCeiling %d is outside [%d, %d]; enforcing %d.",
+                  InpRescueMaxCyclesCeiling, kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap, g_rescueMaxCyclesCeiling);
+   if(g_rescueMaxHedgesCeiling != InpRescueMaxHedgesCeiling)
+      PrintFormat("BridgeEA: InpRescueMaxHedgesCeiling %d is outside [%d, %d]; enforcing %d.",
+                  InpRescueMaxHedgesCeiling, kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap, g_rescueMaxHedgesCeiling);
+   if(g_rescueMaxLossMoney != InpRescueMaxLossMoney)
+      PrintFormat("BridgeEA: InpRescueMaxLossMoney %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpRescueMaxLossMoney, kRescueMinLossMoney, kRescueMaxLossMoney, g_rescueMaxLossMoney);
+
+   g_rescueSeedMaxConcurrent     = g_rescueMaxConcurrent;
+   g_rescueSeedDefaultHedgeRatio = g_rescueDefaultHedgeRatio;
+   g_rescueSeedDefaultHedgeSlUsd = g_rescueDefaultHedgeSlUsd;
+   g_rescueSeedDefaultHarvest    = g_rescueDefaultHarvest;
+   g_rescueSeedRehedgeUsd        = g_rescueRehedgeUsd;
+   g_rescueSeedMaxCyclesCeiling  = g_rescueMaxCyclesCeiling;
+   g_rescueSeedMaxHedgesCeiling  = g_rescueMaxHedgesCeiling;
+   g_rescueSeedMaxLossMoney      = g_rescueMaxLossMoney;
+}
 
 //+------------------------------------------------------------------+
 //| State                                                             |
@@ -227,6 +386,12 @@ struct RescueSlot
    // Per-rescue config, all clamped at parse time against the input ceilings.
    double   hedgeRatio;
    double   hedgeSlDistance;   // price distance in the symbol's own quote currency, not pips
+   // Snapshotted at ARM like every other economic parameter, NOT read live.
+   // It used to be read live from the input on each evaluation, which was
+   // harmless while it could only change with a recompile -- but once it is
+   // settable over the wire, narrowing it mid-rescue would OPEN a hedge on a
+   // running rescue, breaching the "may only refuse, never open" invariant.
+   double   rehedgeDistance;
    double   harvestMoney;
    double   netTargetMoney;
    double   abortLossMoney;
@@ -297,9 +462,9 @@ bool IsRescueAdoptedTicket(ulong ticket)
 // The lowest slot index not currently in use, or -1 when full.
 int AllocateRescueSlot()
 {
-   if(CountActiveRescues() >= InpRescueMaxConcurrent)
+   if(CountActiveRescues() >= g_rescueMaxConcurrent)
       return -1;
-   for(int idx = 0; idx < InpRescueMaxConcurrent; idx++)
+   for(int idx = 0; idx < g_rescueMaxConcurrent; idx++)
       if(FindRescueBySlotIdx(idx) < 0)
          return idx;
    return -1;
@@ -378,12 +543,12 @@ double RescueDefaultHedgeSlDistance(string symbol)
 {
    int atrHandle = GetOrCreateATRHandle(symbol);
    if(atrHandle == INVALID_HANDLE)
-      return InpRescueDefaultHedgeSlUsd;
+      return g_rescueDefaultHedgeSlUsd;
 
    double atrBuf[];
    ArraySetAsSeries(atrBuf, true);
    if(CopyBuffer(atrHandle, 0, 0, 1, atrBuf) <= 0 || atrBuf[0] <= 0)
-      return InpRescueDefaultHedgeSlUsd;
+      return g_rescueDefaultHedgeSlUsd;
 
    return atrBuf[0] * InpChandelierATRMult;
 }
@@ -444,9 +609,9 @@ bool RescueCheckAdoptable(ulong ticket, string &reason)
       reason = StringFormat("position #%I64u already has a rescue running", ticket);
       return false;
    }
-   if(CountActiveRescues() >= InpRescueMaxConcurrent)
+   if(CountActiveRescues() >= g_rescueMaxConcurrent)
    {
-      reason = StringFormat("already running %d rescue(s), the configured maximum", InpRescueMaxConcurrent);
+      reason = StringFormat("already running %d rescue(s), the configured maximum", g_rescueMaxConcurrent);
       return false;
    }
    return true;
@@ -547,9 +712,9 @@ bool RescueCheckCycleBudget(int ri, string &reason)
       reason = StringFormat("all %d harvest cycle(s) have been spent", g_rescues[ri].maxCycles);
       return false;
    }
-   if(g_rescues[ri].hedgesOpened >= InpRescueMaxHedgesCeiling)
+   if(g_rescues[ri].hedgesOpened >= g_rescueMaxHedgesCeiling)
    {
-      reason = StringFormat("all %d hedge(s) allowed for one rescue have been opened", InpRescueMaxHedgesCeiling);
+      reason = StringFormat("all %d hedge(s) allowed for one rescue have been opened", g_rescueMaxHedgesCeiling);
       return false;
    }
    return true;
@@ -855,7 +1020,9 @@ void RescueEvaluate(int ri)
       return;
    }
 
-   // G5 (optional -- InpRescueMaxLossMoney defaults to 0/disabled).
+   // G5. Reads the slot's abortLossMoney, snapshotted at ARM -- a later
+   // SET_EA_CONFIG never tightens an abort onto a running rescue, because
+   // that would close both its legs.
    int abortReason = RescueCheckAbort(ri);
    if(abortReason != RESCUE_END_NONE)
    {
@@ -906,7 +1073,8 @@ void RescueEvaluate(int ri)
       if(!SymbolInfoTick(g_rescues[ri].symbol, tick))
          return;
       double price     = g_rescues[ri].hostIsBuy ? tick.bid : tick.ask;
-      double rehedgeAt = InpRescueRehedgeUsd; // price distance, in the symbol's own quote currency -- not pips
+      // The slot's snapshot, not the live global: see RescueSlot.rehedgeDistance.
+      double rehedgeAt = g_rescues[ri].rehedgeDistance;
       double moved     = g_rescues[ri].hostIsBuy
                             ? (g_rescues[ri].lastHedgeExitPrice - price)  // host is long: down is against it
                             : (price - g_rescues[ri].lastHedgeExitPrice); // host is short: up is against it
@@ -1238,6 +1406,216 @@ void SendRescueStatus()
    SendLine(BuildEnvelope("RESCUE_STATUS", payload));
 }
 
+//+------------------------------------------------------------------+
+//| One EA_CONFIG values object. `useSeed` picks the compiled seed    |
+//| rather than the live values, so `effective` and `seed` are built  |
+//| by the same code and cannot drift apart in shape.                 |
+//|                                                                    |
+//| The read-only fields are reported too: the app should show the    |
+//| COMPLETE effective configuration, not only the parts it happens   |
+//| to be allowed to change.                                          |
+//+------------------------------------------------------------------+
+string BuildEaRescueConfigJson(bool useSeed)
+{
+   int    maxConcurrent    = useSeed ? g_rescueSeedMaxConcurrent     : g_rescueMaxConcurrent;
+   double hedgeRatio       = useSeed ? g_rescueSeedDefaultHedgeRatio : g_rescueDefaultHedgeRatio;
+   double hedgeSlUsd       = useSeed ? g_rescueSeedDefaultHedgeSlUsd : g_rescueDefaultHedgeSlUsd;
+   double harvest          = useSeed ? g_rescueSeedDefaultHarvest    : g_rescueDefaultHarvest;
+   double rehedgeUsd       = useSeed ? g_rescueSeedRehedgeUsd        : g_rescueRehedgeUsd;
+   int    maxCyclesCeiling = useSeed ? g_rescueSeedMaxCyclesCeiling  : g_rescueMaxCyclesCeiling;
+   int    maxHedgesCeiling = useSeed ? g_rescueSeedMaxHedgesCeiling  : g_rescueMaxHedgesCeiling;
+   double maxLossMoney     = useSeed ? g_rescueSeedMaxLossMoney      : g_rescueMaxLossMoney;
+
+   return StringFormat(
+      "{\"maxConcurrent\":%d,\"defaultHedgeRatio\":%s,\"defaultHedgeSlUsd\":%s,\"defaultHarvest\":%s,"
+      "\"rehedgeUsd\":%s,\"maxCyclesCeiling\":%d,\"maxHedgesCeiling\":%d,\"maxLossMoney\":%s,"
+      "\"maxMarginFraction\":%s,\"minSlSpreadMult\":%s,\"submitTimeoutMs\":%d,\"closeTimeoutSec\":%d,"
+      "\"maxFailedSubmits\":%d,\"magicOffset\":%d,\"adoptForeignMagic\":%s}",
+      maxConcurrent,
+      DoubleToString(hedgeRatio, 4),
+      DoubleToString(hedgeSlUsd, 2),
+      DoubleToString(harvest, 2),
+      DoubleToString(rehedgeUsd, 2),
+      maxCyclesCeiling, maxHedgesCeiling,
+      DoubleToString(maxLossMoney, 2),
+      // Read-only from here down -- compile/restart only, so seed and
+      // effective are the same value by construction.
+      DoubleToString(InpRescueMaxMarginFraction, 4),
+      DoubleToString(InpRescueMinSlSpreadMult, 2),
+      InpRescueSubmitTimeoutMs, InpRescueCloseTimeoutSec, InpRescueMaxFailedSubmits,
+      InpRescueMagicOffset,
+      InpRescueAdoptForeignMagic ? "true" : "false");
+}
+
+//+------------------------------------------------------------------+
+//| Broadcasts the EA's rescue tuning: what is running, what the      |
+//| Inputs dialog seeded, which keys are settable, and each one's     |
+//| bounds -- so the app validates against the EA's real limits       |
+//| rather than a hardcoded copy that can drift out of step.          |
+//|                                                                    |
+//| Sent on the connect handshake and after every accepted            |
+//| SET_EA_CONFIG. `requestId` is echoed only when answering a write, |
+//| which is how the app settles that specific write rather than      |
+//| assuming its send succeeded.                                      |
+//+------------------------------------------------------------------+
+void SendEaConfig(const string requestId, const string notes)
+{
+   string bounds = StringFormat(
+      "{\"maxConcurrent\":{\"min\":%d,\"max\":%d},"
+      "\"defaultHedgeRatio\":{\"min\":%s,\"max\":%s},"
+      "\"defaultHedgeSlUsd\":{\"min\":%s,\"max\":%s},"
+      "\"defaultHarvest\":{\"min\":%s,\"max\":%s},"
+      "\"rehedgeUsd\":{\"min\":%s,\"max\":%s},"
+      "\"maxCyclesCeiling\":{\"min\":%d,\"max\":%d},"
+      "\"maxHedgesCeiling\":{\"min\":%d,\"max\":%d},"
+      "\"maxLossMoney\":{\"min\":%s,\"max\":%s}}",
+      kRescueMinConcurrent, kRescueMaxConcurrentCap,
+      DoubleToString(kRescueMinHedgeRatio, 2), DoubleToString(kRescueMaxHedgeRatio, 2),
+      DoubleToString(kRescueMinHedgeSlUsd, 2), DoubleToString(kRescueMaxHedgeSlUsd, 2),
+      DoubleToString(kRescueMinHarvest, 2), DoubleToString(kRescueMaxHarvest, 2),
+      DoubleToString(kRescueMinRehedgeUsd, 2), DoubleToString(kRescueMaxRehedgeUsd, 2),
+      kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap,
+      kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap,
+      DoubleToString(kRescueMinLossMoney, 2), DoubleToString(kRescueMaxLossMoney, 2));
+
+   string settable = "[\"maxConcurrent\",\"defaultHedgeRatio\",\"defaultHedgeSlUsd\",\"defaultHarvest\","
+                     "\"rehedgeUsd\",\"maxCyclesCeiling\",\"maxHedgesCeiling\",\"maxLossMoney\"]";
+
+   string requestIdField = "";
+   if(StringLen(requestId) > 0)
+      requestIdField = StringFormat(",\"requestId\":\"%s\"", JsonEscape(requestId));
+
+   string notesField = "";
+   if(StringLen(notes) > 0)
+      notesField = StringFormat(",\"notes\":[\"%s\"]", JsonEscape(notes));
+
+   string payload = StringFormat(
+      "{\"rescue\":{\"effective\":%s,\"seed\":%s,\"settable\":%s,\"bounds\":%s},"
+      "\"activeRescues\":%d,\"persisted\":false%s%s,\"timestamp\":%d}",
+      BuildEaRescueConfigJson(false), BuildEaRescueConfigJson(true), settable, bounds,
+      CountActiveRescues(), requestIdField, notesField, EpochMillis());
+
+   SendLine(BuildEnvelope("EA_CONFIG", payload));
+}
+
+//+------------------------------------------------------------------+
+//| SET_EA_CONFIG: applies a partial runtime override.                 |
+//|                                                                    |
+//| Every value is re-clamped against the const bounds regardless of  |
+//| what the schema allowed -- a schema is advice to a well-behaved   |
+//| client, not a safety boundary. An omitted field is left exactly   |
+//| as it was, which falls out for free: JsonExtractNumber returns    |
+//| false when the key is absent.                                     |
+//+------------------------------------------------------------------+
+void HandleSetEaConfig(const string &payloadJson)
+{
+   string rescueJson = "";
+   if(!JsonExtractObject(payloadJson, "rescue", rescueJson))
+   {
+      Print("BridgeEA: SET_EA_CONFIG rejected - missing rescue object: ", payloadJson);
+      return;
+   }
+
+   string requestId = "";
+   JsonExtractString(payloadJson, "requestId", requestId);
+
+   string notes = "";
+   double v = 0;
+   bool   cyclesCeilingLowered = false;
+
+   if(JsonExtractNumber(rescueJson, "maxConcurrent", v))
+   {
+      int c = RescueClampI((int)MathRound(v), kRescueMinConcurrent, kRescueMaxConcurrentCap);
+      if(c != (int)MathRound(v))
+         notes += StringFormat("maxConcurrent %d clamped to %d; ", (int)MathRound(v), c);
+      g_rescueMaxConcurrent = c;
+   }
+   if(JsonExtractNumber(rescueJson, "defaultHedgeRatio", v))
+   {
+      double c = RescueClampD(v, kRescueMinHedgeRatio, kRescueMaxHedgeRatio);
+      if(c != v)
+         notes += StringFormat("defaultHedgeRatio %.4f clamped to %.4f; ", v, c);
+      g_rescueDefaultHedgeRatio = c;
+   }
+   if(JsonExtractNumber(rescueJson, "defaultHedgeSlUsd", v))
+   {
+      double c = RescueClampD(v, kRescueMinHedgeSlUsd, kRescueMaxHedgeSlUsd);
+      if(c != v)
+         notes += StringFormat("defaultHedgeSlUsd %.2f clamped to %.2f; ", v, c);
+      g_rescueDefaultHedgeSlUsd = c;
+   }
+   if(JsonExtractNumber(rescueJson, "defaultHarvest", v))
+   {
+      double c = RescueClampD(v, kRescueMinHarvest, kRescueMaxHarvest);
+      if(c != v)
+         notes += StringFormat("defaultHarvest %.2f clamped to %.2f; ", v, c);
+      g_rescueDefaultHarvest = c;
+   }
+   if(JsonExtractNumber(rescueJson, "rehedgeUsd", v))
+   {
+      double c = RescueClampD(v, kRescueMinRehedgeUsd, kRescueMaxRehedgeUsd);
+      if(c != v)
+         notes += StringFormat("rehedgeUsd %.2f clamped to %.2f; ", v, c);
+      g_rescueRehedgeUsd = c;
+   }
+   if(JsonExtractNumber(rescueJson, "maxHedgesCeiling", v))
+   {
+      int c = RescueClampI((int)MathRound(v), kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap);
+      if(c != (int)MathRound(v))
+         notes += StringFormat("maxHedgesCeiling %d clamped to %d; ", (int)MathRound(v), c);
+      g_rescueMaxHedgesCeiling = c;
+   }
+   if(JsonExtractNumber(rescueJson, "maxLossMoney", v))
+   {
+      double c = RescueClampD(v, kRescueMinLossMoney, kRescueMaxLossMoney);
+      if(c != v)
+         notes += StringFormat("maxLossMoney %.2f clamped to %.2f; ", v, c);
+      g_rescueMaxLossMoney = c;
+   }
+   if(JsonExtractNumber(rescueJson, "maxCyclesCeiling", v))
+   {
+      int c = RescueClampI((int)MathRound(v), kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap);
+      if(c != (int)MathRound(v))
+         notes += StringFormat("maxCyclesCeiling %d clamped to %d; ", (int)MathRound(v), c);
+      cyclesCeilingLowered = (c < g_rescueMaxCyclesCeiling);
+      g_rescueMaxCyclesCeiling = c;
+   }
+
+   // Downward-only re-clamp of running rescues. Lowering the ceiling can
+   // only ever REFUSE a further hedge (RescueEvaluate's ARMED branch simply
+   // returns once the budget is spent, and neither caller of
+   // RescueCheckCycleBudget closes anything), so it is safe to apply live.
+   // Raising is deliberately NOT propagated: the trader agreed to that
+   // budget when they armed the rescue, and silently extending it would let
+   // a settings edit spend money they had already capped.
+   if(cyclesCeilingLowered)
+   {
+      int reclamped = 0;
+      for(int i = 0; i < ArraySize(g_rescues); i++)
+      {
+         if(!g_rescues[i].active)
+            continue;
+         if(g_rescues[i].maxCycles > g_rescueMaxCyclesCeiling)
+         {
+            g_rescues[i].maxCycles = g_rescueMaxCyclesCeiling;
+            reclamped++;
+         }
+      }
+      if(reclamped > 0)
+         notes += StringFormat("%d running rescue(s) re-clamped to %d cycle(s); ",
+                                reclamped, g_rescueMaxCyclesCeiling);
+   }
+
+   PrintFormat("BridgeEA: SET_EA_CONFIG applied - concurrent %d, ratio %.2f, slFallback %.2f, harvest %.2f, "
+               "rehedge %.2f, cycles %d, hedges %d, abort %.2f (%d rescue(s) running, overrides revert on restart)%s",
+               g_rescueMaxConcurrent, g_rescueDefaultHedgeRatio, g_rescueDefaultHedgeSlUsd,
+               g_rescueDefaultHarvest, g_rescueRehedgeUsd, g_rescueMaxCyclesCeiling,
+               g_rescueMaxHedgesCeiling, g_rescueMaxLossMoney, CountActiveRescues(),
+               StringLen(notes) > 0 ? StringFormat(" [%s]", notes) : "");
+
+   SendEaConfig(requestId, notes);
+}
+
 void HandleRescueHedge(const string &payloadJson)
 {
    string mode = "";
@@ -1317,15 +1695,16 @@ void HandleRescueHedge(const string &payloadJson)
       // Every payload figure is clamped EA-side regardless of what the
       // schema allowed -- a schema is advice to a well-behaved client, not
       // a safety boundary.
-      double ratio = InpRescueDefaultHedgeRatio;
+      double ratio = g_rescueDefaultHedgeRatio;
       JsonExtractNumber(payloadJson, "hedgeRatio", ratio);
       g_rescues[ri].hedgeRatio = MathMax(0.01, MathMin(1.0, ratio)); // G1's mirror: never above 1.0
 
       double slDistance = RescueDefaultHedgeSlDistance(g_rescues[ri].symbol);
       JsonExtractNumber(payloadJson, "hedgeSlUsd", slDistance);
       g_rescues[ri].hedgeSlDistance = MathMax(0.01, slDistance); // G3: never 0
+      g_rescues[ri].rehedgeDistance = g_rescueRehedgeUsd;
 
-      double harvest = InpRescueDefaultHarvest;
+      double harvest = g_rescueDefaultHarvest;
       JsonExtractNumber(payloadJson, "harvestMoney", harvest);
       g_rescues[ri].harvestMoney = MathMax(0.0, harvest);
 
@@ -1333,13 +1712,13 @@ void HandleRescueHedge(const string &payloadJson)
       JsonExtractNumber(payloadJson, "netTargetMoney", target);
       g_rescues[ri].netTargetMoney = target; // may be negative: "get me out at -50 instead of -200"
 
-      double abortLoss = InpRescueMaxLossMoney;
+      double abortLoss = g_rescueMaxLossMoney;
       JsonExtractNumber(payloadJson, "abortLossMoney", abortLoss);
       g_rescues[ri].abortLossMoney = MathMax(0.0, abortLoss); // 0 = no automatic abort
 
-      double cyclesField = InpRescueMaxCyclesCeiling;
+      double cyclesField = g_rescueMaxCyclesCeiling;
       JsonExtractNumber(payloadJson, "maxCycles", cyclesField);
-      g_rescues[ri].maxCycles = (int)MathMax(1, MathMin(InpRescueMaxCyclesCeiling, cyclesField));
+      g_rescues[ri].maxCycles = (int)MathMax(1, MathMin(g_rescueMaxCyclesCeiling, cyclesField));
 
       g_rescues[ri].baselineNet = RescueHostFloating(ri);
 

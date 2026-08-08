@@ -208,6 +208,19 @@ export class WsRelayServer {
   private readonly lastAutoStrategyStatusByAccount = new Map<string, AutoStrategyStatusPayload>();
 
   /**
+   * Latest EA_CONFIG per account_id (Settings tab's EA Tuning section),
+   * replayed to newly connecting clients same as ACCOUNT_INFO/EMERGENCY_HALT.
+   *
+   * The app must never guess what tuning the EA is running, and without a
+   * replay it would show "waiting for the EA" until the next SET_EA_CONFIG
+   * -- the EA only sends this on its own connect handshake and after an
+   * accepted write, not on a timer. Cleared when a terminal disconnects (see
+   * relay.ts): a terminal that reconnects after a restart has reverted to its
+   * compiled inputs, so a pre-restart frame would be actively wrong.
+   */
+  private readonly lastEaConfigByAccount = new Map<string, unknown>();
+
+  /**
    * Latest MARKET_REGIME per account_id (Phase 13), replayed to newly
    * connecting clients same as ACCOUNT_INFO/EMERGENCY_HALT so the Smart
    * Analysis Panel isn't blank until the next candle close, and consulted
@@ -295,6 +308,21 @@ export class WsRelayServer {
    */
   onSymbolRefreshRequest(handler: SymbolRefreshRequester): void {
     this.symbolRefreshRequester = handler;
+  }
+
+  /**
+   * Drops the cached EA_CONFIG for one account, called when its terminal
+   * disconnects.
+   *
+   * Runtime tuning overrides live in the EA's RAM and do not survive a
+   * restart or recompile -- the EA reverts to MT5's Inputs dialog. Replaying
+   * a pre-restart frame to a newly connecting app would therefore show
+   * overrides that are no longer in force, which is worse than showing
+   * nothing: the app would report a stop distance or abort limit the EA is
+   * not actually using.
+   */
+  clearEaConfig(accountId: string): void {
+    this.lastEaConfigByAccount.delete(accountId);
   }
 
   start(): void {
@@ -463,6 +491,13 @@ export class WsRelayServer {
       const status = payload as Partial<AutoStrategyStatusPayload> | undefined;
       if (typeof status?.active === "boolean" && typeof status.timestamp === "number") {
         this.lastAutoStrategyStatusByAccount.set(accountId, status as AutoStrategyStatusPayload);
+      }
+    } else if ((type as string) === "EA_CONFIG") {
+      // EA Tuning: EA-originated only, same EA-broadcast-only caveat as
+      // TICK/BASKET_STATUS/MARKET_REGIME above. Not schema-validated (no
+      // MessageType entry), same as RESCUE_STATUS/BASKET_STATUS.
+      if (payload && typeof payload === "object") {
+        this.lastEaConfigByAccount.set(accountId, payload);
       }
     } else if ((type as string) === "MARKET_WATCH_SYMBOLS") {
       // Dynamic Symbol Synchronization: same EA-originated-only caveat as
@@ -661,6 +696,9 @@ export class WsRelayServer {
     }
     for (const [accountId, payload] of this.lastAutoStrategyStatusByAccount) {
       socket.send(JSON.stringify({ type: "AUTO_STRATEGY_STATUS", accountId, payload, timestamp: Date.now() }));
+    }
+    for (const [accountId, payload] of this.lastEaConfigByAccount) {
+      socket.send(JSON.stringify({ type: "EA_CONFIG", accountId, payload, timestamp: Date.now() }));
     }
     for (const [accountId, payload] of this.lastMarketWatchByAccount) {
       socket.send(

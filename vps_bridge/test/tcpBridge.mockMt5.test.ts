@@ -43,9 +43,13 @@ function fakeWsServer() {
   let handler: MessageHandler | undefined;
   let symbolRefreshHandler: SymbolRefreshRequester | undefined;
   const broadcasts: FakeBroadcast[] = [];
+  const clearedEaConfigFor: string[] = [];
   return {
     onMessage: (h: MessageHandler) => {
       handler = h;
+    },
+    clearEaConfig: (accountId: string) => {
+      clearedEaConfigFor.push(accountId);
     },
     onSymbolRefreshRequest: (h: SymbolRefreshRequester) => {
       symbolRefreshHandler = h;
@@ -62,6 +66,8 @@ function fakeWsServer() {
       symbolRefreshHandler?.(accountId);
     },
     broadcasts,
+    /** Accounts whose cached EA_CONFIG the relay dropped on terminal disconnect. */
+    clearedEaConfigFor,
   };
 }
 
@@ -74,7 +80,7 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
     bridge = new TcpBridgeServer();
     ws = fakeWsServer();
     // fakeWsServer only implements the methods relay.ts actually calls
-    // (onMessage/onSymbolRefreshRequest/broadcast) -- WsRelayServer's real shape includes private
+    // (onMessage/onSymbolRefreshRequest/broadcast/clearEaConfig) -- WsRelayServer's real shape includes private
     // fields (httpsServer, wss, ...) that a plain duck-typed test object
     // can't structurally satisfy, so the cast is necessary here.
     wireRelay(ws as unknown as WsRelayServer, bridge);
@@ -389,6 +395,20 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
     // A gone terminal must not keep answering the picker with a list that
     // may not even describe the account now attached.
     expect(symbolCatalog.hasCatalog("acct-stale")).toBe(false);
+  });
+
+  it("forgets a terminal's cached EA_CONFIG when it disconnects", async () => {
+    // Rescue tuning overrides live in the EA's RAM and do not survive a
+    // restart -- it reverts to MT5's Inputs dialog. Replaying a pre-restart
+    // frame would show the app overrides that are no longer in force, which
+    // is worse than showing nothing.
+    const t = terminal({ accountId: "acct-tuned" });
+    await t.connect();
+    await waitFor(() => bridge.isConnected("acct-tuned"));
+
+    t.close();
+    await waitFor(() => !bridge.isConnected("acct-tuned"));
+    expect(ws.clearedEaConfigFor).toContain("acct-tuned");
   });
 
   it("removes a terminal from active_terminals when its socket disconnects", async () => {

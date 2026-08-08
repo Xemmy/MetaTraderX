@@ -32,6 +32,7 @@ export type MessageType =
   | "ENABLE_AUTO_STRATEGY"
   | "DISABLE_AUTO_STRATEGY"
   | "SUBSCRIBE_SYMBOLS"
+  | "SET_EA_CONFIG"
   | "PING";
 
 /**
@@ -856,6 +857,100 @@ export interface RescueRejectedPayload {
   ticket: number;
   reason: string;
   timestamp: number;
+}
+
+/**
+ * The EA's Rescue Hedge tuning, as it is actually running.
+ *
+ * Reported in full -- including the values that cannot be changed over the
+ * wire -- so the app shows the complete effective configuration rather than
+ * only the parts it happens to control. `SetEaConfigPayload` below is the
+ * narrower settable subset.
+ */
+export interface EaRescueConfigValues {
+  // Settable (see setEaConfig.schema.ts).
+  maxConcurrent: number;
+  defaultHedgeRatio: number;
+  defaultHedgeSlUsd: number;
+  defaultHarvest: number;
+  rehedgeUsd: number;
+  maxCyclesCeiling: number;
+  maxHedgesCeiling: number;
+  maxLossMoney: number;
+  // Reported read-only -- compile/restart only. See setEaConfig.schema.ts
+  // for why each of these is deliberately not settable.
+  maxMarginFraction: number;
+  minSlSpreadMult: number;
+  submitTimeoutMs: number;
+  closeTimeoutSec: number;
+  maxFailedSubmits: number;
+  magicOffset: number;
+  adoptForeignMagic: boolean;
+}
+
+/** The inclusive bound the EA re-clamps one field against. */
+export interface EaConfigBound {
+  min: number;
+  max: number;
+}
+
+/**
+ * EA->bridge->app only (RescueHedge.mqh's SendEaConfig), not app-originated
+ * -- not part of MessageType/payloadValidators, same as RescueStatusPayload.
+ *
+ * Sent as part of the connect handshake and again after every accepted
+ * SET_EA_CONFIG, so the app never has to guess what the EA is running.
+ */
+export interface EaConfigPayload {
+  rescue: {
+    /** What the EA is running right now. */
+    effective: EaRescueConfigValues;
+    /**
+     * The OnInit-clamped values from MT5's Inputs dialog. Where this differs
+     * from `effective`, a runtime override is in force -- which is exactly
+     * what the app labels as overridden.
+     */
+    seed: EaRescueConfigValues;
+    /** Authoritative list of `effective` keys this EA build will accept a change to. */
+    settable: string[];
+    /**
+     * Per-field clamp bounds, so the app validates against the EA's real
+     * limits rather than a hardcoded copy that can drift out of step.
+     */
+    bounds: Record<string, EaConfigBound>;
+  };
+  /** How many rescues are running, so the app can say what a change won't affect. */
+  activeRescues: number;
+  /**
+   * Always false today: overrides live in RAM and an EA restart or recompile
+   * reverts to the Inputs dialog. Carried explicitly so the app states the
+   * EA's fact rather than assuming it.
+   */
+  persisted: boolean;
+  /** Echoed only when answering a SET_EA_CONFIG, so the app can settle that specific write. */
+  requestId?: string;
+  /** Any value the EA did not honour verbatim, e.g. "maxCyclesCeiling 40 clamped to 20". */
+  notes?: string[];
+  timestamp: number;
+}
+
+/**
+ * Runtime override of the EA's Rescue Hedge tuning. Every field optional --
+ * a partial update is the normal case. See setEaConfig.schema.ts for what is
+ * deliberately absent and why.
+ */
+export interface SetEaConfigPayload {
+  requestId?: string;
+  rescue: {
+    maxConcurrent?: number;
+    defaultHedgeRatio?: number;
+    defaultHedgeSlUsd?: number;
+    defaultHarvest?: number;
+    rehedgeUsd?: number;
+    maxCyclesCeiling?: number;
+    maxHedgesCeiling?: number;
+    maxLossMoney?: number;
+  };
 }
 
 export interface SetTimeExitRulePayload {

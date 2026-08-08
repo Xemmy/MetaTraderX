@@ -26,6 +26,7 @@ export const envelopeSchema = {
         "SCALE_OUT",
         "REDUCE_POSITION",
         "RESCUE_HEDGE",
+        "SET_EA_CONFIG",
         "SET_TIME_EXIT_RULE",
         "MODIFY_SL_TP",
         "MODIFY_GRID",

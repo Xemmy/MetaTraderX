@@ -12,6 +12,59 @@ interface EaEnvelope {
 }
 
 /**
+ * Every app-originated message type the relay hands to the EA.
+ *
+ * Exported so a test can assert membership: adding a MessageType without
+ * adding it here compiles perfectly and then silently drops the command at
+ * runtime, which is a failure mode `tsc` cannot see.
+ *
+ * Read requests split two ways, and the split is deliberate:
+ *
+ *   - GET_REGIME_SNAPSHOT, GET_STRUCTURE_SNAPSHOT and GET_AVAILABLE_SYMBOLS
+ *     are absent by design: wsServer.ts answers all three from its own
+ *     caches and returns before ever reaching this handler, so the EA never
+ *     sees a pre-trade analysis request or a symbol-picker refresh.
+ *   - REQUEST_STRUCTURE_ANALYSIS *is* forwarded, and is the only analysis
+ *     type that is. It cannot be answered from cache: the bridge holds one
+ *     structural reading per account (the EA's default preset), and a re-run
+ *     on another preset reads timeframes that were never fetched. It stays
+ *     read-only regardless -- the EA answers it with an MTF_STRUCTURE
+ *     broadcast and nothing else, and rate-limits it so a client cannot
+ *     spend unbounded MT5 tick budget.
+ */
+export const forwardedToEa: MessageType[] = [
+  "EXECUTE_ORDER",
+  "CLOSE_POSITION",
+  "SET_GLOBAL_BREAKEVEN",
+  "DEPLOY_STRATEGY_X",
+  "DEPLOY_STRATEGY_Z_VWAP",
+  "DEPLOY_STRATEGY_ENVELOPES",
+  "CANCEL_PENDINGS",
+  "CLOSE_ALL",
+  "NUKE_ALL",
+  "REVERSE_ALL",
+  "PANIC_BREAKEVEN",
+  "SET_BASKET_TARGET",
+  "SET_BASKET_EQUITY_TRAIL",
+  "SCALE_OUT",
+  "REDUCE_POSITION",
+  "RESCUE_HEDGE",
+  "SET_EA_CONFIG",
+  "SET_TIME_EXIT_RULE",
+  "MODIFY_SL_TP",
+  "MODIFY_GRID",
+  "SET_RUNNER_ISOLATION",
+  "SET_GRID_RUN_MODE",
+  "RESET_ZONE",
+  "RESET_SAFETY_LOCKOUT",
+  "ACTIVATE_DORMANT_GRID",
+  "ENABLE_AUTO_STRATEGY",
+  "DISABLE_AUTO_STRATEGY",
+  "SUBSCRIBE_SYMBOLS",
+  "REQUEST_STRUCTURE_ANALYSIS",
+];
+
+/**
  * Glues the Android-facing WSS server to the EA-facing TCP bridge, with
  * multi-account routing (CLAUDE.md "simultaneous multi-account routing")
  * and Trade Copier broadcast mode layered on top:
@@ -21,51 +74,8 @@ interface EaEnvelope {
  *   - If neither is present and exactly one terminal is connected, it's
  *     routed there (single-account setups don't need to specify it).
  */
-export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): void {
-  // Read requests split two ways, and the split is deliberate:
-  //
-  //   - GET_REGIME_SNAPSHOT, GET_STRUCTURE_SNAPSHOT and GET_AVAILABLE_SYMBOLS
-  //     are absent by design: wsServer.ts answers all three from its own
-  //     caches and returns before ever reaching this handler, so the EA never
-  //     sees a pre-trade analysis request or a symbol-picker refresh.
-  //   - REQUEST_STRUCTURE_ANALYSIS *is* forwarded, and is the only analysis
-  //     type that is. It cannot be answered from cache: the bridge holds one
-  //     structural reading per account (the EA's default preset), and a re-run
-  //     on another preset reads timeframes that were never fetched. It stays
-  //     read-only regardless -- the EA answers it with an MTF_STRUCTURE
-  //     broadcast and nothing else, and rate-limits it so a client cannot
-  //     spend unbounded MT5 tick budget.
-  const forwardedToEa: MessageType[] = [
-    "EXECUTE_ORDER",
-    "CLOSE_POSITION",
-    "SET_GLOBAL_BREAKEVEN",
-    "DEPLOY_STRATEGY_X",
-    "DEPLOY_STRATEGY_Z_VWAP",
-    "DEPLOY_STRATEGY_ENVELOPES",
-    "CANCEL_PENDINGS",
-    "CLOSE_ALL",
-    "NUKE_ALL",
-    "REVERSE_ALL",
-    "PANIC_BREAKEVEN",
-    "SET_BASKET_TARGET",
-    "SET_BASKET_EQUITY_TRAIL",
-    "SCALE_OUT",
-    "REDUCE_POSITION",
-    "RESCUE_HEDGE",
-    "SET_TIME_EXIT_RULE",
-    "MODIFY_SL_TP",
-    "MODIFY_GRID",
-    "SET_RUNNER_ISOLATION",
-    "SET_GRID_RUN_MODE",
-    "RESET_ZONE",
-    "RESET_SAFETY_LOCKOUT",
-    "ACTIVATE_DORMANT_GRID",
-    "ENABLE_AUTO_STRATEGY",
-    "DISABLE_AUTO_STRATEGY",
-    "SUBSCRIBE_SYMBOLS",
-    "REQUEST_STRUCTURE_ANALYSIS",
-  ];
 
+export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): void {
   wsServer.onMessage((type, payload, meta) => {
     if (!forwardedToEa.includes(type)) {
       logger.debug("Received message not forwarded to EA", { type, clientId: meta.clientId });
@@ -152,6 +162,10 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
     // not keep answering the app's symbol picker with a stale list (the
     // trader may have swapped which account is attached).
     symbolCatalog.clear(accountId);
+    // Same reasoning for the EA's tuning: runtime overrides die with the EA
+    // process, so a terminal that comes back has reverted to its compiled
+    // inputs and the cached frame would report overrides no longer in force.
+    wsServer.clearEaConfig(accountId);
   });
 }
 

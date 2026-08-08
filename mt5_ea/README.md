@@ -774,6 +774,50 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   account -- see `android_app/README.md`'s "Hedge All" -- is never refused for hitting the
   concurrency ceiling. That button sends one ordinary `ARM` per ticket; there is no bulk wire
   command, so every rescue it starts is independent and gets its own slot.
+- **`SET_EA_CONFIG` / `EA_CONFIG`** -- runtime tuning from the app's Settings tab, so changing a
+  rescue parameter no longer means MetaEditor, a recompile and a re-attach.
+
+  MQL5 `input` variables are **read-only at runtime**, so nothing here sets an input. Each tunable
+  input *seeds* a mutable `g_rescue*` global in `OnInit` (`RescueInitConfig`) and every read site
+  uses the global -- the same arrangement `g_maxDrawdownPercent` already uses for the equity
+  kill-switch ceiling, down to its rule: **read the `g_` global, never the `Inp` input**. Every
+  clamp bound is a `const`, deliberately *not* an input, exactly as `BridgeEA.mq5` says of
+  `kMinDrawdownPercent`/`kMaxDrawdownPercentCeiling` ("the bound itself is deliberately still not an
+  input -- that is the part that must stay non-negotiable"). A bound that were an input could be
+  widened from the wire, which defeats the point.
+
+  **The governing invariant: a live tuning change may only ever REFUSE a future action; it may never
+  CLOSE or OPEN a position.** That is what decides what reaches a *running* rescue:
+
+  | | Applies to running rescues | Why |
+  |---|---|---|
+  | `maxConcurrent`, `maxHedgesCeiling` | yes, live | only ever refuse a new arm / a new hedge submit; neither caller of `RescueCheckCycleBudget` closes anything |
+  | `maxCyclesCeiling` | **lowering only** | lowering merely stops re-hedging. Raising is *not* propagated -- the trader agreed to that budget at arm time, and silently extending it would spend money they had capped |
+  | everything else | no, next arm onwards | snapshotted into the slot at ARM. `maxLossMoney` above all: tightening an abort *closes both legs*, which must never be a side effect of editing a setting |
+
+  `rehedgeUsd` was the one economic parameter still read live each evaluation. Harmless while it
+  could only change with a recompile, but once settable over the wire, narrowing it mid-rescue would
+  have *opened* a hedge on a running rescue -- so it is now snapshotted into
+  `RescueSlot.rehedgeDistance` like every other per-rescue value.
+
+  **Not settable, and unrepresentable in the schema rather than merely validated** (same technique
+  that keeps `side`/`volume` off `RESCUE_HEDGE`): `magicOffset` -- live hedges carry magics derived
+  from it, so changing it at runtime makes every open leg unrecognisable to `IsRescueMagic`, leaving
+  orphaned positions that still carry stops and that nothing will harvest or flatten;
+  `adoptForeignMagic` -- would widen the app's bulk "Hedge All" onto another EA's positions;
+  `minSlSpreadMult` -- *is* the guard added after the BTCUSDc `INVALID_STOPS` incident above;
+  `maxMarginFraction` -- G9, and the moment a trader most wants to widen it is the moment they must
+  not. All are still *reported* by `EA_CONFIG`, so the app shows the complete effective config
+  rather than only the parts it can change.
+
+  **Overrides are not persisted.** An EA restart or recompile reverts to the Inputs dialog. That
+  matches how `OnInit` already treats a restart as a deliberate reset of `g_emergencyHalt`/
+  `g_peakEquity`, and it keeps the Inputs dialog honest -- a `GlobalVariable` override would survive
+  a restart while being invisible in the terminal, so someone reading `15.0` in Inputs would be
+  running `40.0`. `EA_CONFIG` carries `persisted: false` so the app states this rather than assumes
+  it, and reports `seed` (the OnInit-clamped input) beside `effective` so an override is visible as
+  an override. It is sent on the connect handshake and after every accepted write, echoing the
+  write's `requestId` -- the app settles a change on that confirmation, never optimistically.
 - **Magic-number bands**, all relative to `InpMagicBase`, each bounded above by the next so shared
   sweeps can never misclassify one scheme's magics as another's:
   `[0, InpGridMagicOffset)` tranche groups · `[InpGridMagicOffset, InpZVwapMagicOffset)` grid legs ·

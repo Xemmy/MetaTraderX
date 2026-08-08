@@ -571,6 +571,11 @@ int OnInit()
    else
       PrintFormat("BridgeEA: equity kill-switch ceiling set to %.2f%% of peak equity.", g_maxDrawdownPercent);
 
+   // Same arrangement for the Rescue Hedge tuning: inputs seed mutable
+   // globals that SET_EA_CONFIG can override at runtime, clamped into const
+   // bounds that are deliberately not inputs. See RescueHedge.mqh's header.
+   RescueInitConfig();
+
    // Dashboard Auto-Strategy toggle: defaults to InpAutoStrategyActiveDefault,
    // but the Strategy Tester harness (InpTesterAutoTrade) is self-contained --
    // there is no live bridge/Dashboard in a backtest to send
@@ -597,6 +602,9 @@ int OnInit()
       // Market Watch up front so the app's symbol picker is populated the
       // moment it connects, without having to ask for it first.
       SendMarketWatchSymbols();
+      // The app must never guess what tuning the EA is running, and this is
+      // not on a timer -- it is sent here and after each accepted write.
+      SendEaConfig("", "");
    }
 
    EventSetMillisecondTimer(MathMax(InpSocketPollMs, 10));
@@ -1018,6 +1026,7 @@ void TryReconnect()
       SendInit();
       SendAccountInfo();
       SendMarketWatchSymbols(); // same fresh-connect handshake as OnInit
+      SendEaConfig("", "");
    }
    else
    {
@@ -1265,6 +1274,16 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleRescueHedge(payload);
+   }
+   else if(type == "SET_EA_CONFIG")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: SET_EA_CONFIG missing payload object: ", line);
+         return;
+      }
+      HandleSetEaConfig(payload);
    }
    else if(type == "SET_TIME_EXIT_RULE")
    {

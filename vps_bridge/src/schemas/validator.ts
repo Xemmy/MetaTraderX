@@ -18,6 +18,7 @@ import { setBasketEquityTrailSchema } from "./setBasketEquityTrail.schema";
 import { scaleOutSchema } from "./scaleOut.schema";
 import { reducePositionSchema } from "./reducePosition.schema";
 import { rescueHedgeSchema } from "./rescueHedge.schema";
+import { setEaConfigSchema } from "./setEaConfig.schema";
 import { setTimeExitRuleSchema } from "./setTimeExitRule.schema";
 import { modifySlTpSchema } from "./modifySlTp.schema";
 import { modifyGridSchema } from "./modifyGrid.schema";
@@ -66,6 +67,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   SCALE_OUT: ajv.compile(scaleOutSchema),
   REDUCE_POSITION: ajv.compile(reducePositionSchema),
   RESCUE_HEDGE: ajv.compile(rescueHedgeSchema),
+  SET_EA_CONFIG: ajv.compile(setEaConfigSchema),
   SET_TIME_EXIT_RULE: ajv.compile(setTimeExitRuleSchema),
   MODIFY_SL_TP: ajv.compile(modifySlTpSchema),
   MODIFY_GRID: ajv.compile(modifyGridSchema),

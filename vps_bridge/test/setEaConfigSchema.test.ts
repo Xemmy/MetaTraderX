@@ -1,0 +1,133 @@
+import { describe, expect, it } from "vitest";
+import { validateEnvelopeShape, validatePayloadForType } from "../src/schemas/validator";
+import { forwardedToEa } from "../src/relay";
+
+const ok = (rescue: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+  validatePayloadForType("SET_EA_CONFIG", { rescue, ...extra }).valid;
+
+describe("SET_EA_CONFIG", () => {
+  it("accepts the signed envelope", () => {
+    expect(
+      validateEnvelopeShape({
+        type: "SET_EA_CONFIG",
+        timestamp: 1_700_000_000_000,
+        nonce: "abcdefgh1234",
+        signature: "a".repeat(64),
+        payload: { rescue: { maxLossMoney: 25 } },
+      }).valid,
+    ).toBe(true);
+  });
+
+  it("is actually forwarded to the EA", () => {
+    // A MessageType can be added, validated and still silently dropped if it
+    // never reaches forwardedToEa -- tsc cannot see that.
+    expect(forwardedToEa).toContain("SET_EA_CONFIG");
+  });
+
+  it("requires a rescue object", () => {
+    expect(validatePayloadForType("SET_EA_CONFIG", {}).valid).toBe(false);
+    expect(ok({ maxLossMoney: 25 })).toBe(true);
+  });
+
+  it("rejects an empty update", () => {
+    // EA_CONFIG is already broadcast on connect, so nothing needs to request
+    // it this way -- an empty rescue object is a mistake, not a no-op read.
+    expect(ok({})).toBe(false);
+  });
+
+  it("takes each settable field on its own -- a partial update is the normal case", () => {
+    for (const [key, value] of Object.entries({
+      maxConcurrent: 5,
+      defaultHedgeRatio: 0.5,
+      defaultHedgeSlUsd: 20,
+      defaultHarvest: 30,
+      rehedgeUsd: 10,
+      maxCyclesCeiling: 8,
+      maxHedgesCeiling: 12,
+      maxLossMoney: 25,
+    })) {
+      expect(ok({ [key]: value }), `${key} should be independently settable`).toBe(true);
+    }
+  });
+
+  // The five omissions below are safety properties enforced by the SHAPE of
+  // the message rather than by validation logic. additionalProperties: false
+  // is what makes each of them unrepresentable.
+  it("REFUSES magicOffset -- changing it at runtime orphans live hedge legs", () => {
+    // Open hedges carry magics derived from it. Move it and IsRescueMagic
+    // stops recognising them: the banking path misses its own fills and
+    // nothing will ever harvest or flatten those legs, which still carry
+    // stops. This is the one that must never become settable.
+    expect(ok({ magicOffset: 1_800_000 })).toBe(false);
+    expect(ok({ maxLossMoney: 25, magicOffset: 1_800_000 })).toBe(false);
+  });
+
+  it("refuses adoptForeignMagic -- it would widen bulk Hedge All onto another EA's positions", () => {
+    expect(ok({ adoptForeignMagic: true })).toBe(false);
+  });
+
+  it("refuses minSlSpreadMult -- it is the guard added after the live INVALID_STOPS incident", () => {
+    expect(ok({ minSlSpreadMult: 1 })).toBe(false);
+  });
+
+  it("refuses maxMarginFraction -- widening G9 leaves the hedge naked on a margin call", () => {
+    expect(ok({ maxMarginFraction: 0.95 })).toBe(false);
+  });
+
+  it("refuses the submit/close plumbing timeouts", () => {
+    expect(ok({ submitTimeoutMs: 60_000 })).toBe(false);
+    expect(ok({ closeTimeoutSec: 600 })).toBe(false);
+    expect(ok({ maxFailedSubmits: 99 })).toBe(false);
+  });
+
+  it("caps hedgeRatio at 1.0, so a hedge can never exceed the position it protects", () => {
+    expect(ok({ defaultHedgeRatio: 1 })).toBe(true);
+    expect(ok({ defaultHedgeRatio: 1.01 })).toBe(false);
+    expect(ok({ defaultHedgeRatio: 0 })).toBe(false);
+  });
+
+  it("caps maxCyclesCeiling at 20, matching what a RESCUE_HEDGE arm can express", () => {
+    // rescueHedge.schema.ts bounds maxCycles at 20. A ceiling above that
+    // would be a knob with no reachable effect.
+    expect(ok({ maxCyclesCeiling: 20 })).toBe(true);
+    expect(ok({ maxCyclesCeiling: 21 })).toBe(false);
+    expect(ok({ maxCyclesCeiling: 0 })).toBe(false);
+  });
+
+  it("bounds maxConcurrent to whole positive slots", () => {
+    expect(ok({ maxConcurrent: 1 })).toBe(true);
+    expect(ok({ maxConcurrent: 1000 })).toBe(true);
+    expect(ok({ maxConcurrent: 0 })).toBe(false);
+    expect(ok({ maxConcurrent: 1001 })).toBe(false);
+    expect(ok({ maxConcurrent: 1.5 })).toBe(false);
+  });
+
+  it("bounds maxHedgesCeiling", () => {
+    expect(ok({ maxHedgesCeiling: 50 })).toBe(true);
+    expect(ok({ maxHedgesCeiling: 51 })).toBe(false);
+    expect(ok({ maxHedgesCeiling: 0 })).toBe(false);
+  });
+
+  it("allows a maxLossMoney of 0, meaning no automatic abort", () => {
+    expect(ok({ maxLossMoney: 0 })).toBe(true);
+    expect(ok({ maxLossMoney: 500 })).toBe(true);
+    expect(ok({ maxLossMoney: -1 })).toBe(false);
+  });
+
+  it("requires non-zero distances -- a zero stop or re-hedge distance is meaningless", () => {
+    expect(ok({ defaultHedgeSlUsd: 0 })).toBe(false);
+    expect(ok({ defaultHedgeSlUsd: -15 })).toBe(false);
+    expect(ok({ rehedgeUsd: 0 })).toBe(false);
+    expect(ok({ rehedgeUsd: -7.5 })).toBe(false);
+  });
+
+  it("accepts an optional requestId, which the answering EA_CONFIG echoes", () => {
+    expect(ok({ maxLossMoney: 25 }, { requestId: "req-1" })).toBe(true);
+    expect(ok({ maxLossMoney: 25 }, { requestId: "" })).toBe(false);
+  });
+
+  it("rejects unknown properties at both levels", () => {
+    expect(ok({ martingale: true })).toBe(false);
+    expect(ok({ maxLossMoney: 25 }, { grid: { levels: 5 } })).toBe(false);
+  });
+});
