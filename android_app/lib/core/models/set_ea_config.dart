@@ -23,6 +23,9 @@ class SetEaConfigPayload {
     this.defaultHedgeRatio,
     this.defaultHedgeSlDistance,
     this.defaultHarvest,
+    this.defaultHarvestGiveBackPct,
+    this.defaultDeleverage,
+    this.defaultDeleverageReinvestPct,
     this.rehedgeUsd,
     this.maxCyclesCeiling,
     this.maxHedgesCeiling,
@@ -39,6 +42,17 @@ class SetEaConfigPayload {
   /// The FALLBACK stop distance, used only when the EA can't read live ATR.
   final double? defaultHedgeSlDistance;
   final double? defaultHarvest;
+
+  /// Percent of a hedge's peak profit that, once given back, banks it.
+  final double? defaultHarvestGiveBackPct;
+
+  /// Whether newly armed rescues spend banked profit retiring host volume.
+  /// Not a draft-map entry -- see [fromDraft]'s `deleverageDraft` parameter.
+  final bool? defaultDeleverage;
+
+  /// Percent of each banked harvest spent on that shave.
+  final double? defaultDeleverageReinvestPct;
+
   final double? rehedgeUsd;
   final int? maxCyclesCeiling;
   final int? maxHedgesCeiling;
@@ -54,6 +68,10 @@ class SetEaConfigPayload {
         if (defaultHedgeRatio != null) 'defaultHedgeRatio': defaultHedgeRatio,
         if (defaultHedgeSlDistance != null) 'defaultHedgeSlDistance': defaultHedgeSlDistance,
         if (defaultHarvest != null) 'defaultHarvest': defaultHarvest,
+        if (defaultHarvestGiveBackPct != null) 'defaultHarvestGiveBackPct': defaultHarvestGiveBackPct,
+        if (defaultDeleverage != null) 'defaultDeleverage': defaultDeleverage,
+        if (defaultDeleverageReinvestPct != null)
+          'defaultDeleverageReinvestPct': defaultDeleverageReinvestPct,
         if (rehedgeUsd != null) 'rehedgeUsd': rehedgeUsd,
         if (maxCyclesCeiling != null) 'maxCyclesCeiling': maxCyclesCeiling,
         if (maxHedgesCeiling != null) 'maxHedgesCeiling': maxHedgesCeiling,
@@ -68,10 +86,16 @@ class SetEaConfigPayload {
   /// Builds a payload from a draft keyed by wire name, dropping anything the
   /// EA didn't list as settable so a stale UI cannot send a field this build
   /// would reject outright.
+  ///
+  /// [deleverageDraft] is separate from [draft] because it is a bool, not a
+  /// double -- `draft` is strictly `Map<String, double>`, the shape every
+  /// numeric EA Tuning row's edit collects into. Null means "no change
+  /// staged", exactly like an absent key in [draft].
   static SetEaConfigPayload fromDraft(
     Map<String, double> draft, {
     String? requestId,
     required List<String> settable,
+    bool? deleverageDraft,
   }) {
     double? pick(String key) => settable.contains(key) ? draft[key] : null;
     return SetEaConfigPayload(
@@ -80,6 +104,9 @@ class SetEaConfigPayload {
       defaultHedgeRatio: pick('defaultHedgeRatio'),
       defaultHedgeSlDistance: pick('defaultHedgeSlDistance'),
       defaultHarvest: pick('defaultHarvest'),
+      defaultHarvestGiveBackPct: pick('defaultHarvestGiveBackPct'),
+      defaultDeleverage: settable.contains('defaultDeleverage') ? deleverageDraft : null,
+      defaultDeleverageReinvestPct: pick('defaultDeleverageReinvestPct'),
       rehedgeUsd: pick('rehedgeUsd'),
       maxCyclesCeiling: pick('maxCyclesCeiling')?.round(),
       maxHedgesCeiling: pick('maxHedgesCeiling')?.round(),

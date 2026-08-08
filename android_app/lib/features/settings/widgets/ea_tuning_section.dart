@@ -35,6 +35,11 @@ class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
   /// Edited-but-unsent values, keyed by wire name.
   final Map<String, double> _draft = {};
 
+  /// The staged edit for `defaultDeleverage`, separate from [_draft] because
+  /// it is a bool and [_draft] is strictly numeric. Null means no change is
+  /// staged -- the same meaning an absent key in [_draft] carries.
+  bool? _deleverageDraft;
+
   /// The requestId of the write we are waiting on, or null when idle.
   String? _pendingRequestId;
   Timer? _pendingTimeout;
@@ -92,6 +97,7 @@ class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
           _pendingRequestId = null;
           _timedOut = false;
           _draft.clear();
+          _deleverageDraft = null;
         });
       });
     }
@@ -110,6 +116,7 @@ class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
     }
 
     final readOnly = !connected || config.settable.isEmpty;
+    final fieldsEnabled = !readOnly && _pendingRequestId == null;
     final rows = <Widget>[];
     for (final field in kEaTuningFields) {
       if (!config.isSettable(field.key) && config.settable.isNotEmpty) continue;
@@ -117,10 +124,23 @@ class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
         field: field,
         config: config,
         draftValue: _draft[field.key],
-        enabled: !readOnly && _pendingRequestId == null,
+        enabled: fieldsEnabled,
         onEdit: () => _editField(field, config),
       ));
     }
+    // defaultDeleverage is a switch, not a numeric row -- see
+    // set_ea_config.dart's fromDraft -- so it isn't in kEaTuningFields and is
+    // built separately, gated on settable the same way every row above is.
+    final showDeleverageRow = config.isSettable('defaultDeleverage') || config.settable.isEmpty;
+    if (showDeleverageRow) {
+      rows.add(_TuningSwitchRow(
+        config: config,
+        draftValue: _deleverageDraft,
+        enabled: fieldsEnabled,
+        onChanged: (value) => _toggleDeleverage(value, config),
+      ));
+    }
+    final draftCount = _draft.length + (_deleverageDraft != null ? 1 : 0);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -161,13 +181,13 @@ class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
             ],
           ),
         ],
-        if (_draft.isNotEmpty && _pendingRequestId == null) ...[
+        if (draftCount > 0 && _pendingRequestId == null) ...[
           const Divider(height: 20),
           Row(
             children: [
               Expanded(
                 child: Text(
-                  '${_draft.length} change${_draft.length == 1 ? '' : 's'} pending',
+                  '$draftCount change${draftCount == 1 ? '' : 's'} pending',
                   style: Theme.of(context)
                       .textTheme
                       .bodyMedium
@@ -175,7 +195,10 @@ class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
                 ),
               ),
               TextButton(
-                onPressed: () => setState(_draft.clear),
+                onPressed: () => setState(() {
+                  _draft.clear();
+                  _deleverageDraft = null;
+                }),
                 child: const Text('Discard'),
               ),
               const SizedBox(width: 4),
@@ -288,6 +311,19 @@ class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
     });
   }
 
+  /// A switch flips in place, unlike a numeric row's dialog -- there is
+  /// nothing to validate or type. Mirrors [_editField]'s own rule at the end:
+  /// setting a value back to what the EA already runs is not a change.
+  void _toggleDeleverage(bool value, EaConfigPayload config) {
+    setState(() {
+      if (value == config.effective.defaultDeleverage) {
+        _deleverageDraft = null;
+      } else {
+        _deleverageDraft = value;
+      }
+    });
+  }
+
   Future<void> _confirmApply(EaConfigPayload config) async {
     final changes = _draft.entries.toList()
       ..sort((a, b) => a.key.compareTo(b.key));
@@ -334,6 +370,24 @@ class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
                       ]),
                     ),
                   ),
+                if (_deleverageDraft != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text.rich(
+                      TextSpan(children: [
+                        TextSpan(
+                          text: 'Deleverage new rescues by default\n',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        TextSpan(text: config.effective.defaultDeleverage ? 'ON' : 'OFF'),
+                        const TextSpan(text: '  →  '),
+                        TextSpan(
+                          text: _deleverageDraft! ? 'ON' : 'OFF',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ]),
+                    ),
+                  ),
                 const Divider(height: 20),
                 Text(
                   config.activeRescues == 0
@@ -371,6 +425,7 @@ class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
       Map<String, double>.from(_draft),
       requestId: requestId,
       settable: config.settable,
+      deleverageDraft: _deleverageDraft,
     );
     if (payload.isEmpty) return;
 
@@ -534,6 +589,87 @@ class _TuningRow extends StatelessWidget {
             if (enabled) const Icon(Icons.chevron_right, size: 18),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// The boolean sibling of [_TuningRow], for `defaultDeleverage`. A switch
+/// flips in place rather than opening a dialog -- there is nothing to type
+/// or bound-check, unlike every other row here.
+class _TuningSwitchRow extends StatelessWidget {
+  const _TuningSwitchRow({
+    required this.config,
+    required this.draftValue,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final EaConfigPayload config;
+  final bool? draftValue;
+  final bool enabled;
+  final void Function(bool value) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final live = config.effective.defaultDeleverage;
+    final overridden = live != config.seed.defaultDeleverage;
+    final pending = draftValue != null;
+    final shown = draftValue ?? live;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Deleverage new rescues by default', style: theme.textTheme.bodyLarge),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    _ScopeChip(
+                      scope: EaTuningScope.nextArmOnly,
+                      activeRescues: config.activeRescues,
+                      dense: true,
+                    ),
+                    if (overridden) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        'default ${config.seed.defaultDeleverage ? 'ON' : 'OFF'}',
+                        style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          if (pending)
+            Text.rich(
+              TextSpan(children: [
+                TextSpan(
+                  text: live ? 'ON' : 'OFF',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    decoration: TextDecoration.lineThrough,
+                    color: theme.colorScheme.outline,
+                  ),
+                ),
+                const TextSpan(text: '  '),
+                TextSpan(
+                  text: draftValue! ? 'ON' : 'OFF',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+              ]),
+            ),
+          Switch(value: shown, onChanged: enabled ? onChanged : null),
+        ],
       ),
     );
   }
