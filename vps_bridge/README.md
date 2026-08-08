@@ -338,6 +338,18 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     numeric field is re-clamped EA-side regardless: a schema is advice to a well-behaved client, not
     a safety boundary. Requires a hedging account; the EA refuses otherwise with `RESCUE_REJECTED`.
     Single-`accountId` routing only, never `broadcast`.
+
+    Three more optional fields tune the hedge leg's inner give-back ratchet and the host's own
+    deleveraging: `harvestGiveBackPct` (`(0, 100]`) — percent of the hedge's *peak* floating profit
+    that, once given back, banks it, provided the leg is still at or above `harvestMoney`; that floor
+    is the point, without it a leg that peaked at 80 could bank at 52 on a 35% give-back even when
+    asked to bank no less than 25. `deleverage` (boolean) — opt in to spending banked hedge profit
+    permanently retiring part of the host while it's unhedged, which *realizes* a proportional slice
+    of the loss rather than only freezing it; off unless asked for, and never sent as an explicit
+    `false` when left alone — omitted means "use the EA's own default". `deleverageReinvestPct`
+    (`[0, 95]`, capped below 100 for the same reason `ProfitCycle.mqh`'s own reinvest ratio is) —
+    percent of each banked harvest spent on that shave, the rest reserved as realized equity. See
+    `mt5_ea/README.md`'s Rescue Hedge section for the full arithmetic.
   - `START_PROFIT_CYCLE` / `STOP_PROFIT_CYCLE` (`startProfitCycle.schema.ts`,
     `stopProfitCycle.schema.ts`) — `targetTicket` required, plus optional per-cycle tuning on the
     start. Runs a mean-reversion scalp ladder alongside a losing position and spends most of each
@@ -366,7 +378,10 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     refuses a ticket that already has a Rescue Hedge running (they would fight over one position).
     Single-`accountId` routing only — a ticket number means nothing on another terminal.
   - `SET_EA_CONFIG` (`setEaConfig.schema.ts`) — a `rescue` object required, holding at least one
-    (`minProperties: 1`) of eight optional tuning fields. A runtime override of the EA's Rescue
+    (`minProperties: 1`) of eleven optional tuning fields, including the same
+    `defaultHarvestGiveBackPct` / `defaultDeleverage` / `defaultDeleverageReinvestPct` bounded
+    identically to `RESCUE_HEDGE`'s ARM-time equivalents above, but setting the *default* newly
+    armed rescues start from rather than a one-off. A runtime override of the EA's Rescue
     Hedge configuration, so a change no longer means MetaEditor and a recompile.
 
     It does not set an MQL5 `input` — those are read-only at runtime. The EA seeds a mutable global

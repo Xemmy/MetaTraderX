@@ -803,6 +803,63 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   account -- see `android_app/README.md`'s "Hedge All" -- is never refused for hitting the
   concurrency ceiling. That button sends one ordinary `ARM` per ticket; there is no bulk wire
   command, so every rescue it starts is independent and gets its own slot.
+
+  **The give-back ratchet** (`InpRescueHarvestGiveBackPct`, `RescueHarvestHedge`): a second, INNER
+  harvest timing for the hedge leg, alongside the Chandelier trail above rather than in place of it.
+  The trail is H1 ATR(22) x 3.0 below the 22-bar extreme -- $15-25 of give-back on every single
+  cycle on gold, a tax the recovery cannot afford, and the reason `harvestMoney` existed as a setting
+  for several releases before anything read it. Once a hedge leg's PEAK floating profit clears
+  `harvestMoney`, a give-back of `harvestGiveBackPct` off that same peak banks it immediately rather
+  than waiting for a stop a full ATR multiple away. Shape and reasoning are the grid's own
+  `GridCycleExitCheck`: peak, percentage, and an arm-level FLOOR -- a leg that peaked at 80 and gave
+  back 35% would otherwise bank at 52 even though the trader asked to bank no less than 25, so the
+  ratchet holds instead of banking under the floor once armed. Both `harvestMoney` and
+  `harvestGiveBackPct` at `0` (or either omitted) leaves the trail as the sole harvest timing,
+  byte-for-byte the pre-ratchet behaviour. Snapshotted into the rescue's slot at ARM, like every
+  other economic value here -- see the governing invariant below.
+
+  **Deleveraging** (`InpRescueDeleverageDefault`, off by default; `RescueShaveHost`,
+  `RescueDeleverageUpdate`): an opt-in, per-rescue choice to spend banked hedge profit permanently
+  RETIRING part of the HOST while unhedged, instead of only accumulating it against a frozen loss.
+  This is the one thing in the whole feature that makes the position smaller rather than merely
+  frozen -- and it REALIZES a proportional slice of the loss to do it, so it must be asked for
+  rather than assumed. The arithmetic is `ProfitCycle.mqh`'s, reused exactly rather than
+  reinvented, because that feature already solved this problem and found both edge rules the hard
+  way:
+
+  ```
+  shave = hostVolume * cash / floatingLoss
+  ```
+
+  Same shape as `ProfitCycle.mqh`'s own worked example: 1.00 lot floating -$100, a $10 harvest banked
+  at the default 80% reinvest ratio credits $8 to the buffer; that buys `1.00 * 8 / 100 = 0.08` lots,
+  realizing -$8 of the floating loss, while the withheld $2 stays reserved as realized equity rather
+  than being spent. Same buffer/final-close rules as `ProfitCycle.mqh`: a shave that rounds to
+  nothing under `SYMBOL_VOLUME_MIN` **holds the cash rather than rounding up** (`RescueDeleverageUpdate`'s buffer
+  branch) -- closing the broker minimum anyway would realize more loss than the harvest funded --
+  and the last sub-minimum remainder gets a FINAL-CLOSE exception once the buffered cash actually
+  covers it, since a position never reaches exactly 0.00 lots on its own. `deleverageReinvestPct`
+  caps at `kRescueMaxReinvestPct` (`95`), matching `ProfitCycle.mqh`'s own `kPcMaxReinvestRatio`
+  reasoning: a cycle that spends everything it earns never banks anything.
+
+  `RescueShaveHost` is the codebase's **second** documented exception to the ownership rule (see
+  above, beside `RescueCloseHost`), gated on all five conditions inside the function itself:
+  deleveraging enabled for this rescue, the ticket matching exactly this rescue's adopted host,
+  the slot being `RESCUE_ARMED`, no hedge live or in flight, and the shave volume fitting inside
+  what the host still holds. "No hedge live" is what keeps a shave clear of G1 -- shrinking the host
+  while a hedge sits against it would leave the pair net-reversed, so the path simply never opens
+  that window. `RescueDeleverageUpdate` runs BEFORE the re-hedge decision in the same evaluation
+  pass, so it is the smaller, post-shave host that gets re-hedged when price turns again; if a shave
+  is in flight, that same pass skips re-hedging entirely rather than sizing a new hedge off a
+  pre-shave volume `RescueHostVolume` hasn't caught up to yet.
+
+  A rescue's `net` figure must count `realizedHostPnl` alongside banked hedge profit
+  (`RescueNetPnl`), or a shave would make `net` jump upward by exactly the shaved amount -- looking
+  like free progress -- instead of moving by roughly zero, which is what actually happened: floating
+  loss became realized loss, and the account genuinely is that much closer to flat only by whatever
+  the harvest, not the shave, contributed. `RESCUE_STATUS` reports `hedgePeak`, `harvestArmed`,
+  `creditBuffer`, `shavedVolume` and `lossRealized` alongside it, so the app can show the shave as
+  what it costs rather than presenting it as pure recovery.
 - **`SET_EA_CONFIG` / `EA_CONFIG`** -- runtime tuning from the app's Settings tab, so changing a
   rescue parameter no longer means MetaEditor, a recompile and a re-attach.
 

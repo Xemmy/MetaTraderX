@@ -186,6 +186,19 @@ and `ea_tuning_section.dart` is built around that difference:
   shown, not swallowed.
 - The confirm dialog names each change old → new, how many rescues are running
   and what they will keep, and that the override reverts when the EA restarts.
+- **`defaultDeleverage` is a switch, not a numeric row** -- there is nothing to
+  type or bound-check, so it flips in place rather than opening the edit
+  dialog every other field uses. It shares the same draft/Apply/Discard cycle
+  as the numeric rows (staged separately as `_deleverageDraft` since the draft
+  map itself is strictly numeric), the same `next rescue only` scope chip, and
+  the same confirm-dialog treatment, old value struck through beside the new.
+
+  This is also the app's regression test for a bug that shipped once already:
+  `defaultHarvestGiveBackPct` and `defaultDeleverageReinvestPct` rendered as
+  editable rows before `SetEaConfigPayload` carried either field, so an edit
+  was accepted by the UI and silently discarded before reaching the wire.
+  Every settable field the EA reports now has both a descriptor *and* a
+  payload path, and `ea_config_test.dart` asserts that pairing directly.
 
 ## Background connection keep-alive
 
@@ -489,6 +502,28 @@ release key instead -- out of scope while distributing via GitHub Releases.
     asks *which* of the three endings is meant (close the hedge, close both,
     or just stop watching) rather than guessing between outcomes that differ
     materially.
+
+    The arm dialog also carries a **"Shrink the position as it banks"**
+    switch, worded around what it *costs* rather than what it gains: turning
+    it on spends banked hedge profit permanently closing part of the host
+    while it's unhedged, which *realizes* that share of the loss -- it stops
+    being on paper -- and leaves a smaller position using less margin and
+    paying less swap each night. Off means the loss stays frozen at full
+    size and banked profit just accumulates against it, exactly as before
+    this switch existed. It starts **OFF every time** and is never
+    remembered between arms -- this is the one control in the whole feature
+    that closes part of the trader's own position, so each rescue chooses it
+    deliberately rather than inheriting whatever the last one used.
+
+    The running panel grows three more lines once there is something to
+    show, each hidden until then rather than sitting there as a zero:
+    what banked profit has spent on commission and swap so far (shown
+    beside the banked figure, not netted into it -- it's what every harvest
+    cycle is racing against); once a shave has actually happened, how much
+    was permanently retired and how much of the loss that took; and while
+    a hedge leg is running and has cleared its harvest floor, that it has
+    peaked and a retrace now banks it -- the visible half of the give-back
+    ratchet described in `mt5_ea/README.md`'s Rescue Hedge section.
   - **Hedge All** -- a button on the "Not EA-managed" section header,
     visible whenever at least one hand-opened position has no rescue running
     yet and behind the same `showRescueHedge` flag and hedging-account gate
