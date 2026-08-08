@@ -40,25 +40,113 @@ void main() {
     // expected hex below is that reference output. If this test ever
     // fails, the two implementations have diverged and messages signed by
     // one side will be rejected by the other.
+    const referencePayload = {
+      'orderId': 'ord-1',
+      'symbol': 'EURUSD',
+      'side': 'BUY',
+      'volume': 0.1,
+      'stopLoss': 1.05,
+    };
+
     test('matches vps_bridge (Node/TS) reference signature byte-for-byte', () {
       final signature = HmacSigner.computeSignature(
         secret: 'test-secret',
         type: 'EXECUTE_ORDER',
         timestamp: 1700000000000,
         nonce: 'abc123',
-        payload: const {
-          'orderId': 'ord-1',
-          'symbol': 'EURUSD',
-          'side': 'BUY',
-          'volume': 0.1,
-          'stopLoss': 1.05,
-        },
+        payload: referencePayload,
       );
 
       expect(
         signature,
-        'f563f2f97bda634f609a593caa1a2817a1379603479e518453e77ca1f071ae21',
+        'd6bc30538e3e91d8e611ed5dd68fcda21ce8ae622e01a1d59dee91f67090ea39',
       );
+    });
+
+    test('omitting broadcast signs the same as passing it false', () {
+      // Both mean "not a Trade Copier broadcast". If these diverged, an app
+      // build that spells the default explicitly would be rejected by the
+      // bridge for no reason a trader could act on.
+      expect(
+        HmacSigner.computeSignature(
+          secret: 'test-secret',
+          type: 'EXECUTE_ORDER',
+          timestamp: 1700000000000,
+          nonce: 'abc123',
+          payload: referencePayload,
+        ),
+        HmacSigner.computeSignature(
+          secret: 'test-secret',
+          type: 'EXECUTE_ORDER',
+          timestamp: 1700000000000,
+          nonce: 'abc123',
+          payload: referencePayload,
+          broadcast: false,
+        ),
+      );
+    });
+
+    test('matches the vps_bridge reference with accountId in the signature', () {
+      // Routing is signed: retargeting an order at a different account must
+      // invalidate it. Reference output from src/security/hmac.ts.
+      expect(
+        HmacSigner.computeSignature(
+          secret: 'test-secret',
+          type: 'EXECUTE_ORDER',
+          timestamp: 1700000000000,
+          nonce: 'abc123',
+          payload: referencePayload,
+          accountId: 'acct-7',
+        ),
+        'a0a108281b0f95e9571d1c3f851242d4b82f803074bb5f9fd21cd23aceb15a28',
+      );
+    });
+
+    test('matches the vps_bridge reference with broadcast in the signature', () {
+      // Flipping broadcast on turns one order into an order on every
+      // connected terminal, so it must not be forgeable either.
+      expect(
+        HmacSigner.computeSignature(
+          secret: 'test-secret',
+          type: 'EXECUTE_ORDER',
+          timestamp: 1700000000000,
+          nonce: 'abc123',
+          payload: referencePayload,
+          broadcast: true,
+        ),
+        '59d96f018e5c443fa8c3a7a2e062077ca106cddee1c4a11be4979cba0ed02683',
+      );
+    });
+
+    test('changes when the routing target is tampered with', () {
+      final toOneAccount = HmacSigner.computeSignature(
+        secret: 's',
+        type: 'EXECUTE_ORDER',
+        timestamp: 1,
+        nonce: 'n',
+        payload: const {'ticket': 1},
+        accountId: 'acct-a',
+      );
+      final retargeted = HmacSigner.computeSignature(
+        secret: 's',
+        type: 'EXECUTE_ORDER',
+        timestamp: 1,
+        nonce: 'n',
+        payload: const {'ticket': 1},
+        accountId: 'acct-b',
+      );
+      final fannedOut = HmacSigner.computeSignature(
+        secret: 's',
+        type: 'EXECUTE_ORDER',
+        timestamp: 1,
+        nonce: 'n',
+        payload: const {'ticket': 1},
+        accountId: 'acct-a',
+        broadcast: true,
+      );
+
+      expect(toOneAccount, isNot(equals(retargeted)));
+      expect(toOneAccount, isNot(equals(fannedOut)));
     });
 
     test('is order-independent (payload key order does not affect the signature)', () {

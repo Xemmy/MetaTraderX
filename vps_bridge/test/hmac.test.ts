@@ -77,3 +77,79 @@ describe("verifySignedEnvelope", () => {
     expect(a).toBe(b);
   });
 });
+
+/**
+ * Routing fields inside the signature.
+ *
+ * `accountId` decides which real-money account an order lands on, and
+ * `broadcast` turns one order into an order on every connected terminal.
+ * Both used to sit outside the signed message as "routing metadata", which
+ * meant anyone able to alter a frame in flight could retarget or fan out a
+ * signed order without invalidating it.
+ *
+ * The reference hexes below are shared with
+ * android_app/test/hmac_signer_test.dart. If either side's rendering of the
+ * routing segment drifts, these two suites disagree and every message signed
+ * by the app is rejected by the bridge -- so they are pinned in both places
+ * deliberately, not duplicated by accident.
+ */
+describe("computeSignature routing coverage", () => {
+  const REFERENCE_SECRET = "test-secret";
+  const REFERENCE_TS = 1700000000000;
+  const REFERENCE_NONCE = "abc123";
+  const REFERENCE_PAYLOAD = { orderId: "ord-1", symbol: "EURUSD", side: "BUY", volume: 0.1, stopLoss: 1.05 };
+
+  const sign = (accountId?: string, broadcast?: boolean) =>
+    computeSignature(REFERENCE_SECRET, "EXECUTE_ORDER", REFERENCE_TS, REFERENCE_NONCE, REFERENCE_PAYLOAD, accountId, broadcast);
+
+  it("matches the cross-language reference with no routing fields", () => {
+    expect(sign()).toBe("d6bc30538e3e91d8e611ed5dd68fcda21ce8ae622e01a1d59dee91f67090ea39");
+  });
+
+  it("matches the cross-language reference with an accountId", () => {
+    expect(sign("acct-7")).toBe("a0a108281b0f95e9571d1c3f851242d4b82f803074bb5f9fd21cd23aceb15a28");
+  });
+
+  it("matches the cross-language reference with broadcast set", () => {
+    expect(sign(undefined, true)).toBe("59d96f018e5c443fa8c3a7a2e062077ca106cddee1c4a11be4979cba0ed02683");
+  });
+
+  it("treats an omitted broadcast and an explicit false as the same message", () => {
+    expect(sign(undefined, false)).toBe(sign());
+  });
+
+  it("rejects an envelope whose accountId was retargeted after signing", () => {
+    const now = 1_732_000_000_000;
+    const signature = computeSignature(SECRET, "EXECUTE_ORDER", now, "n-route", { ticket: 1 }, "acct-a");
+    const retargeted = {
+      type: "EXECUTE_ORDER",
+      timestamp: now,
+      nonce: "n-route",
+      signature,
+      payload: { ticket: 1 },
+      accountId: "acct-b",
+    };
+    expect(verifySignedEnvelope(SECRET, retargeted, 3000, now)).toEqual({
+      valid: false,
+      reason: "signature_mismatch",
+    });
+  });
+
+  it("rejects an envelope upgraded to a Trade Copier broadcast after signing", () => {
+    const now = 1_732_000_000_000;
+    const signature = computeSignature(SECRET, "EXECUTE_ORDER", now, "n-fan", { ticket: 1 }, "acct-a");
+    const fannedOut = {
+      type: "EXECUTE_ORDER",
+      timestamp: now,
+      nonce: "n-fan",
+      signature,
+      payload: { ticket: 1 },
+      accountId: "acct-a",
+      broadcast: true,
+    };
+    expect(verifySignedEnvelope(SECRET, fannedOut, 3000, now)).toEqual({
+      valid: false,
+      reason: "signature_mismatch",
+    });
+  });
+});
