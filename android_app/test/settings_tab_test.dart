@@ -258,11 +258,12 @@ void main() {
       expect(container.read(featureFlagsProvider).showStructureMap, isFalse);
     });
 
-    testWidgets('restores the shipped defaults, including the two that ship OFF', (tester) async {
+    testWidgets('restores the shipped defaults, including the three that ship OFF', (tester) async {
       await pump(tester);
       final notifier = container.read(featureFlagsProvider.notifier);
       notifier.setShowStructureMap(false);
       notifier.setShowRescueHedge(true);
+      notifier.setShowProfitCycle(true);
       await tester.pumpAndSettle();
 
       await tester.dragUntilVisible(
@@ -278,6 +279,9 @@ void main() {
       final flags = container.read(featureFlagsProvider);
       expect(flags.showStructureMap, isTrue, reason: 'a default-on flag comes back on');
       expect(flags.showRescueHedge, isFalse, reason: 'reset means shipped state, not everything-on');
+      // The one that opens positions on its own must come back off too --
+      // a reset that left it armed would be the worst possible default.
+      expect(flags.showProfitCycle, isFalse);
       expect(flags.enableTradeCopierBroadcast, isFalse);
     });
   });

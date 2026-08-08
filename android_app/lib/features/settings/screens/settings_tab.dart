@@ -362,8 +362,8 @@ class _ResetTile extends StatelessWidget {
         title: const Text('Reset all settings?'),
         content: const Text(
           'Puts every switch on this screen back to how the app ships. That includes turning '
-          'Rescue Hedge and Trade Copier Broadcast back OFF, since those two deliberately ship '
-          'off.\n\n'
+          'Rescue Hedge, Profit Cycle and Trade Copier Broadcast back OFF, since those three '
+          'deliberately ship off.\n\n'
           'Your bridge connection, saved presets and Market Watch symbols are not affected.',
         ),
         actions: [
