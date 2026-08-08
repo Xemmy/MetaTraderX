@@ -207,7 +207,6 @@ bool ReducePositionByTicket(ulong ticket, double percent, string label)
    }
 
    string symbol     = PositionGetString(POSITION_SYMBOL);
-   long   type        = PositionGetInteger(POSITION_TYPE);
    double fullVolume  = PositionGetDouble(POSITION_VOLUME);
    double minVol      = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
    double closeVolume = NormalizeVolume(symbol, fullVolume * percent / 100.0);
@@ -222,6 +221,51 @@ bool ReducePositionByTicket(ulong ticket, double percent, string label)
       EALog(StringFormat("BridgeEA: %s #%d - %.1f%% of %.2f lots rounds below broker minimum, falling back to closing the %.2f lot minimum",
                           label, ticket, percent, fullVolume, minVol));
       closeVolume = minVol;
+   }
+
+   return ReducePositionByVolume(ticket, closeVolume, label);
+}
+
+//+------------------------------------------------------------------+
+//| Partially closes an explicit LOT AMOUNT of one position.           |
+//|                                                                    |
+//| Split out of ReducePositionByTicket so the Profit Cycle can reach  |
+//| the same submit path. Its shave size is computed from cash (a      |
+//| scalp's realized profit against the target's floating loss), not   |
+//| from a percentage, and re-deriving a percentage just to have this  |
+//| function divide it back out would round twice for no reason.       |
+//|                                                                    |
+//| `lots` is expected to be broker-normalized ALREADY -- callers use  |
+//| NormalizeVolume, whose MathFloor-to-step is what keeps a partial   |
+//| close from being rejected. This deliberately does NOT round up to  |
+//| SYMBOL_VOLUME_MIN: that fallback belongs to the percentage caller  |
+//| above, where "10% of this rounds to nothing" still means the       |
+//| trader asked to close something. A cash-derived shave that rounds  |
+//| to nothing means the cash genuinely does not buy a lot step yet,   |
+//| and closing the minimum anyway would realize more loss than the    |
+//| scalp funded.                                                      |
+//|                                                                    |
+//| Ownership is the CALLER's job, same as above -- the rescue and     |
+//| Profit Cycle paths both act on adopted positions IsOurMagic would  |
+//| reject.                                                            |
+//+------------------------------------------------------------------+
+bool ReducePositionByVolume(ulong ticket, double lots, string label)
+{
+   if(!PositionSelectByTicket(ticket))
+   {
+      EALog(StringFormat("BridgeEA: %s #%d - position not found (already closed?)", label, ticket));
+      return false;
+   }
+
+   string symbol     = PositionGetString(POSITION_SYMBOL);
+   long   type        = PositionGetInteger(POSITION_TYPE);
+   double fullVolume  = PositionGetDouble(POSITION_VOLUME);
+   double closeVolume = lots;
+
+   if(closeVolume <= 0)
+   {
+      EALog(StringFormat("BridgeEA: %s #%d - refusing a %.2f lot close", label, ticket, lots));
+      return false;
    }
    if(closeVolume >= fullVolume)
       closeVolume = fullVolume;

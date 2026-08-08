@@ -51,13 +51,19 @@
 // InpZVwapMagicOffset, so all three sub-schemes can never misclassify each
 // other's magics in shared sweeps (RunnerIsolationUpdate, OnTradeTransaction
 // dispatch, ResolveOrderIdForMagic). IsEnvelopesMagic is in turn bounded
-// above by InpRescueMagicOffset (RescueHedge.mqh), which owns the top band.
+// above by InpProfitCycleMagicOffset (ProfitCycle.mqh), which is itself
+// bounded above by InpRescueMagicOffset (RescueHedge.mqh) -- rescue owns
+// the top band and is the only open-ended one.
 // The full ordering, all relative to InpMagicBase:
 //   [0, InpGridMagicOffset)            tranche groups
 //   [InpGridMagicOffset, InpZVwap...)  Strategy X Grid legs
 //   [InpZVwapMagicOffset, InpEnv...)   Strategy Z VWAP
-//   [InpEnvelopesMagicOffset, InpRes.) Strategy Envelopes
+//   [InpEnvelopesMagicOffset, InpPro.) Strategy Envelopes
+//   [InpProfitCycleMagicOffset, InpR.) Profit Cycle scalp legs
 //   [InpRescueMagicOffset, inf)        Rescue Hedge legs
+//
+// A new band goes BETWEEN two existing ones, never on top: only the
+// highest band may be open-ended, and rescue already is.
 //
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*,
 // SendTradeUpdate, CalculateLotSize, NormalizeVolume, NormalizePrice,
@@ -379,7 +385,7 @@ long MagicForEnvelopesDeploy(int deployIdx)
 bool IsEnvelopesMagic(long magic)
 {
    long rel = magic - InpMagicBase;
-   return IsOurMagic(magic) && rel >= InpEnvelopesMagicOffset && rel < InpRescueMagicOffset;
+   return IsOurMagic(magic) && rel >= InpEnvelopesMagicOffset && rel < InpProfitCycleMagicOffset;
 }
 
 int ParseEnvelopesDeployIdx(long magic)

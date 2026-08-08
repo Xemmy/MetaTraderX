@@ -670,6 +670,16 @@ bool RescueCheckAdoptable(ulong ticket, string &reason)
       reason = StringFormat("position #%I64u already has a rescue running", ticket);
       return false;
    }
+   // The mirror of ProfitCycle.mqh's own rescue check. Both features drive
+   // ONE losing ticket and would fight over it: a Profit Cycle shave
+   // shrinks the host, which G7 (RescueTrimHedgeToCeiling) reads as the
+   // trader having partial-closed by hand and answers by trimming the
+   // hedge -- a response to something nobody did.
+   if(IsProfitCycleTargetTicket(ticket))
+   {
+      reason = StringFormat("position #%I64u has a profit cycle running - stop it first", ticket);
+      return false;
+   }
    if(CountActiveRescues() >= g_rescueMaxConcurrent)
    {
       reason = StringFormat("already running %d rescue(s), the configured maximum", g_rescueMaxConcurrent);

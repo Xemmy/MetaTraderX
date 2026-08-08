@@ -170,6 +170,7 @@
 #include "StrategyEnvelopes.mqh"
 #include "BasketManager.mqh"
 #include "RescueHedge.mqh"
+#include "ProfitCycle.mqh"
 #include "MarketRegimeAnalyzer.mqh"
 #include "MtfStructureAnalyzer.mqh"
 
@@ -582,6 +583,9 @@ int OnInit()
    // bounds that are deliberately not inputs. See RescueHedge.mqh's header.
    RescueInitConfig();
 
+   // Same again for the Profit Cycle's own bounds (ProfitCycle.mqh).
+   ProfitCycleInitConfig();
+
    // Dashboard Auto-Strategy toggle: defaults to InpAutoStrategyActiveDefault,
    // but the Strategy Tester harness (InpTesterAutoTrade) is self-contained --
    // there is no live bridge/Dashboard in a backtest to send
@@ -725,6 +729,10 @@ void OnTick()
    // GridProfitFastUpdate above: the net-target and abort thresholds must
    // not be noticed a timer tick late. Settlement stays in OnTimer.
    RescueHedgeFastUpdate();
+   // Profit Cycle entries and its scalp-loss budget, same tick-rate
+   // reasoning: a loss limit noticed a timer tick late is a loss limit
+   // that let one more scalp through.
+   ProfitCycleFastUpdate();
 
    if(IsTesterMode())
       return; // no live bridge to push a quote to -- see this file's header comment
@@ -768,6 +776,7 @@ void OnTimer()
       RunnerIsolationUpdate();      // per-grid Runner Isolation standing rule (StrategyXGrid.mqh)
       GridProfitUpdate();           // per-grid Scalp Grid profit cycle: target, give-back lock, recycle (StrategyXGrid.mqh)
       RescueHedgeUpdate();          // Rescue Hedge settlement: fill timeouts, flatten retries, terminal resync (RescueHedge.mqh)
+      ProfitCycleUpdate();          // Profit Cycle: notices a target that vanished on a symbol OnTick never fires for (ProfitCycle.mqh)
    }
 
    if(now - g_lastBasketStatusTick >= (uint)(InpBasketStatusIntervalSec * 1000))
@@ -775,6 +784,7 @@ void OnTimer()
       g_lastBasketStatusTick = now;
       SendBasketStatus();
       SendRescueStatus();
+      SendProfitCycleStatus();
    }
 
    // Real-time telemetry fix: ACCOUNT_INFO used to go out only once on
@@ -900,6 +910,11 @@ void CheckEquityKillSwitch()
    PrintFormat("BridgeEA: EMERGENCY HALT - equity %.2f fell below the %.1f%% floor %.2f (peak %.2f). Cancelled %d pending order(s), closing %d position(s).",
                equity, g_maxDrawdownPercent, equityFloor, g_peakEquity, pendingsCancelled, positionsClosed);
    SendEmergencyHalt("MAX_DRAWDOWN", equity, g_peakEquity, drawdownPercent);
+   // CloseAllPositions above already flattened the scalp legs (they carry
+   // our magics); this retires the cycle bookkeeping so the app stops
+   // reporting cycles that have nothing left to run, rather than leaving
+   // them looking active against a halted EA.
+   ProfitCycleOnKillSwitch();
 }
 
 //+------------------------------------------------------------------+
@@ -984,6 +999,15 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
 
    if(!IsOurMagic(magic))
       return;
+
+   // BEFORE IsRescueMagic: the Profit Cycle band is the narrower one and
+   // sits below rescue's open-ended band, so it has to be tested first or
+   // every scalp deal would classify as a rescue leg.
+   if(IsProfitCycleMagic(magic))
+   {
+      HandleProfitCycleDealTransaction(magic, trans.deal);
+      return;
+   }
 
    if(IsRescueMagic(magic))
    {
@@ -1423,6 +1447,16 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleRescueHedge(payload);
+   }
+   else if(type == "START_PROFIT_CYCLE" || type == "STOP_PROFIT_CYCLE")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: ", type, " missing payload object: ", line);
+         return;
+      }
+      HandleProfitCycleMessage(type, payload);
    }
    else if(type == "SET_EA_CONFIG")
    {
