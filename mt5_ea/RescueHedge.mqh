@@ -161,7 +161,7 @@ input group "=== Rescue Hedge ==="
 input int    InpRescueMagicOffset       = 1700000; // offset added to InpMagicBase; must stay above InpEnvelopesMagicOffset (see StrategyEnvelopes.mqh's band table)
 input int    InpRescueMaxConcurrent     = 1000;    // how many rescues may run at once -- raised from 2 so hedging every manual position on a busy account (e.g. via "Hedge All") is never refused for hitting this ceiling
 input double InpRescueDefaultHedgeRatio = 1.0;     // hedge size as a fraction of the host's volume (1.0 = full freeze); hard-capped at 1.0
-input double InpRescueDefaultHedgeSlUsd = 15.0;    // FALLBACK ONLY, used when RescueDefaultHedgeSlDistance can't read live ATR (fresh symbol, insufficient history). The real default is now ATR-based -- see RescueDefaultHedgeSlDistance below -- because this flat figure was tuned for XAUUSD and, applied unchanged, broke the same way on BTCUSDc that "150 pips" once broke on gold: $15 is outside XAUUSD's ordinary H1 noise but is nothing against a five/six-figure BTC quote, so it landed inside the broker's real (unpublished) minimum stop distance and was rejected as INVALID_STOPS (10016) on every submit
+input double InpRescueDefaultHedgeSlUsd = 15.0;    // LAST RESORT ONLY, and reached only when price AND spread are both unreadable. The real default is ATR-based (RescueDefaultHedgeSlDistance); when ATR isn't ready the fallback is percent-of-price / spread-multiple (RescueFallbackHedgeSlDistance). This flat figure is kept solely so the chain always ends in a number, because any constant here is tuned for one instrument and wrong everywhere else: $15 is outside XAUUSD's ordinary H1 noise but nothing against a five/six-figure BTC quote, where it landed inside the broker's real (unpublished) minimum stop distance and was rejected as INVALID_STOPS (10016) on every submit
 input double InpRescueMinSlSpreadMult   = 5.0;     // RescueCheckHedgeSl fail-fast floor: when the broker reports SYMBOL_TRADE_STOPS_LEVEL 0 (common for crypto/CFD symbols, which enforce a minimum only server-side), refuse a hedge whose stop distance isn't at least this many multiples of the live spread, rather than spending InpRescueMaxFailedSubmits broker round-trips to discover the same INVALID_STOPS rejection
 input double InpRescueDefaultHarvest    = 25.0;    // account-currency profit at which a hedge leg is considered worth banking
 input double InpRescueRehedgeUsd        = 7.5;     // how far price must move back against the host before re-hedging, as a price distance in the symbol's own quote currency -- was pip-denominated (75 pips) until that was found to silently mean $0.75 on a 3-digit gold quote, the same FX pip-size bug as InpRescueDefaultHedgeSlUsd; $7.5 preserves the same ratio to the SL distance
@@ -525,30 +525,88 @@ double RescueNetPnl(int ri)
    return g_rescues[ri].realizedHedgePnl + RescueHostFloating(ri) + RescueHedgeFloating(ri);
 }
 
+//+------------------------------------------------------------------+
+//| The fallback stop distance, for when ATR cannot be read.           |
+//|                                                                    |
+//| A FLAT number cannot work here, and the history of this file is    |
+//| two rounds of learning that: "150 pips" broke on gold, then $15    |
+//| broke on BTCUSDc. Any constant is tuned for exactly one            |
+//| instrument's price scale and is wrong everywhere else.             |
+//|                                                                    |
+//| Worse, a too-small fallback does not merely place a bad stop -- it |
+//| places one RescueCheckHedgeSl is about to refuse as under the      |
+//| spread multiple, so the rescue silently never arms. Fails safe,    |
+//| but fails: the trader asked for a hedge and got nothing.           |
+//|                                                                    |
+//| So the fallback scales itself off two things that need no price    |
+//| history at all, which is precisely the situation it exists for:    |
+//|                                                                    |
+//|   - a percentage of the live price, which tracks the instrument's  |
+//|     own scale (BTC at six figures and EURUSD at 1.08 land in       |
+//|     sensible places without either being special-cased);           |
+//|   - a multiple of the live spread, which is the same floor         |
+//|     RescueCheckHedgeSl will test the result against. Taking the    |
+//|     MAX of the two means this function can no longer hand back a   |
+//|     stop its own sibling guard rejects.                            |
+//|                                                                    |
+//| g_rescueDefaultHedgeSlUsd survives as the last resort for the case |
+//| where price and spread are BOTH unreadable, so this always returns |
+//| something rather than a zero that would trip the "never without a  |
+//| stop loss" check downstream.                                       |
+//+------------------------------------------------------------------+
+
+// NOT an input, deliberately -- same rule as every other bound in this file:
+// a limit the wire can widen is not a limit. 0.3% sits above ordinary
+// intraday noise on every asset class the EA trades without being so wide
+// that the hedge is pointless.
+const double kRescueFallbackSlPercent = 0.003;
+
+double RescueFallbackHedgeSlDistance(string symbol)
+{
+   double bid    = SymbolInfoDouble(symbol, SYMBOL_BID);
+   double ask    = SymbolInfoDouble(symbol, SYMBOL_ASK);
+   double spread = (ask > 0 && bid > 0) ? (ask - bid) : 0;
+   double price  = (bid > 0) ? bid : ask;
+
+   double byPercent = (price > 0) ? price * kRescueFallbackSlPercent : 0;
+   double bySpread  = (spread > 0) ? spread * InpRescueMinSlSpreadMult : 0;
+   double distance  = MathMax(byPercent, bySpread);
+
+   if(distance <= 0)
+   {
+      PrintFormat("BridgeEA: rescue SL fallback on %s could read neither price nor spread; using the flat %.2f",
+                  symbol, g_rescueDefaultHedgeSlUsd);
+      return g_rescueDefaultHedgeSlUsd;
+   }
+
+   int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   PrintFormat("BridgeEA: rescue SL fallback on %s -> %s (%.1f%% of price = %s, %.1fx spread = %s; %s won)",
+               symbol, DoubleToString(distance, digits),
+               kRescueFallbackSlPercent * 100.0, DoubleToString(byPercent, digits),
+               InpRescueMinSlSpreadMult, DoubleToString(bySpread, digits),
+               (byPercent >= bySpread) ? "percent" : "spread");
+   return distance;
+}
+
 // Symbol-aware default hedge SL distance, used only when the ARM payload
 // doesn't supply hedgeSlUsd. Reuses the SAME ATR config (InpChandelierTimeframe
 // / InpChandelierATRPeriod / InpChandelierATRMult) that ArmTrailingForDeploy
 // then trails this very hedge with, via GetOrCreateATRHandle (BridgeEA.mq5),
 // so the initial stop and the trail that manages the hedge afterward are
 // scaled off the same volatility measurement instead of two unrelated
-// numbers. InpRescueDefaultHedgeSlUsd was a flat price distance tuned for
-// XAUUSD ($15, outside its ordinary H1 noise); applied unchanged to
-// BTCUSDc it was nothing against a five/six-figure quote, landed inside the
-// broker's real (unpublished) minimum stop distance, and was rejected as
-// TRADE_RETCODE_INVALID_STOPS (10016) on every submit. Falls back to
-// InpRescueDefaultHedgeSlUsd when ATR isn't ready (fresh symbol,
-// insufficient history) -- the same fail-open stance RescueCheckMargin takes
-// when it can't compute a number.
+// numbers. Falls back to RescueFallbackHedgeSlDistance when ATR isn't ready
+// (fresh symbol, insufficient history) -- the same fail-open stance
+// RescueCheckMargin takes when it can't compute a number.
 double RescueDefaultHedgeSlDistance(string symbol)
 {
    int atrHandle = GetOrCreateATRHandle(symbol);
    if(atrHandle == INVALID_HANDLE)
-      return g_rescueDefaultHedgeSlUsd;
+      return RescueFallbackHedgeSlDistance(symbol);
 
    double atrBuf[];
    ArraySetAsSeries(atrBuf, true);
    if(CopyBuffer(atrHandle, 0, 0, 1, atrBuf) <= 0 || atrBuf[0] <= 0)
-      return g_rescueDefaultHedgeSlUsd;
+      return RescueFallbackHedgeSlDistance(symbol);
 
    return atrBuf[0] * InpChandelierATRMult;
 }

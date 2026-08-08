@@ -215,6 +215,68 @@ void main() {
     });
   });
 
+  group('fallbackHedgeSlDistance - when ATR cannot be read', () {
+    // The property the whole function exists for. A fallback smaller than
+    // the EA's own spread-multiple floor does not place a bad stop, it makes
+    // RescueCheckHedgeSl refuse the submit -- so the rescue silently never
+    // arms and the trader who asked for a hedge gets nothing.
+    test('never returns a distance the EA would then refuse', () {
+      const cases = <List<double>>[
+        [1.08000, 1.08002], // EURUSD, tight
+        [4000.00, 4000.35], // XAUUSD
+        [104000.0, 104085.0], // BTCUSD, wide absolute spread
+        [0.6500, 0.6503], // AUDUSD
+        [150.25, 150.28], // USDJPY
+      ];
+      for (final [bid, ask] in cases) {
+        final distance = fallbackHedgeSlDistance(bid: bid, ask: ask);
+        expect(
+          distance,
+          greaterThanOrEqualTo((ask - bid) * 5.0),
+          reason: 'bid $bid / ask $ask would be rejected as INVALID_STOPS',
+        );
+      }
+    });
+
+    test('scales with the instrument instead of being one tuned constant', () {
+      // The bug this replaces: $15 is sane on gold and nothing on BTC.
+      final gold = fallbackHedgeSlDistance(bid: 4000.00, ask: 4000.35);
+      final btc = fallbackHedgeSlDistance(bid: 104000.0, ask: 104085.0);
+      final euro = fallbackHedgeSlDistance(bid: 1.08000, ask: 1.08002);
+
+      expect(btc, greaterThan(gold));
+      expect(gold, greaterThan(euro));
+      // And none of them is the flat last-resort figure.
+      expect(gold, isNot(closeTo(15.0, 0.001)));
+    });
+
+    test('percent-of-price wins when the spread is tight', () {
+      // 0.3% of 4000 = 12.00, against 5 x 0.35 = 1.75.
+      expect(fallbackHedgeSlDistance(bid: 4000.00, ask: 4000.35), closeTo(12.0, 0.001));
+    });
+
+    test('spread-multiple wins when the spread is unusually wide', () {
+      // 0.3% of 100 = 0.30, against 5 x 2.00 = 10.00. A widened session
+      // spread must not leave the stop inside it.
+      expect(fallbackHedgeSlDistance(bid: 100.0, ask: 102.0), closeTo(10.0, 0.001));
+    });
+
+    test('honours a non-default spread multiple', () {
+      expect(fallbackHedgeSlDistance(bid: 100.0, ask: 102.0, minSlSpreadMult: 10), closeTo(20.0, 0.001));
+    });
+
+    test('falls through to the flat figure only when price and spread are both unreadable', () {
+      expect(fallbackHedgeSlDistance(bid: 0, ask: 0), 15.0);
+      expect(fallbackHedgeSlDistance(bid: 0, ask: 0, lastResort: 42), 42);
+    });
+
+    test('still scales off a one-sided quote', () {
+      // Spread is unknown with only an ask, but price is not -- that is
+      // still enough to beat a flat constant.
+      expect(fallbackHedgeSlDistance(bid: 0, ask: 104000.0), closeTo(312.0, 0.001));
+    });
+  });
+
   group('clampRescueConfig - the EA re-clamps whatever the schema let through', () {
     test('never lets the hedge ratio exceed 1.0', () {
       expect(clampRescueConfig(hedgeRatio: 5.0).hedgeRatio, 1.0);

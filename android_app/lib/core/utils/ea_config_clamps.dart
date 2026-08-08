@@ -114,13 +114,15 @@ const kEaTuningFields = <EaTuningField>[
   ),
   EaTuningField(
     key: 'defaultHedgeSlUsd',
-    label: 'Hedge stop distance — ATR fallback',
+    label: 'Hedge stop distance — last resort',
     min: 0.01,
     max: 10000,
     scope: EaTuningScope.nextArmOnly,
     isInteger: false,
-    helper: 'NOT the usual stop distance: the EA derives that from the symbol\'s own ATR. '
-        'This flat figure is used only when ATR is not ready yet, e.g. on a fresh symbol.',
+    helper: 'NOT the usual stop distance, and rarely used at all. The EA derives the stop '
+        'from the symbol\'s own ATR; when ATR is not ready it falls back to a percentage of '
+        'price. This flat figure is reached only if price and spread are both unreadable, so '
+        'changing it will usually have no visible effect.',
   ),
   EaTuningField(
     key: 'rehedgeUsd',

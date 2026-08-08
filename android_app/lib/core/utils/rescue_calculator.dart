@@ -103,6 +103,52 @@ double hedgeStopPrice({
   return hedgeIsBuy ? entry - distance : entry + distance;
 }
 
+/// The percentage of live price the hedge stop falls back to when ATR is
+/// unavailable. Mirrors `kRescueFallbackSlPercent` in RescueHedge.mqh, which
+/// is a `const` there and not an input, for the same reason it is a constant
+/// here: a bound the wire can widen is not a bound.
+const double kRescueFallbackSlPercent = 0.003;
+
+/// The hedge stop distance used when ATR cannot be read (fresh symbol,
+/// insufficient history). Mirrors `RescueFallbackHedgeSlDistance`.
+///
+/// A flat number cannot work, and this file's own [hedgeStopPrice] comment
+/// records one half of why: "150 pips" meant $1.50 on gold. The other half
+/// came later, when a flat $15 tuned for gold meant nothing against a
+/// six-figure BTC quote and was rejected as INVALID_STOPS.
+///
+/// So it scales off two things needing no price history -- which is exactly
+/// the situation it exists for:
+///
+///  - [kRescueFallbackSlPercent] of live price, tracking the instrument's own
+///    scale without special-casing any symbol;
+///  - [minSlSpreadMult] multiples of the live spread, which is the same floor
+///    the EA's `RescueCheckHedgeSl` then tests the result against.
+///
+/// Taking the MAX is what guarantees the second property below: this can
+/// never return a distance the EA's own sibling guard would refuse, which is
+/// the failure that left a BTCUSD rescue silently never arming.
+///
+/// [lastResort] is returned only when price and spread are both unreadable,
+/// so the chain always ends in a number rather than a zero that would trip
+/// the "never without a stop loss" check downstream.
+double fallbackHedgeSlDistance({
+  required double bid,
+  required double ask,
+  double minSlSpreadMult = 5.0,
+  double lastResort = 15.0,
+}) {
+  final spread = (ask > 0 && bid > 0) ? ask - bid : 0.0;
+  final price = bid > 0 ? bid : ask;
+
+  final byPercent = price > 0 ? price * kRescueFallbackSlPercent : 0.0;
+  final bySpread = spread > 0 ? spread * minSlSpreadMult : 0.0;
+  final distance = byPercent > bySpread ? byPercent : bySpread;
+
+  if (distance <= 0) return lastResort;
+  return distance;
+}
+
 /// The one number the exit and the abort both judge: everything banked so
 /// far plus everything still floating on both legs.
 double rescueNet({

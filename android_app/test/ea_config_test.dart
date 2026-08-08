@@ -234,12 +234,17 @@ void main() {
       expect(eaTuningFieldFor('rehedgeUsd')!.scope, EaTuningScope.nextArmOnly);
     });
 
-    test('the hedge stop field is labelled as the ATR fallback it actually is', () {
-      // Calling it "the stop distance" would be wrong: the EA derives that
-      // from live ATR and only falls back to this flat figure.
+    test('the hedge stop field is labelled as the last resort it actually is', () {
+      // Calling it "the stop distance" would be wrong twice over. The EA
+      // derives that from live ATR; when ATR is not ready it falls back to a
+      // percentage of price (RescueFallbackHedgeSlDistance), and only reaches
+      // this flat figure if price and spread are BOTH unreadable. A trader
+      // who edits it expecting to move their stops would see nothing happen,
+      // so the label has to say so.
       final field = eaTuningFieldFor('defaultHedgeSlUsd')!;
-      expect(field.label.toLowerCase(), contains('fallback'));
+      expect(field.label.toLowerCase(), contains('last resort'));
       expect(field.helper, contains('ATR'));
+      expect(field.helper, contains('percentage of'));
     });
   });
 }
