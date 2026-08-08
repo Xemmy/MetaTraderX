@@ -82,8 +82,46 @@ export const rescueHedgeSchema = {
      * falls back to this.
      */
     hedgeSlUsd: { type: "number", exclusiveMinimum: 0, maximum: 10000 },
-    /** Account-currency profit at which a hedge leg is worth banking. */
+    /**
+     * Account-currency profit at which a hedge leg is worth banking.
+     *
+     * This is a FLOOR, not a take-profit: reaching it arms the give-back
+     * ratchet below rather than closing the hedge, so a hedge that keeps
+     * running keeps running. Omit (or 0) to disable the ratchet entirely and
+     * leave the Chandelier trail as the sole harvest timing, which is what
+     * this field did before it was wired up.
+     */
     harvestMoney: { type: "number", exclusiveMinimum: 0 },
+    /**
+     * Percent of the hedge's PEAK floating profit that, once given back,
+     * banks the hedge -- provided the leg is still at or above
+     * `harvestMoney`. That floor is the point: without it a hedge that
+     * peaked at 80 banks at 52 on a 35% give-back even when the trader asked
+     * to bank no less than 25.
+     *
+     * The Chandelier trail stays armed underneath and remains the outer
+     * stop, so a one-way move still runs; this is the inner stop that keeps
+     * a good cycle from evaporating. Ignored when `harvestMoney` is absent.
+     */
+    harvestGiveBackPct: { type: "number", exclusiveMinimum: 0, maximum: 100 },
+    /**
+     * Spend banked harvest profit permanently retiring part of the HOST,
+     * rather than only accumulating it against a frozen loss.
+     *
+     * This REALIZES a proportional slice of the loss -- it is the one thing
+     * in this feature that makes the position smaller instead of merely
+     * frozen, and the app must say so plainly rather than presenting it as
+     * free progress. Off unless asked for. Shaving only ever happens while
+     * no hedge is live, so the pair can never be left net-reversed by it.
+     */
+    deleverage: { type: "boolean" },
+    /**
+     * Percent of each banked harvest spent on the shave above; the remainder
+     * is reserved as realized equity. Capped below 100 for the same reason
+     * ProfitCycle caps its own reinvestment ratio at 0.95: a cycle that
+     * spends everything it earns never banks anything.
+     */
+    deleverageReinvestPct: { type: "number", minimum: 0, maximum: 95 },
     /**
      * Combined net (banked + both legs floating) at which both sides close.
      * 0 = flat. Deliberately unbounded below: "get me out at -50 instead of

@@ -150,13 +150,21 @@ double fallbackHedgeSlDistance({
 }
 
 /// The one number the exit and the abort both judge: everything banked so
-/// far plus everything still floating on both legs.
+/// far -- on BOTH legs -- plus everything still floating on both.
+///
+/// [realizedHostPnl] is what keeps this honest once the host can be
+/// partially closed, by a deleverage shave or by hand. Such a close removes
+/// floating loss from [hostFloating]; if the realized side of the same close
+/// were not added back, the net would jump upward by exactly the amount
+/// closed and report progress nobody made -- straight into [shouldClose].
+/// It defaults to 0 so a caller with no host closes reads unchanged.
 double rescueNet({
   required double bankedProfit,
   required double hostFloating,
   required double hedgeFloating,
+  double realizedHostPnl = 0,
 }) =>
-    bankedProfit + hostFloating + hedgeFloating;
+    bankedProfit + realizedHostPnl + hostFloating + hedgeFloating;
 
 /// Whether the rescue has reached its target and should close both sides.
 bool shouldClose({required double net, required double netTarget}) => net >= netTarget;
@@ -218,4 +226,103 @@ RescueConfig clampRescueConfig({
     maxCycles: maxCycles.clamp(1, maxCyclesCeiling),
     abortLossMoney: abortLossMoney < 0 ? 0 : abortLossMoney,
   );
+}
+
+/// Whether the give-back ratchet should bank the hedge right now.
+///
+/// Mirrors the `RESCUE_HEDGE_OPEN` branch of `RescueEvaluate` in
+/// mt5_ea/RescueHedge.mqh, which in turn takes its shape from the grid's
+/// `GridCycleExitCheck`: a peak, a give-back percentage, and an arm-level
+/// FLOOR.
+///
+/// The floor is the part worth stating twice. Without it, a hedge that
+/// peaked at 80 banks at 52 on a 35% give-back even when the trader asked to
+/// bank no less than 25 -- the ratchet would hand back more than the number
+/// it was armed on. So both conditions must hold: the give-back is reached
+/// AND the leg is still at or above [harvestMoney].
+///
+/// Returns false when either [harvestMoney] or [giveBackPct] is 0, which is
+/// how the EA is told to leave its Chandelier trail as the only harvest
+/// timing -- the behaviour before the ratchet existed.
+bool shouldHarvestHedge({
+  required double hedgeFloating,
+  required double hedgePeak,
+  required double harvestMoney,
+  required double giveBackPct,
+}) {
+  if (harvestMoney <= 0 || giveBackPct <= 0) return false;
+  // Arming is a latch on the PEAK, not on the current value: a leg that got
+  // there and came back is still armed.
+  if (hedgePeak < harvestMoney) return false;
+  final giveBack = hedgePeak * (giveBackPct / 100.0);
+  if (hedgePeak - hedgeFloating < giveBack) return false;
+  // THE FLOOR.
+  return hedgeFloating >= harvestMoney;
+}
+
+/// Lots of the host that banked [cash] can permanently retire, given the
+/// loss the host is currently carrying.
+///
+/// Mirrors `RescueDeleverageUpdate` in mt5_ea/RescueHedge.mqh, which takes
+/// its arithmetic from `ProfitCycle.mqh` -- the same problem solved the same
+/// way, deliberately, so the two cannot drift:
+///
+///     shave = hostVolume * cash / floatingLoss
+///
+/// Returns 0 in three distinct "do nothing" cases, all of which mean *hold
+/// the cash*, never *round up*:
+///   - the host is not losing, so there is nothing to amortize;
+///   - the cash buys less than one lot step (the BUFFER RULE) -- rounding up
+///     to [volumeMin] would realize more loss than the harvest funded;
+///   - there is no cash or no position.
+///
+/// The FINAL-CLOSE RULE is the one exception, and it returns the whole
+/// remainder: a position never reaches 0.00 lots, so without it the last
+/// sub-minimum stub would be unshaveable forever. It only fires when the
+/// cash covers that remainder's entire share of the loss.
+double shaveVolume({
+  required double hostVolume,
+  required double hostFloating,
+  required double cash,
+  required double volumeMin,
+  required double volumeStep,
+}) {
+  if (hostVolume <= 0 || cash <= 0) return 0;
+
+  // Positive when the host is losing, which is the only time a shave means
+  // anything. A host in profit is held, not closed -- nobody asked us to
+  // close a winner.
+  final floatingLoss = -hostFloating;
+  if (floatingLoss <= 0) return 0;
+
+  final rawVolume = hostVolume * cash / floatingLoss;
+
+  // FINAL-CLOSE RULE.
+  if (hostVolume <= volumeMin + 1e-8 && rawVolume >= hostVolume - 1e-8) {
+    return hostVolume;
+  }
+
+  // BUFFER RULE: normalizeVolume rounds DOWN and returns below the minimum
+  // rather than rounding up to it.
+  final normalized = normalizeVolume(rawVolume, volumeMin: volumeMin, volumeStep: volumeStep);
+  if (normalized < volumeMin) return 0;
+  return normalized > hostVolume ? hostVolume : normalized;
+}
+
+/// The loss a shave of [shaveVol] actually converts from floating to
+/// realized -- its proportional share of what the host is carrying.
+///
+/// This is the number that must come back out of the credit buffer, and the
+/// number the EA books as `realizedHostPnl` so the rescue's net stays
+/// continuous across a shave. A shave makes the position SMALLER; it must
+/// never make the net look BIGGER.
+double shaveLossRealized({
+  required double hostVolume,
+  required double hostFloating,
+  required double shaveVol,
+}) {
+  if (hostVolume <= 0 || shaveVol <= 0) return 0;
+  final floatingLoss = -hostFloating;
+  if (floatingLoss <= 0) return 0;
+  return floatingLoss * shaveVol / hostVolume;
 }

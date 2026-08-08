@@ -58,6 +58,8 @@ class RescueEntry {
     required this.hostVolume,
     required this.hedgeVolume,
     required this.bankedProfit,
+    required this.bankedCost,
+    required this.realizedHostPnl,
     required this.hostFloating,
     required this.hedgeFloating,
     required this.net,
@@ -66,6 +68,11 @@ class RescueEntry {
     required this.cycles,
     required this.maxCycles,
     required this.hedgesOpened,
+    required this.hedgePeak,
+    required this.harvestArmed,
+    required this.creditBuffer,
+    required this.shavedVolume,
+    required this.lossRealized,
   });
 
   factory RescueEntry.fromJson(Map<String, dynamic> json) {
@@ -81,6 +88,8 @@ class RescueEntry {
       hostVolume: num_('hostVolume'),
       hedgeVolume: num_('hedgeVolume'),
       bankedProfit: num_('bankedProfit'),
+      bankedCost: num_('bankedCost'),
+      realizedHostPnl: num_('realizedHostPnl'),
       hostFloating: num_('hostFloating'),
       hedgeFloating: num_('hedgeFloating'),
       net: num_('net'),
@@ -89,6 +98,11 @@ class RescueEntry {
       cycles: int_('cycles'),
       maxCycles: int_('maxCycles'),
       hedgesOpened: int_('hedgesOpened'),
+      hedgePeak: num_('hedgePeak'),
+      harvestArmed: json['harvestArmed'] as bool? ?? false,
+      creditBuffer: num_('creditBuffer'),
+      shavedVolume: num_('shavedVolume'),
+      lossRealized: num_('lossRealized'),
     );
   }
 
@@ -105,11 +119,24 @@ class RescueEntry {
 
   /// Realized P&L banked from closed hedge legs so far, costs included.
   final double bankedProfit;
+
+  /// The commission and swap portion of [bankedProfit], reported separately
+  /// so the carry the rescue is paying stays visible instead of hiding
+  /// inside a number that only ever looks like progress. Negative or zero.
+  final double bankedCost;
+
+  /// Realized P&L booked on the HOST: deleverage shaves, plus any partial
+  /// close done by hand. Negative while shaving, because a shave converts
+  /// floating loss into realized loss -- that is what makes the position
+  /// smaller. [net] counts it, which is why shaving moves [net] by roughly
+  /// zero rather than appearing as free progress.
+  final double realizedHostPnl;
+
   final double hostFloating;
   final double hedgeFloating;
 
-  /// bankedProfit + hostFloating + hedgeFloating. The one number the exit
-  /// and the abort both judge.
+  /// bankedProfit + realizedHostPnl + hostFloating + hedgeFloating. The one
+  /// number the exit and the abort both judge.
   final double net;
 
   /// What [net] was when the rescue was armed.
@@ -122,8 +149,28 @@ class RescueEntry {
   final int maxCycles;
   final int hedgesOpened;
 
+  /// High-water floating profit of the live hedge leg; 0 when none is open.
+  final double hedgePeak;
+
+  /// Whether [hedgePeak] has cleared the harvest floor, i.e. the give-back
+  /// ratchet is live and a retrace will bank the leg.
+  final bool harvestArmed;
+
+  /// Banked cash not yet spent on a shave, because it does not buy a whole
+  /// lot step yet.
+  final double creditBuffer;
+
+  /// Lots permanently retired off the host by deleveraging.
+  final double shavedVolume;
+
+  /// Cash those shaves converted from floating loss into realized loss.
+  final double lossRealized;
+
   /// Whether the hedge is currently live, i.e. the pair is frozen.
   bool get isFrozen => hedgeTicket != 0;
+
+  /// Whether this rescue has actually retired any host volume yet.
+  bool get hasDeleveraged => shavedVolume > 0;
 
   /// How far the rescue has come, from where it started toward its target,
   /// clamped to 0..1. Null when the rescue armed at or above its target,

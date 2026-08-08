@@ -39,6 +39,9 @@ class EaRescueConfigValues {
     required this.defaultHedgeRatio,
     required this.defaultHedgeSlDistance,
     required this.defaultHarvest,
+    required this.defaultHarvestGiveBackPct,
+    required this.defaultDeleverage,
+    required this.defaultDeleverageReinvestPct,
     required this.rehedgeUsd,
     required this.maxCyclesCeiling,
     required this.maxHedgesCeiling,
@@ -60,7 +63,22 @@ class EaRescueConfigValues {
   /// ATR and uses this flat figure only when ATR isn't ready. A UI calling
   /// this "the stop distance" would be misleading.
   final double defaultHedgeSlDistance;
+  /// Profit FLOOR that arms the give-back ratchet, not a take-profit. 0
+  /// leaves the EA's Chandelier trail as the only harvest timing.
   final double defaultHarvest;
+
+  /// Percent of a hedge's peak profit that, once given back, banks it --
+  /// never below [defaultHarvest].
+  final double defaultHarvestGiveBackPct;
+
+  /// Whether newly armed rescues spend banked profit retiring host volume.
+  /// Never retroactive: it seeds future arms only, because switching it on
+  /// mid-rescue would make a settings edit start closing a position.
+  final bool defaultDeleverage;
+
+  /// Percent of each banked harvest spent on that shave.
+  final double defaultDeleverageReinvestPct;
+
   final double rehedgeUsd;
   final int maxCyclesCeiling;
   final int maxHedgesCeiling;
@@ -89,6 +107,9 @@ class EaRescueConfigValues {
       defaultHedgeSlDistance:
           json.containsKey('defaultHedgeSlDistance') ? d('defaultHedgeSlDistance') : d('defaultHedgeSlUsd'),
       defaultHarvest: d('defaultHarvest'),
+      defaultHarvestGiveBackPct: d('defaultHarvestGiveBackPct'),
+      defaultDeleverage: json['defaultDeleverage'] == true,
+      defaultDeleverageReinvestPct: d('defaultDeleverageReinvestPct'),
       rehedgeUsd: d('rehedgeUsd'),
       maxCyclesCeiling: i('maxCyclesCeiling'),
       maxHedgesCeiling: i('maxHedgesCeiling'),
@@ -111,6 +132,11 @@ class EaRescueConfigValues {
         'defaultHedgeRatio' => defaultHedgeRatio,
         'defaultHedgeSlDistance' => defaultHedgeSlDistance,
         'defaultHarvest' => defaultHarvest,
+        'defaultHarvestGiveBackPct' => defaultHarvestGiveBackPct,
+        // defaultDeleverage is a switch, not a number: it is settable but
+        // has no numeric value or bounds, so it is deliberately absent here
+        // and the UI renders it as a toggle rather than a slider row.
+        'defaultDeleverageReinvestPct' => defaultDeleverageReinvestPct,
         'rehedgeUsd' => rehedgeUsd,
         'maxCyclesCeiling' => maxCyclesCeiling.toDouble(),
         'maxHedgesCeiling' => maxHedgesCeiling.toDouble(),

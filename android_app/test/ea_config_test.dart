@@ -205,15 +205,28 @@ void main() {
         'defaultHedgeRatio',
         'defaultHedgeSlDistance',
         'defaultHarvest',
+        'defaultHarvestGiveBackPct',
+        'defaultDeleverage',
+        'defaultDeleverageReinvestPct',
         'rehedgeUsd',
         'maxCyclesCeiling',
         'maxHedgesCeiling',
         'maxLossMoney',
       ];
+      // ...with exactly one documented exception. `defaultDeleverage` is a
+      // BOOL: it is settable, but it has no numeric range, so it carries no
+      // EaTuningField and the UI renders it as a switch rather than a
+      // slider row. Spelled out here rather than left as an off-by-one so a
+      // future field that goes missing by accident still fails this test.
+      const boolOnly = {'defaultDeleverage'};
       for (final key in fromEa) {
+        if (boolOnly.contains(key)) {
+          expect(eaTuningFieldFor(key), isNull, reason: '$key is a switch, not a numeric row');
+          continue;
+        }
         expect(eaTuningFieldFor(key), isNotNull, reason: '$key has no descriptor');
       }
-      expect(kEaTuningFields, hasLength(fromEa.length));
+      expect(kEaTuningFields, hasLength(fromEa.length - boolOnly.length));
     });
 
     test('clamps match the kRescue* consts', () {

@@ -94,8 +94,24 @@ export const setEaConfigSchema = {
         defaultHedgeSlDistance: { type: "number", exclusiveMinimum: 0, maximum: 10000 },
         /** DEPRECATED alias for `defaultHedgeSlDistance`. See rescueHedge.schema.ts's `hedgeSlUsd`. */
         defaultHedgeSlUsd: { type: "number", exclusiveMinimum: 0, maximum: 10000 },
-        /** Account-currency profit at which a hedge leg is worth banking. */
+        /**
+         * Account-currency profit at which a hedge leg is worth banking. A
+         * FLOOR that arms the give-back ratchet, not a take-profit; 0 leaves
+         * the Chandelier trail as the sole harvest timing.
+         */
         defaultHarvest: { type: "number", minimum: 0, maximum: 1000000 },
+        /** Percent of the hedge's peak profit that, once given back, banks it -- never below `defaultHarvest`. */
+        defaultHarvestGiveBackPct: { type: "number", exclusiveMinimum: 0, maximum: 100 },
+        /**
+         * Whether newly armed rescues spend banked profit permanently
+         * retiring host volume. Applies to rescues armed from now on, never
+         * retroactively: switching it ON mid-rescue would make a settings
+         * edit CLOSE part of a position, which the governing invariant above
+         * forbids outright.
+         */
+        defaultDeleverage: { type: "boolean" },
+        /** Percent of each banked harvest spent shaving the host; the rest is reserved as realized equity. */
+        defaultDeleverageReinvestPct: { type: "number", minimum: 0, maximum: 95 },
         /** How far price must move back against the host before re-hedging, as a price distance. */
         rehedgeUsd: { type: "number", exclusiveMinimum: 0, maximum: 100000 },
         /**

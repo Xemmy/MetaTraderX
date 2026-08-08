@@ -687,12 +687,21 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   implemented -- it needs its own SL/sizing rule for the newly-opened reversed positions that hasn't
   been specified yet, deferred until that's defined.
 
-  **The one documented exception to the ownership rule** is `RescueCloseHost` (`RescueHedge.mqh`),
-  which closes a single hand-opened position the trader explicitly adopted by arming a Rescue Hedge
-  on it. Both of its gates are asserted inside the function rather than trusted to callers: the
-  ticket must be exactly that rescue slot's adopted host, **and** the slot must already be in its
-  `RESCUE_CLOSING` phase. Nothing else in this codebase may close a position it does not own; if a
-  second such path is ever needed it belongs beside that one, with its own gates, not scattered.
+  **The two documented exceptions to the ownership rule** both live in `RescueHedge.mqh`, beside
+  each other, and both act only on a hand-opened position the trader explicitly adopted by arming a
+  Rescue Hedge on it. Every gate is asserted inside the function rather than trusted to callers:
+
+  - `RescueCloseHost` closes the adopted host **in full**. Gated on the ticket being exactly that
+    rescue slot's adopted host, **and** the slot already being in its `RESCUE_CLOSING` phase.
+  - `RescueShaveHost` closes **part** of the adopted host, funded by profit the hedge already
+    banked (the optional deleveraging step -- see the Rescue Hedge section). Gated on deleveraging
+    being enabled for that rescue, the ticket being exactly its adopted host, the slot being
+    `RESCUE_ARMED`, **no hedge being live or in flight**, and the volume fitting inside the host.
+    That "no hedge live" gate is what keeps it clear of G1: shrinking the host while a hedge sits
+    against it would leave the pair net-reversed, so the path simply never opens that window.
+
+  Nothing else in this codebase may close a position it does not own; if a third such path is ever
+  needed it belongs beside those two, with its own gates, not scattered.
 - **Unmanaged position reporting** (`InpReportUnmanagedPositions`, default on): `SendBasketStatus`'s
   positions loop reports positions the EA does *not* own -- hand-opened trades (magic 0) and other
   EAs' -- flagged `"isManaged":false` with their raw `"magic"`, bounded by `InpMaxUnmanagedReported`.

@@ -39,6 +39,9 @@ class RescueHedgePayload {
     this.hedgeRatio,
     this.hedgeSlDistance,
     this.harvestMoney,
+    this.harvestGiveBackPct,
+    this.deleverage,
+    this.deleverageReinvestPct,
     this.netTargetMoney,
     this.maxCycles,
     this.abortLossMoney,
@@ -56,7 +59,28 @@ class RescueHedgePayload {
   final double? hedgeSlDistance;
 
   /// Account-currency profit at which a hedge leg is worth banking.
+  ///
+  /// A FLOOR that arms [harvestGiveBackPct], not a take-profit: reaching it
+  /// does not close the hedge. Null or 0 leaves the EA's Chandelier trail as
+  /// the only harvest timing.
   final double? harvestMoney;
+
+  /// Percent of the hedge's peak floating profit that, once given back,
+  /// banks it -- but never below [harvestMoney]. The trail stays armed
+  /// underneath as the outer stop, so a one-way move still runs.
+  final double? harvestGiveBackPct;
+
+  /// Spend banked profit permanently retiring part of the host position.
+  ///
+  /// This REALIZES a proportional slice of the loss. It is the only thing
+  /// here that makes the position smaller rather than merely frozen, and any
+  /// UI offering it has to say that plainly rather than presenting it as
+  /// free progress.
+  final bool? deleverage;
+
+  /// Percent of each banked harvest spent on that shave; the rest is
+  /// reserved as realized equity.
+  final double? deleverageReinvestPct;
 
   /// Combined net at which both sides close. 0 = flat. May be negative --
   /// "get me out at -50 instead of -200" is often the achievable ask.
@@ -75,6 +99,9 @@ class RescueHedgePayload {
         if (hedgeRatio != null) 'hedgeRatio': hedgeRatio,
         if (hedgeSlDistance != null) 'hedgeSlDistance': hedgeSlDistance,
         if (harvestMoney != null) 'harvestMoney': harvestMoney,
+        if (harvestGiveBackPct != null) 'harvestGiveBackPct': harvestGiveBackPct,
+        if (deleverage != null) 'deleverage': deleverage,
+        if (deleverageReinvestPct != null) 'deleverageReinvestPct': deleverageReinvestPct,
         if (netTargetMoney != null) 'netTargetMoney': netTargetMoney,
         if (maxCycles != null) 'maxCycles': maxCycles,
         if (abortLossMoney != null) 'abortLossMoney': abortLossMoney,

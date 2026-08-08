@@ -186,8 +186,15 @@ class PositionsTab extends ConsumerWidget {
                 showProfitCycle: flags.showProfitCycle,
                 enabled: connected,
                 onReduce: (ticket, percent) => notifier.reducePosition(ticket: ticket, percent: percent),
-                onArmRescue: (ticket, target, hedgeSl) =>
-                    notifier.armRescue(ticket: ticket, netTargetMoney: target, hedgeSlDistance: hedgeSl),
+                onArmRescue: (ticket, target, hedgeSl, deleverage) => notifier.armRescue(
+                  ticket: ticket,
+                  netTargetMoney: target,
+                  hedgeSlDistance: hedgeSl,
+                  // Only ever sent as an explicit true: leaving it null on
+                  // the "off" path means the EA applies its own configured
+                  // default, which is how every other omitted field behaves.
+                  deleverage: deleverage ? true : null,
+                ),
                 onEndRescue: (ticket, mode) => notifier.endRescue(ticket: ticket, mode: mode),
                 onStartProfitCycle: (ticket, symbol) =>
                     notifier.startProfitCycle(ticket: ticket, symbol: symbol),
@@ -428,7 +435,8 @@ class _UnmanagedPositionCard extends StatelessWidget {
   final void Function(int ticket, double percent) onReduce;
   /// [hedgeSlDistance] null means "let the EA pick", which is what arming
   /// did unconditionally before the dialog offered an override.
-  final void Function(int ticket, double netTargetMoney, double? hedgeSlDistance) onArmRescue;
+  final void Function(int ticket, double netTargetMoney, double? hedgeSlDistance, bool deleverage)
+      onArmRescue;
   final void Function(int ticket, RescueMode mode) onEndRescue;
   final void Function(int ticket, String symbol) onStartProfitCycle;
   final void Function(int ticket) onStopProfitCycle;
@@ -742,10 +750,16 @@ class _UnmanagedPositionCard extends StatelessWidget {
     // disposed afterwards, and getting that wrong tears the focus scope.
     // There is no initial value to seed, so the controller buys nothing.
     var slText = '';
+    // Opt-in, and starts OFF every time rather than remembering a previous
+    // answer: this is the one switch here that closes part of the trader's
+    // own position, so it should be chosen deliberately each time rather
+    // than inherited from whatever the last rescue used.
+    var deleverage = false;
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) {
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
         final theme = Theme.of(dialogContext);
         return AlertDialog(
           title: const Text('Start a rescue hedge?'),
@@ -858,6 +872,27 @@ class _UnmanagedPositionCard extends StatelessWidget {
                     hintText: eaDistance == null ? 'optional' : formatQuoteDistance(eaDistance),
                   ),
                 ),
+                const Divider(height: 24),
+                // Deliberately worded around what it COSTS, not what it
+                // gains. Everything else in this feature only ever opens a
+                // hedge against the position; this is the one option that
+                // closes part of the position itself, and the loss on that
+                // part stops being on paper.
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: deleverage,
+                  onChanged: (value) => setDialogState(() => deleverage = value),
+                  title: const Text('Shrink the position as it banks'),
+                  subtitle: Text(
+                    'Spends profit the hedge banks on closing part of your '
+                    '${position.volume?.toStringAsFixed(2) ?? '?'} lots for good. That '
+                    'TAKES that share of the loss — it stops being on paper — but what '
+                    'is left is a smaller position, using less margin and paying less '
+                    'swap each night. Off means the loss stays frozen at full size and '
+                    'banked profit just accumulates against it.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
               ],
             ),
           ),
@@ -866,7 +901,8 @@ class _UnmanagedPositionCard extends StatelessWidget {
             FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Start rescue')),
           ],
         );
-      },
+        },
+      ),
     );
 
     // A blank or unparseable box means "use the EA's own default", which is
@@ -874,7 +910,12 @@ class _UnmanagedPositionCard extends StatelessWidget {
     // only ever add an instruction, never lose one.
     final override = double.tryParse(slText.trim());
     if (confirmed == true) {
-      onArmRescue(position.ticket, 0, override != null && override > 0 ? override : null);
+      onArmRescue(
+        position.ticket,
+        0,
+        override != null && override > 0 ? override : null,
+        deleverage,
+      );
     }
   }
 }
@@ -1058,6 +1099,34 @@ class _RescuePanel extends StatelessWidget {
           '${rescue.hedgesOpened} hedge(s) opened',
           style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
         ),
+        // The cost of staying frozen, shown beside the banked figure rather
+        // than netted into it. This is what the harvests are racing, and it
+        // keeps climbing every night both legs stay open.
+        if (rescue.bankedCost != 0) ...[
+          const SizedBox(height: 2),
+          Text(
+            'of which ${rescue.bankedCost.toStringAsFixed(2)} went on commission and swap',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+          ),
+        ],
+        // Only shown once it has actually happened. Both halves together,
+        // deliberately: the lots retired look like pure progress on their
+        // own, and the realized figure beside them is what that cost.
+        if (rescue.hasDeleveraged) ...[
+          const SizedBox(height: 2),
+          Text(
+            '${rescue.shavedVolume.toStringAsFixed(2)} lots retired for good  ·  '
+            '${rescue.lossRealized.toStringAsFixed(2)} of the loss taken',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.tertiary),
+          ),
+        ],
+        if (rescue.harvestArmed && rescue.isFrozen) ...[
+          const SizedBox(height: 2),
+          Text(
+            'hedge peaked at ${rescue.hedgePeak.toStringAsFixed(2)} — a retrace now banks it',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ],
         const SizedBox(height: 2),
         Text(
           rescue.remaining > 0 ? '${rescue.remaining.toStringAsFixed(2)} still to earn' : 'target reached',

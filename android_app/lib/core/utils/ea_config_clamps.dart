@@ -141,6 +141,28 @@ const kEaTuningFields = <EaTuningField>[
     max: 1000000,
     scope: EaTuningScope.nextArmOnly,
     isInteger: false,
+    helper: 'A floor, not a take-profit: reaching it arms the give-back below '
+        'rather than closing the hedge. 0 leaves the trail as the only timing.',
+  ),
+  EaTuningField(
+    key: 'defaultHarvestGiveBackPct',
+    label: 'Give-back that banks a hedge',
+    min: 0,
+    max: 100,
+    scope: EaTuningScope.nextArmOnly,
+    isInteger: false,
+    helper: 'Percent of the hedge\'s best profit that, once handed back, banks '
+        'it -- but never below the floor above. The trail still runs underneath.',
+  ),
+  EaTuningField(
+    key: 'defaultDeleverageReinvestPct',
+    label: 'Banked profit spent shrinking the position',
+    min: 0,
+    max: 95,
+    scope: EaTuningScope.nextArmOnly,
+    isInteger: false,
+    helper: 'The rest is kept as realized profit. Only used when deleveraging '
+        'is on for that rescue.',
   ),
 ];
 

@@ -289,10 +289,18 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// The EA re-checks the hedging-account requirement itself and answers
   /// RESCUE_REJECTED if it fails, so a stale local [DashboardState.canHedge]
   /// can never fire a command that would do something other than hedge.
+  /// [deleverage] is the one argument here that closes part of the trader's
+  /// own position rather than only opening a hedge against it, so it is
+  /// never defaulted on: omitted means "use whatever the EA is configured
+  /// for", and the EA ships that off.
   bool armRescue({
     required int ticket,
     double? hedgeRatio,
     double? hedgeSlDistance,
+    double? harvestMoney,
+    double? harvestGiveBackPct,
+    bool? deleverage,
+    double? deleverageReinvestPct,
     double? netTargetMoney,
     double? abortLossMoney,
     int? maxCycles,
@@ -304,6 +312,10 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
             ticket: ticket,
             hedgeRatio: hedgeRatio,
             hedgeSlDistance: hedgeSlDistance,
+            harvestMoney: harvestMoney,
+            harvestGiveBackPct: harvestGiveBackPct,
+            deleverage: deleverage,
+            deleverageReinvestPct: deleverageReinvestPct,
             netTargetMoney: netTargetMoney,
             abortLossMoney: abortLossMoney,
             maxCycles: maxCycles,

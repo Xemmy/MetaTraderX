@@ -23,18 +23,28 @@
 // the app's confirm sheet shows the current loss beside the target so the
 // choice is between two numbers rather than a promise.
 //
-// ========================= THE OWNERSHIP EXCEPTION ====================
+// ======================== THE OWNERSHIP EXCEPTIONS ====================
 //
 // mt5_ea/README.md and BasketManager.mqh state the rule absolutely: this EA
 // never touches a position or pending order it does not own, even under
-// NUKE_ALL. RescueCloseHost below is the ONE documented exception, and it is
-// gated on two conditions asserted inside it:
+// NUKE_ALL. There are exactly TWO documented exceptions, both below, both
+// beside each other, and both gating themselves rather than trusting a
+// caller:
 //
-//    1. the ticket is exactly the host this rescue slot adopted, and
-//    2. the slot is in RESCUE_CLOSING.
+//   RescueCloseHost   closes the host in FULL, gated on
+//                       1. the ticket is exactly this slot's adopted host,
+//                       2. the slot is in RESCUE_CLOSING.
 //
-// Nothing else in this codebase may close a position it does not own. If a
-// second such path is ever needed, it belongs here, beside this comment,
+//   RescueShaveHost   closes PART of the host, funded by profit the hedge
+//                     already banked (see DELEVERAGING below), gated on
+//                       1. deleveraging is enabled for this rescue,
+//                       2. the ticket is exactly this slot's adopted host,
+//                       3. the slot is in RESCUE_ARMED,
+//                       4. no hedge is live and none is in flight,
+//                       5. the volume is positive and fits inside the host.
+//
+// Nothing else in this codebase may close a position it does not own. A
+// third such path, if one is ever needed, belongs here beside these two,
 // with its own gates -- not scattered.
 //
 // ============================ THE GUARDRAILS ==========================
@@ -112,14 +122,29 @@
 //   1. ARM       adopt the host, record baseline. No order yet.
 //   2. FREEZE    open SELL 0.5 with a stop, arm the Chandelier trail on it.
 //                The pair is flat; further downside costs nothing.
-//   3. HARVEST   price keeps falling, the hedge profits, its trail follows
-//                it down. Price bounces, the trail takes the hedge out at a
-//                profit, and that lands in realizedHedgePnl. THIS is the
-//                "closes parts of positions" the trader asked for -- the
-//                trail does the timing rather than a fixed step.
+//   3. HARVEST   price keeps falling and the hedge profits. TWO things can
+//                bank it, and both are wanted:
+//                  - the Chandelier trail (outer): the stop follows price
+//                    down, a bounce takes the leg out. Lets a one-way move
+//                    run as far as it wants.
+//                  - the give-back ratchet (inner): once the leg clears
+//                    harvestMoney, giving back harvestGiveBackPct of its own
+//                    peak banks it. The trail alone sits a full ATR multiple
+//                    away -- $15-25 on gold -- and handing that back on every
+//                    cycle is a tax the recovery cannot pay.
+//                Either way the close lands in realizedHedgePnl.
 //   4. RECOVER   unhedged now, but price is rising, so the BUY recovers on
 //                its own. If price instead turns back down past the re-hedge
 //                distance, open a fresh hedge and return to step 2.
+//   4b. DELEVERAGE (optional, off by default)
+//                While unhedged, spend the banked cash retiring part of the
+//                host: shave = hostVolume * cash / floatingLoss, the same
+//                arithmetic ProfitCycle.mqh uses. This is the ONLY thing
+//                here that makes the position smaller instead of merely
+//                frozen -- less exposure, less margin, less nightly carry.
+//                It also REALIZES that slice of the loss, which is why it is
+//                opt-in and why RescueNetPnl books realizedHostPnl: a shave
+//                must move the net by roughly zero, never look like profit.
 //   5. EXIT      when banked + host floating + hedge floating >= the target
 //                (0 = flat), close both sides. The -$200 is worked back to
 //                roughly nothing.
@@ -140,7 +165,8 @@
 // Wire format (matches vps_bridge/src/schemas/rescueHedge.schema.ts):
 //   {"type":"RESCUE_HEDGE","payload":{"mode":"ARM"|"RELEASE"|"FLATTEN_HEDGE"
 //    |"FLATTEN_BOTH","ticket":N,"rescueId":"...","hedgeRatio":N,
-//    "hedgeSlDistance":N,"harvestMoney":N,"netTargetMoney":N,
+//    "hedgeSlDistance":N,"harvestMoney":N,"harvestGiveBackPct":N,
+//    "deleverage":true|false,"deleverageReinvestPct":N,"netTargetMoney":N,
 //    "maxCycles":N,"abortLossMoney":N}}
 // Note what is ABSENT and why: no `side` (derived, G2), no `volume`
 // (derived and ceilinged, G1), no absolute SL price (a distance cannot land
@@ -154,10 +180,10 @@
 // NormalizeVolume, NormalizePrice, GetFillingMode, PipsToPoints,
 // GetPositionCommission, RecordPendingEntrySubmit, RecordPendingCloseSubmit,
 // ArmTrailingForDeploy, GetOrCreateATRHandle, SendLine, BuildEnvelope,
-// JsonEscape, JsonExtractObject, EALog, EpochMillis; and ReducePositionByTicket from
-// BasketManager.mqh. MQL5
-// resolves these across the single compilation unit regardless of include
-// order, the same way BasketManager.mqh already calls IsOurMagic.
+// JsonEscape, JsonExtractObject, JsonExtractBool, EALog, EpochMillis; and
+// ReducePositionByTicket / ReducePositionByVolume from BasketManager.mqh.
+// MQL5 resolves these across the single compilation unit regardless of
+// include order, the same way BasketManager.mqh already calls IsOurMagic.
 //+------------------------------------------------------------------+
 
 input group "=== Rescue Hedge ==="
@@ -166,7 +192,10 @@ input int    InpRescueMaxConcurrent     = 1000;    // how many rescues may run a
 input double InpRescueDefaultHedgeRatio = 1.0;     // hedge size as a fraction of the host's volume (1.0 = full freeze); hard-capped at 1.0
 input double InpRescueDefaultHedgeSlDistance = 15.0;    // LAST RESORT ONLY, and reached only when price AND spread are both unreadable. The real default is ATR-based (RescueDefaultHedgeSlDistance); when ATR isn't ready the fallback is percent-of-price / spread-multiple (RescueFallbackHedgeSlDistance). This flat figure is kept solely so the chain always ends in a number, because any constant here is tuned for one instrument and wrong everywhere else: $15 is outside XAUUSD's ordinary H1 noise but nothing against a five/six-figure BTC quote, where it landed inside the broker's real (unpublished) minimum stop distance and was rejected as INVALID_STOPS (10016) on every submit
 input double InpRescueMinSlSpreadMult   = 5.0;     // RescueCheckHedgeSl fail-fast floor: when the broker reports SYMBOL_TRADE_STOPS_LEVEL 0 (common for crypto/CFD symbols, which enforce a minimum only server-side), refuse a hedge whose stop distance isn't at least this many multiples of the live spread, rather than spending InpRescueMaxFailedSubmits broker round-trips to discover the same INVALID_STOPS rejection
-input double InpRescueDefaultHarvest    = 25.0;    // account-currency profit at which a hedge leg is considered worth banking
+input double InpRescueDefaultHarvest    = 25.0;    // account-currency profit at which a hedge leg is considered worth banking. This is a FLOOR that arms the give-back ratchet below, not a take-profit: reaching it does not close the hedge, it only makes the ratchet eligible to. 0 disables the ratchet entirely and leaves the Chandelier trail as the sole harvest timing, which is what this setting did before it was wired up -- it was parsed, stored and reported for several releases while no decision anywhere read it
+input double InpRescueHarvestGiveBackPct = 35.0;   // percent of the hedge leg's PEAK floating profit that, once given back, banks it -- provided the leg is still at or above the harvest floor. Mirrors the grid's give-back exit (InpGridTrailGiveBackPct / GridCycleExitCheck), including its arm-level floor, because the failure mode is identical: without the floor a hedge that peaked at 80 banks at 52 on a 35% give-back even when the trader asked to bank no less than 25. The Chandelier trail stays armed underneath as the outer stop, so a one-way move still runs; this is the inner stop that keeps a good cycle from evaporating. 0 disables the ratchet
+input bool   InpRescueDeleverageDefault = false;   // spend banked harvest profit permanently RETIRING part of the host, instead of only accumulating it against a frozen loss. OFF by default and deliberately so: this realizes a proportional slice of the loss, which is the one thing here that makes the position smaller rather than merely frozen, but it is still a close of the trader's own position and must be asked for. Shaving only ever happens while no hedge is live (see RescueShaveHost), so it can never leave the pair net-reversed
+input double InpRescueDeleverageReinvestPct = 80.0; // percent of each banked harvest spent on that shave; the remainder is reserved as realized equity. Matches InpProfitCycleReinvestRatio's 0.80 default, and is capped below 100 for the same reason kPcMaxReinvestRatio is: a cycle that spends everything it earns never banks anything
 input double InpRescueRehedgeUsd        = 7.5;     // how far price must move back against the host before re-hedging, as a price distance in the symbol's own quote currency -- was pip-denominated (75 pips) until that was found to silently mean $0.75 on a 3-digit gold quote, the same FX pip-size bug as InpRescueDefaultHedgeSlDistance; $7.5 preserves the same ratio to the SL distance
 input int    InpRescueMaxCyclesCeiling  = 10;      // hard ceiling on harvest cycles, whatever the payload asks for
 input int    InpRescueMaxHedgesCeiling  = 12;      // hard ceiling on hedges opened per rescue (a stopped-out hedge spends one of these but not a cycle)
@@ -235,6 +264,13 @@ const double kRescueMinHedgeSlDistance      = 0.01;
 const double kRescueMaxHedgeSlDistance      = 10000.0;
 const double kRescueMinHarvest         = 0.0;
 const double kRescueMaxHarvest         = 1000000.0;
+const double kRescueMinGiveBackPct     = 0.0;    // 0 = ratchet disabled
+const double kRescueMaxGiveBackPct     = 100.0;
+const double kRescueMinReinvestPct     = 0.0;
+// 95 mirrors ProfitCycle.mqh's kPcMaxReinvestRatio, which is deliberately
+// never 1.0: a recovery that reinvests every cent it earns realizes loss
+// forever and banks nothing.
+const double kRescueMaxReinvestPct     = 95.0;
 const double kRescueMinRehedgeUsd      = 0.01;
 const double kRescueMaxRehedgeUsd      = 100000.0;
 const int    kRescueMinCyclesCeiling   = 1;
@@ -251,6 +287,9 @@ int    g_rescueMaxConcurrent     = 1000;
 double g_rescueDefaultHedgeRatio = 1.0;
 double g_rescueDefaultHedgeSlDistance = 15.0;
 double g_rescueDefaultHarvest    = 25.0;
+double g_rescueHarvestGiveBackPct = 35.0;
+bool   g_rescueDeleverageDefault = false;
+double g_rescueDeleverageReinvestPct = 80.0;
 double g_rescueRehedgeUsd        = 7.5;
 int    g_rescueMaxCyclesCeiling  = 10;
 int    g_rescueMaxHedgesCeiling  = 12;
@@ -263,6 +302,9 @@ int    g_rescueSeedMaxConcurrent     = 1000;
 double g_rescueSeedDefaultHedgeRatio = 1.0;
 double g_rescueSeedDefaultHedgeSlDistance = 15.0;
 double g_rescueSeedDefaultHarvest    = 25.0;
+double g_rescueSeedHarvestGiveBackPct = 35.0;
+bool   g_rescueSeedDeleverageDefault = false;
+double g_rescueSeedDeleverageReinvestPct = 80.0;
 double g_rescueSeedRehedgeUsd        = 7.5;
 int    g_rescueSeedMaxCyclesCeiling  = 10;
 int    g_rescueSeedMaxHedgesCeiling  = 12;
@@ -296,6 +338,9 @@ void RescueInitConfig()
    g_rescueDefaultHedgeRatio = RescueClampD(InpRescueDefaultHedgeRatio, kRescueMinHedgeRatio, kRescueMaxHedgeRatio);
    g_rescueDefaultHedgeSlDistance = RescueClampD(InpRescueDefaultHedgeSlDistance, kRescueMinHedgeSlDistance, kRescueMaxHedgeSlDistance);
    g_rescueDefaultHarvest    = RescueClampD(InpRescueDefaultHarvest, kRescueMinHarvest, kRescueMaxHarvest);
+   g_rescueHarvestGiveBackPct = RescueClampD(InpRescueHarvestGiveBackPct, kRescueMinGiveBackPct, kRescueMaxGiveBackPct);
+   g_rescueDeleverageDefault = InpRescueDeleverageDefault; // a bool has no range to clamp
+   g_rescueDeleverageReinvestPct = RescueClampD(InpRescueDeleverageReinvestPct, kRescueMinReinvestPct, kRescueMaxReinvestPct);
    g_rescueRehedgeUsd        = RescueClampD(InpRescueRehedgeUsd, kRescueMinRehedgeUsd, kRescueMaxRehedgeUsd);
    g_rescueMaxCyclesCeiling  = RescueClampI(InpRescueMaxCyclesCeiling, kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap);
    g_rescueMaxHedgesCeiling  = RescueClampI(InpRescueMaxHedgesCeiling, kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap);
@@ -313,6 +358,12 @@ void RescueInitConfig()
    if(g_rescueDefaultHarvest != InpRescueDefaultHarvest)
       PrintFormat("BridgeEA: InpRescueDefaultHarvest %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
                   InpRescueDefaultHarvest, kRescueMinHarvest, kRescueMaxHarvest, g_rescueDefaultHarvest);
+   if(g_rescueHarvestGiveBackPct != InpRescueHarvestGiveBackPct)
+      PrintFormat("BridgeEA: InpRescueHarvestGiveBackPct %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpRescueHarvestGiveBackPct, kRescueMinGiveBackPct, kRescueMaxGiveBackPct, g_rescueHarvestGiveBackPct);
+   if(g_rescueDeleverageReinvestPct != InpRescueDeleverageReinvestPct)
+      PrintFormat("BridgeEA: InpRescueDeleverageReinvestPct %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpRescueDeleverageReinvestPct, kRescueMinReinvestPct, kRescueMaxReinvestPct, g_rescueDeleverageReinvestPct);
    if(g_rescueRehedgeUsd != InpRescueRehedgeUsd)
       PrintFormat("BridgeEA: InpRescueRehedgeUsd %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
                   InpRescueRehedgeUsd, kRescueMinRehedgeUsd, kRescueMaxRehedgeUsd, g_rescueRehedgeUsd);
@@ -330,6 +381,9 @@ void RescueInitConfig()
    g_rescueSeedDefaultHedgeRatio = g_rescueDefaultHedgeRatio;
    g_rescueSeedDefaultHedgeSlDistance = g_rescueDefaultHedgeSlDistance;
    g_rescueSeedDefaultHarvest    = g_rescueDefaultHarvest;
+   g_rescueSeedHarvestGiveBackPct = g_rescueHarvestGiveBackPct;
+   g_rescueSeedDeleverageDefault = g_rescueDeleverageDefault;
+   g_rescueSeedDeleverageReinvestPct = g_rescueDeleverageReinvestPct;
    g_rescueSeedRehedgeUsd        = g_rescueRehedgeUsd;
    g_rescueSeedMaxCyclesCeiling  = g_rescueMaxCyclesCeiling;
    g_rescueSeedMaxHedgesCeiling  = g_rescueMaxHedgesCeiling;
@@ -382,6 +436,39 @@ struct RescueSlot
    double   lastHedgeExitPrice;  // where the last hedge closed, for the re-hedge distance
 
    double   realizedHedgePnl;    // banked deals: profit + commission + swap
+   // The commission and swap portion of realizedHedgePnl, tracked separately
+   // so RESCUE_STATUS can report the carry this rescue is paying instead of
+   // netting it into one number that only ever looks like progress. The
+   // status payload's own comment has promised this field since the feature
+   // shipped; it was never actually sent.
+   double   realizedHedgeCost;
+   // Realized P&L booked on the HOST: deleverage shaves, plus any partial
+   // close the trader does by hand. NEGATIVE while shaving.
+   //
+   // Without this term RescueNetPnl is wrong the instant the host is
+   // partially closed: the shave removes floating loss and books nothing in
+   // its place, so the net JUMPS UPWARD by the shaved amount and can trip
+   // the netTargetMoney exit at a target the rescue never reached (and can
+   // equally mask abortLossMoney). See RescueNetPnl.
+   double   realizedHostPnl;
+
+   // --- Harvest ratchet (see InpRescueHarvestGiveBackPct) ---
+   double   hedgePeakProfit;     // high-water floating P&L of the LIVE hedge leg
+   bool     harvestArmed;        // hedgePeakProfit has cleared harvestMoney at least once for THIS hedge
+   bool     harvestFloorLogged;  // one-shot guard so "give-back held by the floor" logs once per hedge, not per tick
+
+   // --- Deleveraging (see RescueShaveHost) ---
+   double   creditBufferCash;    // banked cash not yet spent, because it doesn't buy a whole lot step yet
+   double   totalShavedVolume;   // lots permanently retired off the host
+   double   totalLossRealized;   // cash those shaves converted from floating loss into realized loss
+   // A shave goes out through OrderSendAsync, so RescueHostVolume still
+   // reports the OLD volume until the fill lands -- and RescueEvaluate runs
+   // again every tick in between. Reserved exactly the way hedgeInFlight is,
+   // and for the same reason: without it the FINAL-CLOSE branch can re-fire
+   // against a stale volume and submit the same close twice.
+   double   shaveInFlight;
+   uint     shaveSubmitTick;
+
    int      cyclesDone;
    int      hedgesOpened;
    int      failedSubmits;
@@ -396,6 +483,9 @@ struct RescueSlot
    // running rescue, breaching the "may only refuse, never open" invariant.
    double   rehedgeDistance;
    double   harvestMoney;
+   double   harvestGiveBackPct;
+   bool     deleverageEnabled;
+   double   deleverageReinvestPct;
    double   netTargetMoney;
    double   abortLossMoney;
    int      maxCycles;
@@ -522,10 +612,24 @@ double RescueHostFloating(int ri)  { return RescuePositionNet(g_rescues[ri].host
 double RescueHedgeFloating(int ri) { return RescuePositionNet(g_rescues[ri].hedgeTicket); }
 
 // The one number the exit and the abort both judge: everything banked so
-// far, plus everything still floating on both legs.
+// far -- on BOTH legs -- plus everything still floating on both legs.
+//
+// realizedHostPnl is what keeps this honest once the host can be partially
+// closed. A shave (or a trader's hand partial-close) removes floating loss
+// from RescueHostFloating; if the realized side of that same close were not
+// added back, the net would jump upward by exactly the amount shaved and
+// this function would report progress that nobody made -- straight into the
+// `net >= netTargetMoney` exit at the top of RescueEvaluate.
+//
+// A shave therefore moves this number by roughly zero (just its costs),
+// which is the truth: deleveraging makes the position SMALLER, it does not
+// make it more profitable.
 double RescueNetPnl(int ri)
 {
-   return g_rescues[ri].realizedHedgePnl + RescueHostFloating(ri) + RescueHedgeFloating(ri);
+   return g_rescues[ri].realizedHedgePnl
+        + g_rescues[ri].realizedHostPnl
+        + RescueHostFloating(ri)
+        + RescueHedgeFloating(ri);
 }
 
 //+------------------------------------------------------------------+
@@ -950,6 +1054,22 @@ bool RescueCloseHedge(int ri)
    return ReducePositionByTicket(g_rescues[ri].hedgeTicket, 100.0, "RESCUE hedge close");
 }
 
+// Banks the hedge because the give-back ratchet fired -- a HARVEST, not a
+// flatten. Deliberately the same close call as RescueCloseHedge rather than
+// a second close path: the slot is RESCUE_HEDGE_OPEN and not RESCUE_CLOSING,
+// so HandleRescueDealTransaction's existing `closing` test is false and the
+// deal is banked and counted as a cycle by the code that already does that.
+// Inventing a parallel banking path here is how the two would drift.
+bool RescueHarvestHedge(int ri)
+{
+   if(g_rescues[ri].hedgeTicket == 0)
+      return false;
+   PrintFormat("BridgeEA: rescue %s - harvesting the hedge: %.2f floating, down from a %.2f peak (give-back %.1f%%, floor %.2f)",
+               g_rescues[ri].rescueId, RescueHedgeFloating(ri), g_rescues[ri].hedgePeakProfit,
+               g_rescues[ri].harvestGiveBackPct, g_rescues[ri].harvestMoney);
+   return ReducePositionByTicket(g_rescues[ri].hedgeTicket, 100.0, "RESCUE harvest");
+}
+
 // G7's remedy: the trader partial-closed the host by hand and the hedge is
 // now bigger than what it protects, i.e. the pair is net-reversed by an act
 // that wasn't ours. Trim the hedge back to the host's remaining size.
@@ -973,14 +1093,22 @@ bool RescueTrimHedgeToCeiling(int ri)
 }
 
 //+------------------------------------------------------------------+
-//| THE OWNERSHIP EXCEPTION.                                          |
+//| THE OWNERSHIP EXCEPTIONS.                                          |
 //|                                                                    |
-//| The only function in this codebase that closes a position the EA   |
-//| does not own. Both gates are asserted here rather than trusted to  |
-//| the caller: the ticket must be exactly this slot's adopted host,   |
-//| and the slot must already be in RESCUE_CLOSING. Adoption is what   |
-//| makes this legitimate -- the trader named this ticket and asked    |
-//| for it. See mt5_ea/README.md's ownership paragraph.                |
+//| The only two functions in this codebase that close a position the  |
+//| EA does not own: RescueCloseHost below, and RescueShaveHost after  |
+//| it. Both live here, together, because this file's header says a    |
+//| second such path "belongs here, beside this comment, with its own  |
+//| gates -- not scattered".                                           |
+//|                                                                    |
+//| Every gate is asserted INSIDE the function rather than trusted to  |
+//| the caller, so neither can be made unsafe by a future call site.   |
+//| Adoption is what makes both legitimate -- the trader named this    |
+//| ticket and asked for it. See mt5_ea/README.md's ownership          |
+//| paragraph.                                                         |
+//|                                                                    |
+//|   RescueCloseHost   full close, and only while already flattening. |
+//|   RescueShaveHost   partial close, and only while NO hedge is live.|
 //+------------------------------------------------------------------+
 bool RescueCloseHost(int ri, ulong ticket)
 {
@@ -997,6 +1125,181 @@ bool RescueCloseHost(int ri, ulong ticket)
       return false;
    }
    return ReducePositionByTicket(ticket, 100.0, "RESCUE host close");
+}
+
+//+------------------------------------------------------------------+
+//| THE SECOND OWNERSHIP EXCEPTION: a PARTIAL close of the adopted     |
+//| host, funded by profit the hedge already banked.                   |
+//|                                                                    |
+//| This is the only thing in the feature that makes the position      |
+//| smaller rather than merely frozen. It also REALIZES a proportional |
+//| slice of the loss, which is why it is opt-in and why every caller  |
+//| is expected to have said so to the trader first.                   |
+//|                                                                    |
+//| The gates, all asserted here:                                      |
+//|                                                                    |
+//|   1. deleveraging is enabled for THIS rescue (snapshotted at ARM). |
+//|   2. the ticket is exactly this slot's adopted host.               |
+//|   3. the slot is RESCUE_ARMED -- not CLOSING, not HEDGE_OPEN.      |
+//|   4. no hedge is live and none is in flight.                       |
+//|   5. the volume is positive and no larger than the host.           |
+//|                                                                    |
+//| Gates 3 and 4 are what keep this clear of G1 and G7 entirely.      |
+//| Shaving only while unhedged means shrinking the host can never     |
+//| leave a hedge larger than what it protects, so the pair cannot be  |
+//| net-reversed by this path and RescueTrimHedgeToCeiling has nothing |
+//| to react to. Shaving mid-freeze would need the hedge trimmed in    |
+//| the same breath, and any gap between the two closes is a window    |
+//| where the pair is reversed -- so this simply never opens it.       |
+//|                                                                    |
+//| ReducePositionByVolume, not ReducePositionByTicket: the explicit-  |
+//| lots variant deliberately refuses to round a sub-minimum close UP  |
+//| to SYMBOL_VOLUME_MIN, and its own header gives this exact case as  |
+//| the reason -- a cash-derived shave that rounds to nothing means    |
+//| the cash genuinely does not buy a lot step yet, and closing the    |
+//| minimum anyway would realize more loss than the harvest funded.    |
+//+------------------------------------------------------------------+
+bool RescueShaveHost(int ri, double volume)
+{
+   if(!g_rescues[ri].deleverageEnabled)
+   {
+      EALog(StringFormat("BridgeEA: rescue %s - REFUSED to shave host #%I64u: deleveraging is not enabled for this rescue",
+                          g_rescues[ri].rescueId, g_rescues[ri].hostTicket));
+      return false;
+   }
+   if(g_rescues[ri].state != RESCUE_ARMED)
+   {
+      EALog(StringFormat("BridgeEA: rescue %s - REFUSED to shave host #%I64u: the rescue is %s, and the host is only ever shaved while unhedged",
+                          g_rescues[ri].rescueId, g_rescues[ri].hostTicket,
+                          RescueStateName(g_rescues[ri].state)));
+      return false;
+   }
+   if(g_rescues[ri].hedgeTicket != 0 || g_rescues[ri].hedgeInFlight > 0)
+   {
+      EALog(StringFormat("BridgeEA: rescue %s - REFUSED to shave host #%I64u: a hedge is live or in flight, and shrinking the host under it would leave the pair net-reversed",
+                          g_rescues[ri].rescueId, g_rescues[ri].hostTicket));
+      return false;
+   }
+
+   double hostRemain = RescueHostVolume(ri);
+   if(volume <= 0 || hostRemain <= 0 || volume > hostRemain)
+   {
+      EALog(StringFormat("BridgeEA: rescue %s - REFUSED to shave %.2f lots off host #%I64u, which holds %.2f",
+                          g_rescues[ri].rescueId, volume, g_rescues[ri].hostTicket, hostRemain));
+      return false;
+   }
+
+   return ReducePositionByVolume(g_rescues[ri].hostTicket, volume, "RESCUE shave");
+}
+
+//+------------------------------------------------------------------+
+//| Spends banked harvest profit retiring host volume.                 |
+//|                                                                    |
+//| The arithmetic is ProfitCycle.mqh's, deliberately -- that feature  |
+//| solves exactly this problem (convert realized cash into a smaller  |
+//| loser) and has already found both of the edge rules below the hard |
+//| way. Keeping the two in the same shape is what stops them drifting.|
+//|                                                                    |
+//|   shave = hostVolume * cash / floatingLoss                         |
+//|                                                                    |
+//| i.e. buy back exactly the fraction of the position the cash can    |
+//| pay for at the loss it is currently carrying.                      |
+//+------------------------------------------------------------------+
+void RescueDeleverageUpdate(int ri)
+{
+   if(!g_rescues[ri].deleverageEnabled)
+      return;
+   if(g_rescues[ri].creditBufferCash <= 0)
+      return;
+   if(g_rescues[ri].state != RESCUE_ARMED)
+      return; // gate 3, checked early so the common case costs nothing
+   if(g_rescues[ri].hedgeTicket != 0 || g_rescues[ri].hedgeInFlight > 0)
+      return;
+   if(g_rescues[ri].shaveInFlight > 0)
+      return; // a shave is already out; RescueHostVolume is stale until it settles
+
+   string symbol = g_rescues[ri].symbol;
+   double cash   = g_rescues[ri].creditBufferCash;
+
+   double hostVolume  = RescueHostVolume(ri);
+   if(hostVolume <= 0)
+      return; // the host is gone; RescueEvaluate's G7 pass handles that
+
+   // Positive when the host is losing, which is the only time there is
+   // anything to amortize.
+   double floatingLoss = -RescueHostFloating(ri);
+   if(floatingLoss <= 0)
+   {
+      // The position has swung into profit. Hold the cash rather than
+      // closing a winner nobody asked us to close -- same answer
+      // ProfitCycle gives to the same situation.
+      return;
+   }
+
+   double minVol   = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+   double rawVolume = hostVolume * cash / floatingLoss;
+   double shaveVol  = NormalizeVolume(symbol, rawVolume);
+
+   // FINAL-CLOSE RULE. A position never reaches 0.00 lots -- it closes and
+   // vanishes. Without this the last sub-minimum remainder is unshaveable
+   // forever and the rescue rides a stub it can never clear. Gated on the
+   // cash actually covering that remainder's whole share of the loss, so it
+   // never realizes more than the harvests funded.
+   if(hostVolume <= minVol + 1e-8 && rawVolume >= hostVolume - 1e-8)
+   {
+      PrintFormat("BridgeEA: rescue %s - %.2f banked covers the last %.2f lots of #%I64u; retiring the remainder",
+                  g_rescues[ri].rescueId, cash, hostVolume, g_rescues[ri].hostTicket);
+      // Reserve before sending, exactly as RescueSubmitHedge reserves
+      // hedgeInFlight: if the fill beats the return, the guard above is
+      // already defending against a second submit.
+      g_rescues[ri].shaveInFlight   = hostVolume;
+      g_rescues[ri].shaveSubmitTick = GetTickCount();
+      if(RescueShaveHost(ri, hostVolume))
+      {
+         g_rescues[ri].totalShavedVolume += hostVolume;
+         g_rescues[ri].totalLossRealized += floatingLoss;
+         g_rescues[ri].creditBufferCash   = MathMax(0.0, cash - floatingLoss);
+      }
+      else
+      {
+         g_rescues[ri].shaveInFlight = 0;
+      }
+      return;
+   }
+
+   // BUFFER RULE. NormalizeVolume returns 0 below SYMBOL_VOLUME_MIN, and
+   // rounding UP would realize more loss than this harvest paid for. Keep
+   // the cash and wait for the next one.
+   if(shaveVol <= 0)
+   {
+      PrintFormat("BridgeEA: rescue %s - %.2f banked buys %.4f lots of #%I64u, under the %.2f minimum; holding it (buffer %.2f)",
+                  g_rescues[ri].rescueId, cash, rawVolume, g_rescues[ri].hostTicket, minVol, cash);
+      return;
+   }
+
+   // What this shave really converts. Always <= cash, because NormalizeVolume
+   // only ever rounds DOWN -- and the difference stays in the buffer rather
+   // than being discarded, or the rounding remainder would leak away a little
+   // on every single shave.
+   double lossRealized = floatingLoss * shaveVol / hostVolume;
+
+   g_rescues[ri].shaveInFlight   = shaveVol;
+   g_rescues[ri].shaveSubmitTick = GetTickCount();
+   if(!RescueShaveHost(ri, shaveVol))
+   {
+      // The submit failed; the cash is still ours to spend next pass.
+      g_rescues[ri].shaveInFlight = 0;
+      return;
+   }
+
+   g_rescues[ri].totalShavedVolume += shaveVol;
+   g_rescues[ri].totalLossRealized += lossRealized;
+   g_rescues[ri].creditBufferCash   = MathMax(0.0, cash - lossRealized);
+
+   PrintFormat("BridgeEA: rescue %s - %.2f banked retires %.2f of #%I64u's %.2f lots (floating loss %.2f), realizing %.2f; buffer now %.2f, %.2f lots retired in total",
+               g_rescues[ri].rescueId, cash, shaveVol, g_rescues[ri].hostTicket, hostVolume,
+               floatingLoss, lossRealized, g_rescues[ri].creditBufferCash,
+               g_rescues[ri].totalShavedVolume);
 }
 
 string RescueEndReasonName(int reason)
@@ -1118,16 +1421,85 @@ void RescueEvaluate(int ri)
 
    if(g_rescues[ri].state == RESCUE_HEDGE_OPEN)
    {
-      // Harvest is handled by the Chandelier trail armed on this rescue's
-      // id: as the hedge profits the stop follows it, and a bounce takes it
-      // out at a profit. That close arrives through OnTradeTransaction,
-      // which banks it. Nothing to do here -- which is the point of reusing
-      // the trail rather than inventing a second timing rule.
+      // TWO harvest timings, outer and inner, deliberately both.
+      //
+      // The OUTER one is the Chandelier trail armed on this rescue's id: as
+      // the hedge profits the stop follows it, and a bounce takes it out.
+      // That is what lets a one-way move keep running, and it stays exactly
+      // as it was.
+      //
+      // The INNER one is this ratchet. The trail is H1 ATR(22) x 3.0 below
+      // the 22-bar extreme -- on gold that is $15-25 of give-back on every
+      // single cycle, which is a tax the recovery cannot afford and the
+      // reason harvestMoney existed as a setting for several releases while
+      // nothing read it. Once the leg has cleared the trader's harvest
+      // floor, a give-back of harvestGiveBackPct off its own peak banks it
+      // rather than waiting for a stop that sits a full ATR multiple away.
+      //
+      // Shape and the reason for each part are the grid's
+      // GridCycleExitCheck: peak, percentage, and an arm-level FLOOR.
+      double hedgeFloat = RescueHedgeFloating(ri);
+      if(hedgeFloat > g_rescues[ri].hedgePeakProfit)
+         g_rescues[ri].hedgePeakProfit = hedgeFloat;
+
+      // Both zeroes mean "leave the trail as the only timing", which is the
+      // pre-ratchet behaviour, byte for byte.
+      if(g_rescues[ri].harvestMoney <= 0 || g_rescues[ri].harvestGiveBackPct <= 0)
+         return;
+
+      if(!g_rescues[ri].harvestArmed && g_rescues[ri].hedgePeakProfit >= g_rescues[ri].harvestMoney)
+      {
+         g_rescues[ri].harvestArmed = true;
+         PrintFormat("BridgeEA: rescue %s - hedge cleared the %.2f harvest floor (peak %.2f); a %.1f%% give-back now banks it",
+                     g_rescues[ri].rescueId, g_rescues[ri].harvestMoney,
+                     g_rescues[ri].hedgePeakProfit, g_rescues[ri].harvestGiveBackPct);
+      }
+      if(!g_rescues[ri].harvestArmed)
+         return;
+
+      double giveBack = g_rescues[ri].hedgePeakProfit * (g_rescues[ri].harvestGiveBackPct / 100.0);
+      if(g_rescues[ri].hedgePeakProfit - hedgeFloat < giveBack)
+         return;
+
+      // THE FLOOR. Without it a hedge that peaked at 80 banks at 52 on a 35%
+      // give-back even though the trader asked to bank no less than 25 --
+      // the ratchet would hand back more than the number it was armed on.
+      // The one-shot log mirrors the grid's giveBackFloorLogged: this
+      // condition can hold for thousands of ticks.
+      if(hedgeFloat < g_rescues[ri].harvestMoney)
+      {
+         if(!g_rescues[ri].harvestFloorLogged)
+         {
+            g_rescues[ri].harvestFloorLogged = true;
+            PrintFormat("BridgeEA: rescue %s - hedge gave back %.1f%% of its %.2f peak but is at %.2f, under the %.2f floor; holding for the trail rather than banking less than asked",
+                        g_rescues[ri].rescueId, g_rescues[ri].harvestGiveBackPct,
+                        g_rescues[ri].hedgePeakProfit, hedgeFloat, g_rescues[ri].harvestMoney);
+         }
+         return;
+      }
+
+      RescueHarvestHedge(ri);
       return;
    }
 
    if(g_rescues[ri].state == RESCUE_ARMED)
    {
+      // Unhedged is the only safe moment to spend banked cash retiring host
+      // volume -- see RescueShaveHost's gates. Done BEFORE the re-hedge
+      // decision below so it is the smaller host that gets re-hedged, which
+      // is the whole point: less exposure, less margin, less carry.
+      RescueDeleverageUpdate(ri);
+
+      // ...and if a shave IS out, do not re-hedge in the same pass. The
+      // shave went out through OrderSendAsync, so RescueHostVolume still
+      // reports the pre-shave size: sizing a hedge off it would open a leg
+      // larger than the host is about to become, leaving the pair
+      // net-reversed the instant the shave lands. G1 cannot catch this on
+      // its own, because it reads the same stale volume. Waiting a pass
+      // costs nothing -- the re-hedge distance is still there next tick.
+      if(g_rescues[ri].shaveInFlight > 0)
+         return;
+
       // Re-hedge: unhedged, and price has moved back against the host far
       // enough to be worth freezing again.
       if(g_rescues[ri].hedgesOpened == 0)
@@ -1188,6 +1560,19 @@ void RescueHedgeUpdate()
       // anything is judged. Combined with the live volume reads in G1, a
       // lost event degrades reporting but never the safety ceiling.
       RescueResyncFromTerminal(i);
+
+      // Same self-healing for a shave reservation. RescueNoticeHostDeal
+      // clears it on the settling deal; this is the give-up for when that
+      // event never arrives, and it only ever re-allows a FUTURE shave --
+      // the volume and P&L are read live from the terminal on the next pass
+      // regardless, so a stranded reservation costs progress, never safety.
+      if(g_rescues[i].shaveInFlight > 0 &&
+         GetTickCount() - g_rescues[i].shaveSubmitTick > (uint)InpRescueSubmitTimeoutMs)
+      {
+         EALog(StringFormat("BridgeEA: rescue %s - no settlement for the %.2f lot shave after %dms; releasing the reservation and re-reading the host",
+                             g_rescues[i].rescueId, g_rescues[i].shaveInFlight, InpRescueSubmitTimeoutMs));
+         g_rescues[i].shaveInFlight = 0;
+      }
 
       if(g_rescues[i].state == RESCUE_CLOSING)
       {
@@ -1282,6 +1667,12 @@ void RescueResyncFromTerminal(int ri)
       if(g_rescues[ri].state == RESCUE_HEDGE_PENDING)
       {
          g_rescues[ri].state = RESCUE_HEDGE_OPEN;
+         // Same reset as the DEAL_ENTRY_IN path below -- this branch exists
+         // precisely because that one's event was dropped, so it has to do
+         // everything that one does.
+         g_rescues[ri].hedgePeakProfit    = 0;
+         g_rescues[ri].harvestArmed       = false;
+         g_rescues[ri].harvestFloorLogged = false;
          ArmTrailingForDeploy(g_rescues[ri].rescueId);
       }
    }
@@ -1320,10 +1711,16 @@ void HandleRescueDealTransaction(long magic, ulong dealTicket)
       g_rescues[ri].hedgeInFlight = 0;
       g_rescues[ri].state         = RESCUE_HEDGE_OPEN;
       g_rescues[ri].failedSubmits = 0;
-      // Hand the harvest timing to the Chandelier trail rather than
-      // inventing a second one: as the hedge profits, its stop follows, and
-      // a bounce banks it. Keyed by rescueId, which ResolveOrderIdForMagic
-      // returns for this magic band.
+      // Per-HEDGE, not per-rescue: the ratchet trails this leg's own peak,
+      // so carrying the last leg's high-water mark across would arm the new
+      // one on profit it never made.
+      g_rescues[ri].hedgePeakProfit    = 0;
+      g_rescues[ri].harvestArmed       = false;
+      g_rescues[ri].harvestFloorLogged = false;
+      // The Chandelier trail stays the OUTER harvest timing, as it always
+      // was: as the hedge profits its stop follows, and a bounce banks it.
+      // Keyed by rescueId, which ResolveOrderIdForMagic returns for this
+      // magic band. RescueEvaluate's ratchet is the inner one.
       ArmTrailingForDeploy(g_rescues[ri].rescueId);
       PrintFormat("BridgeEA: rescue %s - hedge #%I64u is open; the pair is frozen at %.2f",
                   g_rescues[ri].rescueId, positionId, RescueNetPnl(ri));
@@ -1333,10 +1730,11 @@ void HandleRescueDealTransaction(long magic, ulong dealTicket)
 
    if(entry == DEAL_ENTRY_OUT || entry == DEAL_ENTRY_OUT_BY)
    {
-      double banked = HistoryDealGetDouble(dealTicket, DEAL_PROFIT)
-                    + HistoryDealGetDouble(dealTicket, DEAL_COMMISSION)
+      double cost   = HistoryDealGetDouble(dealTicket, DEAL_COMMISSION)
                     + HistoryDealGetDouble(dealTicket, DEAL_SWAP);
-      g_rescues[ri].realizedHedgePnl += banked;
+      double banked = HistoryDealGetDouble(dealTicket, DEAL_PROFIT) + cost;
+      g_rescues[ri].realizedHedgePnl  += banked;
+      g_rescues[ri].realizedHedgeCost += cost;
       g_rescues[ri].lastHedgeExitPrice = HistoryDealGetDouble(dealTicket, DEAL_PRICE);
 
       bool closing = (g_rescues[ri].state == RESCUE_CLOSING);
@@ -1357,9 +1755,28 @@ void HandleRescueDealTransaction(long magic, ulong dealTicket)
       if(!closing)
          g_rescues[ri].cyclesDone++;
 
-      PrintFormat("BridgeEA: rescue %s - banked %.2f from the hedge (total banked %.2f, net now %.2f); %s",
+      // Fund the deleverage buffer from PROFITABLE harvests only, and only
+      // with the reinvested fraction. A losing leg contributes nothing here
+      // because its loss is already inside realizedHedgePnl and therefore
+      // already inside the net -- taking it off the buffer as well would
+      // charge the same money twice. Same stance ProfitCycle takes: only a
+      // banked win pays for a shave.
+      //
+      // The closing leg is excluded too: that cash belongs to a rescue that
+      // is ending, and spending it would mean opening a close on a host the
+      // teardown may be about to close anyway.
+      if(!closing && banked > 0 && g_rescues[ri].deleverageEnabled)
+      {
+         double reinvested = banked * (g_rescues[ri].deleverageReinvestPct / 100.0);
+         g_rescues[ri].creditBufferCash += reinvested;
+         PrintFormat("BridgeEA: rescue %s - %.0f%% of the %.2f banked (%.2f) goes to retiring host volume; buffer now %.2f",
+                     g_rescues[ri].rescueId, g_rescues[ri].deleverageReinvestPct, banked,
+                     reinvested, g_rescues[ri].creditBufferCash);
+      }
+
+      PrintFormat("BridgeEA: rescue %s - banked %.2f from the hedge (total banked %.2f of which %.2f is cost, net now %.2f); %s",
                   g_rescues[ri].rescueId, banked, g_rescues[ri].realizedHedgePnl,
-                  RescueNetPnl(ri),
+                  g_rescues[ri].realizedHedgeCost, RescueNetPnl(ri),
                   closing
                      ? "this was the closing leg, not a harvest"
                      : StringFormat("cycle %d/%d", g_rescues[ri].cyclesDone, g_rescues[ri].maxCycles));
@@ -1393,6 +1810,22 @@ bool RescueNoticeHostDeal(ulong dealTicket, long magic)
    if(entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY)
       return true; // a deal on the host we don't need to act on, but still ours to swallow
 
+   // BOOK THE HOST'S REALIZED SIDE. Every way the host can shrink arrives
+   // here -- our own deleverage shave, our own final close, and the trader's
+   // hand partial-close -- and all three must land in the net, because all
+   // three move loss out of RescueHostFloating. Skipping it would make the
+   // net jump upward by exactly the amount closed and report progress nobody
+   // made; see RescueNetPnl.
+   //
+   // This is also the POSITIVE confirmation that clears a shave's in-flight
+   // reservation. Deliberately not `!PositionSelectByTicket(...)`: absence is
+   // not confirmation anywhere in this file.
+   double hostRealized = HistoryDealGetDouble(dealTicket, DEAL_PROFIT)
+                       + HistoryDealGetDouble(dealTicket, DEAL_COMMISSION)
+                       + HistoryDealGetDouble(dealTicket, DEAL_SWAP);
+   g_rescues[ri].realizedHostPnl += hostRealized;
+   g_rescues[ri].shaveInFlight    = 0;
+
    if(!PositionSelectByTicket(positionId))
    {
       if(g_rescues[ri].state == RESCUE_CLOSING)
@@ -1411,7 +1844,10 @@ bool RescueNoticeHostDeal(ulong dealTicket, long magic)
    }
    else
    {
-      // Partially closed by hand -- the hedge may now exceed what remains.
+      // Partially closed -- by hand, or by our own shave. A hand close may
+      // leave the hedge over the ceiling; our own shave never can, because
+      // RescueShaveHost only runs while no hedge is live, so this is a
+      // cheap no-op in that case rather than a second code path.
       RescueTrimHedgeToCeiling(ri);
    }
    return true;
@@ -1455,20 +1891,33 @@ void SendRescueStatus()
       // bankedCost is reported separately from bankedProfit so the spread
       // and swap the rescue is paying stays visible rather than being
       // netted into a single number that only ever looks like progress.
+      // (It was promised by this comment and genuinely absent from the
+      // payload until deleveraging made the carry worth racing.)
+      //
+      // realizedHostPnl is what stops a deleverage shave LOOKING like
+      // progress: it is negative, it is inside `net`, and reporting it makes
+      // the trade visible -- the position got smaller, not more profitable.
       entries += StringFormat(
-         "{\"rescueId\":\"%s\",\"hostTicket\":%I64u,\"hedgeTicket\":%I64u,\"symbol\":\"%s\",\"state\":\"%s\",\"hostIsBuy\":%s,\"hostVolume\":%s,\"hedgeVolume\":%s,\"bankedProfit\":%s,\"hostFloating\":%s,\"hedgeFloating\":%s,\"net\":%s,\"baselineNet\":%s,\"netTarget\":%s,\"cycles\":%d,\"maxCycles\":%d,\"hedgesOpened\":%d}",
+         "{\"rescueId\":\"%s\",\"hostTicket\":%I64u,\"hedgeTicket\":%I64u,\"symbol\":\"%s\",\"state\":\"%s\",\"hostIsBuy\":%s,\"hostVolume\":%s,\"hedgeVolume\":%s,\"bankedProfit\":%s,\"bankedCost\":%s,\"realizedHostPnl\":%s,\"hostFloating\":%s,\"hedgeFloating\":%s,\"net\":%s,\"baselineNet\":%s,\"netTarget\":%s,\"cycles\":%d,\"maxCycles\":%d,\"hedgesOpened\":%d,\"hedgePeak\":%s,\"harvestArmed\":%s,\"creditBuffer\":%s,\"shavedVolume\":%s,\"lossRealized\":%s}",
          JsonEscape(g_rescues[i].rescueId), g_rescues[i].hostTicket, g_rescues[i].hedgeTicket,
          JsonEscape(g_rescues[i].symbol), RescueStateName(g_rescues[i].state),
          g_rescues[i].hostIsBuy ? "true" : "false",
          DoubleToString(RescueHostVolume(i), 2),
          DoubleToString(RescueHedgeVolume(i), 2),
          DoubleToString(g_rescues[i].realizedHedgePnl, 2),
+         DoubleToString(g_rescues[i].realizedHedgeCost, 2),
+         DoubleToString(g_rescues[i].realizedHostPnl, 2),
          DoubleToString(RescueHostFloating(i), 2),
          DoubleToString(RescueHedgeFloating(i), 2),
          DoubleToString(RescueNetPnl(i), 2),
          DoubleToString(g_rescues[i].baselineNet, 2),
          DoubleToString(g_rescues[i].netTargetMoney, 2),
-         g_rescues[i].cyclesDone, g_rescues[i].maxCycles, g_rescues[i].hedgesOpened);
+         g_rescues[i].cyclesDone, g_rescues[i].maxCycles, g_rescues[i].hedgesOpened,
+         DoubleToString(g_rescues[i].hedgePeakProfit, 2),
+         g_rescues[i].harvestArmed ? "true" : "false",
+         DoubleToString(g_rescues[i].creditBufferCash, 2),
+         DoubleToString(g_rescues[i].totalShavedVolume, 2),
+         DoubleToString(g_rescues[i].totalLossRealized, 2));
       count++;
    }
 
@@ -1492,6 +1941,9 @@ string BuildEaRescueConfigJson(bool useSeed)
    double hedgeRatio       = useSeed ? g_rescueSeedDefaultHedgeRatio : g_rescueDefaultHedgeRatio;
    double hedgeSlDistance  = useSeed ? g_rescueSeedDefaultHedgeSlDistance : g_rescueDefaultHedgeSlDistance;
    double harvest          = useSeed ? g_rescueSeedDefaultHarvest    : g_rescueDefaultHarvest;
+   double giveBackPct      = useSeed ? g_rescueSeedHarvestGiveBackPct : g_rescueHarvestGiveBackPct;
+   bool   deleverage       = useSeed ? g_rescueSeedDeleverageDefault : g_rescueDeleverageDefault;
+   double reinvestPct      = useSeed ? g_rescueSeedDeleverageReinvestPct : g_rescueDeleverageReinvestPct;
    double rehedgeUsd       = useSeed ? g_rescueSeedRehedgeUsd        : g_rescueRehedgeUsd;
    int    maxCyclesCeiling = useSeed ? g_rescueSeedMaxCyclesCeiling  : g_rescueMaxCyclesCeiling;
    int    maxHedgesCeiling = useSeed ? g_rescueSeedMaxHedgesCeiling  : g_rescueMaxHedgesCeiling;
@@ -1499,6 +1951,7 @@ string BuildEaRescueConfigJson(bool useSeed)
 
    return StringFormat(
       "{\"maxConcurrent\":%d,\"defaultHedgeRatio\":%s,\"defaultHedgeSlDistance\":%s,\"defaultHarvest\":%s,"
+      "\"defaultHarvestGiveBackPct\":%s,\"defaultDeleverage\":%s,\"defaultDeleverageReinvestPct\":%s,"
       "\"rehedgeUsd\":%s,\"maxCyclesCeiling\":%d,\"maxHedgesCeiling\":%d,\"maxLossMoney\":%s,"
       "\"maxMarginFraction\":%s,\"minSlSpreadMult\":%s,\"submitTimeoutMs\":%d,\"closeTimeoutSec\":%d,"
       "\"maxFailedSubmits\":%d,\"magicOffset\":%d,\"adoptForeignMagic\":%s}",
@@ -1506,6 +1959,9 @@ string BuildEaRescueConfigJson(bool useSeed)
       DoubleToString(hedgeRatio, 4),
       DoubleToString(hedgeSlDistance, 2),
       DoubleToString(harvest, 2),
+      DoubleToString(giveBackPct, 2),
+      deleverage ? "true" : "false",
+      DoubleToString(reinvestPct, 2),
       DoubleToString(rehedgeUsd, 2),
       maxCyclesCeiling, maxHedgesCeiling,
       DoubleToString(maxLossMoney, 2),
@@ -1536,6 +1992,8 @@ void SendEaConfig(const string requestId, const string notes)
       "\"defaultHedgeRatio\":{\"min\":%s,\"max\":%s},"
       "\"defaultHedgeSlDistance\":{\"min\":%s,\"max\":%s},"
       "\"defaultHarvest\":{\"min\":%s,\"max\":%s},"
+      "\"defaultHarvestGiveBackPct\":{\"min\":%s,\"max\":%s},"
+      "\"defaultDeleverageReinvestPct\":{\"min\":%s,\"max\":%s},"
       "\"rehedgeUsd\":{\"min\":%s,\"max\":%s},"
       "\"maxCyclesCeiling\":{\"min\":%d,\"max\":%d},"
       "\"maxHedgesCeiling\":{\"min\":%d,\"max\":%d},"
@@ -1544,12 +2002,18 @@ void SendEaConfig(const string requestId, const string notes)
       DoubleToString(kRescueMinHedgeRatio, 2), DoubleToString(kRescueMaxHedgeRatio, 2),
       DoubleToString(kRescueMinHedgeSlDistance, 2), DoubleToString(kRescueMaxHedgeSlDistance, 2),
       DoubleToString(kRescueMinHarvest, 2), DoubleToString(kRescueMaxHarvest, 2),
+      DoubleToString(kRescueMinGiveBackPct, 2), DoubleToString(kRescueMaxGiveBackPct, 2),
+      DoubleToString(kRescueMinReinvestPct, 2), DoubleToString(kRescueMaxReinvestPct, 2),
       DoubleToString(kRescueMinRehedgeUsd, 2), DoubleToString(kRescueMaxRehedgeUsd, 2),
       kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap,
       kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap,
       DoubleToString(kRescueMinLossMoney, 2), DoubleToString(kRescueMaxLossMoney, 2));
 
+   // defaultDeleverage is settable but carries no bounds entry: a bool has
+   // no range, and inventing a {min:0,max:1} for it would have the app
+   // render a slider for a switch.
    string settable = "[\"maxConcurrent\",\"defaultHedgeRatio\",\"defaultHedgeSlDistance\",\"defaultHarvest\","
+                     "\"defaultHarvestGiveBackPct\",\"defaultDeleverage\",\"defaultDeleverageReinvestPct\","
                      "\"rehedgeUsd\",\"maxCyclesCeiling\",\"maxHedgesCeiling\",\"maxLossMoney\"]";
 
    string requestIdField = "";
@@ -1625,6 +2089,27 @@ void HandleSetEaConfig(const string &payloadJson)
       if(c != v)
          notes += StringFormat("defaultHarvest %.2f clamped to %.2f; ", v, c);
       g_rescueDefaultHarvest = c;
+   }
+   if(JsonExtractNumber(rescueJson, "defaultHarvestGiveBackPct", v))
+   {
+      double c = RescueClampD(v, kRescueMinGiveBackPct, kRescueMaxGiveBackPct);
+      if(c != v)
+         notes += StringFormat("defaultHarvestGiveBackPct %.2f clamped to %.2f; ", v, c);
+      g_rescueHarvestGiveBackPct = c;
+   }
+   // Like every other economic value here this seeds FUTURE arms only. It is
+   // the sharpest case of the governing invariant in the file: a running
+   // rescue that picked this up would start closing part of the trader's
+   // position because a settings toggle moved.
+   bool b = false;
+   if(JsonExtractBool(rescueJson, "defaultDeleverage", b))
+      g_rescueDeleverageDefault = b;
+   if(JsonExtractNumber(rescueJson, "defaultDeleverageReinvestPct", v))
+   {
+      double c = RescueClampD(v, kRescueMinReinvestPct, kRescueMaxReinvestPct);
+      if(c != v)
+         notes += StringFormat("defaultDeleverageReinvestPct %.2f clamped to %.2f; ", v, c);
+      g_rescueDeleverageReinvestPct = c;
    }
    if(JsonExtractNumber(rescueJson, "rehedgeUsd", v))
    {
@@ -1760,7 +2245,17 @@ void HandleRescueHedge(const string &payloadJson)
       g_rescues[ri].hedgeTicket       = 0;
       g_rescues[ri].hedgeInFlight     = 0;
       g_rescues[ri].realizedHedgePnl  = 0;
+      g_rescues[ri].realizedHedgeCost = 0;
+      g_rescues[ri].realizedHostPnl   = 0;
       g_rescues[ri].lastHedgeExitPrice= 0;
+      g_rescues[ri].hedgePeakProfit   = 0;
+      g_rescues[ri].harvestArmed      = false;
+      g_rescues[ri].harvestFloorLogged= false;
+      g_rescues[ri].creditBufferCash  = 0;
+      g_rescues[ri].totalShavedVolume = 0;
+      g_rescues[ri].totalLossRealized = 0;
+      g_rescues[ri].shaveInFlight     = 0;
+      g_rescues[ri].shaveSubmitTick   = 0;
       g_rescues[ri].cyclesDone        = 0;
       g_rescues[ri].hedgesOpened      = 0;
       g_rescues[ri].failedSubmits     = 0;
@@ -1786,6 +2281,25 @@ void HandleRescueHedge(const string &payloadJson)
       double harvest = g_rescueDefaultHarvest;
       JsonExtractNumber(payloadJson, "harvestMoney", harvest);
       g_rescues[ri].harvestMoney = MathMax(0.0, harvest);
+
+      // Snapshotted at ARM like every other economic parameter. Raising the
+      // give-back on a running rescue would not merely refuse something --
+      // it would CLOSE a hedge that is currently allowed to run, which the
+      // governing invariant at the top of this file forbids outright.
+      double giveBack = g_rescueHarvestGiveBackPct;
+      JsonExtractNumber(payloadJson, "harvestGiveBackPct", giveBack);
+      g_rescues[ri].harvestGiveBackPct = RescueClampD(giveBack, kRescueMinGiveBackPct, kRescueMaxGiveBackPct);
+
+      // Same reasoning, and more sharply: switching deleveraging on mid-
+      // rescue would make a settings edit start CLOSING part of the
+      // trader's position.
+      bool deleverage = g_rescueDeleverageDefault;
+      JsonExtractBool(payloadJson, "deleverage", deleverage);
+      g_rescues[ri].deleverageEnabled = deleverage;
+
+      double reinvest = g_rescueDeleverageReinvestPct;
+      JsonExtractNumber(payloadJson, "deleverageReinvestPct", reinvest);
+      g_rescues[ri].deleverageReinvestPct = RescueClampD(reinvest, kRescueMinReinvestPct, kRescueMaxReinvestPct);
 
       double target = 0; // 0 = flat, the shipped default
       JsonExtractNumber(payloadJson, "netTargetMoney", target);

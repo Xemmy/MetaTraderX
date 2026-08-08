@@ -812,7 +812,14 @@ export interface RescueHedgePayload {
   hedgeSlDistance?: number;
   /** @deprecated Alias for `hedgeSlDistance`, accepted for one release. See rescueHedge.schema.ts. */
   hedgeSlUsd?: number;
+  /** Profit FLOOR that arms the give-back ratchet, not a take-profit. Absent/0 = trail-only harvesting. */
   harvestMoney?: number;
+  /** Percent of the hedge's peak profit that, once given back, banks it -- never below `harvestMoney`. */
+  harvestGiveBackPct?: number;
+  /** Spend banked profit permanently retiring host volume. REALIZES a slice of the loss; off unless asked for. */
+  deleverage?: boolean;
+  /** Percent of each banked harvest spent shaving; the rest is reserved as realized equity. */
+  deleverageReinvestPct?: number;
   netTargetMoney?: number;
   maxCycles?: number;
   abortLossMoney?: number;
@@ -833,9 +840,24 @@ export interface RescueEntry {
   hedgeVolume: number;
   /** Realized P&L banked from closed hedge legs so far, costs included. */
   bankedProfit: number;
+  /**
+   * The commission and swap inside `bankedProfit`, reported separately so
+   * the carry the rescue is paying stays visible rather than netted into a
+   * single number that only ever looks like progress. Negative or zero.
+   */
+  bankedCost: number;
+  /**
+   * Realized P&L booked on the HOST: deleverage shaves plus any hand
+   * partial-close. Negative while shaving, because a shave converts floating
+   * loss into realized loss -- that is what makes the position smaller.
+   *
+   * `net` counts it, which is why a shave moves `net` by roughly zero
+   * instead of appearing as free progress.
+   */
+  realizedHostPnl: number;
   hostFloating: number;
   hedgeFloating: number;
-  /** bankedProfit + hostFloating + hedgeFloating -- the number the exit and abort both judge. */
+  /** bankedProfit + realizedHostPnl + hostFloating + hedgeFloating -- the number the exit and abort both judge. */
   net: number;
   /** What `net` was when the rescue was armed, so progress is visible rather than implied. */
   baselineNet: number;
@@ -843,6 +865,16 @@ export interface RescueEntry {
   cycles: number;
   maxCycles: number;
   hedgesOpened: number;
+  /** High-water floating profit of the LIVE hedge leg; 0 when none is open. */
+  hedgePeak: number;
+  /** Whether `hedgePeak` has cleared `harvestMoney`, i.e. the give-back ratchet is live. */
+  harvestArmed: boolean;
+  /** Banked cash not yet spent on a shave, because it does not buy a whole lot step yet. */
+  creditBuffer: number;
+  /** Lots permanently retired off the host by deleveraging. */
+  shavedVolume: number;
+  /** Cash those shaves converted from floating loss into realized loss. */
+  lossRealized: number;
 }
 
 /**
@@ -941,6 +973,9 @@ export interface EaRescueConfigValues {
   defaultHedgeRatio: number;
   defaultHedgeSlDistance: number;
   defaultHarvest: number;
+  defaultHarvestGiveBackPct: number;
+  defaultDeleverage: boolean;
+  defaultDeleverageReinvestPct: number;
   rehedgeUsd: number;
   maxCyclesCeiling: number;
   maxHedgesCeiling: number;
@@ -1016,6 +1051,9 @@ export interface SetEaConfigPayload {
     /** @deprecated Alias for `defaultHedgeSlDistance`, accepted for one release. */
     defaultHedgeSlUsd?: number;
     defaultHarvest?: number;
+    defaultHarvestGiveBackPct?: number;
+    defaultDeleverage?: boolean;
+    defaultDeleverageReinvestPct?: number;
     rehedgeUsd?: number;
     maxCyclesCeiling?: number;
     maxHedgesCeiling?: number;
