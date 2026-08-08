@@ -134,12 +134,13 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
-    // Top section rather than the Multi-Account block further down: this tab
-    // is a ListView, so tiles below its lazy-build cache extent are never
-    // constructed at all (not merely offstage), and every flag added to the
-    // list pushes that boundary up. Same reason the Positions and Activity
-    // assertions above check their top sections.
-    expect(find.text('Dashboard & Execution', skipOffstage: false), findsOneWidget);
+    // The search field, not a section heading. It sits OUTSIDE the tab's
+    // ListView (in a Column above it), so unlike the section cards it is
+    // always constructed regardless of the list's lazy-build cache extent --
+    // which is what made the old 'Dashboard & Execution' anchor fragile as
+    // settings were added. It is also not a tab name, so it can't collide
+    // with the AppBar title or a bottom-nav label.
+    expect(find.text('Search settings', skipOffstage: false), findsOneWidget);
   });
 
   testWidgets('Shows the setup screen when no bridge settings are saved yet', (tester) async {

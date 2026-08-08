@@ -105,6 +105,51 @@ resolved -- if that reads wrong, every session level is shifted by hours.
 
 Hidden by the `showStructureMap` visibility flag on the Settings tab.
 
+## Settings tab
+
+Grouped by **which screen each option changes** -- sections named after the
+bottom-nav tabs (Execution, Positions, Activity, Dashboard), plus
+**Everywhere** for the settings that genuinely span several screens
+(`showPipsFields` reaches the Execution ticket, the Positions Modify SL/TP
+sheet, Basket Control and the Structure Map, so filing it under any one tab
+would be a lie the trader discovers when another screen changes too).
+
+This replaced a flat list whose nine toggles sat under a single "Dashboard &
+Execution" heading that was wrong for most of them. Finding a setting is now
+"where do I see the thing I want to change?".
+
+Sections are collapsible cards (`lib/widgets/collapsible_section_card.dart`),
+with Execution open by default -- one open section teaches that they are
+accordions, where a fully collapsed screen reads as a broken menu.
+
+- **Search** filters titles and subtitles across flags *and* cross-links, and
+  force-expands every section holding a match, since a match hidden inside a
+  collapsed card is the opposite of finding it. `CollapsibleSectionCard`
+  implements that by swapping the `ExpansionTile`'s key: the tile reads
+  `initiallyExpanded` only when its state is first built, so a key change is
+  what retires the old state and honours the new value. That is deliberately
+  chosen over `ExpansionTileController`, whose API has churned across Flutter
+  versions.
+- **Rows are built from a catalogue**, not hardcoded
+  (`lib/core/settings/feature_flag_catalog.dart`). `FeatureFlagDescriptor`
+  carries id/title/subtitle/section plus a getter and setter, which is what
+  lets search filter generically. It is a descriptor layer *only* --
+  `FeatureFlags`, its repository and its notifier are untouched, so the ~13
+  existing flag consumers keep their compile-time-checked named getters.
+- **Tapping anywhere on a row toggles it**, not just the switch.
+- **Cross-links** point at the settings that live next to the thing they
+  affect and stay there: standing rules on Positions, the master switches on
+  Dashboard, the preset book on Execution, the watchlist on Activity, and the
+  bridge setup screen. Moving them into Settings would separate each control
+  from the live numbers shown beside it. Tab-switching links write to
+  `selectedTabProvider` (`lib/features/main/state/`), which `MainScreen`
+  listens to and mirrors back from `onPageChanged`; both directions compare
+  before writing so the round trip settles instead of looping.
+- **Reset all to defaults** restores `const FeatureFlags()`, which means
+  Rescue Hedge and Trade Copier Broadcast go back *off* -- reset is the
+  shipped state, not everything-on. It deliberately does not touch connection
+  settings, presets or the watchlist.
+
 ## Background connection keep-alive
 
 Android tears down the socket almost immediately when the app is

@@ -37,6 +37,12 @@ class FeatureFlagsNotifier extends StateNotifier<FeatureFlags> {
   void setShowRescueHedge(bool value) => _update(state.copyWith(showRescueHedge: value));
   void setEnableTradeCopierBroadcast(bool value) => _update(state.copyWith(enableTradeCopierBroadcast: value));
 
+  /// Restores every flag to its shipped default, including the two that
+  /// deliberately ship OFF (enableTradeCopierBroadcast, showRescueHedge) --
+  /// so "reset" genuinely means the out-of-the-box state rather than
+  /// "everything on".
+  void resetToDefaults() => _update(const FeatureFlags());
+
   void _update(FeatureFlags next) {
     state = next;
     unawaited(_repository.save(next));

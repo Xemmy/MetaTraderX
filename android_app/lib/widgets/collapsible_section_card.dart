@@ -1,0 +1,91 @@
+import 'package:flutter/material.dart';
+
+/// A colour-accented, collapsible card for grouping a screen's secondary
+/// controls -- the Settings tab's sections are built from these.
+///
+/// Modelled on the `_ColorAccentExpansionPanel` pattern already used for the
+/// Positions tab's Basket Control / Grid Controls panels, including its
+/// dark-mode handling: dark mode gets a dark surface fill with the accent
+/// reserved for the icon/title/border, never a light pastel fill, which
+/// glares badly against a dark surface.
+///
+/// The addition over that pattern is [forceExpanded], which the Settings
+/// search uses to open every section holding a match while a query is
+/// active, then release them back to their own state when it clears.
+class CollapsibleSectionCard extends StatelessWidget {
+  const CollapsibleSectionCard({
+    super.key,
+    required this.accent,
+    required this.icon,
+    required this.title,
+    required this.children,
+    this.subtitle,
+    this.initiallyExpanded = false,
+    this.forceExpanded = false,
+  });
+
+  final MaterialColor accent;
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final List<Widget> children;
+
+  /// Whether this section starts open on a first build with no search
+  /// active. Ignored while [forceExpanded] is set.
+  final bool initiallyExpanded;
+
+  /// Forces the section open regardless of what the user last collapsed.
+  ///
+  /// [ExpansionTile] reads `initiallyExpanded` only when it first builds its
+  /// state, so flipping that flag on an existing tile does nothing. Changing
+  /// the *key* alongside it is what makes this work: a new key retires the
+  /// old state object and builds a fresh tile that honours the new value.
+  /// That is deliberate over an ExpansionTileController -- the controller
+  /// API has churned across Flutter versions (ExpansionTileController, then
+  /// ExpansibleController), and a key swap behaves identically on all of
+  /// them.
+  final bool forceExpanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final panelFill = isDark ? const Color(0xFF1E222D) : accent.shade50;
+    final accentColor = isDark ? accent.shade300 : accent.shade700;
+    final titleColor = isDark ? accent.shade300 : accent.shade900;
+    final subtitleColor = isDark ? accent.shade200 : accent.shade700;
+
+    return Theme(
+      data: theme.copyWith(dividerColor: Colors.transparent),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        decoration: BoxDecoration(
+          color: panelFill,
+          border: Border.all(color: accent.shade400),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ExpansionTile(
+          key: ValueKey('section-$title-${forceExpanded ? 'forced' : 'free'}'),
+          initiallyExpanded: forceExpanded || initiallyExpanded,
+          leading: Icon(icon, color: accentColor),
+          iconColor: accentColor,
+          collapsedIconColor: accentColor,
+          title: Text(
+            title,
+            style: theme.textTheme.titleSmall?.copyWith(color: titleColor, fontWeight: FontWeight.bold),
+          ),
+          subtitle: subtitle != null
+              ? Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: subtitleColor))
+              : null,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

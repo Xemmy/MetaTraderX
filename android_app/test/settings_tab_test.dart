@@ -1,0 +1,251 @@
+import 'package:android_app/core/settings/feature_flag_catalog.dart';
+import 'package:android_app/core/settings/feature_flags_providers.dart';
+import 'package:android_app/features/main/state/selected_tab_provider.dart';
+import 'package:android_app/features/onboarding/screens/setup_screen.dart';
+import 'package:android_app/features/settings/screens/settings_tab.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  late ProviderContainer container;
+
+  setUp(() {
+    // FeatureFlagsNotifier loads from SharedPreferences in its constructor,
+    // so this must be seeded before the first pump or it throws
+    // MissingPluginException.
+    SharedPreferences.setMockInitialValues(const {});
+    container = ProviderContainer();
+  });
+
+  tearDown(() => container.dispose());
+
+  Future<void> pump(WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: Scaffold(body: SettingsTab())),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  group('layout', () {
+    testWidgets('shows the search field and every section header', (tester) async {
+      await pump(tester);
+
+      expect(find.text('Search settings'), findsOneWidget);
+      for (final section in SettingsSection.values) {
+        expect(find.text(section.label), findsOneWidget, reason: '${section.label} section missing');
+      }
+      expect(find.text('Also configured elsewhere'), findsOneWidget);
+    });
+
+    testWidgets('Execution starts expanded, the rest collapsed', (tester) async {
+      // One open section teaches that these are accordions; a fully collapsed
+      // screen reads as a broken menu. Execution is the most-touched.
+      await pump(tester);
+
+      expect(find.text('Price ↔ Points Calculator'), findsOneWidget);
+      // Activity's only flag lives inside a collapsed card.
+      expect(find.text('Structure Map'), findsNothing);
+    });
+
+    testWidgets('tapping a collapsed section reveals its settings', (tester) async {
+      await pump(tester);
+
+      await tester.tap(find.text('Activity'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Structure Map'), findsOneWidget);
+    });
+  });
+
+  group('search', () {
+    testWidgets('reveals matches inside collapsed sections without tapping', (tester) async {
+      // The whole point of search: a match hidden inside a collapsed card is
+      // the opposite of finding it.
+      await pump(tester);
+      expect(find.text('Rescue Hedge'), findsNothing);
+
+      await tester.enterText(find.byType(TextField), 'rescue');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Rescue Hedge'), findsOneWidget);
+    });
+
+    testWidgets('hides sections with no match', (tester) async {
+      await pump(tester);
+
+      await tester.enterText(find.byType(TextField), 'rescue');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Positions'), findsOneWidget);
+      expect(find.text('Activity'), findsNothing);
+      expect(find.text('Price ↔ Points Calculator'), findsNothing);
+    });
+
+    testWidgets('matches on subtitle text too, not just the title', (tester) async {
+      await pump(tester);
+
+      // 'VWAP' appears in the Scalping Mode subtitle and title; 'breakdown'
+      // only in Detailed Tranche Preview's subtitle.
+      await tester.enterText(find.byType(TextField), 'breakdown');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Detailed Tranche Preview'), findsOneWidget);
+    });
+
+    testWidgets('searches the cross-links as well as the flags', (tester) async {
+      await pump(tester);
+
+      await tester.enterText(find.byType(TextField), 'HMAC');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Bridge connection'), findsOneWidget);
+    });
+
+    testWidgets('shows an empty state when nothing matches', (tester) async {
+      await pump(tester);
+
+      await tester.enterText(find.byType(TextField), 'zzzznotasetting');
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('No settings match'), findsOneWidget);
+    });
+
+    testWidgets('clearing the search restores the collapsed layout', (tester) async {
+      await pump(tester);
+
+      await tester.enterText(find.byType(TextField), 'rescue');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.clear));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Activity'), findsOneWidget);
+      expect(find.text('Structure Map'), findsNothing);
+    });
+  });
+
+  group('toggling', () {
+    testWidgets('tapping the row, not just the switch, toggles the flag', (tester) async {
+      // The previous hand-rolled tile put a bare CupertinoSwitch in a Row, so
+      // the switch itself was the only hit target.
+      await pump(tester);
+      final before = container.read(featureFlagsProvider).showPricePointsCalc;
+
+      await tester.tap(find.text('Price ↔ Points Calculator'));
+      await tester.pumpAndSettle();
+
+      expect(container.read(featureFlagsProvider).showPricePointsCalc, !before);
+    });
+  });
+
+  group('cross-links', () {
+    testWidgets('a tile that lives on another tab switches to it', (tester) async {
+      await pump(tester);
+      expect(container.read(selectedTabProvider), kDashboardTabIndex);
+
+      await tester.tap(find.text('Also configured elsewhere'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Standing rules'));
+      await tester.pumpAndSettle();
+
+      expect(container.read(selectedTabProvider), kPositionsTabIndex);
+    });
+
+    testWidgets('the bridge tile pushes the setup screen instead', (tester) async {
+      // Connection settings are their own screen, not another tab.
+      await pump(tester);
+
+      await tester.tap(find.text('Also configured elsewhere'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bridge connection'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SetupScreen), findsOneWidget);
+      expect(container.read(selectedTabProvider), kDashboardTabIndex);
+    });
+  });
+
+  group('reset to defaults', () {
+    testWidgets('confirms first, and sends nothing on cancel', (tester) async {
+      await pump(tester);
+      container.read(featureFlagsProvider.notifier).setShowStructureMap(false);
+
+      await tester.dragUntilVisible(
+        find.text('Reset all to defaults'),
+        find.byType(ListView),
+        const Offset(0, -100),
+      );
+      await tester.tap(find.text('Reset all to defaults'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Reset all settings?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(container.read(featureFlagsProvider).showStructureMap, isFalse);
+    });
+
+    testWidgets('restores the shipped defaults, including the two that ship OFF', (tester) async {
+      await pump(tester);
+      final notifier = container.read(featureFlagsProvider.notifier);
+      notifier.setShowStructureMap(false);
+      notifier.setShowRescueHedge(true);
+      await tester.pumpAndSettle();
+
+      await tester.dragUntilVisible(
+        find.text('Reset all to defaults'),
+        find.byType(ListView),
+        const Offset(0, -100),
+      );
+      await tester.tap(find.text('Reset all to defaults'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Reset'));
+      await tester.pumpAndSettle();
+
+      final flags = container.read(featureFlagsProvider);
+      expect(flags.showStructureMap, isTrue, reason: 'a default-on flag comes back on');
+      expect(flags.showRescueHedge, isFalse, reason: 'reset means shipped state, not everything-on');
+      expect(flags.enableTradeCopierBroadcast, isFalse);
+    });
+  });
+
+  group('catalog integrity', () {
+    test('every descriptor has a unique id', () {
+      final ids = kFeatureFlagCatalog.map((f) => f.id).toList();
+      expect(ids.toSet().length, ids.length);
+    });
+
+    test('covers all ten flags', () {
+      // A proxy for "added a flag but forgot the catalogue entry" -- Dart has
+      // no compile-time reflection over FeatureFlags' fields, so this pins
+      // the count instead.
+      expect(kFeatureFlagCatalog, hasLength(10));
+    });
+
+    test('every descriptor is bound to a distinct flag', () {
+      // Guards a copy-paste catalogue entry that reads one flag but writes
+      // another -- the tile would look right and toggle the wrong setting.
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(featureFlagsProvider.notifier);
+
+      for (final descriptor in kFeatureFlagCatalog) {
+        final before = descriptor.read(container.read(featureFlagsProvider));
+        descriptor.write(notifier, !before);
+        expect(
+          descriptor.read(container.read(featureFlagsProvider)),
+          !before,
+          reason: '${descriptor.id} does not read back what it writes',
+        );
+        descriptor.write(notifier, before);
+      }
+    });
+  });
+}

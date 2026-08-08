@@ -1,0 +1,248 @@
+import 'feature_flags.dart';
+import 'feature_flags_providers.dart';
+
+/// Which screen a setting actually changes.
+///
+/// This is the Settings tab's grouping axis: finding a setting should be
+/// "where do I see the thing I want to change?", not "what did whoever added
+/// it happen to call the section". The old single "Dashboard & Execution"
+/// heading covered nine toggles, of which only four were about either of
+/// those screens.
+enum SettingsSection { execution, positions, activity, dashboard, everywhere }
+
+extension SettingsSectionLabel on SettingsSection {
+  String get label => switch (this) {
+        SettingsSection.execution => 'Execution',
+        SettingsSection.positions => 'Positions',
+        SettingsSection.activity => 'Activity',
+        SettingsSection.dashboard => 'Dashboard',
+        SettingsSection.everywhere => 'Everywhere',
+      };
+
+  String get description => switch (this) {
+        SettingsSection.execution => 'What the order ticket and strategy forms offer',
+        SettingsSection.positions => 'Controls on open trades and the basket',
+        SettingsSection.activity => 'What the Activity tab shows',
+        SettingsSection.dashboard => 'What the Dashboard shows',
+        SettingsSection.everywhere => 'Settings that apply across several screens',
+      };
+}
+
+/// One row on the Settings tab, described as data rather than hardcoded as a
+/// widget.
+///
+/// The UI iterates this catalogue, which is what lets search filter across
+/// every setting generically instead of the screen listing ten fixed tiles.
+/// It is deliberately a *descriptor layer only*: [FeatureFlags], its
+/// repository and its notifier are untouched, so none of the ~13 existing
+/// flag consumers across the app need to change.
+class FeatureFlagDescriptor {
+  const FeatureFlagDescriptor({
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.section,
+    required this.read,
+    required this.write,
+    this.infoExplanation,
+    this.infoExample,
+  });
+
+  /// Stable identifier, matching the SharedPreferences key suffix in
+  /// [FeatureFlagsRepository]. Used for widget keys and tests -- never
+  /// derive it from [title], which is display copy and may be reworded.
+  final String id;
+
+  final String title;
+  final String subtitle;
+  final SettingsSection section;
+
+  final bool Function(FeatureFlags flags) read;
+  final void Function(FeatureFlagsNotifier notifier, bool value) write;
+
+  /// When set, the tile carries a FeatureInfoIcon opening this explanation.
+  /// Reserved for the settings whose consequences aren't obvious from a
+  /// one-line subtitle.
+  final String? infoExplanation;
+  final String? infoExample;
+
+  /// Whether this setting matches a search query, over both title and
+  /// subtitle so "hedge" finds Rescue Hedge and "gold" finds nothing rather
+  /// than everything.
+  bool matches(String query) {
+    if (query.isEmpty) return true;
+    final q = query.toLowerCase();
+    return title.toLowerCase().contains(q) || subtitle.toLowerCase().contains(q);
+  }
+}
+
+/// Every feature flag, in display order within its section.
+const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
+  // ---- Execution ----
+  FeatureFlagDescriptor(
+    id: 'show_price_points_calc',
+    title: 'Price ↔ Points Calculator',
+    subtitle: 'Show the bidirectional price/points calculator on the Execution tab.',
+    section: SettingsSection.execution,
+    read: _readPricePointsCalc,
+    write: _writePricePointsCalc,
+  ),
+  FeatureFlagDescriptor(
+    id: 'show_strategy_x_mode',
+    title: 'Strategy X Grid Mode',
+    subtitle: 'Show the Manual Order / Strategy X Grid toggle and grid deploy form.',
+    section: SettingsSection.execution,
+    read: _readStrategyXMode,
+    write: _writeStrategyXMode,
+  ),
+  FeatureFlagDescriptor(
+    id: 'show_strategy_z_vwap_mode',
+    title: 'Scalping Mode (Strategy Z VWAP)',
+    subtitle: 'Show the Scalping tab and its XAUUSD VWAP-fade deploy form.',
+    section: SettingsSection.execution,
+    read: _readStrategyZVwapMode,
+    write: _writeStrategyZVwapMode,
+  ),
+  FeatureFlagDescriptor(
+    id: 'show_detailed_tranche_preview',
+    title: 'Detailed Tranche Preview',
+    subtitle: 'Show the per-tranche (A/B/C) lot breakdown in order summaries.',
+    section: SettingsSection.execution,
+    read: _readDetailedTranchePreview,
+    write: _writeDetailedTranchePreview,
+  ),
+  FeatureFlagDescriptor(
+    id: 'enable_trade_copier_broadcast',
+    title: 'Trade Copier Broadcast',
+    subtitle: 'Allow orders/grid deploys to broadcast to every connected MT5 account at once.',
+    section: SettingsSection.execution,
+    read: _readTradeCopierBroadcast,
+    write: _writeTradeCopierBroadcast,
+    infoExplanation:
+        'Off, an order goes only to the account currently selected at the top of the screen.\n\n'
+        'On, the Execution ticket gains a "Broadcast to all accounts" switch. With that switch '
+        'set, one order is fanned out to every connected MT5 terminal at once. Each EA '
+        'recalculates the lot size from its OWN account balance, so the same command lands at a '
+        'size appropriate to each account rather than copying a lot figure that would be reckless '
+        'on the smaller ones.\n\n'
+        'This setting only reveals the switch. Nothing broadcasts until you also turn the switch '
+        'on for a given order.',
+    infoExample: 'Risk 1%, three accounts connected:\n'
+        '  10,000 balance -> 0.10 lots\n'
+        '   5,000 balance -> 0.05 lots\n'
+        '   2,000 balance -> 0.02 lots\n'
+        'One tap, three correctly-sized orders.',
+  ),
+
+  // ---- Positions ----
+  FeatureFlagDescriptor(
+    id: 'show_emergency_nuke_buttons',
+    title: 'Emergency / Nuke Buttons',
+    subtitle: 'Show Close All / Nuke All / Reverse All and the Basket Control panel on the Positions tab.',
+    section: SettingsSection.positions,
+    read: _readEmergencyNukeButtons,
+    write: _writeEmergencyNukeButtons,
+  ),
+  FeatureFlagDescriptor(
+    id: 'show_rescue_hedge',
+    title: 'Rescue Hedge',
+    subtitle: 'Offer a hedge on hand-opened losing positions. Off by default.',
+    section: SettingsSection.positions,
+    read: _readRescueHedge,
+    write: _writeRescueHedge,
+    infoExplanation:
+        'A hedge does not reduce a loss. It FREEZES it -- and costs spread, a second commission '
+        'and swap on both legs to do so, so the number gets slightly worse the moment it opens.\n\n'
+        'It only improves if price swings enough for the EA to repeatedly bank profit from the '
+        'hedge and close both sides once the combined total reaches breakeven. In a market that '
+        'only trends one way, those swings never come and the costs are all you get.\n\n'
+        'That is why this is the one setting that ships OFF: it is a sharp tool that should be '
+        'opted into deliberately, not discovered by accident while staring at a losing trade.',
+    infoExample: 'Hand-opened BUY 0.01 gold, floating -5.00:\n'
+        'EA sells 0.01 -> pair frozen at -5.00\n'
+        'Price falls 3 -> host -8.00, hedge +3.00 (still -5.00)\n'
+        'Hedge stopped out +15, host recovers to -15\n'
+        '-> banked +15, host -15, net 0.00 -> both close.',
+  ),
+
+  // ---- Activity ----
+  FeatureFlagDescriptor(
+    id: 'show_structure_map',
+    title: 'Structure Map',
+    subtitle: 'Show the multi-timeframe structure and points-of-interest map on the Activity tab.',
+    section: SettingsSection.activity,
+    read: _readStructureMap,
+    write: _writeStructureMap,
+  ),
+
+  // ---- Dashboard ----
+  FeatureFlagDescriptor(
+    id: 'show_network_latency',
+    title: 'Network Latency',
+    subtitle: 'Show live latency (ms) next to the VPS connection status, and in the Activity tab stats.',
+    section: SettingsSection.dashboard,
+    read: _readNetworkLatency,
+    write: _writeNetworkLatency,
+  ),
+
+  // ---- Everywhere ----
+  FeatureFlagDescriptor(
+    id: 'show_pips_fields',
+    title: 'Pips Fields',
+    subtitle: 'Show pips inputs alongside exact price for SL/TP, on the Execution ticket, the '
+        'Positions Modify SL/TP sheet, Basket Control and the Structure Map.',
+    section: SettingsSection.everywhere,
+    read: _readPipsFields,
+    write: _writePipsFields,
+    infoExplanation:
+        'On, anywhere you enter a stop or target you get both a pips box and an exact-price box.\n\n'
+        'Off leaves exact price as the only unit, with quick-fill chips covering the common '
+        'distances instead.\n\n'
+        'Nothing about what reaches the broker changes either way -- the wire always carries '
+        'absolute prices. This is purely how much the ticket asks you to read.',
+  ),
+];
+
+/// The catalogue grouped by section, in section-declaration order, skipping
+/// sections that hold nothing after [query] filtering.
+Map<SettingsSection, List<FeatureFlagDescriptor>> groupedFlags({String query = ''}) {
+  final grouped = <SettingsSection, List<FeatureFlagDescriptor>>{};
+  for (final section in SettingsSection.values) {
+    final matches = kFeatureFlagCatalog.where((f) => f.section == section && f.matches(query)).toList();
+    if (matches.isNotEmpty) grouped[section] = matches;
+  }
+  return grouped;
+}
+
+// Top-level function references rather than closures: a `const` list cannot
+// hold closures, and keeping the catalogue const means it is built once and
+// is trivially safe to share.
+bool _readPricePointsCalc(FeatureFlags f) => f.showPricePointsCalc;
+void _writePricePointsCalc(FeatureFlagsNotifier n, bool v) => n.setShowPricePointsCalc(v);
+
+bool _readStrategyXMode(FeatureFlags f) => f.showStrategyXMode;
+void _writeStrategyXMode(FeatureFlagsNotifier n, bool v) => n.setShowStrategyXMode(v);
+
+bool _readStrategyZVwapMode(FeatureFlags f) => f.showStrategyZVwapMode;
+void _writeStrategyZVwapMode(FeatureFlagsNotifier n, bool v) => n.setShowStrategyZVwapMode(v);
+
+bool _readDetailedTranchePreview(FeatureFlags f) => f.showDetailedTranchePreview;
+void _writeDetailedTranchePreview(FeatureFlagsNotifier n, bool v) => n.setShowDetailedTranchePreview(v);
+
+bool _readTradeCopierBroadcast(FeatureFlags f) => f.enableTradeCopierBroadcast;
+void _writeTradeCopierBroadcast(FeatureFlagsNotifier n, bool v) => n.setEnableTradeCopierBroadcast(v);
+
+bool _readEmergencyNukeButtons(FeatureFlags f) => f.showEmergencyNukeButtons;
+void _writeEmergencyNukeButtons(FeatureFlagsNotifier n, bool v) => n.setShowEmergencyNukeButtons(v);
+
+bool _readRescueHedge(FeatureFlags f) => f.showRescueHedge;
+void _writeRescueHedge(FeatureFlagsNotifier n, bool v) => n.setShowRescueHedge(v);
+
+bool _readStructureMap(FeatureFlags f) => f.showStructureMap;
+void _writeStructureMap(FeatureFlagsNotifier n, bool v) => n.setShowStructureMap(v);
+
+bool _readNetworkLatency(FeatureFlags f) => f.showNetworkLatency;
+void _writeNetworkLatency(FeatureFlagsNotifier n, bool v) => n.setShowNetworkLatency(v);
+
+bool _readPipsFields(FeatureFlags f) => f.showPipsFields;
+void _writePipsFields(FeatureFlagsNotifier n, bool v) => n.setShowPipsFields(v);

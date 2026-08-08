@@ -2,138 +2,348 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/settings/feature_flag_catalog.dart';
+import '../../../core/settings/feature_flags.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../widgets/collapsible_section_card.dart';
+import '../../dashboard/widgets/feature_info_icon.dart';
+import '../../main/state/selected_tab_provider.dart';
 import '../../onboarding/screens/setup_screen.dart';
 
-/// Settings tab (CLAUDE.md Phase 2): a clean, dark-mode configuration menu
-/// bound to [featureFlagsProvider] -- the Dynamic Visibility Engine's
-/// switches -- plus a shortcut into the bridge connection setup screen.
-class SettingsTab extends ConsumerWidget {
+/// Settings tab: every option the app exposes, grouped by **which screen it
+/// changes** and searchable.
+///
+/// The grouping axis is deliberate. This screen used to be a flat list with
+/// nine of its ten toggles under a single "Dashboard & Execution" heading --
+/// a heading that was wrong for most of them, since they governed Positions,
+/// Activity, and in one case four screens at once. Naming the sections after
+/// the bottom-nav tabs the trader already knows turns "where is that
+/// setting?" into "where do I see the thing I want to change?".
+///
+/// Sections are rendered from [kFeatureFlagCatalog] rather than hardcoded, so
+/// search can filter across every setting generically and adding a flag is a
+/// catalogue entry rather than another hand-written tile.
+///
+/// The settings that genuinely belong next to the thing they affect (standing
+/// rules, the watchlist, the preset book) stay where they are -- this screen
+/// links to them instead of relocating them, so it is still a complete index
+/// of everything configurable without stranding a control away from its
+/// context.
+class SettingsTab extends ConsumerStatefulWidget {
   const SettingsTab({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsTab> createState() => _SettingsTabState();
+}
+
+class _SettingsTabState extends ConsumerState<SettingsTab> {
+  final _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final flags = ref.watch(featureFlagsProvider);
     final notifier = ref.read(featureFlagsProvider.notifier);
 
+    final grouped = groupedFlags(query: _query);
+    final links = _crossLinks.where((l) => l.matches(_query)).toList();
+    final searching = _query.isNotEmpty;
+    final nothingMatched = grouped.isEmpty && links.isEmpty;
+
     return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(16),
+      child: Column(
         children: [
-          Text('Dashboard & Execution', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          _FlagTile(
-            title: 'Price ↔ Points Calculator',
-            subtitle: 'Show the bidirectional price/points calculator on the Execution tab.',
-            value: flags.showPricePointsCalc,
-            onChanged: notifier.setShowPricePointsCalc,
-          ),
-          _FlagTile(
-            title: 'Strategy X Grid Mode',
-            subtitle: 'Show the Manual Order / Strategy X Grid toggle and grid deploy form.',
-            value: flags.showStrategyXMode,
-            onChanged: notifier.setShowStrategyXMode,
-          ),
-          _FlagTile(
-            title: 'Scalping Mode (Strategy Z VWAP)',
-            subtitle: 'Show the Scalping tab and its XAUUSD VWAP-fade deploy form.',
-            value: flags.showStrategyZVwapMode,
-            onChanged: notifier.setShowStrategyZVwapMode,
-          ),
-          _FlagTile(
-            title: 'Detailed Tranche Preview',
-            subtitle: 'Show the per-tranche (A/B/C) lot breakdown in order summaries.',
-            value: flags.showDetailedTranchePreview,
-            onChanged: notifier.setShowDetailedTranchePreview,
-          ),
-          _FlagTile(
-            title: 'Emergency / Nuke Buttons',
-            subtitle: 'Show Close All / Nuke All / Scale Out and basket rules on the Dashboard tab.',
-            value: flags.showEmergencyNukeButtons,
-            onChanged: notifier.setShowEmergencyNukeButtons,
-          ),
-          _FlagTile(
-            title: 'Network Latency',
-            subtitle: 'Show live latency (ms) next to the VPS connection status and in Activity stats.',
-            value: flags.showNetworkLatency,
-            onChanged: notifier.setShowNetworkLatency,
-          ),
-          _FlagTile(
-            title: 'Structure Map',
-            subtitle: 'Show the multi-timeframe structure and points-of-interest map on the Activity tab.',
-            value: flags.showStructureMap,
-            onChanged: notifier.setShowStructureMap,
-          ),
-          _FlagTile(
-            title: 'Pips Fields',
-            subtitle: 'Show pips inputs alongside exact price for SL/TP. Off leaves exact price only, '
-                'with quick-fill chips for the common distances.',
-            value: flags.showPipsFields,
-            onChanged: notifier.setShowPipsFields,
-          ),
-          _FlagTile(
-            title: 'Rescue Hedge',
-            subtitle: 'Offer a hedge on hand-opened losing positions. A hedge does not reduce a loss '
-                '-- it freezes it, and costs spread, commission and swap to do so. Off by default.',
-            value: flags.showRescueHedge,
-            onChanged: notifier.setShowRescueHedge,
-          ),
-          const Divider(height: 32),
-          Text('Multi-Account', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          _FlagTile(
-            title: 'Trade Copier Broadcast',
-            subtitle: 'Allow orders/grid deploys to broadcast to every connected MT5 account at once.',
-            value: flags.enableTradeCopierBroadcast,
-            onChanged: notifier.setEnableTradeCopierBroadcast,
-          ),
-          const Divider(height: 32),
-          Text('Connection', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.dns_outlined),
-            title: const Text('Bridge connection'),
-            subtitle: const Text('WSS URL, HMAC secret, background keep-alive.'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const SetupScreen(isReconfigure: true)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: TextField(
+              controller: _searchController,
+              onChanged: (value) => setState(() => _query = value.trim()),
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                hintText: 'Search settings',
+                prefixIcon: const Icon(Icons.search),
+                isDense: true,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                suffixIcon: searching
+                    ? IconButton(
+                        icon: const Icon(Icons.clear),
+                        tooltip: 'Clear search',
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() => _query = '');
+                        },
+                      )
+                    : null,
+              ),
             ),
+          ),
+          Expanded(
+            child: nothingMatched
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Text(
+                        'No settings match "$_query".',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                    children: [
+                      for (final entry in grouped.entries)
+                        CollapsibleSectionCard(
+                          accent: _sectionAccent(entry.key),
+                          icon: _sectionIcon(entry.key),
+                          title: entry.key.label,
+                          subtitle: entry.key.description,
+                          // Execution is where most of the day-to-day
+                          // switches live, so it opens by default; the rest
+                          // stay collapsed to keep the screen scannable.
+                          initiallyExpanded: entry.key == SettingsSection.execution,
+                          // While a search is running every matching section
+                          // opens, otherwise matches would be hidden inside
+                          // collapsed cards -- which is the opposite of what
+                          // searching is for.
+                          forceExpanded: searching,
+                          children: [
+                            for (final descriptor in entry.value)
+                              _FlagTile(
+                                key: ValueKey('flag-${descriptor.id}'),
+                                descriptor: descriptor,
+                                flags: flags,
+                                notifier: notifier,
+                              ),
+                          ],
+                        ),
+                      if (links.isNotEmpty)
+                        CollapsibleSectionCard(
+                          accent: Colors.blueGrey,
+                          icon: Icons.open_in_new,
+                          title: 'Also configured elsewhere',
+                          subtitle: 'Settings that live next to the thing they affect',
+                          forceExpanded: searching,
+                          children: [
+                            for (final link in links) _CrossLinkTile(link: link),
+                          ],
+                        ),
+                      if (!searching) ...[
+                        const SizedBox(height: 8),
+                        _ResetTile(onReset: notifier.resetToDefaults),
+                      ],
+                    ],
+                  ),
           ),
         ],
       ),
     );
   }
+
+  MaterialColor _sectionAccent(SettingsSection section) => switch (section) {
+        SettingsSection.execution => Colors.amber,
+        SettingsSection.positions => Colors.teal,
+        SettingsSection.activity => Colors.indigo,
+        SettingsSection.dashboard => Colors.blue,
+        SettingsSection.everywhere => Colors.purple,
+      };
+
+  IconData _sectionIcon(SettingsSection section) => switch (section) {
+        SettingsSection.execution => Icons.bolt_outlined,
+        SettingsSection.positions => Icons.list_alt_outlined,
+        SettingsSection.activity => Icons.history_outlined,
+        SettingsSection.dashboard => Icons.dashboard_outlined,
+        SettingsSection.everywhere => Icons.public,
+      };
 }
 
-class _FlagTile extends StatelessWidget {
-  const _FlagTile({required this.title, required this.subtitle, required this.value, required this.onChanged});
+/// A settings surface that lives on another screen (or its own).
+///
+/// [tabIndex] null means "push a route" ([onOpen] handles it); otherwise the
+/// tile switches the bottom-nav tab via [selectedTabProvider].
+class _CrossLink {
+  const _CrossLink({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    this.tabIndex,
+    this.pushesSetupScreen = false,
+  });
 
   final String title;
   final String subtitle;
-  final bool value;
-  final ValueChanged<bool> onChanged;
+  final IconData icon;
+  final int? tabIndex;
+  final bool pushesSetupScreen;
+
+  bool matches(String query) {
+    if (query.isEmpty) return true;
+    final q = query.toLowerCase();
+    return title.toLowerCase().contains(q) || subtitle.toLowerCase().contains(q);
+  }
+}
+
+const _crossLinks = <_CrossLink>[
+  _CrossLink(
+    title: 'Bridge connection',
+    subtitle: 'WSS URL, HMAC secret, access token, background keep-alive.',
+    icon: Icons.dns_outlined,
+    pushesSetupScreen: true,
+  ),
+  _CrossLink(
+    title: 'Basket breakeven & Auto-Strategy',
+    subtitle: 'Lock winning legs at breakeven, and arm autonomous entry logic. On the Dashboard tab.',
+    icon: Icons.dashboard_outlined,
+    tabIndex: kDashboardTabIndex,
+  ),
+  _CrossLink(
+    title: 'Standing rules',
+    subtitle: 'Basket Target, Basket Equity Trail and Time Exit. In Basket Control on the Positions tab.',
+    icon: Icons.rule,
+    tabIndex: kPositionsTabIndex,
+  ),
+  _CrossLink(
+    title: 'Saved order presets',
+    subtitle: 'The SL/TP preset book and sticky ticket defaults. On the Execution tab.',
+    icon: Icons.bookmark_outline,
+    tabIndex: kExecutionTabIndex,
+  ),
+  _CrossLink(
+    title: 'Market Watch symbols',
+    subtitle: 'Add, remove and reorder the symbols you follow. On the Activity tab.',
+    icon: Icons.star_outline,
+    tabIndex: kActivityTabIndex,
+  ),
+];
+
+class _CrossLinkTile extends ConsumerWidget {
+  const _CrossLinkTile({required this.link});
+
+  final _CrossLink link;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(link.icon),
+      title: Text(link.title),
+      subtitle: Text(link.subtitle),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () {
+        if (link.pushesSetupScreen) {
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const SetupScreen(isReconfigure: true)),
+          );
+          return;
+        }
+        final index = link.tabIndex;
+        if (index != null) ref.read(selectedTabProvider.notifier).state = index;
+      },
+    );
+  }
+}
+
+/// One toggle, built from a [FeatureFlagDescriptor].
+///
+/// The whole row is tappable, not just the switch -- the previous hand-rolled
+/// version put a bare [CupertinoSwitch] in a Row, so the only hit target was
+/// the switch itself.
+class _FlagTile extends StatelessWidget {
+  const _FlagTile({
+    super.key,
+    required this.descriptor,
+    required this.flags,
+    required this.notifier,
+  });
+
+  final FeatureFlagDescriptor descriptor;
+  final FeatureFlags flags;
+  final FeatureFlagsNotifier notifier;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: theme.textTheme.bodyLarge),
-                Text(subtitle, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
-              ],
+    final value = descriptor.read(flags);
+
+    return InkWell(
+      onTap: () => descriptor.write(notifier, !value),
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(child: Text(descriptor.title, style: theme.textTheme.bodyLarge)),
+                      if (descriptor.infoExplanation != null) ...[
+                        const SizedBox(width: 6),
+                        FeatureInfoIcon(
+                          title: descriptor.title,
+                          explanation: descriptor.infoExplanation!,
+                          example: descriptor.infoExample,
+                        ),
+                      ],
+                    ],
+                  ),
+                  Text(
+                    descriptor.subtitle,
+                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+                  ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(width: 12),
-          CupertinoSwitch(value: value, onChanged: onChanged),
+            const SizedBox(width: 12),
+            CupertinoSwitch(value: value, onChanged: (next) => descriptor.write(notifier, next)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ResetTile extends StatelessWidget {
+  const _ResetTile({required this.onReset});
+
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: TextButton.icon(
+        icon: const Icon(Icons.restore, size: 18),
+        label: const Text('Reset all to defaults'),
+        onPressed: () => _confirm(context),
+      ),
+    );
+  }
+
+  Future<void> _confirm(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Reset all settings?'),
+        content: const Text(
+          'Puts every switch on this screen back to how the app ships. That includes turning '
+          'Rescue Hedge and Trade Copier Broadcast back OFF, since those two deliberately ship '
+          'off.\n\n'
+          'Your bridge connection, saved presets and Market Watch symbols are not affected.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Reset')),
         ],
       ),
     );
+    if (confirmed == true) onReset();
   }
 }

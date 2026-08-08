@@ -14,6 +14,7 @@ import '../../dashboard/screens/dashboard_tab.dart';
 import '../../execution/screens/execution_tab.dart';
 import '../../positions/screens/positions_tab.dart';
 import '../../settings/screens/settings_tab.dart';
+import '../state/selected_tab_provider.dart';
 import '../widgets/account_selector.dart';
 
 /// Main app scaffold (CLAUDE.md Phase 1): a BottomNavigationBar with 5
@@ -95,7 +96,18 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
 
   void _onTabTapped(int index) {
     setState(() => _index = index);
+    _syncSelectedTabProvider(index);
     _pageController.animateToPage(index, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+  }
+
+  /// Writes the tab index back to [selectedTabProvider] without retriggering
+  /// the listener below. Comparing first is what stops the two directions
+  /// (provider -> PageController, PageController -> provider) from bouncing
+  /// off each other.
+  void _syncSelectedTabProvider(int index) {
+    if (ref.read(selectedTabProvider) != index) {
+      ref.read(selectedTabProvider.notifier).state = index;
+    }
   }
 
   @override
@@ -103,6 +115,16 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
     final state = ref.watch(dashboardProvider);
     final notifier = ref.read(dashboardProvider.notifier);
     final haltStatus = ref.watch(emergencyHaltStatusProvider);
+
+    // A descendant (the Settings tab's cross-link tiles) asking to be taken
+    // to another tab. jumpToPage rather than animateToPage: the user has
+    // already left Settings behind by tapping the link, and sliding through
+    // the intervening tabs on the way there is noise.
+    ref.listen(selectedTabProvider, (previous, next) {
+      if (next == _index) return;
+      setState(() => _index = next);
+      if (_pageController.hasClients) _pageController.jumpToPage(next);
+    });
 
     ref.listen(dashboardProvider.select((s) => s.lastOrderFeedback), (previous, feedback) {
       if (feedback == null) return;
@@ -152,7 +174,10 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
       ),
       body: PageView(
         controller: _pageController,
-        onPageChanged: (index) => setState(() => _index = index),
+        onPageChanged: (index) {
+          setState(() => _index = index);
+          _syncSelectedTabProvider(index);
+        },
         children: _tabs,
       ),
       bottomNavigationBar: BottomNavigationBar(
