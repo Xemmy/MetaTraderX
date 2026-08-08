@@ -18,6 +18,7 @@ class BasketPosition {
     this.currentPrice,
     this.isManaged = true,
     this.magic,
+    this.rescueSlDistance,
   });
 
   factory BasketPosition.fromJson(Map<String, dynamic> json) {
@@ -50,6 +51,7 @@ class BasketPosition {
       // controls off every position against an older EA.
       isManaged: json['isManaged'] as bool? ?? true,
       magic: (json['magic'] as num?)?.toInt(),
+      rescueSlDistance: (json['rescueSlDistance'] as num?)?.toDouble(),
     );
   }
 
@@ -92,6 +94,20 @@ class BasketPosition {
   /// non-EA value means another EA owns it. Only the former is safe to
   /// adopt for a rescue. Null on EA builds older than this field.
   final int? magic;
+
+  /// The stop distance a Rescue Hedge on this position would actually use,
+  /// as a price distance in the symbol's own quote currency.
+  ///
+  /// Computed EA-side from the symbol's live ATR (RescueDefaultHedgeSlDistance)
+  /// rather than mirrored here: the app cannot see that ATR, and a mirrored
+  /// copy would drift from what the hedge is really submitted with.
+  ///
+  /// Null in two cases the UI must distinguish from a real number, which is
+  /// why the EA omits the field rather than sending 0:
+  ///  - the position is EA-managed, so no rescue is offered on it;
+  ///  - the EA build predates this field, in which case the arm dialog says
+  ///    "the EA's default" instead of inventing a figure.
+  final double? rescueSlDistance;
 
   /// True only for a position opened by hand in the terminal, as opposed to
   /// one owned by a different EA. A foreign EA's position must not be

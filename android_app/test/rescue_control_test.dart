@@ -71,11 +71,14 @@ class _FakeWebSocketService extends WebSocketService {
 
   /// One hand-opened BUY 0.5 XAUUSD at -200 -- the exact case this feature
   /// was built for.
-  void emitHandOpenedLoser() {
+  ///
+  /// [rescueSlDistance] null models an EA build older than that field, where
+  /// the app cannot know the stop the hedge would carry.
+  void emitHandOpenedLoser({double? rescueSlDistance = 12.0}) {
     _msgs.add(
       BridgeBroadcastMessage(
         type: MessageType.basketStatus,
-        payload: const {
+        payload: {
           'totalFloatingPnl': 0.0,
           'unmanagedFloatingPnl': -200.0,
           'breakevenEnabled': false,
@@ -94,6 +97,7 @@ class _FakeWebSocketService extends WebSocketService {
               'volume': 0.5,
               'isManaged': false,
               'magic': 0,
+              if (rescueSlDistance != null) 'rescueSlDistance': rescueSlDistance,
             },
           ],
         },
@@ -225,6 +229,7 @@ void main() {
     bool showRescue = true,
     bool withRescueRunning = false,
     bool twoLosers = false,
+    double? rescueSlDistance = 12.0,
   }) async {
     await tester.binding.setSurfaceSize(const Size(1000, 2400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -245,7 +250,7 @@ void main() {
     if (twoLosers) {
       fakeService.emitTwoHandOpenedLosers();
     } else {
-      fakeService.emitHandOpenedLoser();
+      fakeService.emitHandOpenedLoser(rescueSlDistance: rescueSlDistance);
     }
     if (withRescueRunning) fakeService.emitRescueRunning();
     await tester.pumpAndSettle();
@@ -348,6 +353,71 @@ void main() {
       // The EA derives both, so neither may ever reach the wire.
       expect(call.containsKey('side'), isFalse);
       expect(call.containsKey('volume'), isFalse);
+    });
+  });
+
+  group('the hedge stop distance', () {
+    testWidgets('shows the distance the EA reported for this symbol', (tester) async {
+      // "with a stop" says nothing about where. The distance is ATR-scaled,
+      // so it is a wildly different number on gold than on BTC -- showing it
+      // is the difference between an informed confirm and a blind one.
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, rescueSlDistance: 12.0);
+
+      await tester.tap(outlinedButtonWith('Rescue'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('12.000 of XAUUSD price movement'), findsOneWidget);
+    });
+
+    testWidgets('says so rather than inventing one when the EA does not report it', (tester) async {
+      // A plausible-looking figure the hedge then contradicts is worse than
+      // no figure at all.
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, rescueSlDistance: null);
+
+      await tester.tap(outlinedButtonWith('Rescue'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('The EA\'s default'), findsOneWidget);
+      expect(find.textContaining('does not report it'), findsOneWidget);
+    });
+
+    testWidgets('sends no stop when the override is left blank', (tester) async {
+      // Blank must mean exactly what arming meant before the field existed,
+      // so adding the box cannot change any existing behaviour.
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+
+      await tester.tap(outlinedButtonWith('Rescue'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Start rescue'));
+      await tester.pumpAndSettle();
+
+      expect(fakeService.rescueCalls.single.containsKey('hedgeSlUsd'), isFalse);
+    });
+
+    testWidgets('sends the override when one is typed', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+
+      await tester.tap(outlinedButtonWith('Rescue'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, '25.5');
+      await tester.tap(find.widgetWithText(FilledButton, 'Start rescue'));
+      await tester.pumpAndSettle();
+
+      expect(fakeService.rescueCalls.single['hedgeSlUsd'], 25.5);
+    });
+
+    testWidgets('a zero or unparseable override falls back to the EA default', (tester) async {
+      // Sending 0 would be a hedge with no stop, which the EA refuses
+      // outright -- so it must never leave here as an instruction.
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+
+      await tester.tap(outlinedButtonWith('Rescue'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, '0');
+      await tester.tap(find.widgetWithText(FilledButton, 'Start rescue'));
+      await tester.pumpAndSettle();
+
+      expect(fakeService.rescueCalls.single.containsKey('hedgeSlUsd'), isFalse);
     });
   });
 

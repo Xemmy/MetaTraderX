@@ -182,7 +182,8 @@ class PositionsTab extends ConsumerWidget {
                 showRescue: flags.showRescueHedge,
                 enabled: connected,
                 onReduce: (ticket, percent) => notifier.reducePosition(ticket: ticket, percent: percent),
-                onArmRescue: (ticket, target) => notifier.armRescue(ticket: ticket, netTargetMoney: target),
+                onArmRescue: (ticket, target, hedgeSl) =>
+                    notifier.armRescue(ticket: ticket, netTargetMoney: target, hedgeSlUsd: hedgeSl),
                 onEndRescue: (ticket, mode) => notifier.endRescue(ticket: ticket, mode: mode),
               ),
           ],
@@ -412,7 +413,9 @@ class _UnmanagedPositionCard extends StatelessWidget {
   final bool showRescue;
   final bool enabled;
   final void Function(int ticket, double percent) onReduce;
-  final void Function(int ticket, double netTargetMoney) onArmRescue;
+  /// [hedgeSlDistance] null means "let the EA pick", which is what arming
+  /// did unconditionally before the dialog offered an override.
+  final void Function(int ticket, double netTargetMoney, double? hedgeSlDistance) onArmRescue;
   final void Function(int ticket, RescueMode mode) onEndRescue;
 
   @override
@@ -581,6 +584,12 @@ class _UnmanagedPositionCard extends StatelessWidget {
 
   Future<void> _confirmRescue(BuildContext context) async {
     final loss = position.floatingPnl + position.swap + position.commission;
+    final eaDistance = position.rescueSlDistance;
+    // Captured via onChanged rather than a TextEditingController: the
+    // controller would have to outlive the dialog's exit animation and be
+    // disposed afterwards, and getting that wrong tears the focus scope.
+    // There is no initial value to seed, so the controller buys nothing.
+    var slText = '';
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -662,6 +671,41 @@ class _UnmanagedPositionCard extends StatelessWidget {
                   'with a stop, and close both sides once they net back to flat.',
                   style: theme.textTheme.bodySmall,
                 ),
+                const SizedBox(height: 12),
+                // The stop the hedge will actually carry. Worth showing
+                // rather than leaving implied: it is scaled off the symbol's
+                // own ATR, so it is a very different number on gold than on
+                // BTC, and "with a stop" above says nothing about where.
+                Text('Hedge stop distance', style: theme.textTheme.labelSmall),
+                Text(
+                  eaDistance == null
+                      ? 'The EA\'s default'
+                      : '${formatQuoteDistance(eaDistance)} of ${position.symbol} price movement',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                Text(
+                  eaDistance == null
+                      // Never invent a figure here. This EA build does not
+                      // report the number, and printing a plausible-looking
+                      // one the hedge then contradicts is worse than saying
+                      // nothing.
+                      ? 'This EA build does not report it. Leave the box empty to use '
+                          'whatever it decides, or set your own.'
+                      : 'Scaled from this symbol\'s own ATR. Override only if you know '
+                          'why — too tight and the broker rejects the hedge outright.',
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  onChanged: (value) => slText = value,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                    labelText: 'Override stop distance',
+                    hintText: eaDistance == null ? 'optional' : formatQuoteDistance(eaDistance),
+                  ),
+                ),
               ],
             ),
           ),
@@ -672,8 +716,28 @@ class _UnmanagedPositionCard extends StatelessWidget {
         );
       },
     );
-    if (confirmed == true) onArmRescue(position.ticket, 0);
+
+    // A blank or unparseable box means "use the EA's own default", which is
+    // the same thing arming used to do unconditionally -- so the field can
+    // only ever add an instruction, never lose one.
+    final override = double.tryParse(slText.trim());
+    if (confirmed == true) {
+      onArmRescue(position.ticket, 0, override != null && override > 0 ? override : null);
+    }
   }
+}
+
+/// Formats a price distance in a symbol's own quote currency.
+///
+/// Decimals are picked from magnitude rather than from the symbol's real
+/// SYMBOL_DIGITS, which the app never receives. Two decimals on a BTC-scale
+/// number and five on an FX-scale one is right in both cases; a fixed choice
+/// would be wrong in one of them.
+String formatQuoteDistance(double distance) {
+  final magnitude = distance.abs();
+  if (magnitude >= 100) return distance.toStringAsFixed(2);
+  if (magnitude >= 1) return distance.toStringAsFixed(3);
+  return distance.toStringAsFixed(5);
 }
 
 /// Live state of a running rescue, plus the only stop it has.

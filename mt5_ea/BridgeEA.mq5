@@ -3002,10 +3002,27 @@ void SendBasketStatus()
       double openPrice      = PositionGetDouble(POSITION_PRICE_OPEN);
       double currentPrice  = PositionGetDouble(POSITION_PRICE_CURRENT);
 
+      // The stop distance a Rescue Hedge on THIS position would actually
+      // use, so the arm dialog can show it instead of the app guessing.
+      //
+      // Only for unmanaged positions: they are the only ones the Rescue
+      // button is offered on, and there is no reason to spend the ATR read
+      // on positions that can never be adopted. Omitted (not zeroed) for
+      // managed ones so the app can tell "not applicable" from a real
+      // number -- the same reason `sl` is a real value rather than a flag.
+      //
+      // Computed by the EA rather than mirrored app-side deliberately: this
+      // is symbol ATR the app cannot see, and a mirrored copy would drift
+      // from what the hedge is really submitted with.
+      string rescueSlField = "";
+      if(!managed)
+         rescueSlField = StringFormat(",\"rescueSlDistance\":%s",
+                                      DoubleToString(RescueDefaultHedgeSlDistance(symbol), digits));
+
       if(ourCount > 0)
          positionsJson += ",";
       positionsJson += StringFormat(
-         "{\"ticket\":%d,\"orderId\":\"%s\",\"tranche\":\"%s\",\"symbol\":\"%s\",\"direction\":\"%s\",\"volume\":%s,\"floatingPnl\":%s,\"swap\":%s,\"commission\":%s,\"sl\":%s,\"tp\":%s,\"openPrice\":%s,\"currentPrice\":%s,\"isManaged\":%s,\"magic\":%d}",
+         "{\"ticket\":%d,\"orderId\":\"%s\",\"tranche\":\"%s\",\"symbol\":\"%s\",\"direction\":\"%s\",\"volume\":%s,\"floatingPnl\":%s,\"swap\":%s,\"commission\":%s,\"sl\":%s,\"tp\":%s,\"openPrice\":%s,\"currentPrice\":%s,\"isManaged\":%s,\"magic\":%d%s}",
          ticket, JsonEscape(orderId), JsonEscape(label), JsonEscape(symbol),
          isBuy ? "BUY" : "SELL", DoubleToString(volume, 2),
          DoubleToString(floatingPnl, 2), DoubleToString(swap, 2), DoubleToString(commission, 2),
@@ -3014,7 +3031,7 @@ void SendBasketStatus()
          // `magic` rides along so the app can tell a hand-opened position
          // (magic 0) from one owned by a DIFFERENT EA on the same terminal --
          // both are unmanaged to us, but only the first is safe to adopt.
-         managed ? "true" : "false", magic);
+         managed ? "true" : "false", magic, rescueSlField);
       ourCount++;
       if(!managed)
       {
