@@ -1,0 +1,245 @@
+import 'package:android_app/core/models/ea_config.dart';
+import 'package:android_app/core/models/set_ea_config.dart';
+import 'package:android_app/core/utils/ea_config_clamps.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+Map<String, dynamic> values({double maxLossMoney = 50, int maxCyclesCeiling = 10}) => {
+      'maxConcurrent': 1000,
+      'defaultHedgeRatio': 1.0,
+      'defaultHedgeSlUsd': 15.0,
+      'defaultHarvest': 25.0,
+      'rehedgeUsd': 7.5,
+      'maxCyclesCeiling': maxCyclesCeiling,
+      'maxHedgesCeiling': 12,
+      'maxLossMoney': maxLossMoney,
+      'maxMarginFraction': 0.5,
+      'minSlSpreadMult': 5.0,
+      'submitTimeoutMs': 10000,
+      'closeTimeoutSec': 60,
+      'maxFailedSubmits': 3,
+      'magicOffset': 1700000,
+      'adoptForeignMagic': false,
+    };
+
+Map<String, dynamic> frame({
+  Map<String, dynamic>? effective,
+  Map<String, dynamic>? seed,
+  bool withBounds = true,
+  bool withSettable = true,
+  List<String>? notes,
+  String? requestId,
+}) =>
+    {
+      'rescue': {
+        'effective': effective ?? values(),
+        'seed': seed ?? values(),
+        if (withSettable)
+          'settable': ['maxConcurrent', 'maxLossMoney', 'maxCyclesCeiling'],
+        if (withBounds)
+          'bounds': {
+            'maxLossMoney': {'min': 0, 'max': 1000000},
+            'maxCyclesCeiling': {'min': 1, 'max': 20},
+          },
+      },
+      'activeRescues': 2,
+      'persisted': false,
+      if (requestId != null) 'requestId': requestId,
+      if (notes != null) 'notes': notes,
+      'timestamp': 1735689600000,
+    };
+
+void main() {
+  group('EaConfigPayload.fromJson', () {
+    test('parses a full frame', () {
+      final config = EaConfigPayload.fromJson(frame())!;
+      expect(config.effective.maxLossMoney, 50);
+      expect(config.effective.magicOffset, 1700000);
+      expect(config.activeRescues, 2);
+      expect(config.persisted, isFalse);
+      expect(config.settable, contains('maxLossMoney'));
+      expect(config.bounds['maxCyclesCeiling']!.max, 20);
+    });
+
+    test('reports a field as overridden only when effective differs from seed', () {
+      final same = EaConfigPayload.fromJson(frame())!;
+      expect(same.isOverridden('maxLossMoney'), isFalse);
+
+      final overridden = EaConfigPayload.fromJson(
+        frame(effective: values(maxLossMoney: 25), seed: values()),
+      )!;
+      expect(overridden.isOverridden('maxLossMoney'), isTrue);
+      expect(overridden.isOverridden('maxCyclesCeiling'), isFalse);
+    });
+
+    test('persisted false means an override dies with the EA process', () {
+      // The EA reports this as its own fact rather than the app assuming it.
+      expect(EaConfigPayload.fromJson(frame())!.persisted, isFalse);
+    });
+
+    test('degrades to read-only rather than throwing on an older EA build', () {
+      // A build that predates `settable`/`bounds` must still render -- the
+      // section shows the values it did report and offers no edits, which
+      // is honest. Defaulting settable to "everything" would offer writes
+      // that build would reject.
+      final config = EaConfigPayload.fromJson(
+        frame(withBounds: false, withSettable: false),
+      )!;
+      expect(config.settable, isEmpty);
+      expect(config.bounds, isEmpty);
+      expect(config.isSettable('maxLossMoney'), isFalse);
+    });
+
+    test('returns null when the rescue block is missing entirely', () {
+      expect(EaConfigPayload.fromJson({'timestamp': 1}), isNull);
+      expect(EaConfigPayload.fromJson({'rescue': {}}), isNull);
+    });
+
+    test('carries requestId and notes when answering a write', () {
+      final config = EaConfigPayload.fromJson(
+        frame(requestId: 'req-7', notes: ['maxCyclesCeiling 40 clamped to 20']),
+      )!;
+      expect(config.requestId, 'req-7');
+      expect(config.notes.single, contains('clamped to 20'));
+    });
+
+    test('an unsolicited frame carries no requestId', () {
+      // The connect-handshake broadcast. A pending write must not settle on
+      // it, which is why the UI matches on requestId rather than on arrival.
+      expect(EaConfigPayload.fromJson(frame())!.requestId, isNull);
+    });
+  });
+
+  group('SetEaConfigPayload.toJson', () {
+    test('nests under rescue and omits everything unset', () {
+      final json = const SetEaConfigPayload(maxLossMoney: 25).toJson();
+      expect(json, {
+        'rescue': {'maxLossMoney': 25},
+      });
+    });
+
+    test('never emits the fields that are unrepresentable by design', () {
+      // magicOffset above all: live hedges carry magics derived from it, so
+      // a runtime change orphans open legs that still carry stops. The
+      // schema refuses these, but they must not exist here either.
+      final json = const SetEaConfigPayload(
+        maxConcurrent: 5,
+        defaultHedgeRatio: 1.0,
+        defaultHedgeSlUsd: 20,
+        defaultHarvest: 30,
+        rehedgeUsd: 10,
+        maxCyclesCeiling: 8,
+        maxHedgesCeiling: 12,
+        maxLossMoney: 25,
+      ).toJson();
+      final rescue = json['rescue']! as Map<String, Object?>;
+      for (final forbidden in [
+        'magicOffset',
+        'adoptForeignMagic',
+        'minSlSpreadMult',
+        'maxMarginFraction',
+        'submitTimeoutMs',
+        'closeTimeoutSec',
+        'maxFailedSubmits',
+      ]) {
+        expect(rescue.containsKey(forbidden), isFalse, reason: '$forbidden must never reach the wire');
+      }
+    });
+
+    test('includes requestId only when set', () {
+      expect(const SetEaConfigPayload(maxLossMoney: 1).toJson().containsKey('requestId'), isFalse);
+      expect(const SetEaConfigPayload(maxLossMoney: 1, requestId: 'r').toJson()['requestId'], 'r');
+    });
+
+    test('isEmpty catches an update that would change nothing', () {
+      // The schema sets minProperties: 1, so an empty rescue object is
+      // refused rather than treated as a no-op.
+      expect(const SetEaConfigPayload().isEmpty, isTrue);
+      expect(const SetEaConfigPayload(maxLossMoney: 0).isEmpty, isFalse);
+    });
+
+    test('fromDraft drops anything the EA did not list as settable', () {
+      // A stale UI must not send a field this EA build would reject outright.
+      final payload = SetEaConfigPayload.fromDraft(
+        {'maxLossMoney': 25, 'rehedgeUsd': 12},
+        settable: ['maxLossMoney'],
+      );
+      final rescue = payload.toJson()['rescue']! as Map<String, Object?>;
+      expect(rescue, {'maxLossMoney': 25.0});
+    });
+
+    test('fromDraft rounds the integer-valued fields', () {
+      final payload = SetEaConfigPayload.fromDraft(
+        {'maxConcurrent': 7.6, 'maxCyclesCeiling': 8.2},
+        settable: ['maxConcurrent', 'maxCyclesCeiling'],
+      );
+      final rescue = payload.toJson()['rescue']! as Map<String, Object?>;
+      expect(rescue['maxConcurrent'], 8);
+      expect(rescue['maxCyclesCeiling'], 8);
+    });
+  });
+
+  group('ea_config_clamps mirrors mt5_ea/RescueHedge.mqh', () {
+    test('every settable wire key has a field descriptor', () {
+      // The EA's `settable` array and this list must agree, or the UI would
+      // silently omit a row the EA is willing to accept.
+      const fromEa = [
+        'maxConcurrent',
+        'defaultHedgeRatio',
+        'defaultHedgeSlUsd',
+        'defaultHarvest',
+        'rehedgeUsd',
+        'maxCyclesCeiling',
+        'maxHedgesCeiling',
+        'maxLossMoney',
+      ];
+      for (final key in fromEa) {
+        expect(eaTuningFieldFor(key), isNotNull, reason: '$key has no descriptor');
+      }
+      expect(kEaTuningFields, hasLength(fromEa.length));
+    });
+
+    test('clamps match the kRescue* consts', () {
+      expect(eaTuningFieldFor('maxCyclesCeiling')!.clamp(40), 20);
+      expect(eaTuningFieldFor('maxCyclesCeiling')!.clamp(0), 1);
+      expect(eaTuningFieldFor('defaultHedgeRatio')!.clamp(2.0), 1.0);
+      expect(eaTuningFieldFor('defaultHedgeRatio')!.clamp(0), 0.01);
+      expect(eaTuningFieldFor('maxLossMoney')!.clamp(-5), 0);
+      expect(eaTuningFieldFor('maxConcurrent')!.clamp(0), 1);
+      expect(eaTuningFieldFor('maxConcurrent')!.clamp(5000), 1000);
+      expect(eaTuningFieldFor('defaultHedgeSlUsd')!.clamp(0), 0.01);
+      expect(eaTuningFieldFor('maxHedgesCeiling')!.clamp(99), 50);
+    });
+
+    test('integer fields clamp to whole numbers', () {
+      expect(eaTuningFieldFor('maxConcurrent')!.clamp(7.6), 8);
+      expect(eaTuningFieldFor('defaultHedgeRatio')!.clamp(0.55), 0.55);
+    });
+
+    test('maxLossMoney applies to new arms only -- tightening an abort closes both legs', () {
+      // The single most important scope in the table: if this were live, an
+      // edit could flatten a running rescue's positions.
+      expect(eaTuningFieldFor('maxLossMoney')!.scope, EaTuningScope.nextArmOnly);
+    });
+
+    test('maxCyclesCeiling is the one downward-only live field', () {
+      expect(eaTuningFieldFor('maxCyclesCeiling')!.scope, EaTuningScope.liveDownwardOnly);
+    });
+
+    test('the pure-refusal ceilings are live', () {
+      expect(eaTuningFieldFor('maxConcurrent')!.scope, EaTuningScope.live);
+      expect(eaTuningFieldFor('maxHedgesCeiling')!.scope, EaTuningScope.live);
+    });
+
+    test('rehedgeUsd is snapshotted, so narrowing it cannot open a hedge mid-rescue', () {
+      expect(eaTuningFieldFor('rehedgeUsd')!.scope, EaTuningScope.nextArmOnly);
+    });
+
+    test('the hedge stop field is labelled as the ATR fallback it actually is', () {
+      // Calling it "the stop distance" would be wrong: the EA derives that
+      // from live ATR and only falls back to this flat figure.
+      final field = eaTuningFieldFor('defaultHedgeSlUsd')!;
+      expect(field.label.toLowerCase(), contains('fallback'));
+      expect(field.helper, contains('ATR'));
+    });
+  });
+}

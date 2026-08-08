@@ -1,3 +1,9 @@
+import 'dart:async';
+
+import 'package:android_app/core/models/bridge_inbound_message.dart';
+import 'package:android_app/core/network/connection_status.dart';
+import 'package:android_app/core/network/websocket_service.dart';
+import 'package:android_app/features/dashboard/providers/dashboard_providers.dart';
 import 'package:android_app/core/settings/feature_flag_catalog.dart';
 import 'package:android_app/core/settings/feature_flags_providers.dart';
 import 'package:android_app/features/main/state/selected_tab_provider.dart';
@@ -8,22 +14,79 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// The Settings tab reaches dashboard state for the EA Tuning section, so a
+/// bare container would try to build the real WebSocketService (and trip over
+/// the unresolved settingsProvider). This stands in with silent streams.
+class _SilentWebSocketService extends WebSocketService {
+  final _status = StreamController<WebSocketConnectionStatus>.broadcast();
+  final _msgs = StreamController<BridgeInboundMessage>.broadcast();
+  final _err = StreamController<String?>.broadcast();
+  final _latency = StreamController<int>.broadcast();
+
+  @override
+  Stream<WebSocketConnectionStatus> get statusStream => _status.stream;
+  @override
+  Stream<BridgeInboundMessage> get messages => _msgs.stream;
+  @override
+  Stream<String?> get errorStream => _err.stream;
+  @override
+  Stream<int> get latencyStream => _latency.stream;
+
+  Future<void> disposeFake() async {
+    await _status.close();
+    await _msgs.close();
+    await _err.close();
+    await _latency.close();
+  }
+}
+
 void main() {
   late ProviderContainer container;
+  late _SilentWebSocketService fakeService;
+  var containerDisposed = false;
+
+  /// Rendering the EA Tuning section builds DashboardNotifier, whose
+  /// 1-second periodic staleness watchdog outlives the widget tree. Tests
+  /// that expand it must dispose the container inside their own body --
+  /// flutter_test asserts no timers are pending before tearDown runs.
+  void disposeContainer() {
+    if (containerDisposed) return;
+    containerDisposed = true;
+    container.dispose();
+  }
 
   setUp(() {
     // FeatureFlagsNotifier loads from SharedPreferences in its constructor,
     // so this must be seeded before the first pump or it throws
     // MissingPluginException.
     SharedPreferences.setMockInitialValues(const {});
-    container = ProviderContainer();
+    fakeService = _SilentWebSocketService();
+    containerDisposed = false;
+    container = ProviderContainer(
+      overrides: [webSocketServiceProvider.overrideWithValue(fakeService)],
+    );
   });
 
-  tearDown(() => container.dispose());
+  tearDown(() async {
+    disposeContainer();
+    await fakeService.disposeFake();
+  });
+
+  /// Bounded pump, for anything that force-expands the EA Tuning section.
+  ///
+  /// That section watches dashboardProvider, whose DashboardNotifier runs a
+  /// 1-second periodic staleness watchdog. pumpAndSettle waits for the timer
+  /// queue to drain, which a periodic timer never does, so it times out --
+  /// pumping a fixed span past the expansion animation instead.
+  Future<void> settle(WidgetTester tester) async {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+  }
 
   Future<void> pump(WidgetTester tester) async {
     await tester.binding.setSurfaceSize(const Size(1000, 2400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
+
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -73,20 +136,22 @@ void main() {
       expect(find.text('Rescue Hedge'), findsNothing);
 
       await tester.enterText(find.byType(TextField), 'rescue');
-      await tester.pumpAndSettle();
+      await settle(tester);
 
       expect(find.text('Rescue Hedge'), findsOneWidget);
+      disposeContainer();
     });
 
     testWidgets('hides sections with no match', (tester) async {
       await pump(tester);
 
       await tester.enterText(find.byType(TextField), 'rescue');
-      await tester.pumpAndSettle();
+      await settle(tester);
 
       expect(find.text('Positions'), findsOneWidget);
       expect(find.text('Activity'), findsNothing);
       expect(find.text('Price ↔ Points Calculator'), findsNothing);
+      disposeContainer();
     });
 
     testWidgets('matches on subtitle text too, not just the title', (tester) async {
@@ -122,12 +187,13 @@ void main() {
       await pump(tester);
 
       await tester.enterText(find.byType(TextField), 'rescue');
-      await tester.pumpAndSettle();
+      await settle(tester);
       await tester.tap(find.byIcon(Icons.clear));
-      await tester.pumpAndSettle();
+      await settle(tester);
 
       expect(find.text('Activity'), findsOneWidget);
       expect(find.text('Structure Map'), findsNothing);
+      disposeContainer();
     });
   });
 

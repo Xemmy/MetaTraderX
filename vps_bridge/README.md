@@ -310,6 +310,28 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     numeric field is re-clamped EA-side regardless: a schema is advice to a well-behaved client, not
     a safety boundary. Requires a hedging account; the EA refuses otherwise with `RESCUE_REJECTED`.
     Single-`accountId` routing only, never `broadcast`.
+  - `SET_EA_CONFIG` (`setEaConfig.schema.ts`) — a `rescue` object required, holding at least one
+    (`minProperties: 1`) of eight optional tuning fields. A runtime override of the EA's Rescue
+    Hedge configuration, so a change no longer means MetaEditor and a recompile.
+
+    It does not set an MQL5 `input` — those are read-only at runtime. The EA seeds a mutable global
+    from each input at startup and reads the global thereafter, so an override lasts until the EA
+    restarts or is recompiled, at which point MT5's Inputs dialog takes over again. The answering
+    `EA_CONFIG` reports `persisted: false` to say so, and `seed` beside `effective` so an override
+    is visible as an override rather than as the EA's own default.
+
+    Note what the schema deliberately **cannot express**, same technique as `RESCUE_HEDGE` above:
+    no `magicOffset` (live hedges carry magics *derived* from it, so a runtime change makes every
+    open leg unrecognisable to the EA — orphaning positions that still carry stops and that nothing
+    will harvest or flatten), no `adoptForeignMagic` (it would widen the app's bulk "Hedge All" onto
+    another EA's positions), no `minSlSpreadMult` (that guard is what stops a repeat of the live
+    `INVALID_STOPS` incident), and no `maxMarginFraction` (G9 — the moment a trader most wants to
+    widen it is the moment they must not). All are still *reported* by `EA_CONFIG`, so the app shows
+    complete effective config rather than only what it may change. Every value is re-clamped EA-side
+    against `const` bounds that are deliberately not inputs, and the EA names anything it did not
+    honour verbatim in `EA_CONFIG.notes`. Single-`accountId` routing only — retuning every connected
+    terminal from one settings screen is not something anyone means to do, and the app's
+    `sendSetEaConfig` has no `broadcast` parameter at all.
   - `MODIFY_GRID` (`modifyGrid.schema.ts`) — `orderId` (the grid's deployId) required, plus at
     least one of `outerSL`, `tp1`, `tp2`, `tp3`, `legVolumes` (an `anyOf`, so a payload naming only
     a grid is refused here rather than costing the EA a full sweep for no change). Edits a live

@@ -25,7 +25,9 @@ import '../../../core/models/message_type.dart';
 import '../../../core/models/modify_grid.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/mtf_structure.dart';
+import '../../../core/models/ea_config.dart';
 import '../../../core/models/rescue_hedge.dart';
+import '../../../core/models/set_ea_config.dart';
 import '../../../core/models/rescue_status.dart';
 import '../../../core/models/reset_zone.dart';
 import '../../../core/models/set_global_breakeven.dart';
@@ -334,6 +336,16 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
           RescueHedgePayload(mode: mode, ticket: ticket).toJson(),
           accountId: state.selectedAccountId,
         ),
+      );
+
+  /// Applies a runtime override of the EA's Rescue Hedge tuning.
+  ///
+  /// Deliberately does NOT update local state: the EA answers with an
+  /// EA_CONFIG echoing this payload's requestId, and that confirmation is
+  /// what the UI settles on. Writing the requested value into state on send
+  /// would show a tuning the EA may have clamped, refused, or never received.
+  bool setEaConfig(SetEaConfigPayload payload) => _sendOrReportDisconnected(
+        () => _webSocketService.sendSetEaConfig(payload.toJson(), accountId: state.selectedAccountId),
       );
 
   /// Arms/disarms the EA's per-position max-age auto-close rule.
@@ -898,6 +910,15 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
               rescues: status.rescues,
               hedgingSupported: status.hedgingSupported,
             ));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.eaConfig:
+        // The EA's own report of its tuning. Replaces wholesale, and is the
+        // ONLY thing that updates it: a SET_EA_CONFIG is never applied
+        // optimistically on send, so what the section shows is always what
+        // the EA last said it was running rather than what we asked for.
+        final config = EaConfigPayload.fromJson(payload);
+        if (config != null) {
+          _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(eaConfig: config));
+        }
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.rescueRejected:
         // Surfaced rather than swallowed: the app's own hedging gate can
         // only be as current as the last ACCOUNT_INFO it saw, so the EA's

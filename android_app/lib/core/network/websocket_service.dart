@@ -178,6 +178,17 @@ class WebSocketService {
     return _sendSigned('RESCUE_HEDGE', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a SET_EA_CONFIG envelope: a runtime override of the
+  /// EA's Rescue Hedge tuning.
+  ///
+  /// Deliberately has no `broadcast` parameter, unlike sendExecuteOrder.
+  /// Retuning every connected terminal's trading behaviour from one settings
+  /// screen is not something anyone means to do, and omitting the parameter
+  /// is the enforcement.
+  bool sendSetEaConfig(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('SET_EA_CONFIG', payloadJson, accountId: accountId);
+  }
+
   /// Signs and sends a SET_TIME_EXIT_RULE envelope.
   bool sendSetTimeExitRule(Map<String, Object?> payloadJson, {String? accountId}) {
     return _sendSigned('SET_TIME_EXIT_RULE', payloadJson, accountId: accountId);

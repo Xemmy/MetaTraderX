@@ -66,6 +66,14 @@ enum MessageType {
   /// current as the last ACCOUNT_INFO it saw.
   rescueRejected('RESCUE_REJECTED'),
 
+  /// The EA's Rescue Hedge tuning as it is actually running
+  /// (RescueHedge.mqh's SendEaConfig), sent on the connect handshake and
+  /// after every accepted SET_EA_CONFIG. Carries `effective` beside `seed`
+  /// so a runtime override is visible as an override, and echoes a write's
+  /// `requestId` -- the Settings tab settles a change on that confirmation,
+  /// never optimistically on send.
+  eaConfig('EA_CONFIG'),
+
   /// Bridge's point-to-point reply to a GET_REGIME_SNAPSHOT request (Smart
   /// Strategy Recommendation Engine) -- unlike every other value here it
   /// isn't an EA broadcast, it answers one request from this app.

@@ -5,9 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/settings/feature_flag_catalog.dart';
 import '../../../core/settings/feature_flags.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/utils/ea_config_clamps.dart';
 import '../../../widgets/collapsible_section_card.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 import '../../main/state/selected_tab_provider.dart';
+import '../widgets/ea_tuning_section.dart';
 import '../../onboarding/screens/setup_screen.dart';
 
 /// Settings tab: every option the app exposes, grouped by **which screen it
@@ -54,7 +56,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     final grouped = groupedFlags(query: _query);
     final links = _crossLinks.where((l) => l.matches(_query)).toList();
     final searching = _query.isNotEmpty;
-    final nothingMatched = grouped.isEmpty && links.isEmpty;
+    final nothingMatched = grouped.isEmpty && links.isEmpty && !_eaTuningMatches(_query);
 
     return SafeArea(
       child: Column(
@@ -123,6 +125,18 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                               ),
                           ],
                         ),
+                      if (_eaTuningMatches(_query))
+                        CollapsibleSectionCard(
+                          accent: Colors.deepOrange,
+                          icon: Icons.memory,
+                          title: 'EA Tuning',
+                          subtitle: 'Rescue Hedge settings inside the EA itself',
+                          // Starts collapsed even though it is the newest
+                          // section: it is the only one that writes to a
+                          // live EA, so it should be opened deliberately.
+                          forceExpanded: searching,
+                          children: const [EaTuningSection()],
+                        ),
                       if (links.isNotEmpty)
                         CollapsibleSectionCard(
                           accent: Colors.blueGrey,
@@ -143,6 +157,20 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
           ),
         ],
       ),
+    );
+  }
+
+  /// Whether the EA Tuning section survives the current search.
+  ///
+  /// Matched against the field labels themselves rather than a duplicate
+  /// keyword list, so searching "abort" or "cycles" finds the section that
+  /// actually contains them and the two can never disagree.
+  bool _eaTuningMatches(String query) {
+    if (query.isEmpty) return true;
+    final q = query.toLowerCase();
+    if ('ea tuning rescue hedge'.contains(q)) return true;
+    return kEaTuningFields.any(
+      (f) => f.label.toLowerCase().contains(q) || (f.helper?.toLowerCase().contains(q) ?? false),
     );
   }
 

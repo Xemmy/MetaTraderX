@@ -2,6 +2,7 @@ import 'basket_status.dart';
 import 'blocked_action.dart';
 import 'broker_profile.dart';
 import 'broker_symbol.dart';
+import 'ea_config.dart';
 import 'emergency_halt.dart';
 import 'grid_cycle.dart';
 import 'market_regime.dart';
@@ -60,6 +61,7 @@ class AccountSnapshot {
     this.marginMode,
     this.hedgingSupported,
     this.rescues = const [],
+    this.eaConfig,
     this.lastRescueRejection,
   });
 
@@ -89,6 +91,12 @@ class AccountSnapshot {
 
   /// Every Rescue Hedge currently running on this account.
   final List<RescueEntry> rescues;
+
+  /// The EA's Rescue Hedge tuning as it is actually running, or null until
+  /// the EA has reported it. Null is meaningful and must not be papered
+  /// over with defaults: the Settings tab shows "waiting for the EA" rather
+  /// than inventing values it would then look like it had applied.
+  final EaConfigPayload? eaConfig;
 
   /// The most recent rescue the EA refused, so the reason can be shown
   /// rather than leaving a button that appeared to do nothing.
@@ -271,6 +279,7 @@ class AccountSnapshot {
     String? marginMode,
     bool? hedgingSupported,
     List<RescueEntry>? rescues,
+    EaConfigPayload? eaConfig,
     RescueRejectedPayload? lastRescueRejection,
     double? balance,
     double? equity,
@@ -309,6 +318,7 @@ class AccountSnapshot {
       marginMode: marginMode ?? this.marginMode,
       hedgingSupported: hedgingSupported ?? this.hedgingSupported,
       rescues: rescues ?? this.rescues,
+      eaConfig: eaConfig ?? this.eaConfig,
       lastRescueRejection: lastRescueRejection ?? this.lastRescueRejection,
       balance: balance ?? this.balance,
       equity: equity ?? this.equity,

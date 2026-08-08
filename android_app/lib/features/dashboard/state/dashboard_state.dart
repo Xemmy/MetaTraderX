@@ -2,6 +2,7 @@ import '../../../core/models/account_snapshot.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/broker_profile.dart';
 import '../../../core/models/broker_symbol.dart';
+import '../../../core/models/ea_config.dart';
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/grid_cycle.dart';
 import '../../../core/models/market_regime.dart';
@@ -120,6 +121,10 @@ class DashboardState {
 
   /// The most recent rescue the EA refused, with its reason.
   RescueRejectedPayload? get lastRescueRejection => _selected.lastRescueRejection;
+
+  /// The EA's Rescue Hedge tuning as it is actually running, or null until
+  /// the EA has reported it. Null means "not known yet", never "defaults".
+  EaConfigPayload? get eaConfig => _selected.eaConfig;
 
   /// The running rescue on this position, or null if it has none.
   RescueEntry? rescueForTicket(int ticket) => _selected.rescueForTicket(ticket);

@@ -1,0 +1,196 @@
+/// Mirrors the EA_CONFIG broadcast built by RescueHedge.mqh's SendEaConfig.
+///
+/// The EA's Rescue Hedge tuning as it is *actually running*, which the app
+/// must never guess at: every value shown in the EA Tuning section comes
+/// from here, and a change is only reflected once the EA confirms it.
+///
+/// Parsing is deliberately tolerant of missing `bounds`/`settable`/`notes`.
+/// An EA build older than one of those fields should degrade to read-only
+/// rather than throw -- the section still has something honest to show.
+library;
+
+/// The inclusive bound the EA re-clamps one field against.
+///
+/// Carried on the wire rather than hardcoded app-side so validation tracks
+/// the EA's real limits instead of a copy that can silently drift.
+class EaConfigBound {
+  const EaConfigBound({required this.min, required this.max});
+
+  final double min;
+  final double max;
+
+  static EaConfigBound? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final min = (json['min'] as num?)?.toDouble();
+    final max = (json['max'] as num?)?.toDouble();
+    if (min == null || max == null) return null;
+    return EaConfigBound(min: min, max: max);
+  }
+
+  /// Whether [value] is inside this bound, used to validate before sending.
+  bool contains(double value) => value >= min && value <= max;
+}
+
+/// One snapshot of the rescue tuning -- either what is running
+/// (`effective`) or what MT5's Inputs dialog seeded (`seed`).
+class EaRescueConfigValues {
+  const EaRescueConfigValues({
+    required this.maxConcurrent,
+    required this.defaultHedgeRatio,
+    required this.defaultHedgeSlUsd,
+    required this.defaultHarvest,
+    required this.rehedgeUsd,
+    required this.maxCyclesCeiling,
+    required this.maxHedgesCeiling,
+    required this.maxLossMoney,
+    required this.maxMarginFraction,
+    required this.minSlSpreadMult,
+    required this.submitTimeoutMs,
+    required this.closeTimeoutSec,
+    required this.maxFailedSubmits,
+    required this.magicOffset,
+    required this.adoptForeignMagic,
+  });
+
+  // Settable over the wire.
+  final int maxConcurrent;
+  final double defaultHedgeRatio;
+
+  /// FALLBACK stop distance only. The EA derives the real default from live
+  /// ATR and uses this flat figure only when ATR isn't ready. A UI calling
+  /// this "the stop distance" would be misleading.
+  final double defaultHedgeSlUsd;
+  final double defaultHarvest;
+  final double rehedgeUsd;
+  final int maxCyclesCeiling;
+  final int maxHedgesCeiling;
+  final double maxLossMoney;
+
+  // Reported read-only: compile/restart only. See setEaConfig.schema.ts for
+  // why each is deliberately not settable.
+  final double maxMarginFraction;
+  final double minSlSpreadMult;
+  final int submitTimeoutMs;
+  final int closeTimeoutSec;
+  final int maxFailedSubmits;
+  final int magicOffset;
+  final bool adoptForeignMagic;
+
+  static EaRescueConfigValues? fromJson(Object? json) {
+    if (json is! Map) return null;
+    double d(String key) => (json[key] as num?)?.toDouble() ?? 0;
+    int i(String key) => (json[key] as num?)?.toInt() ?? 0;
+    return EaRescueConfigValues(
+      maxConcurrent: i('maxConcurrent'),
+      defaultHedgeRatio: d('defaultHedgeRatio'),
+      defaultHedgeSlUsd: d('defaultHedgeSlUsd'),
+      defaultHarvest: d('defaultHarvest'),
+      rehedgeUsd: d('rehedgeUsd'),
+      maxCyclesCeiling: i('maxCyclesCeiling'),
+      maxHedgesCeiling: i('maxHedgesCeiling'),
+      maxLossMoney: d('maxLossMoney'),
+      maxMarginFraction: d('maxMarginFraction'),
+      minSlSpreadMult: d('minSlSpreadMult'),
+      submitTimeoutMs: i('submitTimeoutMs'),
+      closeTimeoutSec: i('closeTimeoutSec'),
+      maxFailedSubmits: i('maxFailedSubmits'),
+      magicOffset: i('magicOffset'),
+      adoptForeignMagic: json['adoptForeignMagic'] == true,
+    );
+  }
+
+  /// Reads one settable field by its wire key, so the UI can drive rows from
+  /// [EaConfigPayload.settable] rather than a second hardcoded list that
+  /// could disagree with the EA about what exists.
+  double? valueFor(String key) => switch (key) {
+        'maxConcurrent' => maxConcurrent.toDouble(),
+        'defaultHedgeRatio' => defaultHedgeRatio,
+        'defaultHedgeSlUsd' => defaultHedgeSlUsd,
+        'defaultHarvest' => defaultHarvest,
+        'rehedgeUsd' => rehedgeUsd,
+        'maxCyclesCeiling' => maxCyclesCeiling.toDouble(),
+        'maxHedgesCeiling' => maxHedgesCeiling.toDouble(),
+        'maxLossMoney' => maxLossMoney,
+        _ => null,
+      };
+}
+
+class EaConfigPayload {
+  const EaConfigPayload({
+    required this.effective,
+    required this.seed,
+    required this.settable,
+    required this.bounds,
+    required this.activeRescues,
+    required this.persisted,
+    required this.timestamp,
+    this.requestId,
+    this.notes = const [],
+  });
+
+  /// What the EA is running right now.
+  final EaRescueConfigValues effective;
+
+  /// The OnInit-clamped values from MT5's Inputs dialog. Where this differs
+  /// from [effective] a runtime override is in force -- which is what the
+  /// UI labels as overridden, and what "revert" restores.
+  final EaRescueConfigValues seed;
+
+  /// Wire keys this EA build accepts a change to. Empty means read-only,
+  /// which is how an older build degrades.
+  final List<String> settable;
+  final Map<String, EaConfigBound> bounds;
+
+  /// How many rescues are running, so the UI can say what a change won't affect.
+  final int activeRescues;
+
+  /// False today: overrides live in the EA's RAM and a restart reverts to
+  /// the Inputs dialog. Carried explicitly so the UI states the EA's fact.
+  final bool persisted;
+
+  /// Echoed only when answering a SET_EA_CONFIG, so a pending write settles
+  /// on its own confirmation rather than on any later frame.
+  final String? requestId;
+
+  /// Values the EA did not honour verbatim, e.g. "maxCyclesCeiling 40 clamped to 20".
+  final List<String> notes;
+  final int timestamp;
+
+  bool isOverridden(String key) {
+    final now = effective.valueFor(key);
+    final was = seed.valueFor(key);
+    if (now == null || was == null) return false;
+    return now != was;
+  }
+
+  bool isSettable(String key) => settable.contains(key);
+
+  static EaConfigPayload? fromJson(Map<String, dynamic> json) {
+    final rescue = json['rescue'];
+    if (rescue is! Map) return null;
+    final effective = EaRescueConfigValues.fromJson(rescue['effective']);
+    final seed = EaRescueConfigValues.fromJson(rescue['seed']);
+    if (effective == null || seed == null) return null;
+
+    final bounds = <String, EaConfigBound>{};
+    final rawBounds = rescue['bounds'];
+    if (rawBounds is Map) {
+      rawBounds.forEach((key, value) {
+        final bound = EaConfigBound.fromJson(value);
+        if (bound != null) bounds[key.toString()] = bound;
+      });
+    }
+
+    return EaConfigPayload(
+      effective: effective,
+      seed: seed,
+      settable: (rescue['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+      bounds: bounds,
+      activeRescues: (json['activeRescues'] as num?)?.toInt() ?? 0,
+      persisted: json['persisted'] == true,
+      requestId: json['requestId'] as String?,
+      notes: (json['notes'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+      timestamp: (json['timestamp'] as num?)?.toInt() ?? 0,
+    );
+  }
+}

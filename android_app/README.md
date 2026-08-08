@@ -148,7 +148,44 @@ accordions, where a fully collapsed screen reads as a broken menu.
 - **Reset all to defaults** restores `const FeatureFlags()`, which means
   Rescue Hedge and Trade Copier Broadcast go back *off* -- reset is the
   shipped state, not everything-on. It deliberately does not touch connection
-  settings, presets or the watchlist.
+  settings, presets or the watchlist. It also does not touch **EA Tuning**: a
+  settings reset that silently retuned a live EA is exactly what CLAUDE.md's
+  "no destructive assumptions" rule is about.
+
+### EA Tuning (`SET_EA_CONFIG` / `EA_CONFIG`)
+
+The Rescue Hedge parameters inside the EA itself, editable from the app --
+previously they existed only in MT5's Inputs dialog, so changing one meant
+MetaEditor, a recompile and a re-attach.
+
+This is the **only remote section** on a screen of otherwise local settings,
+and `ea_tuning_section.dart` is built around that difference:
+
+- **Values are only ever what the EA last reported.** Nothing is applied
+  optimistically. Edits collect in a local draft, go nowhere until Apply is
+  confirmed, and settle only when an `EA_CONFIG` comes back carrying that
+  write's `requestId` -- matching on the id matters, because the EA also
+  broadcasts unprompted on its connect handshake and settling on that would
+  clear a write that never landed. If nothing confirms within 10s it says so
+  and *keeps* the draft rather than implying the change took.
+- **Four honest states**: not connected (last-known values, nothing editable),
+  waiting for the EA, "this EA build does not report its configuration"
+  after a 15s grace period, and loaded. It never invents defaults to fill the
+  gap -- that would look like the EA is running numbers nobody confirmed.
+- **Every row says whether it reaches running rescues.** `applies now` for the
+  ceilings that can only ever refuse a future hedge, `now, if lowered` for the
+  cycle budget, `next rescue only` for everything else -- most importantly the
+  abort limit, since tightening one closes both legs of a rescue. That is the
+  visible half of the EA's invariant that *a live tuning change may refuse a
+  future action but never close or open a position*, and it is on each row
+  rather than buried in a help sheet because guessing it wrong costs money.
+- **Validation uses the EA's own bounds** from the `EA_CONFIG` frame, falling
+  back to the mirrored copy in `core/utils/ea_config_clamps.dart` only when a
+  frame omits them -- so a newer EA with different limits is respected without
+  an app update. Anything the EA clamps anyway comes back in `notes` and is
+  shown, not swallowed.
+- The confirm dialog names each change old → new, how many rescues are running
+  and what they will keep, and that the override reverts when the EA restarts.
 
 ## Background connection keep-alive
 

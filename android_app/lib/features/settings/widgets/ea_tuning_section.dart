@@ -1,0 +1,602 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/models/ea_config.dart';
+import '../../../core/models/set_ea_config.dart';
+import '../../../core/network/connection_status.dart';
+import '../../../core/utils/ea_config_clamps.dart';
+import '../../dashboard/providers/dashboard_providers.dart';
+import '../../dashboard/widgets/feature_info_icon.dart';
+
+/// The Settings tab's EA Tuning section: the EA's Rescue Hedge parameters,
+/// read from and written to the live EA.
+///
+/// This is the only REMOTE section on a screen of otherwise local settings,
+/// and it has to be honest about that. Everything else here is a local
+/// preference that takes effect the instant it is tapped; these values live
+/// in another process on another machine, may be clamped on arrival, and may
+/// not arrive at all. So:
+///
+///  - values are only ever what the EA last reported, never what we asked for
+///  - edits collect in a local draft and go nowhere until Apply is confirmed
+///  - a write settles only when an EA_CONFIG comes back carrying its
+///    requestId. Nothing is applied optimistically -- showing a value the EA
+///    clamped, refused, or never received is worse than showing the old one.
+class EaTuningSection extends ConsumerStatefulWidget {
+  const EaTuningSection({super.key});
+
+  @override
+  ConsumerState<EaTuningSection> createState() => _EaTuningSectionState();
+}
+
+class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
+  /// Edited-but-unsent values, keyed by wire name.
+  final Map<String, double> _draft = {};
+
+  /// The requestId of the write we are waiting on, or null when idle.
+  String? _pendingRequestId;
+  Timer? _pendingTimeout;
+  bool _timedOut = false;
+
+  /// Set once we have been connected long enough that an EA which was going
+  /// to report its config would have done so.
+  bool _configTimedOut = false;
+  Timer? _configTimer;
+
+  static const _waitForConfig = Duration(seconds: 15);
+  static const _waitForWrite = Duration(seconds: 10);
+
+  @override
+  void dispose() {
+    _pendingTimeout?.cancel();
+    _configTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startConfigTimerIfNeeded(bool connected, bool haveConfig) {
+    if (!connected || haveConfig) {
+      _configTimer?.cancel();
+      _configTimer = null;
+      if (_configTimedOut) {
+        // Reset so a later disconnect/reconnect gets a fresh grace period
+        // rather than staying stuck on "older build".
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() => _configTimedOut = false);
+        });
+      }
+      return;
+    }
+    _configTimer ??= Timer(_waitForConfig, () {
+      if (mounted) setState(() => _configTimedOut = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(dashboardProvider);
+    final connected = state.connectionStatus == WebSocketConnectionStatus.connected;
+    final config = state.eaConfig;
+
+    _startConfigTimerIfNeeded(connected, config != null);
+
+    // A confirmation for the write we are waiting on settles it. Matching on
+    // requestId matters: the EA also broadcasts EA_CONFIG unprompted on its
+    // connect handshake, and settling on that would clear a pending write
+    // that never actually landed.
+    if (_pendingRequestId != null && config?.requestId == _pendingRequestId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          _pendingRequestId = null;
+          _timedOut = false;
+          _draft.clear();
+        });
+      });
+    }
+
+    if (config == null) {
+      return _StatusNote(
+        icon: connected ? Icons.hourglass_empty : Icons.cloud_off,
+        message: !connected
+            ? 'Not connected — the EA reports its tuning once the bridge is up.'
+            : _configTimedOut
+                ? 'This EA build does not report its configuration. Update mt5_ea/, recompile and '
+                    're-attach it to tune from here. Until then these values live in MT5\'s Inputs '
+                    'dialog only.'
+                : 'Waiting for the EA to report its configuration…',
+      );
+    }
+
+    final readOnly = !connected || config.settable.isEmpty;
+    final rows = <Widget>[];
+    for (final field in kEaTuningFields) {
+      if (!config.isSettable(field.key) && config.settable.isNotEmpty) continue;
+      rows.add(_TuningRow(
+        field: field,
+        config: config,
+        draftValue: _draft[field.key],
+        enabled: !readOnly && _pendingRequestId == null,
+        onEdit: () => _editField(field, config),
+      ));
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _Preamble(config: config, connected: connected),
+        const SizedBox(height: 4),
+        ...rows,
+        if (config.notes.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          for (final note in config.notes)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.info_outline, size: 14),
+                const SizedBox(width: 6),
+                Expanded(child: Text(note, style: Theme.of(context).textTheme.bodySmall)),
+              ],
+            ),
+        ],
+        if (_pendingRequestId != null) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _timedOut
+                      ? 'The EA has not confirmed. The values above are the last it reported.'
+                      : 'Applying…',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ],
+          ),
+        ],
+        if (_draft.isNotEmpty && _pendingRequestId == null) ...[
+          const Divider(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${_draft.length} change${_draft.length == 1 ? '' : 's'} pending',
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextButton(
+                onPressed: () => setState(_draft.clear),
+                child: const Text('Discard'),
+              ),
+              const SizedBox(width: 4),
+              FilledButton(
+                onPressed: () => _confirmApply(config),
+                child: const Text('Apply'),
+              ),
+            ],
+          ),
+        ],
+        if (_anyOverridden(config) && _draft.isEmpty && _pendingRequestId == null) ...[
+          const SizedBox(height: 4),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.restore, size: 16),
+              label: const Text('Revert to the EA\'s own defaults'),
+              onPressed: readOnly ? null : () => _revert(config),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  bool _anyOverridden(EaConfigPayload config) =>
+      kEaTuningFields.any((f) => config.isSettable(f.key) && config.isOverridden(f.key));
+
+  /// The bound to validate against: the EA's own if it sent one, otherwise
+  /// the mirrored fallback. Preferring the EA's means a newer EA with
+  /// different limits is respected without an app update.
+  ({double min, double max}) _boundsFor(EaTuningField field, EaConfigPayload config) {
+    final fromEa = config.bounds[field.key];
+    if (fromEa != null) return (min: fromEa.min, max: fromEa.max);
+    return (min: field.min, max: field.max);
+  }
+
+  Future<void> _editField(EaTuningField field, EaConfigPayload config) async {
+    final bounds = _boundsFor(field, config);
+    final current = _draft[field.key] ?? config.effective.valueFor(field.key) ?? 0;
+    final controller = TextEditingController(text: formatEaTuningValue(field.key, current));
+
+    final result = await showDialog<double>(
+      context: context,
+      builder: (dialogContext) {
+        String? error;
+        return StatefulBuilder(
+          builder: (builderContext, setDialogState) => AlertDialog(
+            title: Text(field.label),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (field.helper != null) ...[
+                  Text(field.helper!, style: Theme.of(builderContext).textTheme.bodySmall),
+                  const SizedBox(height: 12),
+                ],
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: 'Value',
+                    helperText: 'Allowed: ${formatEaTuningValue(field.key, bounds.min)}'
+                        ' – ${formatEaTuningValue(field.key, bounds.max)}',
+                    errorText: error,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _ScopeChip(scope: field.scope, activeRescues: config.activeRescues),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final parsed = double.tryParse(controller.text.trim());
+                  if (parsed == null) {
+                    setDialogState(() => error = 'Enter a number');
+                    return;
+                  }
+                  if (parsed < bounds.min || parsed > bounds.max) {
+                    setDialogState(() => error =
+                        'Must be between ${formatEaTuningValue(field.key, bounds.min)} and '
+                        '${formatEaTuningValue(field.key, bounds.max)}');
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop(field.isInteger ? parsed.roundToDouble() : parsed);
+                },
+                child: const Text('Set'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    if (result == null) return;
+    final live = config.effective.valueFor(field.key);
+    setState(() {
+      // Setting a value back to what the EA already runs is not a change.
+      if (live != null && result == live) {
+        _draft.remove(field.key);
+      } else {
+        _draft[field.key] = result;
+      }
+    });
+  }
+
+  Future<void> _confirmApply(EaConfigPayload config) async {
+    final changes = _draft.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    final touchesRunning = changes.any((e) {
+      final field = eaTuningFieldFor(e.key);
+      if (field == null) return false;
+      if (field.scope == EaTuningScope.live) return true;
+      // Downward-only: it reaches running rescues only when lowered.
+      final live = config.effective.valueFor(e.key);
+      return field.scope == EaTuningScope.liveDownwardOnly && live != null && e.value < live;
+    });
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        return AlertDialog(
+          title: const Text('Apply EA tuning?'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final entry in changes)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text.rich(
+                      TextSpan(children: [
+                        TextSpan(
+                          text: '${eaTuningFieldFor(entry.key)?.label ?? entry.key}\n',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        TextSpan(
+                          text: formatEaTuningValue(
+                            entry.key,
+                            config.effective.valueFor(entry.key) ?? 0,
+                          ),
+                        ),
+                        const TextSpan(text: '  →  '),
+                        TextSpan(
+                          text: formatEaTuningValue(entry.key, entry.value),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ]),
+                    ),
+                  ),
+                const Divider(height: 20),
+                Text(
+                  config.activeRescues == 0
+                      ? 'No rescues are running, so this applies to every rescue from now on.'
+                      : touchesRunning
+                          ? 'Applies to rescues armed from now on. Some of these also tighten the '
+                              '${config.activeRescues} rescue(s) running now — a live change can only '
+                              'ever refuse a further hedge, never close a position.'
+                          : 'Applies to rescues armed from now on. The ${config.activeRescues} '
+                              'rescue(s) running now keep the settings they were armed with.',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Lasts until the EA restarts or is recompiled — then MT5\'s Inputs dialog takes '
+                  'over again. To make a change permanent, edit the input there.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Apply')),
+          ],
+        );
+      },
+    );
+    if (confirmed != true) return;
+
+    final requestId = 'cfg-${DateTime.now().microsecondsSinceEpoch}';
+    final payload = SetEaConfigPayload.fromDraft(
+      Map<String, double>.from(_draft),
+      requestId: requestId,
+      settable: config.settable,
+    );
+    if (payload.isEmpty) return;
+
+    final sent = ref.read(dashboardProvider.notifier).setEaConfig(payload);
+    if (!sent) return;
+
+    setState(() {
+      _pendingRequestId = requestId;
+      _timedOut = false;
+    });
+    _pendingTimeout?.cancel();
+    _pendingTimeout = Timer(_waitForWrite, () {
+      // Deliberately keeps the draft: the trader's intent is still valid and
+      // the EA may simply be unreachable. Clearing it would lose their edit
+      // and imply the change landed.
+      if (mounted) setState(() => _timedOut = true);
+    });
+  }
+
+  Future<void> _revert(EaConfigPayload config) async {
+    final draft = <String, double>{};
+    for (final field in kEaTuningFields) {
+      if (!config.isSettable(field.key) || !config.isOverridden(field.key)) continue;
+      final seed = config.seed.valueFor(field.key);
+      if (seed != null) draft[field.key] = seed;
+    }
+    if (draft.isEmpty) return;
+    setState(() => _draft.addAll(draft));
+    await _confirmApply(config);
+  }
+}
+
+class _Preamble extends StatelessWidget {
+  const _Preamble({required this.config, required this.connected});
+
+  final EaConfigPayload config;
+  final bool connected;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Text(
+            !connected
+                ? 'Not connected — showing the values the EA last reported.'
+                : config.settable.isEmpty
+                    ? 'This EA build reports its tuning but does not accept changes. Update and '
+                        'recompile mt5_ea/ to edit from here.'
+                    : 'Read from the EA. Changes last until it restarts, then MT5\'s Inputs dialog '
+                        'takes over again.',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+          ),
+        ),
+        const SizedBox(width: 6),
+        const FeatureInfoIcon(
+          title: 'EA Tuning',
+          explanation:
+              'These are the Rescue Hedge settings inside the EA itself, not app preferences. '
+              'Before this existed, changing one meant opening MetaEditor, editing an input, '
+              'recompiling and re-attaching the EA.\n\n'
+              'MQL5 will not let a running program change its own inputs, so the EA seeds a '
+              'working copy from each input when it starts and uses that. A change here rewrites '
+              'the working copy — MT5\'s Inputs dialog still shows the original, and restarting '
+              'or recompiling the EA goes back to it. That is deliberate: an override that '
+              'survived a restart while being invisible in the terminal would eventually have '
+              'someone reading one number and running another.\n\n'
+              'A change applies to rescues armed AFTER it. Rescues already running keep what they '
+              'were armed with, with one exception: limits that can only ever REFUSE something — '
+              'the concurrency and hedge ceilings, and lowering the cycle budget — take effect at '
+              'once, because refusing a future hedge cannot hurt a position that is already open. '
+              'Nothing here can close a position.',
+          example: 'Abort at -50 -> -25, with 2 rescues running:\n'
+              '  those 2 keep aborting at -50\n'
+              '  the next rescue you arm aborts at -25\n'
+              'Restart the EA -> both go back to the Inputs value.',
+        ),
+      ],
+    );
+  }
+}
+
+class _TuningRow extends StatelessWidget {
+  const _TuningRow({
+    required this.field,
+    required this.config,
+    required this.draftValue,
+    required this.enabled,
+    required this.onEdit,
+  });
+
+  final EaTuningField field;
+  final EaConfigPayload config;
+  final double? draftValue;
+  final bool enabled;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final live = config.effective.valueFor(field.key) ?? 0;
+    final overridden = config.isOverridden(field.key);
+    final pending = draftValue != null;
+
+    return InkWell(
+      onTap: enabled ? onEdit : null,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(field.label, style: theme.textTheme.bodyLarge),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      _ScopeChip(scope: field.scope, activeRescues: config.activeRescues, dense: true),
+                      if (overridden) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          'default ${formatEaTuningValue(field.key, config.seed.valueFor(field.key) ?? 0)}',
+                          style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            if (pending)
+              Text.rich(
+                TextSpan(children: [
+                  TextSpan(
+                    text: formatEaTuningValue(field.key, live),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      decoration: TextDecoration.lineThrough,
+                      color: theme.colorScheme.outline,
+                    ),
+                  ),
+                  const TextSpan(text: '  '),
+                  TextSpan(
+                    text: formatEaTuningValue(field.key, draftValue!),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                ]),
+              )
+            else
+              Text(
+                formatEaTuningValue(field.key, live),
+                style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+              ),
+            if (enabled) const Icon(Icons.chevron_right, size: 18),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Says whether a change reaches rescues that are already running. The
+/// distinction is the visible half of the EA's "refuse, never close" rule,
+/// and guessing it wrong costs money -- so it is on every row, not buried in
+/// a help sheet.
+class _ScopeChip extends StatelessWidget {
+  const _ScopeChip({required this.scope, required this.activeRescues, this.dense = false});
+
+  final EaTuningScope scope;
+  final int activeRescues;
+  final bool dense;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final (label, color) = switch (scope) {
+      EaTuningScope.live => ('applies now', Colors.teal),
+      EaTuningScope.liveDownwardOnly => ('now, if lowered', Colors.teal),
+      EaTuningScope.nextArmOnly => ('next rescue only', theme.colorScheme.outline),
+    };
+    final text = dense || activeRescues == 0 ? label : '$label · $activeRescues running';
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: dense ? 6 : 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        text,
+        style: theme.textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+}
+
+class _StatusNote extends StatelessWidget {
+  const _StatusNote({required this.icon, required this.message});
+
+  final IconData icon;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: theme.colorScheme.outline),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
