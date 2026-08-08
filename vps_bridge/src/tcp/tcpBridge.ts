@@ -12,6 +12,24 @@ export type TerminalDisconnectedHandler = (accountId: string) => void;
 const RECONNECT_BASE_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 15000;
 
+/**
+ * Hard ceiling on one terminal's unparsed read buffer.
+ *
+ * Messages are newline-delimited, so a peer that never sends a newline would
+ * otherwise grow this string until the process dies -- taking every other
+ * connected terminal's routing down with it. Comfortably above the largest
+ * real frame: a MARKET_WATCH_SYMBOLS export of a few thousand symbol names is
+ * still well under 100 KB.
+ */
+const MAX_LINE_BUFFER_BYTES = 1_000_000;
+
+/**
+ * How long a freshly accepted socket may stay silent before it must have
+ * completed its INIT handshake. Without this, a connection that opens and
+ * says nothing holds its slot forever.
+ */
+const INIT_HANDSHAKE_TIMEOUT_MS = 30_000;
+
 interface TerminalConnection {
   socket: Socket;
   buffer: string;
@@ -19,6 +37,8 @@ interface TerminalConnection {
   broker?: string;
   /** Cleared on each heartbeat PING, set back on the terminal's PONG reply -- mirrors WsRelayServer's client isAlive tracking. */
   isAlive: boolean;
+  /** Cleared once INIT lands; fires and drops the socket if it never does. See INIT_HANDSHAKE_TIMEOUT_MS. */
+  initTimer?: NodeJS.Timeout;
 }
 
 /**
@@ -69,9 +89,15 @@ export class TcpBridgeServer {
 
   stop(): void {
     this.stopped = true;
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
-    for (const conn of this.activeTerminals.values()) conn.socket.destroy();
+    for (const conn of this.activeTerminals.values()) {
+      if (conn.initTimer) clearTimeout(conn.initTimer);
+      conn.socket.destroy();
+    }
     this.activeTerminals.clear();
     this.server?.close();
   }
@@ -158,8 +184,15 @@ export class TcpBridgeServer {
 
   private scheduleRestart(): void {
     if (this.stopped) return;
+    // A failing listener can emit "error" repeatedly (EADDRINUSE retries, for
+    // one). Overwriting reconnectTimer without clearing it left the earlier
+    // timers running, so several listen() calls would stack up and race to
+    // bind the same port. One restart may be in flight at a time.
+    if (this.reconnectTimer) return;
+
     this.server?.close();
     this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined;
       this.reconnectDelay = Math.min(this.reconnectDelay * 2, RECONNECT_MAX_DELAY_MS);
       this.listen();
     }, this.reconnectDelay);
@@ -187,9 +220,21 @@ export class TcpBridgeServer {
       remotePort: socket.remotePort,
     });
 
+    conn.initTimer = setTimeout(() => {
+      if (conn.accountId) return;
+      logger.warn("Dropping EA socket that never completed the INIT handshake", {
+        remoteAddress: socket.remoteAddress,
+      });
+      socket.destroy();
+    }, INIT_HANDSHAKE_TIMEOUT_MS);
+
     socket.on("data", (chunk) => this.handleData(conn, chunk));
 
     socket.on("close", () => {
+      if (conn.initTimer) {
+        clearTimeout(conn.initTimer);
+        conn.initTimer = undefined;
+      }
       if (conn.accountId) {
         const current = this.activeTerminals.get(conn.accountId);
         if (current?.socket === socket) {
@@ -209,6 +254,22 @@ export class TcpBridgeServer {
 
   private handleData(conn: TerminalConnection, chunk: Buffer): void {
     conn.buffer += chunk.toString("utf8");
+
+    // A peer streaming data with no newline in it would otherwise grow this
+    // buffer without limit and take the whole bridge -- and therefore every
+    // other terminal's routing -- down with it. Nothing legitimate reaches
+    // this size, so the connection is unrecoverable rather than merely
+    // behind: drop it and let the EA's own reconnect loop start clean.
+    if (conn.buffer.length > MAX_LINE_BUFFER_BYTES) {
+      logger.error("Dropping EA connection: unparsed buffer exceeded the maximum line size", {
+        accountId: conn.accountId,
+        bufferedBytes: conn.buffer.length,
+      });
+      conn.buffer = "";
+      conn.socket.destroy();
+      return;
+    }
+
     let newlineIndex: number;
     while ((newlineIndex = conn.buffer.indexOf("\n")) >= 0) {
       const line = conn.buffer.slice(0, newlineIndex).trim();
@@ -253,6 +314,10 @@ export class TcpBridgeServer {
 
     conn.accountId = accountId;
     conn.broker = init.broker;
+    if (conn.initTimer) {
+      clearTimeout(conn.initTimer);
+      conn.initTimer = undefined;
+    }
     this.activeTerminals.set(accountId, conn);
     logger.info("EA terminal authenticated", { accountId, broker: init.broker });
     this.connectedHandler?.(accountId, init.broker);

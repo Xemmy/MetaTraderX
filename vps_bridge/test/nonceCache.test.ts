@@ -19,6 +19,42 @@ describe("NonceCache", () => {
     expect(cache.has("n1", 1000 + 3000)).toBe(false);
   });
 
+  it("retains a nonce across the whole signature-acceptance window", () => {
+    // The bridge accepts any envelope whose age is within +/- maxSkewMs, so
+    // the window a signature stays valid for is 2 * maxSkewMs wide. Retention
+    // has to span it end to end, or an envelope that arrived early (client
+    // clock running fast) loses its nonce while its signature is still good
+    // and replays. See WsRelayServer's nonceCache construction.
+    const maxSkewMs = 3000;
+    const cache = new NonceCache(maxSkewMs * 2 + 1000);
+
+    // Envelope stamped T=10_000, arriving at the earliest accepted moment.
+    const firstSeenAt = 10_000 - maxSkewMs;
+    cache.add("replayed", firstSeenAt);
+
+    // The latest moment that same signature is still accepted.
+    const lastAcceptedAt = 10_000 + maxSkewMs;
+    expect(cache.has("replayed", lastAcceptedAt)).toBe(true);
+  });
+
+  it("prunes in expiry order without dropping newer entries", () => {
+    const cache = new NonceCache(3000);
+    cache.add("old", 1000);
+    cache.add("new", 3000);
+
+    // "old" has expired, "new" has not; pruning must stop at "new".
+    expect(cache.has("old", 4500)).toBe(false);
+    expect(cache.has("new", 4500)).toBe(true);
+  });
+
+  it("re-adding a nonce refreshes its expiry", () => {
+    const cache = new NonceCache(3000);
+    cache.add("n1", 1000);
+    cache.add("n1", 2000);
+    expect(cache.has("n1", 4500)).toBe(true);
+    expect(cache.has("n1", 5000)).toBe(false);
+  });
+
   it("still treats a nonce as seen right up to the boundary", () => {
     const cache = new NonceCache(3000);
     cache.add("n1", 1000);

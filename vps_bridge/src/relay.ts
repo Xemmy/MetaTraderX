@@ -76,10 +76,18 @@ export const forwardedToEa: MessageType[] = [
  */
 
 export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): void {
+  // Lets the WSS side resolve an omitted accountId to the same terminal this
+  // file would route to, so the pre-trade guards read the telemetry of the
+  // account that is actually about to receive the order. See
+  // WsRelayServer.resolveGuardAccountId.
+  wsServer.onConnectedAccounts(() => tcpBridge.listAccountIds());
+
   wsServer.onMessage((type, payload, meta) => {
     if (!forwardedToEa.includes(type)) {
       logger.debug("Received message not forwarded to EA", { type, clientId: meta.clientId });
-      return;
+      // Not a delivery failure: these types are answered by the bridge
+      // itself, so there is nothing to report as undeliverable.
+      return { delivered: true };
     }
 
     // tVpsReceivedMs is Phase 7's t_vps_received hop -- the EA reads it (and
@@ -105,22 +113,35 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
         if (tcpBridge.sendToAccount(targetAccountId, buildMessage(targetAccountId))) count++;
       }
       logger.info(`Broadcast ${type} to ${count} terminal(s) (Trade Copier)`, { clientId: meta.clientId });
-      return;
+      // A Trade Copier fan-out that reached nobody is still a failed command:
+      // the trader asked for this order on every terminal and got it on none.
+      return count > 0
+        ? { delivered: true }
+        : { delivered: false, reason: "No MT5 terminal is connected to broadcast to" };
     }
 
     const accountId = meta.accountId ?? resolveImplicitAccountId(tcpBridge);
     if (!accountId) {
+      const connectedTerminals = tcpBridge.listAccountIds();
       logger.error(`Failed to deliver ${type}: no accountId given and multiple/no terminals connected`, {
         clientId: meta.clientId,
-        connectedTerminals: tcpBridge.listAccountIds(),
+        connectedTerminals,
       });
-      return;
+      return {
+        delivered: false,
+        reason:
+          connectedTerminals.length === 0
+            ? "No MT5 terminal is connected"
+            : "Several terminals are connected and the command did not name an accountId",
+      };
     }
 
     const delivered = tcpBridge.sendToAccount(accountId, buildMessage(accountId));
     if (!delivered) {
       logger.error(`Failed to deliver ${type}: terminal ${accountId} not connected`, { clientId: meta.clientId });
+      return { delivered: false, reason: `MT5 terminal ${accountId} is not connected` };
     }
+    return { delivered: true };
   });
 
   tcpBridge.onMessage((accountId, message) => {

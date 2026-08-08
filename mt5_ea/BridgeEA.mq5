@@ -368,6 +368,12 @@ bool   g_watchdogTripped  = false; // latched per outage so a sustained silence 
 //--- Account Capital Protection hard equity kill-switch (see CheckEquityKillSwitch) ------
 double g_peakEquity     = 0.0;   // this session's high-water mark for ACCOUNT_EQUITY
 bool   g_emergencyHalt  = false; // latched true once tripped; cleared only by an EA restart (OnInit) or RESET_SAFETY_LOCKOUT
+// Throttle for SweepResidualHaltExposure's retry pass. The halt is checked on
+// every tick and every timer, but re-issuing cancels/closes at that rate would
+// spam the trade server with duplicates for orders already in flight; one pass
+// every few seconds is enough to converge while a broker refuses.
+uint   g_lastHaltSweepTick = 0;
+const int kHaltSweepIntervalMs = 5000;
 // The enforced kill-switch ceiling: InpMaxAccountDrawdownPercent clamped into
 // [kMinDrawdownPercent, kMaxDrawdownPercentCeiling] by OnInit. Always read
 // this, never the raw input.
@@ -730,6 +736,19 @@ void OnTick()
 
 void OnTimer()
 {
+   // Account Capital Protection, evaluated here as well as in OnTick.
+   //
+   // OnTick only fires when the ATTACHED CHART SYMBOL quotes. Positions are
+   // account-wide (basket bookkeeping, Multi-Symbol Price Streaming, a
+   // rescue adopting a hand-opened position on another instrument), so a
+   // chart symbol whose session has closed -- or an illiquid one, or a feed
+   // stall -- would otherwise silence the 10% peak-equity floor precisely
+   // while other instruments keep moving against the account. Every other
+   // periodic risk task already runs on this timer; this is O(1) (two
+   // AccountInfoDouble reads and a comparison), and the function latches on
+   // g_emergencyHalt so running it from both places cannot double-fire.
+   CheckEquityKillSwitch();
+
    if(!IsTesterMode())
    {
       PollSocket();
@@ -794,13 +813,80 @@ void OnTimer()
 //| are manual acts, matching a hard-stop kill-switch's intent: this is  |
 //| not a rule that quietly re-arms itself on a timer or on recovery.   |
 //+------------------------------------------------------------------+
+
+//+------------------------------------------------------------------+
+//| Re-flattens anything of ours still live while the halt is latched. |
+//|                                                                    |
+//| The trip itself fires exactly one round of CancelAllPendingOrders/ |
+//| CloseAllPositions, and both are best-effort: they submit via       |
+//| OrderSendAsync and count submissions, not confirmations. A broker  |
+//| refusal -- requote, off-quotes, a symbol whose session closed      |
+//| between the trip and the send -- therefore leaves real exposure    |
+//| open behind a latched halt, with the app's Safety Lockout banner   |
+//| implying the account is flat. This converges on actually flat.     |
+//|                                                                    |
+//| Only ever CLOSES; it can never open anything, so running it        |
+//| repeatedly is safe. Throttled to kHaltSweepIntervalMs so orders    |
+//| already in flight aren't re-sent before the server has answered.   |
+//+------------------------------------------------------------------+
+void SweepResidualHaltExposure()
+{
+   uint now = GetTickCount();
+   if(now - g_lastHaltSweepTick < (uint)kHaltSweepIntervalMs)
+      return;
+   g_lastHaltSweepTick = now;
+
+   int residualPendings = 0;
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = OrderGetTicket(i);
+      if(ticket == 0)
+         continue;
+      if(IsOurMagic((long)OrderGetInteger(ORDER_MAGIC)))
+         residualPendings++;
+   }
+
+   int residualPositions = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      if(IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         residualPositions++;
+   }
+
+   if(residualPendings == 0 && residualPositions == 0)
+      return;
+
+   PrintFormat("BridgeEA: EMERGENCY HALT still exposed - retrying flatten of %d pending order(s) and %d position(s)",
+               residualPendings, residualPositions);
+   if(residualPendings > 0)
+      CancelAllPendingOrders();
+   if(residualPositions > 0)
+      CloseAllPositions();
+}
+
 void CheckEquityKillSwitch()
 {
    double equity = AccountInfoDouble(ACCOUNT_EQUITY);
    if(equity > g_peakEquity)
       g_peakEquity = equity;
 
-   if(g_emergencyHalt || g_peakEquity <= 0)
+   if(g_emergencyHalt)
+   {
+      // Already halted, but the flatten is not proven to have finished. The
+      // trip below latches the halt and fires one round of cancels/closes;
+      // if any of those were refused -- requote, market closed, a symbol
+      // whose session had already ended -- the account is still exposed
+      // while the app shows a Safety Lockout banner implying it is flat.
+      // Retry until nothing of ours is left, rather than assuming a single
+      // best-effort pass succeeded.
+      SweepResidualHaltExposure();
+      return;
+   }
+
+   if(g_peakEquity <= 0)
       return;
 
    double equityFloor = g_peakEquity * (1.0 - g_maxDrawdownPercent / 100.0);
@@ -816,8 +902,71 @@ void CheckEquityKillSwitch()
    SendEmergencyHalt("MAX_DRAWDOWN", equity, g_peakEquity, drawdownPercent);
 }
 
+//+------------------------------------------------------------------+
+//| Reports a broker-side refusal of one of our submitted requests.    |
+//|                                                                    |
+//| Called only from the TRADE_TRANSACTION_REQUEST arm of              |
+//| OnTradeTransaction. Scoped to IsOurMagic so another EA's or a      |
+//| hand-placed order's refusal is never attributed to this one, and   |
+//| silent for the success retcodes (DONE/PLACED/DONE_PARTIAL), whose  |
+//| real outcome is reported off the resulting deal instead.           |
+//|                                                                    |
+//| PARTIAL is deliberately not treated as a rejection: it fills, and  |
+//| the DEAL_ADD path reports the filled volume as it normally would.  |
+//+------------------------------------------------------------------+
+void ReportRejectedRequest(const MqlTradeRequest &request, const MqlTradeResult &result)
+{
+   if(result.retcode == TRADE_RETCODE_DONE ||
+      result.retcode == TRADE_RETCODE_PLACED ||
+      result.retcode == TRADE_RETCODE_DONE_PARTIAL)
+      return;
+
+   long magic = (long)request.magic;
+   if(!IsOurMagic(magic))
+      return;
+
+   string label = "";
+   string orderId = ResolveOrderIdForMagic(magic, label);
+   if(StringLen(orderId) == 0)
+   {
+      // The deploy/group this magic belongs to is already gone (retired, or
+      // the refusal outlived it). Still worth the operator log; there is no
+      // orderId for the app to correlate against, so nothing is sent.
+      EALog(StringFormat("BridgeEA: broker rejected an unresolvable request, magic=%I64d retcode=%d comment=%s",
+                          magic, result.retcode, result.comment));
+      return;
+   }
+
+   EALog(StringFormat("BridgeEA: broker rejected %s (%s) - retcode=%d comment=%s",
+                       orderId, label, result.retcode, result.comment));
+
+   // Clear the submit-latency/trace bookkeeping this request reserved, so a
+   // rejected send doesn't leave an entry to be mis-attributed to a later
+   // fill that reuses the same magic (a grid level re-arming, say).
+   TakePendingEntryLatency(magic, GetTickCount());
+   long tMobileSentMs = -1, tVpsReceivedMs = -1, tEaReceivedMs = -1;
+   TakeExecutionTrace(magic, tMobileSentMs, tVpsReceivedMs, tEaReceivedMs);
+
+   SendTradeUpdate(orderId, 0, "REJECTED", request.price, request.volume, label);
+}
+
 void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request, const MqlTradeResult &result)
 {
+   // A broker REFUSAL never produces a deal, so it would never reach the
+   // DEAL_ADD path below and the app would hear nothing at all: the bridge
+   // has already ACKed the command, and the trader is left unable to tell a
+   // rejected order from one that simply hasn't filled yet.
+   //
+   // OrderSendAsync returning true only means the request left the terminal.
+   // The server's verdict arrives here, as TRADE_TRANSACTION_REQUEST with the
+   // real retcode -- this is the only place INVALID_STOPS, NO_MONEY,
+   // MARKET_CLOSED or an off-quotes refusal is observable.
+   if(trans.type == TRADE_TRANSACTION_REQUEST)
+   {
+      ReportRejectedRequest(request, result);
+      return;
+   }
+
    if(trans.type != TRADE_TRANSACTION_DEAL_ADD)
       return;
    if(!HistoryDealSelect(trans.deal))

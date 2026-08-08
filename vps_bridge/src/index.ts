@@ -20,22 +20,45 @@ function main(): void {
   wsServer.start();
   tcpBridge.start();
 
-  const shutdown = (signal: string): void => {
+  /** Bounds how long a shutdown waits on Sentry, so a slow/unreachable DSN can't wedge the exit. */
+  const SENTRY_FLUSH_TIMEOUT_MS = 2000;
+
+  let shuttingDown = false;
+  const shutdown = async (signal: string, exitCode = 0): Promise<void> => {
+    // A second signal (or an exception during teardown) must not re-enter and
+    // double-close sockets already being torn down.
+    if (shuttingDown) return;
+    shuttingDown = true;
+
     logger.info("Shutting down", { signal });
     wsServer.stop();
     tcpBridge.stop();
-    process.exit(0);
+    // Otherwise the exit below discards whatever crash report prompted it --
+    // the reports that matter most are exactly the ones on this path.
+    if (config.sentry.dsn) {
+      await Sentry.flush(SENTRY_FLUSH_TIMEOUT_MS).catch(() => undefined);
+    }
+    process.exit(exitCode);
   };
 
-  process.on("SIGINT", () => shutdown("SIGINT"));
-  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
   process.on("uncaughtException", (err) => {
     logger.error("Uncaught exception", { error: err.message, stack: err.stack });
     Sentry.captureException(err);
+    // Deliberately fatal. Node's default is to terminate here; catching the
+    // exception and carrying on leaves the process in an undefined state --
+    // and this process relays real orders to a live trading account, so
+    // "keep running and hope" is the wrong trade. Close the sockets, flush
+    // the report, exit non-zero, and let the supervisor restart clean.
+    void shutdown("uncaughtException", 1);
   });
+
   process.on("unhandledRejection", (reason) => {
     logger.error("Unhandled rejection", { reason: String(reason) });
     Sentry.captureException(reason);
+    void shutdown("unhandledRejection", 1);
   });
 
   logger.info("vps_bridge started", { wssPort: config.wss.port, tcpPort: config.tcp.port });

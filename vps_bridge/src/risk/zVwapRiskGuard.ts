@@ -22,20 +22,45 @@ export interface ZVwapRiskCheckResult {
  * open on a cold start like every other guard here.
  */
 export class ZVwapConsecutiveLossGuard {
-  private readonly accountByDeployId = new Map<string, string>();
+  /**
+   * How long a registered deployId stays correlatable to its account.
+   *
+   * The registry has to outlive the trade -- a scalp deploy can rest for
+   * hours before it fills and closes -- but not the process. Without an
+   * expiry it grew by one entry per deploy for the lifetime of the bridge
+   * and never shed any, since there is no "this deploy is finished forever"
+   * event on the wire to delete on. A week is far longer than any Z-VWAP
+   * scalp cycle, while still bounding the map.
+   */
+  private static readonly deployRetentionMs = 7 * 24 * 60 * 60 * 1000;
+
+  private readonly accountByDeployId = new Map<string, { accountId: string; atMs: number }>();
   private readonly stateByAccount = new Map<string, { consecutiveLosses: number; blockedDate: string | null }>();
 
   /** Called once a DEPLOY_STRATEGY_Z_VWAP has passed every other check and is about to be forwarded to the EA. */
   registerDeploy(deployId: string, accountId: string): void {
-    this.accountByDeployId.set(deployId, accountId);
+    this.pruneExpiredDeploys();
+    this.accountByDeployId.set(deployId, { accountId, atMs: Date.now() });
+  }
+
+  /**
+   * Drops deploy registrations past [deployRetentionMs]. Called on register
+   * rather than on every close: registration is the only thing that grows
+   * the map, so that is where the growth needs bounding.
+   */
+  private pruneExpiredDeploys(): void {
+    const cutoff = Date.now() - ZVwapConsecutiveLossGuard.deployRetentionMs;
+    for (const [deployId, entry] of this.accountByDeployId) {
+      if (entry.atMs < cutoff) this.accountByDeployId.delete(deployId);
+    }
   }
 
   /** Called on every TRADE_UPDATE CLOSED; no-ops for an orderId that isn't a registered Z-VWAP deploy. */
   recordTradeClosed(orderId: string, netProfit: number): void {
-    const accountId = this.accountByDeployId.get(orderId);
-    if (!accountId) return;
+    const entry = this.accountByDeployId.get(orderId);
+    if (!entry) return;
 
-    const state = this.stateFor(accountId);
+    const state = this.stateFor(entry.accountId);
     if (netProfit < 0) {
       state.consecutiveLosses += 1;
       if (state.consecutiveLosses >= config.risk.maxZVwapConsecutiveLosses) {

@@ -102,7 +102,21 @@ export interface MessageMeta {
   vpsReceivedMs: number;
 }
 
-export type MessageHandler = (type: MessageType, payload: unknown, meta: MessageMeta) => void;
+/**
+ * What became of a command the WSS side accepted and handed on for delivery.
+ *
+ * This exists so the ACK can mean what the app renders it as. The app shows
+ * every ACK as "<TYPE> accepted" order feedback, but the ACK used to be sent
+ * before delivery was even attempted -- so with the EA disconnected, a trader
+ * got a success toast for an order that reached nothing at all.
+ */
+export interface DeliveryResult {
+  delivered: boolean;
+  /** Operator-readable explanation, surfaced to the app on the ERROR frame. */
+  reason?: string;
+}
+
+export type MessageHandler = (type: MessageType, payload: unknown, meta: MessageMeta) => DeliveryResult;
 
 /**
  * Narrows one entry of an EA-originated `unknown[]` (BASKET_STATUS's
@@ -121,14 +135,41 @@ function asRecord(value: unknown): Record<string, unknown> | null {
  */
 export type SymbolRefreshRequester = (accountId: string | undefined) => void;
 
+/**
+ * Reports which MT5 terminals are currently connected, so this side can
+ * resolve an omitted `accountId` exactly the way relay.ts resolves it for
+ * delivery. Wired up in relay.ts; see [WsRelayServer.onConnectedAccounts].
+ */
+export type ConnectedAccountsProvider = () => string[];
+
 export class WsRelayServer {
   private readonly httpsServer: HttpsServer;
   private readonly wss: WebSocketServer;
   private readonly clients = new Map<WebSocket, ClientState>();
-  private readonly nonceCache = new NonceCache(config.hmac.maxSkewMs);
+  /**
+   * Retention must cover the FULL timestamp-acceptance window, which is
+   * `2 * maxSkewMs` wide -- verifySignedEnvelope accepts any envelope whose
+   * age falls in [-maxSkewMs, +maxSkewMs], since a client's clock may run
+   * either fast or slow.
+   *
+   * Retaining only `maxSkewMs` left a real replay hole. An envelope stamped
+   * T that arrives early (at T - maxSkewMs, from a client running fast) has
+   * its nonce evicted at T, while its signature stays valid until
+   * T + maxSkewMs -- so the identical signed EXECUTE_ORDER/DEPLOY replays
+   * and executes a second time. Retention is tied to the window rather than
+   * to the skew so the two can never drift apart again.
+   *
+   * The extra second is not cosmetic. Both window bounds are inclusive
+   * (`age > maxSkewMs` rejects, so `age == maxSkewMs` still passes), and a
+   * nonce is cached fractionally later than the timestamp it was checked
+   * against. Retaining exactly `2 * maxSkewMs` would expire one tick early
+   * at each edge -- a narrower version of the same hole.
+   */
+  private readonly nonceCache = new NonceCache(config.hmac.maxSkewMs * 2 + 1000);
   private heartbeatTimer?: NodeJS.Timeout;
   private messageHandler?: MessageHandler;
   private symbolRefreshRequester?: SymbolRefreshRequester;
+  private connectedAccountsProvider?: ConnectedAccountsProvider;
 
   /**
    * The EA only sends ACCOUNT_INFO once, right when it connects (and again
@@ -308,6 +349,42 @@ export class WsRelayServer {
    */
   onSymbolRefreshRequest(handler: SymbolRefreshRequester): void {
     this.symbolRefreshRequester = handler;
+  }
+
+  /**
+   * Registers how to list the currently connected terminals, so an omitted
+   * `accountId` can be resolved to the same terminal relay.ts will actually
+   * deliver to -- see [resolveGuardAccountId].
+   */
+  onConnectedAccounts(provider: ConnectedAccountsProvider): void {
+    this.connectedAccountsProvider = provider;
+  }
+
+  /**
+   * The account a command is really about, for the purpose of reading its
+   * cached balance/tick/regime in the pre-trade guards below.
+   *
+   * relay.ts already routes a command with no `accountId` to the single
+   * connected terminal (resolveImplicitAccountId), because single-account
+   * setups have no reason to name one. The guards did NOT mirror that: they
+   * read `accountId ? cache.get(accountId) : undefined` and every guard
+   * fails open on undefined. So an unaddressed command was delivered and
+   * executed with the drawdown, daily-loss, slippage, grid-risk and margin
+   * checks all silently skipped.
+   *
+   * That is reachable in normal use, not just in exotic setups: the app's
+   * `selectedAccountId` stays null until the first ACCOUNT_INFO lands, and
+   * the Execution tab is usable before then.
+   *
+   * Resolution deliberately matches relay.ts's rule exactly -- exactly one
+   * terminal, or nothing. Guarding a different account than the one about to
+   * receive the order would be worse than not guarding at all, so this
+   * refuses to guess whenever delivery would also refuse to.
+   */
+  private resolveGuardAccountId(explicit: string | undefined): string | undefined {
+    if (explicit !== undefined) return explicit;
+    const ids = this.connectedAccountsProvider?.() ?? [];
+    return ids.length === 1 ? ids[0] : undefined;
   }
 
   /**
@@ -770,8 +847,21 @@ export class WsRelayServer {
     }
 
     const broadcast = envelope.broadcast === true;
+    /** Routing target, passed through to relay.ts untouched -- that file stays the sole authority on delivery. */
     const accountId = envelope.accountId;
-    const accountBalance = accountId ? this.lastBalanceByAccount.get(accountId) : undefined;
+    /**
+     * Guard target: the same terminal relay.ts will deliver to, including
+     * the single-terminal case where the app didn't name one. Used ONLY for
+     * reading this account's cached telemetry in the pre-trade guards below.
+     * See [resolveGuardAccountId].
+     *
+     * Left unresolved for a Trade Copier broadcast, which fans out to every
+     * terminal at once -- there is no single account whose cached balance or
+     * tick would be the right one to check, so the guards fail open there as
+     * they did before.
+     */
+    const guardAccountId = broadcast ? undefined : this.resolveGuardAccountId(accountId);
+    const accountBalance = guardAccountId ? this.lastBalanceByAccount.get(guardAccountId) : undefined;
 
     // Dynamic Symbol Synchronization: answered here and now out of the
     // bridge's own symbol catalog -- no EA round-trip (relay.ts's
@@ -850,7 +940,7 @@ export class WsRelayServer {
       type === "DEPLOY_STRATEGY_ENVELOPES"
     ) {
       const drawdownCheck = checkDrawdown({
-        floatingPnl: accountId ? this.lastFloatingPnlByAccount.get(accountId) : undefined,
+        floatingPnl: guardAccountId ? this.lastFloatingPnlByAccount.get(guardAccountId) : undefined,
         accountBalance,
       });
       if (!drawdownCheck.allowed) {
@@ -863,7 +953,7 @@ export class WsRelayServer {
       // the floating-drawdown guard above -- same "new orders/deploys
       // only" scope, independent ceiling (realized losses, not floating).
       const dailyLossCheck = checkDailyLossLimit({
-        realizedLossLast24h: accountId ? this.dailyLossTracker.getRealizedLossLast24h(accountId) : 0,
+        realizedLossLast24h: guardAccountId ? this.dailyLossTracker.getRealizedLossLast24h(guardAccountId) : 0,
       });
       if (!dailyLossCheck.allowed) {
         this.sendError(socket, "DAILY_LOSS_LIMIT_EXCEEDED", dailyLossCheck.reason);
@@ -885,8 +975,8 @@ export class WsRelayServer {
       // Checked first, alongside the drawdown/daily-loss guards above --
       // cheapest reason to reject, and independent of the risk-percent/
       // margin checks below.
-      const cachedRegime = accountId ? this.lastMarketRegimeByAccount.get(accountId) : undefined;
-      const cachedTick = accountId ? this.lastTickByAccount.get(accountId) : undefined;
+      const cachedRegime = guardAccountId ? this.lastMarketRegimeByAccount.get(guardAccountId) : undefined;
+      const cachedTick = guardAccountId ? this.lastTickByAccount.get(guardAccountId) : undefined;
       const tickMatchesGridSymbol = cachedTick?.symbol === gridPayload.symbol;
       const regimeCheck = checkMarketRegimeForGrid({
         regime: cachedRegime?.regime,
@@ -954,9 +1044,9 @@ export class WsRelayServer {
         outerSL: gridPayload.outerSL,
         totalRiskPercent: gridPayload.totalRiskPercent,
         accountBalance,
-        freeMargin: accountId ? this.lastFreeMarginByAccount.get(accountId) : undefined,
-        leverage: accountId ? this.lastLeverageByAccount.get(accountId) : undefined,
-        symbolMeta: accountId ? this.lastSymbolMetaByAccount.get(accountId) : undefined,
+        freeMargin: guardAccountId ? this.lastFreeMarginByAccount.get(guardAccountId) : undefined,
+        leverage: guardAccountId ? this.lastLeverageByAccount.get(guardAccountId) : undefined,
+        symbolMeta: guardAccountId ? this.lastSymbolMetaByAccount.get(guardAccountId) : undefined,
       });
       if (!marginCheck.allowed) {
         this.sendError(socket, "MARGIN_REQUIREMENT_EXCEEDED", marginCheck.reason);
@@ -976,12 +1066,12 @@ export class WsRelayServer {
       // folded into the leg volumes below. So a payload with no `outerSL`
       // skips the guard entirely rather than paying for a full leg sweep.
       if (typeof modifyPayload.outerSL === "number") {
-        const legs = this.collectGridLegs(accountId, modifyPayload);
+        const legs = this.collectGridLegs(guardAccountId, modifyPayload);
         const riskCheck = checkGridModifyRisk({
           legs,
-          currentOuterSL: this.currentGridOuterSl(accountId, modifyPayload.orderId),
+          currentOuterSL: this.currentGridOuterSl(guardAccountId, modifyPayload.orderId),
           newOuterSL: modifyPayload.outerSL,
-          symbolMeta: this.gridSymbolMeta(accountId, modifyPayload.orderId),
+          symbolMeta: this.gridSymbolMeta(guardAccountId, modifyPayload.orderId),
           accountBalance,
         });
         if (!riskCheck.allowed) {
@@ -1005,8 +1095,8 @@ export class WsRelayServer {
       // this strategy for this account today blocks further deploys until
       // midnight server time. Checked before the generic risk-% ceiling
       // below since it's the cheaper, strategy-specific reason to reject.
-      if (accountId) {
-        const lossGuardCheck = this.zVwapLossGuard.checkAllowed(accountId);
+      if (guardAccountId) {
+        const lossGuardCheck = this.zVwapLossGuard.checkAllowed(guardAccountId);
         if (!lossGuardCheck.allowed) {
           this.sendError(socket, "ZVWAP_CONSECUTIVE_LOSS_LIMIT", lossGuardCheck.reason);
           logger.warn("Rejected DEPLOY_STRATEGY_Z_VWAP: consecutive-loss guard tripped", {
@@ -1028,7 +1118,7 @@ export class WsRelayServer {
 
       // Registered so a later TRADE_UPDATE CLOSED for this deployId can be
       // correlated back to this strategy/account by the loss guard above.
-      if (accountId) this.zVwapLossGuard.registerDeploy(zVwapPayload.deployId, accountId);
+      if (guardAccountId) this.zVwapLossGuard.registerDeploy(zVwapPayload.deployId, guardAccountId);
     }
 
     if (type === "DEPLOY_STRATEGY_ENVELOPES") {
@@ -1054,8 +1144,8 @@ export class WsRelayServer {
       // just means no live reference price is available yet and the check
       // is skipped rather than compared against the wrong symbol's price.
       const orderPayload = envelope.payload as ExecuteOrderPayload;
-      const tick = accountId ? this.lastTickByAccount.get(accountId) : undefined;
-      const symbolMeta = accountId ? this.lastSymbolMetaByAccount.get(accountId) : undefined;
+      const tick = guardAccountId ? this.lastTickByAccount.get(guardAccountId) : undefined;
+      const symbolMeta = guardAccountId ? this.lastSymbolMetaByAccount.get(guardAccountId) : undefined;
       const tickMatchesSymbol = tick?.symbol === orderPayload.symbol;
       const slippageCheck = checkSlippage({
         submittedPrice: orderPayload.price,
@@ -1070,14 +1160,49 @@ export class WsRelayServer {
       }
     }
 
+    // Deliver FIRST, then acknowledge what actually happened. The app renders
+    // an ACK as "<TYPE> accepted" order feedback, so ACKing ahead of delivery
+    // told the trader an order had been accepted when the EA was disconnected
+    // and it had reached nothing.
+    //
+    // With no handler wired at all there is nothing to deliver through, which
+    // is a bridge misconfiguration rather than a command the trader can fix --
+    // reported as undeliverable rather than silently ACKed.
+    const delivery = this.messageHandler
+      ? this.messageHandler(type, envelope.payload, {
+          clientId,
+          timestamp: envelope.timestamp,
+          accountId,
+          broadcast,
+          vpsReceivedMs: Date.now(),
+        })
+      : { delivered: false, reason: "Bridge has no EA relay wired up" };
+
+    if (!delivery.delivered) {
+      this.sendError(socket, "TERMINAL_NOT_CONNECTED", delivery.reason, this.correlationIdFor(envelope.payload));
+      logger.warn("Command accepted by guards but not delivered to any terminal", {
+        clientId,
+        type,
+        reason: delivery.reason,
+      });
+      return;
+    }
+
     this.sendAck(socket, type);
-    this.messageHandler?.(type, envelope.payload, {
-      clientId,
-      timestamp: envelope.timestamp,
-      accountId,
-      broadcast,
-      vpsReceivedMs: Date.now(),
-    });
+  }
+
+  /**
+   * Best-effort id tying an ERROR frame back to the command that caused it,
+   * so the app can mark the right pending order as failed instead of guessing
+   * "the last thing I sent" -- which races whenever more than one command is
+   * in flight. Deploys carry `deployId`, single-ticket commands `orderId`;
+   * anything else has nothing to correlate on and gets undefined.
+   */
+  private correlationIdFor(payload: unknown): string | undefined {
+    const record = asRecord(payload);
+    if (!record) return undefined;
+    const candidate = record.deployId ?? record.orderId;
+    return typeof candidate === "string" ? candidate : undefined;
   }
 
   /**

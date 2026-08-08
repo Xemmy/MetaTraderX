@@ -14,7 +14,14 @@ import { createConnection } from "node:net";
 // evaluated, which happens as soon as anything below is imported).
 import { TcpBridgeServer } from "../src/tcp/tcpBridge";
 import { wireRelay } from "../src/relay";
-import type { MessageHandler, MessageMeta, SymbolRefreshRequester, WsRelayServer } from "../src/ws/wsServer";
+import type {
+  ConnectedAccountsProvider,
+  DeliveryResult,
+  MessageHandler,
+  MessageMeta,
+  SymbolRefreshRequester,
+  WsRelayServer,
+} from "../src/ws/wsServer";
 import type { MessageType } from "../src/schemas/types";
 import { symbolCatalog } from "../src/utils/symbolMapper";
 import { MockMt5Terminal } from "./mock_mt5_server";
@@ -42,6 +49,7 @@ interface FakeBroadcast {
 function fakeWsServer() {
   let handler: MessageHandler | undefined;
   let symbolRefreshHandler: SymbolRefreshRequester | undefined;
+  let connectedAccountsProvider: ConnectedAccountsProvider | undefined;
   const broadcasts: FakeBroadcast[] = [];
   const clearedEaConfigFor: string[] = [];
   return {
@@ -54,12 +62,26 @@ function fakeWsServer() {
     onSymbolRefreshRequest: (h: SymbolRefreshRequester) => {
       symbolRefreshHandler = h;
     },
+    onConnectedAccounts: (p: ConnectedAccountsProvider) => {
+      connectedAccountsProvider = p;
+    },
+    /** Test helper: the terminal list the real WsRelayServer would resolve an omitted accountId against. */
+    connectedAccounts(): string[] {
+      return connectedAccountsProvider?.() ?? [];
+    },
     broadcast: (type: MessageType, payload: unknown, accountId: string) => {
       broadcasts.push({ type, payload, accountId });
     },
-    /** Test helper: simulates an already-verified, already-validated message arriving from the Android app (i.e. everything wsServer.ts's HMAC/nonce/schema checks would normally gate). */
-    emitFromApp(type: MessageType, payload: unknown, meta: MessageMeta) {
-      handler?.(type, payload, meta);
+    /**
+     * Test helper: simulates an already-verified, already-validated message
+     * arriving from the Android app (i.e. everything wsServer.ts's HMAC/
+     * nonce/schema checks would normally gate).
+     *
+     * Returns relay.ts's delivery verdict, which the real wsServer uses to
+     * decide between an ACK and a TERMINAL_NOT_CONNECTED error.
+     */
+    emitFromApp(type: MessageType, payload: unknown, meta: MessageMeta): DeliveryResult | undefined {
+      return handler?.(type, payload, meta);
     },
     /** Test helper: simulates wsServer finding no cached Market Watch for an account when the app opens its symbol picker (Dynamic Symbol Synchronization). */
     emitSymbolRefreshRequest(accountId: string | undefined) {
@@ -301,6 +323,71 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
     await sleep(150);
     expect(t1.received).toHaveLength(0);
     expect(t2.received).toHaveLength(0);
+  });
+
+  // Delivery reporting (wsServer ACKs on this verdict rather than ahead of it).
+  it("reports an undelivered command instead of letting it pass as accepted", async () => {
+    // No terminal has ever connected: relay has nowhere to route this.
+    const verdict = ws.emitFromApp(
+      "EXECUTE_ORDER",
+      { orderId: "order-nowhere", symbol: "EURUSD", side: "BUY", volume: 1, stopLoss: 1.09 },
+      { clientId: "client-1", timestamp: Date.now(), broadcast: false, vpsReceivedMs: Date.now() }
+    );
+
+    // The app renders an ACK as "order accepted", so a command that reached
+    // no terminal must not come back as delivered.
+    expect(verdict?.delivered).toBe(false);
+    expect(verdict?.reason).toMatch(/not connected|No MT5 terminal/i);
+  });
+
+  it("reports delivered once a terminal is actually there to receive it", async () => {
+    const t = terminal({ accountId: "acct-live" });
+    await t.connect();
+    await waitFor(() => bridge.isConnected("acct-live"));
+
+    const verdict = ws.emitFromApp(
+      "EXECUTE_ORDER",
+      { orderId: "order-live", symbol: "EURUSD", side: "BUY", volume: 1, stopLoss: 1.09 },
+      { clientId: "client-1", timestamp: Date.now(), accountId: "acct-live", broadcast: false, vpsReceivedMs: Date.now() }
+    );
+
+    expect(verdict?.delivered).toBe(true);
+    await waitFor(() => t.received.length === 1);
+  });
+
+  it("reports a Trade Copier broadcast that reached nobody as undelivered", async () => {
+    const verdict = ws.emitFromApp(
+      "DEPLOY_STRATEGY_X",
+      { deployId: "deploy-nowhere", symbol: "XAUUSD" },
+      { clientId: "client-1", timestamp: Date.now(), broadcast: true, vpsReceivedMs: Date.now() }
+    );
+
+    // Asking for an order on every terminal and getting it on none is a
+    // failed command, not a successful no-op.
+    expect(verdict?.delivered).toBe(false);
+  });
+
+  // Guard-account resolution (wsServer.resolveGuardAccountId reads this list).
+  it("exposes the connected terminal list so an omitted accountId resolves the same way delivery does", async () => {
+    // The risk guards read per-account cached telemetry. If they can't see
+    // which lone terminal an unaddressed command is bound for, they all fail
+    // open while relay.ts still delivers the order -- guards skipped, trade
+    // placed. This list is what closes that gap.
+    expect(ws.connectedAccounts()).toEqual([]);
+
+    const t = terminal({ accountId: "acct-solo" });
+    await t.connect();
+    await waitFor(() => bridge.isConnected("acct-solo"));
+
+    expect(ws.connectedAccounts()).toEqual(["acct-solo"]);
+
+    // A second terminal makes it ambiguous again -- delivery refuses to
+    // guess here, so the guards must refuse too rather than pick one.
+    const t2 = terminal({ accountId: "acct-solo-2" });
+    await t2.connect();
+    await waitFor(() => bridge.isConnected("acct-solo-2"));
+
+    expect(ws.connectedAccounts()).toHaveLength(2);
   });
 
   // Dynamic Symbol Synchronization (relay.ts + utils/symbolMapper.ts).
