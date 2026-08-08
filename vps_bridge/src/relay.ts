@@ -50,6 +50,8 @@ export const forwardedToEa: MessageType[] = [
   "REDUCE_POSITION",
   "RESCUE_HEDGE",
   "SET_EA_CONFIG",
+  "START_PROFIT_CYCLE",
+  "STOP_PROFIT_CYCLE",
   "SET_TIME_EXIT_RULE",
   "MODIFY_SL_TP",
   "MODIFY_GRID",

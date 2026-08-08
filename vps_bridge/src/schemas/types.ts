@@ -33,6 +33,8 @@ export type MessageType =
   | "DISABLE_AUTO_STRATEGY"
   | "SUBSCRIBE_SYMBOLS"
   | "SET_EA_CONFIG"
+  | "START_PROFIT_CYCLE"
+  | "STOP_PROFIT_CYCLE"
   | "PING";
 
 /**
@@ -857,6 +859,69 @@ export interface RescueStatusPayload {
 /** EA->bridge->app only: a RESCUE_HEDGE the EA refused, with the reason. */
 export interface RescueRejectedPayload {
   rescueId: string;
+  ticket: number;
+  reason: string;
+  timestamp: number;
+}
+
+/**
+ * One running Profit Cycle, as reported by PROFIT_CYCLE_STATUS
+ * (mt5_ea/ProfitCycle.mqh's SendProfitCycleStatus).
+ *
+ * EA->bridge->app only, so like RESCUE_STATUS and BASKET_STATUS this is a
+ * type and nothing else: no schema, no entry in payloadValidators, no
+ * envelope enum member. Nothing sends it upstream.
+ */
+export interface ProfitCycleEntry {
+  cycleId: string;
+  /** The losing position being shaved. */
+  targetTicket: number;
+  symbol: string;
+  state: "IDLE" | "RUNNING" | "STOPPING" | "DONE" | "ABORTED";
+  targetIsBuy: boolean;
+  /** Volume when the cycle started -- the denominator for "shaved X of Y". */
+  targetVolumeAtStart: number;
+  targetVolumeNow: number;
+  /** Lots closed off the target so far. */
+  shavedVolume: number;
+  /** Cash those closes converted from floating loss into realized loss. */
+  lossRealized: number;
+  /** Cumulative scalp P&L: wins AND losses, commission and swap included. */
+  scalpPnl: number;
+  /**
+   * `scalpPnl - lossRealized`. THE number this feature must be judged by,
+   * and reported as its own field rather than left for the app to derive.
+   *
+   * Shaved volume alone reads as progress even while the account goes
+   * backwards -- a cycle whose scalps lose money still accumulates
+   * shavedVolume from its wins. Any UI showing one must show this too.
+   */
+  netCashEffect: number;
+  /** Post-ratio cash held back because it does not yet buy a whole lot step. */
+  creditBuffer: number;
+  /** The withheld remainder of each scalp, cumulative -- a real equity gain. */
+  equityBuffer: number;
+  scalpsOpened: number;
+  scalpsWon: number;
+  scalpsLost: number;
+  openScalps: number;
+  /** Snapshotted at START, so it is what THIS cycle is really using. */
+  reinvestmentRatio: number;
+  /** 0 means no automatic abort, and the app must say so rather than imply one. */
+  maxScalpLossMoney: number;
+}
+
+/** EA->bridge->app only. Same cadence as RESCUE_STATUS, plus every state change. */
+export interface ProfitCycleStatusPayload {
+  cycles: ProfitCycleEntry[];
+  /** Whether this account can hold opposite positions at all. */
+  hedgingSupported: boolean;
+  timestamp: number;
+}
+
+/** EA->bridge->app only: a START_PROFIT_CYCLE the EA refused, with the reason. */
+export interface ProfitCycleRejectedPayload {
+  cycleId: string;
   ticket: number;
   reason: string;
   timestamp: number;

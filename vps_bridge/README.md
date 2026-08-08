@@ -338,6 +338,33 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     numeric field is re-clamped EA-side regardless: a schema is advice to a well-behaved client, not
     a safety boundary. Requires a hedging account; the EA refuses otherwise with `RESCUE_REJECTED`.
     Single-`accountId` routing only, never `broadcast`.
+  - `START_PROFIT_CYCLE` / `STOP_PROFIT_CYCLE` (`startProfitCycle.schema.ts`,
+    `stopProfitCycle.schema.ts`) — `targetTicket` required, plus optional per-cycle tuning on the
+    start. Runs a mean-reversion scalp ladder alongside a losing position and spends most of each
+    banked scalp partially closing it.
+
+    **This is not free money, and the app must not present it as such.** Shaving is a *transfer*
+    from floating loss to realized loss, funded by the scalps. If the scalps do not earn, the trader
+    has paid spread to convert paper loss into booked loss. `PROFIT_CYCLE_STATUS` carries
+    `netCashEffect` as its own field precisely so a UI cannot show shaved volume without it — a
+    cycle whose scalps lose money still accumulates `shavedVolume` from its wins.
+
+    `targetTicket` is a decimal **string**, not a number: MT5 tickets are 64-bit, JSON has no
+    integer type, and a large ticket silently loses precision as an IEEE double. Shaving the wrong
+    position is not a failure mode worth risking for tidiness. Note that `REDUCE_POSITION` and
+    `CLOSE_POSITION` still take a numeric `ticket`; that inconsistency is real and deliberate to
+    leave alone, since changing the type under a shipped command is a worse trade than the
+    asymmetry.
+
+    Note what the schema deliberately **cannot express**, same technique as `RESCUE_HEDGE` above:
+    no scalp `side`/`direction` (the ladder is direction-neutral by construction, which is what
+    stops it deepening the very position it is paying down), no `adxMax` (the trend filter is the
+    entire defence against range-scalping a trend, so its ceiling stays a `const` in the EA where no
+    wire message can widen it), and nothing that would close the target outright — shaving is the
+    only thing that ever touches it, and `STOP_PROFIT_CYCLE` closes the *scalps* and leaves the
+    position at whatever size the shaves brought it to. Requires a hedging account, and the EA
+    refuses a ticket that already has a Rescue Hedge running (they would fight over one position).
+    Single-`accountId` routing only — a ticket number means nothing on another terminal.
   - `SET_EA_CONFIG` (`setEaConfig.schema.ts`) — a `rescue` object required, holding at least one
     (`minProperties: 1`) of eight optional tuning fields. A runtime override of the EA's Rescue
     Hedge configuration, so a change no longer means MetaEditor and a recompile.

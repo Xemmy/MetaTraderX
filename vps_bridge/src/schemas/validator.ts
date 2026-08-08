@@ -19,6 +19,8 @@ import { scaleOutSchema } from "./scaleOut.schema";
 import { reducePositionSchema } from "./reducePosition.schema";
 import { rescueHedgeSchema } from "./rescueHedge.schema";
 import { setEaConfigSchema } from "./setEaConfig.schema";
+import { startProfitCycleSchema } from "./startProfitCycle.schema";
+import { stopProfitCycleSchema } from "./stopProfitCycle.schema";
 import { setTimeExitRuleSchema } from "./setTimeExitRule.schema";
 import { modifySlTpSchema } from "./modifySlTp.schema";
 import { modifyGridSchema } from "./modifyGrid.schema";
@@ -68,6 +70,8 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   REDUCE_POSITION: ajv.compile(reducePositionSchema),
   RESCUE_HEDGE: ajv.compile(rescueHedgeSchema),
   SET_EA_CONFIG: ajv.compile(setEaConfigSchema),
+  START_PROFIT_CYCLE: ajv.compile(startProfitCycleSchema),
+  STOP_PROFIT_CYCLE: ajv.compile(stopProfitCycleSchema),
   SET_TIME_EXIT_RULE: ajv.compile(setTimeExitRuleSchema),
   MODIFY_SL_TP: ajv.compile(modifySlTpSchema),
   MODIFY_GRID: ajv.compile(modifyGridSchema),
