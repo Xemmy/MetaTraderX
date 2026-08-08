@@ -113,7 +113,7 @@ const kEaTuningFields = <EaTuningField>[
     helper: '1.0 is a full freeze. Capped at 1.0 so a hedge can never exceed what it protects.',
   ),
   EaTuningField(
-    key: 'defaultHedgeSlUsd',
+    key: 'defaultHedgeSlDistance',
     label: 'Hedge stop distance — last resort',
     min: 0.01,
     max: 10000,

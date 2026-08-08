@@ -43,7 +43,7 @@ class _FakeWebSocketService extends WebSocketService {
     List<String> settable = const [
       'maxConcurrent',
       'defaultHedgeRatio',
-      'defaultHedgeSlUsd',
+      'defaultHedgeSlDistance',
       'defaultHarvest',
       'rehedgeUsd',
       'maxCyclesCeiling',
@@ -55,7 +55,7 @@ class _FakeWebSocketService extends WebSocketService {
     Map<String, dynamic> values(double maxLossMoney) => {
           'maxConcurrent': 1000,
           'defaultHedgeRatio': 1.0,
-          'defaultHedgeSlUsd': 15.0,
+          'defaultHedgeSlDistance': 15.0,
           'defaultHarvest': 25.0,
           'rehedgeUsd': 7.5,
           'maxCyclesCeiling': 10,

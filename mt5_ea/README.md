@@ -746,7 +746,7 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   (price crossing the stop distance repeatedly without ever running far enough to trail into profit)
   can spend the entire `InpRescueMaxCyclesCeiling` budget as realized hedge losses before that cap
   ever engages -- observed live reaching roughly 14x the original host loss on a single rescue. The
-  default hedge stop and re-hedge distances (`InpRescueDefaultHedgeSlUsd`, `InpRescueRehedgeUsd`)
+  default hedge stop and re-hedge distances (`InpRescueDefaultHedgeSlDistance`, `InpRescueRehedgeUsd`)
   ship as `15.0`/`7.5` (price distance in the symbol's own quote currency, e.g. USD for XAUUSD) for
   the same reason: too tight a stop sits inside ordinary noise on a symbol like XAUUSD M15 and gets
   picked off by its own initial leg well before the Chandelier trail has a chance to move it into
@@ -760,16 +760,36 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   tuned for XAUUSD's price scale and is nothing against a five/six-figure BTC quote, and `BTCUSDc`
   reports `SYMBOL_TRADE_STOPS_LEVEL` `0` so `RescueCheckHedgeSl`'s static check didn't catch it
   either -- all 3 hedge submits were rejected as `INVALID_STOPS` before `InpRescueMaxFailedSubmits`
-  aborted the rescue. `InpRescueDefaultHedgeSlUsd` is now a fallback only: the actual default,
-  `RescueDefaultHedgeSlDistance`, derives the stop distance from the symbol's own ATR using the
-  *same* `InpChandelierTimeframe`/`InpChandelierATRPeriod`/`InpChandelierATRMult` config that
+  aborted the rescue. The actual default, `RescueDefaultHedgeSlDistance`, now derives the stop
+  distance from the symbol's own ATR using the *same*
+  `InpChandelierTimeframe`/`InpChandelierATRPeriod`/`InpChandelierATRMult` config that
   `ArmTrailingForDeploy` then trails the hedge with, so the initial stop and the trail that manages
-  it afterward scale off one measurement instead of two unrelated numbers. It falls back to the flat
-  `InpRescueDefaultHedgeSlUsd` only when ATR isn't ready (fresh symbol, insufficient history).
+  it afterward scale off one measurement instead of two unrelated numbers.
   `RescueCheckHedgeSl` also gained a second, symbol-agnostic guard: when `SYMBOL_TRADE_STOPS_LEVEL`
   is `0`, it now refuses up front unless the stop distance is at least `InpRescueMinSlSpreadMult`
   (`5.0`) times the live spread, rather than spending the broker round-trip budget to discover the
   same `INVALID_STOPS` rejection.
+
+  **The fallback scales too.** When ATR cannot be read at all (fresh symbol, insufficient history),
+  `RescueFallbackHedgeSlDistance` returns
+  `max(price * kRescueFallbackSlPercent, spread * InpRescueMinSlSpreadMult)` — 0.3% of live price,
+  floored on the spread multiple. A flat number cannot work here and this file has learned it
+  twice: `150 pips` meant `$1.50` on gold, then a flat `$15` meant nothing on BTC. Neither term
+  needs price history, which is precisely the situation the fallback exists for, and taking the MAX
+  means the fallback can never produce a stop `RescueCheckHedgeSl` is about to refuse — the failure
+  mode that left a BTCUSD rescue silently never arming rather than merely badly stopped.
+  `kRescueFallbackSlPercent` is a `const`, not an input, for the same reason as every other bound in
+  that file. `InpRescueDefaultHedgeSlDistance` (`15.0`) survives only as the last resort for when
+  price *and* spread are both unreadable, so the chain always ends in a number.
+
+  **Wire field renamed.** `hedgeSlUsd` → `hedgeSlDistance` on `RESCUE_HEDGE`, and
+  `defaultHedgeSlUsd` → `defaultHedgeSlDistance` on `EA_CONFIG`/`SET_EA_CONFIG`. The old name read
+  like money at risk and is a price distance — which is exactly why `$15` looked reasonable and was
+  inside the spread on BTC. Both old spellings are still **accepted on read** for one release, so a
+  version-skewed app and EA cannot silently drop the field and arm a rescue on a stop nobody chose.
+  Note that renaming the MT5 `input` resets it to its default on existing chart setups, since MT5
+  keys saved inputs by name; this is harmless in practice because the value is now the rarely
+  reached last resort rather than the working default.
   `InpRescueMaxConcurrent` ships as `1000` (was `2`), so hedging every manual position on a busy
   account -- see `android_app/README.md`'s "Hedge All" -- is never refused for hitting the
   concurrency ceiling. That button sends one ordinary `ARM` per ticket; there is no bulk wire

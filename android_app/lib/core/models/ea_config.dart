@@ -37,7 +37,7 @@ class EaRescueConfigValues {
   const EaRescueConfigValues({
     required this.maxConcurrent,
     required this.defaultHedgeRatio,
-    required this.defaultHedgeSlUsd,
+    required this.defaultHedgeSlDistance,
     required this.defaultHarvest,
     required this.rehedgeUsd,
     required this.maxCyclesCeiling,
@@ -59,7 +59,7 @@ class EaRescueConfigValues {
   /// FALLBACK stop distance only. The EA derives the real default from live
   /// ATR and uses this flat figure only when ATR isn't ready. A UI calling
   /// this "the stop distance" would be misleading.
-  final double defaultHedgeSlUsd;
+  final double defaultHedgeSlDistance;
   final double defaultHarvest;
   final double rehedgeUsd;
   final int maxCyclesCeiling;
@@ -83,7 +83,11 @@ class EaRescueConfigValues {
     return EaRescueConfigValues(
       maxConcurrent: i('maxConcurrent'),
       defaultHedgeRatio: d('defaultHedgeRatio'),
-      defaultHedgeSlUsd: d('defaultHedgeSlUsd'),
+      // `defaultHedgeSlUsd` is the pre-rename spelling. Read as a fallback so
+      // an EA build older than the rename still populates the row rather than
+      // reporting a confident 0.
+      defaultHedgeSlDistance:
+          json.containsKey('defaultHedgeSlDistance') ? d('defaultHedgeSlDistance') : d('defaultHedgeSlUsd'),
       defaultHarvest: d('defaultHarvest'),
       rehedgeUsd: d('rehedgeUsd'),
       maxCyclesCeiling: i('maxCyclesCeiling'),
@@ -105,7 +109,7 @@ class EaRescueConfigValues {
   double? valueFor(String key) => switch (key) {
         'maxConcurrent' => maxConcurrent.toDouble(),
         'defaultHedgeRatio' => defaultHedgeRatio,
-        'defaultHedgeSlUsd' => defaultHedgeSlUsd,
+        'defaultHedgeSlDistance' => defaultHedgeSlDistance,
         'defaultHarvest' => defaultHarvest,
         'rehedgeUsd' => rehedgeUsd,
         'maxCyclesCeiling' => maxCyclesCeiling.toDouble(),

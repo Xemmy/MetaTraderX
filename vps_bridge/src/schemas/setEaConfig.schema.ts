@@ -85,11 +85,14 @@ export const setEaConfigSchema = {
         /** Hedge size as a fraction of the host's volume. Capped at 1 so a hedge never exceeds what it protects. */
         defaultHedgeRatio: { type: "number", exclusiveMinimum: 0, maximum: 1 },
         /**
-         * FALLBACK stop distance only, in the symbol's quote currency. The
-         * real default is derived from live ATR; this is used when ATR isn't
-         * ready yet (fresh symbol, insufficient history). Labelling it as
+         * LAST-RESORT stop distance only, in the symbol's quote currency. The
+         * real default is derived from live ATR; when ATR isn't ready the EA
+         * falls back to a percentage of price, and only reaches this flat
+         * figure if price and spread are both unreadable. Labelling it as
          * "the" stop distance in a UI would be misleading.
          */
+        defaultHedgeSlDistance: { type: "number", exclusiveMinimum: 0, maximum: 10000 },
+        /** DEPRECATED alias for `defaultHedgeSlDistance`. See rescueHedge.schema.ts's `hedgeSlUsd`. */
         defaultHedgeSlUsd: { type: "number", exclusiveMinimum: 0, maximum: 10000 },
         /** Account-currency profit at which a hedge leg is worth banking. */
         defaultHarvest: { type: "number", minimum: 0, maximum: 1000000 },

@@ -183,7 +183,7 @@ class PositionsTab extends ConsumerWidget {
                 enabled: connected,
                 onReduce: (ticket, percent) => notifier.reducePosition(ticket: ticket, percent: percent),
                 onArmRescue: (ticket, target, hedgeSl) =>
-                    notifier.armRescue(ticket: ticket, netTargetMoney: target, hedgeSlUsd: hedgeSl),
+                    notifier.armRescue(ticket: ticket, netTargetMoney: target, hedgeSlDistance: hedgeSl),
                 onEndRescue: (ticket, mode) => notifier.endRescue(ticket: ticket, mode: mode),
               ),
           ],

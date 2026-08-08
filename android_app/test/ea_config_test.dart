@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 Map<String, dynamic> values({double maxLossMoney = 50, int maxCyclesCeiling = 10}) => {
       'maxConcurrent': 1000,
       'defaultHedgeRatio': 1.0,
-      'defaultHedgeSlUsd': 15.0,
+      'defaultHedgeSlDistance': 15.0,
       'defaultHarvest': 25.0,
       'rehedgeUsd': 7.5,
       'maxCyclesCeiling': maxCyclesCeiling,
@@ -89,6 +89,24 @@ void main() {
       expect(config.isSettable('maxLossMoney'), isFalse);
     });
 
+    test('reads the pre-rename defaultHedgeSlUsd from an older EA build', () {
+      // The field was renamed because "Usd" read like money at risk and is
+      // actually a price distance. An EA older than the rename still sends
+      // the old key, and reporting a confident 0 for it would be worse than
+      // the bad name ever was.
+      final old = Map<String, dynamic>.from(values())..remove('defaultHedgeSlDistance');
+      old['defaultHedgeSlUsd'] = 15.0;
+
+      final config = EaConfigPayload.fromJson(frame(effective: old, seed: old))!;
+      expect(config.effective.defaultHedgeSlDistance, 15.0);
+    });
+
+    test('prefers the new key when an EA somehow sends both', () {
+      final both = Map<String, dynamic>.from(values())..['defaultHedgeSlUsd'] = 99.0;
+      final config = EaConfigPayload.fromJson(frame(effective: both, seed: both))!;
+      expect(config.effective.defaultHedgeSlDistance, 15.0);
+    });
+
     test('returns null when the rescue block is missing entirely', () {
       expect(EaConfigPayload.fromJson({'timestamp': 1}), isNull);
       expect(EaConfigPayload.fromJson({'rescue': {}}), isNull);
@@ -124,7 +142,7 @@ void main() {
       final json = const SetEaConfigPayload(
         maxConcurrent: 5,
         defaultHedgeRatio: 1.0,
-        defaultHedgeSlUsd: 20,
+        defaultHedgeSlDistance: 20,
         defaultHarvest: 30,
         rehedgeUsd: 10,
         maxCyclesCeiling: 8,
@@ -185,7 +203,7 @@ void main() {
       const fromEa = [
         'maxConcurrent',
         'defaultHedgeRatio',
-        'defaultHedgeSlUsd',
+        'defaultHedgeSlDistance',
         'defaultHarvest',
         'rehedgeUsd',
         'maxCyclesCeiling',
@@ -206,7 +224,7 @@ void main() {
       expect(eaTuningFieldFor('maxLossMoney')!.clamp(-5), 0);
       expect(eaTuningFieldFor('maxConcurrent')!.clamp(0), 1);
       expect(eaTuningFieldFor('maxConcurrent')!.clamp(5000), 1000);
-      expect(eaTuningFieldFor('defaultHedgeSlUsd')!.clamp(0), 0.01);
+      expect(eaTuningFieldFor('defaultHedgeSlDistance')!.clamp(0), 0.01);
       expect(eaTuningFieldFor('maxHedgesCeiling')!.clamp(99), 50);
     });
 
@@ -241,7 +259,7 @@ void main() {
       // this flat figure if price and spread are BOTH unreadable. A trader
       // who edits it expecting to move their stops would see nothing happen,
       // so the label has to say so.
-      final field = eaTuningFieldFor('defaultHedgeSlUsd')!;
+      final field = eaTuningFieldFor('defaultHedgeSlDistance')!;
       expect(field.label.toLowerCase(), contains('last resort'));
       expect(field.helper, contains('ATR'));
       expect(field.helper, contains('percentage of'));

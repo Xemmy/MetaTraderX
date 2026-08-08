@@ -37,7 +37,7 @@ class RescueHedgePayload {
     required this.ticket,
     this.rescueId,
     this.hedgeRatio,
-    this.hedgeSlUsd,
+    this.hedgeSlDistance,
     this.harvestMoney,
     this.netTargetMoney,
     this.maxCycles,
@@ -53,7 +53,7 @@ class RescueHedgePayload {
 
   /// Stop distance for each hedge leg, as a price distance in the symbol's
   /// own quote currency (e.g. USD for XAUUSD). A distance, never a price.
-  final double? hedgeSlUsd;
+  final double? hedgeSlDistance;
 
   /// Account-currency profit at which a hedge leg is worth banking.
   final double? harvestMoney;
@@ -73,7 +73,7 @@ class RescueHedgePayload {
         'ticket': ticket,
         if (rescueId != null) 'rescueId': rescueId,
         if (hedgeRatio != null) 'hedgeRatio': hedgeRatio,
-        if (hedgeSlUsd != null) 'hedgeSlUsd': hedgeSlUsd,
+        if (hedgeSlDistance != null) 'hedgeSlDistance': hedgeSlDistance,
         if (harvestMoney != null) 'harvestMoney': harvestMoney,
         if (netTargetMoney != null) 'netTargetMoney': netTargetMoney,
         if (maxCycles != null) 'maxCycles': maxCycles,

@@ -140,12 +140,15 @@
 // Wire format (matches vps_bridge/src/schemas/rescueHedge.schema.ts):
 //   {"type":"RESCUE_HEDGE","payload":{"mode":"ARM"|"RELEASE"|"FLATTEN_HEDGE"
 //    |"FLATTEN_BOTH","ticket":N,"rescueId":"...","hedgeRatio":N,
-//    "hedgeSlUsd":N,"harvestMoney":N,"netTargetMoney":N,
+//    "hedgeSlDistance":N,"harvestMoney":N,"netTargetMoney":N,
 //    "maxCycles":N,"abortLossMoney":N}}
 // Note what is ABSENT and why: no `side` (derived, G2), no `volume`
 // (derived and ceilinged, G1), no absolute SL price (a distance cannot land
-// on the wrong side of entry, G3). hedgeSlUsd is a plain price distance in
-// the symbol's own quote currency, not a pip count -- see G3's note above.
+// on the wrong side of entry, G3). hedgeSlDistance is a plain price distance
+// in the symbol's own quote currency, not a pip count -- see G3's note
+// above. It was called hedgeSlUsd, which read like money at risk and is
+// not; that spelling is still accepted for one release so a version-skewed
+// app cannot silently lose the stop it asked for.
 //
 // Relies on helpers defined in BridgeEA.mq5: IsOurMagic, IsHedgingAccount,
 // NormalizeVolume, NormalizePrice, GetFillingMode, PipsToPoints,
@@ -161,10 +164,10 @@ input group "=== Rescue Hedge ==="
 input int    InpRescueMagicOffset       = 1700000; // offset added to InpMagicBase; must stay above InpEnvelopesMagicOffset (see StrategyEnvelopes.mqh's band table)
 input int    InpRescueMaxConcurrent     = 1000;    // how many rescues may run at once -- raised from 2 so hedging every manual position on a busy account (e.g. via "Hedge All") is never refused for hitting this ceiling
 input double InpRescueDefaultHedgeRatio = 1.0;     // hedge size as a fraction of the host's volume (1.0 = full freeze); hard-capped at 1.0
-input double InpRescueDefaultHedgeSlUsd = 15.0;    // LAST RESORT ONLY, and reached only when price AND spread are both unreadable. The real default is ATR-based (RescueDefaultHedgeSlDistance); when ATR isn't ready the fallback is percent-of-price / spread-multiple (RescueFallbackHedgeSlDistance). This flat figure is kept solely so the chain always ends in a number, because any constant here is tuned for one instrument and wrong everywhere else: $15 is outside XAUUSD's ordinary H1 noise but nothing against a five/six-figure BTC quote, where it landed inside the broker's real (unpublished) minimum stop distance and was rejected as INVALID_STOPS (10016) on every submit
+input double InpRescueDefaultHedgeSlDistance = 15.0;    // LAST RESORT ONLY, and reached only when price AND spread are both unreadable. The real default is ATR-based (RescueDefaultHedgeSlDistance); when ATR isn't ready the fallback is percent-of-price / spread-multiple (RescueFallbackHedgeSlDistance). This flat figure is kept solely so the chain always ends in a number, because any constant here is tuned for one instrument and wrong everywhere else: $15 is outside XAUUSD's ordinary H1 noise but nothing against a five/six-figure BTC quote, where it landed inside the broker's real (unpublished) minimum stop distance and was rejected as INVALID_STOPS (10016) on every submit
 input double InpRescueMinSlSpreadMult   = 5.0;     // RescueCheckHedgeSl fail-fast floor: when the broker reports SYMBOL_TRADE_STOPS_LEVEL 0 (common for crypto/CFD symbols, which enforce a minimum only server-side), refuse a hedge whose stop distance isn't at least this many multiples of the live spread, rather than spending InpRescueMaxFailedSubmits broker round-trips to discover the same INVALID_STOPS rejection
 input double InpRescueDefaultHarvest    = 25.0;    // account-currency profit at which a hedge leg is considered worth banking
-input double InpRescueRehedgeUsd        = 7.5;     // how far price must move back against the host before re-hedging, as a price distance in the symbol's own quote currency -- was pip-denominated (75 pips) until that was found to silently mean $0.75 on a 3-digit gold quote, the same FX pip-size bug as InpRescueDefaultHedgeSlUsd; $7.5 preserves the same ratio to the SL distance
+input double InpRescueRehedgeUsd        = 7.5;     // how far price must move back against the host before re-hedging, as a price distance in the symbol's own quote currency -- was pip-denominated (75 pips) until that was found to silently mean $0.75 on a 3-digit gold quote, the same FX pip-size bug as InpRescueDefaultHedgeSlDistance; $7.5 preserves the same ratio to the SL distance
 input int    InpRescueMaxCyclesCeiling  = 10;      // hard ceiling on harvest cycles, whatever the payload asks for
 input int    InpRescueMaxHedgesCeiling  = 12;      // hard ceiling on hedges opened per rescue (a stopped-out hedge spends one of these but not a cycle)
 input double InpRescueMaxLossMoney      = 50.0;    // combined-loss abort in account currency; 0 = DISABLED. Shipped non-zero (was 0): with no cost-based backstop, a whipsaw market can spend the entire cycle-budget ceiling as realized hedge losses -- observed live at ~14x the original host loss -- before InpRescueMaxCyclesCeiling ever steps in. Set to 0 to go back to "you are the only stop". Settable at runtime via SET_EA_CONFIG, but only for rescues armed AFTER the change -- tightening an abort closes both legs, which must never happen as a side effect of editing a setting
@@ -228,8 +231,8 @@ const int    kRescueMinConcurrent      = 1;
 const int    kRescueMaxConcurrentCap   = 1000;
 const double kRescueMinHedgeRatio      = 0.01;
 const double kRescueMaxHedgeRatio      = 1.0;    // G1's mirror: never above the host's volume
-const double kRescueMinHedgeSlUsd      = 0.01;
-const double kRescueMaxHedgeSlUsd      = 10000.0;
+const double kRescueMinHedgeSlDistance      = 0.01;
+const double kRescueMaxHedgeSlDistance      = 10000.0;
 const double kRescueMinHarvest         = 0.0;
 const double kRescueMaxHarvest         = 1000000.0;
 const double kRescueMinRehedgeUsd      = 0.01;
@@ -246,7 +249,7 @@ const double kRescueMaxLossMoney       = 1000000.0;
 // The values actually read. Seeded from the inputs by RescueInitConfig.
 int    g_rescueMaxConcurrent     = 1000;
 double g_rescueDefaultHedgeRatio = 1.0;
-double g_rescueDefaultHedgeSlUsd = 15.0;
+double g_rescueDefaultHedgeSlDistance = 15.0;
 double g_rescueDefaultHarvest    = 25.0;
 double g_rescueRehedgeUsd        = 7.5;
 int    g_rescueMaxCyclesCeiling  = 10;
@@ -258,7 +261,7 @@ double g_rescueMaxLossMoney      = 50.0;
 // and what "revert" would restore.
 int    g_rescueSeedMaxConcurrent     = 1000;
 double g_rescueSeedDefaultHedgeRatio = 1.0;
-double g_rescueSeedDefaultHedgeSlUsd = 15.0;
+double g_rescueSeedDefaultHedgeSlDistance = 15.0;
 double g_rescueSeedDefaultHarvest    = 25.0;
 double g_rescueSeedRehedgeUsd        = 7.5;
 int    g_rescueSeedMaxCyclesCeiling  = 10;
@@ -291,7 +294,7 @@ void RescueInitConfig()
 {
    g_rescueMaxConcurrent     = RescueClampI(InpRescueMaxConcurrent, kRescueMinConcurrent, kRescueMaxConcurrentCap);
    g_rescueDefaultHedgeRatio = RescueClampD(InpRescueDefaultHedgeRatio, kRescueMinHedgeRatio, kRescueMaxHedgeRatio);
-   g_rescueDefaultHedgeSlUsd = RescueClampD(InpRescueDefaultHedgeSlUsd, kRescueMinHedgeSlUsd, kRescueMaxHedgeSlUsd);
+   g_rescueDefaultHedgeSlDistance = RescueClampD(InpRescueDefaultHedgeSlDistance, kRescueMinHedgeSlDistance, kRescueMaxHedgeSlDistance);
    g_rescueDefaultHarvest    = RescueClampD(InpRescueDefaultHarvest, kRescueMinHarvest, kRescueMaxHarvest);
    g_rescueRehedgeUsd        = RescueClampD(InpRescueRehedgeUsd, kRescueMinRehedgeUsd, kRescueMaxRehedgeUsd);
    g_rescueMaxCyclesCeiling  = RescueClampI(InpRescueMaxCyclesCeiling, kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap);
@@ -304,9 +307,9 @@ void RescueInitConfig()
    if(g_rescueDefaultHedgeRatio != InpRescueDefaultHedgeRatio)
       PrintFormat("BridgeEA: InpRescueDefaultHedgeRatio %.4f is outside [%.2f, %.2f]; enforcing %.4f.",
                   InpRescueDefaultHedgeRatio, kRescueMinHedgeRatio, kRescueMaxHedgeRatio, g_rescueDefaultHedgeRatio);
-   if(g_rescueDefaultHedgeSlUsd != InpRescueDefaultHedgeSlUsd)
-      PrintFormat("BridgeEA: InpRescueDefaultHedgeSlUsd %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
-                  InpRescueDefaultHedgeSlUsd, kRescueMinHedgeSlUsd, kRescueMaxHedgeSlUsd, g_rescueDefaultHedgeSlUsd);
+   if(g_rescueDefaultHedgeSlDistance != InpRescueDefaultHedgeSlDistance)
+      PrintFormat("BridgeEA: InpRescueDefaultHedgeSlDistance %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpRescueDefaultHedgeSlDistance, kRescueMinHedgeSlDistance, kRescueMaxHedgeSlDistance, g_rescueDefaultHedgeSlDistance);
    if(g_rescueDefaultHarvest != InpRescueDefaultHarvest)
       PrintFormat("BridgeEA: InpRescueDefaultHarvest %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
                   InpRescueDefaultHarvest, kRescueMinHarvest, kRescueMaxHarvest, g_rescueDefaultHarvest);
@@ -325,7 +328,7 @@ void RescueInitConfig()
 
    g_rescueSeedMaxConcurrent     = g_rescueMaxConcurrent;
    g_rescueSeedDefaultHedgeRatio = g_rescueDefaultHedgeRatio;
-   g_rescueSeedDefaultHedgeSlUsd = g_rescueDefaultHedgeSlUsd;
+   g_rescueSeedDefaultHedgeSlDistance = g_rescueDefaultHedgeSlDistance;
    g_rescueSeedDefaultHarvest    = g_rescueDefaultHarvest;
    g_rescueSeedRehedgeUsd        = g_rescueRehedgeUsd;
    g_rescueSeedMaxCyclesCeiling  = g_rescueMaxCyclesCeiling;
@@ -549,7 +552,7 @@ double RescueNetPnl(int ri)
 //|     MAX of the two means this function can no longer hand back a   |
 //|     stop its own sibling guard rejects.                            |
 //|                                                                    |
-//| g_rescueDefaultHedgeSlUsd survives as the last resort for the case |
+//| g_rescueDefaultHedgeSlDistance survives as the last resort for the case |
 //| where price and spread are BOTH unreadable, so this always returns |
 //| something rather than a zero that would trip the "never without a  |
 //| stop loss" check downstream.                                       |
@@ -575,8 +578,8 @@ double RescueFallbackHedgeSlDistance(string symbol)
    if(distance <= 0)
    {
       PrintFormat("BridgeEA: rescue SL fallback on %s could read neither price nor spread; using the flat %.2f",
-                  symbol, g_rescueDefaultHedgeSlUsd);
-      return g_rescueDefaultHedgeSlUsd;
+                  symbol, g_rescueDefaultHedgeSlDistance);
+      return g_rescueDefaultHedgeSlDistance;
    }
 
    int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
@@ -589,7 +592,7 @@ double RescueFallbackHedgeSlDistance(string symbol)
 }
 
 // Symbol-aware default hedge SL distance, used only when the ARM payload
-// doesn't supply hedgeSlUsd. Reuses the SAME ATR config (InpChandelierTimeframe
+// doesn't supply hedgeSlDistance. Reuses the SAME ATR config (InpChandelierTimeframe
 // / InpChandelierATRPeriod / InpChandelierATRMult) that ArmTrailingForDeploy
 // then trails this very hedge with, via GetOrCreateATRHandle (BridgeEA.mq5),
 // so the initial stop and the trail that manages the hedge afterward are
@@ -1477,7 +1480,7 @@ string BuildEaRescueConfigJson(bool useSeed)
 {
    int    maxConcurrent    = useSeed ? g_rescueSeedMaxConcurrent     : g_rescueMaxConcurrent;
    double hedgeRatio       = useSeed ? g_rescueSeedDefaultHedgeRatio : g_rescueDefaultHedgeRatio;
-   double hedgeSlUsd       = useSeed ? g_rescueSeedDefaultHedgeSlUsd : g_rescueDefaultHedgeSlUsd;
+   double hedgeSlDistance  = useSeed ? g_rescueSeedDefaultHedgeSlDistance : g_rescueDefaultHedgeSlDistance;
    double harvest          = useSeed ? g_rescueSeedDefaultHarvest    : g_rescueDefaultHarvest;
    double rehedgeUsd       = useSeed ? g_rescueSeedRehedgeUsd        : g_rescueRehedgeUsd;
    int    maxCyclesCeiling = useSeed ? g_rescueSeedMaxCyclesCeiling  : g_rescueMaxCyclesCeiling;
@@ -1485,13 +1488,13 @@ string BuildEaRescueConfigJson(bool useSeed)
    double maxLossMoney     = useSeed ? g_rescueSeedMaxLossMoney      : g_rescueMaxLossMoney;
 
    return StringFormat(
-      "{\"maxConcurrent\":%d,\"defaultHedgeRatio\":%s,\"defaultHedgeSlUsd\":%s,\"defaultHarvest\":%s,"
+      "{\"maxConcurrent\":%d,\"defaultHedgeRatio\":%s,\"defaultHedgeSlDistance\":%s,\"defaultHarvest\":%s,"
       "\"rehedgeUsd\":%s,\"maxCyclesCeiling\":%d,\"maxHedgesCeiling\":%d,\"maxLossMoney\":%s,"
       "\"maxMarginFraction\":%s,\"minSlSpreadMult\":%s,\"submitTimeoutMs\":%d,\"closeTimeoutSec\":%d,"
       "\"maxFailedSubmits\":%d,\"magicOffset\":%d,\"adoptForeignMagic\":%s}",
       maxConcurrent,
       DoubleToString(hedgeRatio, 4),
-      DoubleToString(hedgeSlUsd, 2),
+      DoubleToString(hedgeSlDistance, 2),
       DoubleToString(harvest, 2),
       DoubleToString(rehedgeUsd, 2),
       maxCyclesCeiling, maxHedgesCeiling,
@@ -1521,7 +1524,7 @@ void SendEaConfig(const string requestId, const string notes)
    string bounds = StringFormat(
       "{\"maxConcurrent\":{\"min\":%d,\"max\":%d},"
       "\"defaultHedgeRatio\":{\"min\":%s,\"max\":%s},"
-      "\"defaultHedgeSlUsd\":{\"min\":%s,\"max\":%s},"
+      "\"defaultHedgeSlDistance\":{\"min\":%s,\"max\":%s},"
       "\"defaultHarvest\":{\"min\":%s,\"max\":%s},"
       "\"rehedgeUsd\":{\"min\":%s,\"max\":%s},"
       "\"maxCyclesCeiling\":{\"min\":%d,\"max\":%d},"
@@ -1529,14 +1532,14 @@ void SendEaConfig(const string requestId, const string notes)
       "\"maxLossMoney\":{\"min\":%s,\"max\":%s}}",
       kRescueMinConcurrent, kRescueMaxConcurrentCap,
       DoubleToString(kRescueMinHedgeRatio, 2), DoubleToString(kRescueMaxHedgeRatio, 2),
-      DoubleToString(kRescueMinHedgeSlUsd, 2), DoubleToString(kRescueMaxHedgeSlUsd, 2),
+      DoubleToString(kRescueMinHedgeSlDistance, 2), DoubleToString(kRescueMaxHedgeSlDistance, 2),
       DoubleToString(kRescueMinHarvest, 2), DoubleToString(kRescueMaxHarvest, 2),
       DoubleToString(kRescueMinRehedgeUsd, 2), DoubleToString(kRescueMaxRehedgeUsd, 2),
       kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap,
       kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap,
       DoubleToString(kRescueMinLossMoney, 2), DoubleToString(kRescueMaxLossMoney, 2));
 
-   string settable = "[\"maxConcurrent\",\"defaultHedgeRatio\",\"defaultHedgeSlUsd\",\"defaultHarvest\","
+   string settable = "[\"maxConcurrent\",\"defaultHedgeRatio\",\"defaultHedgeSlDistance\",\"defaultHarvest\","
                      "\"rehedgeUsd\",\"maxCyclesCeiling\",\"maxHedgesCeiling\",\"maxLossMoney\"]";
 
    string requestIdField = "";
@@ -1595,12 +1598,16 @@ void HandleSetEaConfig(const string &payloadJson)
          notes += StringFormat("defaultHedgeRatio %.4f clamped to %.4f; ", v, c);
       g_rescueDefaultHedgeRatio = c;
    }
-   if(JsonExtractNumber(rescueJson, "defaultHedgeSlUsd", v))
+   // "defaultHedgeSlUsd" is the deprecated spelling, accepted so an app
+   // older than the rename still lands its write. Preferring the new key
+   // means a newer app talking to this EA wins either way.
+   if(JsonExtractNumber(rescueJson, "defaultHedgeSlDistance", v) ||
+      JsonExtractNumber(rescueJson, "defaultHedgeSlUsd", v))
    {
-      double c = RescueClampD(v, kRescueMinHedgeSlUsd, kRescueMaxHedgeSlUsd);
+      double c = RescueClampD(v, kRescueMinHedgeSlDistance, kRescueMaxHedgeSlDistance);
       if(c != v)
-         notes += StringFormat("defaultHedgeSlUsd %.2f clamped to %.2f; ", v, c);
-      g_rescueDefaultHedgeSlUsd = c;
+         notes += StringFormat("defaultHedgeSlDistance %.2f clamped to %.2f; ", v, c);
+      g_rescueDefaultHedgeSlDistance = c;
    }
    if(JsonExtractNumber(rescueJson, "defaultHarvest", v))
    {
@@ -1666,7 +1673,7 @@ void HandleSetEaConfig(const string &payloadJson)
 
    PrintFormat("BridgeEA: SET_EA_CONFIG applied - concurrent %d, ratio %.2f, slFallback %.2f, harvest %.2f, "
                "rehedge %.2f, cycles %d, hedges %d, abort %.2f (%d rescue(s) running, overrides revert on restart)%s",
-               g_rescueMaxConcurrent, g_rescueDefaultHedgeRatio, g_rescueDefaultHedgeSlUsd,
+               g_rescueMaxConcurrent, g_rescueDefaultHedgeRatio, g_rescueDefaultHedgeSlDistance,
                g_rescueDefaultHarvest, g_rescueRehedgeUsd, g_rescueMaxCyclesCeiling,
                g_rescueMaxHedgesCeiling, g_rescueMaxLossMoney, CountActiveRescues(),
                StringLen(notes) > 0 ? StringFormat(" [%s]", notes) : "");
@@ -1758,7 +1765,11 @@ void HandleRescueHedge(const string &payloadJson)
       g_rescues[ri].hedgeRatio = MathMax(0.01, MathMin(1.0, ratio)); // G1's mirror: never above 1.0
 
       double slDistance = RescueDefaultHedgeSlDistance(g_rescues[ri].symbol);
-      JsonExtractNumber(payloadJson, "hedgeSlUsd", slDistance);
+      // "hedgeSlUsd" is the deprecated spelling. Both are read so a
+      // version-skewed app cannot silently lose the stop it asked for and
+      // have the rescue arm on one nobody chose.
+      if(!JsonExtractNumber(payloadJson, "hedgeSlDistance", slDistance))
+         JsonExtractNumber(payloadJson, "hedgeSlUsd", slDistance);
       g_rescues[ri].hedgeSlDistance = MathMax(0.01, slDistance); // G3: never 0
       g_rescues[ri].rehedgeDistance = g_rescueRehedgeUsd;
 

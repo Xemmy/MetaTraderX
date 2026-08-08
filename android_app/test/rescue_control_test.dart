@@ -391,7 +391,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Start rescue'));
       await tester.pumpAndSettle();
 
-      expect(fakeService.rescueCalls.single.containsKey('hedgeSlUsd'), isFalse);
+      expect(fakeService.rescueCalls.single.containsKey('hedgeSlDistance'), isFalse);
     });
 
     testWidgets('sends the override when one is typed', (tester) async {
@@ -403,7 +403,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Start rescue'));
       await tester.pumpAndSettle();
 
-      expect(fakeService.rescueCalls.single['hedgeSlUsd'], 25.5);
+      expect(fakeService.rescueCalls.single['hedgeSlDistance'], 25.5);
     });
 
     testWidgets('a zero or unparseable override falls back to the EA default', (tester) async {
@@ -417,7 +417,7 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Start rescue'));
       await tester.pumpAndSettle();
 
-      expect(fakeService.rescueCalls.single.containsKey('hedgeSlUsd'), isFalse);
+      expect(fakeService.rescueCalls.single.containsKey('hedgeSlDistance'), isFalse);
     });
   });
 

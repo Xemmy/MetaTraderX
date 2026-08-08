@@ -39,7 +39,7 @@ describe("SET_EA_CONFIG", () => {
     for (const [key, value] of Object.entries({
       maxConcurrent: 5,
       defaultHedgeRatio: 0.5,
-      defaultHedgeSlUsd: 20,
+      defaultHedgeSlDistance: 20,
       defaultHarvest: 30,
       rehedgeUsd: 10,
       maxCyclesCeiling: 8,
@@ -115,8 +115,8 @@ describe("SET_EA_CONFIG", () => {
   });
 
   it("requires non-zero distances -- a zero stop or re-hedge distance is meaningless", () => {
-    expect(ok({ defaultHedgeSlUsd: 0 })).toBe(false);
-    expect(ok({ defaultHedgeSlUsd: -15 })).toBe(false);
+    expect(ok({ defaultHedgeSlDistance: 0 })).toBe(false);
+    expect(ok({ defaultHedgeSlDistance: -15 })).toBe(false);
     expect(ok({ rehedgeUsd: 0 })).toBe(false);
     expect(ok({ rehedgeUsd: -7.5 })).toBe(false);
   });

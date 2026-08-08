@@ -21,7 +21,7 @@ class SetEaConfigPayload {
     this.requestId,
     this.maxConcurrent,
     this.defaultHedgeRatio,
-    this.defaultHedgeSlUsd,
+    this.defaultHedgeSlDistance,
     this.defaultHarvest,
     this.rehedgeUsd,
     this.maxCyclesCeiling,
@@ -37,7 +37,7 @@ class SetEaConfigPayload {
   final double? defaultHedgeRatio;
 
   /// The FALLBACK stop distance, used only when the EA can't read live ATR.
-  final double? defaultHedgeSlUsd;
+  final double? defaultHedgeSlDistance;
   final double? defaultHarvest;
   final double? rehedgeUsd;
   final int? maxCyclesCeiling;
@@ -52,7 +52,7 @@ class SetEaConfigPayload {
   Map<String, Object?> _rescue() => {
         if (maxConcurrent != null) 'maxConcurrent': maxConcurrent,
         if (defaultHedgeRatio != null) 'defaultHedgeRatio': defaultHedgeRatio,
-        if (defaultHedgeSlUsd != null) 'defaultHedgeSlUsd': defaultHedgeSlUsd,
+        if (defaultHedgeSlDistance != null) 'defaultHedgeSlDistance': defaultHedgeSlDistance,
         if (defaultHarvest != null) 'defaultHarvest': defaultHarvest,
         if (rehedgeUsd != null) 'rehedgeUsd': rehedgeUsd,
         if (maxCyclesCeiling != null) 'maxCyclesCeiling': maxCyclesCeiling,
@@ -78,7 +78,7 @@ class SetEaConfigPayload {
       requestId: requestId,
       maxConcurrent: pick('maxConcurrent')?.round(),
       defaultHedgeRatio: pick('defaultHedgeRatio'),
-      defaultHedgeSlUsd: pick('defaultHedgeSlUsd'),
+      defaultHedgeSlDistance: pick('defaultHedgeSlDistance'),
       defaultHarvest: pick('defaultHarvest'),
       rehedgeUsd: pick('rehedgeUsd'),
       maxCyclesCeiling: pick('maxCyclesCeiling')?.round(),

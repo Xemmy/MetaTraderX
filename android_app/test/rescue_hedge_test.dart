@@ -21,7 +21,7 @@ void main() {
           mode: mode,
           ticket: 1,
           hedgeRatio: 1.0,
-          hedgeSlUsd: 15,
+          hedgeSlDistance: 15,
           netTargetMoney: 0,
           maxCycles: 10,
           abortLossMoney: 300,
@@ -38,7 +38,7 @@ void main() {
         ticket: 99,
         rescueId: 'r-99',
         hedgeRatio: 0.5,
-        hedgeSlUsd: 40,
+        hedgeSlDistance: 40,
         harvestMoney: 25,
         netTargetMoney: -50,
         maxCycles: 4,
@@ -46,7 +46,7 @@ void main() {
       ).toJson();
       expect(json['rescueId'], 'r-99');
       expect(json['hedgeRatio'], 0.5);
-      expect(json['hedgeSlUsd'], 40);
+      expect(json['hedgeSlDistance'], 40);
       expect(json['harvestMoney'], 25);
       expect(json['netTargetMoney'], -50);
       expect(json['maxCycles'], 4);

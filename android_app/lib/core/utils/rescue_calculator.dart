@@ -180,14 +180,14 @@ bool shouldAbort({required double net, required double abortLossMoney}) {
 class RescueConfig {
   const RescueConfig({
     required this.hedgeRatio,
-    required this.hedgeSlUsd,
+    required this.hedgeSlDistance,
     required this.netTargetMoney,
     required this.maxCycles,
     required this.abortLossMoney,
   });
 
   final double hedgeRatio;
-  final double hedgeSlUsd;
+  final double hedgeSlDistance;
   final double netTargetMoney;
   final int maxCycles;
   final double abortLossMoney;
@@ -199,7 +199,7 @@ class RescueConfig {
 
 RescueConfig clampRescueConfig({
   double hedgeRatio = 1.0,
-  double hedgeSlUsd = 15.0,
+  double hedgeSlDistance = 15.0,
   double netTargetMoney = 0,
   int maxCycles = 10,
   double abortLossMoney = 50,
@@ -211,7 +211,7 @@ RescueConfig clampRescueConfig({
     // prevent.
     hedgeRatio: hedgeRatio.clamp(0.01, 1.0).toDouble(),
     // Never 0: a hedge without a stop is never submitted.
-    hedgeSlUsd: hedgeSlUsd < 0.01 ? 0.01 : hedgeSlUsd,
+    hedgeSlDistance: hedgeSlDistance < 0.01 ? 0.01 : hedgeSlDistance,
     // Deliberately unclamped, and may be negative: "get me out at -50
     // instead of -200" is the honest and most achievable ask.
     netTargetMoney: netTargetMoney,

@@ -430,6 +430,17 @@ release key instead -- out of scope while distributing via GitHub Releases.
     answers `RESCUE_REJECTED`, since the app's view is only as current as
     the last `ACCOUNT_INFO` it saw.
 
+    The confirm dialog shows the **hedge stop distance** the EA will
+    actually use, read from `BASKET_STATUS`'s per-position
+    `rescueSlDistance` rather than computed here: it is scaled off the
+    symbol's own ATR, which the app cannot see, and a mirrored copy would
+    drift from what the hedge is really submitted with. Against an EA build
+    that does not report it, the dialog says "The EA's default" rather than
+    inventing a plausible figure the hedge would then contradict. An
+    optional override box sits beside it; blank, zero or unparseable means
+    "let the EA pick", which is what arming did unconditionally before the
+    box existed, so it can only ever add an instruction and never lose one.
+
     The confirm sheet leads with the current loss beside the target and says
     plainly that a hedge *freezes* a loss rather than reducing it, that it
     costs spread, commission and swap to do so, that it only improves if

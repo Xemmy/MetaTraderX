@@ -59,6 +59,15 @@ describe("RESCUE_HEDGE", () => {
   });
 
   it("requires a non-zero stop distance -- a hedge without a stop is never submitted", () => {
+    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, hedgeSlDistance: 15 }).valid).toBe(true);
+    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, hedgeSlDistance: 0 }).valid).toBe(false);
+    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, hedgeSlDistance: -15 }).valid).toBe(false);
+  });
+
+  it("still accepts the deprecated hedgeSlUsd spelling, bounded identically", () => {
+    // Kept for one release. Dropping it in the same change as the rename
+    // would mean a version-skewed app and EA silently losing the field, and
+    // a rescue arming on a stop nobody chose is worse than a bad name.
     expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, hedgeSlUsd: 15 }).valid).toBe(true);
     expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, hedgeSlUsd: 0 }).valid).toBe(false);
     expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, hedgeSlUsd: -15 }).valid).toBe(false);

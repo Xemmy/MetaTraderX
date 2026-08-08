@@ -70,6 +70,17 @@ export const rescueHedgeSchema = {
      * convention: on a 3-digit XAUUSD quote, "150 pips" silently meant $1.50,
      * inside normal noise and rejected by the broker as INVALID_STOPS.
      */
+    hedgeSlDistance: { type: "number", exclusiveMinimum: 0, maximum: 10000 },
+    /**
+     * DEPRECATED alias for `hedgeSlDistance`, kept for one release.
+     *
+     * The old name read like money at risk and is not: it is a price
+     * distance, which is why $15 was sane on gold and inside the spread on
+     * BTC. Renaming it in one step would mean a version-skewed bridge and EA
+     * silently dropping the field -- and a rescue arming on a stop nobody
+     * chose is worse than a bad name. The EA prefers `hedgeSlDistance` and
+     * falls back to this.
+     */
     hedgeSlUsd: { type: "number", exclusiveMinimum: 0, maximum: 10000 },
     /** Account-currency profit at which a hedge leg is worth banking. */
     harvestMoney: { type: "number", exclusiveMinimum: 0 },

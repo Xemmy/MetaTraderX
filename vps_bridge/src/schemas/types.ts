@@ -806,6 +806,9 @@ export interface RescueHedgePayload {
   ticket: number;
   rescueId?: string;
   hedgeRatio?: number;
+  /** Stop distance per hedge leg, in the symbol's own quote currency -- a distance, never a price. */
+  hedgeSlDistance?: number;
+  /** @deprecated Alias for `hedgeSlDistance`, accepted for one release. See rescueHedge.schema.ts. */
   hedgeSlUsd?: number;
   harvestMoney?: number;
   netTargetMoney?: number;
@@ -871,7 +874,7 @@ export interface EaRescueConfigValues {
   // Settable (see setEaConfig.schema.ts).
   maxConcurrent: number;
   defaultHedgeRatio: number;
-  defaultHedgeSlUsd: number;
+  defaultHedgeSlDistance: number;
   defaultHarvest: number;
   rehedgeUsd: number;
   maxCyclesCeiling: number;
@@ -944,6 +947,8 @@ export interface SetEaConfigPayload {
   rescue: {
     maxConcurrent?: number;
     defaultHedgeRatio?: number;
+    defaultHedgeSlDistance?: number;
+    /** @deprecated Alias for `defaultHedgeSlDistance`, accepted for one release. */
     defaultHedgeSlUsd?: number;
     defaultHarvest?: number;
     rehedgeUsd?: number;

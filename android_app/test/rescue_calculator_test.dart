@@ -284,8 +284,8 @@ void main() {
     });
 
     test('never lets the stop distance reach zero', () {
-      expect(clampRescueConfig(hedgeSlUsd: 0).hedgeSlUsd, 0.01);
-      expect(clampRescueConfig(hedgeSlUsd: -50).hedgeSlUsd, 0.01);
+      expect(clampRescueConfig(hedgeSlDistance: 0).hedgeSlDistance, 0.01);
+      expect(clampRescueConfig(hedgeSlDistance: -50).hedgeSlDistance, 0.01);
     });
 
     test('clamps cycles to the ceiling', () {

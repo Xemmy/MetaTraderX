@@ -290,7 +290,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   bool armRescue({
     required int ticket,
     double? hedgeRatio,
-    double? hedgeSlUsd,
+    double? hedgeSlDistance,
     double? netTargetMoney,
     double? abortLossMoney,
     int? maxCycles,
@@ -301,7 +301,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
             mode: RescueMode.arm,
             ticket: ticket,
             hedgeRatio: hedgeRatio,
-            hedgeSlUsd: hedgeSlUsd,
+            hedgeSlDistance: hedgeSlDistance,
             netTargetMoney: netTargetMoney,
             abortLossMoney: abortLossMoney,
             maxCycles: maxCycles,
