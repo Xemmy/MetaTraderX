@@ -83,9 +83,16 @@ If you ever see that error, this is the first thing to check.
 - `npm run typecheck` — type-check without emitting
 - `npm run lint` — ESLint over `src/`, `test/`, `scripts/`
 - `npm test` — run the Vitest suite once (`npm run test:watch` to re-run on change)
-- `npm run issue-token -- --sub <device-id> [--days 365]` — mint a JWT bearer token for one paired
-  device, signed with this bridge's own `JWT_SECRET`/`JWT_ISSUER`/`JWT_AUDIENCE` (Security section
-  below)
+- `npm run issue-token -- --sub <device-id> [--days 365] [--accounts <id,id,...>]` — mint a JWT
+  bearer token for one paired device, signed with this bridge's own
+  `JWT_SECRET`/`JWT_ISSUER`/`JWT_AUDIENCE` (Security section below). `--accounts` scopes the token
+  to specific MT5 `account_id`s: the bridge then relays only those accounts' telemetry to that
+  device and refuses commands aimed anywhere else (including Trade Copier broadcasts, which cannot
+  be narrowed). Omit it for an unrestricted token — the right choice for a single-trader bridge,
+  and what every token minted before this option existed already is. Supply it when more than one
+  person's device connects to the same bridge: broadcasts are tagged with an `accountId` for the
+  client to filter on, so without a scope every paired device receives every account's balance,
+  positions and P&L.
 
 ## Testing
 
@@ -205,16 +212,37 @@ Every message is a signed envelope:
 
 - `timestamp` is epoch milliseconds and must be within `HMAC_MAX_SKEW_MS` (default 3000ms) of the
   server clock, in either direction. Older (or future-dated) payloads are discarded.
-- `nonce` must be unique per signed message; replays within the freshness window are rejected.
-- `signature` is `HMAC-SHA256(secret, "${type}.${timestamp}.${nonce}.${canonicalPayload}")`, hex
-  encoded. `canonicalPayload` is `JSON.stringify(payload)` with object keys sorted recursively
-  (see `src/security/canonicalJson.ts`) — clients must serialize the payload with the same key
-  ordering before signing.
+- `nonce` must be unique per signed message; replays within the freshness window are rejected. The
+  nonce cache retains entries for the whole `2 × HMAC_MAX_SKEW_MS` window a signature stays valid
+  for, not just `HMAC_MAX_SKEW_MS` — retaining only the skew let an envelope that arrived at the
+  early edge of its window lose its nonce while still verifiable, and replay.
+- `signature` is
+  `HMAC-SHA256(secret, "${type}.${timestamp}.${nonce}.${accountId}.${broadcast}.${canonicalPayload}")`,
+  hex encoded, where the routing segment renders an absent `accountId` as an empty string and
+  `broadcast` as `1`/`0`. `canonicalPayload` is `JSON.stringify(payload)` with object keys sorted
+  recursively (see `src/security/canonicalJson.ts`) — clients must serialize the payload with the
+  same key ordering before signing.
+
+  > **Wire-breaking change.** `accountId` and `broadcast` used to sit outside the signature as
+  > "routing metadata". They are trade data: `accountId` decides which real-money account receives
+  > an order, and `broadcast` turns one order into an order on every connected terminal. Leaving
+  > them unsigned let anyone able to alter a frame in flight retarget or fan out a signed order
+  > without touching the payload the signature protected. A client signing the old five-part
+  > message is now rejected with `SIGNATURE_INVALID`, so **the bridge and the app must be deployed
+  > together**. The cross-language reference vectors are pinned in both `test/hmac.test.ts` and
+  > `android_app/test/hmac_signer_test.dart`.
 
 The bridge replies with `{"type":"ACK","ackType":"...","timestamp":...}` on success or
 `{"type":"ERROR","code":"...","detail":"...","timestamp":...}` on rejection (`INVALID_JSON`,
 `INVALID_ENVELOPE`, `REPLAY_DETECTED`, `SIGNATURE_INVALID`, `INVALID_PAYLOAD`,
-`GRID_RISK_EXCEEDED`, `DRAWDOWN_LIMIT_EXCEEDED`, `SLIPPAGE_EXCEEDED`).
+`GRID_RISK_EXCEEDED`, `DRAWDOWN_LIMIT_EXCEEDED`, `SLIPPAGE_EXCEEDED`, `ACCOUNT_NOT_AUTHORIZED`,
+`TERMINAL_NOT_CONNECTED`).
+
+An `ACK` now means the command actually reached a terminal. It is sent *after* delivery is
+attempted, not before — previously a command sent while the EA was disconnected was ACKed anyway,
+and the app renders every ACK as "&lt;TYPE&gt; accepted", so the trader saw a success toast for an
+order that reached nothing. A command that clears every guard but reaches no terminal now comes
+back as `TERMINAL_NOT_CONNECTED`.
 
 The server pings each client every `HEARTBEAT_INTERVAL_MS` (default 3000ms) and terminates any
 connection that misses a pong.

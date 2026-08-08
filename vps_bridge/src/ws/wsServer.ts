@@ -84,11 +84,18 @@ interface ClientState {
   isAlive: boolean;
   /** JWT `sub` claim of the paired device that authenticated this connection (see verifyAccessToken). */
   deviceId: string;
+  /**
+   * Account scope from this device's token, or undefined for an
+   * unrestricted device. See AccessTokenClaims.accounts -- undefined is the
+   * single-trader default and keeps pre-existing tokens working unchanged.
+   */
+  accounts?: ReadonlySet<string>;
 }
 
 /** Request object as seen inside the `connection` event, after `verifyClient` has stamped it with the authenticated device id. */
 interface AuthenticatedRequest extends IncomingMessage {
   deviceId?: string;
+  deviceAccounts?: string[];
 }
 
 export interface MessageMeta {
@@ -329,6 +336,7 @@ export class WsRelayServer {
           return;
         }
         (info.req as AuthenticatedRequest).deviceId = result.claims!.sub;
+        (info.req as AuthenticatedRequest).deviceAccounts = result.claims!.accounts;
         callback(true);
       },
     });
@@ -596,10 +604,74 @@ export class WsRelayServer {
       }
     }
     const message = JSON.stringify({ type, accountId, payload: outboundPayload, timestamp: Date.now() });
+    this.sendToEntitledClients(accountId, message);
+  }
+
+  /**
+   * Whether this connection's device is entitled to see `accountId`.
+   *
+   * Unrestricted (no `accounts` claim) is the default and covers the
+   * single-trader deployment this system is built around -- the behaviour is
+   * then identical to before scoping existed. A device whose token names
+   * specific accounts sees only those: without this, every paired device
+   * received every account's balance, positions and P&L, because broadcasts
+   * are tagged with an accountId for the client to filter on rather than
+   * being filtered here.
+   */
+  private clientMaySeeAccount(socket: WebSocket, accountId: string): boolean {
+    const scope = this.clients.get(socket)?.accounts;
+    return scope === undefined || scope.has(accountId);
+  }
+
+  /**
+   * Whether this connection may issue the command it just sent, given its
+   * device's account scope.
+   *
+   * An unrestricted device (no `accounts` claim -- the single-trader
+   * default) passes everything, so this is a no-op for existing
+   * deployments. For a scoped device:
+   *   - a command naming an accountId must name one in scope;
+   *   - a Trade Copier broadcast is refused outright, since it fans out to
+   *     every connected terminal by definition and cannot be narrowed;
+   *   - an unaddressed command is allowed only when the terminal it would
+   *     implicitly route to (see resolveGuardAccountId) is in scope --
+   *     otherwise omitting accountId would be a trivial way around the whole
+   *     check.
+   */
+  private checkAccountScope(
+    socket: WebSocket,
+    accountId: string | undefined,
+    broadcast: boolean
+  ): { allowed: boolean; reason?: string } {
+    const scope = this.clients.get(socket)?.accounts;
+    if (scope === undefined) return { allowed: true };
+
+    if (broadcast) {
+      return {
+        allowed: false,
+        reason: "This device is scoped to specific accounts and may not send Trade Copier broadcasts",
+      };
+    }
+
+    const target = this.resolveGuardAccountId(accountId);
+    if (target === undefined) {
+      return {
+        allowed: false,
+        reason: "This device is scoped to specific accounts, so the command must name the accountId it targets",
+      };
+    }
+    if (!scope.has(target)) {
+      return { allowed: false, reason: `This device is not authorized for account ${target}` };
+    }
+    return { allowed: true };
+  }
+
+  /** Sends one already-serialized frame to every client entitled to see `accountId`. */
+  private sendToEntitledClients(accountId: string, message: string): void {
     for (const socket of this.clients.keys()) {
-      if (socket.readyState === WebSocket.OPEN) {
-        socket.send(message);
-      }
+      if (socket.readyState !== WebSocket.OPEN) continue;
+      if (!this.clientMaySeeAccount(socket, accountId)) continue;
+      socket.send(message);
     }
   }
 
@@ -748,44 +820,44 @@ export class WsRelayServer {
     };
 
     const message = JSON.stringify({ type: "SYMBOL_EXPOSURE", accountId, payload, timestamp: Date.now() });
-    for (const socket of this.clients.keys()) {
-      if (socket.readyState === WebSocket.OPEN) socket.send(message);
-    }
+    this.sendToEntitledClients(accountId, message);
   }
 
   private handleConnection(socket: WebSocket, request: AuthenticatedRequest): void {
     const id = randomUUID();
     const deviceId = request.deviceId ?? "unknown";
-    this.clients.set(socket, { id, isAlive: true, deviceId });
-    logger.info("Client connected", { clientId: id, deviceId });
+    const accounts = request.deviceAccounts ? new Set(request.deviceAccounts) : undefined;
+    this.clients.set(socket, { id, isAlive: true, deviceId, accounts });
+    logger.info("Client connected", { clientId: id, deviceId, scopedAccounts: request.deviceAccounts });
+
+    // The connect-time replay burst is filtered on the same scope as live
+    // broadcasts -- otherwise a scoped device would be handed every other
+    // account's balance, halt state and structure the instant it connected.
+    const replay = (type: string, accountId: string, payload: unknown): void => {
+      if (!this.clientMaySeeAccount(socket, accountId)) return;
+      socket.send(JSON.stringify({ type, accountId, payload, timestamp: Date.now() }));
+    };
 
     for (const [accountId, payload] of this.lastAccountInfoByAccount) {
-      socket.send(JSON.stringify({ type: "ACCOUNT_INFO", accountId, payload, timestamp: Date.now() }));
+      replay("ACCOUNT_INFO", accountId, payload);
     }
     for (const [accountId, payload] of this.lastEmergencyHaltByAccount) {
-      socket.send(JSON.stringify({ type: "EMERGENCY_HALT", accountId, payload, timestamp: Date.now() }));
+      replay("EMERGENCY_HALT", accountId, payload);
     }
     for (const [accountId, payload] of this.lastMarketRegimeByAccount) {
-      socket.send(JSON.stringify({ type: "MARKET_REGIME", accountId, payload, timestamp: Date.now() }));
+      replay("MARKET_REGIME", accountId, payload);
     }
     for (const [accountId, payload] of this.lastMtfStructureByAccount) {
-      socket.send(JSON.stringify({ type: "MTF_STRUCTURE", accountId, payload, timestamp: Date.now() }));
+      replay("MTF_STRUCTURE", accountId, payload);
     }
     for (const [accountId, payload] of this.lastAutoStrategyStatusByAccount) {
-      socket.send(JSON.stringify({ type: "AUTO_STRATEGY_STATUS", accountId, payload, timestamp: Date.now() }));
+      replay("AUTO_STRATEGY_STATUS", accountId, payload);
     }
     for (const [accountId, payload] of this.lastEaConfigByAccount) {
-      socket.send(JSON.stringify({ type: "EA_CONFIG", accountId, payload, timestamp: Date.now() }));
+      replay("EA_CONFIG", accountId, payload);
     }
     for (const [accountId, payload] of this.lastMarketWatchByAccount) {
-      socket.send(
-        JSON.stringify({
-          type: "MARKET_WATCH_SYMBOLS",
-          accountId,
-          payload: this.enrichMarketWatch(accountId, payload),
-          timestamp: Date.now(),
-        })
-      );
+      replay("MARKET_WATCH_SYMBOLS", accountId, this.enrichMarketWatch(accountId, payload));
     }
 
     socket.on("pong", () => {
@@ -862,6 +934,22 @@ export class WsRelayServer {
      */
     const guardAccountId = broadcast ? undefined : this.resolveGuardAccountId(accountId);
     const accountBalance = guardAccountId ? this.lastBalanceByAccount.get(guardAccountId) : undefined;
+
+    // Scoping has to cut both ways. Filtering what a device can SEE while
+    // still letting it command any account would be no protection at all --
+    // it could still close another trader's positions, it just wouldn't
+    // watch them do it.
+    const scopeCheck = this.checkAccountScope(socket, accountId, broadcast);
+    if (!scopeCheck.allowed) {
+      this.sendError(socket, "ACCOUNT_NOT_AUTHORIZED", scopeCheck.reason);
+      logger.warn("Rejected message: device is not authorized for this account", {
+        clientId,
+        type,
+        accountId,
+        broadcast,
+      });
+      return;
+    }
 
     // Dynamic Symbol Synchronization: answered here and now out of the
     // bridge's own symbol catalog -- no EA round-trip (relay.ts's
