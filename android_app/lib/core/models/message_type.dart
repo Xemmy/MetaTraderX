@@ -66,6 +66,17 @@ enum MessageType {
   /// current as the last ACCOUNT_INFO it saw.
   rescueRejected('RESCUE_REJECTED'),
 
+  /// What every running Profit Cycle is doing (ProfitCycle.mqh's
+  /// SendProfitCycleStatus), on the same cadence as BASKET_STATUS and again
+  /// on every state change. Carries the volume shaved off the target so far
+  /// AND the net cash effect that says whether it was actually earned.
+  profitCycleStatus('PROFIT_CYCLE_STATUS'),
+
+  /// A START_PROFIT_CYCLE the EA refused, with the reason -- a netting
+  /// account, a position that is not losing, one that already has a rescue
+  /// running, and so on.
+  profitCycleRejected('PROFIT_CYCLE_REJECTED'),
+
   /// The EA's Rescue Hedge tuning as it is actually running
   /// (RescueHedge.mqh's SendEaConfig), sent on the connect handshake and
   /// after every accepted SET_EA_CONFIG. Carries `effective` beside `seed`

@@ -17,6 +17,7 @@ class FeatureFlagsRepository {
   static const _showStructureMapKey = 'feature_show_structure_map';
   static const _showPipsFieldsKey = 'feature_show_pips_fields';
   static const _showRescueHedgeKey = 'feature_show_rescue_hedge';
+  static const _showProfitCycleKey = 'feature_show_profit_cycle';
   static const _enableTradeCopierBroadcastKey = 'feature_enable_trade_copier_broadcast';
 
   Future<FeatureFlags> load() async {
@@ -32,6 +33,7 @@ class FeatureFlagsRepository {
       showStructureMap: prefs.getBool(_showStructureMapKey) ?? defaults.showStructureMap,
       showPipsFields: prefs.getBool(_showPipsFieldsKey) ?? defaults.showPipsFields,
       showRescueHedge: prefs.getBool(_showRescueHedgeKey) ?? defaults.showRescueHedge,
+      showProfitCycle: prefs.getBool(_showProfitCycleKey) ?? defaults.showProfitCycle,
       enableTradeCopierBroadcast: prefs.getBool(_enableTradeCopierBroadcastKey) ?? defaults.enableTradeCopierBroadcast,
     );
   }
@@ -47,6 +49,7 @@ class FeatureFlagsRepository {
     await prefs.setBool(_showStructureMapKey, flags.showStructureMap);
     await prefs.setBool(_showPipsFieldsKey, flags.showPipsFields);
     await prefs.setBool(_showRescueHedgeKey, flags.showRescueHedge);
+    await prefs.setBool(_showProfitCycleKey, flags.showProfitCycle);
     await prefs.setBool(_enableTradeCopierBroadcastKey, flags.enableTradeCopierBroadcast);
   }
 }

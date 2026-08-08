@@ -288,11 +288,12 @@ void main() {
       expect(ids.toSet().length, ids.length);
     });
 
-    test('covers all ten flags', () {
+    test('covers all eleven flags', () {
       // A proxy for "added a flag but forgot the catalogue entry" -- Dart has
       // no compile-time reflection over FeatureFlags' fields, so this pins
-      // the count instead.
-      expect(kFeatureFlagCatalog, hasLength(10));
+      // the count instead. Bumped from 10 when Profit Cycle was added, which
+      // is exactly the failure it exists to force.
+      expect(kFeatureFlagCatalog, hasLength(11));
     });
 
     test('every descriptor is bound to a distinct flag', () {

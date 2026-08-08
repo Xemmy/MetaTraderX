@@ -440,6 +440,40 @@ release key instead -- out of scope while distributing via GitHub Releases.
     optional override box sits beside it; blank, zero or unparseable means
     "let the EA pick", which is what arming did unconditionally before the
     box existed, so it can only ever add an instruction and never lose one.
+  - **Profit Cycle** (`START_PROFIT_CYCLE` / `STOP_PROFIT_CYCLE`, behind the
+    `showProfitCycle` flag which also defaults **off**) — runs a small
+    mean-reversion scalp ladder alongside the losing position and spends 80%
+    of each scalp it banks buying that position back down.
+
+    Unlike a Rescue Hedge, which freezes a loss, this genuinely makes it
+    smaller: closing a slice realizes that slice of the loss, but the scalp
+    paid for it rather than the trader's equity, and the 20% held back
+    accumulates as a real gain.
+
+    **The panel leads with net cash effect, not shaved volume, and that
+    ordering is load-bearing.** A cycle whose scalps lose money still
+    accumulates shaved volume from its wins, so volume alone reads as
+    progress while the account goes backwards. The EA reports
+    `netCashEffect` as its own field precisely so the app cannot show one
+    without the other; the number is coloured, and the panel says outright
+    when the cycle is underwater. The scalp win/loss split is shown for the
+    same reason.
+
+    Same hedging gate as Rescue and for the same reason — on a netting
+    account an opposite-side scalp nets against the position being shaved
+    instead of trading beside it. It also cannot start on a ticket that
+    already has a rescue running: both features drive one losing position
+    and would fight over it. The EA re-checks both and answers
+    `PROFIT_CYCLE_REJECTED`.
+
+    Stopping closes the scalp legs only. The position stays open at whatever
+    size the shaves brought it to, and the confirm dialog says so — stopping
+    an amortization is not a request to realize what is left of the loss,
+    and the wire has no field that could ask for it.
+
+    It ships OFF for the reason Rescue Hedge does, plus one more: it is the
+    only feature in the app that opens positions on its own after being
+    started.
 
     The confirm sheet leads with the current loss beside the target and says
     plainly that a hedge *freezes* a loss rather than reducing it, that it

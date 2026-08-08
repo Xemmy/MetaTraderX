@@ -5,6 +5,7 @@ import '../../../core/models/basket_status.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/modify_grid.dart';
 import '../../../core/models/modify_sl_tp.dart';
+import '../../../core/models/profit_cycle.dart';
 import '../../../core/models/rescue_hedge.dart';
 import '../../../core/models/rescue_status.dart';
 import '../../../core/models/reset_zone.dart';
@@ -12,6 +13,7 @@ import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/utils/grid_calculator.dart';
 import '../../../core/utils/grid_modify_calculator.dart';
+import '../../../core/utils/profit_cycle_calculator.dart';
 import '../../../widgets/risk_preview_widget.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/state/dashboard_notifier.dart';
@@ -177,14 +179,19 @@ class PositionsTab extends ConsumerWidget {
               _UnmanagedPositionCard(
                 position: position,
                 rescue: state.rescueForTicket(position.ticket),
+                profitCycle: state.profitCycleForTicket(position.ticket),
                 canHedge: state.canHedge,
                 hedgeUnavailableReason: _hedgeUnavailableReason(state.marginMode),
                 showRescue: flags.showRescueHedge,
+                showProfitCycle: flags.showProfitCycle,
                 enabled: connected,
                 onReduce: (ticket, percent) => notifier.reducePosition(ticket: ticket, percent: percent),
                 onArmRescue: (ticket, target, hedgeSl) =>
                     notifier.armRescue(ticket: ticket, netTargetMoney: target, hedgeSlDistance: hedgeSl),
                 onEndRescue: (ticket, mode) => notifier.endRescue(ticket: ticket, mode: mode),
+                onStartProfitCycle: (ticket, symbol) =>
+                    notifier.startProfitCycle(ticket: ticket, symbol: symbol),
+                onStopProfitCycle: (ticket) => notifier.stopProfitCycle(ticket: ticket),
               ),
           ],
         ],
@@ -397,26 +404,34 @@ class _UnmanagedPositionCard extends StatelessWidget {
   const _UnmanagedPositionCard({
     required this.position,
     required this.rescue,
+    required this.profitCycle,
     required this.canHedge,
     required this.hedgeUnavailableReason,
     required this.showRescue,
+    required this.showProfitCycle,
     required this.enabled,
     required this.onReduce,
     required this.onArmRescue,
     required this.onEndRescue,
+    required this.onStartProfitCycle,
+    required this.onStopProfitCycle,
   });
 
   final BasketPosition position;
   final RescueEntry? rescue;
+  final ProfitCycleEntry? profitCycle;
   final bool canHedge;
   final String hedgeUnavailableReason;
   final bool showRescue;
+  final bool showProfitCycle;
   final bool enabled;
   final void Function(int ticket, double percent) onReduce;
   /// [hedgeSlDistance] null means "let the EA pick", which is what arming
   /// did unconditionally before the dialog offered an override.
   final void Function(int ticket, double netTargetMoney, double? hedgeSlDistance) onArmRescue;
   final void Function(int ticket, RescueMode mode) onEndRescue;
+  final void Function(int ticket, String symbol) onStartProfitCycle;
+  final void Function(int ticket) onStopProfitCycle;
 
   @override
   Widget build(BuildContext context) {
@@ -496,36 +511,63 @@ class _UnmanagedPositionCard extends StatelessWidget {
                   enabled: enabled,
                   onEnd: (mode) => onEndRescue(position.ticket, mode),
                 ),
+              ] else if (profitCycle != null) ...[
+                const Divider(height: 20),
+                _ProfitCyclePanel(
+                  cycle: profitCycle!,
+                  enabled: enabled,
+                  onStop: () => _confirmStopProfitCycle(context),
+                ),
               ] else ...[
                 const SizedBox(height: 8),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     OutlinedButton.icon(
                       onPressed: enabled ? () => _confirmReduce(context) : null,
                       icon: const Icon(Icons.content_cut, size: 16),
                       label: const Text('Reduce'),
                     ),
-                    const SizedBox(width: 8),
                     if (showRescue)
-                      Expanded(
-                        child: canHedge
-                            ? OutlinedButton.icon(
-                                onPressed: enabled ? () => _confirmRescue(context) : null,
+                      canHedge
+                          ? OutlinedButton.icon(
+                              onPressed: enabled ? () => _confirmRescue(context) : null,
+                              icon: const Icon(Icons.shield_outlined, size: 16),
+                              label: const Text('Rescue'),
+                            )
+                          // Disabled and RELABELLED rather than hidden, so
+                          // the reason is visible where the action would
+                          // have been rather than being silently absent.
+                          : Tooltip(
+                              message: hedgeUnavailableReason,
+                              child: OutlinedButton.icon(
+                                onPressed: null,
                                 icon: const Icon(Icons.shield_outlined, size: 16),
-                                label: const Text('Rescue'),
-                              )
-                            // Disabled and RELABELLED rather than hidden, so
-                            // the reason is visible where the action would
-                            // have been rather than being silently absent.
-                            : Tooltip(
-                                message: hedgeUnavailableReason,
-                                child: OutlinedButton.icon(
-                                  onPressed: null,
-                                  icon: const Icon(Icons.shield_outlined, size: 16),
-                                  label: const Text('Rescue N/A'),
-                                ),
+                                label: const Text('Rescue N/A'),
                               ),
-                      ),
+                            ),
+                    // Same hedging gate as Rescue, and for the same reason:
+                    // on a netting account an opposite-side scalp nets
+                    // against the position being shaved instead of trading
+                    // beside it, so the whole mechanism becomes something
+                    // else. The EA re-checks and answers
+                    // PROFIT_CYCLE_REJECTED regardless.
+                    if (showProfitCycle)
+                      canHedge
+                          ? OutlinedButton.icon(
+                              onPressed: enabled ? () => _confirmProfitCycle(context) : null,
+                              icon: const Icon(Icons.autorenew, size: 16),
+                              label: const Text('Profit Cycle'),
+                            )
+                          : Tooltip(
+                              message: hedgeUnavailableReason,
+                              child: OutlinedButton.icon(
+                                onPressed: null,
+                                icon: const Icon(Icons.autorenew, size: 16),
+                                label: const Text('Profit Cycle N/A'),
+                              ),
+                            ),
                   ],
                 ),
               ],
@@ -580,6 +622,116 @@ class _UnmanagedPositionCard extends StatelessWidget {
       ),
     );
     if (confirmed == true) onReduce(position.ticket, percent);
+  }
+
+  Future<void> _confirmProfitCycle(BuildContext context) async {
+    final loss = position.floatingPnl + position.swap + position.commission;
+    final config = clampProfitCycleConfig();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        return AlertDialog(
+          title: const Text('Start a profit cycle?'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Loss now on #${position.ticket}', style: theme.textTheme.labelSmall),
+                Text(
+                  loss.toStringAsFixed(2),
+                  style: theme.textTheme.titleLarge?.copyWith(color: Colors.red.shade600),
+                ),
+                const Divider(height: 24),
+                Text(
+                  'The EA will run small scalps on ${position.symbol} and spend '
+                  '${(config.reinvestmentRatio * 100).round()}% of each one it banks buying back '
+                  'part of this position. The other ${(config.equityBufferRatio * 100).round()}% '
+                  'is kept.',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Each buy-back REALIZES that slice of the loss — but the scalp pays for it, not '
+                  'your equity. The position shrinks and its floating loss shrinks with it. '
+                  'Unlike a hedge, this genuinely makes the loss smaller.',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.errorContainer.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.warning_amber_rounded, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        // The honest half. A scalp that loses is real cash
+                        // gone with no buy-back behind it, and the card's
+                        // shaved-volume figure keeps climbing off the wins
+                        // regardless -- so the trader is told before starting
+                        // rather than left to work it out from the number.
+                        child: Text(
+                          'Scalps that LOSE subtract from this. If they do not earn, you have paid '
+                          'spread to turn paper loss into booked loss. The card shows the net cash '
+                          'effect beside the volume shaved — watch that one.\n\n'
+                          'The EA stops the cycle on its own once the scalps have lost '
+                          '${config.maxScalpLossMoney.toStringAsFixed(2)} overall, and you can stop '
+                          'it by hand at any time.',
+                          style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'It only opens scalps while the market is ranging — the EA refuses new ones when '
+                  'ADX says it is trending. It cannot start while a rescue hedge is running on this '
+                  'position, and stopping it leaves the position at whatever size it has reached.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Start cycle'),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed == true) onStartProfitCycle(position.ticket, position.symbol);
+  }
+
+  Future<void> _confirmStopProfitCycle(BuildContext context) async {
+    final cycle = profitCycle;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Stop the profit cycle?'),
+        content: Text(
+          'Closes the scalp legs this cycle has open. '
+          '${position.symbol} #${position.ticket} stays open at '
+          '${(cycle?.targetVolumeNow ?? position.volume ?? 0).toStringAsFixed(2)} lots — stopping '
+          'here does not realize what is left of the loss.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Stop cycle')),
+        ],
+      ),
+    );
+    if (confirmed == true) onStopProfitCycle(position.ticket);
   }
 
   Future<void> _confirmRescue(BuildContext context) async {
@@ -741,6 +893,123 @@ String formatQuoteDistance(double distance) {
 }
 
 /// Live state of a running rescue, plus the only stop it has.
+/// Live state of a running Profit Cycle, plus the only stop it has.
+///
+/// The layout is deliberate. Net cash effect comes FIRST and carries the
+/// colour; shaved volume sits under it as supporting detail. Shaved volume
+/// alone reads as progress even while the account goes backwards -- a cycle
+/// whose scalps lose money still accumulates it from the wins -- so the
+/// number that says whether it was earned leads.
+class _ProfitCyclePanel extends StatelessWidget {
+  const _ProfitCyclePanel({required this.cycle, required this.enabled, required this.onStop});
+
+  final ProfitCycleEntry cycle;
+  final bool enabled;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final progress = cycle.progress;
+    final underwater = cycle.isUnderwater;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.autorenew, size: 16, color: Colors.amber.shade700),
+            const SizedBox(width: 6),
+            Text(
+              'Profit Cycle — ${cycle.state.name.toUpperCase()}',
+              style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            const Spacer(),
+            if (cycle.openScalps > 0)
+              Text(
+                '${cycle.openScalps} scalp${cycle.openScalps == 1 ? '' : 's'} open',
+                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+
+        // The headline number.
+        Text('Net so far', style: theme.textTheme.labelSmall),
+        Text(
+          cycle.netCashEffect.toStringAsFixed(2),
+          style: theme.textTheme.titleLarge?.copyWith(
+            color: underwater ? Colors.red.shade600 : Colors.green.shade700,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        Text(
+          underwater
+              ? 'The scalps have cost more than they have bought back so far.'
+              : 'Scalps banked, less the loss they converted.',
+          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+        ),
+
+        const SizedBox(height: 12),
+        Text(
+          'Shaved ${cycle.shavedVolume.toStringAsFixed(2)} of '
+          '${cycle.targetVolumeAtStart.toStringAsFixed(2)} lots',
+          style: theme.textTheme.bodyMedium,
+        ),
+        if (progress != null) ...[
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: progress,
+              minHeight: 6,
+              backgroundColor: theme.colorScheme.surfaceContainerHighest,
+              valueColor: AlwaysStoppedAnimation(underwater ? Colors.amber.shade700 : Colors.green.shade600),
+            ),
+          ),
+        ],
+
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          children: [
+            _InfoChip(label: 'Scalps ${cycle.scalpsWon}W / ${cycle.scalpsLost}L'),
+            _InfoChip(label: 'Scalp P&L ${cycle.scalpPnl.toStringAsFixed(2)}'),
+            _InfoChip(label: 'Kept ${cycle.equityBuffer.toStringAsFixed(2)}'),
+            if (cycle.creditBuffer > 0)
+              _InfoChip(label: 'Waiting ${cycle.creditBuffer.toStringAsFixed(2)}'),
+          ],
+        ),
+
+        const SizedBox(height: 10),
+        Text(
+          cycle.hasAutomaticAbort
+              ? 'Stops itself if the scalps lose ${cycle.maxScalpLossMoney.toStringAsFixed(2)} overall.'
+              // 0 is a real setting, not a missing one, and the difference
+              // is the whole safety story -- so it is stated rather than
+              // left as an absent line.
+              : 'No automatic stop — you are the only stop on this cycle.',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: cycle.hasAutomaticAbort ? theme.colorScheme.outline : Colors.red.shade600,
+            fontWeight: cycle.hasAutomaticAbort ? null : FontWeight.w600,
+          ),
+        ),
+
+        const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: enabled ? onStop : null,
+            icon: const Icon(Icons.stop_circle_outlined, size: 16),
+            label: const Text('Stop Cycle'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _RescuePanel extends StatelessWidget {
   const _RescuePanel({required this.rescue, required this.enabled, required this.onEnd});
 

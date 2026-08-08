@@ -7,6 +7,7 @@ import 'emergency_halt.dart';
 import 'grid_cycle.dart';
 import 'market_regime.dart';
 import 'mtf_structure.dart';
+import 'profit_cycle.dart';
 import 'rescue_status.dart';
 import 'strategy_recommendation.dart';
 import 'symbol_exposure.dart';
@@ -63,6 +64,8 @@ class AccountSnapshot {
     this.rescues = const [],
     this.eaConfig,
     this.lastRescueRejection,
+    this.profitCycles = const [],
+    this.lastProfitCycleRejection,
   });
 
   static const int maxRecentTradeUpdates = 50;
@@ -102,10 +105,24 @@ class AccountSnapshot {
   /// rather than leaving a button that appeared to do nothing.
   final RescueRejectedPayload? lastRescueRejection;
 
+  /// Every Profit Cycle currently running on this account.
+  final List<ProfitCycleEntry> profitCycles;
+
+  /// The most recent Profit Cycle the EA refused, with its reason.
+  final ProfitCycleRejectedPayload? lastProfitCycleRejection;
+
   /// The running rescue on this position, or null if it has none.
   RescueEntry? rescueForTicket(int ticket) {
     for (final rescue in rescues) {
       if (rescue.hostTicket == ticket) return rescue;
+    }
+    return null;
+  }
+
+  /// The running Profit Cycle on this position, or null if it has none.
+  ProfitCycleEntry? profitCycleForTicket(int ticket) {
+    for (final cycle in profitCycles) {
+      if (cycle.targetTicket == ticket) return cycle;
     }
     return null;
   }
@@ -281,6 +298,8 @@ class AccountSnapshot {
     List<RescueEntry>? rescues,
     EaConfigPayload? eaConfig,
     RescueRejectedPayload? lastRescueRejection,
+    List<ProfitCycleEntry>? profitCycles,
+    ProfitCycleRejectedPayload? lastProfitCycleRejection,
     double? balance,
     double? equity,
     double? spread,
@@ -320,6 +339,8 @@ class AccountSnapshot {
       rescues: rescues ?? this.rescues,
       eaConfig: eaConfig ?? this.eaConfig,
       lastRescueRejection: lastRescueRejection ?? this.lastRescueRejection,
+      profitCycles: profitCycles ?? this.profitCycles,
+      lastProfitCycleRejection: lastProfitCycleRejection ?? this.lastProfitCycleRejection,
       balance: balance ?? this.balance,
       equity: equity ?? this.equity,
       spread: spread ?? this.spread,

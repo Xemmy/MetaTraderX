@@ -15,6 +15,7 @@ class FeatureFlags {
     this.showStructureMap = true,
     this.showPipsFields = true,
     this.showRescueHedge = false,
+    this.showProfitCycle = false,
   });
 
   /// Execution tab: the Price <-> Points calculator card.
@@ -70,6 +71,15 @@ class FeatureFlags {
   /// into deliberately rather than found by accident on a losing trade.
   final bool showRescueHedge;
 
+  /// Positions tab: the Profit Cycle control on a hand-opened losing
+  /// position.
+  ///
+  /// Defaults OFF for the same reason showRescueHedge does, and one more:
+  /// this is the only feature in the app that OPENS positions on its own
+  /// with no further input once started. It should be opted into
+  /// deliberately, never found by accident while staring at a losing trade.
+  final bool showProfitCycle;
+
   FeatureFlags copyWith({
     bool? showPricePointsCalc,
     bool? showStrategyXMode,
@@ -81,6 +91,7 @@ class FeatureFlags {
     bool? showStructureMap,
     bool? showPipsFields,
     bool? showRescueHedge,
+    bool? showProfitCycle,
   }) {
     return FeatureFlags(
       showPricePointsCalc: showPricePointsCalc ?? this.showPricePointsCalc,
@@ -93,6 +104,7 @@ class FeatureFlags {
       showStructureMap: showStructureMap ?? this.showStructureMap,
       showPipsFields: showPipsFields ?? this.showPipsFields,
       showRescueHedge: showRescueHedge ?? this.showRescueHedge,
+      showProfitCycle: showProfitCycle ?? this.showProfitCycle,
     );
   }
 }

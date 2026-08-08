@@ -7,6 +7,7 @@ import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/grid_cycle.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/models/mtf_structure.dart';
+import '../../../core/models/profit_cycle.dart';
 import '../../../core/models/rescue_status.dart';
 import '../../../core/models/strategy_recommendation.dart';
 import '../../../core/models/symbol_exposure.dart';
@@ -122,12 +123,21 @@ class DashboardState {
   /// The most recent rescue the EA refused, with its reason.
   RescueRejectedPayload? get lastRescueRejection => _selected.lastRescueRejection;
 
+  /// Every Profit Cycle currently running on the selected account.
+  List<ProfitCycleEntry> get profitCycles => _selected.profitCycles;
+
+  /// The most recent Profit Cycle the EA refused, with its reason.
+  ProfitCycleRejectedPayload? get lastProfitCycleRejection => _selected.lastProfitCycleRejection;
+
   /// The EA's Rescue Hedge tuning as it is actually running, or null until
   /// the EA has reported it. Null means "not known yet", never "defaults".
   EaConfigPayload? get eaConfig => _selected.eaConfig;
 
   /// The running rescue on this position, or null if it has none.
   RescueEntry? rescueForTicket(int ticket) => _selected.rescueForTicket(ticket);
+
+  /// The running Profit Cycle on this position, or null if it has none.
+  ProfitCycleEntry? profitCycleForTicket(int ticket) => _selected.profitCycleForTicket(ticket);
 
   double? get balance => _selected.balance;
   double? get equity => _selected.equity;

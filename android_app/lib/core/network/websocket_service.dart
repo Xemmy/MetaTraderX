@@ -178,6 +178,21 @@ class WebSocketService {
     return _sendSigned('RESCUE_HEDGE', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a START_PROFIT_CYCLE envelope: begin amortizing one
+  /// losing position with scalp profits.
+  ///
+  /// Single-account only, same reason as [sendRescueHedge]: the payload
+  /// names a ticket, and a ticket number means nothing on another terminal.
+  bool sendStartProfitCycle(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('START_PROFIT_CYCLE', payloadJson, accountId: accountId);
+  }
+
+  /// Signs and sends a STOP_PROFIT_CYCLE envelope. Closes the cycle's scalp
+  /// legs; the target position is left at whatever size the shaves reached.
+  bool sendStopProfitCycle(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('STOP_PROFIT_CYCLE', payloadJson, accountId: accountId);
+  }
+
   /// Signs and sends a SET_EA_CONFIG envelope: a runtime override of the
   /// EA's Rescue Hedge tuning.
   ///

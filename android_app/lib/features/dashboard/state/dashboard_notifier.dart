@@ -23,6 +23,8 @@ import '../../../core/models/execute_order.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/models/message_type.dart';
 import '../../../core/models/modify_grid.dart';
+import '../../../core/models/profit_cycle.dart';
+import '../../../core/models/start_profit_cycle.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/mtf_structure.dart';
 import '../../../core/models/ea_config.dart';
@@ -334,6 +336,47 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   bool endRescue({required int ticket, required RescueMode mode}) => _sendOrReportDisconnected(
         () => _webSocketService.sendRescueHedge(
           RescueHedgePayload(mode: mode, ticket: ticket).toJson(),
+          accountId: state.selectedAccountId,
+        ),
+      );
+
+  /// Starts a Profit Cycle on one losing position: a scalp ladder alongside
+  /// it, spending most of each banked scalp partially closing it.
+  ///
+  /// Every tuning field is optional; omitting one takes the EA's own
+  /// configured default, and the EA re-clamps whatever does arrive. As with
+  /// [armRescue], the EA re-checks the hedging-account requirement and the
+  /// rescue-conflict rule itself and answers PROFIT_CYCLE_REJECTED if either
+  /// fails, so a stale local gate can never start something unintended.
+  bool startProfitCycle({
+    required int ticket,
+    String? symbol,
+    double? reinvestmentRatio,
+    double? scalpVolume,
+    double? maxScalpLossMoney,
+  }) =>
+      _sendOrReportDisconnected(
+        () => _webSocketService.sendStartProfitCycle(
+          StartProfitCyclePayload(
+            targetTicket: ticket,
+            symbol: symbol,
+            reinvestmentRatio: reinvestmentRatio,
+            scalpVolume: scalpVolume,
+            maxScalpLossMoney: maxScalpLossMoney,
+          ).toJson(),
+          accountId: state.selectedAccountId,
+        ),
+      );
+
+  /// Stops a running Profit Cycle.
+  ///
+  /// Closes the cycle's scalp legs only. The target position stays open at
+  /// whatever size the shaves brought it down to -- stopping an
+  /// amortization is not a request to realize what is left of the loss, and
+  /// the wire has no field that could ask for that.
+  bool stopProfitCycle({required int ticket}) => _sendOrReportDisconnected(
+        () => _webSocketService.sendStopProfitCycle(
+          StopProfitCyclePayload(targetTicket: ticket).toJson(),
           accountId: state.selectedAccountId,
         ),
       );
@@ -925,6 +968,20 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // refusal is the authoritative one and the trader needs its reason.
         final rejection = RescueRejectedPayload.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(lastRescueRejection: rejection));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId)
+          when type == MessageType.profitCycleStatus:
+        // Replaces wholesale, same reasoning as rescueStatus above: the EA
+        // reports every running cycle in each frame, so one that has ended
+        // is reported by its ABSENCE.
+        final status = ProfitCycleStatusPayload.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(
+              profitCycles: status.cycles,
+              hedgingSupported: status.hedgingSupported,
+            ));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId)
+          when type == MessageType.profitCycleRejected:
+        final rejection = ProfitCycleRejectedPayload.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(lastProfitCycleRejection: rejection));
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.gridWarning:
         // Price reached a parked grid's range but the trend re-check still
         // blocked activation -- attach the reason to the pending entry so

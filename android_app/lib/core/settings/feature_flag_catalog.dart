@@ -164,6 +164,33 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
         'Hedge stopped out +15, host recovers to -15\n'
         '-> banked +15, host -15, net 0.00 -> both close.',
   ),
+  FeatureFlagDescriptor(
+    id: 'show_profit_cycle',
+    title: 'Profit Cycle',
+    subtitle: 'Pay a losing position down with scalp profits. Off by default.',
+    section: SettingsSection.positions,
+    read: _readProfitCycle,
+    write: _writeProfitCycle,
+    infoExplanation:
+        'Runs a small mean-reversion scalp ladder alongside a losing position, and spends most '
+        'of each scalp it banks partially closing that position.\n\n'
+        'Closing a slice REALIZES that slice of the loss -- but the scalp paid for it, not your '
+        'equity. The position shrinks, its floating loss shrinks with it, and the share held '
+        'back accumulates as a real gain. Unlike a Rescue Hedge, which freezes a loss, this one '
+        'genuinely makes it smaller.\n\n'
+        'It is not free. Shaving is a TRANSFER from floating loss to booked loss, funded by the '
+        'scalps. If the scalps do not earn, you have paid spread to convert paper loss into real '
+        'loss -- which is why the card shows the net cash effect beside the volume shaved, and '
+        'why the cycle stops itself once the scalps have lost too much.\n\n'
+        'It also only works in a range: the EA refuses new scalps when ADX says the market is '
+        'trending. And it is the one feature here that opens positions on its own after you '
+        'start it, which is why it ships OFF.',
+    infoExample: 'Hand-opened BUY 1.00 lot, floating -100:\n'
+        'A scalp banks +10 -> 8 is spent, 2 kept\n'
+        '8 buys back 0.08 lots, realizing -8\n'
+        '-> 0.92 lots left floating -92, account +2\n'
+        'Repeat. A losing scalp subtracts from that.',
+  ),
 
   // ---- Activity ----
   FeatureFlagDescriptor(
@@ -237,6 +264,8 @@ void _writeEmergencyNukeButtons(FeatureFlagsNotifier n, bool v) => n.setShowEmer
 
 bool _readRescueHedge(FeatureFlags f) => f.showRescueHedge;
 void _writeRescueHedge(FeatureFlagsNotifier n, bool v) => n.setShowRescueHedge(v);
+bool _readProfitCycle(FeatureFlags f) => f.showProfitCycle;
+void _writeProfitCycle(FeatureFlagsNotifier n, bool v) => n.setShowProfitCycle(v);
 
 bool _readStructureMap(FeatureFlags f) => f.showStructureMap;
 void _writeStructureMap(FeatureFlagsNotifier n, bool v) => n.setShowStructureMap(v);
