@@ -54,8 +54,10 @@
 //       an order on the host's own side. The EA never averages down.
 //   G3  every hedge leg carries a stop loss, from a price DISTANCE in the
 //       symbol's own quote currency (which cannot land on the wrong side of
-//       entry) and checked against SYMBOL_TRADE_STOPS_LEVEL. req.sl is never
-//       0. There is no widen-the-stop path anywhere in this file.
+//       entry) and checked against SYMBOL_TRADE_STOPS_LEVEL, plus a spread
+//       multiple fallback when the broker reports no stops level at all.
+//       req.sl is never 0. There is no widen-the-stop path anywhere in this
+//       file.
 //       NOTE: this used to be pip-denominated, converted through the FX
 //       PipsToPoints/PipSize helper. That helper assumes a forex quote
 //       convention (a 3- or 5-digit quote gets a x10 pip multiplier); on a
@@ -63,6 +65,18 @@
 //       is inside normal gold noise and got rejected by the broker as
 //       TRADE_RETCODE_INVALID_STOPS (10016). Fixed by dropping the pip
 //       conversion entirely and taking the distance directly in price terms.
+//       NOTE 2: the same failure recurred on BTCUSDc, because the flat-USD
+//       default that replaced the pip conversion ($15) was itself tuned only
+//       for XAUUSD's price scale, and BTCUSDc reports SYMBOL_TRADE_STOPS_LEVEL
+//       0 so RescueCheckHedgeSl's static check never caught it either -- the
+//       broker rejected all 3 submits as INVALID_STOPS before
+//       InpRescueMaxFailedSubmits aborted the rescue. Fixed two ways:
+//       RescueDefaultHedgeSlDistance now derives the default from the
+//       symbol's own ATR (the same ATR config the post-fill Chandelier trail
+//       uses) instead of a flat constant, and RescueCheckHedgeSl now refuses
+//       up front -- rather than spending broker round-trips to find out --
+//       when stopsLevel is 0 and the distance isn't a comfortable multiple of
+//       the live spread (InpRescueMinSlSpreadMult).
 //   G4  hard caps on harvest cycles and on total hedges opened, both clamped
 //       EA-side against input ceilings regardless of what the payload asked.
 //   G5  optional hard abort on combined loss (InpRescueMaxLossMoney, 0 =
@@ -136,8 +150,9 @@
 // Relies on helpers defined in BridgeEA.mq5: IsOurMagic, IsHedgingAccount,
 // NormalizeVolume, NormalizePrice, GetFillingMode, PipsToPoints,
 // GetPositionCommission, RecordPendingEntrySubmit, RecordPendingCloseSubmit,
-// ArmTrailingForDeploy, SendLine, BuildEnvelope, JsonEscape, EALog,
-// EpochMillis; and ReducePositionByTicket from BasketManager.mqh. MQL5
+// ArmTrailingForDeploy, GetOrCreateATRHandle, SendLine, BuildEnvelope,
+// JsonEscape, EALog, EpochMillis; and ReducePositionByTicket from
+// BasketManager.mqh. MQL5
 // resolves these across the single compilation unit regardless of include
 // order, the same way BasketManager.mqh already calls IsOurMagic.
 //+------------------------------------------------------------------+
@@ -146,7 +161,8 @@ input group "=== Rescue Hedge ==="
 input int    InpRescueMagicOffset       = 1700000; // offset added to InpMagicBase; must stay above InpEnvelopesMagicOffset (see StrategyEnvelopes.mqh's band table)
 input int    InpRescueMaxConcurrent     = 1000;    // how many rescues may run at once -- raised from 2 so hedging every manual position on a busy account (e.g. via "Hedge All") is never refused for hitting this ceiling
 input double InpRescueDefaultHedgeRatio = 1.0;     // hedge size as a fraction of the host's volume (1.0 = full freeze); hard-capped at 1.0
-input double InpRescueDefaultHedgeSlUsd = 15.0;    // stop distance for each hedge leg, as a price distance in the symbol's own quote currency (USD for XAUUSD) -- never 0, a hedge without a stop is refused. Was pip-denominated (150 pips) until that was found to silently mean $1.50 on a 3-digit gold quote via the FX pip-size convention, well inside normal noise and rejected by the broker as INVALID_STOPS; $15 preserves the same widen-from-the-original-default ratio in real price terms
+input double InpRescueDefaultHedgeSlUsd = 15.0;    // FALLBACK ONLY, used when RescueDefaultHedgeSlDistance can't read live ATR (fresh symbol, insufficient history). The real default is now ATR-based -- see RescueDefaultHedgeSlDistance below -- because this flat figure was tuned for XAUUSD and, applied unchanged, broke the same way on BTCUSDc that "150 pips" once broke on gold: $15 is outside XAUUSD's ordinary H1 noise but is nothing against a five/six-figure BTC quote, so it landed inside the broker's real (unpublished) minimum stop distance and was rejected as INVALID_STOPS (10016) on every submit
+input double InpRescueMinSlSpreadMult   = 5.0;     // RescueCheckHedgeSl fail-fast floor: when the broker reports SYMBOL_TRADE_STOPS_LEVEL 0 (common for crypto/CFD symbols, which enforce a minimum only server-side), refuse a hedge whose stop distance isn't at least this many multiples of the live spread, rather than spending InpRescueMaxFailedSubmits broker round-trips to discover the same INVALID_STOPS rejection
 input double InpRescueDefaultHarvest    = 25.0;    // account-currency profit at which a hedge leg is considered worth banking
 input double InpRescueRehedgeUsd        = 7.5;     // how far price must move back against the host before re-hedging, as a price distance in the symbol's own quote currency -- was pip-denominated (75 pips) until that was found to silently mean $0.75 on a 3-digit gold quote, the same FX pip-size bug as InpRescueDefaultHedgeSlUsd; $7.5 preserves the same ratio to the SL distance
 input int    InpRescueMaxCyclesCeiling  = 10;      // hard ceiling on harvest cycles, whatever the payload asks for
@@ -344,6 +360,34 @@ double RescueNetPnl(int ri)
    return g_rescues[ri].realizedHedgePnl + RescueHostFloating(ri) + RescueHedgeFloating(ri);
 }
 
+// Symbol-aware default hedge SL distance, used only when the ARM payload
+// doesn't supply hedgeSlUsd. Reuses the SAME ATR config (InpChandelierTimeframe
+// / InpChandelierATRPeriod / InpChandelierATRMult) that ArmTrailingForDeploy
+// then trails this very hedge with, via GetOrCreateATRHandle (BridgeEA.mq5),
+// so the initial stop and the trail that manages the hedge afterward are
+// scaled off the same volatility measurement instead of two unrelated
+// numbers. InpRescueDefaultHedgeSlUsd was a flat price distance tuned for
+// XAUUSD ($15, outside its ordinary H1 noise); applied unchanged to
+// BTCUSDc it was nothing against a five/six-figure quote, landed inside the
+// broker's real (unpublished) minimum stop distance, and was rejected as
+// TRADE_RETCODE_INVALID_STOPS (10016) on every submit. Falls back to
+// InpRescueDefaultHedgeSlUsd when ATR isn't ready (fresh symbol,
+// insufficient history) -- the same fail-open stance RescueCheckMargin takes
+// when it can't compute a number.
+double RescueDefaultHedgeSlDistance(string symbol)
+{
+   int atrHandle = GetOrCreateATRHandle(symbol);
+   if(atrHandle == INVALID_HANDLE)
+      return InpRescueDefaultHedgeSlUsd;
+
+   double atrBuf[];
+   ArraySetAsSeries(atrBuf, true);
+   if(CopyBuffer(atrHandle, 0, 0, 1, atrBuf) <= 0 || atrBuf[0] <= 0)
+      return InpRescueDefaultHedgeSlUsd;
+
+   return atrBuf[0] * InpChandelierATRMult;
+}
+
 //+------------------------------------------------------------------+
 //| Guardrails (see this file's header for what each one defends)     |
 //+------------------------------------------------------------------+
@@ -468,6 +512,29 @@ bool RescueCheckHedgeSl(int ri, double entry, double sl, bool hedgeIsBuy, string
    {
       reason = StringFormat("the stop is inside the broker's minimum stop distance (%d points)", (int)stopsLevel);
       return false;
+   }
+
+   // Some symbols (BTCUSDc observed live) report SYMBOL_TRADE_STOPS_LEVEL 0
+   // and enforce a real minimum only server-side, so the check above never
+   // fires -- that is exactly what let a $15 stop through on a BTCUSDc
+   // rescue and into 3 broker-rejected TRADE_RETCODE_INVALID_STOPS (10016)
+   // submits before InpRescueMaxFailedSubmits gave up. When there is no
+   // published stops level, fall back to requiring the distance be a
+   // comfortable multiple of the live spread -- cheap, symbol-agnostic, and
+   // catches the same mistake without spending the broker round-trip budget.
+   if(stopsLevel <= 0)
+   {
+      double bid    = SymbolInfoDouble(g_rescues[ri].symbol, SYMBOL_BID);
+      double ask    = SymbolInfoDouble(g_rescues[ri].symbol, SYMBOL_ASK);
+      double spread = ask - bid;
+      if(spread > 0 && MathAbs(entry - sl) < spread * InpRescueMinSlSpreadMult)
+      {
+         int digits = (int)SymbolInfoInteger(g_rescues[ri].symbol, SYMBOL_DIGITS);
+         reason = StringFormat("the stop distance (%s) is under %.1fx the live spread (%s) on %s, which reports no minimum stop distance -- the broker almost certainly enforces one server-side anyway and will likely reject this as INVALID_STOPS",
+                                DoubleToString(MathAbs(entry - sl), digits), InpRescueMinSlSpreadMult,
+                                DoubleToString(spread, digits), g_rescues[ri].symbol);
+         return false;
+      }
    }
    return true;
 }
@@ -1254,7 +1321,7 @@ void HandleRescueHedge(const string &payloadJson)
       JsonExtractNumber(payloadJson, "hedgeRatio", ratio);
       g_rescues[ri].hedgeRatio = MathMax(0.01, MathMin(1.0, ratio)); // G1's mirror: never above 1.0
 
-      double slDistance = InpRescueDefaultHedgeSlUsd;
+      double slDistance = RescueDefaultHedgeSlDistance(g_rescues[ri].symbol);
       JsonExtractNumber(payloadJson, "hedgeSlUsd", slDistance);
       g_rescues[ri].hedgeSlDistance = MathMax(0.01, slDistance); // G3: never 0
 

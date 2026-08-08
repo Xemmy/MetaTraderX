@@ -755,6 +755,21 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   quote it silently meant `150 pips == $1.50`, well inside normal gold noise, and was observed live
   getting rejected by the broker as `TRADE_RETCODE_INVALID_STOPS` (10016). Both inputs now take a
   plain price distance instead.
+
+  That same failure recurred on `BTCUSDc`: the flat `$15` that replaced the pip conversion was
+  tuned for XAUUSD's price scale and is nothing against a five/six-figure BTC quote, and `BTCUSDc`
+  reports `SYMBOL_TRADE_STOPS_LEVEL` `0` so `RescueCheckHedgeSl`'s static check didn't catch it
+  either -- all 3 hedge submits were rejected as `INVALID_STOPS` before `InpRescueMaxFailedSubmits`
+  aborted the rescue. `InpRescueDefaultHedgeSlUsd` is now a fallback only: the actual default,
+  `RescueDefaultHedgeSlDistance`, derives the stop distance from the symbol's own ATR using the
+  *same* `InpChandelierTimeframe`/`InpChandelierATRPeriod`/`InpChandelierATRMult` config that
+  `ArmTrailingForDeploy` then trails the hedge with, so the initial stop and the trail that manages
+  it afterward scale off one measurement instead of two unrelated numbers. It falls back to the flat
+  `InpRescueDefaultHedgeSlUsd` only when ATR isn't ready (fresh symbol, insufficient history).
+  `RescueCheckHedgeSl` also gained a second, symbol-agnostic guard: when `SYMBOL_TRADE_STOPS_LEVEL`
+  is `0`, it now refuses up front unless the stop distance is at least `InpRescueMinSlSpreadMult`
+  (`5.0`) times the live spread, rather than spending the broker round-trip budget to discover the
+  same `INVALID_STOPS` rejection.
   `InpRescueMaxConcurrent` ships as `1000` (was `2`), so hedging every manual position on a busy
   account -- see `android_app/README.md`'s "Hedge All" -- is never refused for hitting the
   concurrency ceiling. That button sends one ordinary `ARM` per ticket; there is no bulk wire
