@@ -40,6 +40,9 @@ void main() {
         hedgeRatio: 0.5,
         hedgeSlDistance: 40,
         harvestMoney: 25,
+        harvestGiveBackPct: 35,
+        deleverage: true,
+        deleverageReinvestPct: 80,
         netTargetMoney: -50,
         maxCycles: 4,
         abortLossMoney: 300,
@@ -48,9 +51,22 @@ void main() {
       expect(json['hedgeRatio'], 0.5);
       expect(json['hedgeSlDistance'], 40);
       expect(json['harvestMoney'], 25);
+      expect(json['harvestGiveBackPct'], 35);
+      expect(json['deleverage'], isTrue);
+      expect(json['deleverageReinvestPct'], 80);
       expect(json['netTargetMoney'], -50);
       expect(json['maxCycles'], 4);
       expect(json['abortLossMoney'], 300);
+    });
+
+    test('an unset deleverage is omitted entirely, never sent as false', () {
+      // "Omitted" and "false" mean different things on the wire: omitted is
+      // "use the EA's own configured default", false is an explicit
+      // instruction. Same optionality every other field here already has,
+      // called out for this one because a stray `deleverage: false` would
+      // be silently wrong rather than loudly rejected.
+      final json = const RescueHedgePayload(mode: RescueMode.arm, ticket: 1).toJson();
+      expect(json.containsKey('deleverage'), isFalse);
     });
 
     test('each mode maps to its wire value', () {
@@ -133,6 +149,57 @@ void main() {
     test('a hedgeTicket of 0 means unhedged', () {
       final rescue = RescueEntry.fromJson({...entry(), 'hedgeTicket': 0});
       expect(rescue.isFrozen, isFalse);
+    });
+
+    group('the ratchet and deleveraging fields', () {
+      test('all default to their zero/false values when absent', () {
+        // An EA build that predates this feature never sends any of these,
+        // and the section must render without them rather than throwing.
+        final rescue = RescueEntry.fromJson(entry());
+        expect(rescue.bankedCost, 0);
+        expect(rescue.realizedHostPnl, 0);
+        expect(rescue.hedgePeak, 0);
+        expect(rescue.harvestArmed, isFalse);
+        expect(rescue.creditBuffer, 0);
+        expect(rescue.shavedVolume, 0);
+        expect(rescue.lossRealized, 0);
+        expect(rescue.hasDeleveraged, isFalse);
+      });
+
+      test('parses every field once the EA reports them', () {
+        final rescue = RescueEntry.fromJson({
+          ...entry(),
+          'bankedCost': -3.5,
+          'realizedHostPnl': -8.0,
+          'hedgePeak': 42.0,
+          'harvestArmed': true,
+          'creditBuffer': 1.6,
+          'shavedVolume': 0.08,
+          'lossRealized': 8.0,
+        });
+        expect(rescue.bankedCost, -3.5);
+        expect(rescue.realizedHostPnl, -8.0);
+        expect(rescue.hedgePeak, 42.0);
+        expect(rescue.harvestArmed, isTrue);
+        expect(rescue.creditBuffer, 1.6);
+        expect(rescue.shavedVolume, 0.08);
+        expect(rescue.lossRealized, 8.0);
+      });
+
+      test('hasDeleveraged reads shavedVolume, not harvestArmed or creditBuffer', () {
+        // A rescue can be harvest-armed with cash still buffering and have
+        // retired NOTHING yet -- hasDeleveraged must not go true early.
+        final notYet = RescueEntry.fromJson({
+          ...entry(),
+          'harvestArmed': true,
+          'creditBuffer': 5.0,
+          'shavedVolume': 0,
+        });
+        expect(notYet.hasDeleveraged, isFalse);
+
+        final actuallyShaved = RescueEntry.fromJson({...entry(), 'shavedVolume': 0.01});
+        expect(actuallyShaved.hasDeleveraged, isTrue);
+      });
     });
   });
 

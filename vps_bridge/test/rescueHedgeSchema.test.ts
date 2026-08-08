@@ -95,6 +95,67 @@ describe("RESCUE_HEDGE", () => {
   it("rejects unknown properties outright", () => {
     expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, martingale: true }).valid).toBe(false);
   });
+
+  it("bounds harvestGiveBackPct to (0, 100]", () => {
+    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, harvestGiveBackPct: 35 }).valid).toBe(
+      true,
+    );
+    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, harvestGiveBackPct: 100 }).valid).toBe(
+      true,
+    );
+    // 0 means "disable the ratchet", which is expressed by omitting the
+    // field entirely (see harvestMoney) -- so 0 itself is not a valid value.
+    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, harvestGiveBackPct: 0 }).valid).toBe(
+      false,
+    );
+    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, harvestGiveBackPct: 101 }).valid).toBe(
+      false,
+    );
+    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, harvestGiveBackPct: -1 }).valid).toBe(
+      false,
+    );
+  });
+
+  it("accepts deleverage as the only boolean field on this schema, and rejects a non-boolean", () => {
+    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, deleverage: true }).valid).toBe(true);
+    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, deleverage: false }).valid).toBe(true);
+    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, deleverage: "true" }).valid).toBe(false);
+    expect(validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, deleverage: 1 }).valid).toBe(false);
+  });
+
+  it("bounds deleverageReinvestPct to [0, 95] -- never 100, so a shave can never spend everything it earns", () => {
+    expect(
+      validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, deleverageReinvestPct: 0 }).valid,
+    ).toBe(true);
+    expect(
+      validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, deleverageReinvestPct: 80 }).valid,
+    ).toBe(true);
+    expect(
+      validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, deleverageReinvestPct: 95 }).valid,
+    ).toBe(true);
+    expect(
+      validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, deleverageReinvestPct: 96 }).valid,
+    ).toBe(false);
+    expect(
+      validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, deleverageReinvestPct: 100 }).valid,
+    ).toBe(false);
+    expect(
+      validatePayloadForType("RESCUE_HEDGE", { mode: "ARM", ticket: 1, deleverageReinvestPct: -1 }).valid,
+    ).toBe(false);
+  });
+
+  it("accepts an ARM carrying all three ratchet/deleveraging fields together", () => {
+    expect(
+      validatePayloadForType("RESCUE_HEDGE", {
+        mode: "ARM",
+        ticket: 1,
+        harvestMoney: 25,
+        harvestGiveBackPct: 35,
+        deleverage: true,
+        deleverageReinvestPct: 80,
+      }).valid,
+    ).toBe(true);
+  });
 });
 
 describe("REDUCE_POSITION", () => {

@@ -41,6 +41,9 @@ describe("SET_EA_CONFIG", () => {
       defaultHedgeRatio: 0.5,
       defaultHedgeSlDistance: 20,
       defaultHarvest: 30,
+      defaultHarvestGiveBackPct: 35,
+      defaultDeleverage: true,
+      defaultDeleverageReinvestPct: 80,
       rehedgeUsd: 10,
       maxCyclesCeiling: 8,
       maxHedgesCeiling: 12,
@@ -129,5 +132,45 @@ describe("SET_EA_CONFIG", () => {
   it("rejects unknown properties at both levels", () => {
     expect(ok({ martingale: true })).toBe(false);
     expect(ok({ maxLossMoney: 25 }, { grid: { levels: 5 } })).toBe(false);
+  });
+
+  it("bounds defaultHarvestGiveBackPct to (0, 100]", () => {
+    expect(ok({ defaultHarvestGiveBackPct: 35 })).toBe(true);
+    expect(ok({ defaultHarvestGiveBackPct: 100 })).toBe(true);
+    // 0 disables the ratchet, expressed by omitting the field (see
+    // defaultHarvest), so 0 itself is not a valid explicit value.
+    expect(ok({ defaultHarvestGiveBackPct: 0 })).toBe(false);
+    expect(ok({ defaultHarvestGiveBackPct: 101 })).toBe(false);
+    expect(ok({ defaultHarvestGiveBackPct: -1 })).toBe(false);
+  });
+
+  it("accepts defaultDeleverage as a boolean and rejects a non-boolean", () => {
+    expect(ok({ defaultDeleverage: true })).toBe(true);
+    expect(ok({ defaultDeleverage: false })).toBe(true);
+    expect(ok({ defaultDeleverage: "true" })).toBe(false);
+    expect(ok({ defaultDeleverage: 1 })).toBe(false);
+  });
+
+  it("bounds defaultDeleverageReinvestPct to [0, 95] -- matching RESCUE_HEDGE's own deleverageReinvestPct cap", () => {
+    // Never 100: the same reasoning ProfitCycle.mqh caps its reinvestment
+    // ratio at 0.95 for -- a cycle that spends everything it earns never
+    // banks anything.
+    expect(ok({ defaultDeleverageReinvestPct: 0 })).toBe(true);
+    expect(ok({ defaultDeleverageReinvestPct: 80 })).toBe(true);
+    expect(ok({ defaultDeleverageReinvestPct: 95 })).toBe(true);
+    expect(ok({ defaultDeleverageReinvestPct: 96 })).toBe(false);
+    expect(ok({ defaultDeleverageReinvestPct: 100 })).toBe(false);
+    expect(ok({ defaultDeleverageReinvestPct: -1 })).toBe(false);
+  });
+
+  it("accepts all three ratchet/deleveraging fields together", () => {
+    expect(
+      ok({
+        defaultHarvest: 25,
+        defaultHarvestGiveBackPct: 35,
+        defaultDeleverage: true,
+        defaultDeleverageReinvestPct: 80,
+      }),
+    ).toBe(true);
   });
 });

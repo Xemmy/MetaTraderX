@@ -51,6 +51,9 @@ class _FakeWebSocketService extends WebSocketService {
       'maxLossMoney',
     ],
     int activeRescues = 0,
+    double? harvestGiveBackPct,
+    bool? deleverage,
+    double? deleverageReinvestPct,
   }) {
     Map<String, dynamic> values(double maxLossMoney) => {
           'maxConcurrent': 1000,
@@ -68,6 +71,9 @@ class _FakeWebSocketService extends WebSocketService {
           'maxFailedSubmits': 3,
           'magicOffset': 1700000,
           'adoptForeignMagic': false,
+          if (harvestGiveBackPct != null) 'defaultHarvestGiveBackPct': harvestGiveBackPct,
+          if (deleverage != null) 'defaultDeleverage': deleverage,
+          if (deleverageReinvestPct != null) 'defaultDeleverageReinvestPct': deleverageReinvestPct,
         };
     _msgs.add(
       BridgeBroadcastMessage(
@@ -414,6 +420,167 @@ void main() {
       await editAbortTo(tester, '50');
 
       expect(find.text('1 change pending'), findsNothing);
+      disposeContainer();
+    });
+  });
+
+  group('the give-back ratchet and deleveraging fields', () {
+    const ratchetSettable = [
+      'maxLossMoney',
+      'defaultHarvestGiveBackPct',
+      'defaultDeleverageReinvestPct',
+      'defaultDeleverage',
+    ];
+
+    testWidgets('the two numeric rows were previously silently dropped -- now they send', (tester) async {
+      // Regression test: these rows already rendered before
+      // SetEaConfigPayload carried the fields at all, so an edit here was
+      // accepted by the UI and discarded before reaching the wire.
+      await pump(tester);
+      fake.connect_();
+      fake.emitEaConfig(
+        settable: ratchetSettable,
+        harvestGiveBackPct: 35,
+        deleverageReinvestPct: 80,
+        deleverage: false,
+      );
+      await settle(tester);
+
+      await tester.tap(find.text('Give-back that banks a hedge'));
+      await settle(tester);
+      await tester.enterText(find.byType(TextField).last, '40');
+      await tester.tap(find.widgetWithText(FilledButton, 'Set'));
+      await settle(tester);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+      await settle(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply').last);
+      await settle(tester);
+
+      expect(fake.sent, hasLength(1));
+      final rescue = fake.sent.single['rescue']! as Map<String, Object?>;
+      expect(rescue, {'defaultHarvestGiveBackPct': 40.0});
+      disposeContainer();
+    });
+
+    testWidgets('the deleverage switch is hidden when the EA does not list it as settable', (tester) async {
+      await pump(tester);
+      fake.connect_();
+      fake.emitEaConfig(settable: const ['maxLossMoney'], deleverage: false);
+      await settle(tester);
+
+      expect(find.text('Deleverage new rescues by default'), findsNothing);
+      disposeContainer();
+    });
+
+    testWidgets('the deleverage switch renders, stages a draft, and appears in the confirm dialog', (tester) async {
+      await pump(tester);
+      fake.connect_();
+      fake.emitEaConfig(settable: ratchetSettable, deleverage: false);
+      await settle(tester);
+
+      expect(find.text('Deleverage new rescues by default'), findsOneWidget);
+      final switchFinder = find.byType(Switch);
+      expect(tester.widget<Switch>(switchFinder).value, isFalse);
+
+      await tester.tap(switchFinder);
+      await settle(tester);
+
+      expect(find.text('1 change pending'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+      await settle(tester);
+
+      expect(find.text('Apply EA tuning?'), findsOneWidget);
+      expect(find.textContaining('Deleverage new rescues by default'), findsWidgets);
+      expect(find.textContaining('OFF'), findsWidgets);
+      expect(find.textContaining('ON'), findsWidgets);
+      disposeContainer();
+    });
+
+    testWidgets('confirming sends defaultDeleverage, and Discard clears the staged toggle', (tester) async {
+      await pump(tester);
+      fake.connect_();
+      fake.emitEaConfig(settable: ratchetSettable, deleverage: false);
+      await settle(tester);
+
+      await tester.tap(find.byType(Switch));
+      await settle(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+      await settle(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply').last);
+      await settle(tester);
+
+      expect(fake.sent, hasLength(1));
+      final rescue = fake.sent.single['rescue']! as Map<String, Object?>;
+      expect(rescue, {'defaultDeleverage': true});
+      disposeContainer();
+    });
+
+    testWidgets('Discard drops the staged toggle without sending', (tester) async {
+      await pump(tester);
+      fake.connect_();
+      fake.emitEaConfig(settable: ratchetSettable, deleverage: false);
+      await settle(tester);
+
+      await tester.tap(find.byType(Switch));
+      await settle(tester);
+      expect(find.text('1 change pending'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Discard'));
+      await settle(tester);
+
+      expect(find.text('1 change pending'), findsNothing);
+      expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+      expect(fake.sent, isEmpty);
+      disposeContainer();
+    });
+
+    testWidgets('flipping it back to the EA-reported value is not a change', (tester) async {
+      await pump(tester);
+      fake.connect_();
+      fake.emitEaConfig(settable: ratchetSettable, deleverage: false);
+      await settle(tester);
+
+      final switchFinder = find.byType(Switch);
+      await tester.tap(switchFinder);
+      await settle(tester);
+      expect(find.text('1 change pending'), findsOneWidget);
+
+      await tester.tap(switchFinder);
+      await settle(tester);
+      expect(find.text('1 change pending'), findsNothing);
+      disposeContainer();
+    });
+
+    testWidgets('a numeric edit and the toggle together count as two pending changes', (tester) async {
+      await pump(tester);
+      fake.connect_();
+      fake.emitEaConfig(
+        settable: ratchetSettable,
+        harvestGiveBackPct: 35,
+        deleverage: false,
+      );
+      await settle(tester);
+
+      await tester.tap(find.byType(Switch));
+      await settle(tester);
+      await tester.tap(find.text('Give-back that banks a hedge'));
+      await settle(tester);
+      await tester.enterText(find.byType(TextField).last, '20');
+      await tester.tap(find.widgetWithText(FilledButton, 'Set'));
+      await settle(tester);
+
+      expect(find.text('2 changes pending'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+      await settle(tester);
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply').last);
+      await settle(tester);
+
+      expect(fake.sent, hasLength(1));
+      final rescue = fake.sent.single['rescue']! as Map<String, Object?>;
+      expect(rescue, {'defaultHarvestGiveBackPct': 20.0, 'defaultDeleverage': true});
       disposeContainer();
     });
   });

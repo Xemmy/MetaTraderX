@@ -153,11 +153,17 @@ class _FakeWebSocketService extends WebSocketService {
     );
   }
 
-  void emitRescueRunning() {
+  void emitRescueRunning({
+    double bankedCost = 0,
+    double shavedVolume = 0,
+    double lossRealized = 0,
+    bool harvestArmed = false,
+    double hedgePeak = 0,
+  }) {
     _msgs.add(
       BridgeBroadcastMessage(
         type: MessageType.rescueStatus,
-        payload: const {
+        payload: {
           'hedgingSupported': true,
           'timestamp': 1735689600000,
           'rescues': [
@@ -179,6 +185,11 @@ class _FakeWebSocketService extends WebSocketService {
               'cycles': 2,
               'maxCycles': 10,
               'hedgesOpened': 3,
+              'bankedCost': bankedCost,
+              'shavedVolume': shavedVolume,
+              'lossRealized': lossRealized,
+              'harvestArmed': harvestArmed,
+              'hedgePeak': hedgePeak,
             },
           ],
         },
@@ -354,6 +365,56 @@ void main() {
       expect(call.containsKey('side'), isFalse);
       expect(call.containsKey('volume'), isFalse);
     });
+
+    testWidgets('the deleverage switch starts off and is omitted from the wire when left off', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+
+      await tester.tap(outlinedButtonWith('Rescue'));
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isFalse);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Start rescue'));
+      await tester.pumpAndSettle();
+
+      // "Omitted" and "false" mean different things on the wire -- left off
+      // must mean "use the EA's own configured default", not an explicit no.
+      expect(fakeService.rescueCalls.single.containsKey('deleverage'), isFalse);
+    });
+
+    testWidgets('toggling the switch on sends deleverage: true', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+
+      await tester.tap(outlinedButtonWith('Rescue'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(SwitchListTile));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Start rescue'));
+      await tester.pumpAndSettle();
+
+      expect(fakeService.rescueCalls.single['deleverage'], isTrue);
+    });
+
+    testWidgets('cancelling and reopening resets the switch to off, not the last answer', (tester) async {
+      // Deliberately not remembered across arms: this is the one switch that
+      // closes part of the trader's own position, so each rescue should
+      // choose it fresh rather than inherit whatever the last one used.
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+
+      await tester.tap(outlinedButtonWith('Rescue'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(SwitchListTile));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isTrue);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(outlinedButtonWith('Rescue'));
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isFalse);
+    });
   });
 
   group('the hedge stop distance', () {
@@ -490,6 +551,57 @@ void main() {
       expect(fakeService.rescueCalls, hasLength(1));
       expect(fakeService.rescueCalls.single['mode'], 'FLATTEN_BOTH');
       expect(fakeService.rescueCalls.single['ticket'], 7001);
+    });
+  });
+
+  group('the ratchet and deleveraging display lines', () {
+    testWidgets('bankedCost is hidden until it is non-zero', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitRescueRunning();
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('went on commission and swap'), findsNothing);
+    });
+
+    testWidgets('bankedCost shows once it is non-zero', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitRescueRunning(bankedCost: -3.5);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('-3.50 went on commission and swap'), findsOneWidget);
+    });
+
+    testWidgets('the shaved-volume/loss-realized line is hidden until a shave has actually happened', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitRescueRunning();
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('lots retired for good'), findsNothing);
+    });
+
+    testWidgets('the shaved-volume/loss-realized line shows once shavedVolume is non-zero', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitRescueRunning(shavedVolume: 0.08, lossRealized: 8.0);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('0.08 lots retired for good'), findsOneWidget);
+      expect(find.textContaining('8.00 of the loss taken'), findsOneWidget);
+    });
+
+    testWidgets('the hedge-peak line stays hidden until the ratchet is armed', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitRescueRunning(harvestArmed: false, hedgePeak: 42.0);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('hedge peaked at'), findsNothing);
+    });
+
+    testWidgets('the hedge-peak line shows once the ratchet is armed on a frozen (hedged) rescue', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitRescueRunning(harvestArmed: true, hedgePeak: 42.0);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('hedge peaked at 42.00'), findsOneWidget);
     });
   });
 

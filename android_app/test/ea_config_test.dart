@@ -107,6 +107,25 @@ void main() {
       expect(config.effective.defaultHedgeSlDistance, 15.0);
     });
 
+    test('parses the give-back ratchet and deleveraging fields', () {
+      final withRatchet = Map<String, dynamic>.from(values())
+        ..['defaultHarvestGiveBackPct'] = 35.0
+        ..['defaultDeleverage'] = true
+        ..['defaultDeleverageReinvestPct'] = 80.0;
+      final config = EaConfigPayload.fromJson(frame(effective: withRatchet, seed: withRatchet))!;
+      expect(config.effective.defaultHarvestGiveBackPct, 35.0);
+      expect(config.effective.defaultDeleverage, isTrue);
+      expect(config.effective.defaultDeleverageReinvestPct, 80.0);
+    });
+
+    test('an EA build that predates the ratchet reports it as off, not throws', () {
+      // values() omits all three -- the exact shape an older EA_CONFIG has.
+      final config = EaConfigPayload.fromJson(frame())!;
+      expect(config.effective.defaultHarvestGiveBackPct, 0);
+      expect(config.effective.defaultDeleverage, isFalse);
+      expect(config.effective.defaultDeleverageReinvestPct, 0);
+    });
+
     test('returns null when the rescue block is missing entirely', () {
       expect(EaConfigPayload.fromJson({'timestamp': 1}), isNull);
       expect(EaConfigPayload.fromJson({'rescue': {}}), isNull);
@@ -193,6 +212,50 @@ void main() {
       final rescue = payload.toJson()['rescue']! as Map<String, Object?>;
       expect(rescue['maxConcurrent'], 8);
       expect(rescue['maxCyclesCeiling'], 8);
+    });
+
+    test('fromDraft picks up the give-back and reinvest rows -- regression for the silent drop', () {
+      // These two rows already rendered as editable EA Tuning fields before
+      // SetEaConfigPayload carried them at all: an edit here was accepted by
+      // the UI and then discarded before it ever reached fromDraft's picks.
+      final payload = SetEaConfigPayload.fromDraft(
+        {'defaultHarvestGiveBackPct': 40.0, 'defaultDeleverageReinvestPct': 75.0},
+        settable: ['defaultHarvestGiveBackPct', 'defaultDeleverageReinvestPct'],
+      );
+      final rescue = payload.toJson()['rescue']! as Map<String, Object?>;
+      expect(rescue, {'defaultHarvestGiveBackPct': 40.0, 'defaultDeleverageReinvestPct': 75.0});
+    });
+
+    test('fromDraft carries defaultDeleverage only via deleverageDraft, never via the numeric draft', () {
+      final onWhenSettable = SetEaConfigPayload.fromDraft(
+        {},
+        settable: ['defaultDeleverage'],
+        deleverageDraft: true,
+      );
+      expect((onWhenSettable.toJson()['rescue']! as Map<String, Object?>)['defaultDeleverage'], isTrue);
+
+      final droppedWhenNotSettable = SetEaConfigPayload.fromDraft(
+        {},
+        settable: [],
+        deleverageDraft: true,
+      );
+      expect((droppedWhenNotSettable.toJson()['rescue']! as Map<String, Object?>).containsKey('defaultDeleverage'), isFalse);
+
+      final unstagedIsOmitted = SetEaConfigPayload.fromDraft({}, settable: ['defaultDeleverage']);
+      expect((unstagedIsOmitted.toJson()['rescue']! as Map<String, Object?>).containsKey('defaultDeleverage'), isFalse);
+    });
+
+    test('round-trips the three new fields end to end', () {
+      const payload = SetEaConfigPayload(
+        defaultHarvestGiveBackPct: 35,
+        defaultDeleverage: true,
+        defaultDeleverageReinvestPct: 80,
+        requestId: 'r-1',
+      );
+      final rescue = payload.toJson()['rescue']! as Map<String, Object?>;
+      expect(rescue['defaultHarvestGiveBackPct'], 35);
+      expect(rescue['defaultDeleverage'], isTrue);
+      expect(rescue['defaultDeleverageReinvestPct'], 80);
     });
   });
 

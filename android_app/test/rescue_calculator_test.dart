@@ -307,4 +307,189 @@ void main() {
       expect(clampRescueConfig(abortLossMoney: 300).hasAutomaticAbort, isTrue);
     });
   });
+
+  group('shouldHarvestHedge - the inner ratchet, floor-protected', () {
+    test('fires once the give-back off the peak is reached, above the floor', () {
+      // Peaked at 100 (well above a 25 floor), gave back 30% (30) -> at 70.
+      expect(
+        shouldHarvestHedge(hedgeFloating: 70, hedgePeak: 100, harvestMoney: 25, giveBackPct: 30),
+        isTrue,
+      );
+    });
+
+    test('does not fire before the give-back is reached', () {
+      expect(
+        shouldHarvestHedge(hedgeFloating: 80, hedgePeak: 100, harvestMoney: 25, giveBackPct: 30),
+        isFalse,
+      );
+    });
+
+    test('THE FLOOR: a give-back that would land under harvestMoney does not fire', () {
+      // The exact case the code comments describe: peaked at 80, a 35%
+      // give-back is 28, which would land at 52 -- comfortably above a 25
+      // floor, so this alone is not the floor case. Drop the peak instead:
+      // peaked at 30, 35% give-back is 10.5, landing at 19.5 -- BELOW the 25
+      // floor. The ratchet must not hand back more than the floor promised.
+      expect(
+        shouldHarvestHedge(hedgeFloating: 19.5, hedgePeak: 30, harvestMoney: 25, giveBackPct: 35),
+        isFalse,
+      );
+    });
+
+    test('the give-back magnitude is computed off the PEAK, not the current value', () {
+      // Peak 40, 30% give-back = 12 -- computed off the peak, so it stays
+      // fixed regardless of where price is now. Give back less than that
+      // (peak - floating = 8 < 12): not reached yet.
+      expect(
+        shouldHarvestHedge(hedgeFloating: 32, hedgePeak: 40, harvestMoney: 25, giveBackPct: 30),
+        isFalse,
+      );
+      // Give back exactly that 12 (peak - floating = 13 >= 12), landing at
+      // 27 -- still above the 25 floor, so this now fires.
+      expect(
+        shouldHarvestHedge(hedgeFloating: 27, hedgePeak: 40, harvestMoney: 25, giveBackPct: 30),
+        isTrue,
+      );
+    });
+
+    test('0 for either harvestMoney or giveBackPct disables the ratchet entirely', () {
+      // The pre-ratchet behaviour, preserved byte for byte: leave the
+      // Chandelier trail as the only harvest timing.
+      expect(
+        shouldHarvestHedge(hedgeFloating: 1, hedgePeak: 1000, harvestMoney: 0, giveBackPct: 30),
+        isFalse,
+      );
+      expect(
+        shouldHarvestHedge(hedgeFloating: 1, hedgePeak: 1000, harvestMoney: 25, giveBackPct: 0),
+        isFalse,
+      );
+    });
+
+    test('a peak that never cleared the floor never arms', () {
+      expect(
+        shouldHarvestHedge(hedgeFloating: 5, hedgePeak: 20, harvestMoney: 25, giveBackPct: 10),
+        isFalse,
+      );
+    });
+  });
+
+  group('shaveVolume - deleveraging, mirrors ProfitCycle.mqh\'s identical arithmetic', () {
+    test('buys back the fraction of the host the cash can pay for', () {
+      // 1.00 lot floating -100, 8 banked -> 0.08 lots.
+      expect(
+        shaveVolume(hostVolume: 1.0, hostFloating: -100, cash: 8, volumeMin: 0.01, volumeStep: 0.01),
+        closeTo(0.08, 1e-9),
+      );
+    });
+
+    test('holds the cash when the host is not losing', () {
+      // Nobody asked for a winner to be closed.
+      expect(
+        shaveVolume(hostVolume: 1.0, hostFloating: 50, cash: 8, volumeMin: 0.01, volumeStep: 0.01),
+        0,
+      );
+      expect(
+        shaveVolume(hostVolume: 1.0, hostFloating: 0, cash: 8, volumeMin: 0.01, volumeStep: 0.01),
+        0,
+      );
+    });
+
+    test('holds the cash when it buys under one lot step (the BUFFER RULE)', () {
+      // 1.00 * 1/1000 = 0.001 lots, under a 0.01 minimum -- must NOT round up.
+      expect(
+        shaveVolume(hostVolume: 1.0, hostFloating: -1000, cash: 1, volumeMin: 0.01, volumeStep: 0.01),
+        0,
+      );
+    });
+
+    test('holds when there is no cash or no position', () {
+      expect(
+        shaveVolume(hostVolume: 1.0, hostFloating: -100, cash: 0, volumeMin: 0.01, volumeStep: 0.01),
+        0,
+      );
+      expect(
+        shaveVolume(hostVolume: 0, hostFloating: -100, cash: 8, volumeMin: 0.01, volumeStep: 0.01),
+        0,
+      );
+    });
+
+    test('rounds DOWN to the broker step, never up', () {
+      // 1.00 * 8.7/100 = 0.087, must floor to 0.08 on a 0.01 step.
+      expect(
+        shaveVolume(hostVolume: 1.0, hostFloating: -100, cash: 8.7, volumeMin: 0.01, volumeStep: 0.01),
+        closeTo(0.08, 1e-9),
+      );
+    });
+
+    test('THE FINAL-CLOSE RULE: retires the whole remainder once cash covers it', () {
+      // A position never reaches 0.00 lots -- without this the last
+      // sub-minimum stub is unshaveable forever.
+      expect(
+        shaveVolume(hostVolume: 0.01, hostFloating: -1.0, cash: 100, volumeMin: 0.01, volumeStep: 0.01),
+        closeTo(0.01, 1e-9),
+      );
+    });
+
+    test('does NOT fire the final-close rule when cash falls short of the remainder', () {
+      // Closing anyway would realize more loss than the harvests funded.
+      expect(
+        shaveVolume(hostVolume: 0.01, hostFloating: -50, cash: 1, volumeMin: 0.01, volumeStep: 0.01),
+        0,
+      );
+    });
+
+    test('never returns more than the host holds', () {
+      final vol = shaveVolume(
+        hostVolume: 0.10,
+        hostFloating: -10,
+        cash: 1000,
+        volumeMin: 0.01,
+        volumeStep: 0.01,
+      );
+      expect(vol, lessThanOrEqualTo(0.10));
+    });
+  });
+
+  group('shaveLossRealized', () {
+    test('is the shave\'s proportional share of the floating loss', () {
+      // 0.08 of 1.00 lots floating -100 -> -8 realized.
+      expect(
+        shaveLossRealized(hostVolume: 1.0, hostFloating: -100, shaveVol: 0.08),
+        closeTo(8, 1e-9),
+      );
+    });
+
+    test('is 0 when there is nothing to shave or nothing floating', () {
+      expect(shaveLossRealized(hostVolume: 1.0, hostFloating: -100, shaveVol: 0), 0);
+      expect(shaveLossRealized(hostVolume: 0, hostFloating: -100, shaveVol: 0.1), 0);
+      expect(shaveLossRealized(hostVolume: 1.0, hostFloating: 50, shaveVol: 0.1), 0);
+    });
+  });
+
+  group('rescueNet - widened for the host\'s own realized side', () {
+    test('omitting realizedHostPnl reproduces the old signature exactly', () {
+      // Regression guard: every call site that predates deleveraging must
+      // keep working unchanged.
+      expect(
+        rescueNet(bankedProfit: 75, hostFloating: -120, hedgeFloating: 0),
+        closeTo(-45, 1e-9),
+      );
+    });
+
+    test('a shave moves net by roughly zero, not upward', () {
+      // The bug this term fixes: closing part of the host removes floating
+      // loss from hostFloating. Without realizedHostPnl counted back in, net
+      // would jump upward by exactly the amount shaved and look like
+      // progress nobody made. Host was -100, shave realizes -8 of it,
+      // leaving -92 floating; net must land within a hair of where it was.
+      final before = rescueNet(bankedProfit: 0, hostFloating: -100, hedgeFloating: 0);
+      final after = rescueNet(
+        bankedProfit: 0,
+        hostFloating: -92,
+        hedgeFloating: 0,
+        realizedHostPnl: -8,
+      );
+      expect(after, closeTo(before, 1e-9));
+    });
+  });
 }
