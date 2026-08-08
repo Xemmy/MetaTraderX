@@ -842,10 +842,66 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   sweeps can never misclassify one scheme's magics as another's:
   `[0, InpGridMagicOffset)` tranche groups · `[InpGridMagicOffset, InpZVwapMagicOffset)` grid legs ·
   `[InpZVwapMagicOffset, InpEnvelopesMagicOffset)` Z VWAP ·
-  `[InpEnvelopesMagicOffset, InpRescueMagicOffset)` Envelopes ·
+  `[InpEnvelopesMagicOffset, InpProfitCycleMagicOffset)` Envelopes ·
+  `[InpProfitCycleMagicOffset, InpRescueMagicOffset)` Profit Cycle scalp legs ·
   `[InpRescueMagicOffset, inf)` Rescue Hedge legs. `IsEnvelopesMagic` used to be open-ended, which
   was correct only while Envelopes owned the top band -- adding the rescue band above it required
   bounding that test, or every rescue magic would have been misrouted as an Envelopes position.
+  The same applied again when the Profit Cycle band was inserted between the two. **A new band goes
+  BETWEEN two existing ones, never on top**: only the highest may be open-ended, and rescue already
+  is. `OnTradeTransaction`'s dispatch tests the narrower Profit Cycle band before rescue's for the
+  same reason.
+- **Profit Cycle** (`ProfitCycle.mqh`, `START_PROFIT_CYCLE` / `STOP_PROFIT_CYCLE` /
+  `PROFIT_CYCLE_STATUS` / `PROFIT_CYCLE_REJECTED`): runs a mean-reversion scalp ladder alongside a
+  losing position and spends most of each banked scalp partially closing it. The third option beside
+  Rescue Hedge (freeze the loss) and `REDUCE_POSITION` (take it) — this is the one that makes the
+  loss *smaller*.
+
+  **The arithmetic**, stated here because it is non-obvious and someone will otherwise "fix" it in
+  the wrong direction:
+
+  ```
+  V_shave = V_losing * (cashForShave / floatingLossCash)
+  ```
+
+  Closing `V_shave` **realizes** that fraction of the floating loss. 1.00 lot floating -$100, a +$10
+  scalp at 80%: 0.08 lots close, realizing -$8, leaving 0.92 lots floating -$92. Account +$2, loser
+  8% smaller. The slice of loss is paid for by the scalp rather than by equity, and the withheld 20%
+  accumulates as a real gain. `floatingLossCash` **must** include swap and commission or every shave
+  under-closes, and it is re-read live per shave, never cached.
+
+  **The credit buffer holds POST-ratio cash.** The reserve is withheld once, as the cash arrives.
+  Buffering pre-ratio money and re-multiplying next round takes it twice off the same cash ($8
+  buffered plus a $10 scalp gives `(10+8)*0.8 = 14.40`, where the honest figure is `8 + 10*0.8 =
+  16.00`). The rounding remainder is carried rather than discarded, or a little leaks on every shave.
+  `NormalizeVolume`'s `MathFloor`-to-step is what keeps the partial close from being rejected, and a
+  sub-minimum shave **buffers rather than rounding up** — closing the broker minimum anyway would
+  realize more loss than the scalp funded. A final-close rule handles the last remainder, since a
+  position never reaches 0.00 lots: it closes and vanishes.
+
+  **It is not free money, and `scalpPnlCumulative` counts LOSING scalps.** Shaving is a *transfer*
+  from floating loss to realized loss, funded by the scalps. If they do not earn, the trader has paid
+  spread to convert paper loss into booked loss. `PROFIT_CYCLE_STATUS` carries `netCashEffect` as its
+  own field so no UI can show shaved volume without it — a cycle whose scalps lose still accumulates
+  shaved volume from its wins. `InpProfitCycleMaxScalpLoss` (default `50.0`, `0` disables) stops the
+  cycle when cumulative scalp P&L goes far enough negative.
+
+  **Guards**: `ADX(M5,14)` above `InpProfitCycleAdxMax` refuses **new** entries only — an open scalp
+  keeps its stop and runs to completion, since closing it on a regime flip would breach the governing
+  invariant this file inherits from `RescueHedge.mqh` (*a live tuning change may only ever REFUSE a
+  future action, never CLOSE or OPEN a position*). Every scalp carries a stop, no exception. Hedging
+  accounts only. Mutually exclusive with Rescue Hedge in **both** directions: a shave shrinks the
+  host, which G7 (`RescueTrimHedgeToCeiling`) would read as a hand partial-close and answer by
+  trimming the hedge — a response to something nobody did.
+
+  `MarketRegimeAnalyzer` is deliberately **not** reused: it is one instance bound to the attached
+  chart symbol on `PERIOD_CURRENT`, while a cycle targets whatever symbol the loser is on. Per-symbol
+  M5 ADX/ATR handles are cached and released when the last cycle on that symbol ends.
+
+  Partial closes go through `ReducePositionByVolume` (`BasketManager.mqh`), split out of
+  `ReducePositionByTicket` so both reach the same submit path — including its documented refusal to
+  re-check ownership, which is what lets either work on an adopted position at all. No `CTrade`:
+  this codebase submits everything through `OrderSendAsync`, and `CTrade` is synchronous.
 - **Account margin mode**: `IsHedgingAccount()` tests `== ACCOUNT_MARGIN_MODE_RETAIL_HEDGING` rather
   than `!= RETAIL_NETTING`, because three modes exist and `EXCHANGE` also cannot hold independent
   opposite positions -- the old netting-only startup warning was silent on it. Reported to the app as
