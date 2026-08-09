@@ -1,0 +1,369 @@
+# Per-pair averages, breakeven auto-close, price/trend alerts, and a usability pass
+
+> **Status board.** Update this as phases land, so the work can be picked up cold.
+>
+> | Phase | State | Commit |
+> |---|---|---|
+> | 1 — Gate the PANIC button | **done** | `cf66f4c` |
+> | 2 — Per-pair weighted average entry, both sides | **done** | `61d1150` |
+> | 3 — Per-symbol breakeven auto-close | **next** | — |
+> | 4 — Price and trend alerts | not started | — |
+> | 5 — Plain-language feedback | not started | — |
+> | 6 — Manual reconnect | not started | — |
+> | 7 — Split and scale the Positions tab | not started | — |
+>
+> Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
+> beat: **711 Flutter tests, 422 bridge tests**, `flutter analyze` clean,
+> `tsc --noEmit` clean. `flutter` is not on PATH — use
+> `/root/flutter-sdk/flutter/bin`. MQL5 has no compiler here; run
+> `python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` instead and
+> read that script's "KNOWN LIMITATION" note before believing a failure.
+>
+> **Deviations from this plan already made, and why** (both are deliberate,
+> not drift):
+> - Phase 2's panel is its own section above the position cards, **not** inside
+>   `_PositionGroupCard` as written below. Those cards are keyed by grid
+>   *deploy*, so two grids on one symbol would have shown two averages — which
+>   is not "per pair".
+> - Phase 1's audit turned up a **second** unguarded control beyond PANIC:
+>   `Cancel Pendings` fired immediately. It is now confirmed, which overrides a
+>   test that had asserted the old behaviour.
+
+## Context
+
+The Rescue Hedge ratchet/deleveraging work is finished and pushed. This is a new effort with two
+halves: **three features the user asked for**, and **a usability pass**, including one real bug found
+while researching it.
+
+### The three requested features
+
+1. **Average price of open trades per pair, weighted by lot size.** 1 lot @ 20 + 2 lots @ 10 →
+   `(20×1 + 10×2)/3 = 13.333`. Must show **BUY and SELL separately and at the same time**, plus
+   **distance to breakeven**, and allow **SL/TP editing per side**.
+2. **Automatically close at breakeven, per symbol, without losing money to slippage.**
+3. **Alerts** when a pair reaches a price, or starts to trend.
+
+### What research established
+
+**Feature 1 needs no wire change.** `BASKET_STATUS` already emits `symbol`, `direction`, `volume`,
+`openPrice`, `currentPrice`, `swap`, `commission` per position (`BridgeEA.mq5:3086-3117`), and
+`BasketPosition` already parses `volume`/`openPrice` (`basket_status.dart:43,46`). Pure app-side.
+
+**Feature 2 is new, and the naive version loses money.** Two managers look adjacent, neither does it:
+`GlobalBreakevenManager` (`BasketManager.mqh:455`) **moves stops** via `LockWinningLegsToBreakeven()`
+and never closes; `BasketTargetManager` (`:303`) **does** close — `ComputeBasketFloatingProfit() >=
+m_targetMoney` → `NukeAll()` (`:325-336`) — but whole-basket and one-shot. So "close at breakeven"
+looks like target `0`, and **that closes negative every time**:
+
+1. `Update()` runs off `OnTimer`, not per tick — price moves between crossing and check.
+2. `NukeAll()` closes via `OrderSendAsync`; each leg fills separately, after submit.
+3. Closing-side commission isn't fully accrued in `GetPositionCommission()` until the deal settles,
+   so a basket reading `0.00` can settle below zero.
+
+The buffer above zero **is** the feature. It **cannot guarantee no loss** — slippage is unbounded in
+a gap. It makes a loss unlikely and bounded in normal conditions, and the copy must say exactly that,
+in the register this codebase already uses for "a hedge does not reduce a loss".
+
+**Feature 3: the EA currently throws trend direction away.** `MarketRegimeAnalyzer.mqh:205`:
+
+```
+double smaSlopePips = MathAbs(smaBuf[0] - smaBuf[smaBarsNeeded - 1]) / PipSize(m_symbol);
+```
+
+`MathAbs` means `MARKET_REGIME` reports trending-vs-ranging but never **up vs down**. The magnitude is
+still needed for the classification at `:222`, so the fix is additive: keep `smaSlopePips` as-is and
+add a `direction` field — no existing consumer breaks. Also, the analyzer is **one instance bound to
+the attached chart symbol** (`m_symbol`), which `ProfitCycle.mqh` already calls out as the reason it
+does not reuse it (`mt5_ea/README.md:906-908`). Extending it to watchlist symbols resolves that known
+limitation. Ticks already stream for up to **20** symbols (`subscribeSymbols.schema.ts:22`).
+
+**Notification groundwork exists.** `flutter_foreground_task: ^9.2.2` is already a dependency and
+`ensureNotificationPermission()` (`background_keepalive_service.dart:42-47`) already handles the
+Android 13+ permission, with manifest entries in place. That plugin owns one *persistent service*
+notification, so distinct alerts need `flutter_local_notifications` (one new dep).
+
+**`MODIFY_SL_TP` already has four scopes** (`modifySlTp.schema.ts:20-23`): `ticket`, `orderId`,
+`applyToAll`+`ticket` (symbol-wide), and account-wide. Per-side is one additive optional `direction`
+field — not a new command.
+
+### Usability findings (severity order)
+
+The codebase is disciplined — **zero** TODO/FIXME/HACK across all three tiers, empty/loading states
+handled throughout, and the ACK→toast path deliberately uses a **deny-list** (`_silentAckTypes`,
+`dashboard_notifier.dart:115`) so a new command can never silently lose its confirmation. That
+reasoning stays. The gaps are specific:
+
+- **A (bug). PANIC fires `NUKE_ALL` on one tap, no confirmation.** `main_screen.dart:150-154` →
+  `chart_trading_provider.dart:81` → `dashboard_notifier.dart:219`. Visible on all five tabs, beside
+  the account dropdown. Every lesser action confirms: `emergency_panel.dart:164 _confirm()` gates all
+  five of its buttons, `emergency_actions_panel.dart:294 _confirmAndRun()` gates Scale Out and
+  account SL/TP, `positions_tab.dart` has 10 `AlertDialog`s — and `emergency_panel_test.dart:88`
+  asserts *"Panic Break-Even requires confirmation before firing"*. The most destructive control is
+  the only unprotected one, and a test protects the lesser one.
+- **B. Raw wire protocol reaches the trader.** `dashboard_notifier.dart:1071` renders
+  `'$ackType accepted'` from `wsServer.ts:1544` — "NUKE_ALL accepted", "SET_GRID_RUN_MODE accepted".
+  Errors at `:1075` render raw codes, and `detail` is optional (`wsServer.ts:1555`) so some arrive
+  bare: `ACCOUNT_NOT_AUTHORIZED`, `DAILY_LOSS_LIMIT_EXCEEDED`, `GRID_RISK_EXCEEDED`,
+  `MARGIN_REQUIREMENT_EXCEEDED`, `SLIPPAGE_EXCEEDED`, +10 more.
+- **C. No manual reconnect.** `connection_status_badge.dart:52-69` offers only Copy/Close.
+- **D. Positions tab doesn't scale.** 2791 lines, plain `ListView` (`:78`), no search/filter/sort —
+  and the app's most safety-critical screen.
+- **E. Accessibility thin** — 0 `Semantics()`, 1 `HapticFeedback`, 16 tooltips. Deliberately **not
+  scheduled**; recorded so it isn't lost.
+
+## Decisions taken
+
+- PANIC gets a **confirmation dialog**.
+- Breakeven auto-close is **per symbol**; buffer shape delegated to me (Phase 3a).
+- Average panel: **weighted entry + distance to breakeven, both sides at once**, plus per-side SL/TP.
+- Alerts: **all four conditions**, **trend extended to watchlist symbols**, **evaluated app-side**.
+- Order: **PANIC fix → features → remaining usability.**
+- All three tiers in scope; genuinely exercised in Phases 2, 3, 4 and 5.
+
+---
+
+## Phase 1 — Gate the PANIC button (app)
+
+**1a.** `emergency_panel.dart:164 _confirm()` and `emergency_actions_panel.dart:294 _confirmAndRun()`
+are the same function twice. Extract `lib/widgets/confirm_destructive_action.dart` and repoint both.
+No behaviour change; 1b reuses it rather than adding a third copy.
+
+**1b.** `main_screen.dart:150-154` calls it before `panicCloseAll()`. The dialog **names what will
+happen** — counts and live P&L are already in `dashboard_state`: *"Cancels 4 pending orders and
+force-closes 3 open positions (currently −212.40)."* With nothing open, say so; don't fire a no-op.
+Update `chart_trading_provider.dart:65-80`'s doc: the **lockout bypass stays** (a Safety Lockout must
+never block closing out); only confirmation is added.
+
+**1c.** Audit every closing/cancelling/reversing command (`nukeAll`, `closeAllPositions`,
+`cancelPendings`, `reverseAllPositions`, `scaleOut`, `closePosition`, `reducePosition`, `endRescue`,
+`stopProfitCycle`) for a confirmation; add via the shared helper where missing. Record as a table in
+`android_app/README.md`.
+
+**Tests:** mirror `emergency_panel_test.dart:88` — tap fires nothing, confirm fires, cancel doesn't;
+plus the dialog naming real counts.
+
+---
+
+## Phase 2 — Per-pair weighted average, both sides (app + bridge + EA)
+
+**2a. Pure calculator.** `lib/core/utils/position_average_calculator.dart`, following
+`rescue_calculator.dart`/`grid_calculator.dart` (no widgets, fully unit-tested):
+`weightedAverageEntry = Σ(openPrice × volume) / Σ(volume)`, grouped by **(symbol, direction)** so BUY
+and SELL never blend — averaging a BUY at 20 with a SELL at 10 describes no real exposure. Returns
+both groups, plus per side: total volume, net floating P&L, and **distance to breakeven** in price,
+pips and money. Reuses `price_points_converter.dart` and `formatQuoteDistance`
+(`positions_tab.dart:929`).
+
+**2b. Judgment call, flagged.** Distance-to-breakeven was requested; cost-adjusted breakeven price
+was not. But swap + commission mean the raw average is not where you exit flat — and Phase 3's
+auto-close triggers on true cost-inclusive money, so leaving them unreconciled would let the panel
+contradict the auto-close. Resolution: **headline is the raw weighted average and its distance, as
+asked**; where `swap + commission` is non-zero, a small secondary line shows the cost-inclusive
+figure. Never a second headline number, never hidden — mirroring how `bankedCost` sits beside banked
+profit rather than being netted into it.
+
+**2c. Rendering.** A per-side block in `_PositionGroupCard`'s header (`positions_tab.dart:1281`).
+Managed and unmanaged stay **separate**, per the existing rule that `totalFloatingPnl` excludes
+hand-opened positions.
+
+**2d. Per-side SL/TP (tier-crossing).**
+- **Bridge:** optional `direction: {enum:["BUY","SELL"]}` on `modifySlTp.schema.ts`, meaningful only
+  with `applyToAll`, narrowing the symbol batch to one side. Additive; omitted = today's behaviour.
+- **EA:** the `applyToAll` sweep gains a `POSITION_TYPE` filter. No new command or code path.
+- **App:** `ModifySlTpPayload` gains `direction`; `_ModifySlTpSheet` (`:2026`) already has the
+  `applyToAll` switch and needs only a side selector. Its rule holds: **blank = "leave unchanged",
+  never "clear"** — the EA never leaves a position unprotected.
+
+**Tests:** the user's own example (1 @ 20 + 2 @ 10 → 13.333), mixed buy/sell isolation, single-leg,
+zero-volume guards; schema bounds + backward compatibility; a widget test that both sides render.
+
+---
+
+## Phase 3 — Breakeven auto-close, per symbol, slippage-buffered (EA + bridge + app)
+
+**3a. The buffer — chosen for crypto, forex and commodities together.** A flat number cannot work,
+and this codebase has learned it **twice**: "150 pips" silently meant `$1.50` on gold, then a flat
+`$15` meant nothing on BTCUSDc (`mt5_ea/README.md:762-780`). Both times the fix was a `max()` of a
+scaling term and a spread term (`RescueFallbackHedgeSlDistance`). Mirror that, with three terms
+because three different things dominate by asset class:
+
+```
+buffer = max(
+  flatFloor,                                        // never ~0: covers unaccrued closing commission
+  Σ(spread_i × volume_i × moneyPerPrice_i) × mult,  // real cost of crossing the spread on every leg
+  Σ(openPrice_i × pct × volume_i × moneyPerPrice_i) // scale-free slippage floor, for when the quoted
+)                                                   // spread is misleadingly tight (crypto, news)
+```
+
+`moneyPerPrice_i = tickValue/tickSize`. Constants are EA inputs clamped by `const` bounds that are
+deliberately **not** inputs — the rule `BridgeEA.mq5` already states for `kMinDrawdownPercent`.
+**Defaults are starting points requiring demo validation, not validated values** — stated plainly
+because this file has shipped unvalidated constants twice and paid both times.
+
+**3b. The manager.** `SymbolBreakevenCloseManager`, modelled on `BasketTargetManager` (`:303`):
+one-shot per arming, re-armed by command. Factor `ComputeSymbolFloatingProfit(symbol)` out of
+`ComputeBasketFloatingProfit()` so both share one number, exactly as
+`BasketTargetManager`/`BasketEquityTrailManager`/`GlobalBreakevenManager` already share it
+(`:480-488`). Closes **only that symbol's** positions via `ReducePositionByTicket`'s existing submit
+path — never `NukeAll()`, which is basket-wide.
+
+**Invariant note.** The EA's rule is *a live tuning change may only ever REFUSE a future action;
+never CLOSE or OPEN*. This manager closes — but so does `BasketTargetManager`; both are **explicitly
+armed features**, not tuning. To keep the rule intact the **buffer is snapshotted at arm time**, like
+every economic value in `RescueSlot`. Changing it mid-flight must never cause a close that otherwise
+wouldn't happen.
+
+**3c. Wire + app.** New `SET_SYMBOL_BREAKEVEN_CLOSE` schema following `setBasketTarget`'s shape;
+relay routing; single-`accountId`, never `broadcast` — a symbol means nothing on another terminal.
+Armed state, live net and distance ride back on the existing `BASKET_STATUS` broadcast as a
+`symbolBreakevenClose` array rather than minting a new stream. The control sits in the Phase 2
+per-pair panel, where the average and distance already are — which is what makes it legible.
+**Copy states the limit honestly:** unlikely and bounded, not guaranteed.
+
+**Tests:** Dart mirror of the buffer arithmetic (the `rescue_calculator.dart` precedent) across a
+forex, a metal and a crypto case; schema bounds; MQL5 desk-check.
+
+---
+
+## Phase 4 — Price and trend alerts (EA + bridge + app)
+
+**4a. EA: give the regime engine direction and per-symbol coverage.**
+- Add `"direction":"UP"|"DOWN"|"FLAT"` to the `MARKET_REGIME` payload, derived from the **signed**
+  SMA slope. Leave `smaSlopePips` absolute — `:222`'s classification needs magnitude, and keeping it
+  unchanged means no existing consumer breaks.
+- Extend `MarketRegimeAnalyzer` from one chart-bound instance to per-symbol handles over the EA's
+  existing watch list, **mirroring `ProfitCycle.mqh`'s per-symbol M5 ADX/ATR handle cache and its
+  release when the last user of a symbol goes away** (`mt5_ea/README.md:906-908`). Reuse the existing
+  `SUBSCRIBE_SYMBOLS` watch list — do not invent a second symbol list. Cap stays 20.
+
+**4b. Bridge.** `TICK` is pass-through (`tick.dart`: "not one of vps_bridge's schema-validated message
+types — the bridge forwards whatever `type` the EA sends"). **Verify whether `MARKET_REGIME` is
+likewise pass-through**; if so this phase needs zero bridge changes, and if it is validated, widen it
+for `direction`. Confirm before assuming.
+
+**4c. App: rules, evaluation, delivery.**
+- `lib/core/models/alert_rule.dart` — id, symbol, kind (`priceCross` / `trendFlip` / `percentMove` /
+  `pnlThreshold`), threshold, direction, `anchorPrice`, enabled, one-shot vs repeating, cooldown.
+- `lib/core/settings/alert_rules_repository.dart` — SharedPreferences, following
+  `watchlist_repository.dart` / `execution_preset_repository.dart`.
+- `lib/core/utils/alert_evaluator.dart` — **pure functions**, the house pattern. Two rules that must
+  be right or the feature is unusable:
+  - **Edge-triggered, not level-triggered.** Evaluate against the *previous* tick as well as the
+    current one, so a price resting on the level fires once, not on every tick. Re-arm requires the
+    condition to go false again (plus a cooldown as a backstop).
+  - **`percentMove` anchors at arm time.** "1% from here" needs the price when the rule was created
+    stored on the rule — same snapshot-at-arm discipline the rescue slots use.
+  - `pnlThreshold` reuses Phase 2's per-pair P&L, so it costs little on top.
+- `lib/core/notifications/alert_notifier.dart` — posts via the new `flutter_local_notifications` dep
+  and **reuses the existing `ensureNotificationPermission()`** rather than adding a second permission
+  path.
+- Evaluation hooks into `DashboardNotifier._handleMessage`, where `TICK` and `MARKET_REGIME` already
+  land — no new stream, no polling.
+- UI: alert management on the **Activity tab** beside Market Watch (the market-monitoring surface),
+  with quick-add from a symbol row and from a position. Behind a `showAlerts` feature flag registered
+  in `feature_flag_catalog.dart`, defaulting **on** (nothing here trades).
+
+**4d. The honest limitation, in the UI and not just the README.** App-side evaluation means a rule
+only fires while the app is running or inside the background keep-alive window (default 10 min) — an
+overnight level is missed. The rule-creation screen must **say so at the point of creation**. A
+trader who trusts a level that silently never fires is worse off than one who never set it. The
+existing keep-alive duration setting is the natural cross-link.
+
+**Tests:** `alert_evaluator_test.dart` — crossing fires once and not repeatedly; re-arms only after
+the condition clears; `percentMove` measures from the stored anchor; trend flip fires on the
+transition, not on every candle of an ongoing trend; a disabled rule never fires. Plus a widget test
+that rule creation surfaces the app-must-be-running caveat.
+
+---
+
+## Phase 5 — Plain language, end to end (app + bridge + EA)
+
+**5a. App:** `lib/core/utils/wire_labels.dart`, modelled on the existing
+`core/network/connection_error_formatter.dart` which already does this for socket errors.
+`humanAckLabel(ackType)` → "Closed everything", "Rescue armed"; `humanGuardMessage(code, detail)` → a
+plain sentence plus what to do. Repoint `dashboard_notifier.dart:1071`/`:1075`. **Preserve the
+deny-list**: unmapped types fall back to a readable transformation so a new command still gets a
+confirmation. `code` stays machine-stable — `kOverridableGuardCodes` (`blocked_action.dart:15`)
+matches on it. `blocked_action_card.dart` renders `reason` and inherits the fix free.
+
+**5b. Bridge:** audit all 15 `sendError` sites; any passing only a code gets a trader-readable
+`detail`. `code` untouched.
+
+**5c. EA:** `RESCUE_REJECTED` / `PROFIT_CYCLE_REJECTED` already carry a human `reason`
+(`mt5_ea/README.md:734`); fix drift into jargon. **String literals only** — no logic, no gating.
+
+---
+
+## Phase 6 — Connection recovery (app)
+
+`WebSocketService.reconnectNow()` — cancel `_reconnectTimer`, reset `_reconnectDelay` to
+`AppConfig.initialReconnectDelay` (reusing the reset path at `:79`), reconnect immediately, no-op
+while already connecting. Surface as "Retry now" in `connection_status_badge.dart`'s dialog and on the
+badge when disconnected. Route the "Not connected" dead buttons (`strategy_x_grid_form.dart:691`,
+`strategy_z_vwap_form.dart:208`) to the same affordance.
+
+---
+
+## Phase 7 — Positions tab: split, then scale (app)
+
+Last: largest churn, most safety-critical screen, and Phases 1-3 will have added tests to it.
+
+**7a. A move, not a redesign** — into `features/positions/widgets/`:
+
+| New file | Classes moved (current line) | ~lines |
+|---|---|---|
+| `unmanaged_position_card.dart` | `_UnmanagedSectionHeader` (212), `_UnmanagedPositionCard` (410) | ~730 |
+| `rescue_panel.dart` | `_RescuePanel` (1054) | ~175 |
+| `profit_cycle_panel.dart` | `_ProfitCyclePanel` (944) | ~110 |
+| `position_group_card.dart` | `_ColorAccentExpansionPanel` (1228), `_PositionGroupCard` (1281), `_PnlBadge` (1776), `_TranchePositionRow` (1795), `_PendingOrderRow` (1935), `_InfoChip` (1991) | ~760 |
+| `sheets/` ×3 | `_ModifySlTpSheet` (2026), `_ScaleInSheet` (2185), `_ModifyGridSheet` (2348), `_EditSheetRow` (2739), `_SwipeBackground` (2761) | ~760 |
+
+Leaves `positions_tab.dart` a ~200-line shell. **No behaviour change** — `rescue_control_test.dart`
+(37 tests) and the Phase 1-3 tests must pass untouched; that is the proof the move was clean.
+
+**7b. Then scale it:** search by symbol/ticket/tranche, filter open vs pending vs unmanaged,
+collapse-all. Reuse `CollapsibleSectionCard` and `_ColorAccentExpansionPanel`.
+
+---
+
+## Verification
+
+Per phase, before its commit:
+
+```bash
+cd /home/user/MetaTraderX/vps_bridge  && npm run build && npm test
+cd /home/user/MetaTraderX/android_app && flutter analyze && flutter test
+```
+
+`flutter` is not on PATH — use `/root/flutter-sdk/flutter/bin`. Green baseline to hold or beat:
+**671 Flutter tests, 387 bridge tests, `flutter analyze` clean, `tsc --noEmit` clean.** Phases 3, 4a
+and 5c re-run the MQL5 desk-check (brace/paren balance + `StringFormat`/`PrintFormat` arity).
+
+One commit per phase on `claude/trade-manager-ecosystem-ydk7np`, pushed with retry-with-backoff.
+READMEs updated **inside** the phase that changes behaviour, not batched at the end.
+
+**Cannot be verified here — flagged, not skipped.** No Android SDK/emulator and no MT5 terminal
+(`android_app/README.md:220` already says so for the keep-alive service). Needs a demo account and a
+real device: that the breakeven auto-close actually closes at or above zero on a forex, a metal and a
+crypto symbol; that the buffer defaults are sane rather than merely plausible; that per-side SL/TP
+hits only the intended side; that notifications actually post and don't storm; and the PANIC dialog's
+ergonomics under real conditions.
+
+## Risks
+
+- **Phase 3 closes positions automatically** — the sharpest thing here. Mitigated by snapshot-at-arm
+  buffer, one-shot arming, per-symbol blast radius, reuse of proven submit paths, and copy that
+  refuses to promise a guarantee it cannot keep.
+- **Buffer defaults are unvalidated** until demo-tested. Called out rather than presented as settled.
+- **Phase 4 alerts are only as reliable as the app being open.** Chosen deliberately; the mitigation
+  is disclosure at rule-creation time (4d), not a technical fix. If this proves annoying in practice,
+  bridge-side evaluation with queued delivery is the upgrade path and the EA work in 4a already
+  supports it.
+- **Alert storms** are the main new-user failure mode — mitigated by edge-triggering, re-arm-on-clear
+  and cooldowns, all pinned by tests.
+- **Phase 4a touches the regime engine**, which currently gates grid deployment
+  (`MARKET_REGIME_TRENDING`). Keeping `smaSlopePips` absolute and adding `direction` alongside is what
+  keeps that gate's behaviour byte-identical.
+- **Phase 1 touches an emergency path** — the lockout bypass must survive; tests pin both halves.
+- **Phase 7a is the largest churn** — pure move, existing tests as the net, runs last.
+- **Finding E (accessibility) is deliberately unscheduled** — recorded so it survives this plan.
