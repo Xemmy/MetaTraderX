@@ -78,6 +78,15 @@ class ChartTradingController {
   /// the same way every other disconnected-send failure does (see
   /// DashboardState.lastOrderFeedback, which this already populates on a
   /// failed send).
+  ///
+  /// That bypass is about GATING, not about confirmation. Callers must still
+  /// confirm with the user first: this closes every position and cancels
+  /// every pending order the EA owns, and the AppBar button that calls it
+  /// sits on all five tabs beside the account dropdown, where a mis-tap is
+  /// entirely possible. See MainScreen._confirmPanicCloseAll, which names the
+  /// live counts and P&L before firing. Nothing here re-checks that, because
+  /// a lockout must never be able to block closing out -- but nothing should
+  /// call it straight from an onPressed either.
   bool panicCloseAll() {
     return _ref.read(dashboardProvider.notifier).nukeAll();
   }

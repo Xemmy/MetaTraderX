@@ -38,15 +38,39 @@ void main() {
     );
   }
 
-  testWidgets('Cancel Pendings fires immediately, no confirmation dialog', (tester) async {
+  // Behaviour CHANGED deliberately. This previously asserted "fires
+  // immediately, no confirmation dialog", written alongside the panel itself
+  // in 70958d3. Cancel Pendings realizes no loss and closes no position, which
+  // is why it originally went unguarded -- but it is not reversible either: a
+  // cancelled grid ladder has to be redeployed, and its resting legs sat at
+  // prices that may not come back. Every other command on this panel already
+  // confirmed; this one now matches.
+  testWidgets('Cancel Pendings confirms before wiping the resting orders', (tester) async {
     var tapped = false;
     await tester.pumpWidget(pumpable(buildPanel(onCancelPendings: () => tapped = true)));
 
     await tester.tap(find.text('Cancel Pendings'));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
+    expect(tapped, isFalse, reason: 'nothing may reach the EA before confirming');
+    expect(find.text('Cancel Pendings?'), findsOneWidget);
+    expect(find.textContaining('has to be redeployed'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Cancel Pendings'));
+    await tester.pumpAndSettle();
     expect(tapped, isTrue);
-    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('dismissing the Cancel Pendings confirmation sends nothing', (tester) async {
+    var tapped = false;
+    await tester.pumpWidget(pumpable(buildPanel(onCancelPendings: () => tapped = true)));
+
+    await tester.tap(find.text('Cancel Pendings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(tapped, isFalse);
   });
 
   testWidgets('account-wide SL/TP defaults to Pips mode and validates positive numbers', (tester) async {

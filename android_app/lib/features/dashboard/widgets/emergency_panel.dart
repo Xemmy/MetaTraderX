@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../widgets/confirm_destructive_action.dart';
+
 /// The RED danger zone, collapsed by default to prevent accidental
 /// triggers: Close All, Nuke All, Reverse All Positions, and Panic
 /// Break-Even. Kept separate from [EmergencyActionsPanel] (Cancel
@@ -161,23 +163,13 @@ class EmergencyPanel extends StatelessWidget {
     );
   }
 
+  /// Delegates to the shared [confirmDestructiveAction] so this panel, the
+  /// Basket Control panel and the AppBar's PANIC button all present the same
+  /// dialog. Appearance here is unchanged -- `danger: true` is the default and
+  /// reproduces the red confirm button this panel already used.
   Future<void> _confirm(BuildContext context, String title, String body, VoidCallback? action) async {
-    final dangerColor = Colors.red.shade700;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('$title?'),
-        content: Text(body),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: dangerColor),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(title),
-          ),
-        ],
-      ),
-    );
-    if (confirmed == true) action?.call();
+    if (await confirmDestructiveAction(context, title: title, body: body)) {
+      action?.call();
+    }
   }
 }

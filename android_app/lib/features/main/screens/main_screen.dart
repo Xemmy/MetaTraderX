@@ -13,6 +13,7 @@ import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/screens/dashboard_tab.dart';
 import '../../execution/screens/execution_tab.dart';
 import '../../positions/screens/positions_tab.dart';
+import '../../../widgets/confirm_destructive_action.dart';
 import '../../settings/screens/settings_tab.dart';
 import '../state/selected_tab_provider.dart';
 import '../widgets/account_selector.dart';
@@ -94,6 +95,59 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
     _keepAliveStopTimer = Timer(Duration(minutes: minutes), keepAliveService.stop);
   }
 
+  /// Confirms, then fires NUKE_ALL.
+  ///
+  /// The body names what is actually about to be closed rather than asking a
+  /// generic "are you sure?" -- the counts and the money are already in hand
+  /// from the last BASKET_STATUS, and a trader about to close everything
+  /// deserves to read what "everything" currently means.
+  ///
+  /// Counts come from `managedPositions`, not `positions`: NUKE_ALL only ever
+  /// reaches positions this EA owns. Hand-opened trades survive it (every EA
+  /// write path keeps its own IsOurMagic filter -- see mt5_ea/README.md's
+  /// unmanaged-position reporting), so counting them here would overstate the
+  /// blast radius. `totalFloatingPnl` is EA-owned-only for the same reason.
+  Future<void> _confirmPanicCloseAll(BuildContext context) async {
+    final basket = ref.read(dashboardProvider).basketStatus;
+
+    final String body;
+    if (basket == null) {
+      body = 'The EA has not reported its positions yet, so this cannot say what is open. '
+          'Sending it closes every position and cancels every pending order this EA owns.';
+    } else {
+      final positions = basket.managedPositions.length;
+      final pendings = basket.pendingOrders.length;
+      if (positions == 0 && pendings == 0) {
+        // Deliberately still sendable. This reading can be stale, and refusing
+        // to fire on a stale zero is precisely the failure a panic button
+        // exists to avoid.
+        body = 'The EA last reported nothing open. Sending it anyway is harmless — it closes '
+            'whatever is actually there, which is what matters if that reading is out of date.';
+      } else {
+        final parts = <String>[
+          if (pendings > 0) 'cancels $pendings pending order${pendings == 1 ? '' : 's'}',
+          if (positions > 0)
+            'force-closes $positions open position${positions == 1 ? '' : 's'} '
+                '(currently ${basket.totalFloatingPnl >= 0 ? '+' : ''}'
+                '${basket.totalFloatingPnl.toStringAsFixed(2)})',
+        ];
+        final unmanaged = basket.unmanagedPositions.length;
+        body = 'This ${parts.join(' and ')}.'
+            '${unmanaged > 0 ? '\n\nYour $unmanaged hand-opened position${unmanaged == 1 ? ' is' : 's are'} '
+                'not touched — the EA does not own ${unmanaged == 1 ? 'it' : 'them'}.' : ''}';
+      }
+    }
+
+    final confirmed = await confirmDestructiveAction(
+      context,
+      title: 'Close everything',
+      body: body,
+      confirmLabel: 'Close everything',
+    );
+    if (!confirmed) return;
+    ref.read(chartTradingControllerProvider).panicCloseAll();
+  }
+
   void _onTabTapped(int index) {
     setState(() => _index = index);
     _syncSelectedTabProvider(index);
@@ -144,13 +198,22 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         title: Text(_titles[_index]),
         actions: [
           // Phase RISK: PANIC: CLOSE ALL POSITIONS -- always visible and
-          // always tappable (deliberately not gated on `haltStatus`/
+          // always ENABLED (deliberately not gated on `haltStatus`/
           // connectionStatus checks the way other trading actions are;
           // see ChartTradingController.panicCloseAll's doc comment).
+          //
+          // It is not, however, unconfirmed. This sits in the AppBar of all
+          // five tabs beside the account dropdown, and NUKE_ALL cancels every
+          // pending order and force-closes every position -- a mis-tap used to
+          // do all of that with no way back. Note the button stays ENABLED
+          // even when the last BASKET_STATUS says nothing is open: that
+          // reading can be stale, and refusing to fire on a stale zero is the
+          // exact failure the panic button exists to avoid. The dialog says so
+          // instead.
           IconButton(
             icon: const Icon(Icons.dangerous),
             tooltip: 'PANIC: Close All Positions',
-            onPressed: () => ref.read(chartTradingControllerProvider).panicCloseAll(),
+            onPressed: () => _confirmPanicCloseAll(context),
           ),
           AccountSelector(
             accounts: state.sortedAccountEntries,

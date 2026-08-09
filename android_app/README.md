@@ -367,11 +367,48 @@ release key instead -- out of scope while distributing via GitHub Releases.
 - The Tranche Breakdown Preview card takes its stop-loss/tick-value inputs
   locally (order-specific, not part of the account snapshot) purely for
   previewing the split; it doesn't place an order.
+- **Every destructive control confirms first, and the table below is the
+  audit.** The rule: a control that closes, cancels or reverses goes through
+  `confirmDestructiveAction` (`lib/widgets/confirm_destructive_action.dart`),
+  which is the single implementation all of them share. Add a row when you add
+  a command.
+
+  | Control | Command | Where | Confirms |
+  |---|---|---|---|
+  | PANIC (AppBar, all 5 tabs) | `NUKE_ALL` | `main_screen.dart` | yes — names live counts + P&L |
+  | Nuke All | `NUKE_ALL` | `emergency_panel.dart` | yes |
+  | Close All | `CLOSE_ALL` | `emergency_panel.dart` | yes |
+  | Reverse All Positions | `REVERSE_ALL` | `emergency_panel.dart` | yes |
+  | Panic Break-Even | `PANIC_BREAKEVEN` | `emergency_panel.dart` | yes |
+  | Reset Safety Lockout | `RESET_SAFETY_LOCKOUT` | `emergency_panel.dart` | yes |
+  | Cancel Pendings | `CANCEL_PENDINGS` | `emergency_actions_panel.dart` | yes |
+  | Scale Out | `SCALE_OUT` | `emergency_actions_panel.dart` | yes |
+  | Modify SL/TP (account-wide) | `MODIFY_SL_TP` | `emergency_actions_panel.dart` | yes |
+  | Close (per position) | `CLOSE_POSITION` | `positions_tab.dart` | yes |
+  | Close Runner | `CLOSE_POSITION` | `recent_activity_panel.dart` | yes |
+  | Reduce | `REDUCE_POSITION` | `positions_tab.dart` | yes |
+  | Stop rescue | `RESCUE_HEDGE` | `positions_tab.dart` | yes — asks *which* ending |
+  | Stop Cycle | `STOP_PROFIT_CYCLE` | `positions_tab.dart` | yes |
+
+  Two of those were unguarded until this audit. **PANIC** fired `NUKE_ALL` on a
+  single tap from the AppBar of every tab, beside the account dropdown —
+  cancelling every pending order and force-closing every position with no way
+  back, while the strictly-less-destructive Panic Break-Even beside it had both
+  a confirmation *and* a test asserting one. It now names what it is about to
+  close ("cancels 4 pending orders and force-closes 3 open positions (currently
+  −212.40)") rather than asking a generic "are you sure?", counting only
+  EA-owned positions since `NUKE_ALL` cannot reach hand-opened ones. It stays
+  **enabled** on a stale zero-position reading and says so in the dialog:
+  refusing to fire because the last update looked empty is the exact failure a
+  panic button exists to prevent. **Cancel Pendings** also fired immediately;
+  it realizes no loss, which is why it went unguarded, but a cancelled grid
+  ladder has to be redeployed and its resting legs sat at prices that may not
+  come back.
 - The Positions tab's "Emergency Actions & Basket Control" card
   (`widgets/emergency_actions_panel.dart`) sends the Basket & Execution
   Control Tools (see `mt5_ea/README.md`'s Protocol section): one-shot Cancel
-  Pendings / Close All / Nuke All / Scale Out buttons (the latter three
-  behind a confirmation dialog, since they close real positions), plus
+  Pendings / Close All / Nuke All / Scale Out buttons (all behind a
+  confirmation dialog), plus
   arm/disarm switches for the Basket Target, Basket Equity Trail, and Time
   Exit Rule standing rules -- each with a tap-to-explain info icon
   (`widgets/feature_info_icon.dart`). Those three switches are

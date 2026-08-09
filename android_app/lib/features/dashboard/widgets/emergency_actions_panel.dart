@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/models/modify_sl_tp.dart';
+import '../../../widgets/confirm_destructive_action.dart';
 import 'feature_info_icon.dart';
 
 /// Basket Control Tools: one-shot commands (Cancel Pendings, Scale Out) plus
@@ -97,7 +98,22 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
           runSpacing: 8,
           children: [
             OutlinedButton(
-              onPressed: widget.connected ? widget.onCancelPendings : null,
+              // Confirmed like every other command on this screen. It opens no
+              // position and realizes no loss, which is why it went unguarded
+              // for so long -- but it is not reversible either: a cancelled
+              // grid ladder has to be redeployed from scratch, and the resting
+              // legs it just wiped were placed at prices that may not come
+              // back.
+              onPressed: widget.connected
+                  ? () => _confirmAndRun(
+                        context,
+                        'Cancel Pendings',
+                        'Cancels every pending order this EA owns, including the resting legs of any '
+                            'grid. Open positions are left alone. A grid cannot be un-cancelled — it '
+                            'has to be redeployed.',
+                        widget.onCancelPendings,
+                      )
+                  : null,
               child: const Text('Cancel Pendings'),
             ),
           ],
@@ -291,19 +307,14 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
     );
   }
 
+  /// Delegates to the shared [confirmDestructiveAction]. `danger: false`
+  /// keeps this panel's existing neutral confirm button: these are routine
+  /// basket controls, and painting them the same red as Nuke All would blunt
+  /// the signal on the panel that genuinely needs it.
   Future<void> _confirmAndRun(BuildContext context, String title, String body, VoidCallback? action) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('$title?'),
-        content: Text(body),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: Text(title)),
-        ],
-      ),
-    );
-    if (confirmed == true) action?.call();
+    if (await confirmDestructiveAction(context, title: title, body: body, danger: false)) {
+      action?.call();
+    }
   }
 
   void _submitScaleOut(BuildContext context) {
