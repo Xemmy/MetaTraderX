@@ -58,7 +58,8 @@
 //   [0, InpGridMagicOffset)            tranche groups
 //   [InpGridMagicOffset, InpZVwap...)  Strategy X Grid legs
 //   [InpZVwapMagicOffset, InpEnv...)   Strategy Z VWAP
-//   [InpEnvelopesMagicOffset, InpPro.) Strategy Envelopes
+//   [InpEnvelopesMagicOffset, InpTre.) Strategy Envelopes
+//   [InpTrendMagicOffset, InpProfit..) Strategy Trend (StrategyTrend.mqh)
 //   [InpProfitCycleMagicOffset, InpR.) Profit Cycle scalp legs
 //   [InpRescueMagicOffset, inf)        Rescue Hedge legs
 //
@@ -376,16 +377,22 @@ long MagicForEnvelopesDeploy(int deployIdx)
    return InpMagicBase + InpEnvelopesMagicOffset + deployIdx;
 }
 
-// Bounded ABOVE by InpRescueMagicOffset, exactly as IsZVwapMagic is bounded
+// Bounded ABOVE by InpTrendMagicOffset, exactly as IsZVwapMagic is bounded
 // by InpEnvelopesMagicOffset and IsGridMagic by InpZVwapMagicOffset. This
 // test used to be open-ended, which was correct only while Envelopes owned
 // the top band: once the Rescue Hedge band was added above it, every rescue
 // magic would have classified as an Envelopes position and been misrouted by
 // OnTradeTransaction's dispatch and ResolveOrderIdForMagic.
+//
+// The bound was InpProfitCycleMagicOffset until the Strategy Trend band
+// (StrategyTrend.mqh) was inserted directly above this one; leaving it there
+// would have made every Trend position classify as an Envelopes position and
+// be misrouted the same way. A band inserted between two existing ones must
+// always tighten the bound of the band below it.
 bool IsEnvelopesMagic(long magic)
 {
    long rel = magic - InpMagicBase;
-   return IsOurMagic(magic) && rel >= InpEnvelopesMagicOffset && rel < InpProfitCycleMagicOffset;
+   return IsOurMagic(magic) && rel >= InpEnvelopesMagicOffset && rel < InpTrendMagicOffset;
 }
 
 int ParseEnvelopesDeployIdx(long magic)

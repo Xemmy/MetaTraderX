@@ -8,6 +8,7 @@ import { setGlobalBreakevenSchema } from "./setGlobalBreakeven.schema";
 import { deployStrategyXSchema } from "./deployStrategyX.schema";
 import { deployStrategyZVwapSchema } from "./deployStrategyZVwap.schema";
 import { deployStrategyEnvelopesSchema } from "./deployStrategyEnvelopes.schema";
+import { deployStrategyTrendSchema } from "./deployStrategyTrend.schema";
 import { cancelPendingsSchema } from "./cancelPendings.schema";
 import { closeAllSchema } from "./closeAll.schema";
 import { nukeAllSchema } from "./nukeAll.schema";
@@ -59,6 +60,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   DEPLOY_STRATEGY_X: ajv.compile(deployStrategyXSchema),
   DEPLOY_STRATEGY_Z_VWAP: ajv.compile(deployStrategyZVwapSchema),
   DEPLOY_STRATEGY_ENVELOPES: ajv.compile(deployStrategyEnvelopesSchema),
+  DEPLOY_STRATEGY_TREND: ajv.compile(deployStrategyTrendSchema),
   CANCEL_PENDINGS: ajv.compile(cancelPendingsSchema),
   CLOSE_ALL: ajv.compile(closeAllSchema),
   NUKE_ALL: ajv.compile(nukeAllSchema),

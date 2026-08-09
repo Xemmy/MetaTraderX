@@ -76,7 +76,7 @@
 #define PROFIT_CYCLE_MQH
 
 input group "=== Profit Cycle (Scalp & Shave) ==="
-input int    InpProfitCycleMagicOffset    = 1500000; // offset added to InpMagicBase; must stay above InpEnvelopesMagicOffset and below InpRescueMagicOffset (see StrategyEnvelopes.mqh's band table)
+input int    InpProfitCycleMagicOffset    = 1500000; // offset added to InpMagicBase; must stay above InpTrendMagicOffset and below InpRescueMagicOffset (see StrategyEnvelopes.mqh's band table)
 input double InpProfitCycleReinvestRatio  = 0.80;    // fraction of each scalp's realized profit spent shaving the loser; the rest is kept as equity buffer
 input double InpProfitCycleAdxMax         = 25.0;    // block NEW scalp entries when ADX(M5,14) is above this -- range-scalping cannot work in a trend
 input double InpProfitCycleAtrGridMult    = 1.5;     // scalp ladder spacing as a multiple of ATR(M5,14)

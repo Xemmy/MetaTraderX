@@ -39,6 +39,7 @@ export const forwardedToEa: MessageType[] = [
   "DEPLOY_STRATEGY_X",
   "DEPLOY_STRATEGY_Z_VWAP",
   "DEPLOY_STRATEGY_ENVELOPES",
+  "DEPLOY_STRATEGY_TREND",
   "CANCEL_PENDINGS",
   "CLOSE_ALL",
   "NUKE_ALL",

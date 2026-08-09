@@ -15,6 +15,7 @@ import type {
   AvailableSymbolsPayload,
   BasketStatusPayload,
   DeployStrategyEnvelopesPayload,
+  DeployStrategyTrendPayload,
   DeployStrategyXPayload,
   DeployStrategyZVwapPayload,
   ExecuteOrderPayload,
@@ -48,6 +49,7 @@ import {
   checkMarketRegimeForGrid,
   DailyRealizedLossTracker,
 } from "../risk/gridRiskGuard";
+import { checkMarketRegimeForTrend } from "../risk/trendRiskGuard";
 import { checkGridModifyRisk, type GridLeg } from "../risk/gridModifyRiskGuard";
 import { checkSlippage, pipSizeFromDigits } from "../risk/slippageGuard";
 import { checkDrawdown } from "../risk/drawdownGuard";
@@ -1025,7 +1027,8 @@ export class WsRelayServer {
       type === "EXECUTE_ORDER" ||
       type === "DEPLOY_STRATEGY_X" ||
       type === "DEPLOY_STRATEGY_Z_VWAP" ||
-      type === "DEPLOY_STRATEGY_ENVELOPES"
+      type === "DEPLOY_STRATEGY_ENVELOPES" ||
+      type === "DEPLOY_STRATEGY_TREND"
     ) {
       const drawdownCheck = checkDrawdown({
         floatingPnl: guardAccountId ? this.lastFloatingPnlByAccount.get(guardAccountId) : undefined,
@@ -1219,6 +1222,39 @@ export class WsRelayServer {
       if (!riskCheck.allowed) {
         this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
         logger.warn("Rejected DEPLOY_STRATEGY_ENVELOPES: risk guard tripped", { clientId, reason: riskCheck.reason });
+        return;
+      }
+    }
+
+    if (type === "DEPLOY_STRATEGY_TREND") {
+      const trendPayload = envelope.payload as DeployStrategyTrendPayload;
+
+      // The mirror of DEPLOY_STRATEGY_X's regime gate above: that one pauses
+      // a mean-reversion deploy while the market trends, this one pauses a
+      // breakout deploy while it ranges. Only fires when the cached regime
+      // was measured on THIS deploy's symbol -- see trendRiskGuard.ts for
+      // why it fails open otherwise, and why the EA's own per-deploy ADX
+      // check remains the authoritative gate.
+      const cachedRegime = guardAccountId ? this.lastMarketRegimeByAccount.get(guardAccountId) : undefined;
+      const regimeCheck = checkMarketRegimeForTrend({
+        regime: cachedRegime?.regime,
+        adx: cachedRegime?.adx,
+        regimeSymbol: cachedRegime?.symbol,
+        symbol: trendPayload.symbol,
+      });
+      if (!regimeCheck.allowed) {
+        this.sendError(socket, "TREND_REGIME_BLOCKED", regimeCheck.reason);
+        logger.warn("Rejected DEPLOY_STRATEGY_TREND: regime guard tripped", { clientId, reason: regimeCheck.reason });
+        return;
+      }
+
+      // Same account-risk ceiling every other deploy type enforces
+      // (checkGridRisk is generic over totalRiskPercent/accountBalance, not
+      // grid-specific).
+      const riskCheck = checkGridRisk({ totalRiskPercent: trendPayload.totalRiskPercent, accountBalance });
+      if (!riskCheck.allowed) {
+        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
+        logger.warn("Rejected DEPLOY_STRATEGY_TREND: risk guard tripped", { clientId, reason: riskCheck.reason });
         return;
       }
     }

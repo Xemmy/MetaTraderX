@@ -168,6 +168,7 @@
 #include "StrategyXGrid.mqh"
 #include "StrategyZ_VWAP.mqh"
 #include "StrategyEnvelopes.mqh"
+#include "StrategyTrend.mqh"
 #include "BasketManager.mqh"
 #include "RescueHedge.mqh"
 #include "ProfitCycle.mqh"
@@ -267,6 +268,9 @@ input ENUM_TESTER_SIDE InpTesterSide  = TESTER_SIDE_ALTERNATE; // side for synth
 input double InpTesterRiskPercent     = 1.0;                // risk % for synthesized tester orders (ignored if InpVolumeIsRiskPercent = false, treated as lots instead)
 input double InpTesterSLPips          = 20.0;               // stop-loss distance (pips) for synthesized tester orders
 input double InpTesterTPPips          = 40.0;               // take-profit distance (pips) for synthesized tester orders
+input bool   InpTesterArmTrend        = false;              // arm Strategy Trend on the tester's own symbol at OnInit (standalone: needs no bridge and no InpTesterAutoTrade)
+input double InpTesterTrendRiskPercent = 1.0;               // totalRiskPercent for the tester-armed Strategy Trend deploy
+input bool   InpTesterTrendTrailingStop = true;             // arm the Chandelier trail on the tester-armed Strategy Trend deploy (recommended: it is what realizes the tail this strategy lives on)
 
 //--- lightweight logging gate -------------------------------------------------
 // Routine/high-frequency diagnostics -- failed async submits, SL/TP modify
@@ -603,6 +607,28 @@ int OnInit()
    {
       PrintFormat("BridgeEA: Strategy Tester detected - live bridge connection skipped. InpTesterAutoTrade=%s",
                   InpTesterAutoTrade ? "true (synthesizing orders every " + IntegerToString(InpTesterOrderEveryNBars) + " bars)" : "false (no synthesized trades)");
+
+      // Strategy Trend needs no per-bar synthesized trigger the way
+      // InpTesterAutoTrade's EXECUTE_ORDER stream does -- it is a standing
+      // watcher that drives itself off closed candles once armed. All the
+      // tester has to do is arm it once, with the same payload the bridge
+      // would have delivered, so the real HandleDeployStrategyTrend ->
+      // StrategyTrendUpdate path is what gets measured.
+      //
+      // This exists because a trend follower CANNOT be evaluated from a
+      // handful of trades: its edge is a small number of large winners
+      // inside a long tail of small losses, so a sample that doesn't span
+      // multiple trend episodes will misrepresent it in either direction.
+      // Being able to run it over years of history before it sees real
+      // money is the difference between a tested strategy and a guess.
+      if(InpTesterArmTrend)
+      {
+         string testerPayload = StringFormat(
+            "{\"deployId\":\"tester-trend\",\"symbol\":\"%s\",\"totalRiskPercent\":%s,\"trailingStop\":%s}",
+            JsonEscape(_Symbol), DoubleToString(InpTesterTrendRiskPercent, 2),
+            InpTesterTrendTrailingStop ? "true" : "false");
+         HandleDeployStrategyTrend(testerPayload);
+      }
    }
    else if(ConnectBridge())
    {
@@ -689,6 +715,13 @@ void OnTick()
       // signals once per closed candle for every armed deploy (see
       // StrategyEnvelopes.mqh). Cheap when nothing is deployed.
       StrategyEnvelopesUpdate();
+
+      // Strategy Trend: evaluates the Donchian breakout entry, the pyramid
+      // add, and the opposite-channel exit once per closed candle for every
+      // armed deploy (see StrategyTrend.mqh). This is the only entry-taking
+      // strategy here that WANTS the trending regime the others stand down
+      // for. Cheap when nothing is deployed.
+      StrategyTrendUpdate();
 
       // Staggered / TWAP Execution Engine: drips out any queued market
       // slices due this tick (see StrategyXGrid.mqh's StaggeredQueueUpdate).
@@ -1012,6 +1045,12 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
    if(IsRescueMagic(magic))
    {
       HandleRescueDealTransaction(magic, trans.deal);
+      return;
+   }
+
+   if(IsTrendMagic(magic))
+   {
+      HandleTrendDealTransaction(magic, trans.deal);
       return;
    }
 
@@ -1377,6 +1416,16 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleDeployStrategyEnvelopes(payload);
+   }
+   else if(type == "DEPLOY_STRATEGY_TREND")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: DEPLOY_STRATEGY_TREND missing payload object: ", line);
+         return;
+      }
+      HandleDeployStrategyTrend(payload);
    }
    else if(type == "CANCEL_PENDINGS")
    {
@@ -2494,6 +2543,13 @@ string ResolveOrderIdForMagic(long magic, string &label)
       int ri = FindRescueBySlotIdx(ParseRescueSlotIdx(magic));
       label = "Rescue";
       return (ri >= 0) ? g_rescues[ri].rescueId : "";
+   }
+   if(IsTrendMagic(magic))
+   {
+      int trIdx = ParseTrendDeployIdx(magic);
+      int ti = FindTrendDeployByIdx(trIdx);
+      label = "TREND";
+      return (ti >= 0) ? g_trendDeploys[ti].deployId : "";
    }
    if(IsEnvelopesMagic(magic))
    {

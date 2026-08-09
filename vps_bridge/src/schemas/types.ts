@@ -7,6 +7,7 @@ export type MessageType =
   | "DEPLOY_STRATEGY_X"
   | "DEPLOY_STRATEGY_Z_VWAP"
   | "DEPLOY_STRATEGY_ENVELOPES"
+  | "DEPLOY_STRATEGY_TREND"
   | "CANCEL_PENDINGS"
   | "CLOSE_ALL"
   | "NUKE_ALL"
@@ -763,6 +764,45 @@ export interface DeployStrategyEnvelopesPayload {
    * with one or two legs filled trails exactly those, immediately, without
    * waiting for the rest of the ladder. ATR period/multiplier/timeframe are
    * EA inputs rather than per-deploy fields.
+   */
+  trailingStop?: boolean;
+}
+
+/**
+ * Standing Donchian breakout runner deploy (see mt5_ea/StrategyTrend.mqh).
+ * Like DeployStrategyZVwapPayload/DeployStrategyEnvelopesPayload this arms a
+ * per-symbol watcher on the EA rather than describing a fixed set of legs.
+ *
+ * The odd one out in this file: every other deploy type here is a
+ * mean-reversion bet that price comes back, and is gated OFF by a TRENDING
+ * regime. This one is the long-volatility complement and is gated off by a
+ * RANGING one (risk/trendRiskGuard.ts). There is deliberately no
+ * take-profit field -- see mt5_ea/StrategyTrend.mqh for why capping the
+ * winner would invert the strategy's edge rather than tune it.
+ */
+export interface DeployStrategyTrendPayload {
+  deployId: string;
+  symbol: string;
+  /** TOTAL risk across every pyramid unit -- the EA divides by maxUnits to size each one, so raising maxUnits never raises total exposure. */
+  totalRiskPercent: number;
+  /** Donchian lookback for the entry channel; defaults to the EA's own InpTrendDefaultEntryPeriod when omitted. */
+  entryPeriod?: number;
+  /** Donchian lookback for the opposite-side exit channel; defaults to the EA's own InpTrendDefaultExitPeriod, and is clamped to entryPeriod/2 by the EA if it isn't shorter than entryPeriod. */
+  exitPeriod?: number;
+  /** Hard stop distance in ATRs; defaults to the EA's own InpTrendDefaultAtrStopMultiple when omitted. */
+  atrStopMultiple?: number;
+  /** Extra distance beyond the channel edge, in ATRs, a close must clear for the breakout to count; defaults to the EA's own InpTrendDefaultBreakoutBufferAtr when omitted. */
+  breakoutBufferAtr?: number;
+  /** Pyramid unit cap, 1 = no adds; defaults to the EA's own InpTrendDefaultMaxUnits when omitted. */
+  maxUnits?: number;
+  /** ADX floor on the deploy's own symbol/timeframe for a breakout to be taken; defaults to the EA's own InpTrendDefaultMinAdx when omitted. */
+  minAdx?: number;
+  /**
+   * Opt-in Chandelier ATR trailing stop for this deploy's positions (see
+   * mt5_ea's UpdateChandelierTrail), through the same deployId-keyed
+   * registry every other strategy uses. Matters more here than anywhere
+   * else: with no take-profit, the trail is the mechanism that realizes a
+   * large open profit without capping the run that produced it.
    */
   trailingStop?: boolean;
 }

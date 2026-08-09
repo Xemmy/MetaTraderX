@@ -15,6 +15,7 @@ Android app  <--WSS/TLS + HMAC-SHA256-->  vps_bridge  <--TCP (loopback, newline-
 | `mt5_ea/` | MQL5 Expert Advisor — lot splitting, FIBL, Chandelier trail, risk-based sizing | [mt5_ea/README.md](mt5_ea/README.md) |
 | `vps_bridge/` | Node.js/TypeScript relay: WSS ↔ TCP, HMAC verification, heartbeats | [vps_bridge/README.md](vps_bridge/README.md) |
 | `android_app/` | Flutter dashboard: account setup, risk presets, tranche preview | [android_app/README.md](android_app/README.md) |
+| `docs/` | Strategy playbook: what each strategy's evidence base is, how to deploy and backtest it, and what to expect | [docs/STRATEGY_PLAYBOOK.md](docs/STRATEGY_PLAYBOOK.md) |
 
 ## Setup, step by step
 

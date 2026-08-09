@@ -69,6 +69,26 @@ are all no-ops there instead of retrying a connection that can never succeed.
    against positions you open manually in Visual Mode, without any synthesized orders competing
    for the same account.
 
+4. Set input **`InpTesterArmTrend = true`** to backtest **Strategy Trend** standalone. Unlike the
+   `EXECUTE_ORDER` harness above this needs no synthesized per-bar trigger and does not require
+   `InpTesterAutoTrade` — Strategy Trend is a standing watcher that drives itself off closed
+   candles, so `OnInit` simply arms it once on the tester's own symbol with the same payload the
+   bridge would have sent, and the real `HandleDeployStrategyTrend` → `StrategyTrendUpdate` path
+   is what gets measured.
+   - `InpTesterTrendRiskPercent` (default `1.0`) — `totalRiskPercent` for the armed deploy.
+   - `InpTesterTrendTrailingStop` (default `true`) — arms the Chandelier trail. Leave it on: with
+     no take-profit, the trail is what realizes the tail the strategy's edge lives in, so a run
+     with it off measures a materially different (and much worse) system.
+   - Every other parameter comes from the `InpTrend*` inputs, which means **the Strategy Tester's
+     optimizer can sweep them directly** (`InpTrendDefaultEntryPeriod`,
+     `InpTrendDefaultAtrStopMultiple`, `InpTrendDefaultBreakoutBufferAtr`, `InpTrendDefaultMinAdx`,
+     `InpTrendDefaultMaxUnits`, `InpTrendTimeframe`, …).
+   - Give it **years**, not weeks. A trend follower's return is a small number of large winners
+     inside a long tail of small losses; a sample that doesn't span several trend episodes will
+     misrepresent it in either direction. Optimize on one period and confirm on a later one you
+     didn't fit to — the parameters most likely to top an optimization table are the ones most
+     likely to be overfit.
+
 Strategy X Grid (`DEPLOY_STRATEGY_X`) has no equivalent synthesized trigger in this harness (it
 has no natural "every N bars" cadence of its own) -- exercise it in Visual Mode by placing pending
 orders manually, or by temporarily wiring a one-off call to `HandleDeployStrategyX` yourself for a
@@ -173,6 +193,13 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   `rangeStart`, `rangeEnd`, `gridLevels`, `outerSL`, `totalRiskPercent`, plus optional `tp1`/`tp2`/
   `tp3`). Handled by `StrategyXGrid.mqh` (see below); `outerSL` is required, same "no SL, no order"
   rule as `EXECUTE_ORDER`, and must clear the entire range on the side implied by `direction`.
+- `DEPLOY_STRATEGY_TREND` — matches `deployStrategyTrend.schema.ts` (`deployId`, `symbol`,
+  `totalRiskPercent`, plus optional `entryPeriod`/`exitPeriod`/`atrStopMultiple`/
+  `breakoutBufferAtr`/`maxUnits`/`minAdx`/`trailingStop`). Handled by `StrategyTrend.mqh` (see
+  below). Arms a standing per-symbol Donchian breakout watcher rather than placing legs. Every
+  unit carries an ATR-derived stop (same "no SL, no order" rule); **there is deliberately no
+  take-profit field** — see the Strategy Trend entry under Trading model for why adding one
+  inverts the strategy's edge rather than tuning it.
 - `CANCEL_PENDINGS` — `{}`. Cancels every pending order carrying one of this EA's magic numbers via
   `OrderSendAsync` (`TRADE_ACTION_REMOVE`). Never touches pending orders placed manually or by
   another EA.
@@ -671,6 +698,86 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   `{"type":"GRID_CYCLE","payload":{"deployId","gridId","cycle","cyclesTotal","reason":"TARGET"|"TRAIL",
   "realizedProfit","peakProfit","cyclesRemaining","timestamp"}}`. Fired for every completed cycle
   including the last one, so a finished Scalp Grid announces itself rather than going quiet.
+- **Strategy Trend** (`StrategyTrend.mqh`, `#include`d into `BridgeEA.mq5`): `DEPLOY_STRATEGY_TREND`
+  arms a standing per-symbol Donchian-channel breakout runner. Like Z VWAP and Envelopes (and unlike
+  the grid's fixed set of legs) it keeps evaluating its signal on every closed `InpTrendTimeframe`
+  candle until the EA restarts.
+
+  **Why it exists.** Every other strategy here is short-volatility and negatively skewed: Strategy X
+  Grid, Z VWAP, Envelopes and the Profit Cycle ladder all bet that price comes *back*. They win often
+  and small and lose rarely and large, and they share one failure mode — a sustained directional
+  move. That is the whole reason `MarketRegimeAnalyzer.mqh` exists and why
+  `gridRiskGuard.ts`'s `checkMarketRegimeForGrid` pauses grid deployment on a `TRENDING` verdict.
+  Before this module a `TRENDING` verdict was purely a *brake*: the grid stood down and nothing took
+  its place. This strategy is the other side of that same signal — positively skewed, losing often
+  and small and winning rarely and large. It is not "a better strategy"; it is the one whose worst
+  case is the others' worst case inverted, which is what makes running them together worth more than
+  running either alone.
+
+  **Entry**, once per closed candle, on the bar that just closed (shift 1), never the forming bar.
+  The channel is the highest high / lowest low over the `entryPeriod` bars **ending just before the
+  signal bar** (shifts `2 .. entryPeriod+1`). Excluding the signal bar is not cosmetic: a window
+  starting at shift 1 would contain the signal bar's own high, making "broke the channel high" true
+  on essentially every new local high — the standard Donchian off-by-one, and a materially worse
+  strategy. Then `BUY` when `close(1) > channelHigh + breakoutBufferAtr * ATR`, `SELL` when
+  `close(1) < channelLow - breakoutBufferAtr * ATR`. Two deliberate departures from the textbook
+  1980s rule, both because its edge has visibly decayed as more participants fade it: the trigger is
+  **close-based, not intrabar-high-based** (an intrabar touch of an obvious N-bar extreme is the most
+  stop-hunted price on the chart), and the **ATR buffer** keeps the trigger off the round, universally
+  watched channel level itself. Both make it slightly worse in a clean trend and materially better in
+  the chop that produces most of its losing trades.
+
+  **Regime gate.** A breakout is only taken when `ADX(InpTrendAdxPeriod)` on the *deploy's own*
+  symbol/timeframe is at or above `minAdx` — the exact inverse of the grid's dormant-activation check
+  (`adx < InpRegimeAdxTrendThreshold`), so the two families are structurally prevented from both
+  being live on one instrument in one regime. `g_regimeAnalyzer` is deliberately **not** reused, for
+  the same reason Profit Cycle doesn't reuse it: it is one instance bound to the attached chart
+  symbol on `PERIOD_CURRENT`, while a deploy targets whatever symbol it names. Per-deploy `iATR`/
+  `iADX` handles on the deploy's own symbol/timeframe back every reading here.
+
+  **Sizing is volatility targeting.** Per unit, risk is `totalRiskPercent / maxUnits`, converted to
+  lots by `CalculateLotSize` against the ATR-derived stop *distance*. Because that distance is itself
+  a multiple of ATR, lot size comes out inversely proportional to current volatility — a volatile
+  symbol gets fewer lots, a quiet one more, and money at risk per unit is the same fraction of the
+  account either way. That is simultaneously the Turtle "N unit" and the standard volatility-targeting
+  construction; no separate scaling step is needed or wanted.
+
+  **No take-profit, deliberately** — there is no TP field in the schema, the payload, or this module,
+  and a later reader will be tempted to "fix" that. A trend follower's entire expectancy lives in the
+  right tail: the per-trade hit rate is typically well under 50%, and profitability comes from a few
+  trades running many multiples of their initial risk. A fixed target truncates exactly that tail
+  while leaving the full left tail intact, converting a positive-skew system into a negative-skew one
+  with a worse edge than the mean-reversion strategies it was added to complement. Adding a TP here
+  does not make it safer; it removes the reason to run it. Exits are therefore trailing and
+  signal-based: the opposite `exitPeriod` Donchian break (closes every unit at market, no ATR buffer
+  — a late exit is paid out of open profit, so being fractionally early is the cheaper error), the
+  opt-in **Chandelier trail** via the same `deployId`-keyed registry every other strategy uses, and
+  the hard ATR stop every unit always carries. The first and third are unconditional; the trail is
+  what actually lets a winner run past where the channel exit would have handed back a large open
+  profit, which is why `trailingStop: true` matters more here than anywhere else.
+
+  **Pyramiding** is optional (`maxUnits`, default `1` = off). Each add needs a further
+  `InpTrendPyramidSpacingAtr * ATR_at_entry` of favourable movement from the last unit's entry.
+  On every add, **all** open units' stops move to `atrStopMultiple * ATR_at_entry` behind the newest
+  entry: without that, four units at two ATR each would carry roughly eight ATR of aggregate risk;
+  with it, aggregate risk stays near the single-unit figure and the earlier units sit at or past
+  breakeven by the time the last is added. `MoveTrendStopsTo` only ever *tightens*, so a re-add can
+  never widen risk. `ATR_at_entry` is captured once at the first unit's entry and frozen for that
+  position's whole life — a live ATR would let a mid-trend volatility spike retroactively widen an
+  already-open unit's stop. Because risk is split across the unit budget rather than added per unit,
+  **raising `maxUnits` never raises total exposure.**
+
+  **Cooldown.** After a deploy goes flat, `InpTrendCooldownCandles` closed candles must pass before a
+  new signal is accepted. Failed breakouts cluster — the bar that stops out a long is very often
+  followed within a bar or two by another close back above the same channel high — and without the
+  cooldown the strategy re-enters the identical failing trade repeatedly through a chop episode,
+  which is where its losing streaks come from.
+
+  **Bridge-side gate**: `risk/trendRiskGuard.ts`'s `checkMarketRegimeForTrend` is the mirror of the
+  grid's regime guard and rejects a deploy only when the cached `MARKET_REGIME` says `RANGING` *for
+  that exact symbol*. It fails open otherwise (no reading yet, `TRENDING`, or a reading for a
+  different symbol), because the cached regime is measured on the EA's attached chart symbol and
+  says nothing about any other instrument — the EA's own per-deploy ADX check remains authoritative.
 - **Basket & Execution Control Tools** (`BasketManager.mqh`, `#include`d into `BridgeEA.mq5`):
   one-shot commands (`CANCEL_PENDINGS`, `CLOSE_ALL`, `NUKE_ALL`, `SCALE_OUT`, `MODIFY_SL_TP`) and
   standing rules evaluated on the same `OnTimer` cadence as `GlobalBreakevenManager`
@@ -908,15 +1015,18 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   sweeps can never misclassify one scheme's magics as another's:
   `[0, InpGridMagicOffset)` tranche groups · `[InpGridMagicOffset, InpZVwapMagicOffset)` grid legs ·
   `[InpZVwapMagicOffset, InpEnvelopesMagicOffset)` Z VWAP ·
-  `[InpEnvelopesMagicOffset, InpProfitCycleMagicOffset)` Envelopes ·
+  `[InpEnvelopesMagicOffset, InpTrendMagicOffset)` Envelopes ·
+  `[InpTrendMagicOffset, InpProfitCycleMagicOffset)` Strategy Trend ·
   `[InpProfitCycleMagicOffset, InpRescueMagicOffset)` Profit Cycle scalp legs ·
   `[InpRescueMagicOffset, inf)` Rescue Hedge legs. `IsEnvelopesMagic` used to be open-ended, which
   was correct only while Envelopes owned the top band -- adding the rescue band above it required
   bounding that test, or every rescue magic would have been misrouted as an Envelopes position.
-  The same applied again when the Profit Cycle band was inserted between the two. **A new band goes
-  BETWEEN two existing ones, never on top**: only the highest may be open-ended, and rescue already
-  is. `OnTradeTransaction`'s dispatch tests the narrower Profit Cycle band before rescue's for the
-  same reason.
+  The same applied again when the Profit Cycle band was inserted between the two, and again when
+  the Strategy Trend band was inserted directly above Envelopes (`IsEnvelopesMagic`'s upper bound
+  moved from `InpProfitCycleMagicOffset` to `InpTrendMagicOffset`, or every Trend position would
+  have been misrouted as an Envelopes one). **A new band goes BETWEEN two existing ones, never on
+  top**: only the highest may be open-ended, and rescue already is. `OnTradeTransaction`'s dispatch
+  tests the narrower Profit Cycle band before rescue's for the same reason.
 - **Profit Cycle** (`ProfitCycle.mqh`, `START_PROFIT_CYCLE` / `STOP_PROFIT_CYCLE` /
   `PROFIT_CYCLE_STATUS` / `PROFIT_CYCLE_REJECTED`): runs a mean-reversion scalp ladder alongside a
   losing position and spends most of each banked scalp partially closing it. The third option beside

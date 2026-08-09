@@ -130,6 +130,14 @@ class WebSocketService {
     return _sendSigned('DEPLOY_STRATEGY_Z_VWAP', payloadJson, accountId: accountId, broadcast: broadcast);
   }
 
+  /// Signs and sends a DEPLOY_STRATEGY_TREND envelope (Strategy Trend
+  /// Donchian breakout deploy). `broadcast: true` fans this deploy out to
+  /// every connected terminal (Trade Copier mode), same as
+  /// [sendExecuteOrder].
+  bool sendDeployStrategyTrend(Map<String, Object?> payloadJson, {String? accountId, bool broadcast = false}) {
+    return _sendSigned('DEPLOY_STRATEGY_TREND', payloadJson, accountId: accountId, broadcast: broadcast);
+  }
+
   /// Signs and sends a CANCEL_PENDINGS envelope (no fields).
   bool sendCancelPendings({String? accountId}) =>
       _sendSigned('CANCEL_PENDINGS', const <String, Object?>{}, accountId: accountId);
