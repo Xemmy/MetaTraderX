@@ -404,6 +404,28 @@ release key instead -- out of scope while distributing via GitHub Releases.
   it realizes no loss, which is why it went unguarded, but a cancelled grid
   ladder has to be redeployed and its resting legs sat at prices that may not
   come back.
+- **Average entry per pair** (`features/positions/widgets/pair_averages_section.dart`, arithmetic in
+  `core/utils/position_average_calculator.dart`) sits above the position cards on the Positions tab
+  and answers "what did I actually pay for my XAUUSD?" when a position was built over several fills.
+  Every fill is weighted by its lot size: 1.00 lot at 20 plus 2.00 lots at 10 averages **13.333**,
+  not 15 — the larger fill pulls it toward its own price.
+
+  Three things it deliberately does not do. It never blends **BUY with SELL**: they profit in
+  opposite directions, so one number across both would describe no position anyone holds, and both
+  sides render at once. It groups by **pair, not by deploy** — the cards below are keyed by grid, so
+  two grids on XAUUSD would otherwise never show one XAUUSD average. And it keeps **managed and
+  hand-opened separate**, matching the split the rest of the app maintains.
+
+  It shows the distance still to travel and which way price has to move for that side, plus a cost
+  line: `floatingPnl` is MT5's `POSITION_PROFIT` and **excludes** swap and commission, so a side
+  sitting exactly on its average entry is still down by those. Reaching the average clears the price
+  difference only, and the panel says so rather than letting the figure read as "break even here".
+  When the EA is too old to report an entry price for some legs, it says the average covers only
+  part of the position instead of presenting a partial figure as the whole.
+
+  The tune icon on each side opens the shared SL/TP sheet scoped to that side, sending
+  `MODIFY_SL_TP` with `applyToAll` plus the new `direction` field. Hand-opened positions get no such
+  control — every EA write path refuses them, so offering it would promise a refusal.
 - The Positions tab's "Emergency Actions & Basket Control" card
   (`widgets/emergency_actions_panel.dart`) sends the Basket & Execution
   Control Tools (see `mt5_ea/README.md`'s Protocol section): one-shot Cancel

@@ -298,6 +298,16 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     one -- same pattern as `SET_BASKET_TARGET`'s `targetMoney` requirement above. Always routed by
     `accountId` like every command in this list -- there is no `broadcast` scope for it, unlike
     `EXECUTE_ORDER`/`DEPLOY_STRATEGY_X`'s Trade Copier mode.
+
+    `direction` (`"BUY"`/`"SELL"`, optional) narrows an `applyToAll` batch to one **side** of the
+    symbol. On a hedging account a pair can hold buys and sells simultaneously, and they need
+    opposite stops -- one absolute price cannot be valid for both, since a level that protects a
+    long is already breached for a short. Without it, "set a stop on my XAUUSD" could only mean
+    every position on the symbol, which is wrong whenever both sides are open. Omitting it means
+    both sides, exactly as before the field existed, so an EA build that ignores it behaves
+    identically. Like `mode`/`applyToAll`, pairing rules are EA-side: `direction` without
+    `applyToAll` is structurally valid here and refused by the EA with a logged reason, rather
+    than silently matching nothing.
   - `SET_RUNNER_ISOLATION` (`setRunnerIsolation.schema.ts`) — `enabled` and `orderId` (the grid's
     deployId), both required — `orderId` even for disarm, since the EA's Runner Isolation rule is
     per grid (see `mt5_ea/README.md`). Whether the deployId names a live grid is an EA-side check,

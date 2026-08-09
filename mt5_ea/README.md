@@ -239,6 +239,14 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   rule is per grid; an `orderId` that doesn't name a known grid deploy is rejected). See the
   Strategy X Grid section below for what the rule actually does while armed. Auto-disarms itself
   once the grid has no open legs left.
+  `applyToAll` batches the `ticket` scope across every position on that ticket's own symbol, and
+  `direction` (`"BUY"`/`"SELL"`) narrows that batch to one **side**. A hedging account can hold
+  both sides of a pair at once and they need opposite stops -- one absolute price cannot be valid
+  for both, since a level that protects a long is already breached for a short. Omitted means both
+  sides, which is what this command did before the field existed. `direction` without `applyToAll`
+  is **refused** rather than ignored: a single ticket and a grid deploy each already have their
+  side fixed, so narrowing there would silently match nothing instead of doing what was asked.
+
   `sl` must be positive when present -- this command can never clear a position's Stop Loss, only
   move it. `ticket` and `orderId` are never both present. Scoped to `IsOurMagic()` like every other
   command here, and — same as every command in this section — there is no "all connected accounts"

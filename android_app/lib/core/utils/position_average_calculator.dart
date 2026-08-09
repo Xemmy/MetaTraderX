@@ -1,0 +1,168 @@
+/// Volume-weighted average entry price per symbol and side.
+///
+/// Pure helpers, no widgets -- same arrangement as rescue_calculator.dart and
+/// grid_calculator.dart, and tested the same way.
+///
+/// The whole computation runs app-side off what BASKET_STATUS already
+/// reports (`symbol`, `direction`, `volume`, `openPrice`, `floatingPnl`,
+/// `swap`, `commission`), so nothing here needs a wire or EA change.
+///
+/// TWO THINGS THIS DELIBERATELY DOES NOT DO:
+///
+///  - It never blends BUY and SELL into one average. A buy at 20 averaged
+///    with a sell at 10 produces 15, which describes no exposure anyone
+///    holds -- those legs make money in opposite directions. Sides are
+///    grouped separately and both are shown at once.
+///  - It never blends managed and unmanaged positions. Callers pass one or
+///    the other. The app keeps that split everywhere else (totalFloatingPnl
+///    deliberately excludes hand-opened trades), and quietly merging them
+///    here would make one number disagree with the rest of the screen.
+library;
+
+import '../models/basket_status.dart';
+import '../models/execute_order.dart';
+
+/// One side of one symbol: every BUY on XAUUSD, or every SELL on it.
+class PositionSideAverage {
+  const PositionSideAverage({
+    required this.symbol,
+    required this.direction,
+    required this.legCount,
+    required this.totalVolume,
+    required this.weightedAverageEntry,
+    required this.grossPnl,
+    required this.costs,
+    required this.currentPrice,
+    required this.excludedLegs,
+  });
+
+  final String symbol;
+  final OrderSide direction;
+
+  /// How many positions went into the average.
+  final int legCount;
+
+  /// Summed lots.
+  final double totalVolume;
+
+  /// `sum(openPrice * volume) / sum(volume)` -- the price at which the whole
+  /// side, taken together, would show zero PRICE profit.
+  final double weightedAverageEntry;
+
+  /// Floating P&L before costs. This is MT5's POSITION_PROFIT, which excludes
+  /// swap and commission -- which is exactly why [weightedAverageEntry] is
+  /// not the price that gets you out flat. See [netPnl].
+  final double grossPnl;
+
+  /// Swap + commission, signed as MT5 reports them (normally negative).
+  final double costs;
+
+  /// Last reported price, for [distanceToBreakeven]. Null on an EA build that
+  /// does not report it.
+  final double? currentPrice;
+
+  /// Legs skipped because the EA did not report an `openPrice` or `volume`
+  /// for them (an older build). Non-zero means the average covers only part
+  /// of the position, and the UI must say so rather than presenting a
+  /// partial figure as the whole.
+  final int excludedLegs;
+
+  /// What the side is really worth right now, costs included. This is the
+  /// number that reaching zero actually means "out flat".
+  double get netPnl => grossPnl + costs;
+
+  /// How far price still has to move IN THIS SIDE'S FAVOUR to reach
+  /// [weightedAverageEntry], in the symbol's own price units.
+  ///
+  /// Positive means "not there yet"; negative means price is already past it.
+  /// A BUY needs price to rise to its average, a SELL needs it to fall, so
+  /// the sign is flipped per side rather than reported as a bare difference
+  /// that would read backwards on one of them.
+  double? get distanceToBreakeven {
+    final price = currentPrice;
+    if (price == null) return null;
+    return direction == OrderSide.buy
+        ? weightedAverageEntry - price
+        : price - weightedAverageEntry;
+  }
+
+  /// True once this side is showing a profit net of its own costs.
+  bool get isNetPositive => netPnl > 0;
+}
+
+/// `sum(openPrice * volume) / sum(volume)` over [legs].
+///
+/// Returns null when nothing usable is left -- no legs, no reported entry
+/// prices, or zero total volume. Null rather than 0: a 0 average would render
+/// as a real price and be believed.
+double? weightedAverageEntry(Iterable<BasketPosition> legs) {
+  var weighted = 0.0;
+  var volume = 0.0;
+  for (final leg in legs) {
+    final price = leg.openPrice;
+    final lots = leg.volume;
+    if (price == null || lots == null || lots <= 0) continue;
+    weighted += price * lots;
+    volume += lots;
+  }
+  if (volume <= 0) return null;
+  return weighted / volume;
+}
+
+/// Groups [positions] into one entry per (symbol, side).
+///
+/// Sorted by symbol then side (buys before sells) so the panel's ordering is
+/// stable across rebuilds rather than following whatever order the EA
+/// happened to walk its position list in.
+List<PositionSideAverage> averagesBySymbolAndSide(Iterable<BasketPosition> positions) {
+  final buckets = <String, List<BasketPosition>>{};
+  for (final position in positions) {
+    // A leg with no side cannot be assigned to one; an older EA build simply
+    // doesn't get this panel for that position rather than being guessed at.
+    final side = position.direction;
+    if (side == null) continue;
+    buckets.putIfAbsent('${position.symbol}|${side.name}', () => []).add(position);
+  }
+
+  final result = <PositionSideAverage>[];
+  for (final entry in buckets.entries) {
+    final legs = entry.value;
+    final average = weightedAverageEntry(legs);
+    if (average == null) continue;
+
+    var volume = 0.0;
+    var gross = 0.0;
+    var costs = 0.0;
+    var excluded = 0;
+    double? current;
+    for (final leg in legs) {
+      gross += leg.floatingPnl;
+      costs += leg.swap + leg.commission;
+      if (leg.openPrice == null || leg.volume == null || leg.volume! <= 0) {
+        excluded++;
+      } else {
+        volume += leg.volume!;
+      }
+      current ??= leg.currentPrice;
+    }
+
+    result.add(PositionSideAverage(
+      symbol: legs.first.symbol,
+      direction: legs.first.direction!,
+      legCount: legs.length,
+      totalVolume: volume,
+      weightedAverageEntry: average,
+      grossPnl: gross,
+      costs: costs,
+      currentPrice: current,
+      excludedLegs: excluded,
+    ));
+  }
+
+  result.sort((a, b) {
+    final bySymbol = a.symbol.compareTo(b.symbol);
+    if (bySymbol != 0) return bySymbol;
+    return a.direction == b.direction ? 0 : (a.direction == OrderSide.buy ? -1 : 1);
+  });
+  return result;
+}

@@ -22,6 +22,17 @@
  * literally every position this EA owns (when neither `ticket` nor
  * `orderId` is given -- the pre-existing account-wide scope, now able to
  * use `mode: "price"` too instead of only pips).
+ *
+ * `direction` narrows an `applyToAll` batch to one SIDE of the symbol. On a
+ * hedging account a pair can hold buys and sells at once, and they need
+ * opposite stops -- one absolute price cannot be a valid stop for both, since
+ * a level below the market protects a long and is already breached for a
+ * short. Without this, "set a stop on my XAUUSD" could only mean every
+ * position on the symbol, which is wrong whenever both sides are open.
+ *
+ * Omitted means what it always meant: both sides. Additive and backward
+ * compatible -- an EA build that ignores the field behaves exactly as before,
+ * which is why it narrows rather than being required.
  */
 export const modifySlTpSchema = {
   $id: "MODIFY_SL_TP",
@@ -36,6 +47,8 @@ export const modifySlTpSchema = {
     orderId: { type: "string", minLength: 1, maxLength: 64 },
     mode: { type: "string", enum: ["pips", "price"] },
     applyToAll: { type: "boolean" },
+    /** Narrows an `applyToAll` batch to one side. Omitted = both sides. */
+    direction: { type: "string", enum: ["BUY", "SELL"] },
     sl: { type: "number", exclusiveMinimum: 0 },
     tp: { type: "number", minimum: 0 },
     slPips: { type: "number", exclusiveMinimum: 0 },

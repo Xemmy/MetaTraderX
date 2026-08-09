@@ -1,0 +1,270 @@
+import 'package:android_app/core/models/basket_status.dart';
+import 'package:android_app/core/models/execute_order.dart';
+import 'package:android_app/core/utils/position_average_calculator.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+BasketPosition leg({
+  required String symbol,
+  required String direction,
+  double? volume,
+  double? openPrice,
+  double floatingPnl = 0,
+  double swap = 0,
+  double commission = 0,
+  double? currentPrice,
+  int ticket = 1,
+}) {
+  return BasketPosition.fromJson({
+    'ticket': ticket,
+    'orderId': 'o-$ticket',
+    'tranche': 'Manual',
+    'symbol': symbol,
+    'direction': direction,
+    'floatingPnl': floatingPnl,
+    'swap': swap,
+    'commission': commission,
+    if (volume != null) 'volume': volume,
+    if (openPrice != null) 'openPrice': openPrice,
+    if (currentPrice != null) 'currentPrice': currentPrice,
+  });
+}
+
+void main() {
+  group('weightedAverageEntry', () {
+    test('weights each entry by its lot size, not by leg count', () {
+      // The worked example this was asked for: bought at 20 with 1 lot and at
+      // 10 with 2 lots. A plain mean would say 15 and be wrong -- the 10 is
+      // carrying twice the size, so the true average sits nearer to it.
+      final average = weightedAverageEntry([
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, ticket: 1),
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 2.0, openPrice: 10.0, ticket: 2),
+      ]);
+      expect(average, closeTo(13.3333333, 1e-6));
+    });
+
+    test('a single leg averages to its own entry', () {
+      final average = weightedAverageEntry([
+        leg(symbol: 'EURUSD', direction: 'BUY', volume: 0.5, openPrice: 1.0850),
+      ]);
+      expect(average, closeTo(1.0850, 1e-9));
+    });
+
+    test('equal lots reduce to the plain mean', () {
+      final average = weightedAverageEntry([
+        leg(symbol: 'EURUSD', direction: 'BUY', volume: 1.0, openPrice: 1.10, ticket: 1),
+        leg(symbol: 'EURUSD', direction: 'BUY', volume: 1.0, openPrice: 1.20, ticket: 2),
+      ]);
+      expect(average, closeTo(1.15, 1e-9));
+    });
+
+    test('returns null rather than 0 when nothing usable is reported', () {
+      // 0 would render as a real price and be believed. An older EA build
+      // that reports neither volume nor openPrice must produce no figure at
+      // all, not a confident wrong one.
+      expect(weightedAverageEntry([]), isNull);
+      expect(
+        weightedAverageEntry([leg(symbol: 'EURUSD', direction: 'BUY')]),
+        isNull,
+      );
+    });
+
+    test('skips zero-volume legs instead of dividing by zero', () {
+      final average = weightedAverageEntry([
+        leg(symbol: 'EURUSD', direction: 'BUY', volume: 0, openPrice: 1.0, ticket: 1),
+        leg(symbol: 'EURUSD', direction: 'BUY', volume: 2.0, openPrice: 1.5, ticket: 2),
+      ]);
+      expect(average, closeTo(1.5, 1e-9));
+    });
+  });
+
+  group('averagesBySymbolAndSide', () {
+    test('keeps buys and sells apart and reports both', () {
+      // The "2 buys and 1 sell" case. Blending them would give one number
+      // describing no position anyone holds -- the legs profit in opposite
+      // directions.
+      final averages = averagesBySymbolAndSide([
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, ticket: 1),
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 2.0, openPrice: 10.0, ticket: 2),
+        leg(symbol: 'XAUUSD', direction: 'SELL', volume: 1.0, openPrice: 30.0, ticket: 3),
+      ]);
+
+      expect(averages, hasLength(2));
+
+      final buys = averages.firstWhere((a) => a.direction == OrderSide.buy);
+      expect(buys.weightedAverageEntry, closeTo(13.3333333, 1e-6));
+      expect(buys.totalVolume, closeTo(3.0, 1e-9));
+      expect(buys.legCount, 2);
+
+      final sells = averages.firstWhere((a) => a.direction == OrderSide.sell);
+      expect(sells.weightedAverageEntry, closeTo(30.0, 1e-9));
+      expect(sells.totalVolume, closeTo(1.0, 1e-9));
+      expect(sells.legCount, 1);
+    });
+
+    test('separates symbols as well as sides', () {
+      final averages = averagesBySymbolAndSide([
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0, ticket: 1),
+        leg(symbol: 'EURUSD', direction: 'BUY', volume: 1.0, openPrice: 1.10, ticket: 2),
+      ]);
+      expect(averages, hasLength(2));
+      // Sorted by symbol, so ordering is stable across rebuilds rather than
+      // following whatever order the EA walked its list in.
+      expect(averages.first.symbol, 'EURUSD');
+      expect(averages.last.symbol, 'XAUUSD');
+    });
+
+    test('buys sort before sells on the same symbol', () {
+      final averages = averagesBySymbolAndSide([
+        leg(symbol: 'XAUUSD', direction: 'SELL', volume: 1.0, openPrice: 30.0, ticket: 1),
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, ticket: 2),
+      ]);
+      expect(averages.first.direction, OrderSide.buy);
+      expect(averages.last.direction, OrderSide.sell);
+    });
+
+    test('drops legs with no reported side rather than guessing one', () {
+      final averages = averagesBySymbolAndSide([
+        leg(symbol: 'XAUUSD', volume: 1.0, openPrice: 20.0, direction: 'NONSENSE', ticket: 1),
+      ]);
+      expect(averages, isEmpty);
+    });
+  });
+
+  group('distanceToBreakeven', () {
+    test('a BUY needs price to RISE to its average', () {
+      final side = averagesBySymbolAndSide([
+        leg(
+          symbol: 'XAUUSD',
+          direction: 'BUY',
+          volume: 1.0,
+          openPrice: 2000.0,
+          currentPrice: 1990.0,
+        ),
+      ]).single;
+      // 10 to go, and positive means "not there yet".
+      expect(side.distanceToBreakeven, closeTo(10.0, 1e-9));
+    });
+
+    test('a SELL needs price to FALL to its average -- the sign flips', () {
+      // Reported as a bare difference this would read backwards on one of the
+      // two sides, which is the sort of thing someone acts on before noticing.
+      final side = averagesBySymbolAndSide([
+        leg(
+          symbol: 'XAUUSD',
+          direction: 'SELL',
+          volume: 1.0,
+          openPrice: 2000.0,
+          currentPrice: 2010.0,
+        ),
+      ]).single;
+      expect(side.distanceToBreakeven, closeTo(10.0, 1e-9));
+    });
+
+    test('goes negative once price is already past the average', () {
+      final side = averagesBySymbolAndSide([
+        leg(
+          symbol: 'XAUUSD',
+          direction: 'BUY',
+          volume: 1.0,
+          openPrice: 2000.0,
+          currentPrice: 2015.0,
+        ),
+      ]).single;
+      expect(side.distanceToBreakeven, closeTo(-15.0, 1e-9));
+    });
+
+    test('is null rather than 0 when the EA reports no current price', () {
+      final side = averagesBySymbolAndSide([
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0),
+      ]).single;
+      expect(side.distanceToBreakeven, isNull);
+    });
+  });
+
+  group('costs vs the raw average', () {
+    test('netPnl adds swap and commission to the gross figure', () {
+      // floatingPnl is MT5's POSITION_PROFIT, which EXCLUDES both -- which is
+      // precisely why the weighted average entry is not the price that gets
+      // you out flat, and why the panel shows the cost line beside it.
+      final side = averagesBySymbolAndSide([
+        leg(
+          symbol: 'XAUUSD',
+          direction: 'BUY',
+          volume: 1.0,
+          openPrice: 2000.0,
+          floatingPnl: 10.0,
+          swap: -2.5,
+          commission: -3.0,
+        ),
+      ]).single;
+      expect(side.grossPnl, closeTo(10.0, 1e-9));
+      expect(side.costs, closeTo(-5.5, 1e-9));
+      expect(side.netPnl, closeTo(4.5, 1e-9));
+      expect(side.isNetPositive, isTrue);
+    });
+
+    test('a side can be gross-positive and net-negative', () {
+      // The exact case the cost line exists to catch: price says you are up,
+      // the account says you are not.
+      final side = averagesBySymbolAndSide([
+        leg(
+          symbol: 'XAUUSD',
+          direction: 'BUY',
+          volume: 1.0,
+          openPrice: 2000.0,
+          floatingPnl: 4.0,
+          swap: -6.0,
+          commission: -1.0,
+        ),
+      ]).single;
+      expect(side.grossPnl, greaterThan(0));
+      expect(side.netPnl, closeTo(-3.0, 1e-9));
+      expect(side.isNetPositive, isFalse);
+    });
+
+    test('sums gross, costs and volume across every leg on the side', () {
+      final side = averagesBySymbolAndSide([
+        leg(
+          symbol: 'XAUUSD',
+          direction: 'BUY',
+          volume: 1.0,
+          openPrice: 20.0,
+          floatingPnl: -7.0,
+          swap: -1.0,
+          commission: -2.0,
+          ticket: 1,
+        ),
+        leg(
+          symbol: 'XAUUSD',
+          direction: 'BUY',
+          volume: 2.0,
+          openPrice: 10.0,
+          floatingPnl: -3.0,
+          swap: -0.5,
+          commission: -4.0,
+          ticket: 2,
+        ),
+      ]).single;
+      expect(side.totalVolume, closeTo(3.0, 1e-9));
+      expect(side.grossPnl, closeTo(-10.0, 1e-9));
+      expect(side.costs, closeTo(-7.5, 1e-9));
+      expect(side.netPnl, closeTo(-17.5, 1e-9));
+    });
+  });
+
+  test('counts legs the EA under-reported so the UI can say the average is partial', () {
+    // An older EA build sends no volume/openPrice. Those legs still carry
+    // real P&L, so they are counted in the money but cannot enter the price
+    // average -- and presenting a partial average as the whole is how someone
+    // ends up trusting the wrong number.
+    final side = averagesBySymbolAndSide([
+      leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, floatingPnl: -5, ticket: 1),
+      leg(symbol: 'XAUUSD', direction: 'BUY', floatingPnl: -9, ticket: 2),
+    ]).single;
+    expect(side.excludedLegs, 1);
+    expect(side.legCount, 2);
+    expect(side.totalVolume, closeTo(1.0, 1e-9));
+    expect(side.weightedAverageEntry, closeTo(20.0, 1e-9));
+    expect(side.grossPnl, closeTo(-14.0, 1e-9), reason: 'money still counts every leg');
+  });
+}

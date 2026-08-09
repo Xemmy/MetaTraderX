@@ -103,6 +103,15 @@ Map<String, Object?> _pending({
     };
 
 void main() {
+  /// The grid card's own header, "EURUSD · grid-1".
+  ///
+  /// Deliberately not `find.textContaining('EURUSD')`: the Positions tab now
+  /// also renders a per-pair average-entry panel above the cards, which prints
+  /// the same symbol. Matching the deployId as well as the symbol keeps this
+  /// pointed at the card these tests are actually driving.
+  Finder gridCardHeader() => find.textContaining('grid-1');
+
+
   late _FakeWebSocketService fakeService;
 
   setUp(() {
@@ -143,7 +152,7 @@ void main() {
     ]);
 
     expect(find.text('No open positions or pending orders.'), findsNothing);
-    expect(find.textContaining('EURUSD'), findsOneWidget);
+    expect(gridCardHeader(), findsOneWidget);
     expect(find.text('2 pending'), findsOneWidget);
   });
 
@@ -159,7 +168,7 @@ void main() {
 
     expect(find.text('1 tranche(s) open · 2 pending'), findsOneWidget);
 
-    await tester.tap(find.textContaining('EURUSD'));
+    await tester.tap(gridCardHeader());
     await tester.pumpAndSettle();
 
     // Both row types render, under the resting-orders divider.
@@ -181,7 +190,7 @@ void main() {
       pendingOrders: [_pending(ticket: 2001, level: 1, price: 1.1960)],
     );
 
-    await tester.tap(find.textContaining('EURUSD'));
+    await tester.tap(gridCardHeader());
     await tester.pumpAndSettle();
     await tester.tap(find.text('Grid Controls'));
     await tester.pumpAndSettle();
@@ -219,7 +228,7 @@ void main() {
       pendingOrders: [_pending(ticket: 2001, level: 1, price: 1.1960)],
     );
 
-    await tester.tap(find.textContaining('EURUSD'));
+    await tester.tap(gridCardHeader());
     await tester.pumpAndSettle();
     await tester.tap(find.text('Grid Controls'));
     await tester.pumpAndSettle();
@@ -247,7 +256,7 @@ void main() {
       pendingOrders: [_pending(ticket: 2001, level: 1, price: 1.1960)],
     );
 
-    await tester.tap(find.textContaining('EURUSD'));
+    await tester.tap(gridCardHeader());
     await tester.pumpAndSettle();
     await tester.tap(find.text('Grid Controls'));
     await tester.pumpAndSettle();
@@ -276,7 +285,7 @@ void main() {
       pendingOrders: [_pending(ticket: 2001, level: 1, price: 1.1960)],
     );
 
-    await tester.tap(find.textContaining('EURUSD'));
+    await tester.tap(gridCardHeader());
     await tester.pumpAndSettle();
     await tester.tap(find.text('Grid Controls'));
     await tester.pumpAndSettle();

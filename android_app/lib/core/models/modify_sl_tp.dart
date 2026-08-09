@@ -1,3 +1,5 @@
+import 'execute_order.dart';
+
 /// SL/TP modify modes -- see [ModifySlTpPayload.mode]. Determines whether
 /// [ModifySlTpPayload.sl]/[ModifySlTpPayload.tp] are absolute prices or a
 /// pips distance from each targeted position's own entry price.
@@ -30,17 +32,30 @@ class ModifySlTpPayload {
     this.orderId,
     this.mode,
     this.applyToAll,
+    this.direction,
     this.sl,
     this.tp,
     this.slPips,
     this.tpPips,
   }) : assert(ticket == null || orderId == null, 'ticket and orderId are mutually exclusive'),
-       assert(orderId == null || applyToAll != true, 'applyToAll is not supported with orderId scope');
+       assert(orderId == null || applyToAll != true, 'applyToAll is not supported with orderId scope'),
+       assert(direction == null || applyToAll == true,
+           'direction narrows an applyToAll batch; it means nothing on a single ticket');
 
   final int? ticket;
   final String? orderId;
   final SlTpMode? mode;
   final bool? applyToAll;
+
+  /// Narrows an [applyToAll] batch to one side of the symbol. Null = both.
+  ///
+  /// Matters on a hedging account, where a pair can hold buys and sells at
+  /// the same time: one absolute stop price cannot be valid for both, since
+  /// a level that protects a long is already breached for a short. Sending
+  /// it without [applyToAll] is meaningless, hence the assert -- a single
+  /// ticket already has exactly one side.
+  final OrderSide? direction;
+
   final double? sl;
   final double? tp;
   final double? slPips;
@@ -51,6 +66,7 @@ class ModifySlTpPayload {
         if (orderId != null) 'orderId': orderId,
         if (mode != null) 'mode': mode!.wireValue,
         if (applyToAll != null) 'applyToAll': applyToAll,
+        if (direction != null) 'direction': direction == OrderSide.buy ? 'BUY' : 'SELL',
         if (sl != null) 'sl': sl,
         if (tp != null) 'tp': tp,
         if (slPips != null) 'slPips': slPips,

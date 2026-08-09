@@ -1126,6 +1126,18 @@ export interface ModifySlTpPayload {
   tp?: number;
   slPips?: number;
   tpPips?: number;
+  /** How `sl`/`tp` are read: absolute prices, or a distance from each position's own entry. */
+  mode?: "pips" | "price";
+  /** Batches across the symbol (with `ticket`) or the whole account (without). */
+  applyToAll?: boolean;
+  /**
+   * Narrows an `applyToAll` batch to one side. Omitted = both sides.
+   *
+   * Matters on a hedging account, where a pair can hold buys and sells at
+   * once: one absolute stop price cannot be valid for both, since a level
+   * that protects a long is already breached for a short.
+   */
+  direction?: "BUY" | "SELL";
 }
 
 /**

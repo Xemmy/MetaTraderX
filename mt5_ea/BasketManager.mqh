@@ -709,7 +709,7 @@ void ResolveModifyStopsForSelectedPosition(bool pipsMode, double slValue, bool h
 void HandleModifySlTp(const string &payloadJson)
 {
    double ticketField = 0, sl = 0, tp = 0, slPips = 0, tpPips = 0;
-   string orderId = "", modeStr = "";
+   string orderId = "", modeStr = "", directionStr = "";
    bool   applyToAll = false;
 
    bool hasTicket    = JsonExtractNumber(payloadJson, "ticket", ticketField);
@@ -720,6 +720,17 @@ void HandleModifySlTp(const string &payloadJson)
    bool hasSlPips    = JsonExtractNumber(payloadJson, "slPips", slPips);
    bool hasTpPips    = JsonExtractNumber(payloadJson, "tpPips", tpPips);
    JsonExtractBool(payloadJson, "applyToAll", applyToAll);
+
+   // Optional side filter for the applyToAll sweeps below. On a hedging
+   // account a symbol can hold buys and sells at once, and they need opposite
+   // stops -- one absolute price cannot be valid for both, since a level that
+   // protects a long is already breached for a short. Omitted means both
+   // sides, which is exactly what this command did before the field existed.
+   bool wantBuy = false;
+   bool hasDirection = JsonExtractString(payloadJson, "direction", directionStr) &&
+                       (directionStr == "BUY" || directionStr == "SELL");
+   if(hasDirection)
+      wantBuy = (directionStr == "BUY");
 
    if(hasTicket && ticketField <= 0)
    {
@@ -749,6 +760,14 @@ void HandleModifySlTp(const string &payloadJson)
    if(hasOrderId && applyToAll)
    {
       Print("BridgeEA: MODIFY_SL_TP rejected - applyToAll is not supported with orderId scope: ", payloadJson);
+      return;
+   }
+   if(hasDirection && !applyToAll)
+   {
+      // A single ticket and a grid deploy each already have their sides
+      // fixed; narrowing by side there would silently do nothing on a
+      // mismatch rather than what was asked. Refuse loudly instead.
+      Print("BridgeEA: MODIFY_SL_TP rejected - direction narrows an applyToAll batch and means nothing without it: ", payloadJson);
       return;
    }
 
@@ -820,13 +839,15 @@ void HandleModifySlTp(const string &payloadJson)
             continue;
          if(PositionGetString(POSITION_SYMBOL) != refSymbol)
             continue;
+         if(hasDirection && ((PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) != wantBuy))
+            continue;
          double outSL, outTP;
          ResolveModifyStopsForSelectedPosition(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
          ModifySlTpAsync(t, outSL, hasSlValue, outTP, hasTpValue);
          matched++;
       }
-      EALog(StringFormat("BridgeEA: MODIFY_SL_TP applyToAll (symbol=%s, %s) - submitted for %d position(s)",
-                          refSymbol, pipsMode ? "pips" : "price", matched));
+      EALog(StringFormat("BridgeEA: MODIFY_SL_TP applyToAll (symbol=%s, side=%s, %s) - submitted for %d position(s)",
+                          refSymbol, hasDirection ? directionStr : "BOTH", pipsMode ? "pips" : "price", matched));
       return;
    }
 
@@ -867,13 +888,16 @@ void HandleModifySlTp(const string &payloadJson)
          continue;
       if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
          continue;
+      if(hasDirection && ((PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) != wantBuy))
+         continue;
 
       double outSL, outTP;
       ResolveModifyStopsForSelectedPosition(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
       ModifySlTpAsync(ticket, outSL, hasSlValue, outTP, hasTpValue);
       modified++;
    }
-   EALog(StringFormat("BridgeEA: MODIFY_SL_TP account-wide (%s) - submitted for %d position(s)", pipsMode ? "pips" : "price", modified));
+   EALog(StringFormat("BridgeEA: MODIFY_SL_TP account-wide (side=%s, %s) - submitted for %d position(s)",
+                      hasDirection ? directionStr : "BOTH", pipsMode ? "pips" : "price", modified));
 }
 
 #endif // BASKET_MANAGER_MQH

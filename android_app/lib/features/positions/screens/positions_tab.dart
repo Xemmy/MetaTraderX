@@ -13,6 +13,8 @@ import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/utils/grid_calculator.dart';
 import '../../../core/utils/grid_modify_calculator.dart';
+import '../../../core/utils/position_average_calculator.dart';
+import '../../../core/utils/price_format.dart';
 import '../../../core/utils/profit_cycle_calculator.dart';
 import '../../../widgets/risk_preview_widget.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
@@ -20,6 +22,7 @@ import '../../dashboard/state/dashboard_notifier.dart';
 import '../../dashboard/state/dashboard_state.dart';
 import '../../dashboard/widgets/emergency_actions_panel.dart';
 import '../../dashboard/widgets/emergency_panel.dart';
+import '../widgets/pair_averages_section.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 import '../widgets/blocked_action_card.dart';
 
@@ -32,6 +35,65 @@ import '../widgets/blocked_action_card.dart';
 /// grouped by orderId so each pair expands to show Tranche A/B/C with
 /// individual floating P&L. Swipe left to close a leg, swipe right to
 /// inspect/edit it.
+/// Opens the shared SL/TP sheet scoped to one SIDE of one symbol, and sends
+/// it as an `applyToAll` batch narrowed by `direction`.
+///
+/// On a hedging account a pair can hold buys and sells at once, and they need
+/// opposite stops -- one absolute price cannot be valid for both, since a
+/// level that protects a long is already breached for a short. Before the
+/// `direction` field existed, "set a stop on my XAUUSD" could only mean every
+/// position on the symbol, which is wrong whenever both sides are open.
+///
+/// `applyToAll` needs a ticket to establish which symbol it means, so this
+/// passes the first leg on that side as the representative. Which one it is
+/// does not matter -- the EA re-derives the batch from the ticket's symbol
+/// and then filters by side.
+Future<void> _editSideSlTp(
+  BuildContext context,
+  WidgetRef ref,
+  List<BasketPosition> positions,
+  String symbol,
+  OrderSide side,
+) async {
+  final legs = positions.where((p) => p.symbol == symbol && p.direction == side).toList();
+  if (legs.isEmpty) return;
+  final sideLabel = side == OrderSide.buy ? 'BUY' : 'SELL';
+
+  final result = await showModalBottomSheet<_ModifySlTpResult>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheetContext) => Consumer(
+      builder: (_, innerRef, __) => _ModifySlTpSheet(
+        title: '$symbol · $sideLabel · ${legs.length} position${legs.length == 1 ? '' : 's'}',
+        subtitle: 'Applies to every $sideLabel on $symbol, leaving the other side alone.',
+        showPipsFields: innerRef.watch(featureFlagsProvider).showPipsFields,
+        infoRows: [
+          _EditSheetRow(
+            label: 'Average entry',
+            value: formatQuoteDistance(weightedAverageEntry(legs) ?? 0),
+          ),
+          _EditSheetRow(
+            label: 'Total volume',
+            value: legs.fold<double>(0, (sum, p) => sum + (p.volume ?? 0)).toStringAsFixed(2),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (result == null) return;
+
+  ref.read(dashboardProvider.notifier).modifySlTp(
+        ModifySlTpPayload(
+          ticket: legs.first.ticket,
+          applyToAll: true,
+          direction: side,
+          mode: result.mode,
+          sl: result.sl,
+          tp: result.tp,
+        ),
+      );
+}
+
 class PositionsTab extends ConsumerWidget {
   const PositionsTab({super.key});
 
@@ -131,6 +193,31 @@ class PositionsTab extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 16),
+          ],
+          // What each pair actually cost, across every fill. Sits above the
+          // per-deploy cards deliberately: a trader thinks in pairs, while
+          // the cards below are keyed by grid deploy, so two grids on XAUUSD
+          // would otherwise never show one XAUUSD average.
+          if (managedPositions.isNotEmpty) ...[
+            PairAveragesSection(
+              positions: managedPositions,
+              title: 'Average entry per pair',
+              enabled: connected,
+              onModifySide: (symbol, side) =>
+                  _editSideSlTp(context, ref, managedPositions, symbol, side),
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (unmanagedPositions.isNotEmpty) ...[
+            // Kept separate rather than pooled with the managed ones: every EA
+            // write path refuses these, so they get no SL/TP control, and
+            // totalFloatingPnl excludes them everywhere else too.
+            PairAveragesSection(
+              positions: unmanagedPositions,
+              title: 'Average entry per pair — hand-opened',
+              enabled: connected,
+            ),
+            const SizedBox(height: 10),
           ],
           if (positions.isEmpty && pendingOrders.isEmpty)
             const Padding(
@@ -920,18 +1007,6 @@ class _UnmanagedPositionCard extends StatelessWidget {
   }
 }
 
-/// Formats a price distance in a symbol's own quote currency.
-///
-/// Decimals are picked from magnitude rather than from the symbol's real
-/// SYMBOL_DIGITS, which the app never receives. Two decimals on a BTC-scale
-/// number and five on an FX-scale one is right in both cases; a fixed choice
-/// would be wrong in one of them.
-String formatQuoteDistance(double distance) {
-  final magnitude = distance.abs();
-  if (magnitude >= 100) return distance.toStringAsFixed(2);
-  if (magnitude >= 1) return distance.toStringAsFixed(3);
-  return distance.toStringAsFixed(5);
-}
 
 /// Live state of a running rescue, plus the only stop it has.
 /// Live state of a running Profit Cycle, plus the only stop it has.
