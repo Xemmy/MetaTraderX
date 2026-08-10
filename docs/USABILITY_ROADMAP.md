@@ -8,7 +8,7 @@
 > | 2 — Per-pair weighted average entry, both sides | **done** | `61d1150` |
 > | 3 — Per-symbol breakeven auto-close | **done** | `c047571` |
 > | 4 — Price and trend alerts | **done** | `df96327` |
-> | 5 — Plain-language feedback | **done** | `pending` |
+> | 5 — Plain-language feedback | **done** | `fde3fc6` |
 > | 6 — Manual reconnect | **next** | — |
 > | 7 — Split and scale the Positions tab | not started | — |
 >
