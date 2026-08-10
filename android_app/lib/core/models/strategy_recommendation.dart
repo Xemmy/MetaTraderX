@@ -55,7 +55,7 @@ class RecommendationRiskBudget {
 
   factory RecommendationRiskBudget.fromJson(Map<String, dynamic> json) {
     return RecommendationRiskBudget(
-      maxAccountDrawdownPercent: (json['maxAccountDrawdownPercent'] as num?)?.toDouble() ?? 10,
+      maxAccountDrawdownPercent: (json['maxAccountDrawdownPercent'] as num?)?.toDouble() ?? 20,
       usedDrawdownPercent: (json['usedDrawdownPercent'] as num?)?.toDouble(),
       remainingDrawdownPercent: (json['remainingDrawdownPercent'] as num?)?.toDouble(),
       suggestedMaxRiskPercent: (json['suggestedMaxRiskPercent'] as num?)?.toDouble() ?? 0,

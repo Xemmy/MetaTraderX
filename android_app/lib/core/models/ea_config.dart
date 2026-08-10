@@ -145,6 +145,38 @@ class EaRescueConfigValues {
       };
 }
 
+/// Mirrors the `killSwitch` group of an EA_CONFIG broadcast: the runtime
+/// state of BridgeEA.mq5's account-level equity kill-switch
+/// (CheckEquityKillSwitch). Both fields apply LIVE the instant a
+/// SET_EA_CONFIG lands -- neither one is itself an action, they only change
+/// what a FUTURE trip does, so there is no arm-time snapshot distinction to
+/// draw the way there is for the rescue tuning above.
+class EaKillSwitchConfigValues {
+  const EaKillSwitchConfigValues({
+    required this.maxDrawdownPercent,
+    required this.preferHedgeOnTrip,
+  });
+
+  /// Equity floor as percent of peak equity. Clamped EA-side to [1, 25].
+  final double maxDrawdownPercent;
+
+  /// Whether a trip freezes each owned position with an opposite-side hedge
+  /// instead of closing it outright. Only takes effect on a HEDGING-mode
+  /// account -- on NETTING/EXCHANGE the EA closes regardless, because an
+  /// opposite order there reduces the position rather than hedging it.
+  final bool preferHedgeOnTrip;
+
+  static EaKillSwitchConfigValues? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final maxDrawdownPercent = (json['maxDrawdownPercent'] as num?)?.toDouble();
+    if (maxDrawdownPercent == null) return null;
+    return EaKillSwitchConfigValues(
+      maxDrawdownPercent: maxDrawdownPercent,
+      preferHedgeOnTrip: json['preferHedgeOnTrip'] == true,
+    );
+  }
+}
+
 class EaConfigPayload {
   const EaConfigPayload({
     required this.effective,
@@ -156,6 +188,10 @@ class EaConfigPayload {
     required this.timestamp,
     this.requestId,
     this.notes = const [],
+    this.killSwitchEffective,
+    this.killSwitchSeed,
+    this.killSwitchSettable = const [],
+    this.killSwitchBounds = const {},
   });
 
   /// What the EA is running right now.
@@ -170,6 +206,16 @@ class EaConfigPayload {
   /// which is how an older build degrades.
   final List<String> settable;
   final Map<String, EaConfigBound> bounds;
+
+  /// The account-level equity kill-switch's runtime state. Null when the EA
+  /// build predates it -- the same "degrade to read-only" stance the whole
+  /// file takes for a missing `bounds`/`settable`/`notes`.
+  final EaKillSwitchConfigValues? killSwitchEffective;
+  final EaKillSwitchConfigValues? killSwitchSeed;
+  final List<String> killSwitchSettable;
+  final Map<String, EaConfigBound> killSwitchBounds;
+
+  bool isKillSwitchSettable(String key) => killSwitchSettable.contains(key);
 
   /// How many rescues are running, so the UI can say what a change won't affect.
   final int activeRescues;
@@ -211,6 +257,27 @@ class EaConfigPayload {
       });
     }
 
+    final killSwitch = json['killSwitch'];
+    EaKillSwitchConfigValues? killSwitchEffective;
+    EaKillSwitchConfigValues? killSwitchSeed;
+    var killSwitchSettable = const <String>[];
+    var killSwitchBounds = const <String, EaConfigBound>{};
+    if (killSwitch is Map) {
+      killSwitchEffective = EaKillSwitchConfigValues.fromJson(killSwitch['effective']);
+      killSwitchSeed = EaKillSwitchConfigValues.fromJson(killSwitch['seed']);
+      killSwitchSettable =
+          (killSwitch['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+      final rawKillSwitchBounds = killSwitch['bounds'];
+      if (rawKillSwitchBounds is Map) {
+        final parsed = <String, EaConfigBound>{};
+        rawKillSwitchBounds.forEach((key, value) {
+          final bound = EaConfigBound.fromJson(value);
+          if (bound != null) parsed[key.toString()] = bound;
+        });
+        killSwitchBounds = parsed;
+      }
+    }
+
     return EaConfigPayload(
       effective: effective,
       seed: seed,
@@ -221,6 +288,10 @@ class EaConfigPayload {
       requestId: json['requestId'] as String?,
       notes: (json['notes'] as List?)?.map((e) => e.toString()).toList() ?? const [],
       timestamp: (json['timestamp'] as num?)?.toInt() ?? 0,
+      killSwitchEffective: killSwitchEffective,
+      killSwitchSeed: killSwitchSeed,
+      killSwitchSettable: killSwitchSettable,
+      killSwitchBounds: killSwitchBounds,
     );
   }
 }

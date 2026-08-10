@@ -239,10 +239,13 @@ void main() {
         settable: [],
         deleverageDraft: true,
       );
-      expect((droppedWhenNotSettable.toJson()['rescue']! as Map<String, Object?>).containsKey('defaultDeleverage'), isFalse);
+      // Nothing settable means an empty rescue update -- and toJson omits
+      // `rescue` entirely rather than sending `{}`, which the schema's
+      // minProperties: 1 would reject outright.
+      expect(droppedWhenNotSettable.toJson().containsKey('rescue'), isFalse);
 
       final unstagedIsOmitted = SetEaConfigPayload.fromDraft({}, settable: ['defaultDeleverage']);
-      expect((unstagedIsOmitted.toJson()['rescue']! as Map<String, Object?>).containsKey('defaultDeleverage'), isFalse);
+      expect(unstagedIsOmitted.toJson().containsKey('rescue'), isFalse);
     });
 
     test('round-trips the three new fields end to end', () {

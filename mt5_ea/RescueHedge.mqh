@@ -508,7 +508,15 @@ long MagicForRescue(int slotIdx)
 
 bool IsRescueMagic(long magic)
 {
-   return IsOurMagic(magic) && (magic - InpMagicBase) >= InpRescueMagicOffset;
+   // Upper-bounded by InpKillSwitchHedgeMagicOffset (BridgeEA.mq5) now that a
+   // band sits above this one: Rescue used to be the open-ended top band, but
+   // the kill-switch's emergency freeze hedges claimed that spot instead (see
+   // MagicForKillSwitchHedge). Same maintenance this file's header already
+   // describes for every other band insertion -- skip the bound here and a
+   // kill-switch hedge's own magic satisfies `>= InpRescueMagicOffset` too,
+   // misrouting its fills into Rescue's OnTradeTransaction handling.
+   return IsOurMagic(magic) && (magic - InpMagicBase) >= InpRescueMagicOffset
+          && (magic - InpMagicBase) < InpKillSwitchHedgeMagicOffset;
 }
 
 int ParseRescueSlotIdx(long magic)
@@ -2024,10 +2032,24 @@ void SendEaConfig(const string requestId, const string notes)
    if(StringLen(notes) > 0)
       notesField = StringFormat(",\"notes\":[\"%s\"]", JsonEscape(notes));
 
+   string killSwitchBounds = StringFormat(
+      "{\"maxDrawdownPercent\":{\"min\":%s,\"max\":%s}}",
+      DoubleToString(kMinDrawdownPercent, 2), DoubleToString(kMaxDrawdownPercentCeiling, 2));
+   string killSwitchSettable = "[\"maxDrawdownPercent\",\"preferHedgeOnTrip\"]";
+   string killSwitchJson = StringFormat(
+      "{\"effective\":{\"maxDrawdownPercent\":%s,\"preferHedgeOnTrip\":%s},"
+      "\"seed\":{\"maxDrawdownPercent\":%s,\"preferHedgeOnTrip\":%s},"
+      "\"settable\":%s,\"bounds\":%s}",
+      DoubleToString(g_maxDrawdownPercent, 2), g_killSwitchPreferHedge ? "true" : "false",
+      DoubleToString(g_maxDrawdownPercentSeed, 2), g_killSwitchPreferHedgeSeed ? "true" : "false",
+      killSwitchSettable, killSwitchBounds);
+
    string payload = StringFormat(
       "{\"rescue\":{\"effective\":%s,\"seed\":%s,\"settable\":%s,\"bounds\":%s},"
+      "\"killSwitch\":%s,"
       "\"activeRescues\":%d,\"persisted\":false%s%s,\"timestamp\":%d}",
       BuildEaRescueConfigJson(false), BuildEaRescueConfigJson(true), settable, bounds,
+      killSwitchJson,
       CountActiveRescues(), requestIdField, notesField, EpochMillis());
 
    SendLine(BuildEnvelope("EA_CONFIG", payload));
@@ -2045,9 +2067,12 @@ void SendEaConfig(const string requestId, const string notes)
 void HandleSetEaConfig(const string &payloadJson)
 {
    string rescueJson = "";
-   if(!JsonExtractObject(payloadJson, "rescue", rescueJson))
+   bool haveRescue = JsonExtractObject(payloadJson, "rescue", rescueJson);
+   string killSwitchJson = "";
+   bool haveKillSwitch = JsonExtractObject(payloadJson, "killSwitch", killSwitchJson);
+   if(!haveRescue && !haveKillSwitch)
    {
-      Print("BridgeEA: SET_EA_CONFIG rejected - missing rescue object: ", payloadJson);
+      Print("BridgeEA: SET_EA_CONFIG rejected - neither a rescue nor a killSwitch object: ", payloadJson);
       return;
    }
 
@@ -2055,6 +2080,36 @@ void HandleSetEaConfig(const string &payloadJson)
    JsonExtractString(payloadJson, "requestId", requestId);
 
    string notes = "";
+
+   // killSwitch.maxDrawdownPercent / preferHedgeOnTrip: both only ever change
+   // what a FUTURE equity-kill-switch trip does (the floor it compares
+   // against, and whether it hedges or closes) -- never itself an action, so
+   // both apply live with no arm-time/next-trip distinction to make.
+   if(haveKillSwitch)
+   {
+      double kv = 0;
+      if(JsonExtractNumber(killSwitchJson, "maxDrawdownPercent", kv))
+      {
+         double c = kv;
+         if(c < kMinDrawdownPercent) c = kMinDrawdownPercent;
+         if(c > kMaxDrawdownPercentCeiling) c = kMaxDrawdownPercentCeiling;
+         if(c != kv)
+            notes += StringFormat("killSwitch.maxDrawdownPercent %.2f clamped to %.2f; ", kv, c);
+         g_maxDrawdownPercent = c;
+      }
+      bool kb = false;
+      if(JsonExtractBool(killSwitchJson, "preferHedgeOnTrip", kb))
+         g_killSwitchPreferHedge = kb;
+      PrintFormat("BridgeEA: SET_EA_CONFIG applied - killSwitch.maxDrawdownPercent %.2f, preferHedgeOnTrip %s",
+                  g_maxDrawdownPercent, g_killSwitchPreferHedge ? "true" : "false");
+   }
+
+   if(!haveRescue)
+   {
+      SendEaConfig(requestId, notes);
+      return;
+   }
+
    double v = 0;
    bool   cyclesCeilingLowered = false;
 

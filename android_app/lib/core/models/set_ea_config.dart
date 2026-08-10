@@ -19,6 +19,8 @@ library;
 class SetEaConfigPayload {
   const SetEaConfigPayload({
     this.requestId,
+    this.maxDrawdownPercent,
+    this.preferHedgeOnTrip,
     this.maxConcurrent,
     this.defaultHedgeRatio,
     this.defaultHedgeSlDistance,
@@ -35,6 +37,16 @@ class SetEaConfigPayload {
   /// Echoed back on the answering EA_CONFIG, so a pending write settles on
   /// its own confirmation rather than on any later frame.
   final String? requestId;
+
+  /// Equity kill-switch ceiling, percent of peak equity. Applies live to the
+  /// NEXT trip -- not itself an action, so unlike every `rescue` field below
+  /// there is no arm-time snapshot to reason about.
+  final double? maxDrawdownPercent;
+
+  /// Whether a trip freezes each owned position with an opposite-side hedge
+  /// instead of closing it outright. Same live-applies-to-next-trip stance
+  /// as [maxDrawdownPercent].
+  final bool? preferHedgeOnTrip;
 
   final int? maxConcurrent;
   final double? defaultHedgeRatio;
@@ -59,9 +71,10 @@ class SetEaConfigPayload {
   final double? maxLossMoney;
 
   /// Whether this carries any change at all. The schema sets
-  /// `minProperties: 1` on the rescue object, so an empty update is refused
-  /// rather than treated as a no-op read.
-  bool get isEmpty => _rescue().isEmpty;
+  /// `minProperties: 1` on both the `rescue` and `killSwitch` objects, so an
+  /// update with neither populated is refused rather than treated as a
+  /// no-op read.
+  bool get isEmpty => _rescue().isEmpty && _killSwitch().isEmpty;
 
   Map<String, Object?> _rescue() => {
         if (maxConcurrent != null) 'maxConcurrent': maxConcurrent,
@@ -78,10 +91,31 @@ class SetEaConfigPayload {
         if (maxLossMoney != null) 'maxLossMoney': maxLossMoney,
       };
 
+  Map<String, Object?> _killSwitch() => {
+        if (maxDrawdownPercent != null) 'maxDrawdownPercent': maxDrawdownPercent,
+        if (preferHedgeOnTrip != null) 'preferHedgeOnTrip': preferHedgeOnTrip,
+      };
+
   Map<String, Object?> toJson() => {
         if (requestId != null) 'requestId': requestId,
-        'rescue': _rescue(),
+        if (_rescue().isNotEmpty) 'rescue': _rescue(),
+        if (_killSwitch().isNotEmpty) 'killSwitch': _killSwitch(),
       };
+
+  /// Builds a kill-switch-only payload -- the counterpart to [fromDraft],
+  /// which is strictly rescue tuning. Kept separate rather than folded into
+  /// one giant factory because the two groups are edited from different
+  /// sections of the Settings screen with unrelated drafts.
+  static SetEaConfigPayload killSwitch({
+    String? requestId,
+    double? maxDrawdownPercent,
+    bool? preferHedgeOnTrip,
+  }) =>
+      SetEaConfigPayload(
+        requestId: requestId,
+        maxDrawdownPercent: maxDrawdownPercent,
+        preferHedgeOnTrip: preferHedgeOnTrip,
+      );
 
   /// Builds a payload from a draft keyed by wire name, dropping anything the
   /// EA didn't list as settable so a stale UI cannot send a field this build

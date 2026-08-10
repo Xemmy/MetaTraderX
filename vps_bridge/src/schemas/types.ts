@@ -123,6 +123,16 @@ export interface EmergencyHaltPayload {
   peakEquity: number;
   drawdownPercent: number;
   maxDrawdownPercent: number;
+  /**
+   * How many owned positions the trip froze with an opposite-side hedge
+   * instead of closing (BridgeEA.mq5's HedgeOrCloseAllOwnedPositions),
+   * versus how many it closed outright -- either because hedging is off
+   * (killSwitch.preferHedgeOnTrip), the account isn't HEDGING-mode, or the
+   * hedge attempt itself failed and the EA fell back to closing. Optional so
+   * an EA build older than this field still parses.
+   */
+  positionsHedged?: number;
+  positionsClosed?: number;
   timestamp: number;
 }
 

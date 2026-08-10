@@ -114,7 +114,7 @@ class _DrawdownBadgeRow extends ConsumerWidget {
         symbol.trim().isNotEmpty &&
         recommendation.symbol.trim().toUpperCase() == symbol.trim().toUpperCase();
     final remaining = applies ? recommendation.risk.remainingDrawdownPercent : null;
-    final maxDrawdown = applies ? recommendation.risk.maxAccountDrawdownPercent : 10.0;
+    final maxDrawdown = applies ? recommendation.risk.maxAccountDrawdownPercent : 20.0;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),

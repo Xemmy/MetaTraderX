@@ -114,7 +114,7 @@ export const config = {
     // and independent of any network hop -- it's read here only so the
     // Smart Strategy Recommendation Engine can size the risk budget it
     // suggests against the same number the trader already sees.
-    maxAccountDrawdownPercent: Number(process.env.MAX_ACCOUNT_DRAWDOWN_PERCENT ?? 10),
+    maxAccountDrawdownPercent: Number(process.env.MAX_ACCOUNT_DRAWDOWN_PERCENT ?? 20),
     // High-Frequency Risk Guard (risk/zVwapRiskGuard.ts): blocks further
     // DEPLOY_STRATEGY_Z_VWAP deploys for an account once this many
     // consecutive realized losses on that strategy land on the same server

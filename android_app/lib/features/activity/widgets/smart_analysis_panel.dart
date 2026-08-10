@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/market_regime.dart';
+import '../../dashboard/providers/dashboard_providers.dart';
 import '../providers/chart_trading_provider.dart';
 import '../state/chart_order_draft.dart';
 import '../state/chart_order_draft_notifier.dart';
@@ -88,17 +89,23 @@ class _RegimeBadge extends StatelessWidget {
   }
 }
 
-class _DrawdownGuardBadge extends StatelessWidget {
+class _DrawdownGuardBadge extends ConsumerWidget {
   const _DrawdownGuardBadge();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    // Reads the EA's own reported ceiling so the badge tracks a trader's
+    // SET_EA_CONFIG change instead of a value baked in at build time. Falls
+    // back to 20 (the shipped default) until the EA's first EA_CONFIG lands.
+    final percent = ref.watch(
+      dashboardProvider.select((s) => s.eaConfig?.killSwitchEffective?.maxDrawdownPercent),
+    );
     return _Badge(
       color: theme.colorScheme.error,
       foreground: theme.colorScheme.onError,
       icon: Icons.shield,
-      label: 'SAFETY: 10% MAX DRAWDOWN',
+      label: 'SAFETY: ${(percent ?? 20).toStringAsFixed(0)}% MAX DRAWDOWN',
     );
   }
 }
@@ -167,16 +174,16 @@ class _TradingHaltedOverlay extends StatelessWidget {
             children: [
               Icon(Icons.dangerous, color: theme.colorScheme.error, size: 48),
               const SizedBox(height: 12),
-              const Text(
-                'TRADING HALTED: 10% DRAWDOWN REACHED',
+              Text(
+                'TRADING HALTED: ${status.maxDrawdownPercent.toStringAsFixed(0)}% DRAWDOWN REACHED',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 20),
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 20),
               ),
               const SizedBox(height: 8),
               Text(
                 'Equity ${status.equity.toStringAsFixed(2)} fell ${status.drawdownPercent.toStringAsFixed(1)}% below peak '
-                '${status.peakEquity.toStringAsFixed(2)}. All positions were force-closed by the EA kill-switch; '
-                'new orders are blocked until the EA is restarted.',
+                '${status.peakEquity.toStringAsFixed(2)}. ${_positionsSummary(status)} '
+                'New orders are blocked until the EA is restarted or the lockout is reset.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white70, fontSize: 14),
               ),
@@ -185,6 +192,23 @@ class _TradingHaltedOverlay extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// Older EA builds never sent positionsHedged/positionsClosed, so both are
+  /// null on this status -- describe the outcome only when the EA actually
+  /// reported it, rather than asserting "force-closed" for a build that may
+  /// have hedged instead.
+  String _positionsSummary(EmergencyHaltStatus status) {
+    final hedged = status.positionsHedged;
+    final closed = status.positionsClosed;
+    if (hedged == null && closed == null) {
+      return 'Every owned position was hedged or force-closed by the EA kill-switch.';
+    }
+    final parts = <String>[];
+    if ((hedged ?? 0) > 0) parts.add('$hedged hedged');
+    if ((closed ?? 0) > 0) parts.add('$closed closed');
+    if (parts.isEmpty) return 'No owned positions were open at the time.';
+    return '${parts.join(', ')} by the EA kill-switch.';
   }
 }
 

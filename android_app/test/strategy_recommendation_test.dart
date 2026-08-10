@@ -112,7 +112,7 @@ void main() {
       final json = snapshotJson()..remove('risk');
       final result = StrategyRecommendation.fromJson(json);
 
-      expect(result.risk.maxAccountDrawdownPercent, 10);
+      expect(result.risk.maxAccountDrawdownPercent, 20);
       expect(result.risk.suggestedMaxRiskPercent, 0);
     });
   });

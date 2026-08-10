@@ -214,7 +214,25 @@ input double InpSlippagePips        = 2.0;           // OrderSendAsync deviation
 // actually enforced.
 const double kMinDrawdownPercent       = 1.0;
 const double kMaxDrawdownPercentCeiling = 25.0;
-input double InpMaxAccountDrawdownPercent = 10.0;   // equity kill-switch ceiling %, clamped to 1-25
+input double InpMaxAccountDrawdownPercent = 20.0;   // equity kill-switch ceiling %, clamped to 1-25
+// When the kill-switch trips, freeze exposure with an opposite-side hedge on
+// each owned position instead of closing it outright -- closing crystallizes
+// the loss at the worst possible instant (the moment the account is already
+// falling), while a hedge only freezes the combined P&L roughly where it
+// already was (see RescueHedge.mqh's header for the real economics of that:
+// it is not a "reduce the loss" button). Settable at runtime via
+// SET_EA_CONFIG (killSwitch.preferHedgeOnTrip) -- see g_killSwitchPreferHedge
+// below and HandleSetEaConfig in RescueHedge.mqh. Only ever changes what a
+// FUTURE trip does; it never itself opens or closes anything.
+input bool   InpKillSwitchPreferHedge     = true;
+// Magic offset for the emergency freeze hedges CheckEquityKillSwitch opens.
+// Deliberately its own band, above every strategy's and Rescue's own offset
+// -- Rescue's IsRescueMagic is now upper-bounded at this value instead of
+// being open-ended, making this the new top band. See BasketManager.mqh's
+// magic-band table in mt5_ea/README.md for the full list: a new band always
+// goes between two existing ones (or, like this one, becomes the new top),
+// never silently inside an existing open-ended range.
+input int    InpKillSwitchHedgeMagicOffset = 1900000;
 
 input group "=== Multi-Tranche Split ==="
 input double InpTrancheA_Pct        = 40.0;          // Scalp / TP1
@@ -382,7 +400,66 @@ const int kHaltSweepIntervalMs = 5000;
 // The enforced kill-switch ceiling: InpMaxAccountDrawdownPercent clamped into
 // [kMinDrawdownPercent, kMaxDrawdownPercentCeiling] by OnInit. Always read
 // this, never the raw input.
-double g_maxDrawdownPercent = 10.0;
+double g_maxDrawdownPercent = 20.0;
+// Seed values (the OnInit-clamped inputs), kept so EA_CONFIG can report
+// `seed` alongside `effective` the same way the Rescue tuning does -- this is
+// what tells the app a field is overridden and what "revert" restores.
+double g_maxDrawdownPercentSeed = 20.0;
+bool   g_killSwitchPreferHedge     = true;
+bool   g_killSwitchPreferHedgeSeed = true;
+
+// Host tickets the kill-switch has frozen with an opposite-side hedge rather
+// than closed. SweepResidualHaltExposure must never try to flatten these --
+// that would defeat the entire point of hedging instead of closing -- so
+// every retry pass below consults IsKillSwitchFrozenHost first. Cleared
+// lazily: PruneKillSwitchFrozenHosts drops an entry once its ticket is no
+// longer an open position (closed by hand, by NUKE_ALL, or by hitting its
+// own stop), so this cannot grow without bound across a long session that
+// trips the kill switch more than once.
+ulong g_killSwitchFrozenHosts[];
+
+bool IsKillSwitchFrozenHost(ulong ticket)
+{
+   for(int i = 0; i < ArraySize(g_killSwitchFrozenHosts); i++)
+      if(g_killSwitchFrozenHosts[i] == ticket)
+         return true;
+   return false;
+}
+
+void MarkKillSwitchFrozen(ulong ticket)
+{
+   if(IsKillSwitchFrozenHost(ticket))
+      return;
+   int n = ArraySize(g_killSwitchFrozenHosts);
+   ArrayResize(g_killSwitchFrozenHosts, n + 1);
+   g_killSwitchFrozenHosts[n] = ticket;
+}
+
+void PruneKillSwitchFrozenHosts()
+{
+   for(int i = ArraySize(g_killSwitchFrozenHosts) - 1; i >= 0; i--)
+   {
+      if(PositionSelectByTicket(g_killSwitchFrozenHosts[i]))
+         continue;
+      int last = ArraySize(g_killSwitchFrozenHosts) - 1;
+      g_killSwitchFrozenHosts[i] = g_killSwitchFrozenHosts[last];
+      ArrayResize(g_killSwitchFrozenHosts, last);
+   }
+}
+
+// The emergency freeze hedges live in their own magic band -- never a Rescue
+// slot -- so they are recognisable without touching g_rescues at all, and so
+// CheckEquityKillSwitch's own sweep can tell "a hedge I just opened" apart
+// from "a host I have not decided about yet".
+long MagicForKillSwitchHedge()
+{
+   return InpMagicBase + InpKillSwitchHedgeMagicOffset;
+}
+
+bool IsKillSwitchHedgeMagic(long magic)
+{
+   return magic == MagicForKillSwitchHedge();
+}
 
 //--- Chandelier trail opt-in (grid legs + strategy positions) ----------------
 // deployIds whose positions should be ATR-trailed, armed by `trailingStop` on
@@ -581,6 +658,11 @@ int OnInit()
                   InpMaxAccountDrawdownPercent, kMinDrawdownPercent, kMaxDrawdownPercentCeiling, g_maxDrawdownPercent);
    else
       PrintFormat("BridgeEA: equity kill-switch ceiling set to %.2f%% of peak equity.", g_maxDrawdownPercent);
+   g_maxDrawdownPercentSeed = g_maxDrawdownPercent;
+
+   g_killSwitchPreferHedge     = InpKillSwitchPreferHedge;
+   g_killSwitchPreferHedgeSeed = InpKillSwitchPreferHedge;
+   ArrayResize(g_killSwitchFrozenHosts, 0);
 
    // Same arrangement for the Rescue Hedge tuning: inputs seed mutable
    // globals that SET_EA_CONFIG can override at runtime, clamped into const
@@ -859,19 +941,183 @@ void OnTimer()
 //+------------------------------------------------------------------+
 
 //+------------------------------------------------------------------+
+//| Opens the emergency freeze hedge for one owned position: opposite  |
+//| side, matching volume, with a protective stop -- the same shape as |
+//| RescueSubmitHedge (RescueHedge.mqh), duplicated rather than shared |
+//| because that function operates on a RESCUE SLOT and this ticket is |
+//| never adopted into one (see HedgeOrCloseAllOwnedPositions's        |
+//| comment on why Rescue-owned tickets are skipped entirely).         |
+//|                                                                    |
+//| Returns false -- meaning "close it instead" -- for every reason a  |
+//| hedge could leave the account worse off than a close would: no     |
+//| tick, a stop the broker will reject, insufficient free margin, or  |
+//| the submit itself failing. Fail CLOSED, not open: an emergency     |
+//| halt that ends with a naked unprotected position because a hedge   |
+//| attempt silently did nothing would be worse than the old           |
+//| close-everything behaviour it replaces.                            |
+//+------------------------------------------------------------------+
+bool SubmitKillSwitchHedge(ulong hostTicket)
+{
+   if(!PositionSelectByTicket(hostTicket))
+      return false;
+
+   string symbol      = PositionGetString(POSITION_SYMBOL);
+   long   hostType    = PositionGetInteger(POSITION_TYPE);
+   double hostVolume  = PositionGetDouble(POSITION_VOLUME);
+   bool   hedgeIsBuy  = (hostType != POSITION_TYPE_BUY); // opposite of the host, never the same side
+
+   MqlTick tick;
+   if(!SymbolInfoTick(symbol, tick))
+   {
+      EALog(StringFormat("BridgeEA: kill-switch hedge not opened for #%I64u: no tick data for %s", hostTicket, symbol));
+      return false;
+   }
+
+   double wanted = NormalizeVolume(symbol, hostVolume);
+   double minVol = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+   if(wanted <= 0 || wanted < minVol)
+   {
+      EALog(StringFormat("BridgeEA: kill-switch hedge not opened for #%I64u: %.2f lots is below the broker minimum %.2f for %s",
+                          hostTicket, wanted, minVol, symbol));
+      return false;
+   }
+
+   double entry      = hedgeIsBuy ? tick.ask : tick.bid;
+   double slDistance = RescueDefaultHedgeSlDistance(symbol); // same ATR-first/fallback chain Rescue Hedge uses
+   double sl         = NormalizePrice(symbol, hedgeIsBuy ? entry - slDistance : entry + slDistance);
+
+   if(sl <= 0 || (hedgeIsBuy && sl >= entry) || (!hedgeIsBuy && sl <= entry))
+   {
+      EALog(StringFormat("BridgeEA: kill-switch hedge not opened for #%I64u: computed stop %s is not valid against entry %s",
+                          hostTicket, DoubleToString(sl, 5), DoubleToString(entry, 5)));
+      return false;
+   }
+   long   stopsLevel = SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL);
+   double point       = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   if(stopsLevel > 0 && point > 0 && MathAbs(entry - sl) < stopsLevel * point)
+   {
+      EALog(StringFormat("BridgeEA: kill-switch hedge not opened for #%I64u: stop is inside the broker's minimum stop distance (%d points)",
+                          hostTicket, (int)stopsLevel));
+      return false;
+   }
+
+   double margin = 0;
+   ENUM_ORDER_TYPE orderType = hedgeIsBuy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   if(OrderCalcMargin(orderType, symbol, wanted, entry, margin) && margin > AccountInfoDouble(ACCOUNT_MARGIN_FREE))
+   {
+      EALog(StringFormat("BridgeEA: kill-switch hedge not opened for #%I64u: needs %.2f margin against %.2f free",
+                          hostTicket, margin, AccountInfoDouble(ACCOUNT_MARGIN_FREE)));
+      return false;
+   }
+
+   MqlTradeRequest req;
+   MqlTradeResult  res;
+   ZeroMemory(req);
+   ZeroMemory(res);
+   req.action       = TRADE_ACTION_DEAL;
+   req.symbol       = symbol;
+   req.volume       = wanted;
+   req.type         = orderType;
+   req.price        = entry;
+   req.sl           = sl;
+   req.deviation    = PipsToPoints(symbol, InpSlippagePips);
+   req.magic        = (ulong)MagicForKillSwitchHedge();
+   req.type_filling = GetFillingMode(symbol);
+   req.comment      = "KillSwitchHedge";
+
+   RecordPendingEntrySubmit((long)req.magic, GetTickCount());
+
+   if(!OrderSendAsync(req, res))
+   {
+      EALog(StringFormat("BridgeEA: kill-switch hedge submit FAILED for #%I64u, err=%d retcode=%d",
+                          hostTicket, GetLastError(), res.retcode));
+      return false;
+   }
+
+   PrintFormat("BridgeEA: kill-switch FROZE #%I64u with a %.2f %s %s hedge, stop %s",
+               hostTicket, wanted, hedgeIsBuy ? "BUY" : "SELL", symbol,
+               DoubleToString(sl, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)));
+   return true;
+}
+
+//+------------------------------------------------------------------+
+//| Replaces the old unconditional CloseAllPositions() at trip time.   |
+//| For every owned position: hedge it (freeze the P&L roughly where   |
+//| it already was) when the trader has opted into that and the       |
+//| account can actually hold an opposite position; otherwise close it |
+//| exactly as before. Pending orders are never hedged -- there is no  |
+//| exposure yet to freeze -- so CancelAllPendingOrders is untouched   |
+//| and still called unconditionally by the caller.                   |
+//|                                                                    |
+//| Rescue-owned tickets (a live rescue's host or its hedge leg) are   |
+//| skipped entirely: RescueCheckAbort already reacts to               |
+//| g_emergencyHalt on its own terms (RESCUE_END_KILL_SWITCH), and      |
+//| opening a SECOND, uncoordinated hedge against a host Rescue is      |
+//| already hedging would breach Rescue's own G1 anti-reversal ceiling  |
+//| the moment the two disagree about how much of the host is already  |
+//| covered.                                                            |
+//+------------------------------------------------------------------+
+void HedgeOrCloseAllOwnedPositions(int &positionsHedged, int &positionsClosed)
+{
+   positionsHedged = 0;
+   positionsClosed = 0;
+   bool attemptHedge = g_killSwitchPreferHedge && IsHedgingAccount();
+
+   // Snapshot tickets before acting: opening or closing positions mutates
+   // the live list mid-loop, and PositionGetTicket(i) is only meaningful
+   // against a list that index doesn't shift out from under.
+   ulong tickets[];
+   ArrayResize(tickets, 0);
+   int total = PositionsTotal();
+   for(int i = 0; i < total; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      long magic = (long)PositionGetInteger(POSITION_MAGIC);
+      if(!IsOurMagic(magic))
+         continue;
+      if(IsRescueMagic(magic) || IsRescueAdoptedTicket(ticket))
+         continue;
+      int n = ArraySize(tickets);
+      ArrayResize(tickets, n + 1);
+      tickets[n] = ticket;
+   }
+
+   for(int i = 0; i < ArraySize(tickets); i++)
+   {
+      ulong ticket = tickets[i];
+      if(attemptHedge && SubmitKillSwitchHedge(ticket))
+      {
+         MarkKillSwitchFrozen(ticket);
+         positionsHedged++;
+         continue;
+      }
+      if(ClosePositionAsync(ticket))
+         positionsClosed++;
+   }
+}
+
+//+------------------------------------------------------------------+
 //| Re-flattens anything of ours still live while the halt is latched. |
 //|                                                                    |
 //| The trip itself fires exactly one round of CancelAllPendingOrders/ |
-//| CloseAllPositions, and both are best-effort: they submit via       |
-//| OrderSendAsync and count submissions, not confirmations. A broker  |
-//| refusal -- requote, off-quotes, a symbol whose session closed      |
-//| between the trip and the send -- therefore leaves real exposure    |
-//| open behind a latched halt, with the app's Safety Lockout banner   |
-//| implying the account is flat. This converges on actually flat.     |
+//| HedgeOrCloseAllOwnedPositions, and both are best-effort: they      |
+//| submit via OrderSendAsync and count submissions, not confirmations.|
+//| A broker refusal -- requote, off-quotes, a symbol whose session    |
+//| closed between the trip and the send -- therefore leaves real      |
+//| exposure open behind a latched halt, with the app's Safety Lockout |
+//| banner implying the account is flat. This converges on actually    |
+//| flat -- or actually frozen, for anything the trip successfully     |
+//| hedged instead of closing.                                         |
 //|                                                                    |
-//| Only ever CLOSES; it can never open anything, so running it        |
-//| repeatedly is safe. Throttled to kHaltSweepIntervalMs so orders    |
-//| already in flight aren't re-sent before the server has answered.   |
+//| A frozen host and its kill-switch hedge are deliberately excluded  |
+//| from both counts and from the retry itself: they are not residual  |
+//| exposure, they are the intended outcome of the trip, and sweeping  |
+//| them here would fight the very hedge the trip just opened.         |
+//|                                                                    |
+//| Throttled to kHaltSweepIntervalMs so orders already in flight      |
+//| aren't re-sent before the server has answered.                     |
 //+------------------------------------------------------------------+
 void SweepResidualHaltExposure()
 {
@@ -879,6 +1125,8 @@ void SweepResidualHaltExposure()
    if(now - g_lastHaltSweepTick < (uint)kHaltSweepIntervalMs)
       return;
    g_lastHaltSweepTick = now;
+
+   PruneKillSwitchFrozenHosts();
 
    int residualPendings = 0;
    for(int i = OrdersTotal() - 1; i >= 0; i--)
@@ -896,8 +1144,12 @@ void SweepResidualHaltExposure()
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0)
          continue;
-      if(IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
-         residualPositions++;
+      long magic = (long)PositionGetInteger(POSITION_MAGIC);
+      if(!IsOurMagic(magic))
+         continue;
+      if(IsKillSwitchHedgeMagic(magic) || IsKillSwitchFrozenHost(ticket))
+         continue;
+      residualPositions++;
    }
 
    if(residualPendings == 0 && residualPositions == 0)
@@ -908,7 +1160,10 @@ void SweepResidualHaltExposure()
    if(residualPendings > 0)
       CancelAllPendingOrders();
    if(residualPositions > 0)
-      CloseAllPositions();
+   {
+      int hedged = 0, closed = 0;
+      HedgeOrCloseAllOwnedPositions(hedged, closed);
+   }
 }
 
 void CheckEquityKillSwitch()
@@ -940,14 +1195,16 @@ void CheckEquityKillSwitch()
    g_emergencyHalt = true;
    double drawdownPercent = (1.0 - equity / g_peakEquity) * 100.0;
    int pendingsCancelled = CancelAllPendingOrders();
-   int positionsClosed   = CloseAllPositions();
-   PrintFormat("BridgeEA: EMERGENCY HALT - equity %.2f fell below the %.1f%% floor %.2f (peak %.2f). Cancelled %d pending order(s), closing %d position(s).",
-               equity, g_maxDrawdownPercent, equityFloor, g_peakEquity, pendingsCancelled, positionsClosed);
-   SendEmergencyHalt("MAX_DRAWDOWN", equity, g_peakEquity, drawdownPercent);
-   // CloseAllPositions above already flattened the scalp legs (they carry
-   // our magics); this retires the cycle bookkeeping so the app stops
-   // reporting cycles that have nothing left to run, rather than leaving
-   // them looking active against a halted EA.
+   int positionsHedged = 0;
+   int positionsClosed  = 0;
+   HedgeOrCloseAllOwnedPositions(positionsHedged, positionsClosed);
+   PrintFormat("BridgeEA: EMERGENCY HALT - equity %.2f fell below the %.1f%% floor %.2f (peak %.2f). Cancelled %d pending order(s), hedged %d position(s), closed %d position(s).",
+               equity, g_maxDrawdownPercent, equityFloor, g_peakEquity, pendingsCancelled, positionsHedged, positionsClosed);
+   SendEmergencyHalt("MAX_DRAWDOWN", equity, g_peakEquity, drawdownPercent, positionsHedged, positionsClosed);
+   // HedgeOrCloseAllOwnedPositions above already flattened or frozen the
+   // scalp legs (they carry our magics); this retires the cycle bookkeeping
+   // so the app stops reporting cycles that have nothing left to run,
+   // rather than leaving them looking active against a halted EA.
    ProfitCycleOnKillSwitch();
 }
 
@@ -2545,10 +2802,20 @@ string AccountMarginModeName()
 // ParseMagic/FindGroup path, so grid legs reported an empty orderId).
 string ResolveOrderIdForMagic(long magic, string &label)
 {
-   // Checked first because the rescue band sits above every other one --
-   // and because the Chandelier trail resolves its arming key through here,
-   // so a rescue hedge that failed to resolve would never be trailed, which
-   // is the mechanism the whole harvest depends on.
+   // Checked first: it is now the top band (see IsRescueMagic's own upper
+   // bound at InpKillSwitchHedgeMagicOffset), and unlike every other magic
+   // here it belongs to no registry at all -- there is no g_rescues-style
+   // slot to look up, just the ticket itself, so it has nothing further to
+   // resolve.
+   if(IsKillSwitchHedgeMagic(magic))
+   {
+      label = "KillSwitchHedge";
+      return "";
+   }
+   // Checked next because the rescue band sits above every other remaining
+   // one -- and because the Chandelier trail resolves its arming key through
+   // here, so a rescue hedge that failed to resolve would never be trailed,
+   // which is the mechanism the whole harvest depends on.
    if(IsRescueMagic(magic))
    {
       int ri = FindRescueBySlotIdx(ParseRescueSlotIdx(magic));
@@ -2889,12 +3156,15 @@ void UpdateWatchedSymbolTicks()
 // CloseAllPositions already having run, and every future EXECUTE_ORDER/
 // DEPLOY_STRATEGY_X being rejected) does not depend on this message
 // actually being delivered.
-void SendEmergencyHalt(string reason, double equity, double peakEquity, double drawdownPercent)
+void SendEmergencyHalt(string reason, double equity, double peakEquity, double drawdownPercent,
+                        int positionsHedged, int positionsClosed)
 {
    string payload = StringFormat(
-      "{\"reason\":\"%s\",\"equity\":%s,\"peakEquity\":%s,\"drawdownPercent\":%s,\"maxDrawdownPercent\":%s,\"timestamp\":%d}",
+      "{\"reason\":\"%s\",\"equity\":%s,\"peakEquity\":%s,\"drawdownPercent\":%s,\"maxDrawdownPercent\":%s,"
+      "\"positionsHedged\":%d,\"positionsClosed\":%d,\"timestamp\":%d}",
       JsonEscape(reason), DoubleToString(equity, 2), DoubleToString(peakEquity, 2),
-      DoubleToString(drawdownPercent, 2), DoubleToString(g_maxDrawdownPercent, 2), EpochMillis());
+      DoubleToString(drawdownPercent, 2), DoubleToString(g_maxDrawdownPercent, 2),
+      positionsHedged, positionsClosed, EpochMillis());
    SendLine(BuildEnvelope("EMERGENCY_HALT", payload));
 }
 

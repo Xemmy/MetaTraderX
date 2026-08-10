@@ -1091,15 +1091,20 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   `[InpEnvelopesMagicOffset, InpTrendMagicOffset)` Envelopes ·
   `[InpTrendMagicOffset, InpProfitCycleMagicOffset)` Strategy Trend ·
   `[InpProfitCycleMagicOffset, InpRescueMagicOffset)` Profit Cycle scalp legs ·
-  `[InpRescueMagicOffset, inf)` Rescue Hedge legs. `IsEnvelopesMagic` used to be open-ended, which
+  `[InpRescueMagicOffset, InpKillSwitchHedgeMagicOffset)` Rescue Hedge legs ·
+  `[InpKillSwitchHedgeMagicOffset, inf)` the equity kill-switch's emergency freeze hedges
+  (`MagicForKillSwitchHedge`, `CheckEquityKillSwitch`). `IsEnvelopesMagic` used to be open-ended, which
   was correct only while Envelopes owned the top band -- adding the rescue band above it required
   bounding that test, or every rescue magic would have been misrouted as an Envelopes position.
-  The same applied again when the Profit Cycle band was inserted between the two, and again when
+  The same applied again when the Profit Cycle band was inserted between the two, again when
   the Strategy Trend band was inserted directly above Envelopes (`IsEnvelopesMagic`'s upper bound
   moved from `InpProfitCycleMagicOffset` to `InpTrendMagicOffset`, or every Trend position would
-  have been misrouted as an Envelopes one). **A new band goes BETWEEN two existing ones, never on
-  top**: only the highest may be open-ended, and rescue already is. `OnTradeTransaction`'s dispatch
-  tests the narrower Profit Cycle band before rescue's for the same reason.
+  have been misrouted as an Envelopes one), and again when the kill-switch band was added above
+  Rescue's (`IsRescueMagic` gained the same upper bound, at `InpKillSwitchHedgeMagicOffset`, or a
+  kill-switch hedge's own fills would have been misrouted into Rescue's `OnTradeTransaction`
+  handling). **A new band goes BETWEEN two existing ones, never on top**: only the highest may be
+  open-ended, and the kill-switch band already is. `OnTradeTransaction`'s dispatch tests the
+  narrower Profit Cycle band before Rescue's for the same reason.
 - **Profit Cycle** (`ProfitCycle.mqh`, `START_PROFIT_CYCLE` / `STOP_PROFIT_CYCLE` /
   `PROFIT_CYCLE_STATUS` / `PROFIT_CYCLE_REJECTED`): runs a mean-reversion scalp ladder alongside a
   losing position and spends most of each banked scalp partially closing it. The third option beside

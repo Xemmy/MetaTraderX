@@ -135,7 +135,11 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                           // section: it is the only one that writes to a
                           // live EA, so it should be opened deliberately.
                           forceExpanded: searching,
-                          children: const [EaTuningSection()],
+                          children: const [
+                            EaTuningSection(),
+                            Divider(height: 24),
+                            KillSwitchTuningSection(),
+                          ],
                         ),
                       if (links.isNotEmpty)
                         CollapsibleSectionCard(
@@ -168,7 +172,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   bool _eaTuningMatches(String query) {
     if (query.isEmpty) return true;
     final q = query.toLowerCase();
-    if ('ea tuning rescue hedge'.contains(q)) return true;
+    if ('ea tuning rescue hedge kill switch drawdown'.contains(q)) return true;
     return kEaTuningFields.any(
       (f) => f.label.toLowerCase().contains(q) || (f.helper?.toLowerCase().contains(q) ?? false),
     );

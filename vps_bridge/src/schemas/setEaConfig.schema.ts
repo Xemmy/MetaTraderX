@@ -69,10 +69,39 @@ export const setEaConfigSchema = {
   $id: "SET_EA_CONFIG",
   type: "object",
   additionalProperties: false,
-  required: ["rescue"],
+  // At least one of the two tuning groups must be present -- an update with
+  // neither is a mistake, not a no-op read (EA_CONFIG is already broadcast on
+  // connect). Unlike `rescue`, `killSwitch` is not unconditionally required:
+  // a write can touch just the kill-switch group without saying anything
+  // about rescue tuning, and vice versa.
+  anyOf: [{ required: ["rescue"] }, { required: ["killSwitch"] }],
   properties: {
     /** Echoed back on the answering EA_CONFIG so the app can settle this specific write. */
     requestId: { type: "string", minLength: 1, maxLength: 64 },
+    /**
+     * Runtime override of the account-level equity kill-switch
+     * (BridgeEA.mq5's CheckEquityKillSwitch). Both fields only ever change
+     * what a FUTURE trip does -- the floor it compares equity against, and
+     * whether it hedges or closes -- never an action in themselves, so both
+     * apply live with no arm-time snapshot to reason about, unlike `rescue`.
+     */
+    killSwitch: {
+      type: "object",
+      additionalProperties: false,
+      minProperties: 1,
+      properties: {
+        /** Equity floor as percent of peak equity, clamped EA-side to [1, 25]. Default 20. */
+        maxDrawdownPercent: { type: "number", minimum: 1, maximum: 25 },
+        /**
+         * Whether a trip freezes each owned position with an opposite-side
+         * hedge instead of closing it outright. Requires a HEDGING-mode
+         * account; on NETTING/EXCHANGE the EA closes regardless of this flag,
+         * because an opposite order there reduces the position rather than
+         * hedging it.
+         */
+        preferHedgeOnTrip: { type: "boolean" },
+      },
+    },
     rescue: {
       type: "object",
       additionalProperties: false,

@@ -174,3 +174,48 @@ describe("SET_EA_CONFIG", () => {
     ).toBe(true);
   });
 });
+
+describe("SET_EA_CONFIG killSwitch", () => {
+  const killSwitchOk = (killSwitch: Record<string, unknown>) =>
+    validatePayloadForType("SET_EA_CONFIG", { killSwitch }).valid;
+
+  it("is accepted on its own, with no rescue object present", () => {
+    expect(killSwitchOk({ maxDrawdownPercent: 15 })).toBe(true);
+  });
+
+  it("rejects an update with neither rescue nor killSwitch", () => {
+    expect(validatePayloadForType("SET_EA_CONFIG", {}).valid).toBe(false);
+    expect(validatePayloadForType("SET_EA_CONFIG", { requestId: "req-1" }).valid).toBe(false);
+  });
+
+  it("accepts rescue and killSwitch together in one write", () => {
+    expect(
+      validatePayloadForType("SET_EA_CONFIG", {
+        rescue: { maxLossMoney: 25 },
+        killSwitch: { preferHedgeOnTrip: false },
+      }).valid,
+    ).toBe(true);
+  });
+
+  it("rejects an empty killSwitch object", () => {
+    expect(killSwitchOk({})).toBe(false);
+  });
+
+  it("bounds maxDrawdownPercent to [1, 25], matching the EA's kMinDrawdownPercent/kMaxDrawdownPercentCeiling", () => {
+    expect(killSwitchOk({ maxDrawdownPercent: 1 })).toBe(true);
+    expect(killSwitchOk({ maxDrawdownPercent: 20 })).toBe(true);
+    expect(killSwitchOk({ maxDrawdownPercent: 25 })).toBe(true);
+    expect(killSwitchOk({ maxDrawdownPercent: 0.5 })).toBe(false);
+    expect(killSwitchOk({ maxDrawdownPercent: 26 })).toBe(false);
+  });
+
+  it("accepts preferHedgeOnTrip as a boolean and rejects a non-boolean", () => {
+    expect(killSwitchOk({ preferHedgeOnTrip: true })).toBe(true);
+    expect(killSwitchOk({ preferHedgeOnTrip: false })).toBe(true);
+    expect(killSwitchOk({ preferHedgeOnTrip: "true" })).toBe(false);
+  });
+
+  it("rejects unknown properties inside killSwitch", () => {
+    expect(killSwitchOk({ maxConcurrent: 5 })).toBe(false);
+  });
+});

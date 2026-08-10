@@ -14,6 +14,8 @@ class EmergencyHaltStatus {
     required this.drawdownPercent,
     required this.maxDrawdownPercent,
     required this.timestamp,
+    this.positionsHedged,
+    this.positionsClosed,
   });
 
   factory EmergencyHaltStatus.fromJson(Map<String, dynamic> json) {
@@ -24,6 +26,8 @@ class EmergencyHaltStatus {
       drawdownPercent: (json['drawdownPercent'] as num?)?.toDouble() ?? 0,
       maxDrawdownPercent: (json['maxDrawdownPercent'] as num?)?.toDouble() ?? 0,
       timestamp: json['timestamp'] as int? ?? 0,
+      positionsHedged: (json['positionsHedged'] as num?)?.toInt(),
+      positionsClosed: (json['positionsClosed'] as num?)?.toInt(),
     );
   }
 
@@ -33,4 +37,11 @@ class EmergencyHaltStatus {
   final double drawdownPercent;
   final double maxDrawdownPercent;
   final int timestamp;
+
+  /// How many owned positions this trip froze with an opposite-side hedge
+  /// instead of closing, versus how many it closed outright. Null on an EA
+  /// build that predates killSwitch.preferHedgeOnTrip -- not 0, so the
+  /// banner can tell "unknown" apart from "hedged none of them".
+  final int? positionsHedged;
+  final int? positionsClosed;
 }

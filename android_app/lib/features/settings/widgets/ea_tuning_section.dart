@@ -736,3 +736,505 @@ class _StatusNote extends StatelessWidget {
     );
   }
 }
+
+/// The Settings tab's Kill Switch subsection: the account-level equity
+/// kill-switch (BridgeEA.mq5's CheckEquityKillSwitch), read from and written
+/// to the live EA exactly like [EaTuningSection] above -- same "nothing is
+/// applied optimistically" stance, same requestId-settled write.
+///
+/// Simpler than the rescue tuning above in one respect: both fields here
+/// apply LIVE to the next trip. Neither is itself an action (opening or
+/// closing anything), so there is no arm-time snapshot distinction to show
+/// the trader -- unlike every rescue field, which is either "applies now" or
+/// "next rescue only".
+class KillSwitchTuningSection extends ConsumerStatefulWidget {
+  const KillSwitchTuningSection({super.key});
+
+  @override
+  ConsumerState<KillSwitchTuningSection> createState() => _KillSwitchTuningSectionState();
+}
+
+class _KillSwitchTuningSectionState extends ConsumerState<KillSwitchTuningSection> {
+  double? _draftMaxDrawdownPercent;
+  bool? _draftPreferHedgeOnTrip;
+  String? _pendingRequestId;
+  Timer? _pendingTimeout;
+  bool _timedOut = false;
+
+  static const _waitForWrite = Duration(seconds: 10);
+
+  @override
+  void dispose() {
+    _pendingTimeout?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(dashboardProvider);
+    final connected = state.connectionStatus == WebSocketConnectionStatus.connected;
+    final config = state.eaConfig;
+    final effective = config?.killSwitchEffective;
+    final seed = config?.killSwitchSeed;
+
+    // Settles a pending write the same way EaTuningSection does: only on the
+    // matching requestId, never on the EA's unprompted connect broadcast.
+    if (_pendingRequestId != null && config?.requestId == _pendingRequestId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          _pendingRequestId = null;
+          _timedOut = false;
+          _draftMaxDrawdownPercent = null;
+          _draftPreferHedgeOnTrip = null;
+        });
+      });
+    }
+
+    if (config == null || effective == null) {
+      return _StatusNote(
+        icon: connected ? Icons.hourglass_empty : Icons.cloud_off,
+        message: !connected
+            ? 'Not connected — the EA reports the kill-switch state once the bridge is up.'
+            : 'This EA build does not report the kill-switch state. Update mt5_ea/, recompile and '
+                're-attach it to tune from here. Until then this lives in MT5\'s Inputs dialog only.',
+      );
+    }
+
+    final readOnly = !connected || config.killSwitchSettable.isEmpty;
+    final fieldsEnabled = !readOnly && _pendingRequestId == null;
+    final percentSettable = config.isKillSwitchSettable('maxDrawdownPercent');
+    final hedgeSettable = config.isKillSwitchSettable('preferHedgeOnTrip');
+    final bound = config.killSwitchBounds['maxDrawdownPercent'];
+    final minPercent = bound?.min ?? 1;
+    final maxPercent = bound?.max ?? 25;
+    final overriddenPercent = seed != null && seed.maxDrawdownPercent != effective.maxDrawdownPercent;
+    final overriddenHedge = seed != null && seed.preferHedgeOnTrip != effective.preferHedgeOnTrip;
+    final draftCount =
+        (_draftMaxDrawdownPercent != null ? 1 : 0) + (_draftPreferHedgeOnTrip != null ? 1 : 0);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                !connected
+                    ? 'Not connected — showing the values the EA last reported.'
+                    : config.killSwitchSettable.isEmpty
+                        ? 'This EA build reports the kill-switch state but does not accept changes. '
+                            'Update and recompile mt5_ea/ to edit from here.'
+                        : 'Read from the EA. Both changes apply the instant the EA confirms them, to '
+                            'the NEXT time the kill-switch trips.',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.outline,
+                    ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            const FeatureInfoIcon(
+              title: 'Kill Switch',
+              explanation:
+                  'The account-level equity kill-switch: the instant equity falls this many percent '
+                  'below its session peak, every pending order is cancelled and every owned position '
+                  'is either hedged or closed, trading is locked out, and the app\'s Safety Lockout '
+                  'banner fires. This is the hard floor everything else in the app is sized against.\n\n'
+                  '"Hedge instead of closing" only changes HOW a trip protects an open position, never '
+                  'whether it fires: with it on, a HEDGING-mode account opens an opposite-side position '
+                  'instead of closing, freezing the combined P&L roughly where it already was rather '
+                  'than crystallizing the loss at the worst possible instant. A hedge does not reduce '
+                  'the loss — see the Rescue Hedge explainer for why — and it still requires manual '
+                  'follow-up afterward. On a NETTING/EXCHANGE account, or if the hedge attempt itself '
+                  'fails (no margin, a rejected stop), the EA falls back to closing exactly as before.\n\n'
+                  'Lasts until the EA restarts or is recompiled — then MT5\'s Inputs dialog takes over '
+                  'again.',
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        _KillSwitchPercentRow(
+          effective: effective.maxDrawdownPercent,
+          seed: seed?.maxDrawdownPercent,
+          overridden: overriddenPercent,
+          draftValue: _draftMaxDrawdownPercent,
+          enabled: fieldsEnabled && percentSettable,
+          minPercent: minPercent,
+          maxPercent: maxPercent,
+          onEdit: () => _editPercent(minPercent, maxPercent, effective.maxDrawdownPercent),
+        ),
+        _KillSwitchHedgeSwitchRow(
+          effective: effective.preferHedgeOnTrip,
+          seed: seed?.preferHedgeOnTrip,
+          overridden: overriddenHedge,
+          draftValue: _draftPreferHedgeOnTrip,
+          enabled: fieldsEnabled && hedgeSettable,
+          onChanged: _toggleHedge,
+        ),
+        if (config.notes.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          for (final note in config.notes)
+            if (note.startsWith('killSwitch.'))
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.info_outline, size: 14),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text(note, style: Theme.of(context).textTheme.bodySmall)),
+                ],
+              ),
+        ],
+        if (_pendingRequestId != null) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _timedOut
+                      ? 'The EA has not confirmed. The values above are the last it reported.'
+                      : 'Applying…',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ],
+          ),
+        ],
+        if (draftCount > 0 && _pendingRequestId == null) ...[
+          const Divider(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '$draftCount change${draftCount == 1 ? '' : 's'} pending',
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextButton(
+                onPressed: () => setState(() {
+                  _draftMaxDrawdownPercent = null;
+                  _draftPreferHedgeOnTrip = null;
+                }),
+                child: const Text('Discard'),
+              ),
+              const SizedBox(width: 4),
+              FilledButton(
+                onPressed: _confirmApply,
+                child: const Text('Apply'),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _editPercent(double minPercent, double maxPercent, double liveValue) async {
+    final current = _draftMaxDrawdownPercent ?? liveValue;
+    final controller = TextEditingController(text: current.toStringAsFixed(1));
+
+    final result = await showDialog<double>(
+      context: context,
+      builder: (dialogContext) {
+        String? error;
+        return StatefulBuilder(
+          builder: (builderContext, setDialogState) => AlertDialog(
+            title: const Text('Max Account Drawdown %'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'How far equity may fall below its session peak before the kill-switch trips.',
+                  style: Theme.of(builderContext).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: 'Value',
+                    suffixText: '%',
+                    helperText: 'Allowed: ${minPercent.toStringAsFixed(0)}'
+                        ' – ${maxPercent.toStringAsFixed(0)}',
+                    errorText: error,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final parsed = double.tryParse(controller.text.trim());
+                  if (parsed == null) {
+                    setDialogState(() => error = 'Enter a number');
+                    return;
+                  }
+                  if (parsed < minPercent || parsed > maxPercent) {
+                    setDialogState(() => error =
+                        'Must be between ${minPercent.toStringAsFixed(0)} and ${maxPercent.toStringAsFixed(0)}');
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop(parsed);
+                },
+                child: const Text('Set'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    if (result == null) return;
+    setState(() {
+      _draftMaxDrawdownPercent = result == liveValue ? null : result;
+    });
+  }
+
+  void _toggleHedge(bool value, bool liveValue) {
+    setState(() {
+      _draftPreferHedgeOnTrip = value == liveValue ? null : value;
+    });
+  }
+
+  Future<void> _confirmApply() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Apply kill-switch settings?'),
+        content: Text(
+          'Applies to the NEXT time the kill-switch trips. Lasts until the EA restarts or is '
+          'recompiled, then MT5\'s Inputs dialog takes over again.',
+          style: Theme.of(dialogContext).textTheme.bodySmall,
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Apply')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    final requestId = 'ks-${DateTime.now().microsecondsSinceEpoch}';
+    final payload = SetEaConfigPayload.killSwitch(
+      requestId: requestId,
+      maxDrawdownPercent: _draftMaxDrawdownPercent,
+      preferHedgeOnTrip: _draftPreferHedgeOnTrip,
+    );
+    if (payload.isEmpty) return;
+
+    final sent = ref.read(dashboardProvider.notifier).setEaConfig(payload);
+    if (!sent) return;
+
+    setState(() {
+      _pendingRequestId = requestId;
+      _timedOut = false;
+    });
+    _pendingTimeout?.cancel();
+    _pendingTimeout = Timer(_waitForWrite, () {
+      if (mounted) setState(() => _timedOut = true);
+    });
+  }
+}
+
+class _KillSwitchPercentRow extends StatelessWidget {
+  const _KillSwitchPercentRow({
+    required this.effective,
+    required this.seed,
+    required this.overridden,
+    required this.draftValue,
+    required this.enabled,
+    required this.minPercent,
+    required this.maxPercent,
+    required this.onEdit,
+  });
+
+  final double effective;
+  final double? seed;
+  final bool overridden;
+  final double? draftValue;
+  final bool enabled;
+  final double minPercent;
+  final double maxPercent;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final pending = draftValue != null;
+
+    return InkWell(
+      onTap: enabled ? onEdit : null,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Max Account Drawdown %', style: theme.textTheme.bodyLarge),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      _KillSwitchScopeChip(),
+                      if (overridden && seed != null) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          'default ${seed!.toStringAsFixed(0)}%',
+                          style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            if (pending)
+              Text.rich(
+                TextSpan(children: [
+                  TextSpan(
+                    text: '${effective.toStringAsFixed(1)}%',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      decoration: TextDecoration.lineThrough,
+                      color: theme.colorScheme.outline,
+                    ),
+                  ),
+                  const TextSpan(text: '  '),
+                  TextSpan(
+                    text: '${draftValue!.toStringAsFixed(1)}%',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                ]),
+              )
+            else
+              Text(
+                '${effective.toStringAsFixed(1)}%',
+                style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+              ),
+            if (enabled) const Icon(Icons.chevron_right, size: 18),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _KillSwitchHedgeSwitchRow extends StatelessWidget {
+  const _KillSwitchHedgeSwitchRow({
+    required this.effective,
+    required this.seed,
+    required this.overridden,
+    required this.draftValue,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final bool effective;
+  final bool? seed;
+  final bool overridden;
+  final bool? draftValue;
+  final bool enabled;
+  final void Function(bool value, bool liveValue) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final pending = draftValue != null;
+    final shown = draftValue ?? effective;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Hedge instead of closing on trip', style: theme.textTheme.bodyLarge),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    _KillSwitchScopeChip(),
+                    if (overridden && seed != null) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        'default ${seed! ? 'ON' : 'OFF'}',
+                        style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          if (pending)
+            Text.rich(
+              TextSpan(children: [
+                TextSpan(
+                  text: effective ? 'ON' : 'OFF',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    decoration: TextDecoration.lineThrough,
+                    color: theme.colorScheme.outline,
+                  ),
+                ),
+                const TextSpan(text: '  '),
+                TextSpan(
+                  text: draftValue! ? 'ON' : 'OFF',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+              ]),
+            ),
+          Switch(value: shown, onChanged: enabled ? (v) => onChanged(v, effective) : null),
+        ],
+      ),
+    );
+  }
+}
+
+/// Both kill-switch fields apply live to the next trip -- neither is itself
+/// an action -- so unlike [_ScopeChip] there is only ever one label to show.
+class _KillSwitchScopeChip extends StatelessWidget {
+  const _KillSwitchScopeChip();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: Colors.teal.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        'applies to next trip',
+        style: theme.textTheme.labelSmall?.copyWith(color: Colors.teal, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+}
