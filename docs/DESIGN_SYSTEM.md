@@ -6,6 +6,7 @@ built from one set of semantic tokens.
 
 - **Implementation:** `android_app/lib/core/theme/`
 - **Visual reference:** [`design/metatraderx_dashboard_reference.jsx`](design/metatraderx_dashboard_reference.jsx) — React + Tailwind, with a working theme toggle
+- **Interactive version of this page:** <https://claude.ai/code/artifact/5e47a080-2cfb-4ca2-b781-3aba2d1141f5> — flip the theme and watch the token table follow
 - **Rollout plan:** Phases 8–15 in [`USABILITY_ROADMAP.md`](USABILITY_ROADMAP.md)
 
 ---
