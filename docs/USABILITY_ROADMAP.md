@@ -18,7 +18,7 @@
 > | 12 — Shared atoms and colour-literal sweep | not started | — |
 > | 13 — Dashboard and Analytics redesign | not started | — |
 > | 14 — AI Assistant screen | not started | — |
-> | 15 — Design docs and React reference | **done** | `pending` |
+> | 15 — Design docs and React reference | **done** | `44e2a86` |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **755 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
