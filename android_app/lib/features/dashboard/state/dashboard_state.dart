@@ -213,6 +213,10 @@ class DashboardState {
     return recommendation.risk.remainingDrawdownPercent;
   }
 
+  /// Bridge-computed per-symbol exposure for the currently selected account.
+  /// See [AccountSnapshot.exposureBySymbol].
+  Map<String, SymbolExposureEntry> get exposureBySymbol => _selected.exposureBySymbol;
+
   /// Phase 13 Smart Market Regime Detection status for the currently
   /// selected account. See [AccountSnapshot.marketRegime].
   MarketRegimeStatus? get marketRegime => _selected.marketRegime;
