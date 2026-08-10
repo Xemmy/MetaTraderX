@@ -15,7 +15,7 @@
 > | 9 — Chart primitives and equity history | **done** | `102d5e9` |
 > | 10 — Nav shell: bottom bar and centre FAB | **done** | `bf82517` |
 > | 11 — Execution tab reorganisation | **done** | `3247137` |
-> | 12 — Shared atoms and colour-literal sweep | **done** | `PLACEHOLDER_12` |
+> | 12 — Shared atoms and colour-literal sweep | **done** | `384d1f5` |
 > | 13 — Dashboard: hero, rings, exposure, nudge | **done** | `00803f9` |
 > | 13b — Analytics redesign | not started | — |
 > | 14 — AI Assistant screen | **done** | `6f663af` |
