@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/models/alert_rule.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/modify_grid.dart';
@@ -25,6 +26,7 @@ import '../../dashboard/widgets/emergency_panel.dart';
 import '../widgets/pair_averages_section.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 import '../widgets/blocked_action_card.dart';
+import '../../activity/widgets/alerts_panel.dart';
 
 /// Positions tab (CLAUDE.md Phase 1): a red, collapsed-by-default
 /// [EmergencyPanel] for the most destructive actions (Close All/Nuke
@@ -209,6 +211,14 @@ class PositionsTab extends ConsumerWidget {
                   notifier.setSymbolBreakevenClose(symbol: symbol, enabled: armed),
               symbolBreakevenCloseStatus: (symbol) =>
                   state.basketStatus?.symbolBreakevenCloseFor(symbol),
+              onQuickAddAlert: flags.showAlerts
+                  ? (side) => showAddAlertSheet(
+                        context,
+                        ref,
+                        initialSymbol: side.symbol,
+                        initialKind: AlertRuleKind.pnlThreshold,
+                      )
+                  : null,
             ),
             const SizedBox(height: 10),
           ],
@@ -220,6 +230,14 @@ class PositionsTab extends ConsumerWidget {
               positions: unmanagedPositions,
               title: 'Average entry per pair — hand-opened',
               enabled: connected,
+              onQuickAddAlert: flags.showAlerts
+                  ? (side) => showAddAlertSheet(
+                        context,
+                        ref,
+                        initialSymbol: side.symbol,
+                        initialKind: AlertRuleKind.pnlThreshold,
+                      )
+                  : null,
             ),
             const SizedBox(height: 10),
           ],

@@ -16,6 +16,7 @@ class FeatureFlags {
     this.showPipsFields = true,
     this.showRescueHedge = false,
     this.showProfitCycle = false,
+    this.showAlerts = true,
   });
 
   /// Execution tab: the Price <-> Points calculator card.
@@ -80,6 +81,11 @@ class FeatureFlags {
   /// deliberately, never found by accident while staring at a losing trade.
   final bool showProfitCycle;
 
+  /// Activity tab: price/trend alert rule management (Phase 4 Price and
+  /// Trend Alerts). Defaults ON -- unlike showRescueHedge/showProfitCycle,
+  /// nothing here trades; a rule only ever posts a local notification.
+  final bool showAlerts;
+
   FeatureFlags copyWith({
     bool? showPricePointsCalc,
     bool? showStrategyXMode,
@@ -92,6 +98,7 @@ class FeatureFlags {
     bool? showPipsFields,
     bool? showRescueHedge,
     bool? showProfitCycle,
+    bool? showAlerts,
   }) {
     return FeatureFlags(
       showPricePointsCalc: showPricePointsCalc ?? this.showPricePointsCalc,
@@ -105,6 +112,7 @@ class FeatureFlags {
       showPipsFields: showPipsFields ?? this.showPipsFields,
       showRescueHedge: showRescueHedge ?? this.showRescueHedge,
       showProfitCycle: showProfitCycle ?? this.showProfitCycle,
+      showAlerts: showAlerts ?? this.showAlerts,
     );
   }
 }

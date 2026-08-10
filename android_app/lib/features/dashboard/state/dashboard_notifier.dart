@@ -21,6 +21,7 @@ import '../../../core/models/deploy_strategy_z_vwap.dart';
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/market_regime.dart';
+import '../../../core/notifications/alert_notifier.dart';
 import '../../../core/models/message_type.dart';
 import '../../../core/models/modify_grid.dart';
 import '../../../core/models/profit_cycle.dart';
@@ -54,8 +55,9 @@ import 'dashboard_state.dart';
 /// [DashboardState.accounts] by that key instead of a single flat snapshot
 /// (CLAUDE.md "simultaneous multi-account routing").
 class DashboardNotifier extends StateNotifier<DashboardState> {
-  DashboardNotifier(this._webSocketService, {NonceGenerator? nonceGenerator})
+  DashboardNotifier(this._webSocketService, {NonceGenerator? nonceGenerator, AlertEvaluationController? alertEvaluation})
       : _nonceGenerator = nonceGenerator ?? NonceGenerator(),
+        _alertEvaluation = alertEvaluation,
         super(const DashboardState()) {
     _statusSubscription = _webSocketService.statusStream.listen((status) {
       // A fresh transition into connected counts as a heartbeat on its own
@@ -99,6 +101,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
 
   final WebSocketService _webSocketService;
   final NonceGenerator _nonceGenerator;
+
+  /// Phase 4c: null in contexts that don't wire one up (most existing
+  /// tests), in which case TICK/MARKET_REGIME/BASKET_STATUS handling below
+  /// is unchanged from before this field existed.
+  final AlertEvaluationController? _alertEvaluation;
   late final StreamSubscription<dynamic> _statusSubscription;
   late final StreamSubscription<dynamic> _errorSubscription;
   late final StreamSubscription<dynamic> _messageSubscription;
@@ -920,6 +927,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
           final isChartSymbol = s.symbolInfo != null && s.symbolInfo!.name.toUpperCase() == tick.symbol.toUpperCase();
           return s.copyWith(ticksBySymbol: ticksBySymbol, latestTick: isChartSymbol ? tick : s.latestTick);
         });
+        _alertEvaluation?.onTick(tick);
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.symbolInfo:
         // Multi-Symbol Price Streaming: specs for a symbol this app
         // subscribed to via SUBSCRIBE_SYMBOLS, additive only -- never
@@ -962,6 +970,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
           _resolveAccountId(accountId),
           (s) => s.copyWith(basketStatus: basketStatus, globalBreakevenEnabled: basketStatus.breakevenEnabled),
         );
+        _alertEvaluation?.onPositionsUpdated(basketStatus.positions);
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.emergencyHalt:
         final halt = EmergencyHaltStatus.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(emergencyHalt: halt));
@@ -1042,6 +1051,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.marketRegime:
         final regime = MarketRegimeStatus.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(marketRegime: regime));
+        _alertEvaluation?.onMarketRegime(regime);
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.mtfStructure:
         // Multi-Timeframe Structure & POI Engine. Covers both the EA's
         // periodic broadcast and the answer to a Structure Map re-run --

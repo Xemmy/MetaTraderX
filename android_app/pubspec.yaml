@@ -63,6 +63,11 @@ dependencies:
   # main.dart skips initialization entirely when unset.
   sentry_flutter: ^9.26.0
 
+  # Local (device) notifications for Phase 4's price/trend alerts, distinct
+  # from flutter_foreground_task's one persistent keep-alive notification --
+  # see alert_notifier.dart.
+  flutter_local_notifications: ^18.0.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

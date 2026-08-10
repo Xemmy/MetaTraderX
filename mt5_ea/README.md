@@ -737,6 +737,16 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   and small and lose rarely and large, and they share one failure mode — a sustained directional
   move. That is the whole reason `MarketRegimeAnalyzer.mqh` exists and why
   `gridRiskGuard.ts`'s `checkMarketRegimeForGrid` pauses grid deployment on a `TRENDING` verdict.
+
+  **Phase 4a addition:** `MARKET_REGIME` now also carries a `direction` field (`"UP"|"DOWN"|"FLAT"`),
+  the signed SMA slope's sign -- independent of the `TRENDING`/`RANGING` verdict above, which stays
+  driven purely by ADX + unsigned slope magnitude so no existing consumer's behaviour changes. And
+  `MarketRegimeAnalyzer` is no longer only the attached-chart instance (`g_regimeAnalyzer`): one more
+  instance now runs per `SUBSCRIBE_SYMBOLS` watchlist entry (`g_watchedRegimeAnalyzers` in
+  `BridgeEA.mq5`, rebuilt alongside `g_watchedSymbols` in `HandleSubscribeSymbols`, updated from
+  `OnTimer`'s `UpdateWatchedSymbolRegimes`), mirroring `ProfitCycle.mqh`'s per-symbol M5 handle cache
+  and its release-on-replace discipline. Feeds the Flutter app's trend-flip alert
+  (`android_app/lib/core/utils/alert_evaluator.dart`).
   Before this module a `TRENDING` verdict was purely a *brake*: the grid stood down and nothing took
   its place. This strategy is the other side of that same signal — positively skewed, losing often
   and small and winning rarely and large. It is not "a better strategy"; it is the one whose worst

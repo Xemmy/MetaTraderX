@@ -7,13 +7,13 @@
 > | 1 — Gate the PANIC button | **done** | `cf66f4c` |
 > | 2 — Per-pair weighted average entry, both sides | **done** | `61d1150` |
 > | 3 — Per-symbol breakeven auto-close | **done** | `c047571` |
-> | 4 — Price and trend alerts | **next** | — |
-> | 5 — Plain-language feedback | not started | — |
+> | 4 — Price and trend alerts | **done** | `pending` |
+> | 5 — Plain-language feedback | **next** | — |
 > | 6 — Manual reconnect | not started | — |
 > | 7 — Split and scale the Positions tab | not started | — |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
-> beat: **730 Flutter tests, 433 bridge tests**, `flutter analyze` clean,
+> beat: **746 Flutter tests, 440 bridge tests**, `flutter analyze` clean,
 > `tsc --noEmit` clean. `flutter` is not on PATH — use
 > `/root/flutter-sdk/flutter/bin`. MQL5 has no compiler here; run
 > `python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` instead and
@@ -44,6 +44,22 @@
 >   state, live net and live buffer straight from `BASKET_STATUS`'s new
 >   `symbolBreakevenClose` array instead, at the cost of a sub-second display
 >   lag rather than a potentially indefinite stale one.
+> - Phase 4's `AlertRule` uses one generic `AlertDirection {up, down}` reused across all four rule
+>   kinds (crossing above/below a price, moving up/down a percent, P&L rising/falling to a threshold,
+>   trend flipping to UP/DOWN), rather than a bespoke enum per kind — one fewer concept for the
+>   creation sheet to teach, and `alert_evaluator.dart`'s edge-trigger logic is identical in shape
+>   across all four either way.
+> - Phase 4's `pnlThreshold` alert watches a **symbol's whole net P&L** (every leg, managed and
+>   hand-opened, both sides summed), not a single (symbol, side) the way Phase 2's panel deliberately
+>   keeps separate. `AlertRule` has no side selector: an alert threshold is a simpler "is this pair
+>   costing/making me X" trip-wire than the panel's per-leg breakdown, and adding a side field would
+>   have meant asking a hedging-account trader to pick a side before every quick-add.
+> - Edge-trigger state (`conditionMet`) and cooldown bookkeeping (`lastFiredAt`) live **on the
+>   `AlertRule` itself**, persisted with it, rather than in a separate in-memory evaluator-state store.
+>   Keeps a rule's arm/fire history alive across an app restart — without it, a restart mid-armed-state
+>   would forget the condition was already true and could refire on the very next tick — at the cost of
+>   one extra SharedPreferences write per rule per state transition (not per tick: unchanged readings
+>   are filtered before the write, see `AlertEvaluationController._apply`).
 
 ## Context
 

@@ -177,6 +177,13 @@ export interface TickPayload {
  * uses it to gate DEPLOY_STRATEGY_X via risk/gridRiskGuard.ts's
  * checkMarketRegimeForGrid (Phase 13: "block automated grid expansions"
  * while the market is Trending).
+ *
+ * `direction` (Phase 4 Price & Trend Alerts): the signed SMA slope's sign
+ * from MarketRegimeAnalyzer.mqh's Evaluate, independent of the
+ * RANGING/TRENDING verdict above. Optional because a cached payload replayed
+ * from before this field existed, or one from an EA build that predates it,
+ * still has none -- the app's trendFlip evaluator (alert_evaluator.dart)
+ * treats a missing direction as "no reading" rather than guessing.
  */
 export interface MarketRegimePayload {
   symbol: string;
@@ -184,6 +191,7 @@ export interface MarketRegimePayload {
   adx: number;
   atr: number;
   smaSlopePips: number;
+  direction?: "UP" | "DOWN" | "FLAT";
   timestamp: number;
 }
 

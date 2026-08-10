@@ -586,6 +586,12 @@ remaining headroom)`). Advisory only — it lets the app pre-empt a rejection in
 trader build a deploy the guards would refuse at submit time. Readings older than
 `REGIME_STALE_AFTER_MS` are still returned, flagged `stale`.
 
+**Phase 4 addition:** `MarketRegimePayload` (`src/schemas/types.ts`) now carries an optional
+`direction: "UP"|"DOWN"|"FLAT"` field, the EA's signed SMA slope sign. `MARKET_REGIME` stays
+EA-originated-only and pass-through (not in `MessageType`/`payloadValidators`), so this is a type
+widening only — `wsServer.ts` caches and replays the raw payload object, no narrowing logic to touch.
+Feeds the app's trend-flip alert; nothing on the bridge reads it for a guard decision.
+
 ### Multi-Timeframe Structure & POI Engine
 
 `src/analysis/structureSnapshot.ts` answers the app's Structure Map screen out of one cached EA

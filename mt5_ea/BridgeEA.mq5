@@ -341,6 +341,15 @@ struct WatchedSymbol
 };
 WatchedSymbol g_watchedSymbols[];
 
+// Phase 4a: one MarketRegimeAnalyzer per watched symbol, index-aligned with
+// g_watchedSymbols (rebuilt together in HandleSubscribeSymbols). Gives every
+// symbol the app is watching -- not just the attached chart -- a TRENDING/
+// RANGING + direction reading for the trendFlip alert
+// (android_app/lib/core/utils/alert_evaluator.dart). See
+// MarketRegimeAnalyzer.mqh's header comment for why g_regimeAnalyzer alone
+// cannot serve this: it is bound to _Symbol on PERIOD_CURRENT.
+MarketRegimeAnalyzer g_watchedRegimeAnalyzers[];
+
 double g_pctA = 40.0, g_pctB = 30.0, g_pctC = 30.0;
 
 //--- execution-latency bookkeeping (for TRADE_UPDATE.latencyMs) --------------
@@ -734,6 +743,8 @@ void OnDeinit(const int reason)
 {
    EventKillTimer();
    g_regimeAnalyzer.Deinit();
+   for(int i = 0; i < ArraySize(g_watchedRegimeAnalyzers); i++)
+      g_watchedRegimeAnalyzers[i].Deinit();
    g_mtfStructure.Deinit();
    if(g_socket != INVALID_HANDLE)
    {
@@ -877,6 +888,7 @@ void OnTimer()
       PollSocket();
       CheckBridgeWatchdog();
       UpdateWatchedSymbolTicks();
+      UpdateWatchedSymbolRegimes();
    }
 
    uint now = GetTickCount();
@@ -3065,6 +3077,13 @@ void HandleSubscribeSymbols(const string &payloadJson)
       return;
    }
 
+   // Release the outgoing watchlist's regime indicator handles before the
+   // wholesale replace below drops them -- same "release on the way out"
+   // discipline ProfitCycle.mqh's PcReleaseIndicatorHandles uses, just
+   // unconditional here since the whole array turns over every call.
+   for(int i = 0; i < ArraySize(g_watchedRegimeAnalyzers); i++)
+      g_watchedRegimeAnalyzers[i].Deinit();
+   ArrayResize(g_watchedRegimeAnalyzers, 0);
    ArrayResize(g_watchedSymbols, 0);
 
    int accepted = 0;
@@ -3084,6 +3103,9 @@ void HandleSubscribeSymbols(const string &payloadJson)
       g_watchedSymbols[n].symbol  = symbol;
       g_watchedSymbols[n].lastBid = 0.0;
       g_watchedSymbols[n].lastAsk = 0.0;
+
+      ArrayResize(g_watchedRegimeAnalyzers, n + 1);
+      g_watchedRegimeAnalyzers[n].Init(symbol);
       accepted++;
 
       SendSymbolInfo(symbol);
@@ -3147,6 +3169,16 @@ void UpdateWatchedSymbolTicks()
       int spreadPoints = (point > 0) ? (int)MathRound((tick.ask - tick.bid) / point) : 0;
       SendTickUpdate(symbol, tick.bid, tick.ask, spreadPoints);
    }
+}
+
+// Phase 4a: same OnTimer cadence as UpdateWatchedSymbolTicks -- each
+// analyzer's own Update() is the cheap no-op-most-ticks gate (new M1 bar or
+// InpRegimeBroadcastSeconds elapsed), so polling all of them here at
+// InpSocketPollMs costs nothing extra on the ticks that don't broadcast.
+void UpdateWatchedSymbolRegimes()
+{
+   for(int i = 0; i < ArraySize(g_watchedRegimeAnalyzers); i++)
+      g_watchedRegimeAnalyzers[i].Update();
 }
 
 // Phase RISK: fired once by CheckEquityKillSwitch the instant the hard

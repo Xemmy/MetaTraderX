@@ -201,6 +201,18 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
     read: _readStructureMap,
     write: _writeStructureMap,
   ),
+  FeatureFlagDescriptor(
+    id: 'show_alerts',
+    title: 'Price and Trend Alerts',
+    subtitle: 'Show alert-rule management on the Activity tab, beside Market Watch.',
+    section: SettingsSection.activity,
+    read: _readAlerts,
+    write: _writeAlerts,
+    infoExplanation:
+        'Alerts are evaluated on this device, not the bridge or the EA. A rule only fires while '
+        'the app is running or inside the background keep-alive window -- an overnight level can '
+        'be missed. Nothing here trades; a firing rule only posts a local notification.',
+  ),
 
   // ---- Dashboard ----
   FeatureFlagDescriptor(
@@ -269,6 +281,9 @@ void _writeProfitCycle(FeatureFlagsNotifier n, bool v) => n.setShowProfitCycle(v
 
 bool _readStructureMap(FeatureFlags f) => f.showStructureMap;
 void _writeStructureMap(FeatureFlagsNotifier n, bool v) => n.setShowStructureMap(v);
+
+bool _readAlerts(FeatureFlags f) => f.showAlerts;
+void _writeAlerts(FeatureFlagsNotifier n, bool v) => n.setShowAlerts(v);
 
 bool _readNetworkLatency(FeatureFlags f) => f.showNetworkLatency;
 void _writeNetworkLatency(FeatureFlagsNotifier n, bool v) => n.setShowNetworkLatency(v);

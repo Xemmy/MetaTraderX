@@ -6,6 +6,7 @@ import '../../../core/settings/feature_flags_providers.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/recent_activity_panel.dart';
 import '../providers/chart_trading_provider.dart';
+import '../widgets/alerts_panel.dart';
 import '../widgets/market_watch_panel.dart';
 import '../widgets/structure_map_card.dart';
 
@@ -26,6 +27,7 @@ class ActivityTab extends ConsumerWidget {
     final state = ref.watch(dashboardProvider);
     final showLatency = ref.watch(featureFlagsProvider.select((f) => f.showNetworkLatency));
     final showStructureMap = ref.watch(featureFlagsProvider.select((f) => f.showStructureMap));
+    final showAlerts = ref.watch(featureFlagsProvider.select((f) => f.showAlerts));
     final structure = ref.watch(mtfStructureProvider);
     final stats = _ActivityStats.from(state.recentTradeUpdates);
 
@@ -36,6 +38,10 @@ class ActivityTab extends ConsumerWidget {
           Text('Market Watch', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           const MarketWatchPanel(),
+          if (showAlerts) ...[
+            const SizedBox(height: 24),
+            const AlertsPanel(),
+          ],
           if (showStructureMap) ...[
             const SizedBox(height: 24),
             Text('Structure Map', style: Theme.of(context).textTheme.titleMedium),

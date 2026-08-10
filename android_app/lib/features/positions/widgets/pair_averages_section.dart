@@ -27,6 +27,7 @@ class PairAveragesSection extends StatelessWidget {
     this.enabled = true,
     this.onSetSymbolBreakevenClose,
     this.symbolBreakevenCloseStatus,
+    this.onQuickAddAlert,
   });
 
   final List<BasketPosition> positions;
@@ -54,6 +55,11 @@ class PairAveragesSection extends StatelessWidget {
   /// [SymbolBreakevenCloseStatus]'s own doc comment for why. Returns null
   /// when the symbol isn't currently armed.
   final SymbolBreakevenCloseStatus? Function(String symbol)? symbolBreakevenCloseStatus;
+
+  /// Opens the alert-creation sheet (Phase 4), pre-filled for this side's
+  /// P&L. Null hides the affordance -- callers gate this on the `showAlerts`
+  /// visibility flag, same as every other optional control here.
+  final void Function(PositionSideAverage side)? onQuickAddAlert;
 
   @override
   Widget build(BuildContext context) {
@@ -107,6 +113,7 @@ class PairAveragesSection extends StatelessWidget {
                   onModify: onModifySide == null
                       ? null
                       : () => onModifySide!(side.symbol, side.direction),
+                  onQuickAddAlert: onQuickAddAlert == null ? null : () => onQuickAddAlert!(side),
                 ),
                 const SizedBox(height: 4),
               ],
@@ -128,11 +135,12 @@ class PairAveragesSection extends StatelessWidget {
 }
 
 class _SideRow extends StatelessWidget {
-  const _SideRow({required this.side, required this.enabled, this.onModify});
+  const _SideRow({required this.side, required this.enabled, this.onModify, this.onQuickAddAlert});
 
   final PositionSideAverage side;
   final bool enabled;
   final VoidCallback? onModify;
+  final VoidCallback? onQuickAddAlert;
 
   @override
   Widget build(BuildContext context) {
@@ -165,6 +173,14 @@ class _SideRow extends StatelessWidget {
                 style: theme.textTheme.bodyMedium,
               ),
             ),
+            if (onQuickAddAlert != null)
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                iconSize: 18,
+                tooltip: 'Add a P&L alert for this side',
+                icon: const Icon(Icons.add_alert_outlined),
+                onPressed: onQuickAddAlert,
+              ),
             if (onModify != null)
               IconButton(
                 visualDensity: VisualDensity.compact,

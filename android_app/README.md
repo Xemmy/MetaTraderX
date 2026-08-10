@@ -223,6 +223,44 @@ test` and a successful release build -- the actual on-device behavior
 (notification appears correctly, service really prevents freezing, permission
 prompts work as expected on Android 13+) needs hands-on testing.
 
+## Price and trend alerts
+
+The Activity tab's Alerts card (`features/activity/widgets/alerts_panel.dart`,
+gated behind the `showAlerts` visibility flag, on by default) lets a trader
+define rules that watch a symbol and post a local notification when the
+condition trips. Four kinds: a price level crossed, a percent move from the
+price at rule-creation time, a MARKET_REGIME trend flip (see
+`mt5_ea/MarketRegimeAnalyzer.mqh`'s `direction` field), and a symbol's net
+P&L (Phase 2's per-pair panel) crossing a threshold. Quick-add entry points
+sit on each Market Watch row and on a position's per-pair average card.
+
+Evaluated entirely on this device (`core/utils/alert_evaluator.dart`, pure
+functions, unit-tested in `test/alert_evaluator_test.dart`), off the same
+TICK/MARKET_REGIME/BASKET_STATUS broadcasts `DashboardNotifier._handleMessage`
+already receives -- no new bridge message, no polling. Edge-triggered, not
+level-triggered: a rule fires on the false-to-true transition of its
+condition, persisted per-rule (`AlertRule.conditionMet`) so a price resting
+on a level doesn't refire every tick, and a cooldown backstops a level being
+crossed repeatedly right at the threshold. A one-shot rule disarms itself
+after firing once; a repeating rule re-arms once the condition clears.
+
+Notifications post via `flutter_local_notifications`
+(`core/notifications/alert_notifier.dart`), a separate dependency from
+`flutter_foreground_task` above -- that one owns exactly one persistent
+keep-alive notification, this one posts a dismissible notification per
+firing rule. Both share the same Android 13+ POST_NOTIFICATIONS permission
+request (`BackgroundKeepAliveService.ensureNotificationPermission`) rather
+than prompting twice.
+
+**The honest limitation, stated at rule-creation time, not just here:**
+evaluation only runs while the app is in the foreground or inside the
+background keep-alive window above (10 minutes by default) -- an overnight
+level can be crossed and missed entirely. There is no bridge-side alert
+evaluation in this version; the EA-side groundwork (`direction` on
+`MARKET_REGIME`, per-symbol regime coverage over the SUBSCRIBE_SYMBOLS
+watchlist) is in place for that upgrade path if app-only evaluation proves
+too lossy in practice.
+
 ## Running (development)
 
 `--dart-define` values are dev-convenience fallbacks/pre-fill values for the

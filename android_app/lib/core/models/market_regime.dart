@@ -16,6 +16,26 @@ enum MarketRegime {
   }
 }
 
+/// The signed SMA slope's sign (Phase 4 Price and Trend Alerts), independent
+/// of [MarketRegime] -- see MarketRegimeAnalyzer.mqh's header comment. Null
+/// on a cached/replayed payload from before this field existed.
+enum RegimeDirection {
+  up('UP'),
+  down('DOWN'),
+  flat('FLAT');
+
+  const RegimeDirection(this.wireValue);
+
+  final String wireValue;
+
+  static RegimeDirection? fromWireValue(String? value) {
+    for (final direction in RegimeDirection.values) {
+      if (direction.wireValue == value) return direction;
+    }
+    return null;
+  }
+}
+
 /// Mirrors the EA's MARKET_REGIME broadcast (Phase 13 Smart Market Regime
 /// Detection): sent once per new candle close on the EA's attached chart
 /// symbol/timeframe. Drives the Smart Analysis Panel's Market Regime Badge
@@ -29,6 +49,7 @@ class MarketRegimeStatus {
     required this.atr,
     required this.smaSlopePips,
     required this.timestamp,
+    this.direction,
   });
 
   factory MarketRegimeStatus.fromJson(Map<String, dynamic> json) {
@@ -39,6 +60,7 @@ class MarketRegimeStatus {
       atr: (json['atr'] as num?)?.toDouble() ?? 0,
       smaSlopePips: (json['smaSlopePips'] as num?)?.toDouble() ?? 0,
       timestamp: json['timestamp'] as int? ?? 0,
+      direction: RegimeDirection.fromWireValue(json['direction'] as String?),
     );
   }
 
@@ -48,6 +70,10 @@ class MarketRegimeStatus {
   final double atr;
   final double smaSlopePips;
   final int timestamp;
+
+  /// Null when the EA/bridge that produced this reading predates the
+  /// direction field -- the trendFlip evaluator treats that as "no reading".
+  final RegimeDirection? direction;
 
   bool get isSafeForGrid => regime == MarketRegime.ranging;
 }

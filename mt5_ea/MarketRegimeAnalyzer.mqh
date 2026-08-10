@@ -30,7 +30,26 @@
 // vps_bridge/src/schemas/types.ts's MarketRegimePayload):
 //   {"type":"MARKET_REGIME","payload":{"symbol":"...",
 //    "regime":"RANGING"|"TRENDING","adx":N,"atr":N,"smaSlopePips":N,
-//    "timestamp":N}}
+//    "direction":"UP"|"DOWN"|"FLAT","timestamp":N}}
+//
+// `direction` (Phase 4 Price & Trend Alerts): the signed SMA slope's sign,
+// separate from `smaSlopePips` which stays the unsigned magnitude that the
+// trend/range classification at Evaluate() has always used -- changing that
+// field would flip TRENDING/RANGING verdicts for every existing consumer
+// (gridRiskGuard.ts, strategyRecommender.ts, the Smart Analysis Panel). UP
+// or DOWN requires the same steepness the classifier itself requires
+// (InpRegimeSmaSlopeMinPips, halved -- the same tolerance the HTF
+// confirmation arm already uses below); anything shallower than that is
+// FLAT even while RANGING vs TRENDING is decided purely by ADX+slope
+// magnitude. Feeds the app's trendFlip alert (alert_evaluator.dart).
+//
+// Per-symbol coverage (Phase 4a): beyond the single chart-bound instance
+// (g_regimeAnalyzer in BridgeEA.mq5), the EA also keeps one
+// MarketRegimeAnalyzer per SUBSCRIBE_SYMBOLS watchlist entry
+// (g_watchedRegimeAnalyzers), so trend alerts work on any symbol the app is
+// watching, not only the attached chart. Mirrors ProfitCycle.mqh's
+// per-symbol M5 ADX/ATR handle cache and its release-on-last-use discipline
+// (see HandleSubscribeSymbols/UpdateWatchedSymbolRegimes there).
 //
 // Trend classification: ADX(InpRegimeAdxPeriod) >=
 // InpRegimeAdxTrendThreshold (default 25, per CLAUDE.md Phase 13) AND the
@@ -68,6 +87,13 @@ enum ENUM_MARKET_REGIME
 {
    REGIME_RANGING,
    REGIME_TRENDING
+};
+
+enum ENUM_REGIME_DIRECTION
+{
+   REGIME_DIR_UP,
+   REGIME_DIR_DOWN,
+   REGIME_DIR_FLAT
 };
 
 class MarketRegimeAnalyzer
@@ -162,8 +188,9 @@ public:
          return false;
 
       ENUM_MARKET_REGIME regime;
+      ENUM_REGIME_DIRECTION direction;
       double adx, atr, smaSlopePips;
-      if(!Evaluate(regime, adx, atr, smaSlopePips))
+      if(!Evaluate(regime, adx, atr, smaSlopePips, direction))
          return false;
 
       // Both triggers are stamped only once a reading was actually produced
@@ -173,14 +200,15 @@ public:
       m_lastBroadcastTime = now;
       m_lastBarTime       = newM1Bar ? m1BarTime : iTime(m_symbol, PERIOD_M1, 0);
 
-      BroadcastRegime(regime, adx, atr, smaSlopePips);
+      BroadcastRegime(regime, adx, atr, smaSlopePips, direction);
       return true;
    }
 
    // Exposed independently of the new-candle gate so a caller (or a future
    // unit-style harness) can pull the current reading on demand without
    // waiting for a bar close.
-   bool Evaluate(ENUM_MARKET_REGIME &regimeOut, double &adxOut, double &atrOut, double &smaSlopePipsOut)
+   bool Evaluate(ENUM_MARKET_REGIME &regimeOut, double &adxOut, double &atrOut, double &smaSlopePipsOut,
+                 ENUM_REGIME_DIRECTION &directionOut)
    {
       if(!m_ready)
          return false;
@@ -202,7 +230,8 @@ public:
       ArraySetAsSeries(smaBuf, true);
       if(CopyBuffer(m_smaHandle, 0, 0, smaBarsNeeded, smaBuf) < smaBarsNeeded)
          return false;
-      double smaSlopePips = MathAbs(smaBuf[0] - smaBuf[smaBarsNeeded - 1]) / PipSize(m_symbol);
+      double signedSlopePips = (smaBuf[0] - smaBuf[smaBarsNeeded - 1]) / PipSize(m_symbol);
+      double smaSlopePips = MathAbs(signedSlopePips);
 
       // HTF confirmation: only ever narrows a TRENDING verdict back toward
       // RANGING when it CAN'T confirm -- see this file's header comment for
@@ -221,24 +250,37 @@ public:
 
       bool trending = (adx >= InpRegimeAdxTrendThreshold) && (smaSlopePips >= InpRegimeSmaSlopeMinPips) && htfConfirms;
 
+      // Direction is independent of the TRENDING/RANGING verdict above --
+      // see this file's header comment. Same steepness tolerance the HTF
+      // confirmation arm uses (half InpRegimeSmaSlopeMinPips), so a
+      // shallow chop reports FLAT rather than flickering UP/DOWN on noise.
+      ENUM_REGIME_DIRECTION direction;
+      if(smaSlopePips < InpRegimeSmaSlopeMinPips * 0.5)
+         direction = REGIME_DIR_FLAT;
+      else
+         direction = (signedSlopePips > 0) ? REGIME_DIR_UP : REGIME_DIR_DOWN;
+
       regimeOut       = trending ? REGIME_TRENDING : REGIME_RANGING;
       adxOut          = adx;
       atrOut          = atr;
       smaSlopePipsOut = smaSlopePips;
+      directionOut    = direction;
       return true;
    }
 
 private:
-   void BroadcastRegime(ENUM_MARKET_REGIME regime, double adx, double atr, double smaSlopePips)
+   void BroadcastRegime(ENUM_MARKET_REGIME regime, double adx, double atr, double smaSlopePips,
+                         ENUM_REGIME_DIRECTION direction)
    {
       string regimeStr = (regime == REGIME_TRENDING) ? "TRENDING" : "RANGING";
+      string directionStr = (direction == REGIME_DIR_UP) ? "UP" : (direction == REGIME_DIR_DOWN) ? "DOWN" : "FLAT";
       string payload = StringFormat(
-         "{\"symbol\":\"%s\",\"regime\":\"%s\",\"adx\":%s,\"atr\":%s,\"smaSlopePips\":%s,\"timestamp\":%d}",
+         "{\"symbol\":\"%s\",\"regime\":\"%s\",\"adx\":%s,\"atr\":%s,\"smaSlopePips\":%s,\"direction\":\"%s\",\"timestamp\":%d}",
          JsonEscape(m_symbol), regimeStr, DoubleToString(adx, 2), DoubleToString(atr, 8),
-         DoubleToString(smaSlopePips, 1), EpochMillis());
+         DoubleToString(smaSlopePips, 1), directionStr, EpochMillis());
       SendLine(BuildEnvelope("MARKET_REGIME", payload));
-      EALog(StringFormat("BridgeEA: Market Regime -> %s (ADX %.2f, ATR %.5f, SMA slope %.1f pips)",
-                          regimeStr, adx, atr, smaSlopePips));
+      EALog(StringFormat("BridgeEA: Market Regime -> %s %s (ADX %.2f, ATR %.5f, SMA slope %.1f pips)",
+                          regimeStr, directionStr, adx, atr, smaSlopePips));
    }
 };
 

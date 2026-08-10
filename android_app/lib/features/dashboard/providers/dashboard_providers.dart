@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/websocket_service.dart';
+import '../../../core/notifications/alert_notifier.dart';
+import '../../../core/settings/alert_rules_repository.dart';
+import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/settings/settings_providers.dart';
 import '../state/dashboard_notifier.dart';
 import '../state/dashboard_state.dart';
@@ -25,5 +28,10 @@ final webSocketServiceProvider = Provider<WebSocketService>((ref) {
 
 final dashboardProvider = StateNotifierProvider<DashboardNotifier, DashboardState>((ref) {
   final service = ref.watch(webSocketServiceProvider);
-  return DashboardNotifier(service);
+  final alertEvaluation = AlertEvaluationController(
+    rulesNotifier: ref.watch(alertRulesProvider.notifier),
+    notificationService: ref.watch(alertNotificationServiceProvider),
+    alertsEnabled: () => ref.read(featureFlagsProvider).showAlerts,
+  );
+  return DashboardNotifier(service, alertEvaluation: alertEvaluation);
 });

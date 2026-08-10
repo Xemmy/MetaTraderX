@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/settings/watchlist_repository.dart';
 import '../screens/tradingview_chart_screen.dart';
+import 'alerts_panel.dart';
 
 /// Reorderable favorite-pairs watchlist for the Activity tab. Long-press
 /// and drag a row to reorder (the order persists via [watchlistProvider]),
@@ -42,6 +44,7 @@ class _MarketWatchPanelState extends ConsumerState<MarketWatchPanel> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final symbols = ref.watch(watchlistProvider);
+    final showAlerts = ref.watch(featureFlagsProvider.select((f) => f.showAlerts));
 
     return Card(
       child: Padding(
@@ -71,10 +74,26 @@ class _MarketWatchPanelState extends ConsumerState<MarketWatchPanel> {
                     leading: const Icon(Icons.candlestick_chart_outlined),
                     title: Text(symbol),
                     subtitle: const Text('Tap for TradingView chart'),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete_outline, size: 20),
-                      tooltip: 'Remove $symbol from the watchlist',
-                      onPressed: () => ref.read(watchlistProvider.notifier).remove(symbol),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (showAlerts)
+                          IconButton(
+                            icon: const Icon(Icons.add_alert_outlined, size: 20),
+                            tooltip: 'Add alert for $symbol',
+                            onPressed: () => showAddAlertSheet(
+                              context,
+                              ref,
+                              initialSymbol: symbol,
+                              currentPrice: currentPriceFor(ref, symbol),
+                            ),
+                          ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, size: 20),
+                          tooltip: 'Remove $symbol from the watchlist',
+                          onPressed: () => ref.read(watchlistProvider.notifier).remove(symbol),
+                        ),
+                      ],
                     ),
                     onTap: () => _openChart(symbol),
                   );
