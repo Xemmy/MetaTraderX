@@ -14,7 +14,7 @@
 > | 8 — Design tokens and dual theme | **done** | `71fcbf0` |
 > | 9 — Chart primitives and equity history | not started | — |
 > | 10 — Nav shell: bottom bar and centre FAB | not started | — |
-> | 11 — Execution tab reorganisation | **done** | `pending` |
+> | 11 — Execution tab reorganisation | **done** | `3247137` |
 > | 12 — Shared atoms and colour-literal sweep | not started | — |
 > | 13 — Dashboard and Analytics redesign | not started | — |
 > | 14 — AI Assistant screen | not started | — |
