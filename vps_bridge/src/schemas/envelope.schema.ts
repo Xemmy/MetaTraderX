@@ -23,6 +23,7 @@ export const envelopeSchema = {
         "PANIC_BREAKEVEN",
         "SET_BASKET_TARGET",
         "SET_BASKET_EQUITY_TRAIL",
+        "SET_SYMBOL_BREAKEVEN_CLOSE",
         "SCALE_OUT",
         "REDUCE_POSITION",
         "RESCUE_HEDGE",

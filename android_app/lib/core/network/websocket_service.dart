@@ -172,6 +172,11 @@ class WebSocketService {
     return _sendSigned('SCALE_OUT', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a SET_SYMBOL_BREAKEVEN_CLOSE envelope.
+  bool sendSetSymbolBreakevenClose(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('SET_SYMBOL_BREAKEVEN_CLOSE', payloadJson, accountId: accountId);
+  }
+
   /// Signs and sends a REDUCE_POSITION envelope. Always routed to a single
   /// account -- a ticket number means nothing on another terminal, so this
   /// must never be broadcast.

@@ -806,6 +806,7 @@ void OnTimer()
       g_basketTarget.Update();
       g_basketEquityTrail.Update();
       g_timeExit.Update();
+      g_symBEClose.Update();
       RunnerIsolationUpdate();      // per-grid Runner Isolation standing rule (StrategyXGrid.mqh)
       GridProfitUpdate();           // per-grid Scalp Grid profit cycle: target, give-back lock, recycle (StrategyXGrid.mqh)
       RescueHedgeUpdate();          // Rescue Hedge settlement: fill timeouts, flatten retries, terminal resync (RescueHedge.mqh)
@@ -1466,6 +1467,16 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleSetBasketEquityTrail(payload);
+   }
+   else if(type == "SET_SYMBOL_BREAKEVEN_CLOSE")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE missing payload object: ", line);
+         return;
+      }
+      HandleSetSymbolBreakevenClose(payload);
    }
    else if(type == "SCALE_OUT")
    {
@@ -3219,8 +3230,39 @@ void SendBasketStatus()
    // change -- so the widened view goes in its own fields instead, and
    // nothing existing changes meaning.
    double ourFloating = g_globalBE.ComputeTotalBasketProfit();
+
+   // Symbol Breakeven Auto-Close: only the CURRENTLY ARMED symbols, same
+   // "only what's live now" convention as positions/pendingOrders above --
+   // once a symbol fires (one-shot) or is disarmed it drops out of the very
+   // next frame rather than lingering as a stale flag. net/buffer are the
+   // EA's own LIVE numbers, computed fresh for this broadcast: the app is
+   // not guaranteed to have spread/tickValue/tickSize cached for a symbol it
+   // isn't actively watching, so mirroring this arithmetic app-side would
+   // risk silently wrong or missing distance-to-trigger display for exactly
+   // the symbol that matters -- same reasoning as rescueSlDistance's own
+   // doc comment (BasketPosition, android_app).
+   string symBECloseJson = "";
+   int symBECount = g_symBEClose.Count();
+   for(int sbi = 0; sbi < symBECount; sbi++)
+   {
+      if(!g_symBEClose.IsActiveAt(sbi))
+         continue;
+      string sbSymbol = g_symBEClose.SymbolAt(sbi);
+      double sbFlatFloor  = g_symBEClose.FlatFloorAt(sbi);
+      double sbSpreadMult = g_symBEClose.SpreadMultAt(sbi);
+      double sbPctOfPrice = g_symBEClose.PctOfPriceAt(sbi);
+      double sbNet    = ComputeSymbolFloatingProfit(sbSymbol);
+      double sbBuffer = ComputeSymbolCloseBuffer(sbSymbol, sbFlatFloor, sbSpreadMult, sbPctOfPrice);
+      if(StringLen(symBECloseJson) > 0)
+         symBECloseJson += ",";
+      symBECloseJson += StringFormat(
+         "{\"symbol\":\"%s\",\"flatFloor\":%s,\"spreadMult\":%s,\"pctOfPrice\":%s,\"net\":%s,\"buffer\":%s}",
+         JsonEscape(sbSymbol), DoubleToString(sbFlatFloor, 2), DoubleToString(sbSpreadMult, 2),
+         DoubleToString(sbPctOfPrice, 4), DoubleToString(sbNet, 2), DoubleToString(sbBuffer, 2));
+   }
+
    string payload = StringFormat(
-      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"timestamp\":%d}",
+      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"timestamp\":%d}",
       DoubleToString(ourFloating, 2),
       DoubleToString(unmanagedPnl, 2),
       DoubleToString(ourFloating + unmanagedPnl, 2),
@@ -3231,6 +3273,7 @@ void SendBasketStatus()
       positionsJson,
       pendingJson,
       pendingTruncated ? "true" : "false",
+      symBECloseJson,
       EpochMillis());
 
    SendLine(BuildEnvelope("BASKET_STATUS", payload));

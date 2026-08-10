@@ -25,6 +25,8 @@ class PairAveragesSection extends StatelessWidget {
     required this.title,
     this.onModifySide,
     this.enabled = true,
+    this.onSetSymbolBreakevenClose,
+    this.symbolBreakevenCloseStatus,
   });
 
   final List<BasketPosition> positions;
@@ -41,10 +43,28 @@ class PairAveragesSection extends StatelessWidget {
 
   final bool enabled;
 
+  /// Arms/disarms Symbol Breakeven Auto-Close for one symbol. Null hides the
+  /// control entirely -- same reasoning as [onModifySide]: hand-opened
+  /// positions get no EA write path, so the unmanaged section never passes
+  /// this.
+  final void Function(String symbol, bool enabled)? onSetSymbolBreakevenClose;
+
+  /// Live armed/net/buffer for one symbol, read straight from the EA's own
+  /// BASKET_STATUS broadcast rather than mirrored client state -- see
+  /// [SymbolBreakevenCloseStatus]'s own doc comment for why. Returns null
+  /// when the symbol isn't currently armed.
+  final SymbolBreakevenCloseStatus? Function(String symbol)? symbolBreakevenCloseStatus;
+
   @override
   Widget build(BuildContext context) {
     final averages = averagesBySymbolAndSide(positions);
     if (averages.isEmpty) return const SizedBox.shrink();
+
+    final bySymbol = <String, List<PositionSideAverage>>{};
+    for (final side in averages) {
+      bySymbol.putIfAbsent(side.symbol, () => []).add(side);
+    }
+    final symbols = bySymbol.keys.toList();
 
     final theme = Theme.of(context);
     return Card(
@@ -79,15 +99,25 @@ class PairAveragesSection extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 4),
-            for (final side in averages) ...[
-              _SideRow(
-                side: side,
-                enabled: enabled,
-                onModify: onModifySide == null
-                    ? null
-                    : () => onModifySide!(side.symbol, side.direction),
-              ),
-              if (side != averages.last) const Divider(height: 18),
+            for (final symbol in symbols) ...[
+              for (final side in bySymbol[symbol]!) ...[
+                _SideRow(
+                  side: side,
+                  enabled: enabled,
+                  onModify: onModifySide == null
+                      ? null
+                      : () => onModifySide!(side.symbol, side.direction),
+                ),
+                const SizedBox(height: 4),
+              ],
+              if (onSetSymbolBreakevenClose != null)
+                _SymbolBreakevenCloseControl(
+                  symbol: symbol,
+                  enabled: enabled,
+                  status: symbolBreakevenCloseStatus?.call(symbol),
+                  onSetArmed: (armed) => onSetSymbolBreakevenClose!(symbol, armed),
+                ),
+              if (symbol != symbols.last) const Divider(height: 18),
             ],
             const SizedBox(height: 6),
           ],
@@ -189,6 +219,88 @@ class _SideRow extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// Arm/disarm switch for Symbol Breakeven Auto-Close, sitting under both
+/// sides of one symbol -- where the average and distance to it already are.
+///
+/// v1 arms with the EA's own configured defaults only; no per-arm override
+/// fields are exposed here (see docs/USABILITY_ROADMAP.md's Phase 3
+/// deviations note). [status] is read live from BASKET_STATUS, never from
+/// local state -- see [PairAveragesSection.symbolBreakevenCloseStatus].
+class _SymbolBreakevenCloseControl extends StatelessWidget {
+  const _SymbolBreakevenCloseControl({
+    required this.symbol,
+    required this.enabled,
+    required this.status,
+    required this.onSetArmed,
+  });
+
+  final String symbol;
+  final bool enabled;
+  final SymbolBreakevenCloseStatus? status;
+  final void Function(bool armed) onSetArmed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final armed = status != null;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 2, bottom: 2),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'Breakeven auto-close',
+                      style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(width: 4),
+                    FeatureInfoIcon(
+                      title: 'Symbol breakeven auto-close',
+                      explanation:
+                          'When armed, this closes every $symbol position the moment its combined '
+                          'floating profit clears a buffer above zero -- not the instant it crosses '
+                          'zero. The buffer exists because a basket reading exactly \$0.00 can still '
+                          'settle below zero: price moves between checks, closing orders fill one at '
+                          'a time, and closing-side commission is not always fully accrued yet.\n\n'
+                          'This makes a loss on the close unlikely and bounded -- it does not '
+                          'guarantee one is impossible. A large enough gap in price can still slip '
+                          'past the buffer.\n\n'
+                          'v1 arms with this EA\'s own configured buffer settings; there is no '
+                          'per-arm override here yet.',
+                    ),
+                  ],
+                ),
+                if (armed && status != null)
+                  Text(
+                    status!.distanceToTrigger > 0
+                        ? 'Net ${status!.net.toStringAsFixed(2)} · '
+                            '${status!.distanceToTrigger.toStringAsFixed(2)} to go'
+                        : 'Net ${status!.net.toStringAsFixed(2)} · buffer cleared, closing shortly',
+                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  )
+                else
+                  Text(
+                    'Not armed',
+                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+                  ),
+              ],
+            ),
+          ),
+          Switch(
+            value: armed,
+            onChanged: enabled ? (value) => onSetArmed(value) : null,
+          ),
+        ],
+      ),
     );
   }
 }

@@ -289,6 +289,14 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
   - `SCALE_OUT` — `percent`, `(0, 100]`.
   - `SET_TIME_EXIT_RULE` — `enabled` (required) plus `maxMinutesOpen` (optional at the schema level,
     same EA-side rejection rule as the two above).
+  - `SET_SYMBOL_BREAKEVEN_CLOSE` (`setSymbolBreakevenClose.schema.ts`) — `symbol` and `enabled` are
+    required (`symbol` non-empty, unlike the whole-basket rules above which need no symbol); optional
+    `flatFloor` (`> 0`), `spreadMult` (`[0, 20]`) and `pctOfPrice` (`[0, 0.05]`) override this EA
+    build's own configured defaults for this one arming — the EA-side rejection-without-a-positive-
+    value rule from `SET_BASKET_TARGET` applies here to `flatFloor` specifically. Single-`accountId`
+    routing only, never `broadcast` — a symbol means nothing on another terminal. See
+    `mt5_ea/README.md`'s Symbol Breakeven Auto-Close section for the buffer's shape and why this is
+    scoped to one symbol rather than the whole basket.
   - `MODIFY_SL_TP` (`modifySlTp.schema.ts`) — granular TP/SL modification. `ticket`/`orderId`/`sl`/
     `tp`/`slPips`/`tpPips` are all optional at the schema level, which only enforces the envelope
     shape and that `ticket` and `orderId` are never both present (`not: { required: ["ticket",

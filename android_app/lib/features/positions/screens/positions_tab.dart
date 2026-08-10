@@ -205,6 +205,10 @@ class PositionsTab extends ConsumerWidget {
               enabled: connected,
               onModifySide: (symbol, side) =>
                   _editSideSlTp(context, ref, managedPositions, symbol, side),
+              onSetSymbolBreakevenClose: (symbol, armed) =>
+                  notifier.setSymbolBreakevenClose(symbol: symbol, enabled: armed),
+              symbolBreakevenCloseStatus: (symbol) =>
+                  state.basketStatus?.symbolBreakevenCloseFor(symbol),
             ),
             const SizedBox(height: 10),
           ],

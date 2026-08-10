@@ -35,6 +35,8 @@ void main() {
     WidgetTester tester,
     List<BasketPosition> positions, {
     void Function(String, OrderSide)? onModifySide,
+    void Function(String, bool)? onSetSymbolBreakevenClose,
+    SymbolBreakevenCloseStatus? Function(String)? symbolBreakevenCloseStatus,
   }) async {
     await tester.binding.setSurfaceSize(const Size(900, 1600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -45,6 +47,8 @@ void main() {
             positions: positions,
             title: 'Average entry per pair',
             onModifySide: onModifySide,
+            onSetSymbolBreakevenClose: onSetSymbolBreakevenClose,
+            symbolBreakevenCloseStatus: symbolBreakevenCloseStatus,
           ),
         ),
       ),
@@ -174,5 +178,65 @@ void main() {
   testWidgets('renders nothing at all when there is no usable data', (tester) async {
     await pump(tester, []);
     expect(find.byType(Card), findsNothing);
+  });
+
+  group('symbol breakeven auto-close control', () {
+    testWidgets('hidden when no handler is given', (tester) async {
+      await pump(tester, [
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0),
+      ]);
+      expect(find.text('Breakeven auto-close'), findsNothing);
+    });
+
+    testWidgets('shown once per symbol, not once per side', (tester) async {
+      await pump(
+        tester,
+        [
+          leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, ticket: 1),
+          leg(symbol: 'XAUUSD', direction: 'SELL', volume: 1.0, openPrice: 30.0, ticket: 2),
+        ],
+        onSetSymbolBreakevenClose: (_, __) {},
+      );
+      expect(find.text('Breakeven auto-close'), findsOneWidget);
+    });
+
+    testWidgets('reports not armed and toggling it on names the symbol', (tester) async {
+      final armed = <(String, bool)>[];
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
+        onSetSymbolBreakevenClose: (symbol, enabled) => armed.add((symbol, enabled)),
+      );
+
+      expect(find.text('Not armed'), findsOneWidget);
+
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+
+      expect(armed, [('XAUUSD', true)]);
+    });
+
+    testWidgets('reads armed status, net and distance live rather than from the toggle', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
+        onSetSymbolBreakevenClose: (_, __) {},
+        symbolBreakevenCloseStatus: (symbol) => symbol == 'XAUUSD'
+            ? const SymbolBreakevenCloseStatus(
+                symbol: 'XAUUSD',
+                flatFloor: 2.0,
+                spreadMult: 3.0,
+                pctOfPrice: 0.001,
+                net: 3.5,
+                buffer: 5.0,
+              )
+            : null,
+      );
+
+      final switchWidget = tester.widget<Switch>(find.byType(Switch));
+      expect(switchWidget.value, isTrue);
+      expect(find.textContaining('Net 3.50'), findsOneWidget);
+      expect(find.textContaining('1.50 to go'), findsOneWidget);
+    });
   });
 }

@@ -61,6 +61,40 @@ class ReducePositionPayload {
   Map<String, Object?> toJson() => {'ticket': ticket, 'percent': percent};
 }
 
+/// Arms/disarms Symbol Breakeven Auto-Close for ONE symbol -- contrast
+/// [SetBasketTargetPayload], which is the whole basket. Once that symbol's
+/// own floating profit clears a slippage-buffered threshold, the EA closes
+/// every position it owns on that symbol and disarms (one-shot).
+///
+/// [flatFloor]/[spreadMult]/[pctOfPrice] are optional overrides of the EA's
+/// own compiled defaults, snapshotted into the arming the moment it lands --
+/// see mt5_ea/README.md's Symbol Breakeven Auto-Close section for the
+/// buffer's shape and its honest limit: it makes closing at a loss UNLIKELY
+/// AND BOUNDED under normal conditions, not guaranteed impossible.
+class SetSymbolBreakevenClosePayload {
+  const SetSymbolBreakevenClosePayload({
+    required this.symbol,
+    required this.enabled,
+    this.flatFloor,
+    this.spreadMult,
+    this.pctOfPrice,
+  });
+
+  final String symbol;
+  final bool enabled;
+  final double? flatFloor;
+  final double? spreadMult;
+  final double? pctOfPrice;
+
+  Map<String, Object?> toJson() => {
+        'symbol': symbol,
+        'enabled': enabled,
+        if (flatFloor != null) 'flatFloor': flatFloor,
+        if (spreadMult != null) 'spreadMult': spreadMult,
+        if (pctOfPrice != null) 'pctOfPrice': pctOfPrice,
+      };
+}
+
 /// A standing rule: every position older than [maxMinutesOpen] gets
 /// force-closed on its own, independently of the basket's total profit.
 class SetTimeExitRulePayload {

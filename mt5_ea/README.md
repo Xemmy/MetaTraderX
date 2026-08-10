@@ -129,8 +129,17 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   feed the app's Scale In prefill), `sl`/`tp` are `0` when unset, `orderId` is a grid deploy's
   `deployId` for grid legs (tranche labels become `Grid-L<level>`) or a tranche group's `deployId`
   otherwise, empty for a leg not tracked in either bookkeeping table),
-  `pendingOrders`, `pendingTruncated`, `timestamp`. Like `TICK`, not schema-validated by the
-  bridge.
+  `pendingOrders`, `pendingTruncated`, `symbolBreakevenClose`, `timestamp`. Like `TICK`, not
+  schema-validated by the bridge.
+
+  `symbolBreakevenClose` is one entry per symbol currently armed for Symbol Breakeven Auto-Close
+  (empty array when none are): `{symbol, flatFloor, spreadMult, pctOfPrice, net, buffer}`. `net` and
+  `buffer` are computed fresh on every broadcast from live market data, not cached from arm time --
+  `flatFloor`/`spreadMult`/`pctOfPrice` are the slot's snapshotted shape, `net`/`buffer` are what
+  those shape parameters currently evaluate to. The app reads this rather than reconstructing the
+  buffer arithmetic itself, since it isn't guaranteed to have `SymbolInfo` cached for every symbol a
+  position exists on. An EA build older than this field simply omits the key, same "absent means
+  none" convention as `pendingOrders` above.
 
   `pendingOrders` is the EA's **working orders** — a grid's legs that haven't filled yet — as
   `{ticket, orderId, tranche, symbol, type, direction, volume, price, sl, tp, gridId?, level?,
@@ -223,6 +232,18 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   position of ours older than `maxMinutesOpen` gets force-closed on its own, independently of every
   other position's age or the basket's total profit. `maxMinutesOpen` is required and must be
   positive when `enabled: true`.
+- `SET_SYMBOL_BREAKEVEN_CLOSE` — `{ symbol, enabled, flatFloor?, spreadMult?, pctOfPrice? }`. Arms
+  or disarms a per-symbol auto-flatten rule: once that symbol's combined floating profit (see
+  `ComputeSymbolFloatingProfit`, the per-symbol sibling of `ComputeBasketFloatingProfit`) clears a
+  buffer above zero, the EA closes every position on that symbol only (`CloseAllPositionsForSymbol`,
+  never `NUKE_ALL`, which is basket-wide) and disarms itself for that symbol (one-shot — re-send to
+  arm the next time). The three optional fields override this build's `InpSymbolBreakevenClose*`
+  defaults for this one arming only, and are **snapshotted into the slot at arm time** — a later
+  change to the EA's own defaults, or to another arming, can never retroactively change what an
+  already-armed slot is watching for. `flatFloor` must be positive; `spreadMult` and `pctOfPrice` are
+  each clamped to a `const` ceiling (not an `input`, so it cannot be raised by tuning) and may be `0`
+  to disable that term. See the Basket & Execution Control Tools section below for the buffer's shape
+  and why a flat number cannot work across asset classes.
 - `MODIFY_SL_TP` — granular TP/SL modification, one-shot, three mutually exclusive scopes picked
   by which fields are present:
   - `{ ticket, sl?, tp? }` — one position, absolute price. Requires `sl` and/or `tp`.
@@ -789,18 +810,62 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
 - **Basket & Execution Control Tools** (`BasketManager.mqh`, `#include`d into `BridgeEA.mq5`):
   one-shot commands (`CANCEL_PENDINGS`, `CLOSE_ALL`, `NUKE_ALL`, `SCALE_OUT`, `MODIFY_SL_TP`) and
   standing rules evaluated on the same `OnTimer` cadence as `GlobalBreakevenManager`
-  (`SET_BASKET_TARGET`, `SET_BASKET_EQUITY_TRAIL`, `SET_TIME_EXIT_RULE`) -- see the Protocol section above for each
-  command's payload. Every one of them is scoped to `IsOurMagic()`, same as `CLOSE_POSITION` and
-  `GlobalBreakevenManager`: this EA never touches a position or pending order it doesn't own, even
-  under `NUKE_ALL`. `SET_BASKET_TARGET` and `SET_BASKET_EQUITY_TRAIL` both share the exact same
-  basket-profit calculation as `GlobalBreakevenManager` (`ComputeBasketFloatingProfit`, factored out
-  so all three agree on one number) and both flatten the whole basket via `NUKE_ALL` when triggered,
-  then disarm themselves -- re-arm via the same command for the next basket. `SET_TIME_EXIT_RULE` is
-  the one standing rule that acts per-position rather than basket-wide: it doesn't disarm itself, and
-  doesn't wait for a profit condition -- age alone triggers a close.
+  (`SET_BASKET_TARGET`, `SET_BASKET_EQUITY_TRAIL`, `SET_TIME_EXIT_RULE`, `SET_SYMBOL_BREAKEVEN_CLOSE`)
+  -- see the Protocol section above for each command's payload. Every one of them is scoped to
+  `IsOurMagic()`, same as `CLOSE_POSITION` and `GlobalBreakevenManager`: this EA never touches a
+  position or pending order it doesn't own, even under `NUKE_ALL`. `SET_BASKET_TARGET` and
+  `SET_BASKET_EQUITY_TRAIL` both share the exact same basket-profit calculation as
+  `GlobalBreakevenManager` (`ComputeBasketFloatingProfit`, factored out so all three agree on one
+  number) and both flatten the whole basket via `NUKE_ALL` when triggered, then disarm themselves --
+  re-arm via the same command for the next basket. `SET_TIME_EXIT_RULE` is the one standing rule that
+  acts per-position rather than basket-wide: it doesn't disarm itself, and doesn't wait for a profit
+  condition -- age alone triggers a close.
   `FLIP_BASKET` from the original design (reversing every position to the opposite side) is **not**
   implemented -- it needs its own SL/sizing rule for the newly-opened reversed positions that hasn't
   been specified yet, deferred until that's defined.
+
+  **Symbol Breakeven Auto-Close** (`SymbolBreakevenCloseManager`, `SET_SYMBOL_BREAKEVEN_CLOSE`) is
+  modelled on `SET_BASKET_TARGET` -- one-shot per arming, re-armed by command -- but scoped to one
+  symbol and triggered by a buffer rather than a flat target. "Close at breakeven" cannot mean
+  "close at zero": `Update()` runs off `OnTimer`, not per tick, so price moves between the check and
+  the close; the close itself submits via `OrderSendAsync`, so each leg fills separately, after
+  submission; and closing-side commission is not always fully accrued in `GetPositionCommission()`
+  until the deal settles. A basket reading exactly `$0.00` can settle below it. The buffer is what
+  makes the close land at or above zero in normal conditions:
+
+  ```
+  buffer = max(
+    flatFloor,                                        // covers unaccrued closing commission
+    Σ(spread_i * volume_i * moneyPerPrice_i) * mult,  // real cost of crossing the spread on every leg
+    Σ(openPrice_i * pct * volume_i * moneyPerPrice_i) // scale-free floor for when the quoted spread
+  )                                                   // is misleadingly tight (crypto, news)
+  ```
+
+  where `moneyPerPrice_i = SYMBOL_TRADE_TICK_VALUE / SYMBOL_TRADE_TICK_SIZE` for that leg's symbol,
+  and `spread_i` reads live `SYMBOL_ASK - SYMBOL_BID` rather than the broker's reported integer
+  `SYMBOL_SPREAD`, which some crypto/CFD symbols leave stuck at `0` -- the same reasoning as
+  `RescueFallbackHedgeSlDistance`. This `max()`-of-three-terms shape has been needed twice before in
+  this codebase: a flat "150 pips" silently meant $1.50 on gold, and a flat $15 meant nothing on
+  BTCUSDc. `InpSymbolBreakevenCloseFlatFloor` / `-SpreadMult` / `-PctOfPrice` are the EA's defaults
+  when a `SET_SYMBOL_BREAKEVEN_CLOSE` doesn't override them -- **starting points requiring demo
+  validation, not validated values**, stated plainly because this file has paid for shipping
+  unvalidated constants twice already.
+
+  **The honest limit.** This buffer makes a loss on the close *unlikely and bounded* -- it does not
+  make one *impossible*. A gap in price large enough can still slip past it; nothing here promises
+  otherwise, and the app's copy says so at the point of arming rather than only in this file.
+
+  **Invariant note.** The EA's standing rule is that a live tuning change may only ever *refuse* a
+  future action, never *close* or *open* a position. `SET_SYMBOL_BREAKEVEN_CLOSE` closes -- but so
+  does `SET_BASKET_TARGET`; both are explicitly-armed features, not tuning. What keeps the invariant
+  intact is that `flatFloor`/`spreadMult`/`pctOfPrice` are snapshotted into the slot at arm time
+  (`SymbolBreakevenCloseSlot`), the same discipline `RescueSlot` already applies to every economic
+  value it holds: changing the EA's defaults, or another symbol's arming, mid-flight can never alter
+  what an already-armed slot is watching for. The buffer's live money VALUE is still recomputed every
+  `Update()` from current market data -- freezing that too would defeat the spread/pct terms' whole
+  purpose of tracking live slippage risk. `BASKET_STATUS` reports each armed slot's live `net` and
+  `buffer` in a new `symbolBreakevenClose` array so the app never has to reconstruct this arithmetic
+  from data it may not have cached for every held symbol.
 
   **The two documented exceptions to the ownership rule** both live in `RescueHedge.mqh`, beside
   each other, and both act only on a hand-opened position the trader explicitly adopted by arming a

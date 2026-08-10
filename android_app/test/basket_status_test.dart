@@ -70,4 +70,62 @@ void main() {
       expect(payload.positions, isEmpty);
     });
   });
+
+  group('SymbolBreakevenCloseStatus.fromJson', () {
+    test('parses all fields and computes distanceToTrigger', () {
+      final status = SymbolBreakevenCloseStatus.fromJson({
+        'symbol': 'XAUUSD',
+        'flatFloor': 2.0,
+        'spreadMult': 3.0,
+        'pctOfPrice': 0.001,
+        'net': 3.5,
+        'buffer': 5.0,
+      });
+
+      expect(status.symbol, 'XAUUSD');
+      expect(status.flatFloor, 2.0);
+      expect(status.spreadMult, 3.0);
+      expect(status.pctOfPrice, 0.001);
+      expect(status.net, 3.5);
+      expect(status.buffer, 5.0);
+      expect(status.distanceToTrigger, closeTo(1.5, 1e-9));
+    });
+  });
+
+  group('BasketStatusPayload.symbolBreakevenClose', () {
+    test('parses the array from BASKET_STATUS and looks it up by symbol', () {
+      final payload = BasketStatusPayload.fromJson({
+        'totalFloatingPnl': 0.0,
+        'breakevenEnabled': false,
+        'breakevenLocked': false,
+        'symbolBreakevenClose': [
+          {
+            'symbol': 'EURUSD',
+            'flatFloor': 2.0,
+            'spreadMult': 3.0,
+            'pctOfPrice': 0.001,
+            'net': 1.0,
+            'buffer': 4.0,
+          },
+        ],
+        'timestamp': 1700000000000,
+      });
+
+      expect(payload.symbolBreakevenClose, hasLength(1));
+      expect(payload.symbolBreakevenCloseFor('EURUSD')?.buffer, 4.0);
+      expect(payload.symbolBreakevenCloseFor('XAUUSD'), isNull);
+    });
+
+    test('defaults to empty when absent, for older EA builds', () {
+      final payload = BasketStatusPayload.fromJson({
+        'totalFloatingPnl': 0.0,
+        'breakevenEnabled': false,
+        'breakevenLocked': false,
+        'timestamp': 1700000000000,
+      });
+
+      expect(payload.symbolBreakevenClose, isEmpty);
+      expect(payload.symbolBreakevenCloseFor('EURUSD'), isNull);
+    });
+  });
 }

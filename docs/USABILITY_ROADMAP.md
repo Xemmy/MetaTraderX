@@ -6,21 +6,21 @@
 > |---|---|---|
 > | 1 — Gate the PANIC button | **done** | `cf66f4c` |
 > | 2 — Per-pair weighted average entry, both sides | **done** | `61d1150` |
-> | 3 — Per-symbol breakeven auto-close | **next** | — |
-> | 4 — Price and trend alerts | not started | — |
+> | 3 — Per-symbol breakeven auto-close | **done** | `<pending>` |
+> | 4 — Price and trend alerts | **next** | — |
 > | 5 — Plain-language feedback | not started | — |
 > | 6 — Manual reconnect | not started | — |
 > | 7 — Split and scale the Positions tab | not started | — |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
-> beat: **711 Flutter tests, 422 bridge tests**, `flutter analyze` clean,
+> beat: **730 Flutter tests, 433 bridge tests**, `flutter analyze` clean,
 > `tsc --noEmit` clean. `flutter` is not on PATH — use
 > `/root/flutter-sdk/flutter/bin`. MQL5 has no compiler here; run
 > `python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` instead and
 > read that script's "KNOWN LIMITATION" note before believing a failure.
 >
-> **Deviations from this plan already made, and why** (both are deliberate,
-> not drift):
+> **Deviations from this plan already made, and why** (all deliberate, not
+> drift):
 > - Phase 2's panel is its own section above the position cards, **not** inside
 >   `_PositionGroupCard` as written below. Those cards are keyed by grid
 >   *deploy*, so two grids on one symbol would have shown two averages — which
@@ -28,6 +28,22 @@
 > - Phase 1's audit turned up a **second** unguarded control beyond PANIC:
 >   `Cancel Pendings` fired immediately. It is now confirmed, which overrides a
 >   test that had asserted the old behaviour.
+> - Phase 3's v1 app control arms with the EA's own configured buffer defaults
+>   only — no `flatFloor`/`spreadMult`/`pctOfPrice` override fields are exposed
+>   in the UI, even though the wire schema supports them. The plan's Phase 3c
+>   didn't call for overrides explicitly, and exposing three unvalidated
+>   tuning knobs before a single demo-account close has been observed would
+>   outrun what's actually been proven safe. The override path already exists
+>   end-to-end (schema, EA parsing, slot snapshotting) for whenever it's
+>   wanted — only the UI surface is deferred.
+> - Phase 3's `SET_SYMBOL_BREAKEVEN_CLOSE` control is deliberately **not
+>   optimistic**, unlike the Basket Target/Trail/Time Exit switches it sits
+>   beside. Those three's own doc comments already flag optimistic local state
+>   as a known weakness for a one-shot rule (it can keep reading "armed" after
+>   the EA has already disarmed it on its own). This one reads its armed
+>   state, live net and live buffer straight from `BASKET_STATUS`'s new
+>   `symbolBreakevenClose` array instead, at the cost of a sub-second display
+>   lag rather than a potentially indefinite stale one.
 
 ## Context
 

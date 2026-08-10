@@ -223,6 +223,63 @@ class PendingOrder {
   bool get isGridLeg => level != null && tranche.startsWith('Grid-L');
 }
 
+/// One symbol currently armed for Symbol Breakeven Auto-Close -- see
+/// mt5_ea/README.md's section of the same name.
+///
+/// Only symbols the EA currently reports as ARMED appear here: once the
+/// trigger fires (one-shot) or the trader disarms it, the entry disappears
+/// from the very next BASKET_STATUS rather than lingering as a stale
+/// "still armed" flag -- unlike Basket Target/Basket Equity Trail, which are
+/// optimistic-only on the app side and can show "armed" after they have
+/// already fired (see basket_control.dart's own doc comments).
+///
+/// [net] and [buffer] are the EA's own LIVE numbers, recomputed fresh for
+/// every broadcast. Deliberately not mirrored/recomputed app-side: that
+/// would need spread/tickValue/tickSize for the symbol, which the app is not
+/// guaranteed to have cached unless it is actively watching that symbol --
+/// same reasoning as [BasketPosition.rescueSlDistance]'s own doc comment.
+class SymbolBreakevenCloseStatus {
+  const SymbolBreakevenCloseStatus({
+    required this.symbol,
+    required this.flatFloor,
+    required this.spreadMult,
+    required this.pctOfPrice,
+    required this.net,
+    required this.buffer,
+  });
+
+  factory SymbolBreakevenCloseStatus.fromJson(Map<String, dynamic> json) {
+    return SymbolBreakevenCloseStatus(
+      symbol: json['symbol'] as String,
+      flatFloor: (json['flatFloor'] as num).toDouble(),
+      spreadMult: (json['spreadMult'] as num).toDouble(),
+      pctOfPrice: (json['pctOfPrice'] as num).toDouble(),
+      net: (json['net'] as num).toDouble(),
+      buffer: (json['buffer'] as num).toDouble(),
+    );
+  }
+
+  final String symbol;
+
+  /// The three buffer parameters as SNAPSHOTTED at arm time -- what this
+  /// symbol was actually armed with, not necessarily today's EA defaults.
+  final double flatFloor;
+  final double spreadMult;
+  final double pctOfPrice;
+
+  /// This EA's live floating profit on [symbol] (price + swap + commission).
+  final double net;
+
+  /// The live, slippage-buffered threshold [net] must reach to trigger.
+  final double buffer;
+
+  /// How much further [net] has to climb before this fires. Not clamped to
+  /// zero: once net >= buffer the EA has already closed and this symbol
+  /// drops out of the next frame, so a caller should never actually observe
+  /// a non-positive value here in practice.
+  double get distanceToTrigger => buffer - net;
+}
+
 /// Mirrors the EA's periodic BASKET_STATUS broadcast (mt5_ea/README.md):
 /// sent every second while the EA has at least one open position *or* one
 /// working order, never when it holds neither.
@@ -237,11 +294,13 @@ class BasketStatusPayload {
     this.pendingTruncated = false,
     this.unmanagedFloatingPnl,
     this.unmanagedTruncated = false,
+    this.symbolBreakevenClose = const [],
   });
 
   factory BasketStatusPayload.fromJson(Map<String, dynamic> json) {
     final positionsJson = json['positions'];
     final pendingJson = json['pendingOrders'];
+    final symBECloseJson = json['symbolBreakevenClose'];
     return BasketStatusPayload(
       totalFloatingPnl: (json['totalFloatingPnl'] as num).toDouble(),
       breakevenEnabled: json['breakevenEnabled'] as bool,
@@ -257,6 +316,13 @@ class BasketStatusPayload {
       pendingTruncated: json['pendingTruncated'] as bool? ?? false,
       unmanagedFloatingPnl: (json['unmanagedFloatingPnl'] as num?)?.toDouble(),
       unmanagedTruncated: json['unmanagedTruncated'] as bool? ?? false,
+      // Absent entirely against an EA build older than Symbol Breakeven
+      // Auto-Close -- an empty list, exactly what "nothing armed" looks like.
+      symbolBreakevenClose: symBECloseJson is List
+          ? symBECloseJson
+              .map((s) => SymbolBreakevenCloseStatus.fromJson((s as Map).cast<String, dynamic>()))
+              .toList()
+          : const [],
       timestamp: json['timestamp'] as int,
     );
   }
@@ -284,6 +350,20 @@ class BasketStatusPayload {
 
   /// True when the EA capped the unmanaged positions it reported.
   final bool unmanagedTruncated;
+
+  /// Symbols currently armed for Symbol Breakeven Auto-Close. See
+  /// [SymbolBreakevenCloseStatus] -- always empty against an EA build older
+  /// than the feature, or when nothing is armed.
+  final List<SymbolBreakevenCloseStatus> symbolBreakevenClose;
+
+  /// Looks up [symbolBreakevenClose] by symbol, or null if that symbol is
+  /// not currently armed.
+  SymbolBreakevenCloseStatus? symbolBreakevenCloseFor(String symbol) {
+    for (final status in symbolBreakevenClose) {
+      if (status.symbol == symbol) return status;
+    }
+    return null;
+  }
 
   /// Every position the EA owns and can act on.
   List<BasketPosition> get managedPositions => positions.where((p) => p.isManaged).toList();

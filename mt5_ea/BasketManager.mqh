@@ -27,6 +27,8 @@
 //   {"type":"SET_BASKET_EQUITY_TRAIL","payload":{"enabled":true,"trailMoney":30}}
 //   {"type":"SCALE_OUT","payload":{"percent":50}}
 //   {"type":"SET_TIME_EXIT_RULE","payload":{"enabled":true,"maxMinutesOpen":240}}
+//   {"type":"SET_SYMBOL_BREAKEVEN_CLOSE","payload":{"symbol":"XAUUSD","enabled":true}}
+//   {"type":"SET_SYMBOL_BREAKEVEN_CLOSE","payload":{"symbol":"XAUUSD","enabled":true,"flatFloor":2.0,"spreadMult":3.0,"pctOfPrice":0.001}}
 //   {"type":"MODIFY_SL_TP","payload":{"ticket":123456,"sl":1.2345,"tp":1.2400}}
 //   {"type":"MODIFY_SL_TP","payload":{"orderId":"abc-123","sl":1.2345}}
 //   {"type":"MODIFY_SL_TP","payload":{"slPips":20,"tpPips":40}}
@@ -57,6 +59,27 @@
 // Never touches positions on other MT5 terminals/accounts -- there is no
 // broadcast scope for this command (see vps_bridge/src/relay.ts).
 //
+// SET_SYMBOL_BREAKEVEN_CLOSE arms/disarms an auto-flatten rule scoped to ONE
+// symbol -- contrast SET_BASKET_TARGET, which is the whole basket. Once that
+// symbol's own floating profit (this EA's positions on it, price + swap +
+// commission -- ComputeSymbolFloatingProfit) clears a slippage-buffered
+// threshold (ComputeSymbolCloseBuffer, see its header), every position this
+// EA owns on that symbol closes and the rule disarms -- one-shot, same as
+// every sibling standing rule here. `flatFloor`/`spreadMult`/`pctOfPrice`
+// are optional per-arm overrides of the InpSymbolBreakevenClose* defaults,
+// SNAPSHOTTED into the arming the moment it lands (see
+// SymbolBreakevenCloseSlot's header) so a later change to those defaults can
+// never retroactively move an already-armed symbol's threshold.
+//
+// THE HONEST LIMIT, stated here because it must never be silently assumed
+// away: the buffer makes closing at a loss UNLIKELY AND BOUNDED under normal
+// conditions. It cannot GUARANTEE one never happens -- a genuine price gap
+// can still slip past it. Triggering at net >= 0 exactly would close
+// slightly negative on every single close (OnTimer runs off-tick, fills
+// happen after submit through OrderSendAsync, and closing commission is not
+// fully accrued in GetPositionCommission until the deal settles), which is
+// the actual problem this buffer solves -- not slippage insurance.
+//
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*, IsOurMagic,
 // ClosePositionAsync, ModifySlTpAsync, ResolveOrderIdForMagic, PipSize,
 // NormalizePrice, NormalizeVolume, GetFillingMode, GetPositionCommission,
@@ -78,6 +101,31 @@ input double InpBasketEquityTrailMoneyDefault   = 30.0;  // default trail distan
 input bool   InpTimeExitEnabledDefault          = false; // arm SET_TIME_EXIT_RULE at startup
 input int    InpTimeExitMaxMinutesDefault       = 240;   // default max age before force-close
 
+input group "=== Symbol Breakeven Auto-Close ==="
+// No *EnabledDefault input here, unlike the three siblings above: this rule
+// only means something once armed against a specific symbol, and there is
+// no symbol to default it onto at startup. It can only ever be armed via
+// SET_SYMBOL_BREAKEVEN_CLOSE.
+//
+// STARTING POINTS, NOT VALIDATED VALUES -- said plainly because this file
+// has shipped unvalidated constants twice before and paid for it both times
+// (InpRescueDefaultHedgeSlDistance's header tells that story in full). Test
+// on a demo account before trusting these on a live one.
+input double InpSymbolBreakevenCloseFlatFloor  = 2.00;  // account-currency floor the buffer never falls below -- covers closing commission that has not accrued yet, same reasoning as CLAUDE.md's FIBL buffer
+input double InpSymbolBreakevenCloseSpreadMult = 3.0;   // multiplier on the live cost of crossing the spread across every leg on the symbol -- dominates on wide-spread instruments (gold, indices)
+input double InpSymbolBreakevenClosePctOfPrice = 0.001; // 0.10%: a scale-free slippage floor, per leg's own entry price, for when the QUOTED spread reads misleadingly tight but real slippage is not (crypto, news)
+
+//+------------------------------------------------------------------+
+//| P&L + swap + commission for the CURRENTLY SELECTED position --   |
+//| shared by ComputeBasketFloatingProfit and ComputeSymbolFloating  |
+//| Profit below so the two can never quietly disagree on what       |
+//| "floating profit" means.                                          |
+//+------------------------------------------------------------------+
+double PositionFloatingProfitContribution(ulong ticket)
+{
+   return PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP) + GetPositionCommission(ticket);
+}
+
 //+------------------------------------------------------------------+
 //| Shared basket-wide floating profit sum (P&L + swap + commission, |
 //| every position carrying one of our magic numbers) -- used here   |
@@ -95,9 +143,30 @@ double ComputeBasketFloatingProfit()
          continue;
       if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
          continue;
-      total += PositionGetDouble(POSITION_PROFIT);
-      total += PositionGetDouble(POSITION_SWAP);
-      total += GetPositionCommission(ticket);
+      total += PositionFloatingProfitContribution(ticket);
+   }
+   return total;
+}
+
+//+------------------------------------------------------------------+
+//| Same sum as ComputeBasketFloatingProfit, narrowed to ONE symbol -- |
+//| Symbol Breakeven Auto-Close's trigger. See                        |
+//| PositionFloatingProfitContribution for why the two can't drift.   |
+//+------------------------------------------------------------------+
+double ComputeSymbolFloatingProfit(string symbol)
+{
+   double total = 0.0;
+   int totalPositions = PositionsTotal();
+   for(int i = 0; i < totalPositions; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         continue;
+      if(PositionGetString(POSITION_SYMBOL) != symbol)
+         continue;
+      total += PositionFloatingProfitContribution(ticket);
    }
    return total;
 }
@@ -142,6 +211,28 @@ int CloseAllPositions()
       if(ticket == 0)
          continue;
       if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         continue;
+      if(ClosePositionAsync(ticket))
+         closed++;
+   }
+   return closed;
+}
+
+// Same sweep as CloseAllPositions, narrowed to ONE symbol -- Symbol
+// Breakeven Auto-Close's close path. Never NukeAll(), which is basket-wide:
+// this rule's whole point is that one symbol tripping never touches another.
+int CloseAllPositionsForSymbol(string symbol)
+{
+   int closed = 0;
+   int total = PositionsTotal();
+   for(int i = 0; i < total; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         continue;
+      if(PositionGetString(POSITION_SYMBOL) != symbol)
          continue;
       if(ClosePositionAsync(ticket))
          closed++;
@@ -430,9 +521,218 @@ public:
    }
 };
 
-BasketTargetManager      g_basketTarget;
-BasketEquityTrailManager g_basketEquityTrail;
-TimeExitManager          g_timeExit;
+// Usability ceilings, not safety ones -- a larger buffer just means the rule
+// fires less readily, which is never dangerous. kSymBECloseMaxSlots IS a
+// safety-adjacent guard: a const (never an input, same rule
+// kRescueMaxConcurrentCap follows) that caps how many distinct symbols can
+// be armed at once, so a malformed/looping client cannot grow the slot
+// array without bound.
+const int    kSymBECloseMaxSlots = 100;
+const double kSymBESpreadMultMax = 20.0;
+const double kSymBEPctOfPriceMax = 0.05; // 5%
+
+//+------------------------------------------------------------------+
+//| Slippage-buffered trigger for Symbol Breakeven Auto-Close.        |
+//|                                                                    |
+//| A flat number cannot work across crypto/forex/commodities -- this  |
+//| file has learned that twice already (see                          |
+//| RescueFallbackHedgeSlDistance's header in RescueHedge.mqh): "150   |
+//| pips" silently meant $1.50 on gold, then a flat $15 meant nothing  |
+//| on BTCUSDc. This mirrors that fix's shape -- MAX of a scaling term |
+//| and a spread term -- with a THIRD term, because three different    |
+//| things dominate depending on the instrument:                       |
+//|                                                                    |
+//|   flatFloor   never lets the buffer collapse toward 0. Covers      |
+//|               closing commission that has not accrued yet.         |
+//|   spreadCost  the real cost of crossing the spread on every leg,   |
+//|               scaled by spreadMult. Dominates on wide-spread        |
+//|               instruments (gold, indices).                         |
+//|   pctCost     a scale-free percent of each leg's OWN entry price,  |
+//|               for when the QUOTED spread reads misleadingly tight  |
+//|               (crypto, news) but real slippage is not.             |
+//|                                                                    |
+//| LIVE bid/ask, not SYMBOL_SPREAD -- the same reason                 |
+//| RescueFallbackHedgeSlDistance reads live rather than the broker's  |
+//| reported integer, which some crypto/CFD symbols leave stuck at 0.  |
+//|                                                                    |
+//| spreadCost and pctCost are algebraically Σ(spread*volume_i*        |
+//| moneyPerPrice)*spreadMult and Σ(openPrice_i*volume_i*pctOfPrice*   |
+//| moneyPerPrice) respectively -- spread and moneyPerPrice are the    |
+//| SAME for every leg of one symbol at one instant, so they are       |
+//| hoisted out of the loop and multiplied once, not recomputed and    |
+//| re-summed per leg for no reason.                                    |
+//|                                                                    |
+//| Returns flatFloor -- never 0 -- when spread/tickValue/tickSize     |
+//| can't be read or there is no volume on the symbol yet, so a data   |
+//| gap can only ever make the buffer HARDER to clear, never easier.   |
+//+------------------------------------------------------------------+
+double ComputeSymbolCloseBuffer(string symbol, double flatFloor, double spreadMult, double pctOfPrice)
+{
+   double bid    = SymbolInfoDouble(symbol, SYMBOL_BID);
+   double ask    = SymbolInfoDouble(symbol, SYMBOL_ASK);
+   double spread = (ask > 0 && bid > 0) ? (ask - bid) : 0;
+
+   double tickValue    = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE);
+   double tickSize      = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE);
+   double moneyPerPrice = (tickValue > 0 && tickSize > 0) ? tickValue / tickSize : 0; // money per 1.0 price unit, per 1.0 lot
+
+   double totalVolume         = 0.0;
+   double volumeWeightedPrice = 0.0; // Sigma(openPrice_i * volume_i)
+   int total = PositionsTotal();
+   for(int i = 0; i < total; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         continue;
+      if(PositionGetString(POSITION_SYMBOL) != symbol)
+         continue;
+
+      double volume = PositionGetDouble(POSITION_VOLUME);
+      totalVolume         += volume;
+      volumeWeightedPrice += PositionGetDouble(POSITION_PRICE_OPEN) * volume;
+   }
+
+   if(totalVolume <= 0 || moneyPerPrice <= 0)
+      return flatFloor;
+
+   double spreadCost = spread * moneyPerPrice * totalVolume * spreadMult;
+   double pctCost     = volumeWeightedPrice * pctOfPrice * moneyPerPrice;
+
+   return MathMax(flatFloor, MathMax(spreadCost, pctCost));
+}
+
+//+------------------------------------------------------------------+
+//| One armed (or previously armed) symbol.                            |
+//|                                                                    |
+//| flatFloor/spreadMult/pctOfPrice are SNAPSHOTTED here at arm time,  |
+//| the same discipline RescueSlot uses for every economic value it    |
+//| carries (RescueHedge.mqh): a later change to the GLOBAL default    |
+//| inputs must never retroactively move an already-armed symbol's     |
+//| threshold. The MONEY VALUE those three parameters produce, though, |
+//| is recomputed LIVE every Update() from current spread/volume/      |
+//| openPrice -- freezing that too would defeat the entire point of    |
+//| the spread/pct terms, which exist specifically to track live       |
+//| slippage risk as it changes.                                        |
+//+------------------------------------------------------------------+
+struct SymbolBreakevenCloseSlot
+{
+   string symbol;
+   bool   active;
+   double flatFloor;
+   double spreadMult;
+   double pctOfPrice;
+};
+
+//+------------------------------------------------------------------+
+//| Per-symbol standing rule: once a symbol's own floating profit      |
+//| (this EA's positions on it only -- ComputeSymbolFloatingProfit)    |
+//| clears ComputeSymbolCloseBuffer's threshold, close every position   |
+//| this EA owns on THAT symbol -- and only that symbol, never the      |
+//| whole basket, which is what sets this apart from                    |
+//| BasketTargetManager above.                                          |
+//|                                                                    |
+//| One-shot per arming, same as every sibling standing rule in this   |
+//| file -- re-armed via SET_SYMBOL_BREAKEVEN_CLOSE for the next        |
+//| position on that symbol.                                            |
+//+------------------------------------------------------------------+
+class SymbolBreakevenCloseManager
+{
+private:
+   SymbolBreakevenCloseSlot m_slots[];
+
+   int FindSlot(string symbol) const
+   {
+      for(int i = 0; i < ArraySize(m_slots); i++)
+         if(m_slots[i].symbol == symbol)
+            return i;
+      return -1;
+   }
+
+public:
+   // Arms or disarms one symbol. Buffer parameters are the CALLER's job to
+   // resolve against EA defaults and validate -- this just stores what it is
+   // given. Returns false only when arming a NEW symbol would exceed
+   // kSymBECloseMaxSlots.
+   bool SetArmed(string symbol, bool enabled, double flatFloor, double spreadMult, double pctOfPrice)
+   {
+      int idx = FindSlot(symbol);
+      if(!enabled)
+      {
+         if(idx >= 0)
+            m_slots[idx].active = false;
+         return true;
+      }
+      if(idx < 0)
+      {
+         // Reuse a disarmed/fired slot before growing the array, same as
+         // RescueHedge's AppendRescueSlot -- a long session of arm/disarm
+         // cycles should not leak entries.
+         for(int i = 0; i < ArraySize(m_slots); i++)
+         {
+            if(!m_slots[i].active)
+            {
+               idx = i;
+               break;
+            }
+         }
+         if(idx < 0)
+         {
+            if(ArraySize(m_slots) >= kSymBECloseMaxSlots)
+               return false;
+            idx = ArraySize(m_slots);
+            ArrayResize(m_slots, idx + 1);
+         }
+         m_slots[idx].symbol = symbol;
+      }
+      m_slots[idx].active     = true;
+      m_slots[idx].flatFloor  = flatFloor;
+      m_slots[idx].spreadMult = spreadMult;
+      m_slots[idx].pctOfPrice = pctOfPrice;
+      return true;
+   }
+
+   bool IsArmed(string symbol) const
+   {
+      int idx = FindSlot(symbol);
+      return idx >= 0 && m_slots[idx].active;
+   }
+
+   // Status-reporting accessors for SendBasketStatus's symbolBreakevenClose
+   // array. Deliberately no bounds checking -- callers are expected to loop
+   // i in [0, Count()).
+   int    Count() const               { return ArraySize(m_slots); }
+   bool   IsActiveAt(int i) const     { return m_slots[i].active; }
+   string SymbolAt(int i) const       { return m_slots[i].symbol; }
+   double FlatFloorAt(int i) const    { return m_slots[i].flatFloor; }
+   double SpreadMultAt(int i) const   { return m_slots[i].spreadMult; }
+   double PctOfPriceAt(int i) const   { return m_slots[i].pctOfPrice; }
+
+   void Update()
+   {
+      for(int i = 0; i < ArraySize(m_slots); i++)
+      {
+         if(!m_slots[i].active)
+            continue;
+         string symbol = m_slots[i].symbol;
+         double buffer = ComputeSymbolCloseBuffer(symbol, m_slots[i].flatFloor, m_slots[i].spreadMult, m_slots[i].pctOfPrice);
+         double net    = ComputeSymbolFloatingProfit(symbol);
+         if(net >= buffer)
+         {
+            int closed = CloseAllPositionsForSymbol(symbol);
+            PrintFormat("BridgeEA: Symbol Breakeven Close %s hit (%.2f >= %.2f buffer) - closing %d position(s)",
+                        symbol, net, buffer, closed);
+            m_slots[i].active = false; // one-shot; re-armed via SET_SYMBOL_BREAKEVEN_CLOSE
+         }
+      }
+   }
+};
+
+BasketTargetManager        g_basketTarget;
+BasketEquityTrailManager   g_basketEquityTrail;
+TimeExitManager            g_timeExit;
+SymbolBreakevenCloseManager g_symBEClose;
 
 //+------------------------------------------------------------------+
 //| Inbound message handlers (dispatched from HandleIncomingMessage)  |
@@ -670,6 +970,71 @@ void HandleSetTimeExitRule(const string &payloadJson)
 
    g_timeExit.SetRule(enabled, (int)MathRound(maxMinutesField));
    PrintFormat("BridgeEA: Time Exit Rule %s", enabled ? StringFormat("ENABLED at %d min", (int)MathRound(maxMinutesField)) : "disabled");
+}
+
+// Arms/disarms Symbol Breakeven Auto-Close for ONE symbol. See this file's
+// header for the wire format, ComputeSymbolCloseBuffer for the buffer's
+// shape, and SymbolBreakevenCloseSlot for what "snapshotted at arm time"
+// means here.
+//
+// flatFloor/spreadMult/pctOfPrice are each optional per-arm overrides of the
+// EA's own InpSymbolBreakevenClose* defaults -- omitted means "use the
+// default", not "use 0". flatFloor is validated positive the same way every
+// sibling rule's arming value is (SET_BASKET_TARGET's targetMoney,
+// SET_TIME_EXIT_RULE's maxMinutesOpen): a 0 or negative floor would let the
+// buffer collapse toward nothing, defeating the entire reason it exists.
+void HandleSetSymbolBreakevenClose(const string &payloadJson)
+{
+   string symbol;
+   if(!JsonExtractString(payloadJson, "symbol", symbol) || StringLen(symbol) == 0)
+   {
+      Print("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE missing symbol: ", payloadJson);
+      return;
+   }
+   bool enabled;
+   if(!JsonExtractBool(payloadJson, "enabled", enabled))
+   {
+      Print("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE missing enabled flag: ", payloadJson);
+      return;
+   }
+
+   if(!enabled)
+   {
+      g_symBEClose.SetArmed(symbol, false, 0, 0, 0);
+      PrintFormat("BridgeEA: Symbol Breakeven Close %s disabled", symbol);
+      return;
+   }
+
+   double flatFloor = InpSymbolBreakevenCloseFlatFloor;
+   JsonExtractNumber(payloadJson, "flatFloor", flatFloor);
+   double spreadMult = InpSymbolBreakevenCloseSpreadMult;
+   JsonExtractNumber(payloadJson, "spreadMult", spreadMult);
+   double pctOfPrice = InpSymbolBreakevenClosePctOfPrice;
+   JsonExtractNumber(payloadJson, "pctOfPrice", pctOfPrice);
+
+   if(flatFloor <= 0)
+   {
+      PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - flatFloor must be positive: %s", symbol, payloadJson);
+      return;
+   }
+   if(spreadMult < 0 || spreadMult > kSymBESpreadMultMax)
+   {
+      PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - spreadMult outside [0, %.1f]: %s", symbol, kSymBESpreadMultMax, payloadJson);
+      return;
+   }
+   if(pctOfPrice < 0 || pctOfPrice > kSymBEPctOfPriceMax)
+   {
+      PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - pctOfPrice outside [0, %.3f]: %s", symbol, kSymBEPctOfPriceMax, payloadJson);
+      return;
+   }
+
+   if(!g_symBEClose.SetArmed(symbol, true, flatFloor, spreadMult, pctOfPrice))
+   {
+      PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - at the %d-symbol cap", symbol, kSymBECloseMaxSlots);
+      return;
+   }
+   PrintFormat("BridgeEA: Symbol Breakeven Close %s ENABLED (floor %.2f, spread x%.1f, %.3f%% of price)",
+               symbol, flatFloor, spreadMult, pctOfPrice * 100.0);
 }
 
 // Resolves the sl/tp to submit for the CURRENTLY SELECTED position (caller

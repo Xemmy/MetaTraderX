@@ -426,6 +426,24 @@ release key instead -- out of scope while distributing via GitHub Releases.
   The tune icon on each side opens the shared SL/TP sheet scoped to that side, sending
   `MODIFY_SL_TP` with `applyToAll` plus the new `direction` field. Hand-opened positions get no such
   control — every EA write path refuses them, so offering it would promise a refusal.
+- **Symbol Breakeven Auto-Close** (`SET_SYMBOL_BREAKEVEN_CLOSE`, see `mt5_ea/README.md` for the
+  buffer's shape) sits below both sides of a symbol in the same "Average entry per pair" card, since
+  that is where the average and its distance already are. A switch arms the EA's
+  `SymbolBreakevenCloseManager` for that symbol only; when armed, it closes every position on that
+  symbol the moment their combined floating profit clears a buffer above zero, not the instant it
+  crosses zero. The info icon spells out why the buffer exists (price moves between checks, closing
+  fills one leg at a time, closing-side commission is not always fully accrued) and says plainly that
+  this makes a loss on the close **unlikely and bounded, not guaranteed**. v1 arms with the EA's own
+  configured buffer settings only — there is no per-arm override field here yet.
+
+  Unlike the Basket Target/Trail/Time Exit switches below, this one is **not optimistic**: it does not
+  mirror "armed" into local state on send. Because this is a one-shot rule that can fire on its own,
+  those three switches' own doc comments already flag that pattern as a known weakness — the switch
+  can keep showing "armed" after the EA has already disarmed it. Instead, the switch's armed state and
+  its live net/distance-to-trigger come straight from `BASKET_STATUS`'s new `symbolBreakevenClose`
+  array (`BasketStatusPayload.symbolBreakevenCloseFor`), so the display can never go stale that way —
+  at the cost of a brief lag, well under one `BASKET_STATUS` interval, before a fresh arm/disarm shows
+  up. Hand-opened positions get no such control, same reasoning as the SL/TP tune icon above.
 - The Positions tab's "Emergency Actions & Basket Control" card
   (`widgets/emergency_actions_panel.dart`) sends the Basket & Execution
   Control Tools (see `mt5_ea/README.md`'s Protocol section): one-shot Cancel

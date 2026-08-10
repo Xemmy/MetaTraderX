@@ -15,6 +15,7 @@ export type MessageType =
   | "PANIC_BREAKEVEN"
   | "SET_BASKET_TARGET"
   | "SET_BASKET_EQUITY_TRAIL"
+  | "SET_SYMBOL_BREAKEVEN_CLOSE"
   | "SCALE_OUT"
   | "REDUCE_POSITION"
   | "RESCUE_HEDGE"
@@ -821,6 +822,15 @@ export interface SetBasketTargetPayload {
 export interface SetBasketEquityTrailPayload {
   enabled: boolean;
   trailMoney?: number;
+}
+
+/** Arms/disarms Symbol Breakeven Auto-Close for one symbol -- see setSymbolBreakevenClose.schema.ts. */
+export interface SetSymbolBreakevenClosePayload {
+  symbol: string;
+  enabled: boolean;
+  flatFloor?: number;
+  spreadMult?: number;
+  pctOfPrice?: number;
 }
 
 export interface ScaleOutPayload {

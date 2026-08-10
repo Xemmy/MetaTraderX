@@ -265,6 +265,38 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     return sent;
   }
 
+  /// Arms/disarms Symbol Breakeven Auto-Close for one symbol.
+  ///
+  /// Deliberately NOT optimistic, unlike [setBasketTarget]/
+  /// [setBasketEquityTrail]: this rule's status (armed, live net, live
+  /// buffer) is read straight from the EA's own BASKET_STATUS via
+  /// [BasketStatusPayload.symbolBreakevenCloseFor] rather than mirrored into
+  /// local state here. Those two siblings' own doc comments already flag the
+  /// optimistic approach as a known weakness -- a one-shot rule that fires on
+  /// its own can leave the switch showing "armed" after it already isn't.
+  /// Reading the EA's own broadcast instead means the display can never go
+  /// stale that way, at the cost of a brief lag (one BASKET_STATUS interval,
+  /// well under a second) before the UI reflects a fresh arm/disarm.
+  bool setSymbolBreakevenClose({
+    required String symbol,
+    required bool enabled,
+    double? flatFloor,
+    double? spreadMult,
+    double? pctOfPrice,
+  }) =>
+      _sendOrReportDisconnected(
+        () => _webSocketService.sendSetSymbolBreakevenClose(
+          SetSymbolBreakevenClosePayload(
+            symbol: symbol,
+            enabled: enabled,
+            flatFloor: flatFloor,
+            spreadMult: spreadMult,
+            pctOfPrice: pctOfPrice,
+          ).toJson(),
+          accountId: state.selectedAccountId,
+        ),
+      );
+
   /// One-shot: partially closes [percent] of every open position's volume.
   bool scaleOut(double percent) => _sendOrReportDisconnected(
         () => _webSocketService.sendScaleOut(ScaleOutPayload(percent: percent).toJson(), accountId: state.selectedAccountId),

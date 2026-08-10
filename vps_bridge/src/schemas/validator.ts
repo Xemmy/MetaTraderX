@@ -16,6 +16,7 @@ import { reverseAllSchema } from "./reverseAll.schema";
 import { panicBreakevenSchema } from "./panicBreakeven.schema";
 import { setBasketTargetSchema } from "./setBasketTarget.schema";
 import { setBasketEquityTrailSchema } from "./setBasketEquityTrail.schema";
+import { setSymbolBreakevenCloseSchema } from "./setSymbolBreakevenClose.schema";
 import { scaleOutSchema } from "./scaleOut.schema";
 import { reducePositionSchema } from "./reducePosition.schema";
 import { rescueHedgeSchema } from "./rescueHedge.schema";
@@ -68,6 +69,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   PANIC_BREAKEVEN: ajv.compile(panicBreakevenSchema),
   SET_BASKET_TARGET: ajv.compile(setBasketTargetSchema),
   SET_BASKET_EQUITY_TRAIL: ajv.compile(setBasketEquityTrailSchema),
+  SET_SYMBOL_BREAKEVEN_CLOSE: ajv.compile(setSymbolBreakevenCloseSchema),
   SCALE_OUT: ajv.compile(scaleOutSchema),
   REDUCE_POSITION: ajv.compile(reducePositionSchema),
   RESCUE_HEDGE: ajv.compile(rescueHedgeSchema),
