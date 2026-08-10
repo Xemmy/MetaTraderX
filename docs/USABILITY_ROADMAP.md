@@ -12,7 +12,7 @@
 > | 6 — Manual reconnect | **next** | — |
 > | 7 — Split and scale the Positions tab | not started | — |
 > | 8 — Design tokens and dual theme | **done** | `71fcbf0` |
-> | 9 — Chart primitives and equity history | **done** | `pending` |
+> | 9 — Chart primitives and equity history | **done** | `102d5e9` |
 > | 10 — Nav shell: bottom bar and centre FAB | **done** | `bf82517` |
 > | 11 — Execution tab reorganisation | **done** | `3247137` |
 > | 12 — Shared atoms and colour-literal sweep | not started | — |
