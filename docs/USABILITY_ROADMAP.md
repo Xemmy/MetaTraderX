@@ -11,7 +11,7 @@
 > | 5 — Plain-language feedback | **done** | `fde3fc6` |
 > | 6 — Manual reconnect | **next** | — |
 > | 7 — Split and scale the Positions tab | not started | — |
-> | 8 — Design tokens and dual theme | **done** | `pending` |
+> | 8 — Design tokens and dual theme | **done** | `71fcbf0` |
 > | 9 — Chart primitives and equity history | not started | — |
 > | 10 — Nav shell: bottom bar and centre FAB | not started | — |
 > | 11 — Execution tab reorganisation | not started | — |
