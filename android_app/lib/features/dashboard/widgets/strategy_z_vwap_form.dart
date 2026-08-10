@@ -199,13 +199,25 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
                 child: Text(_submitError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
               ),
             FilledButton(
-              onPressed: state.connectionStatus == WebSocketConnectionStatus.connected && !_submitting && !needsAcknowledgement
-                  ? () => _onDeployPressed(context, notifier)
-                  : null,
+              onPressed: needsAcknowledgement
+                  ? null
+                  : switch (state.connectionStatus) {
+                      WebSocketConnectionStatus.connected => _submitting ? null : () => _onDeployPressed(context, notifier),
+                      WebSocketConnectionStatus.disconnected ||
+                      WebSocketConnectionStatus.reconnecting =>
+                        notifier.reconnectNow,
+                      WebSocketConnectionStatus.connecting => null,
+                    },
               child: Text(
                 needsAcknowledgement
                     ? 'Acknowledge the warning above'
-                    : (state.connectionStatus == WebSocketConnectionStatus.connected ? 'Deploy Scalp' : 'Not connected'),
+                    : switch (state.connectionStatus) {
+                        WebSocketConnectionStatus.connected => 'Deploy Scalp',
+                        WebSocketConnectionStatus.disconnected ||
+                        WebSocketConnectionStatus.reconnecting =>
+                          'Not connected — tap to retry',
+                        WebSocketConnectionStatus.connecting => 'Connecting…',
+                      },
               ),
             ),
           ],

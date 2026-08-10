@@ -682,13 +682,25 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 child: Text(_submitError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
               ),
             FilledButton(
-              onPressed: state.connectionStatus == WebSocketConnectionStatus.connected && !_submitting && !blockedByEmptyPlan
-                  ? () => _onDeployPressed(context, notifier)
-                  : null,
+              onPressed: blockedByEmptyPlan
+                  ? null
+                  : switch (state.connectionStatus) {
+                      WebSocketConnectionStatus.connected => _submitting ? null : () => _onDeployPressed(context, notifier),
+                      WebSocketConnectionStatus.disconnected ||
+                      WebSocketConnectionStatus.reconnecting =>
+                        notifier.reconnectNow,
+                      WebSocketConnectionStatus.connecting => null,
+                    },
               child: Text(
                 blockedByEmptyPlan
                     ? 'Risk/SL ratio yields no valid levels'
-                    : (state.connectionStatus == WebSocketConnectionStatus.connected ? 'Deploy Grid' : 'Not connected'),
+                    : switch (state.connectionStatus) {
+                        WebSocketConnectionStatus.connected => 'Deploy Grid',
+                        WebSocketConnectionStatus.disconnected ||
+                        WebSocketConnectionStatus.reconnecting =>
+                          'Not connected — tap to retry',
+                        WebSocketConnectionStatus.connecting => 'Connecting…',
+                      },
               ),
             ),
           ],

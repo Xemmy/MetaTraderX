@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import '../../../core/network/connection_status.dart';
 
 class ConnectionStatusBadge extends StatelessWidget {
-  const ConnectionStatusBadge({super.key, required this.status, this.lastError});
+  const ConnectionStatusBadge({super.key, required this.status, this.lastError, this.onReconnect});
 
   final WebSocketConnectionStatus status;
 
@@ -13,6 +13,12 @@ class ConnectionStatusBadge extends StatelessWidget {
   /// otherwise there's no way to tell a TLS/cert problem apart from a
   /// wrong URL apart from a dropped connection.
   final String? lastError;
+
+  /// Skips the reconnect backoff and retries right away
+  /// ([WebSocketService.reconnectNow] via [DashboardNotifier.reconnectNow]).
+  /// Null omits the affordance entirely (e.g. a caller with no notifier in
+  /// scope) rather than showing a button that does nothing.
+  final VoidCallback? onReconnect;
 
   @override
   Widget build(BuildContext context) {
@@ -24,6 +30,11 @@ class ConnectionStatusBadge extends StatelessWidget {
     };
 
     final hasError = status != WebSocketConnectionStatus.connected && lastError != null;
+    // Retrying mid-attempt is a no-op on the service side anyway (see
+    // WebSocketService.reconnectNow), so the button is withheld rather than
+    // shown disabled or silently doing nothing.
+    final canRetry = onReconnect != null &&
+        (status == WebSocketConnectionStatus.disconnected || status == WebSocketConnectionStatus.reconnecting);
 
     final badge = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -45,13 +56,24 @@ class ConnectionStatusBadge extends StatelessWidget {
       ),
     );
 
-    if (!hasError) return badge;
-
-    return InkWell(
-      borderRadius: BorderRadius.circular(20),
-      onTap: () => _showErrorDialog(context, lastError!),
-      child: badge,
+    final row = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (hasError)
+          InkWell(borderRadius: BorderRadius.circular(20), onTap: () => _showErrorDialog(context, lastError!), child: badge)
+        else
+          badge,
+        if (canRetry)
+          IconButton(
+            icon: const Icon(Icons.refresh, size: 18),
+            tooltip: 'Retry now',
+            visualDensity: VisualDensity.compact,
+            onPressed: onReconnect,
+          ),
+      ],
     );
+
+    return row;
   }
 
   void _showErrorDialog(BuildContext context, String error) {
@@ -61,6 +83,14 @@ class ConnectionStatusBadge extends StatelessWidget {
         title: const Text('Connection error'),
         content: SingleChildScrollView(child: Text(error)),
         actions: [
+          if (onReconnect != null && status != WebSocketConnectionStatus.connected)
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                onReconnect!();
+              },
+              child: const Text('Retry now'),
+            ),
           TextButton(
             onPressed: () => Clipboard.setData(ClipboardData(text: error)),
             child: const Text('Copy'),

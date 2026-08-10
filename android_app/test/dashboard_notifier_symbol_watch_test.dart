@@ -17,6 +17,10 @@ class _FakeWebSocketService extends WebSocketService {
   final _latency = StreamController<int>.broadcast();
 
   final List<List<String>> subscribeCalls = [];
+  int reconnectNowCalls = 0;
+
+  @override
+  void reconnectNow() => reconnectNowCalls++;
 
   @override
   Stream<WebSocketConnectionStatus> get statusStream => _status.stream;
@@ -183,6 +187,20 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(notifier.state.lastOrderFeedback?.success, isFalse);
       expect(notifier.state.lastOrderFeedback?.message, 'Message was rejected: bad payload');
+    });
+  });
+
+  group('reconnectNow (Phase 6: manual reconnect affordance)', () {
+    test('is a plain passthrough to WebSocketService.reconnectNow', () async {
+      final fakeService = _FakeWebSocketService();
+      final notifier = DashboardNotifier(fakeService);
+
+      notifier.reconnectNow();
+
+      expect(fakeService.reconnectNowCalls, 1);
+
+      notifier.dispose();
+      await fakeService.disposeFake();
     });
   });
 }

@@ -80,6 +80,19 @@ class WebSocketService {
     _openConnection();
   }
 
+  /// Skips the exponential backoff and retries the connection right away.
+  /// For the trader-facing "Retry now" affordance -- otherwise a drop after
+  /// several failed attempts leaves them staring at a multi-minute wait with
+  /// no way to shorten it. No-op while a connection attempt is already in
+  /// flight (`connecting`) or after an explicit [disconnect]: this must not
+  /// override a manual disconnect the trader asked for.
+  void reconnectNow() {
+    if (_manuallyClosed || _status == WebSocketConnectionStatus.connecting) return;
+    _reconnectTimer?.cancel();
+    _reconnectDelay = AppConfig.initialReconnectDelay;
+    _openConnection();
+  }
+
   void disconnect() {
     _manuallyClosed = true;
     _reconnectTimer?.cancel();

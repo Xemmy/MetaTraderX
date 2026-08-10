@@ -347,6 +347,21 @@ release key instead -- out of scope while distributing via GitHub Releases.
   same 3s cadence as `vps_bridge`'s heartbeat, so a dead connection is
   detected automatically in both directions; on drop it reconnects with
   exponential backoff (1s up to 15s).
+- **Manual reconnect (Phase 6).** `WebSocketService.reconnectNow()` skips
+  the backoff and retries immediately -- for a trader who doesn't want to
+  wait out a multi-second delay after fixing whatever dropped the
+  connection (Wi-Fi flip, VPS restart, wrong URL just corrected in Setup).
+  No-op while a connection attempt is already in flight, so tapping it
+  mid-retry does nothing rather than restarting the attempt. Exposed as
+  `DashboardNotifier.reconnectNow()`, a plain passthrough. Surfaced two
+  places:
+  - `ConnectionStatusBadge` (Dashboard tab): a refresh icon next to the
+    badge whenever disconnected or already retrying, and a "Retry now"
+    action in the connection-error dialog.
+  - The Strategy X Grid and Z VWAP deploy forms' submit button, which used
+    to go dead with a static "Not connected" label while offline. It's now
+    live: tapping it while disconnected calls `reconnectNow()` instead of
+    doing nothing, labelled "Not connected — tap to retry".
 - `RiskCalculator` and `TrancheSplitter` are pure functions with no Flutter
   dependency — safe to unit test and reuse from the auto-strategy engine
   later.

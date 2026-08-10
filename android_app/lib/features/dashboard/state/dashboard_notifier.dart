@@ -214,6 +214,12 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     return sent;
   }
 
+  /// Skips the reconnect backoff and retries the WSS connection right away.
+  /// Plain passthrough -- [WebSocketService.reconnectNow] already no-ops
+  /// while an attempt is in flight, so there is nothing for the notifier to
+  /// gate here.
+  void reconnectNow() => _webSocketService.reconnectNow();
+
   /// Cancels every pending order this EA owns. Returns false without
   /// sending if there is no live connection.
   bool cancelPendings() =>

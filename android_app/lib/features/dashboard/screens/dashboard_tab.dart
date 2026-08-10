@@ -44,7 +44,11 @@ class DashboardTab extends ConsumerWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              ConnectionStatusBadge(status: state.connectionStatus, lastError: state.lastConnectionError),
+              ConnectionStatusBadge(
+                status: state.connectionStatus,
+                lastError: state.lastConnectionError,
+                onReconnect: notifier.reconnectNow,
+              ),
               if (flags.showNetworkLatency)
                 Text(
                   state.latencyMs == null ? 'Latency: -- ms' : 'Latency: ${state.latencyMs} ms',

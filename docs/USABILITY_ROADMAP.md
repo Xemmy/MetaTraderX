@@ -9,7 +9,7 @@
 > | 3 — Per-symbol breakeven auto-close | **done** | `c047571` |
 > | 4 — Price and trend alerts | **done** | `df96327` |
 > | 5 — Plain-language feedback | **done** | `fde3fc6` |
-> | 6 — Manual reconnect | **next** | — |
+> | 6 — Manual reconnect | **done** | `pending` |
 > | 7 — Split and scale the Positions tab | not started | — |
 > | 8 — Design tokens and dual theme | **done** | `71fcbf0` |
 > | 9 — Chart primitives and equity history | **done** | `102d5e9` |
@@ -22,7 +22,7 @@
 > | 15 — Design docs and React reference | **done** | `44e2a86` |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
-> beat: **755 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
+> beat: **841 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
 > `tsc --noEmit` clean. `flutter` is not on PATH — use
 > `/root/flutter-sdk/flutter/bin`. MQL5 has no compiler here; run
 > `python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` instead and

@@ -51,4 +51,74 @@ void main() {
 
     expect(find.text('Connection error'), findsNothing);
   });
+
+  testWidgets('no retry affordance when connected, even with onReconnect wired', (tester) async {
+    var called = 0;
+    await tester.pumpWidget(
+      pumpable(
+        ConnectionStatusBadge(status: WebSocketConnectionStatus.connected, onReconnect: () => called++),
+      ),
+    );
+
+    expect(find.byIcon(Icons.refresh), findsNothing);
+    expect(called, 0);
+  });
+
+  testWidgets('no retry affordance while connecting -- reconnectNow would no-op anyway', (tester) async {
+    await tester.pumpWidget(
+      pumpable(
+        ConnectionStatusBadge(status: WebSocketConnectionStatus.connecting, onReconnect: () {}),
+      ),
+    );
+
+    expect(find.byIcon(Icons.refresh), findsNothing);
+  });
+
+  testWidgets('no retry affordance when disconnected with onReconnect omitted', (tester) async {
+    await tester.pumpWidget(
+      pumpable(
+        const ConnectionStatusBadge(status: WebSocketConnectionStatus.disconnected),
+      ),
+    );
+
+    expect(find.byIcon(Icons.refresh), findsNothing);
+  });
+
+  testWidgets('tapping the retry icon while disconnected fires onReconnect', (tester) async {
+    var called = 0;
+    await tester.pumpWidget(
+      pumpable(
+        ConnectionStatusBadge(status: WebSocketConnectionStatus.disconnected, onReconnect: () => called++),
+      ),
+    );
+
+    expect(find.byIcon(Icons.refresh), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.refresh));
+    await tester.pumpAndSettle();
+
+    expect(called, 1);
+  });
+
+  testWidgets('the error dialog offers Retry now while disconnected and fires onReconnect', (tester) async {
+    var called = 0;
+    await tester.pumpWidget(
+      pumpable(
+        ConnectionStatusBadge(
+          status: WebSocketConnectionStatus.disconnected,
+          lastError: 'SocketException: Connection refused',
+          onReconnect: () => called++,
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Disconnected'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Retry now'), findsOneWidget);
+    await tester.tap(find.text('Retry now'));
+    await tester.pumpAndSettle();
+
+    expect(called, 1);
+    expect(find.text('Connection error'), findsNothing);
+  });
 }
