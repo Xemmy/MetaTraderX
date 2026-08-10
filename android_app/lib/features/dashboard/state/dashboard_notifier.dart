@@ -902,6 +902,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
             return s.copyWith(
               balance: info.balance,
               equity: info.equity,
+              // The only place a curve can come from: nothing on the wire
+              // carries equity history, so it is accumulated here as
+              // readings arrive. Bounded and session-local -- see
+              // EquityHistory.
+              equityHistory: s.equityHistory.append(info.equity, DateTime.now().millisecondsSinceEpoch),
               spread: info.spread,
               currency: info.currency,
               symbolInfo: chartSymbolInfo,

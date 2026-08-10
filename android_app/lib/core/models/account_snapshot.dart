@@ -4,6 +4,7 @@ import 'broker_profile.dart';
 import 'broker_symbol.dart';
 import 'ea_config.dart';
 import 'emergency_halt.dart';
+import 'equity_history.dart';
 import 'grid_cycle.dart';
 import 'market_regime.dart';
 import 'mtf_structure.dart';
@@ -39,6 +40,7 @@ class AccountSnapshot {
     this.ticksBySymbol = const {},
     this.recentTradeUpdates = const [],
     this.recentGridCycles = const [],
+    this.equityHistory = EquityHistory.empty,
     this.basketStatus,
     this.globalBreakevenEnabled = false,
     this.basketTargetEnabled = false,
@@ -186,6 +188,10 @@ class AccountSnapshot {
   /// what it banked, and whether another cycle follows.
   final List<GridCycle> recentGridCycles;
 
+  /// Session-local equity readings for the dashboard's curve. Bounded and
+  /// never persisted -- see [EquityHistory].
+  final EquityHistory equityHistory;
+
   final BasketStatusPayload? basketStatus;
   final bool globalBreakevenEnabled;
   final bool basketTargetEnabled;
@@ -310,6 +316,7 @@ class AccountSnapshot {
     Map<String, TickPayload>? ticksBySymbol,
     List<TradeUpdatePayload>? recentTradeUpdates,
     List<GridCycle>? recentGridCycles,
+    EquityHistory? equityHistory,
     BasketStatusPayload? basketStatus,
     bool? globalBreakevenEnabled,
     bool? basketTargetEnabled,
@@ -351,6 +358,7 @@ class AccountSnapshot {
       ticksBySymbol: ticksBySymbol ?? this.ticksBySymbol,
       recentTradeUpdates: recentTradeUpdates ?? this.recentTradeUpdates,
       recentGridCycles: recentGridCycles ?? this.recentGridCycles,
+      equityHistory: equityHistory ?? this.equityHistory,
       basketStatus: basketStatus ?? this.basketStatus,
       globalBreakevenEnabled: globalBreakevenEnabled ?? this.globalBreakevenEnabled,
       basketTargetEnabled: basketTargetEnabled ?? this.basketTargetEnabled,

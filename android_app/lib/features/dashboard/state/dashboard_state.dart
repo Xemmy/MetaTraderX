@@ -4,6 +4,7 @@ import '../../../core/models/broker_profile.dart';
 import '../../../core/models/broker_symbol.dart';
 import '../../../core/models/ea_config.dart';
 import '../../../core/models/emergency_halt.dart';
+import '../../../core/models/equity_history.dart';
 import '../../../core/models/grid_cycle.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/models/mtf_structure.dart';
@@ -212,6 +213,10 @@ class DashboardState {
     if (recommendation.symbol.trim().toUpperCase() != symbol.trim().toUpperCase()) return null;
     return recommendation.risk.remainingDrawdownPercent;
   }
+
+  /// Session-local equity readings for the currently selected account,
+  /// backing the Dashboard's curve. See [AccountSnapshot.equityHistory].
+  EquityHistory get equityHistory => _selected.equityHistory;
 
   /// Bridge-computed per-symbol exposure for the currently selected account.
   /// See [AccountSnapshot.exposureBySymbol].

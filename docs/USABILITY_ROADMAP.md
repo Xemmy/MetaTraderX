@@ -12,7 +12,7 @@
 > | 6 — Manual reconnect | **next** | — |
 > | 7 — Split and scale the Positions tab | not started | — |
 > | 8 — Design tokens and dual theme | **done** | `71fcbf0` |
-> | 9 — Chart primitives and equity history | not started | — |
+> | 9 — Chart primitives and equity history | **done** | `pending` |
 > | 10 — Nav shell: bottom bar and centre FAB | **done** | `bf82517` |
 > | 11 — Execution tab reorganisation | **done** | `3247137` |
 > | 12 — Shared atoms and colour-literal sweep | not started | — |
@@ -470,7 +470,7 @@ itself needs a theme. Surfaced as an Appearance section in Settings.
 
 ---
 
-## Phase 9 — Chart primitives and equity history (app)
+## Phase 9 — Chart primitives and equity history (app) — **done**
 
 New `lib/widgets/charts/`, each painter's geometry in a **pure separately-tested function** — the
 convention `grid_calculator.dart`, `price_axis_mapper.dart`, `position_average_calculator.dart` and
@@ -489,7 +489,7 @@ for (zero goldens, no `flutter_test_config.dart`), and a transitive break would 
 `android-apk.yml`'s release APK+AAB build, not just a test.
 
 **Nothing retains an equity time series today** — `BasketStatusPayload` is a snapshot. Add
-`lib/features/dashboard/state/equity_history.dart`, an immutable ring buffer (~120 samples, mirroring
+`lib/core/models/equity_history.dart`, an immutable ring buffer (~120 samples, mirroring
 `AccountSnapshot`'s existing 50/20 caps), appended per account in the `ACCOUNT_INFO` handler at
 `dashboard_notifier.dart:904`. **Session-local, not persisted, no wire change** — the UI must say so
 rather than implying deeper history.
