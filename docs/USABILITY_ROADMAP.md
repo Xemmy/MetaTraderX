@@ -18,7 +18,7 @@
 > | 12 — Shared atoms and colour-literal sweep | not started | — |
 > | 13 — Dashboard and Analytics redesign | not started | — |
 > | 14 — AI Assistant screen | not started | — |
-> | 15 — Design docs and React reference | not started | — |
+> | 15 — Design docs and React reference | **done** | `pending` |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **755 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
@@ -625,7 +625,7 @@ Alert-driven nudges gated by `showAlerts`.
 
 ---
 
-## Phase 15 — Design docs and React reference
+## Phase 15 — Design docs and React reference — **done**
 
 `docs/DESIGN_SYSTEM.md` (token table, light/dark comparison, five screen breakdowns) and
 `docs/design/metatraderx_dashboard_reference.jsx` + `docs/design/README.md`.

@@ -16,6 +16,7 @@ Android app  <--WSS/TLS + HMAC-SHA256-->  vps_bridge  <--TCP (loopback, newline-
 | `vps_bridge/` | Node.js/TypeScript relay: WSS ↔ TCP, HMAC verification, heartbeats | [vps_bridge/README.md](vps_bridge/README.md) |
 | `android_app/` | Flutter dashboard: account setup, risk presets, tranche preview | [android_app/README.md](android_app/README.md) |
 | `docs/` | Strategy playbook: what each strategy's evidence base is, how to deploy and backtest it, and what to expect | [docs/STRATEGY_PLAYBOOK.md](docs/STRATEGY_PLAYBOOK.md) |
+| `docs/design/` | Design system: the dual-theme token architecture, the five-screen breakdown, and a React reference you can open and flip between light and dark | [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) |
 
 ## Setup, step by step
 

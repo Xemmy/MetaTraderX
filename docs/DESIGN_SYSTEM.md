@@ -1,0 +1,213 @@
+# MetaTraderX design system
+
+A data-dense trading client that has to stay readable at a glance, in a car
+park in daylight and in bed at midnight. Hence: two themes, both first-class,
+built from one set of semantic tokens.
+
+- **Implementation:** `android_app/lib/core/theme/`
+- **Visual reference:** [`design/metatraderx_dashboard_reference.jsx`](design/metatraderx_dashboard_reference.jsx) — React + Tailwind, with a working theme toggle
+- **Rollout plan:** Phases 8–15 in [`USABILITY_ROADMAP.md`](USABILITY_ROADMAP.md)
+
+---
+
+## 1. Token architecture
+
+### Colour
+
+Every colour is named for **what it means**, never for what it looks like.
+There is no `grey800` or `amber`; there is `surfaceRaised` and `brand`. That is
+what lets one call site serve both themes.
+
+| Token | Dark | Light | Used for |
+|---|---|---|---|
+| `background` | `#0A0B10` | `#F6F8FA` | Scaffold ground. Deep obsidian / soft neutral — never pure white, because white cards need something to sit on |
+| `surface` | `#141620` | `#FFFFFF` | Cards, panels |
+| `surfaceRaised` | `#1C1F2E` | `#FFFFFF` | Nested surfaces, pressed states, chart tracks |
+| `border` | `#2A2E42` | `#E2E8F0` | The 1px hairline on every container |
+| `textPrimary` | `#FFFFFF` | `#0F172A` | Figures, titles. Deep slate rather than black in light mode |
+| `textSecondary` | `#8E95A5` | `#64748B` | Labels, units, captions |
+| `brand` | `#F59E0B` | `#D97706` | FAB, active nav item, primary CTA, AI accent |
+| `positive` | `#10B981` | `#0D9488` | Profit, connected, armed, completed |
+| `negative` | `#F43F5E` | `#E11D48` | Loss, drawdown limits, warnings, PANIC |
+
+**Why the accents differ per theme.** `#F59E0B` on white fails contrast; the
+light variants are each a step darker so the *same meaning* stays equally
+legible on the opposite ground. The three accents keep their hue across themes
+— amber stays amber — so the vocabulary is learned once.
+
+### Elevation: the one thing that genuinely inverts
+
+| | Dark | Light |
+|---|---|---|
+| Card separation | 1px `border`, **no shadow** | soft shadow `0 1px 3px rgba(15,23,42,.08)` + 1px `border` |
+| `surfaceRaised` vs `surface` | a lighter fill | **identical** — the shadow does the work |
+
+A shadow on an obsidian ground is invisible, and a lighter-fill "raised" card
+on white just looks dirty. `AppTokens.cardShadow` returns an empty list in dark
+mode, so this is one branch in one place rather than a decision at every card.
+
+### Derived colour
+
+| Helper | Dark | Light | Purpose |
+|---|---|---|---|
+| `fillOf(accent)` | accent @ 12% | accent @ 8% | The design's "low-opacity container fills" |
+| `strokeOf(accent)` | accent @ 38% | accent @ 28% | The border matching a `fillOf` fill |
+| `glow(accent)` | accent @ 45%, blur 24 | accent @ 28%, blur 16 | The FAB's halo |
+
+Light tints more weakly on purpose: the same alpha reads far louder over white
+than over obsidian.
+
+### `pnl(value)` — the one that matters
+
+```dart
+Color pnl(num value) {
+  if (value > 0) return positive;
+  if (value < 0) return negative;
+  return textSecondary;
+}
+```
+
+This replaced 39 hand-written `Colors.green.shade600` / `Colors.red.shade600`
+decisions across 14 files. **Exactly zero resolves to `textSecondary`, not
+green** — a basket sitting flat is not a winning one, and painting it as profit
+overstates it.
+
+### Scales
+
+Brightness-invariant, so they are plain `const` rather than theme lookups —
+which also keeps `const SizedBox(...)` intact at ~200 call sites.
+
+| Scale | Values |
+|---|---|
+| Spacing | 4 · 8 · 12 · 16 · 20 · 24 · 32 (16 is the page/card default) |
+| Radius | `sm` 12 (chips, inputs) · `md` 16 (cards) · `lg` 20 (hero, sheets) · `pill` 999 |
+| Stroke | `hairline` 1 · `emphasis` 1.5 (focus, selection) |
+| Type | display 28/600 · title 20/600 · subtitle 16/600 · body 14/400 · label 12/500 |
+| Motion | theme switch 220ms · tab slide 250ms |
+
+**All numeric text uses `FontFeature.tabularFigures()`.** Proportional digits
+change width as they change value, so a live P&L re-flows on every tick and the
+decimal point wanders. In a screen full of ticking money that is not cosmetic.
+
+### How a widget reads a token
+
+```dart
+Text(signed(pnl), style: TextStyle(color: context.tokens.pnl(pnl)))
+```
+
+Colours are a `ThemeExtension<AppTokens>` rather than statics behind an
+`isDark` flag, because six widgets already recomputed brightness and branched
+by hand — the extension resolves it once — and because `lerp` makes the theme
+switch animate rather than snap.
+
+`context.tokens` falls back to the dark palette when no extension is
+registered, so a widget pumped bare in a test still renders.
+
+---
+
+## 2. Screens
+
+Five destinations. The centre one is a docked, glowing FAB rather than a bar
+item: **Execution is the only place in the nav that can open a position**, and
+elevating it says so.
+
+```
+  Dashboard(0)   Positions(2)   ( FAB → Execution(1) )   Analytics(3)   Assistant(4)
+```
+
+Visual order deliberately differs from index order — the constants in
+`selected_tab_provider.dart` are unchanged, so nothing that jumps between tabs
+had to be renumbered. Settings left the bar for an AppBar gear icon, which is
+how `README.md` already told people to reconfigure.
+
+The four non-centre items keep visible text labels. Icon-only bars assume you
+recognise the glyphs, and the widget tests tap these by label.
+
+### Dashboard — "am I okay?"
+
+Answerable in one glance, without scrolling.
+
+1. Connection pill + latency
+2. Account hub rail — one card per connected MT5 terminal
+3. **Hero:** equity, floating P&L in `pnl()` colour, gradient equity sparkline
+4. **Concentric rings:** drawdown used vs the 20% ceiling (outer), margin level
+   (inner), headroom % in the middle
+5. **Segmented bar:** exposure by symbol, from `SymbolExposureEntry`
+6. Inline AI nudge card
+7. Top 3 positions by `|floatingPnl|`
+8. Global Basket Breakeven / Auto-Strategy switches
+
+The equity series is session-local and the UI says so, rather than implying
+history the app does not keep.
+
+### Positions — the list
+
+The most safety-critical screen, and the one that has to scale to dozens of
+legs. Search / filter / sort header; grouping by `orderId` preserved;
+swipe-to-close preserved; per-pair weighted-average panel; all ten confirmation
+dialogs preserved. Managed and hand-opened legs stay visually distinct — the EA
+does not own the latter, and no bulk action touches them.
+
+### Execution — the ticket
+
+Reads as one linear decision, top to bottom:
+
+```
+symbol · price
+⟨ Manual │ Grid │ Scalping ⟩     ← strategy, first
+⟨   Buy   │   Sell   ⟩           ← direction, before any field
+quick fill: [0.5%] [1%] [2%] […] ← direction-aware
+size · stop loss · risk preview  ← essentials only
+▸ Advanced  TP · comment · copier
+[        BUY 2338.12        ]    ← one action, stating itself
+```
+
+Three things this fixes. The tab used to hold **two ways to open a position**,
+the second buried in a collapsed "Advanced Parameters" panel. It had **two
+unrelated controls both called "Strategy"**. And direction was chosen **last**,
+which forced a typed SL/TP price to *infer* which side you meant — and silently
+mirror itself if you then pressed the other button.
+
+**Stop Loss is not optional and does not go under Advanced.** The bridge and
+the EA each independently reject an order without one.
+
+### Analytics — "what has been happening?"
+
+Full-width gradient equity curve; grid-cycle win rate as rings; per-symbol
+performance as segmented bars; regime timeline. Structure Map entry stays
+behind its visibility flag.
+
+### AI Assistant — "explain it to me"
+
+Conversational column with pre-set query pills: *Where's my drawdown? · What's
+XAUUSD costing me? · Is this a trending market? · What's my biggest exposure?*
+
+**Deterministic and fully on-device.** It composes answers from data the app
+already receives — `StrategyRecommendation`, `MarketRegime`,
+`RecommendationRiskBudget`, `BasketStatusPayload`, `SymbolExposureEntry`. No
+LLM, no network call, no new secret or endpoint. It is **read-only**: it never
+places, modifies or closes a trade. The copy says what it is rather than
+implying a model.
+
+---
+
+## 3. Rules
+
+1. **Hex literals live in `app_colors.dart` and nowhere else** in `lib/`.
+   Enforced by `test/no_raw_colors_test.dart`. One documented exemption:
+   `tradingview_chart_screen.dart`'s `#131722` matches TradingView's own canvas
+   and prevents a flash on load.
+2. **P&L colour comes from `tokens.pnl()`**, never a hand-picked swatch.
+3. **Every new UI block honours its `FeatureFlags` visibility flag.** A block
+   with no flag is a Dynamic Visibility Engine regression that no test catches.
+4. **Money, prices and percentages use tabular figures.**
+5. **Destructive actions confirm and name their blast radius** — counts and
+   live P&L, not a generic "are you sure?". PANIC is the exception that proves
+   it: it confirms, but stays enabled even when the last reading says nothing
+   is open, because refusing to fire on a stale zero is the exact failure a
+   panic button exists to avoid.
+6. **Copy states limits honestly.** "A hedge does not reduce a loss — it
+   freezes it" is the register. Never promise a guarantee the system cannot
+   keep.
+7. **Check both themes.** Dark is primary, light is not an afterthought — it
+   was one for the app's whole history before this system, and it showed.
