@@ -2,8 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/account_snapshot.dart';
+import '../../../core/models/market_regime.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/app_typography.dart';
+import '../../../core/theme/theme_context.dart';
+import '../../../widgets/charts/gradient_line_chart.dart';
+import '../../../widgets/charts/ring_progress_chart.dart';
+import '../../../widgets/charts/segmented_bar_chart.dart';
+import '../state/dashboard_state.dart';
 import '../providers/dashboard_providers.dart';
 import '../widgets/broker_profile_badge.dart';
 import '../widgets/connection_status_badge.dart';
@@ -53,14 +61,22 @@ class DashboardTab extends ConsumerWidget {
             onSelected: notifier.selectAccount,
           ),
           const SizedBox(height: 24),
+          _EquityHero(state: state),
+          const SizedBox(height: 12),
+          _RiskRings(state: state),
+          if (flags.showAlerts) ...[
+            const SizedBox(height: 12),
+            _SmartNudge(state: state),
+          ],
+          const SizedBox(height: 12),
+          _ExposureCard(state: state),
+          const SizedBox(height: 12),
           LiveMetricsPanel(
             balance: state.balance,
             equity: state.equity,
             spread: state.spread,
             currency: state.currency,
           ),
-          const SizedBox(height: 12),
-          _MarginLevelTile(marginLevel: state.marginLevelEstimate),
           const SizedBox(height: 24),
           _SectionCard(
             title: 'Account Profile',
@@ -253,24 +269,302 @@ class _AccountCardRow extends StatelessWidget {
   }
 }
 
-class _MarginLevelTile extends StatelessWidget {
-  const _MarginLevelTile({required this.marginLevel});
+/// Equity, the account's floating P&L, and the shape of the session.
+///
+/// The hero because it is the question the tab exists to answer: am I okay?
+/// Floating P&L is [BasketStatusPayload.accountFloatingPnl] -- every leg,
+/// managed and hand-opened -- because a trader's exposure does not care which
+/// magic number opened a position.
+class _EquityHero extends StatelessWidget {
+  const _EquityHero({required this.state});
 
-  final double? marginLevel;
+  final DashboardState state;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('Margin Level', style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.outline)),
-            Text(marginLevel == null ? '--' : '${marginLevel!.toStringAsFixed(1)}%', style: theme.textTheme.titleMedium),
+    final tokens = context.tokens;
+    final equity = state.equity;
+    final pnl = state.basketStatus?.accountFloatingPnl;
+    final history = state.equityHistory;
+
+    return Container(
+      padding: AppSpacing.cardPadding,
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        border: Border.all(color: tokens.border),
+        borderRadius: AppRadius.heroShape,
+        boxShadow: tokens.cardShadow,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('EQUITY', style: context.text.labelSmall),
+          const SizedBox(height: 2),
+          Text(
+            equity == null ? '--' : '${equity.toStringAsFixed(2)} ${state.currency ?? ''}'.trim(),
+            style: context.text.displaySmall,
+          ),
+          if (pnl != null) ...[
+            const SizedBox(height: 2),
+            Row(
+              children: [
+                Text(
+                  '${pnl >= 0 ? '+' : ''}${pnl.toStringAsFixed(2)}',
+                  style: context.text.titleSmall?.copyWith(
+                    color: tokens.pnl(pnl),
+                    fontFeatures: AppTypography.numericFeatures,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Text('floating · all legs', style: context.text.labelMedium),
+              ],
+            ),
           ],
+          if (history.values.length >= 2) ...[
+            AppSpacing.gapMd,
+            GradientLineChart(
+              values: history.values,
+              // Coloured by the direction of the whole retained window, not
+              // by the latest tick -- the curve is about the session.
+              color: tokens.pnl(history.change ?? 0),
+            ),
+            const SizedBox(height: 2),
+            Text('This session only — not stored between launches.', style: context.text.labelSmall),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Drawdown against its ceiling, and margin level, as concentric rings.
+///
+/// Both are "proportion of a limit consumed" readings, which is exactly what
+/// a ring says at a glance and a bare number does not.
+class _RiskRings extends StatelessWidget {
+  const _RiskRings({required this.state});
+
+  final DashboardState state;
+
+  /// Margin level has no ceiling, so the ring needs an arbitrary full-scale.
+  /// 1000% is comfortably healthy on every broker this app talks to, so the
+  /// ring reads "full" whenever there is nothing to worry about and only
+  /// starts emptying as things tighten.
+  static const double _marginFullScale = 1000;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final risk = state.strategyRecommendation?.risk;
+    final max = risk?.maxAccountDrawdownPercent;
+    final used = risk?.usedDrawdownPercent;
+    final margin = state.marginLevelEstimate;
+
+    final proportion = (max == null || used == null || max <= 0) ? 0.0 : used / max;
+    final drawdownColor = proportion >= 0.75
+        ? tokens.negative
+        : proportion >= 0.5
+            ? tokens.brand
+            : tokens.positive;
+
+    return Container(
+      padding: AppSpacing.cardPadding,
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        border: Border.all(color: tokens.border),
+        borderRadius: AppRadius.cardShape,
+        boxShadow: tokens.cardShadow,
+      ),
+      child: Row(
+        children: [
+          RingProgressChart(
+            size: 132,
+            stroke: 10,
+            rings: [
+              RingSpec(
+                value: used ?? 0,
+                max: max ?? 20,
+                color: drawdownColor,
+                label: 'Drawdown used',
+              ),
+              RingSpec(
+                value: margin ?? 0,
+                max: _marginFullScale,
+                color: tokens.positive,
+                label: 'Margin level',
+              ),
+            ],
+            center: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  (max == null || used == null) ? '--' : '${(max - used).toStringAsFixed(1)}%',
+                  style: context.text.titleLarge?.copyWith(fontFeatures: AppTypography.numericFeatures),
+                ),
+                Text('headroom', style: context.text.labelSmall),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpacing.lg),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _RingLegend(
+                  label: 'DRAWDOWN USED',
+                  value: (used == null || max == null)
+                      ? '--'
+                      : '${used.toStringAsFixed(1)}% of ${max.toStringAsFixed(0)}%',
+                  color: drawdownColor,
+                ),
+                AppSpacing.gapMd,
+                _RingLegend(
+                  label: 'MARGIN LEVEL',
+                  value: margin == null ? '--' : '${margin.toStringAsFixed(0)}%',
+                  color: tokens.positive,
+                ),
+                AppSpacing.gapMd,
+                _RingLegend(
+                  label: 'BALANCE',
+                  value: state.balance == null ? '--' : state.balance!.toStringAsFixed(2),
+                  color: tokens.textSecondary,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RingLegend extends StatelessWidget {
+  const _RingLegend({required this.label, required this.value, required this.color});
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: context.text.labelSmall),
+        Text(
+          value,
+          style: context.text.titleSmall?.copyWith(
+            color: color,
+            fontFeatures: AppTypography.numericFeatures,
+          ),
         ),
+      ],
+    );
+  }
+}
+
+/// How the account's risk is spread across symbols.
+class _ExposureCard extends StatelessWidget {
+  const _ExposureCard({required this.state});
+
+  final DashboardState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final entries = state.exposureBySymbol.values.toList();
+
+    return Container(
+      padding: AppSpacing.cardPadding,
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        border: Border.all(color: tokens.border),
+        borderRadius: AppRadius.cardShape,
+        boxShadow: tokens.cardShadow,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('EXPOSURE BY SYMBOL', style: context.text.labelSmall),
+              if (entries.isNotEmpty)
+                Text(
+                  '${entries.fold<double>(0, (s, e) => s + e.activeRiskUsd).toStringAsFixed(0)} at risk',
+                  style: context.text.labelMedium,
+                ),
+            ],
+          ),
+          AppSpacing.gapMd,
+          if (entries.isEmpty)
+            Text('Nothing open on any symbol.', style: context.text.bodySmall)
+          else
+            SegmentedBarChart(
+              // Proportioned by money at risk, but labelled with lots: risk
+              // is what the bar is comparing, lots is what the trader
+              // recognises the position by.
+              segments: [for (final e in entries) (label: e.symbol, value: e.activeRiskUsd)],
+              trailingOf: (segment) {
+                final match = entries.where((e) => e.symbol == segment.label);
+                if (match.isEmpty) return '';
+                return '${match.first.openLots.toStringAsFixed(2)} lots';
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// An inline contextual alert, drawn from the regime and risk readings the
+/// app already has.
+///
+/// Shows nothing at all when there is nothing worth saying -- a nudge card
+/// that is always present stops being read.
+class _SmartNudge extends StatelessWidget {
+  const _SmartNudge({required this.state});
+
+  final DashboardState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final regime = state.marketRegime;
+    final risk = state.strategyRecommendation?.risk;
+
+    final String message;
+    final Color accent;
+
+    final used = risk?.usedDrawdownPercent;
+    final max = risk?.maxAccountDrawdownPercent;
+
+    if (used != null && max != null && max > 0 && used / max >= 0.75) {
+      message = 'You have used ${used.toStringAsFixed(1)}% of your ${max.toStringAsFixed(0)}% '
+          'drawdown ceiling. If the EA trips the hard limit it hedges rather than closing out.';
+      accent = tokens.negative;
+    } else if (regime != null && regime.regime == MarketRegime.trending) {
+      message = '${regime.symbol} is trending, with ADX at ${regime.adx.toStringAsFixed(1)}. '
+          'Grid deploys are blocked while a market trends.';
+      accent = tokens.brand;
+    } else {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      padding: AppSpacing.cardPadding,
+      decoration: BoxDecoration(
+        color: tokens.fillOf(accent),
+        border: Border.all(color: tokens.strokeOf(accent)),
+        borderRadius: AppRadius.cardShape,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.auto_awesome, size: 18, color: accent),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(child: Text(message, style: context.text.bodySmall)),
+        ],
       ),
     );
   }

@@ -16,7 +16,8 @@
 > | 10 — Nav shell: bottom bar and centre FAB | **done** | `bf82517` |
 > | 11 — Execution tab reorganisation | **done** | `3247137` |
 > | 12 — Shared atoms and colour-literal sweep | not started | — |
-> | 13 — Dashboard and Analytics redesign | not started | — |
+> | 13 — Dashboard: hero, rings, exposure, nudge | **done** | `pending` |
+> | 13b — Analytics redesign | not started | — |
 > | 14 — AI Assistant screen | **done** | `6f663af` |
 > | 15 — Design docs and React reference | **done** | `44e2a86` |
 >

@@ -43,21 +43,44 @@ void main() {
     expect(find.text('Dashboard'), findsWidgets);
     expect(find.text('Disconnected'), findsOneWidget);
 
-    // Account Profile: auto-detected from ACCOUNT_INFO, nothing has
-    // arrived yet in this test (no live socket).
-    expect(find.text('Waiting for account...'), findsOneWidget);
-
     // No accounts known yet -- the AppBar's account selector shows its
     // empty-state label, and the Dashboard's Account Hub shows its own
     // waiting message instead of any account cards.
     expect(find.text('No accounts'), findsOneWidget);
     expect(find.text('Waiting for a connected account...'), findsOneWidget);
 
+    // The equity hero and risk rings sit between the Account Hub and the
+    // per-account settings sections. With nothing connected they render
+    // their placeholders rather than an empty box.
+    expect(find.text('EQUITY'), findsOneWidget);
+    expect(find.text('DRAWDOWN USED'), findsOneWidget);
+    expect(find.text('EXPOSURE BY SYMBOL'), findsOneWidget);
+
+    // Account Profile: auto-detected from ACCOUNT_INFO, nothing has arrived
+    // yet in this test (no live socket). It now sits below the charts and
+    // outside the ListView's lazy-build cache extent, so it has to be
+    // scrolled to rather than found outright -- same reason the Positions
+    // and Activity assertions further down scroll for their anchors.
+    await tester.dragUntilVisible(
+      find.text('Waiting for account...'),
+      find.byType(ListView).first,
+      const Offset(0, -300),
+    );
+    expect(find.text('Waiting for account...'), findsOneWidget);
+
     // Global Basket Breakeven and Auto-Strategy (the single master switch
     // for the EA's autonomous entry logic -- strategy selection itself
     // always happens on Execution) are both below the fold, Auto-Strategy
     // being the last section on the tab.
-    await tester.drag(find.byType(ListView).first, const Offset(0, -1200));
+    //
+    // dragUntilVisible rather than a fixed offset: the equity hero, risk
+    // rings and exposure card now sit above these, and a hard-coded scroll
+    // distance would have to be re-guessed every time anything is added.
+    await tester.dragUntilVisible(
+      find.text('Auto-Strategy'),
+      find.byType(ListView).first,
+      const Offset(0, -300),
+    );
     await tester.pumpAndSettle();
     expect(find.text('Global Basket Breakeven'), findsOneWidget);
     expect(find.text('Auto-Strategy'), findsOneWidget);
