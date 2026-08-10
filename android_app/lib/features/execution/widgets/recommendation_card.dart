@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/models/strategy_recommendation.dart';
+import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/theme_context.dart';
 
 /// Smart Strategy Recommendation Engine, app side: the pre-trade card
 /// pinned above the deployment tabs. Shows the bridge's read of the current
@@ -68,7 +70,7 @@ class RecommendationCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final data = _current;
-    final style = _CardStyle.forRecommendation(theme, data, overridden: overridden);
+    final style = _CardStyle.forRecommendation(theme, context.tokens, data, overridden: overridden);
 
     return Card(
       margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
@@ -273,9 +275,9 @@ class _Chip extends StatelessWidget {
 }
 
 /// Colour/icon/headline for each verdict, kept in one place so the card and
-/// the tab decorations below it can't drift apart. Orange (not the theme's
-/// error red) for the Trending case on purpose: a grid in a trend is a
-/// caution, not a failure, and red is already spoken for by the hard
+/// the tab decorations below it can't drift apart. `tokens.brand` (not
+/// `tokens.negative`) for the Trending case on purpose: a grid in a trend is
+/// a caution, not a failure, and red is already spoken for by the hard
 /// drawdown lockout.
 class _CardStyle {
   const _CardStyle({
@@ -292,9 +294,12 @@ class _CardStyle {
   final IconData icon;
   final String headline;
 
-  static const Color warningOrange = Color(0xFFEF6C00);
-
-  static _CardStyle forRecommendation(ThemeData theme, StrategyRecommendation? data, {required bool overridden}) {
+  static _CardStyle forRecommendation(
+    ThemeData theme,
+    AppTokens tokens,
+    StrategyRecommendation? data, {
+    required bool overridden,
+  }) {
     if (data == null || !data.hasVerdict) {
       return _CardStyle(
         accent: theme.colorScheme.onSurfaceVariant,
@@ -307,18 +312,18 @@ class _CardStyle {
 
     if (data.recommended == RecommendedStrategy.gridStrategyX) {
       return _CardStyle(
-        accent: Colors.green.shade800,
-        background: Colors.green.withValues(alpha: 0.08),
-        border: Colors.green.shade700,
+        accent: tokens.positive,
+        background: tokens.fillOf(tokens.positive),
+        border: tokens.strokeOf(tokens.positive),
         icon: Icons.grid_on,
         headline: 'Ranging market -- Strategy X Grid recommended',
       );
     }
 
     return _CardStyle(
-      accent: warningOrange,
-      background: warningOrange.withValues(alpha: 0.08),
-      border: warningOrange,
+      accent: tokens.brand,
+      background: tokens.fillOf(tokens.brand),
+      border: tokens.strokeOf(tokens.brand),
       icon: overridden ? Icons.lock_open : Icons.warning_amber_rounded,
       headline: overridden
           ? 'Trending market -- grid override active'
@@ -326,7 +331,3 @@ class _CardStyle {
     );
   }
 }
-
-/// The accent colour the deployment tabs use to mirror the card's verdict
-/// (see execution_tab.dart) -- exported so the two can never disagree.
-const Color recommendationWarningColor = _CardStyle.warningOrange;

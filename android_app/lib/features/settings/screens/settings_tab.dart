@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/settings/feature_flag_catalog.dart';
 import '../../../core/settings/feature_flags.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/theme_context.dart';
 import '../../../core/theme/theme_mode_providers.dart';
 import '../../../core/utils/ea_config_clamps.dart';
 import '../../../widgets/collapsible_section_card.dart';
@@ -104,7 +106,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                     children: [
                       for (final entry in grouped.entries)
                         CollapsibleSectionCard(
-                          accent: _sectionAccent(entry.key),
+                          accent: _sectionAccent(context, entry.key),
                           icon: _sectionIcon(entry.key),
                           title: entry.key.label,
                           subtitle: entry.key.description,
@@ -129,7 +131,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                         ),
                       if (_appearanceMatches(_query))
                         CollapsibleSectionCard(
-                          accent: Colors.amber,
+                          accent: context.tokens.brand,
                           icon: Icons.palette_outlined,
                           title: 'Appearance',
                           subtitle: 'Light, dark, or follow the system',
@@ -138,7 +140,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                         ),
                       if (_eaTuningMatches(_query))
                         CollapsibleSectionCard(
-                          accent: Colors.deepOrange,
+                          accent: context.tokens.brand,
                           icon: Icons.memory,
                           title: 'EA Tuning',
                           subtitle: 'Rescue Hedge settings inside the EA itself',
@@ -154,7 +156,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                         ),
                       if (links.isNotEmpty)
                         CollapsibleSectionCard(
-                          accent: Colors.blueGrey,
+                          accent: AppColors.categoryBlueGrey,
                           icon: Icons.open_in_new,
                           title: 'Also configured elsewhere',
                           subtitle: 'Settings that live next to the thing they affect',
@@ -196,12 +198,12 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     );
   }
 
-  MaterialColor _sectionAccent(SettingsSection section) => switch (section) {
-        SettingsSection.execution => Colors.amber,
-        SettingsSection.positions => Colors.teal,
-        SettingsSection.activity => Colors.indigo,
-        SettingsSection.dashboard => Colors.blue,
-        SettingsSection.everywhere => Colors.purple,
+  Color _sectionAccent(BuildContext context, SettingsSection section) => switch (section) {
+        SettingsSection.execution => context.tokens.brand,
+        SettingsSection.positions => context.tokens.positive,
+        SettingsSection.activity => AppColors.categoryIndigo,
+        SettingsSection.dashboard => AppColors.categoryBlue,
+        SettingsSection.everywhere => AppColors.categoryPurple,
       };
 
   IconData _sectionIcon(SettingsSection section) => switch (section) {

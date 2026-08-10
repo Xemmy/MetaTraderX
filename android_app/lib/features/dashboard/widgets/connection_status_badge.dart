@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/network/connection_status.dart';
+import '../../../core/theme/theme_context.dart';
 
 class ConnectionStatusBadge extends StatelessWidget {
   const ConnectionStatusBadge({super.key, required this.status, this.lastError, this.onReconnect});
@@ -22,11 +23,12 @@ class ConnectionStatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.tokens;
     final (Color color, String label) = switch (status) {
-      WebSocketConnectionStatus.connected => (Colors.green, 'Connected'),
-      WebSocketConnectionStatus.connecting => (Colors.amber, 'Connecting'),
-      WebSocketConnectionStatus.reconnecting => (Colors.amber, 'Reconnecting'),
-      WebSocketConnectionStatus.disconnected => (Colors.redAccent, 'Disconnected'),
+      WebSocketConnectionStatus.connected => (tokens.positive, 'Connected'),
+      WebSocketConnectionStatus.connecting => (tokens.brand, 'Connecting'),
+      WebSocketConnectionStatus.reconnecting => (tokens.brand, 'Reconnecting'),
+      WebSocketConnectionStatus.disconnected => (tokens.negative, 'Disconnected'),
     };
 
     final hasError = status != WebSocketConnectionStatus.connected && lastError != null;

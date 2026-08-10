@@ -34,7 +34,13 @@ class _TradingViewChartScreenState extends State<TradingViewChartScreen> {
     final symbol = sanitizeWatchlistSymbol(widget.symbol);
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(const Color(0xFF131722)) // TradingView dark-chart canvas color
+      // TradingView's own dark-chart canvas colour -- not part of this app's
+      // UI, so it stays out of AppColors/AppTokens on purpose, and matching
+      // it here prevents a flash of the wrong colour while the widget loads.
+      // Same reasoning for the `#131722` in the embedded HTML below.
+      // `test/no_raw_colors_test.dart` exempts this file by name for exactly
+      // this reason -- it is the one legitimate "raw colour" left in `lib/`.
+      ..setBackgroundColor(const Color(0xFF131722))
       ..loadHtmlString(_chartHtml(symbol));
   }
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/models/emergency_halt.dart';
+import '../../../core/theme/theme_context.dart';
 
 /// Phase RISK Safety Lockout: a red banner shown across the trading
 /// overlay/app header the instant the EA's local hard equity kill-switch
@@ -65,6 +66,7 @@ class SafetyLockoutBanner extends StatelessWidget {
   Future<void> _confirmReset(BuildContext context) async {
     final equity = liveEquity ?? status.equity;
     final newFloor = equity * (1 - status.maxDrawdownPercent / 100);
+    final dangerColor = context.tokens.negative;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -93,7 +95,7 @@ class SafetyLockoutBanner extends StatelessWidget {
         actions: [
           TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            style: FilledButton.styleFrom(backgroundColor: dangerColor),
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('Reset'),
           ),

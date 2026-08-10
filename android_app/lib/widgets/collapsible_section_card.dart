@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../core/theme/app_colors.dart';
+import '../core/theme/theme_context.dart';
+
 /// A colour-accented, collapsible card for grouping a screen's secondary
 /// controls -- the Settings tab's sections are built from these.
 ///
@@ -12,6 +15,13 @@ import 'package:flutter/material.dart';
 /// The addition over that pattern is [forceExpanded], which the Settings
 /// search uses to open every section holding a match while a query is
 /// active, then release them back to their own state when it clears.
+///
+/// [accent] used to be a `MaterialColor`, picking a fixed shade per
+/// brightness by hand (`.shade300` in dark, `.shade700` in light, ...). It is
+/// now a plain token [Color] -- typically `context.tokens.brand`/`positive`,
+/// or one of `AppColors`' non-semantic `category*` constants for a
+/// settings-style grouping colour with no P&L meaning -- tinted via
+/// `AppTokens.fillOf`/`strokeOf` instead of the Material shade ladder.
 class CollapsibleSectionCard extends StatelessWidget {
   const CollapsibleSectionCard({
     super.key,
@@ -24,7 +34,7 @@ class CollapsibleSectionCard extends StatelessWidget {
     this.forceExpanded = false,
   });
 
-  final MaterialColor accent;
+  final Color accent;
   final IconData icon;
   final String title;
   final String? subtitle;
@@ -50,33 +60,32 @@ class CollapsibleSectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final panelFill = isDark ? const Color(0xFF1E222D) : accent.shade50;
-    final accentColor = isDark ? accent.shade300 : accent.shade700;
-    final titleColor = isDark ? accent.shade300 : accent.shade900;
-    final subtitleColor = isDark ? accent.shade200 : accent.shade700;
+    final tokens = context.tokens;
+    final panelFill = isDark ? tokens.surfaceRaised : tokens.fillOf(accent);
+    final borderColor = tokens.strokeOf(accent);
 
     return Theme(
-      data: theme.copyWith(dividerColor: Colors.transparent),
+      data: theme.copyWith(dividerColor: AppColors.transparent),
       child: Container(
         margin: const EdgeInsets.only(bottom: 10),
         decoration: BoxDecoration(
           color: panelFill,
-          border: Border.all(color: accent.shade400),
+          border: Border.all(color: borderColor),
           borderRadius: BorderRadius.circular(12),
         ),
         clipBehavior: Clip.antiAlias,
         child: ExpansionTile(
           key: ValueKey('section-$title-${forceExpanded ? 'forced' : 'free'}'),
           initiallyExpanded: forceExpanded || initiallyExpanded,
-          leading: Icon(icon, color: accentColor),
-          iconColor: accentColor,
-          collapsedIconColor: accentColor,
+          leading: Icon(icon, color: accent),
+          iconColor: accent,
+          collapsedIconColor: accent,
           title: Text(
             title,
-            style: theme.textTheme.titleSmall?.copyWith(color: titleColor, fontWeight: FontWeight.bold),
+            style: theme.textTheme.titleSmall?.copyWith(color: accent, fontWeight: FontWeight.bold),
           ),
           subtitle: subtitle != null
-              ? Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: subtitleColor))
+              ? Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: accent))
               : null,
           children: [
             Padding(

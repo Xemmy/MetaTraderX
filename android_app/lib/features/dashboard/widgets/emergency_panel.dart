@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/theme_context.dart';
 import '../../../widgets/confirm_destructive_action.dart';
 
 /// The RED danger zone, collapsed by default to prevent accidental
@@ -44,17 +46,16 @@ class EmergencyPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
     final isDark = theme.brightness == Brightness.dark;
-    final dangerColor = Colors.red.shade700;
+    final dangerColor = tokens.negative;
     // Dark mode gets a subtle dark-red tint card instead of the bright
     // pastel pink fill, which glares badly against a dark surface screen.
-    final panelFill = isDark ? const Color(0xFF2C1A1D) : Colors.red.shade50;
-    final borderColor = isDark ? Colors.red.shade800 : dangerColor;
-    final titleColor = isDark ? const Color(0xFFE1E1E1) : Colors.red.shade900;
-    final subtitleColor = isDark ? const Color(0xFFA0A0A0) : dangerColor;
+    final panelFill = isDark ? tokens.surfaceRaised : tokens.fillOf(dangerColor);
+    final borderColor = tokens.strokeOf(dangerColor);
 
     return Theme(
-      data: theme.copyWith(dividerColor: Colors.transparent),
+      data: theme.copyWith(dividerColor: AppColors.transparent),
       child: Container(
         decoration: BoxDecoration(
           color: panelFill,
@@ -69,11 +70,11 @@ class EmergencyPanel extends StatelessWidget {
           collapsedIconColor: dangerColor,
           title: Text(
             'Emergency Actions',
-            style: theme.textTheme.titleMedium?.copyWith(color: titleColor, fontWeight: FontWeight.bold),
+            style: theme.textTheme.titleMedium?.copyWith(color: dangerColor, fontWeight: FontWeight.bold),
           ),
           subtitle: Text(
             'Close All · Nuke All · Reverse All · Panic Break-Even · Reset Lockout',
-            style: theme.textTheme.bodySmall?.copyWith(color: subtitleColor),
+            style: theme.textTheme.bodySmall?.copyWith(color: dangerColor),
           ),
           children: [
             Padding(

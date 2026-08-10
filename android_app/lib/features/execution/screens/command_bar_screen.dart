@@ -11,6 +11,7 @@ import '../../../core/models/trade_update.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/execution_preset_repository.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/order_validation.dart';
 import '../../../core/utils/risk_calculator.dart';
@@ -696,10 +697,11 @@ class _ConnectionDot extends ConsumerWidget {
     final label = stale && status == WebSocketConnectionStatus.connected
         ? _connectionLabel(WebSocketConnectionStatus.reconnecting)
         : _connectionLabel(status);
+    final tokens = context.tokens;
     final color = switch (status) {
-      WebSocketConnectionStatus.connected => stale ? Colors.orange : Colors.green,
-      WebSocketConnectionStatus.connecting || WebSocketConnectionStatus.reconnecting => Colors.orange,
-      WebSocketConnectionStatus.disconnected => Colors.grey,
+      WebSocketConnectionStatus.connected => stale ? tokens.brand : tokens.positive,
+      WebSocketConnectionStatus.connecting || WebSocketConnectionStatus.reconnecting => tokens.brand,
+      WebSocketConnectionStatus.disconnected => tokens.textSecondary,
     };
     return Tooltip(
       message: label,
@@ -736,7 +738,7 @@ class _SpreadAndPnlLabel extends ConsumerWidget {
     final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
     final floatingPnl = ref.watch(dashboardProvider.select((s) => s.basketStatus?.totalFloatingPnl));
     final theme = Theme.of(context);
-    final pnlColor = floatingPnl == null ? null : (floatingPnl >= 0 ? Colors.green.shade700 : theme.colorScheme.error);
+    final pnlColor = floatingPnl == null ? null : context.tokens.pnl(floatingPnl);
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.end,
@@ -815,7 +817,7 @@ class _PriceRow extends ConsumerWidget {
         Text('ASK: ${tick.ask.toStringAsFixed(digits)}', style: theme.textTheme.titleSmall),
         if (indicative) ...[
           const SizedBox(width: 8),
-          Text('Indicative', style: theme.textTheme.labelSmall?.copyWith(color: Colors.orange.shade700, fontWeight: FontWeight.w600)),
+          Text('Indicative', style: theme.textTheme.labelSmall?.copyWith(color: context.tokens.brand, fontWeight: FontWeight.w600)),
         ],
       ],
     );
@@ -1255,7 +1257,7 @@ class _SizeRow extends StatelessWidget {
                 children: [
                   Text('= ${sizing.lots!.toStringAsFixed(2)} lots$riskText', style: theme.textTheme.bodySmall),
                   if (sizing.warning != null)
-                    Text(sizing.warning!, style: theme.textTheme.bodySmall?.copyWith(color: Colors.orange.shade700)),
+                    Text(sizing.warning!, style: theme.textTheme.bodySmall?.copyWith(color: context.tokens.brand)),
                 ],
               );
             },
@@ -1339,18 +1341,19 @@ class _RiskWarningBanner extends ConsumerWidget {
         );
         if (reason == null) return const SizedBox.shrink();
         final theme = Theme.of(context);
+        final tokens = context.tokens;
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           margin: const EdgeInsets.only(top: 4),
           decoration: BoxDecoration(
-            color: Colors.orange.withValues(alpha: 0.12),
+            color: tokens.fillOf(tokens.brand),
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: Colors.orange.shade700, width: 1),
+            border: Border.all(color: tokens.strokeOf(tokens.brand), width: 1),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.warning_amber_rounded, size: 16, color: Colors.orange.shade700),
+              Icon(Icons.warning_amber_rounded, size: 16, color: tokens.brand),
               const SizedBox(width: 8),
               Expanded(child: Text(reason, style: theme.textTheme.bodySmall)),
             ],
@@ -1401,7 +1404,7 @@ class _OrderStatusStrip extends ConsumerWidget {
       if (price != null) 'Filled @${price.toStringAsFixed(5)}' else 'Filled',
       if (latency != null) latency,
     ].join(' -- ');
-    return _strip(theme, icon: Icons.check_circle_outline, color: Colors.green.shade700, text: text);
+    return _strip(theme, icon: Icons.check_circle_outline, color: context.tokens.positive, text: text);
   }
 
   Widget _strip(ThemeData theme, {required IconData? icon, required Color color, required String text, bool spinner = false}) {
@@ -1498,7 +1501,7 @@ class _SubmitButton extends ConsumerWidget {
       child: FilledButton(
         style: FilledButton.styleFrom(
           backgroundColor: buying ? tokens.positive : tokens.negative,
-          foregroundColor: Colors.white,
+          foregroundColor: AppColors.white,
           padding: const EdgeInsets.symmetric(vertical: 14),
         ),
         onPressed: enabled ? onSubmit : null,
@@ -1543,7 +1546,7 @@ class _AdvancedParametersPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Theme(
-      data: theme.copyWith(dividerColor: Colors.transparent),
+      data: theme.copyWith(dividerColor: AppColors.transparent),
       child: Container(
         decoration: BoxDecoration(border: Border.all(color: theme.colorScheme.outlineVariant), borderRadius: BorderRadius.circular(12)),
         clipBehavior: Clip.antiAlias,

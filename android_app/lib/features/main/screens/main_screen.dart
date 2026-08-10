@@ -196,7 +196,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         ..showSnackBar(
           SnackBar(
             content: Text(feedback.message),
-            backgroundColor: feedback.success ? Colors.green : Theme.of(context).colorScheme.error,
+            backgroundColor: feedback.success ? context.tokens.positive : Theme.of(context).colorScheme.error,
           ),
         );
       notifier.dismissOrderFeedback();

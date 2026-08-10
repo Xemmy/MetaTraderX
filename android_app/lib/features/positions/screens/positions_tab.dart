@@ -8,6 +8,7 @@ import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/reset_zone.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/position_average_calculator.dart';
 import '../../../core/utils/price_format.dart';
 import '../../activity/widgets/alerts_panel.dart';
@@ -247,7 +248,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
             ),
             const SizedBox(height: 10),
             ColorAccentExpansionPanel(
-              accent: Colors.blue,
+              accent: context.tokens.brand,
               icon: Icons.tune,
               title: 'Basket Control',
               subtitle: 'Cancel Pendings · Scale Out · Modify SL/TP · standing rules',

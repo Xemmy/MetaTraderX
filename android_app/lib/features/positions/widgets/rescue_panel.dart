@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/models/rescue_hedge.dart';
 import '../../../core/models/rescue_status.dart';
+import '../../../core/theme/theme_context.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 
 /// Live state of a running rescue, plus the only stop it has.
@@ -85,7 +86,7 @@ class RescuePanel extends StatelessWidget {
         Text(
           rescue.remaining > 0 ? '${rescue.remaining.toStringAsFixed(2)} still to earn' : 'target reached',
           style: theme.textTheme.bodySmall?.copyWith(
-            color: rescue.remaining > 0 ? theme.colorScheme.onSurfaceVariant : Colors.green.shade600,
+            color: rescue.remaining > 0 ? theme.colorScheme.onSurfaceVariant : context.tokens.positive,
             fontWeight: FontWeight.w600,
           ),
         ),

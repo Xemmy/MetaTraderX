@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/models/profit_cycle.dart';
+import '../../../core/theme/theme_context.dart';
 import 'position_group_card.dart' show InfoChip;
 
 /// Live state of a running Profit Cycle, plus the only stop it has.
@@ -20,6 +21,7 @@ class ProfitCyclePanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
     final progress = cycle.progress;
     final underwater = cycle.isUnderwater;
 
@@ -28,7 +30,7 @@ class ProfitCyclePanel extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(Icons.autorenew, size: 16, color: Colors.amber.shade700),
+            Icon(Icons.autorenew, size: 16, color: tokens.brand),
             const SizedBox(width: 6),
             Text(
               'Profit Cycle — ${cycle.state.name.toUpperCase()}',
@@ -49,7 +51,7 @@ class ProfitCyclePanel extends StatelessWidget {
         Text(
           cycle.netCashEffect.toStringAsFixed(2),
           style: theme.textTheme.titleLarge?.copyWith(
-            color: underwater ? Colors.red.shade600 : Colors.green.shade700,
+            color: underwater ? tokens.negative : tokens.positive,
             fontWeight: FontWeight.w700,
           ),
         ),
@@ -74,7 +76,7 @@ class ProfitCyclePanel extends StatelessWidget {
               value: progress,
               minHeight: 6,
               backgroundColor: theme.colorScheme.surfaceContainerHighest,
-              valueColor: AlwaysStoppedAnimation(underwater ? Colors.amber.shade700 : Colors.green.shade600),
+              valueColor: AlwaysStoppedAnimation(underwater ? tokens.brand : tokens.positive),
             ),
           ),
         ],
@@ -101,7 +103,7 @@ class ProfitCyclePanel extends StatelessWidget {
               // left as an absent line.
               : 'No automatic stop — you are the only stop on this cycle.',
           style: theme.textTheme.bodySmall?.copyWith(
-            color: cycle.hasAutomaticAbort ? theme.colorScheme.outline : Colors.red.shade600,
+            color: cycle.hasAutomaticAbort ? theme.colorScheme.outline : tokens.negative,
             fontWeight: cycle.hasAutomaticAbort ? null : FontWeight.w600,
           ),
         ),

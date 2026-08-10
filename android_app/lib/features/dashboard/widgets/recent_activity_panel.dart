@@ -4,6 +4,8 @@ import '../../../core/analytics/execution_latency.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/grid_cycle.dart';
 import '../../../core/models/trade_update.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/theme_context.dart';
 
 class RecentActivityPanel extends StatelessWidget {
   const RecentActivityPanel({
@@ -70,8 +72,7 @@ class _GridCycleRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isProfit = cycle.realizedProfit >= 0;
-    final pnlColor = isProfit ? Colors.green : theme.colorScheme.error;
+    final pnlColor = context.tokens.pnl(cycle.realizedProfit);
     final (String reasonLabel, IconData icon) = switch (cycle.reason) {
       GridCycleReason.target => ('profit target', Icons.flag_circle_outlined),
       GridCycleReason.trail => ('give-back lock', Icons.trending_down),
@@ -122,7 +123,7 @@ class _OpenPositionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final pnlColor = position.floatingPnl >= 0 ? Colors.green : theme.colorScheme.error;
+    final pnlColor = context.tokens.pnl(position.floatingPnl);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -183,15 +184,16 @@ class _ActivityRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
     final (Color color, IconData icon) = switch (update.status) {
-      TradeStatus.filled => (Colors.green, Icons.check_circle_outline),
-      TradeStatus.partial => (Colors.amber, Icons.pending_outlined),
-      TradeStatus.modified => (Colors.blueAccent, Icons.tune),
+      TradeStatus.filled => (tokens.positive, Icons.check_circle_outline),
+      TradeStatus.partial => (tokens.brand, Icons.pending_outlined),
+      TradeStatus.modified => (AppColors.categoryBlue, Icons.tune),
       TradeStatus.closed => (theme.colorScheme.outline, Icons.flag_outlined),
       TradeStatus.rejected => (theme.colorScheme.error, Icons.error_outline),
       // A grid registered but deliberately not placed -- see the Pending &
       // Blocked section on the Positions tab for the Trade Anyway override.
-      TradeStatus.dormant => (Colors.amber, Icons.pause_circle_outline),
+      TradeStatus.dormant => (tokens.brand, Icons.pause_circle_outline),
     };
     final time = DateTime.fromMillisecondsSinceEpoch(update.timestamp);
     final timeLabel = '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';

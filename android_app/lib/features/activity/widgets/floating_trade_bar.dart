@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/models/execute_order.dart';
+import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/grid_calculator.dart';
 import '../../../core/utils/risk_calculator.dart';
 import '../../dashboard/widgets/risk_preset_selector.dart';
@@ -131,7 +132,7 @@ class FloatingTradeBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isGrid = draft.strategy == ChartTradeStrategy.grid;
-    final buyColor = Colors.green.shade600;
+    final buyColor = context.tokens.positive;
     final sellColor = theme.colorScheme.error;
 
     return Material(

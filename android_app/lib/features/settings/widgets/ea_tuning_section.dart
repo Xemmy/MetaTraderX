@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/models/ea_config.dart';
 import '../../../core/models/set_ea_config.dart';
 import '../../../core/network/connection_status.dart';
+import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/ea_config_clamps.dart';
+import '../../../widgets/status_pill.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 
@@ -689,9 +691,10 @@ class _ScopeChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
     final (label, color) = switch (scope) {
-      EaTuningScope.live => ('applies now', Colors.teal),
-      EaTuningScope.liveDownwardOnly => ('now, if lowered', Colors.teal),
+      EaTuningScope.live => ('applies now', tokens.positive),
+      EaTuningScope.liveDownwardOnly => ('now, if lowered', tokens.positive),
       EaTuningScope.nextArmOnly => ('next rescue only', theme.colorScheme.outline),
     };
     final text = dense || activeRescues == 0 ? label : '$label · $activeRescues running';
@@ -1224,17 +1227,6 @@ class _KillSwitchScopeChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: Colors.teal.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        'applies to next trip',
-        style: theme.textTheme.labelSmall?.copyWith(color: Colors.teal, fontWeight: FontWeight.w600),
-      ),
-    );
+    return StatusPill(label: 'applies to next trip', accent: context.tokens.positive);
   }
 }

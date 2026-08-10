@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/mtf_structure.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/theme_context.dart';
+import '../../../widgets/status_pill.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../providers/chart_trading_provider.dart';
 import '../state/structure_notes.dart';
@@ -241,11 +244,7 @@ class _Header extends StatelessWidget {
                     style: theme.textTheme.titleMedium,
                   ),
                 ),
-                if (current != null && current.isStale)
-                  const Chip(
-                    label: Text('Stale', style: TextStyle(fontSize: 11)),
-                    visualDensity: VisualDensity.compact,
-                  ),
+                if (current != null && current.isStale) StatusPill(label: 'Stale', accent: context.tokens.negative),
               ],
             ),
             if (current != null) ...[
@@ -597,7 +596,7 @@ class _PoiRow extends StatelessWidget {
     return Theme(
       // Strips the divider lines ExpansionTile draws by default, which read
       // as card boundaries when several are stacked in a ladder.
-      data: theme.copyWith(dividerColor: Colors.transparent),
+      data: theme.copyWith(dividerColor: AppColors.transparent),
       child: ExpansionTile(
         tilePadding: EdgeInsets.zero,
         childrenPadding: const EdgeInsets.only(left: 8, bottom: 8),
@@ -609,7 +608,7 @@ class _PoiRow extends StatelessWidget {
           width: 4,
           height: 28,
           decoration: BoxDecoration(
-            color: poi.near ? theme.colorScheme.outline : Colors.transparent,
+            color: poi.near ? theme.colorScheme.outline : AppColors.transparent,
             borderRadius: BorderRadius.circular(2),
           ),
         ),

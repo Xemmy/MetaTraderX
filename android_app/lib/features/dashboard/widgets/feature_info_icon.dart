@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/theme/theme_context.dart';
+
 /// Small info-icon affordance placed next to a complex feature's label.
 /// Tapping it opens a bottom sheet with a plain-language explanation and,
 /// where the feature involves a formula, a worked numeric [example] --
@@ -31,7 +33,7 @@ class FeatureInfoIcon extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      backgroundColor: isDark ? const Color(0xFF1E222D) : null,
+      backgroundColor: isDark ? context.tokens.surfaceRaised : null,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),

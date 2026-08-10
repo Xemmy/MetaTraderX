@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/grid_calculator.dart';
 import '../../../core/utils/order_validation.dart';
 import '../../../core/utils/price_axis_mapper.dart';
@@ -235,6 +236,7 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
       );
     }
 
+    final tokens = context.tokens;
     final widgets = <Widget>[];
     if (draft.strategy == ChartTradeStrategy.marketOrder) {
       if (referencePrice != null) {
@@ -244,7 +246,7 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
             DraggableChartLine(
               label: 'ENTRY',
               priceText: referencePrice.toStringAsFixed(digits),
-              color: Colors.blueGrey,
+              color: tokens.textSecondary,
               editable: false,
             ),
           ),
@@ -258,7 +260,7 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
             DraggableChartLine(
               label: 'SL',
               priceText: displayPrice.toStringAsFixed(digits),
-              color: Colors.redAccent,
+              color: tokens.negative,
               onDragDelta: (dy) => setState(
                 () => _slDrag.onDelta(mapper.priceAfterDrag(_slDrag.displayPrice(draft.stopLoss!), dy), notifier.setStopLoss),
               ),
@@ -275,7 +277,7 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
             DraggableChartLine(
               label: 'TP',
               priceText: displayPrice.toStringAsFixed(digits),
-              color: Colors.green,
+              color: tokens.positive,
               onDragDelta: (dy) => setState(
                 () => _tpDrag.onDelta(mapper.priceAfterDrag(_tpDrag.displayPrice(draft.takeProfit!), dy), notifier.setTakeProfit),
               ),
@@ -293,7 +295,7 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
             DraggableChartLine(
               label: 'UPPER',
               priceText: displayPrice.toStringAsFixed(digits),
-              color: Colors.lightBlueAccent,
+              color: tokens.brand,
               onDragDelta: (dy) => setState(
                 () => _rangeEndDrag.onDelta(mapper.priceAfterDrag(_rangeEndDrag.displayPrice(draft.rangeEnd!), dy), notifier.setRangeEnd),
               ),
@@ -310,7 +312,7 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
             DraggableChartLine(
               label: 'LOWER',
               priceText: displayPrice.toStringAsFixed(digits),
-              color: Colors.orange,
+              color: tokens.brand,
               onDragDelta: (dy) => setState(
                 () =>
                     _rangeStartDrag.onDelta(mapper.priceAfterDrag(_rangeStartDrag.displayPrice(draft.rangeStart!), dy), notifier.setRangeStart),
@@ -327,7 +329,7 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
             DraggableChartLine(
               label: 'OUTER SL',
               priceText: draft.outerSL!.toStringAsFixed(digits),
-              color: Colors.grey,
+              color: tokens.negative,
               editable: false,
             ),
           ),

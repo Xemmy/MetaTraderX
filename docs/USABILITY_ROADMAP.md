@@ -15,14 +15,14 @@
 > | 9 — Chart primitives and equity history | **done** | `102d5e9` |
 > | 10 — Nav shell: bottom bar and centre FAB | **done** | `bf82517` |
 > | 11 — Execution tab reorganisation | **done** | `3247137` |
-> | 12 — Shared atoms and colour-literal sweep | not started | — |
+> | 12 — Shared atoms and colour-literal sweep | **done** | `PLACEHOLDER_12` |
 > | 13 — Dashboard: hero, rings, exposure, nudge | **done** | `00803f9` |
 > | 13b — Analytics redesign | not started | — |
 > | 14 — AI Assistant screen | **done** | `6f663af` |
 > | 15 — Design docs and React reference | **done** | `44e2a86` |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
-> beat: **845 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
+> beat: **846 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
 > `tsc --noEmit` clean. `flutter` is not on PATH — use
 > `/root/flutter-sdk/flutter/bin`. MQL5 has no compiler here; run
 > `python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` instead and
@@ -109,6 +109,22 @@
 >   an `ExpansionTileController`, for the same churn-avoidance reason that file's own doc comment
 >   gives. `PositionGroupCard` gained a `collapseSignal` int (default `0`, so ordinary rebuilds are
 >   unaffected) that Positions bumps on every "Collapse all" tap.
+> - Phase 12's `structure_map_screen.dart` keeps its own private `_SectionCard` rather than being
+>   forced onto the new shared `AppSectionCard` — that file's card is an `ExpansionTile` with a badge,
+>   rows and notes, a different shape than `AppSectionCard`'s static title-plus-child, and unifying
+>   them would have meant bending one to fit the other for no shared behaviour.
+> - Phase 12 migrated `ColorAccentExpansionPanel` (`position_group_card.dart`, also used by
+>   `positions_tab.dart`) off `MaterialColor` alongside `CollapsibleSectionCard`, though the plan named
+>   only the latter — it's the same `MaterialColor accent` pattern duplicated a third time, and leaving
+>   it untouched would have blocked the colour-literal sweep on `positions_tab.dart` from reaching zero.
+> - Phase 12 dropped `CollapsibleSectionCard`'s old `MaterialColor accent` param immediately rather than
+>   keeping both side by side — the plan's text said keep both "until nothing else references it," and
+>   after migrating `settings_tab.dart`'s four call sites nothing did, so carrying the dead parameter
+>   forward would only have been backwards-compatibility cruft for a signature this codebase doesn't
+>   publish externally.
+> - Phase 12's `recommendation_card.dart` had a dead `recommendationWarningColor` constant that nothing
+>   referenced; it was deleted rather than converted to a token, since it could no longer be `const`
+>   once theme-driven and there was no call site left to justify keeping it either way.
 
 ## Context
 

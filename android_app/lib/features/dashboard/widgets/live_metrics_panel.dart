@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../widgets/metric_tile.dart';
+
 class LiveMetricsPanel extends StatelessWidget {
   const LiveMetricsPanel({
     super.key,
@@ -18,11 +20,11 @@ class LiveMetricsPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Expanded(child: _MetricTile(label: 'Balance', value: _money(balance))),
+        Expanded(child: MetricTile(label: 'Balance', value: _money(balance))),
         const SizedBox(width: 12),
-        Expanded(child: _MetricTile(label: 'Equity', value: _money(equity))),
+        Expanded(child: MetricTile(label: 'Equity', value: _money(equity))),
         const SizedBox(width: 12),
-        Expanded(child: _MetricTile(label: 'Spread', value: _points(spread))),
+        Expanded(child: MetricTile(label: 'Spread', value: _points(spread))),
       ],
     );
   }
@@ -36,30 +38,5 @@ class LiveMetricsPanel extends StatelessWidget {
   String _points(double? value) {
     if (value == null) return '--';
     return value.toStringAsFixed(1);
-  }
-}
-
-class _MetricTile extends StatelessWidget {
-  const _MetricTile({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label, style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.outline)),
-            const SizedBox(height: 4),
-            Text(value, style: theme.textTheme.titleMedium),
-          ],
-        ),
-      ),
-    );
   }
 }

@@ -9,7 +9,7 @@ import 'features/onboarding/screens/setup_screen.dart';
 
 /// Both themes are built from `core/theme/`'s token layer rather than being
 /// spelled out inline here. Light mode used to be a bare
-/// `ColorScheme.fromSeed(seedColor: Colors.teal)` with nothing else set, which
+/// `ColorScheme.fromSeed` off a single teal seed with nothing else set, which
 /// is why it looked unfinished next to dark; both are now first-class.
 ///
 /// A [ConsumerWidget] because the trader can now force Light or Dark from

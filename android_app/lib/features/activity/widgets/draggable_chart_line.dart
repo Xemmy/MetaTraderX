@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/theme/app_colors.dart';
+
 /// A full-width horizontal line pinned to a price, positioned by the
 /// caller (via [Positioned]'s implicit `top` from an outer transform --
 /// this widget itself just fills the row it's given). Dragging vertically
@@ -50,7 +52,7 @@ class DraggableChartLine extends StatelessWidget {
           decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(4)),
           child: Text(
             '$label  $priceText',
-            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+            style: const TextStyle(color: AppColors.white, fontSize: 12, fontWeight: FontWeight.bold),
           ),
         ),
       ],

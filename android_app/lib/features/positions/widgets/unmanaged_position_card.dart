@@ -5,6 +5,7 @@ import '../../../core/models/execute_order.dart';
 import '../../../core/models/profit_cycle.dart';
 import '../../../core/models/rescue_hedge.dart';
 import '../../../core/models/rescue_status.dart';
+import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/price_format.dart';
 import '../../../core/utils/profit_cycle_calculator.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
@@ -131,6 +132,7 @@ class UnmanagedSectionHeader extends StatelessWidget {
       0,
       (sum, p) => sum + p.floatingPnl + p.swap + p.commission,
     );
+    final lossColor = context.tokens.negative;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -146,7 +148,7 @@ class UnmanagedSectionHeader extends StatelessWidget {
                 Text('Combined loss now', style: theme.textTheme.labelSmall),
                 Text(
                   totalLoss.toStringAsFixed(2),
-                  style: theme.textTheme.titleLarge?.copyWith(color: Colors.red.shade600),
+                  style: theme.textTheme.titleLarge?.copyWith(color: lossColor),
                 ),
                 const Divider(height: 24),
                 Text(
@@ -250,14 +252,12 @@ class UnmanagedPositionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
     final net = position.floatingPnl + position.swap + position.commission;
     final positive = net >= 0;
     final direction = position.direction;
-    final directionColor = direction == null
-        ? theme.colorScheme.outline
-        : direction == OrderSide.buy
-            ? Colors.green.shade600
-            : Colors.red.shade600;
+    final directionColor =
+        direction == null ? theme.colorScheme.outline : direction == OrderSide.buy ? tokens.positive : tokens.negative;
 
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 4),
@@ -281,7 +281,7 @@ class UnmanagedPositionCard extends StatelessWidget {
                   Text(
                     '${positive ? '+' : ''}${net.toStringAsFixed(2)}',
                     style: theme.textTheme.titleMedium?.copyWith(
-                      color: positive ? Colors.green.shade600 : Colors.red.shade600,
+                      color: tokens.pnl(net),
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -441,6 +441,7 @@ class UnmanagedPositionCard extends StatelessWidget {
   Future<void> _confirmProfitCycle(BuildContext context) async {
     final loss = position.floatingPnl + position.swap + position.commission;
     final config = clampProfitCycleConfig();
+    final lossColor = context.tokens.negative;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -456,7 +457,7 @@ class UnmanagedPositionCard extends StatelessWidget {
                 Text('Loss now on #${position.ticket}', style: theme.textTheme.labelSmall),
                 Text(
                   loss.toStringAsFixed(2),
-                  style: theme.textTheme.titleLarge?.copyWith(color: Colors.red.shade600),
+                  style: theme.textTheme.titleLarge?.copyWith(color: lossColor),
                 ),
                 const Divider(height: 24),
                 Text(
@@ -561,6 +562,7 @@ class UnmanagedPositionCard extends StatelessWidget {
     // own position, so it should be chosen deliberately each time rather
     // than inherited from whatever the last rescue used.
     var deleverage = false;
+    final lossColor = context.tokens.negative;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -585,7 +587,7 @@ class UnmanagedPositionCard extends StatelessWidget {
                         Text('Loss now', style: theme.textTheme.labelSmall),
                         Text(
                           loss.toStringAsFixed(2),
-                          style: theme.textTheme.titleLarge?.copyWith(color: Colors.red.shade600),
+                          style: theme.textTheme.titleLarge?.copyWith(color: lossColor),
                         ),
                       ],
                     ),

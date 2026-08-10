@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/trade_update.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/theme/theme_context.dart';
+import '../../../widgets/metric_tile.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/recent_activity_panel.dart';
 import '../providers/chart_trading_provider.dart';
@@ -113,19 +115,18 @@ class _StatsGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final pnlColor = stats.realizedPnl >= 0 ? Colors.green : theme.colorScheme.error;
+    final pnlColor = context.tokens.pnl(stats.realizedPnl);
 
     final tiles = <Widget>[
-      _StatTile(label: 'Realized P/L', value: stats.realizedPnl.toStringAsFixed(2), valueColor: pnlColor),
-      _StatTile(
+      MetricTile(label: 'Realized P/L', value: stats.realizedPnl.toStringAsFixed(2), valueColor: pnlColor),
+      MetricTile(
         label: 'Win Rate',
         value: stats.winRatePercent == null ? '--' : '${stats.winRatePercent!.toStringAsFixed(0)}%',
         subtitle: '${stats.closedCount} closed',
       ),
       if (showLatency) ...[
-        _StatTile(label: 'Avg Latency', value: stats.avgLatencyMs == null ? '--' : '${stats.avgLatencyMs!.toStringAsFixed(0)} ms'),
-        _StatTile(label: 'Max Latency', value: stats.maxLatencyMs == null ? '--' : '${stats.maxLatencyMs} ms'),
+        MetricTile(label: 'Avg Latency', value: stats.avgLatencyMs == null ? '--' : '${stats.avgLatencyMs!.toStringAsFixed(0)} ms'),
+        MetricTile(label: 'Max Latency', value: stats.maxLatencyMs == null ? '--' : '${stats.maxLatencyMs} ms'),
       ],
     ];
 
@@ -141,32 +142,3 @@ class _StatsGrid extends StatelessWidget {
   }
 }
 
-class _StatTile extends StatelessWidget {
-  const _StatTile({required this.label, required this.value, this.subtitle, this.valueColor});
-
-  final String label;
-  final String value;
-  final String? subtitle;
-  final Color? valueColor;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(label, style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.outline)),
-            const SizedBox(height: 4),
-            Text(value, style: theme.textTheme.titleMedium?.copyWith(color: valueColor)),
-            if (subtitle != null)
-              Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
-          ],
-        ),
-      ),
-    );
-  }
-}

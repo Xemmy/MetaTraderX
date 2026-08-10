@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/models/blocked_action.dart';
+import '../../../core/theme/theme_context.dart';
 
 /// One card for anything the system is holding back: a grid the EA parked
 /// (Distance-Aware Grid Deployment Guard) or a command a bridge guard
@@ -76,9 +77,10 @@ class BlockedActionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
     final isDark = theme.brightness == Brightness.dark;
-    final accent = Colors.amber.shade700;
-    final fill = isDark ? const Color(0xFF2A2418) : Colors.amber.shade50;
+    final accent = tokens.brand;
+    final fill = isDark ? tokens.surfaceRaised : tokens.fillOf(accent);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -125,6 +127,7 @@ class BlockedActionCard extends StatelessWidget {
   }
 
   Future<void> _confirm(BuildContext context) async {
+    final accent = context.tokens.brand;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -146,7 +149,7 @@ class BlockedActionCard extends StatelessWidget {
         actions: [
           TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.amber.shade800),
+            style: FilledButton.styleFrom(backgroundColor: accent),
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('Trade Anyway'),
           ),

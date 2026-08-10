@@ -67,4 +67,25 @@ abstract final class AppColors {
   static const lightPositive = Color(0xFF0D9488);
 
   static const lightNegative = Color(0xFFE11D48);
+
+  // ---------------------------------------------------------- fixed/utility ---
+  // Theme-invariant utility colours: not part of the semantic palette above
+  // (nothing here means "profit" or "brand"), just fixed values `no_raw_colors_test.dart`
+  // would otherwise force every call site to spell out as `Colors.transparent`
+  // / `Colors.white` / etc.
+
+  static const transparent = Color(0x00000000);
+  static const white = Color(0xFFFFFFFF);
+  static const black87 = Color(0xDD000000);
+  static const white70 = Color(0xB3FFFFFF);
+
+  /// Non-semantic categorical accents -- Settings sections and similar
+  /// grouping UI that needs several visually distinct colours with no
+  /// profit/loss/brand meaning attached to any one of them. Values match the
+  /// Material named colours they replace, so migrating a call site off
+  /// `Colors.indigo` etc. is a repaint-free rename.
+  static const categoryIndigo = Color(0xFF3F51B5);
+  static const categoryBlue = Color(0xFF2196F3);
+  static const categoryPurple = Color(0xFF9C27B0);
+  static const categoryBlueGrey = Color(0xFF607D8B);
 }

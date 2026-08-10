@@ -6,6 +6,8 @@ import '../../../core/models/execute_order.dart';
 import '../../../core/models/modify_grid.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/theme_context.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 import 'sheets/edit_sheet_row.dart';
 import 'sheets/modify_grid_sheet.dart';
@@ -25,7 +27,10 @@ class ColorAccentExpansionPanel extends StatelessWidget {
     this.subtitle,
   });
 
-  final MaterialColor accent;
+  /// Token-driven accent -- see `CollapsibleSectionCard`, which this panel
+  /// mirrors, for the same fill/border derivation via `AppTokens.fillOf`/
+  /// `strokeOf` instead of a `MaterialColor`'s fixed shade ladder.
+  final Color accent;
   final IconData icon;
   final String title;
   final String? subtitle;
@@ -34,33 +39,31 @@ class ColorAccentExpansionPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
     final isDark = theme.brightness == Brightness.dark;
     // Dark mode gets a dark surface card with the accent reserved for the
     // icon/title/border -- never as a light pastel fill, which glares
     // badly against a dark surface screen.
-    final panelFill = isDark ? const Color(0xFF1E222D) : accent.shade50;
-    final accentColor = isDark ? accent.shade300 : accent.shade700;
-    final titleColor = isDark ? accent.shade300 : accent.shade900;
-    final subtitleColor = isDark ? accent.shade200 : accent.shade700;
+    final panelFill = isDark ? tokens.surfaceRaised : tokens.fillOf(accent);
     return Theme(
-      data: theme.copyWith(dividerColor: Colors.transparent),
+      data: theme.copyWith(dividerColor: AppColors.transparent),
       child: Container(
         decoration: BoxDecoration(
           color: panelFill,
-          border: Border.all(color: accent.shade400),
+          border: Border.all(color: tokens.strokeOf(accent)),
           borderRadius: BorderRadius.circular(12),
         ),
         clipBehavior: Clip.antiAlias,
         child: ExpansionTile(
-          leading: Icon(icon, color: accentColor),
-          iconColor: accentColor,
-          collapsedIconColor: accentColor,
+          leading: Icon(icon, color: accent),
+          iconColor: accent,
+          collapsedIconColor: accent,
           title: Text(
             title,
-            style: theme.textTheme.titleSmall?.copyWith(color: titleColor, fontWeight: FontWeight.bold),
+            style: theme.textTheme.titleSmall?.copyWith(color: accent, fontWeight: FontWeight.bold),
           ),
           subtitle: subtitle != null
-              ? Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: subtitleColor))
+              ? Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: accent))
               : null,
           children: [Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), child: child)],
         ),
@@ -121,8 +124,7 @@ class PositionGroupCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final totalPnl = positions.fold<double>(0, (sum, p) => sum + p.floatingPnl);
-    final isProfit = totalPnl >= 0;
-    final pnlColor = isProfit ? Colors.green.shade700 : theme.colorScheme.error;
+    final pnlColor = context.tokens.pnl(totalPnl);
     // Identity comes from whichever legs this group actually has. A grid
     // that has filled nothing yet is described entirely by its resting
     // orders, which carry the same symbol/direction/orderId as the
@@ -142,7 +144,7 @@ class PositionGroupCard extends StatelessWidget {
     // well as filled ones would.
     final isGridGroup = isRealGroup &&
         (positions.any((p) => p.tranche.startsWith('Grid-L')) || pendingOrders.any((o) => o.isGridLeg));
-    final directionColor = direction == OrderSide.sell ? Colors.deepOrange : Colors.blue;
+    final directionColor = direction == OrderSide.sell ? context.tokens.negative : context.tokens.positive;
     final restingLegs = pendingOrders.toList()
       ..sort((a, b) {
         final byLevel = (a.level ?? 1 << 30).compareTo(b.level ?? 1 << 30);
@@ -152,7 +154,7 @@ class PositionGroupCard extends StatelessWidget {
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 4),
       clipBehavior: Clip.antiAlias,
-      // Direction stripe: quick visual scan of BUY (blue) vs SELL (orange)
+      // Direction stripe: quick visual scan of BUY (positive) vs SELL (negative)
       // without reading text. A left border rather than the obvious
       // IntrinsicHeight + stretched Row: ExpansionTile reports only its
       // header in its intrinsic height, so IntrinsicHeight sized this card
@@ -209,7 +211,7 @@ class PositionGroupCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
                 child: ColorAccentExpansionPanel(
-                  accent: Colors.amber,
+                  accent: context.tokens.brand,
                   icon: Icons.grid_view,
                   title: 'Grid Controls',
                   subtitle: 'Let it run · Runner Isolation · Reset Zone',
@@ -604,7 +606,7 @@ class TranchePositionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final pnlColor = position.floatingPnl >= 0 ? Colors.green.shade700 : theme.colorScheme.error;
+    final pnlColor = context.tokens.pnl(position.floatingPnl);
     final digits = _priceDigits(position);
 
     return Dismissible(
@@ -612,7 +614,7 @@ class TranchePositionRow extends StatelessWidget {
       direction: DismissDirection.horizontal,
       background: _SwipeBackground(
         alignment: Alignment.centerLeft,
-        color: Colors.blueAccent,
+        color: context.tokens.brand,
         icon: Icons.edit,
         label: 'Edit',
       ),
@@ -827,13 +829,13 @@ class _SwipeBackground extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (alignment == Alignment.centerRight) ...[
-            Text(label, style: const TextStyle(color: Colors.white)),
+            Text(label, style: const TextStyle(color: AppColors.white)),
             const SizedBox(width: 8),
           ],
-          Icon(icon, color: Colors.white),
+          Icon(icon, color: AppColors.white),
           if (alignment == Alignment.centerLeft) ...[
             const SizedBox(width: 8),
-            Text(label, style: const TextStyle(color: Colors.white)),
+            Text(label, style: const TextStyle(color: AppColors.white)),
           ],
         ],
       ),

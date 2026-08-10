@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/market_regime.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/theme_context.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../providers/chart_trading_provider.dart';
 import '../state/chart_order_draft.dart';
@@ -79,8 +81,8 @@ class _RegimeBadge extends StatelessWidget {
 
     final safe = current.isSafeForGrid;
     return _Badge(
-      color: safe ? Colors.green.shade700 : theme.colorScheme.error,
-      foreground: Colors.white,
+      color: safe ? context.tokens.positive : theme.colorScheme.error,
+      foreground: AppColors.white,
       icon: safe ? Icons.grid_on : Icons.trending_up,
       label: safe
           ? 'Ranging Market -- Safe for Grid (ADX ${current.adx.toStringAsFixed(1)})'
@@ -165,7 +167,7 @@ class _TradingHaltedOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return ColoredBox(
-      color: Colors.black87,
+      color: AppColors.black87,
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -177,7 +179,7 @@ class _TradingHaltedOverlay extends StatelessWidget {
               Text(
                 'TRADING HALTED: ${status.maxDrawdownPercent.toStringAsFixed(0)}% DRAWDOWN REACHED',
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 20),
+                style: const TextStyle(color: AppColors.white, fontWeight: FontWeight.bold, fontSize: 20),
               ),
               const SizedBox(height: 8),
               Text(
@@ -185,7 +187,7 @@ class _TradingHaltedOverlay extends StatelessWidget {
                 '${status.peakEquity.toStringAsFixed(2)}. ${_positionsSummary(status)} '
                 'New orders are blocked until the EA is restarted or the lockout is reset.',
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white70, fontSize: 14),
+                style: const TextStyle(color: AppColors.white70, fontSize: 14),
               ),
             ],
           ),

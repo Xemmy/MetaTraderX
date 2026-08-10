@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../core/theme/theme_context.dart';
+
 /// The one confirmation dialog every destructive control in this app goes
 /// through.
 ///
@@ -45,7 +47,7 @@ Future<bool> confirmDestructiveAction(
         ),
         FilledButton(
           style: danger
-              ? FilledButton.styleFrom(backgroundColor: Colors.red.shade700)
+              ? FilledButton.styleFrom(backgroundColor: context.tokens.negative)
               : null,
           onPressed: () => Navigator.of(dialogContext).pop(true),
           child: Text(confirmLabel ?? title),

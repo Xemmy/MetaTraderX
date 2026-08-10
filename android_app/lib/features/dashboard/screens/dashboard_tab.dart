@@ -17,6 +17,8 @@ import '../widgets/broker_profile_badge.dart';
 import '../widgets/connection_status_badge.dart';
 import '../widgets/feature_info_icon.dart';
 import '../widgets/live_metrics_panel.dart';
+import '../../../widgets/app_section_card.dart';
+import '../../../widgets/pnl_text.dart';
 
 /// Dashboard tab (CLAUDE.md Phase 1 + multi-account "Account Hub"): an
 /// Account Hub grid across the top -- one card per connected MT5 terminal
@@ -82,12 +84,12 @@ class DashboardTab extends ConsumerWidget {
             currency: state.currency,
           ),
           const SizedBox(height: 24),
-          _SectionCard(
+          AppSectionCard(
             title: 'Account Profile',
             child: BrokerProfileBadge(detected: state.detectedBrokerProfile, rawLabel: state.brokerCompanyRaw),
           ),
           const SizedBox(height: 16),
-          _SectionCard(
+          AppSectionCard(
             title: 'Global Basket Breakeven',
             titleInfo: const FeatureInfoIcon(
               title: 'Global Basket Breakeven',
@@ -113,7 +115,7 @@ class DashboardTab extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 16),
-          _SectionCard(
+          AppSectionCard(
             title: 'Auto-Strategy',
             titleInfo: const FeatureInfoIcon(
               title: 'Auto-Strategy',
@@ -312,12 +314,9 @@ class _EquityHero extends StatelessWidget {
             const SizedBox(height: 2),
             Row(
               children: [
-                Text(
-                  '${pnl >= 0 ? '+' : ''}${pnl.toStringAsFixed(2)}',
-                  style: context.text.titleSmall?.copyWith(
-                    color: tokens.pnl(pnl),
-                    fontFeatures: AppTypography.numericFeatures,
-                  ),
+                PnlText(
+                  pnl,
+                  style: context.text.titleSmall?.copyWith(fontFeatures: AppTypography.numericFeatures),
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 Text('floating · all legs', style: context.text.labelMedium),
@@ -632,32 +631,3 @@ class _AutoStrategySection extends StatelessWidget {
   }
 }
 
-class _SectionCard extends StatelessWidget {
-  const _SectionCard({required this.title, required this.child, this.titleInfo});
-
-  final String title;
-  final Widget child;
-  final Widget? titleInfo;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(title, style: Theme.of(context).textTheme.titleMedium),
-                if (titleInfo != null) titleInfo!,
-              ],
-            ),
-            const SizedBox(height: 12),
-            child,
-          ],
-        ),
-      ),
-    );
-  }
-}

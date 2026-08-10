@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/execute_order.dart';
+import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/position_average_calculator.dart';
 import '../../../core/utils/price_format.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
@@ -145,8 +146,9 @@ class _SideRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
     final isBuy = side.direction == OrderSide.buy;
-    final sideColor = isBuy ? Colors.green.shade600 : Colors.red.shade600;
+    final sideColor = isBuy ? tokens.positive : tokens.negative;
     final distance = side.distanceToBreakeven;
 
     return Column(
@@ -204,7 +206,7 @@ class _SideRow extends StatelessWidget {
                     '${isBuy ? 'rise' : 'fall'} that far to reach it'
                 : 'Past it by ${formatQuoteDistance(distance.abs())}',
             style: theme.textTheme.bodySmall?.copyWith(
-              color: distance > 0 ? theme.colorScheme.onSurfaceVariant : Colors.green.shade600,
+              color: distance > 0 ? theme.colorScheme.onSurfaceVariant : tokens.positive,
             ),
           ),
         ],
@@ -221,7 +223,7 @@ class _SideRow extends StatelessWidget {
                   '→ ${side.netPnl.toStringAsFixed(2)} net'
               : 'P/L ${side.netPnl.toStringAsFixed(2)}',
           style: theme.textTheme.bodySmall?.copyWith(
-            color: side.isNetPositive ? Colors.green.shade600 : theme.colorScheme.error,
+            color: side.isNetPositive ? tokens.positive : theme.colorScheme.error,
             fontWeight: FontWeight.w600,
           ),
         ),
