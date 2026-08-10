@@ -1,0 +1,177 @@
+import 'package:flutter/material.dart';
+
+import '../../../core/models/rescue_hedge.dart';
+import '../../../core/models/rescue_status.dart';
+import '../../dashboard/widgets/feature_info_icon.dart';
+
+/// Live state of a running rescue, plus the only stop it has.
+class RescuePanel extends StatelessWidget {
+  const RescuePanel({super.key, required this.rescue, required this.enabled, required this.onEnd});
+
+  final RescueEntry rescue;
+  final bool enabled;
+  final void Function(RescueMode mode) onEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final progress = rescue.progress;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.shield, size: 16, color: theme.colorScheme.primary),
+            const SizedBox(width: 6),
+            Text(
+              'Rescue — ${rescue.state.name.toUpperCase()}',
+              style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            const Spacer(),
+            Text(
+              rescue.isFrozen ? 'hedged' : 'unhedged',
+              style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (progress != null) ...[
+          LinearProgressIndicator(value: progress),
+          const SizedBox(height: 8),
+        ],
+        Text(
+          'Started at ${rescue.baselineNet.toStringAsFixed(2)}  ·  '
+          'now ${rescue.net.toStringAsFixed(2)}  ·  '
+          'target ${rescue.netTarget.toStringAsFixed(2)}',
+          style: theme.textTheme.bodySmall,
+        ),
+        const SizedBox(height: 2),
+        Text(
+          'banked ${rescue.bankedProfit.toStringAsFixed(2)}  ·  '
+          '${rescue.cycles}/${rescue.maxCycles} cycles  ·  '
+          '${rescue.hedgesOpened} hedge(s) opened',
+          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        ),
+        // The cost of staying frozen, shown beside the banked figure rather
+        // than netted into it. This is what the harvests are racing, and it
+        // keeps climbing every night both legs stay open.
+        if (rescue.bankedCost != 0) ...[
+          const SizedBox(height: 2),
+          Text(
+            'of which ${rescue.bankedCost.toStringAsFixed(2)} went on commission and swap',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+          ),
+        ],
+        // Only shown once it has actually happened. Both halves together,
+        // deliberately: the lots retired look like pure progress on their
+        // own, and the realized figure beside them is what that cost.
+        if (rescue.hasDeleveraged) ...[
+          const SizedBox(height: 2),
+          Text(
+            '${rescue.shavedVolume.toStringAsFixed(2)} lots retired for good  ·  '
+            '${rescue.lossRealized.toStringAsFixed(2)} of the loss taken',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.tertiary),
+          ),
+        ],
+        if (rescue.harvestArmed && rescue.isFrozen) ...[
+          const SizedBox(height: 2),
+          Text(
+            'hedge peaked at ${rescue.hedgePeak.toStringAsFixed(2)} — a retrace now banks it',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ],
+        const SizedBox(height: 2),
+        Text(
+          rescue.remaining > 0 ? '${rescue.remaining.toStringAsFixed(2)} still to earn' : 'target reached',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: rescue.remaining > 0 ? theme.colorScheme.onSurfaceVariant : Colors.green.shade600,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: enabled ? () => _confirmEnd(context) : null,
+                icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                label: const Text('Stop rescue'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            const FeatureInfoIcon(
+              title: 'Rescue Hedge',
+              explanation:
+                  'The EA has opened a position on the opposite side of your trade, so the '
+                  'two together stop moving — your loss is frozen rather than growing.\n\n'
+                  'As price moves in the hedge\'s favour, the hedge\'s trailing stop follows '
+                  'it. When price turns back, that stop takes the hedge out at a profit, and '
+                  'the EA banks it. If price then moves against you again, it opens a fresh '
+                  'hedge. Each round adds to "banked".\n\n'
+                  'Once banked profit plus what both sides are floating reaches the target, '
+                  'both positions close and you are out.\n\n'
+                  'What this costs: spread and commission on every hedge it opens, plus swap '
+                  'on both legs overnight. In a market that only trends one way, the rounds '
+                  'never come and those costs are all you get.',
+              example:
+                  'Hand-opened BUY 0.5 gold, floating -200. The EA sells 0.5 gold, freezing '
+                  'the pair. Price falls another 80, the hedge\'s stop trails down behind it, '
+                  'price bounces and the stop banks +75. Now the buy is recovering on its own '
+                  'and 75 is already banked. Repeat until banked plus floating reaches 0, '
+                  'then both close.',
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Future<void> _confirmEnd(BuildContext context) async {
+    // Three genuinely different endings, so the trader picks rather than the
+    // app guessing which one "cancel" meant.
+    final mode = await showDialog<RescueMode>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Stop the rescue how?'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(dialogContext).pop(RescueMode.flattenHedge),
+            child: const ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Close the hedge only'),
+              subtitle: Text(
+                'Puts you back exactly where you were before the rescue: your '
+                'original position, unhedged and free to move again.',
+              ),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(dialogContext).pop(RescueMode.flattenBoth),
+            child: const ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Close both sides'),
+              subtitle: Text('Takes the loss as it stands right now and leaves you flat.'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(dialogContext).pop(RescueMode.release),
+            child: const ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Just stop managing'),
+              subtitle: Text(
+                'Leaves BOTH positions open with nothing watching them. The '
+                'hedge keeps its stop but nobody will harvest or re-open it.',
+              ),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Center(child: Text('Cancel')),
+          ),
+        ],
+      ),
+    );
+    if (mode != null) onEnd(mode);
+  }
+}

@@ -1,0 +1,842 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/models/basket_status.dart';
+import '../../../core/models/execute_order.dart';
+import '../../../core/models/modify_grid.dart';
+import '../../../core/models/modify_sl_tp.dart';
+import '../../../core/settings/feature_flags_providers.dart';
+import '../../dashboard/widgets/feature_info_icon.dart';
+import 'sheets/edit_sheet_row.dart';
+import 'sheets/modify_grid_sheet.dart';
+import 'sheets/modify_sl_tp_sheet.dart';
+import 'sheets/scale_in_sheet.dart';
+
+/// A colorful, collapsed-by-default [ExpansionTile] wrapper for a secondary
+/// control panel (Basket Control, Grid Controls, ...) -- keeps the screen
+/// uncluttered while still color-coding each panel's purpose at a glance.
+class ColorAccentExpansionPanel extends StatelessWidget {
+  const ColorAccentExpansionPanel({
+    super.key,
+    required this.accent,
+    required this.icon,
+    required this.title,
+    required this.child,
+    this.subtitle,
+  });
+
+  final MaterialColor accent;
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    // Dark mode gets a dark surface card with the accent reserved for the
+    // icon/title/border -- never as a light pastel fill, which glares
+    // badly against a dark surface screen.
+    final panelFill = isDark ? const Color(0xFF1E222D) : accent.shade50;
+    final accentColor = isDark ? accent.shade300 : accent.shade700;
+    final titleColor = isDark ? accent.shade300 : accent.shade900;
+    final subtitleColor = isDark ? accent.shade200 : accent.shade700;
+    return Theme(
+      data: theme.copyWith(dividerColor: Colors.transparent),
+      child: Container(
+        decoration: BoxDecoration(
+          color: panelFill,
+          border: Border.all(color: accent.shade400),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ExpansionTile(
+          leading: Icon(icon, color: accentColor),
+          iconColor: accentColor,
+          collapsedIconColor: accentColor,
+          title: Text(
+            title,
+            style: theme.textTheme.titleSmall?.copyWith(color: titleColor, fontWeight: FontWeight.bold),
+          ),
+          subtitle: subtitle != null
+              ? Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: subtitleColor))
+              : null,
+          children: [Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), child: child)],
+        ),
+      ),
+    );
+  }
+}
+
+class PositionGroupCard extends StatelessWidget {
+  const PositionGroupCard({
+    super.key,
+    required this.groupKey,
+    required this.positions,
+    required this.pendingOrders,
+    required this.onClose,
+    required this.onModify,
+    required this.runnerIsolationArmed,
+    required this.onSetRunnerIsolation,
+    required this.letItRunArmed,
+    required this.onSetLetItRun,
+    required this.onScaleIn,
+    required this.onResetZone,
+    required this.onModifyGrid,
+    this.collapseSignal = 0,
+  });
+
+  final String groupKey;
+
+  /// Bumped by the Positions tab's "Collapse all" action. The tile is keyed
+  /// off this value (see [build]), so a change retires the old
+  /// [ExpansionTile] state and rebuilds one that starts collapsed --
+  /// exactly the trick [CollapsibleSectionCard.forceExpanded] uses in
+  /// reverse. Leaves every card free to be expanded again individually
+  /// afterwards: this only ever forces closed at the moment it changes.
+  final int collapseSignal;
+
+  /// This group's filled legs. May be empty: a grid whose legs are all still
+  /// resting has a card built entirely from [pendingOrders].
+  final List<BasketPosition> positions;
+
+  /// This group's working orders -- the legs waiting at the broker.
+  final List<PendingOrder> pendingOrders;
+
+  final ValueChanged<int> onClose;
+  final bool Function(ModifySlTpPayload) onModify;
+  final bool runnerIsolationArmed;
+  final void Function(String orderId, bool enabled) onSetRunnerIsolation;
+
+  /// Whether this app last asked for "Let it run" on this grid. Optimistic,
+  /// like [runnerIsolationArmed] -- see [AccountSnapshot.letItRunOrderIds].
+  final bool letItRunArmed;
+  final void Function(String orderId, bool letItRun) onSetLetItRun;
+  final void Function(String symbol, OrderSide side, double volume, double stopLoss) onScaleIn;
+  final void Function(String orderId) onResetZone;
+  final bool Function(ModifyGridPayload) onModifyGrid;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final totalPnl = positions.fold<double>(0, (sum, p) => sum + p.floatingPnl);
+    final isProfit = totalPnl >= 0;
+    final pnlColor = isProfit ? Colors.green.shade700 : theme.colorScheme.error;
+    // Identity comes from whichever legs this group actually has. A grid
+    // that has filled nothing yet is described entirely by its resting
+    // orders, which carry the same symbol/direction/orderId as the
+    // positions it will eventually have.
+    final symbol = positions.isNotEmpty ? positions.first.symbol : pendingOrders.first.symbol;
+    final direction = positions.isNotEmpty ? positions.first.direction : pendingOrders.first.direction;
+    // `groupKey` falls back to the symbol when the leg has no real
+    // orderId (a single, ungrouped position) -- a group-wide SL/TP edit
+    // only makes sense when this card represents an actual grid/tranche
+    // group the EA can match legs against by that id.
+    final rawOrderId = positions.isNotEmpty ? positions.first.orderId : pendingOrders.first.orderId;
+    final isRealGroup = rawOrderId.isNotEmpty;
+    // Runner Isolation only exists for Strategy X grids -- the EA looks the
+    // orderId up in its grid-deploy registry and rejects anything else, so
+    // don't offer the switch on tranche (A/B/C) groups at all. A grid with
+    // no fills yet is still a grid: its resting legs identify it just as
+    // well as filled ones would.
+    final isGridGroup = isRealGroup &&
+        (positions.any((p) => p.tranche.startsWith('Grid-L')) || pendingOrders.any((o) => o.isGridLeg));
+    final directionColor = direction == OrderSide.sell ? Colors.deepOrange : Colors.blue;
+    final restingLegs = pendingOrders.toList()
+      ..sort((a, b) {
+        final byLevel = (a.level ?? 1 << 30).compareTo(b.level ?? 1 << 30);
+        return byLevel != 0 ? byLevel : a.price.compareTo(b.price);
+      });
+
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      clipBehavior: Clip.antiAlias,
+      // Direction stripe: quick visual scan of BUY (blue) vs SELL (orange)
+      // without reading text. A left border rather than the obvious
+      // IntrinsicHeight + stretched Row: ExpansionTile reports only its
+      // header in its intrinsic height, so IntrinsicHeight sized this card
+      // to the COLLAPSED tile and the expanded panels below overflowed it --
+      // silently, because the Card clips. A border needs no intrinsic pass
+      // and grows with the tile.
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: direction == null ? null : Border(left: BorderSide(color: directionColor, width: 4)),
+        ),
+        child: ExpansionTile(
+          key: ValueKey('group-$groupKey-$collapseSignal'),
+          dense: true,
+          tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+          childrenPadding: EdgeInsets.zero,
+          title: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  '$symbol · $groupKey',
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              // Scale In needs the group's side to mirror it, which
+              // only an EA that reports BASKET_STATUS `direction`
+              // provides -- and something already open to mirror.
+              if (direction != null && positions.isNotEmpty)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.add_circle_outline, size: 18),
+                  tooltip: 'Scale In: add another $symbol position in this direction',
+                  onPressed: () => _showScaleInSheet(context),
+                ),
+              // Group SL/TP editing goes through MODIFY_SL_TP, which only
+              // ever touches positions -- so it needs at least one.
+              // A grid with nothing filled edits through Edit grid instead.
+              if (isRealGroup && positions.isNotEmpty)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.tune, size: 18),
+                  tooltip: 'Edit SL/TP for this whole group',
+                  onPressed: () => _showGroupEditSheet(context, rawOrderId, symbol),
+                ),
+              // A group with nothing filled has no floating P&L to show --
+              // a resting order has cost nothing yet.
+              if (positions.isNotEmpty) PnlBadge(value: totalPnl, color: pnlColor),
+            ],
+          ),
+          subtitle: Text(_groupSubtitle(), style: theme.textTheme.bodySmall),
+          children: [
+            if (isGridGroup)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: ColorAccentExpansionPanel(
+                  accent: Colors.amber,
+                  icon: Icons.grid_view,
+                  title: 'Grid Controls',
+                  subtitle: 'Let it run · Runner Isolation · Reset Zone',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: letItRunArmed,
+                        onChanged: (letItRun) => _confirmLetItRun(context, rawOrderId, letItRun),
+                        title: Row(
+                          children: [
+                            const Text('Let it run'),
+                            const SizedBox(width: 6),
+                            const FeatureInfoIcon(
+                              title: 'Let it run (give-back lock off, trailing stop on)',
+                              explanation:
+                                  'A Scalp Grid cycle normally has two exits: its profit target, and a '
+                                  'give-back lock that banks whatever is left once the grid hands back '
+                                  'a set percentage of its best moment. On a small cycle the lock '
+                                  'fires first and often -- that is what closes a grid "early" for a '
+                                  'few dollars when nothing hit SL or TP.\n\n'
+                                  'Switching this on suspends the give-back lock for THIS grid only, '
+                                  'so the cycle runs on to its profit target or its outer stop loss, '
+                                  'and arms the EA\'s Chandelier ATR trailing stop on whatever legs '
+                                  'are open -- one or two is fine, it does not wait for the rest of '
+                                  'the ladder. Protection becomes a stop that follows price up rather '
+                                  'than a fixed percentage off the peak.\n\n'
+                                  'It stays set across cycles until you switch it back off. Switching '
+                                  'off restores your original give-back percentage, but does NOT '
+                                  'remove the trailing stop -- the EA never widens a stop that is '
+                                  'already protecting an open position.\n\n'
+                                  'Optimistic: nothing reports this back from the EA, so the switch '
+                                  'shows what this phone last asked for. Check the Experts tab to '
+                                  'confirm.',
+                              example:
+                                  'Balance 10,000, target 0.25% (\$25), give-back arm 0.15% (\$15) / 40%:\n'
+                                  'Peak \$17 -> lock armed -> price slips -> closed at \$7.50\n'
+                                  '-> With Let it run: no give-back close.\n'
+                                  '   Runs to \$25, or the trailing stop takes it on the way.',
+                            ),
+                          ],
+                        ),
+                        subtitle: const Text(
+                          'Stop banking small give-backs on this grid; protect it with a trailing stop instead',
+                        ),
+                      ),
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: runnerIsolationArmed,
+                        onChanged: (enabled) => onSetRunnerIsolation(rawOrderId, enabled),
+                        title: Row(
+                          children: [
+                            const Text('Runner Isolation'),
+                            const SizedBox(width: 6),
+                            const FeatureInfoIcon(
+                              title: 'Runner Isolation',
+                              explanation:
+                                  'While armed, the EA keeps re-checking this grid (and only this '
+                                  'grid -- never other grids or accounts): its open legs are ranked '
+                                  'worst-first by floating P&L per lot, the best third stays '
+                                  'protected as runners, and any worst-ranked leg is closed the '
+                                  'moment its price recovers past its own fee-inclusive breakeven '
+                                  '(entry + spread + commission + swap) plus a small pip buffer -- '
+                                  'so every harvest banks a real net profit, and the best entries '
+                                  'are left to run. The protected fraction and pip buffer are EA '
+                                  'inputs (InpRunnerProtectPct, default 33%; InpRunnerBufferPips, '
+                                  'default 1). The rule disarms itself once the grid has no legs '
+                                  'left. This switch is optimistic: nothing reports the armed '
+                                  'state back, so after an auto-disarm re-arm to be sure.',
+                              example:
+                                  'BUY grid, 6 legs open, armed:\n'
+                                  'Best 2 legs (highest P&L/lot): protected runners\n'
+                                  'Worst leg entry 1.1000, fees ~0.8 pips\n'
+                                  '-> harvested when bid > 1.10018\n'
+                                  '   (breakeven 1.10008 + 1 pip buffer)',
+                            ),
+                          ],
+                        ),
+                        subtitle: const Text(
+                          'Bank small profits on the worst legs as price recovers; let the best legs run',
+                        ),
+                      ),
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Row(
+                          children: [
+                            const Text('Edit grid'),
+                            const SizedBox(width: 6),
+                            const FeatureInfoIcon(
+                              title: 'Edit grid (shared stop, TP buckets, leg sizes)',
+                              explanation:
+                                  'A grid deploys one ladder of legs and gives every one of them the '
+                                  'SAME outer stop loss. Until now that stop was fixed at deploy: the '
+                                  'only way to change it was to cancel the whole grid and redeploy.\n\n'
+                                  'This edits it in place. The new stop is applied to the legs still '
+                                  'resting at the broker AND to the legs that have already filled, '
+                                  'because they all share it -- which is why widening it costs more '
+                                  'than it looks. A five-leg grid with two fills has all five exposed '
+                                  'to the new stop, so the sheet shows the projected risk across both, '
+                                  'not just the resting ones.\n\n'
+                                  'You can also re-price the TP1/TP2/TP3 buckets and resize individual '
+                                  'resting legs. Resizing cancels that leg and places a replacement at '
+                                  'the same price, so it gets a new ticket.\n\n'
+                                  'A grid that is still Dormant/Pending can be edited too -- it has no '
+                                  'orders yet, so the change simply applies when price reaches its '
+                                  'range and it activates.',
+                              example:
+                                  'BUY grid, outer SL 1.1900, 2 legs filled at 1.2000/1.1980,\n'
+                                  '3 resting at 1.1960/1.1940/1.1920, 0.10 lots each:\n'
+                                  'Widen SL to 1.1850\n'
+                                  '-> all 5 legs re-stopped, not just the 3 resting\n'
+                                  '-> projected risk rises on the 2 fills as well',
+                            ),
+                          ],
+                        ),
+                        subtitle: const Text(
+                          'Change this grid\'s shared stop loss, TP buckets, or the size of its resting legs',
+                        ),
+                        trailing: OutlinedButton(
+                          onPressed: () => _showModifyGridSheet(context, rawOrderId, symbol, restingLegs),
+                          child: const Text('Edit'),
+                        ),
+                      ),
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Row(
+                          children: [
+                            const Text('Reset Zone'),
+                            const SizedBox(width: 6),
+                            const FeatureInfoIcon(
+                              title: 'Zone Exhaustion Guard / Reset Zone',
+                              explanation:
+                                  'Each grid level tracks its own win count: the first fill+TP is win '
+                                  '#1, and every further genuine take-profit win at that SAME level '
+                                  'immediately resubmits a fresh order there -- up to InpMaxZoneRearms '
+                                  '(default 3) total wins. This stops the "Last Trade Trap", where one '
+                                  'price level keeps refilling and hitting TP indefinitely, each cycle '
+                                  'carrying full risk for shrinking edge. Once a level hits that cap it '
+                                  'stops re-arming (a stop-out or manual close never counts as a win, '
+                                  'and never re-arms either).\n\n'
+                                  'A fresh grid deploy always starts every level unexhausted -- this '
+                                  'button is the manual override for mid-deploy: it clears every '
+                                  'currently-exhausted level in THIS grid only and immediately '
+                                  'resubmits a fresh order at each one.',
+                              example:
+                                  'InpMaxZoneRearms = 3, one level:\n'
+                                  'Fill -> TP (win 1) -> re-armed\n'
+                                  'Fill -> TP (win 2) -> re-armed\n'
+                                  'Fill -> TP (win 3) -> EXHAUSTED, no re-arm\n'
+                                  '-> Reset Zone clears it and places a fresh order there',
+                            ),
+                          ],
+                        ),
+                        subtitle: const Text('Clear this grid\'s exhausted levels and re-arm fresh orders at each'),
+                        trailing: OutlinedButton(
+                          onPressed: () => _confirmResetZone(context, rawOrderId, symbol),
+                          child: const Text('Reset'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            for (final position in positions)
+              TranchePositionRow(position: position, onClose: onClose, onModify: onModify),
+            if (restingLegs.isNotEmpty) ...[
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: Text(
+                  'Resting orders',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.outline,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              for (final order in restingLegs) PendingOrderRow(order: order),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// "2 tranche(s) open · 3 pending", dropping whichever half is zero.
+  String _groupSubtitle() {
+    final parts = <String>[
+      if (positions.isNotEmpty) '${positions.length} tranche(s) open',
+      if (pendingOrders.isNotEmpty) '${pendingOrders.length} pending',
+    ];
+    return parts.join(' · ');
+  }
+
+  Future<void> _showScaleInSheet(BuildContext context) async {
+    final side = positions.first.direction!;
+    final symbol = positions.first.symbol;
+    // Prefill with the group's smallest leg and its current stop -- a live
+    // SL on the same symbol/side is side-correct by construction, which is
+    // the best client-side sanity available here (no live tick for
+    // arbitrary symbols on this tab); a wrong-side edit comes back as a
+    // REJECTED trade update from the EA/broker.
+    double? smallestVolume;
+    double? currentSl;
+    for (final position in positions) {
+      final volume = position.volume;
+      if (volume != null && (smallestVolume == null || volume < smallestVolume)) smallestVolume = volume;
+      currentSl ??= position.sl;
+    }
+
+    final result = await showModalBottomSheet<({double volume, double stopLoss})>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) =>
+          ScaleInSheet(symbol: symbol, side: side, initialVolume: smallestVolume, initialStopLoss: currentSl),
+    );
+    if (result == null || !context.mounted) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Scale in?'),
+        content: Text(
+          'This opens an additional ${side.wireValue} ${result.volume} lots on $symbol at market '
+          'with SL ${result.stopLoss}. It is submitted as a fresh order, so it appears as its own '
+          'group below, not inside this one.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Scale In')),
+        ],
+      ),
+    );
+    if (confirmed == true) onScaleIn(symbol, side, result.volume, result.stopLoss);
+  }
+
+  /// Both directions are confirmed, not just switching on: turning "Let it
+  /// run" back off re-arms a lock that can close the cycle on the very next
+  /// sweep, so it is every bit as consequential as suspending it.
+  Future<void> _confirmLetItRun(BuildContext context, String orderId, bool letItRun) async {
+    final symbol = positions.first.symbol;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(letItRun ? 'Let this grid run?' : 'Re-arm the give-back lock?'),
+        content: Text(
+          letItRun
+              ? 'Suspends the give-back lock on this $symbol grid, so the cycle runs on to its profit '
+                    'target or its outer stop loss instead of banking a percentage off its peak, and arms a '
+                    'Chandelier ATR trailing stop on its open legs.\n\n'
+                    'Only this grid is affected -- never other grids, never other accounts. It stays set '
+                    'across cycles until you switch it back off. Switching off restores your give-back '
+                    'percentage but leaves the trailing stop in place.'
+              : 'Re-arms the give-back lock on this $symbol grid at the percentage it was deployed with. '
+                    'If the grid is already past its arm level and off its peak, this can close the cycle '
+                    'within seconds.\n\n'
+                    'The trailing stop already on the open legs stays -- the EA never widens a stop that is '
+                    'protecting an open position.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(letItRun ? 'Let it run' : 'Re-arm'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) onSetLetItRun(orderId, letItRun);
+  }
+
+  Future<void> _confirmResetZone(BuildContext context, String orderId, String symbol) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Reset Zone?'),
+        content: Text(
+          'This clears every currently-exhausted level in this $symbol grid and '
+          'immediately places a fresh pending order at each one. Only affects this grid -- never '
+          'other grids or accounts.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Reset')),
+        ],
+      ),
+    );
+    if (confirmed == true) onResetZone(orderId);
+  }
+
+  Future<void> _showGroupEditSheet(BuildContext context, String orderId, String symbol) async {
+    final result = await showModalBottomSheet<ModifySlTpResult>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => Consumer(
+        builder: (_, ref, __) => ModifySlTpSheet(
+          title: '$symbol · $orderId',
+          subtitle: 'Applies to every leg in this group at once (${positions.length} tranche(s)).',
+          showPipsFields: ref.watch(featureFlagsProvider).showPipsFields,
+        ),
+      ),
+    );
+    if (result != null) {
+      onModify(ModifySlTpPayload(orderId: orderId, mode: result.mode, sl: result.sl, tp: result.tp));
+    }
+  }
+
+  Future<void> _showModifyGridSheet(
+    BuildContext context,
+    String orderId,
+    String symbol,
+    List<PendingOrder> restingLegs,
+  ) async {
+    final currentOuterSl = _currentOuterSl();
+    final result = await showModalBottomSheet<ModifyGridResult>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => ModifyGridSheet(
+        orderId: orderId,
+        symbol: symbol,
+        positions: positions,
+        restingLegs: restingLegs,
+        currentOuterSl: currentOuterSl,
+      ),
+    );
+    if (result == null || !context.mounted) return;
+
+    // Spell out that a shared stop reaches the filled legs too -- the whole
+    // point the risk figure exists to make, and the one thing a trader
+    // moving "the grid's stop" is most likely to have not considered.
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Apply grid changes?'),
+        content: Text(result.confirmationText),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Apply')),
+        ],
+      ),
+    );
+    if (confirmed == true) onModifyGrid(result.payload);
+  }
+
+  /// The stop this grid's legs currently carry. Every leg of a grid shares
+  /// one outer SL by construction (the EA stamps it onto each at submit), so
+  /// the first leg reporting one -- filled or resting -- has the grid's.
+  double? _currentOuterSl() {
+    for (final position in positions) {
+      if (position.sl != null) return position.sl;
+    }
+    for (final order in pendingOrders) {
+      if (order.sl != null) return order.sl;
+    }
+    return null;
+  }
+}
+
+/// A small rounded, color-filled chip showing a signed P&L figure -- the
+/// compact card's "green/red status badge" for floating profit/loss.
+class PnlBadge extends StatelessWidget {
+  const PnlBadge({super.key, required this.value, required this.color});
+
+  final double value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
+      child: Text(
+        value.toStringAsFixed(2),
+        style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 12),
+      ),
+    );
+  }
+}
+
+class TranchePositionRow extends StatelessWidget {
+  const TranchePositionRow({super.key, required this.position, required this.onClose, required this.onModify});
+
+  final BasketPosition position;
+  final ValueChanged<int> onClose;
+  final bool Function(ModifySlTpPayload) onModify;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final pnlColor = position.floatingPnl >= 0 ? Colors.green.shade700 : theme.colorScheme.error;
+    final digits = _priceDigits(position);
+
+    return Dismissible(
+      key: ValueKey('position-${position.ticket}'),
+      direction: DismissDirection.horizontal,
+      background: _SwipeBackground(
+        alignment: Alignment.centerLeft,
+        color: Colors.blueAccent,
+        icon: Icons.edit,
+        label: 'Edit',
+      ),
+      secondaryBackground: _SwipeBackground(
+        alignment: Alignment.centerRight,
+        color: theme.colorScheme.error,
+        icon: Icons.close,
+        label: 'Close',
+      ),
+      confirmDismiss: (direction) async {
+        if (direction == DismissDirection.endToStart) {
+          await _confirmClose(context);
+        } else {
+          await _showEditSheet(context);
+        }
+        // The row is never actually removed by the swipe itself -- it
+        // disappears from the list on its own once the next BASKET_STATUS
+        // broadcast confirms the position is gone.
+        return false;
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('${position.tranche} · #${position.ticket}', style: theme.textTheme.bodySmall),
+                PnlBadge(value: position.floatingPnl, color: pnlColor),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (position.volume != null) InfoChip(label: '${position.volume!.toStringAsFixed(2)} lots'),
+                if (position.openPrice != null)
+                  InfoChip(label: 'Entry ${position.openPrice!.toStringAsFixed(digits)}'),
+                if (position.currentPrice != null)
+                  InfoChip(label: 'Now ${position.currentPrice!.toStringAsFixed(digits)}'),
+                InfoChip(label: 'swap ${position.swap.toStringAsFixed(2)}'),
+                InfoChip(label: 'comm ${position.commission.toStringAsFixed(2)}'),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // BasketPosition doesn't carry the symbol's digit count -- 5/3-digit
+  // (fractional pip) symbols are the common case for FX/metals, so default
+  // there and fall back to 2 for anything with an obviously larger price
+  // (indices/crypto quoted with few or no decimals).
+  int _priceDigits(BasketPosition position) {
+    final reference = position.currentPrice ?? position.openPrice ?? 0;
+    return reference >= 50 ? 2 : 5;
+  }
+
+  Future<void> _confirmClose(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Close position?'),
+        content: Text(
+          'This immediately force-closes ${position.symbol} ${position.tranche} ticket #${position.ticket} at market.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Close')),
+        ],
+      ),
+    );
+    if (confirmed == true) onClose(position.ticket);
+  }
+
+  Future<void> _showEditSheet(BuildContext context) async {
+    final result = await showModalBottomSheet<ModifySlTpResult>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => Consumer(
+        builder: (_, ref, __) => ModifySlTpSheet(
+          title: '${position.symbol} · ${position.tranche} · #${position.ticket}',
+          initialSl: position.sl,
+          initialTp: position.tp,
+          showApplyToAll: true,
+          applyToAllLabel: 'Apply to all active ${position.symbol} positions',
+          showPipsFields: ref.watch(featureFlagsProvider).showPipsFields,
+          infoRows: [
+            EditSheetRow(label: 'Floating P/L', value: position.floatingPnl.toStringAsFixed(2)),
+            EditSheetRow(label: 'Swap', value: position.swap.toStringAsFixed(2)),
+            EditSheetRow(label: 'Commission', value: position.commission.toStringAsFixed(2)),
+          ],
+        ),
+      ),
+    );
+    if (result != null) {
+      onModify(
+        ModifySlTpPayload(
+          ticket: position.ticket,
+          mode: result.mode,
+          applyToAll: result.applyToAll,
+          sl: result.sl,
+          tp: result.tp,
+        ),
+      );
+    }
+  }
+}
+
+/// One resting grid leg inside a group card -- an order waiting at the
+/// broker, not a position.
+///
+/// Deliberately quieter than [TranchePositionRow] and with no swipe
+/// actions: it has no floating P&L to badge (it has cost nothing yet), and
+/// the only edits offered on a resting leg go through the group's Edit grid
+/// sheet, which can price the change against the whole ladder. A per-row
+/// cancel would be the one destructive action on this screen with no risk
+/// figure attached to it.
+class PendingOrderRow extends StatelessWidget {
+  const PendingOrderRow({super.key, required this.order});
+
+  final PendingOrder order;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    // Same heuristic TranchePositionRow uses -- a pending order carries no
+    // digit count either.
+    final digits = order.price >= 50 ? 2 : 5;
+
+    return Opacity(
+      // Resting, not working for you yet -- dimmed so a glance down the card
+      // separates committed legs from waiting ones without reading labels.
+      opacity: 0.72,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.schedule, size: 13, color: muted),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    '${order.tranche.isEmpty ? 'Pending' : order.tranche} · #${order.ticket}',
+                    style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (order.type != null) InfoChip(label: order.type!.label),
+                InfoChip(label: '${order.volume.toStringAsFixed(2)} lots'),
+                InfoChip(label: 'Entry ${order.price.toStringAsFixed(digits)}'),
+                if (order.sl != null) InfoChip(label: 'SL ${order.sl!.toStringAsFixed(digits)}'),
+                if (order.tp != null) InfoChip(label: 'TP ${order.tp!.toStringAsFixed(digits)}'),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A small, neutral, rounded chip for a single info fact (lot size, entry
+/// price, current price, swap, commission) inside a compact trade row.
+class InfoChip extends StatelessWidget {
+  const InfoChip({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(label, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+    );
+  }
+}
+
+class _SwipeBackground extends StatelessWidget {
+  const _SwipeBackground({required this.alignment, required this.color, required this.icon, required this.label});
+
+  final Alignment alignment;
+  final Color color;
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: color,
+      alignment: alignment,
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (alignment == Alignment.centerRight) ...[
+            Text(label, style: const TextStyle(color: Colors.white)),
+            const SizedBox(width: 8),
+          ],
+          Icon(icon, color: Colors.white),
+          if (alignment == Alignment.centerLeft) ...[
+            const SizedBox(width: 8),
+            Text(label, style: const TextStyle(color: Colors.white)),
+          ],
+        ],
+      ),
+    );
+  }
+}

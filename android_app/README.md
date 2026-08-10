@@ -470,11 +470,11 @@ release key instead -- out of scope while distributing via GitHub Releases.
   | Cancel Pendings | `CANCEL_PENDINGS` | `emergency_actions_panel.dart` | yes |
   | Scale Out | `SCALE_OUT` | `emergency_actions_panel.dart` | yes |
   | Modify SL/TP (account-wide) | `MODIFY_SL_TP` | `emergency_actions_panel.dart` | yes |
-  | Close (per position) | `CLOSE_POSITION` | `positions_tab.dart` | yes |
+  | Close (per position) | `CLOSE_POSITION` | `widgets/position_group_card.dart` | yes |
   | Close Runner | `CLOSE_POSITION` | `recent_activity_panel.dart` | yes |
-  | Reduce | `REDUCE_POSITION` | `positions_tab.dart` | yes |
-  | Stop rescue | `RESCUE_HEDGE` | `positions_tab.dart` | yes — asks *which* ending |
-  | Stop Cycle | `STOP_PROFIT_CYCLE` | `positions_tab.dart` | yes |
+  | Reduce | `REDUCE_POSITION` | `widgets/unmanaged_position_card.dart` | yes |
+  | Stop rescue | `RESCUE_HEDGE` | `widgets/rescue_panel.dart` | yes — asks *which* ending |
+  | Stop Cycle | `STOP_PROFIT_CYCLE` | `widgets/unmanaged_position_card.dart` | yes |
 
   Two of those were unguarded until this audit. **PANIC** fired `NUKE_ALL` on a
   single tap from the AppBar of every tab, beside the account dropdown —
@@ -547,11 +547,12 @@ release key instead -- out of scope while distributing via GitHub Releases.
   own entry price) behind the same confirmation-dialog pattern.
 - Granular TP/SL modification (`MODIFY_SL_TP`, see `vps_bridge/README.md`)
   has two more entry points beyond the account-wide one above, both scoped
-  to an absolute price via the shared `_ModifySlTpSheet` bottom sheet in
-  `features/positions/screens/positions_tab.dart`: swiping a tranche row
-  right opens it pre-filled with that position's current `sl`/`tp` (from
-  `BasketPosition`, added to `BASKET_STATUS`); tapping the tune icon on a
-  `_PositionGroupCard` (only shown when the group has a real `orderId`, i.e.
+  to an absolute price via the shared `ModifySlTpSheet` bottom sheet in
+  `features/positions/widgets/sheets/modify_sl_tp_sheet.dart`: swiping a
+  tranche row right opens it pre-filled with that position's current
+  `sl`/`tp` (from `BasketPosition`, added to `BASKET_STATUS`); tapping the
+  tune icon on a `PositionGroupCard` (only shown when the group has a real
+  `orderId`, i.e.
   it isn't a lone position falling back to a symbol-keyed card) opens it
   scoped to every leg in that grid/tranche group at once. Leaving a field
   blank means "leave that stop unchanged" -- there's no way to clear an

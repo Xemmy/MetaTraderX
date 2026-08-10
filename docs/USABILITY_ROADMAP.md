@@ -10,7 +10,7 @@
 > | 4 — Price and trend alerts | **done** | `df96327` |
 > | 5 — Plain-language feedback | **done** | `fde3fc6` |
 > | 6 — Manual reconnect | **done** | `c0d1e06` |
-> | 7 — Split and scale the Positions tab | not started | — |
+> | 7 — Split and scale the Positions tab | **done** | `PLACEHOLDER_7` |
 > | 8 — Design tokens and dual theme | **done** | `71fcbf0` |
 > | 9 — Chart primitives and equity history | **done** | `102d5e9` |
 > | 10 — Nav shell: bottom bar and centre FAB | **done** | `bf82517` |
@@ -22,7 +22,7 @@
 > | 15 — Design docs and React reference | **done** | `44e2a86` |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
-> beat: **841 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
+> beat: **845 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
 > `tsc --noEmit` clean. `flutter` is not on PATH — use
 > `/root/flutter-sdk/flutter/bin`. MQL5 has no compiler here; run
 > `python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` instead and
@@ -87,6 +87,28 @@
 >   verbatim) — both are string-literal fixes, no guard logic changed. Everything else already read
 >   as a full sentence, including terms this app's own UI already uses elsewhere (`magic`, `ADX`,
 >   `HEDGING`/`NETTING`) — those are established vocabulary here, not drift, and were left alone.
+> - Phase 7a's baseline was actually **837** Flutter tests, not the 841 this board had quoted since
+>   Phase 8 — verified by running the full suite on `e72c54e` (Phase 6's commit) before touching
+>   anything. The 841 was already stale; this board now quotes the number actually measured.
+> - Phase 7a moved every class to a **public** name (`PositionGroupCard`, not `_PositionGroupCard`,
+>   etc.) rather than keeping them file-private, since they now live in their own files and several
+>   are imported across more than one of them (e.g. `InfoChip` is used from both
+>   `position_group_card.dart` and `profit_cycle_panel.dart`; `EditSheetRow` from three files).
+>   `_SwipeBackground` is the one exception — used only inside `position_group_card.dart` itself, so
+>   it stayed private. The extracted `hedgeUnavailableReason` helper was renamed
+>   `hedgeUnavailableReasonFor` to avoid colliding with the unrelated same-named getter already on
+>   `AccountInfo` (`core/models/account_info.dart:78`), which answers a different question (why an
+>   *account* can't hedge, not why a *margin mode string* can't) with different wording.
+> - Phase 7b's "Hedge All" and the Unmanaged section's count are scoped to what search/filter
+>   currently leaves **visible**, not the account's full unmanaged set — a trader who has searched
+>   down to one symbol and taps Hedge All should not silently arm a rescue on a position the filter
+>   is hiding. This wasn't spelled out in the plan but follows the same "no destructive assumptions"
+>   principle CLAUDE.md states for risk guards.
+> - Phase 7b's "Collapse all" reuses the key-swap trick `CollapsibleSectionCard.forceExpanded` already
+>   established (a changed `Key` retires an `ExpansionTile`'s state and rebuilds it fresh) rather than
+>   an `ExpansionTileController`, for the same churn-avoidance reason that file's own doc comment
+>   gives. `PositionGroupCard` gained a `collapseSignal` int (default `0`, so ordinary rebuilds are
+>   unaffected) that Positions bumps on every "Collapse all" tap.
 
 ## Context
 
@@ -363,7 +385,7 @@ badge when disconnected. Route the "Not connected" dead buttons (`strategy_x_gri
 
 ---
 
-## Phase 7 — Positions tab: split, then scale (app)
+## Phase 7 — Positions tab: split, then scale (app) — **done**
 
 Last: largest churn, most safety-critical screen, and Phases 1-3 will have added tests to it.
 
