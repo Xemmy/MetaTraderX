@@ -7,7 +7,7 @@
 > | 1 — Gate the PANIC button | **done** | `cf66f4c` |
 > | 2 — Per-pair weighted average entry, both sides | **done** | `61d1150` |
 > | 3 — Per-symbol breakeven auto-close | **done** | `c047571` |
-> | 4 — Price and trend alerts | **done** | `pending` |
+> | 4 — Price and trend alerts | **done** | `df96327` |
 > | 5 — Plain-language feedback | **next** | — |
 > | 6 — Manual reconnect | not started | — |
 > | 7 — Split and scale the Positions tab | not started | — |
