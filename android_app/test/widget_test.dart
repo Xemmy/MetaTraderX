@@ -105,11 +105,12 @@ void main() {
     await tester.tap(find.text('Execution'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Execution'), findsOneWidget);
-    // The Execution tab is now a single, unified Command Bar ticket -- no
-    // sub-tabs to switch into. "BUY"/"SELL" (disconnected placeholder text)
-    // is enough to confirm the tab really rendered.
+    // Direction is chosen at the top of the ticket now, so the footer is a
+    // single action naming the selected side rather than a BUY/SELL pair.
+    // It defaults to buy, so "BUY" (disconnected placeholder text) is enough
+    // to confirm the tab really rendered.
     expect(find.text('BUY', skipOffstage: false), findsOneWidget);
-    expect(find.text('SELL', skipOffstage: false), findsOneWidget);
+    expect(find.text('SELL', skipOffstage: false), findsNothing);
 
     await tester.tap(find.text('Positions'));
     await tester.pumpAndSettle();

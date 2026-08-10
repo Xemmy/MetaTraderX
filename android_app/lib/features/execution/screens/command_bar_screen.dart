@@ -11,6 +11,7 @@ import '../../../core/models/trade_update.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/execution_preset_repository.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/order_validation.dart';
 import '../../../core/utils/risk_calculator.dart';
 import '../../../widgets/risk_preview_widget.dart';
@@ -58,13 +59,7 @@ final List<TextInputFormatter> _decimalInputFormatters = [FilteringTextInputForm
 T? _firstOrNull<T>(List<T> list) => list.isEmpty ? null : list.first;
 
 class CommandBarScreen extends ConsumerStatefulWidget {
-  const CommandBarScreen({super.key, this.onOpenGridTab, this.onOpenScalpingTab});
-
-  /// Jumps to the Strategy X Grid / Scalping tabs when either is available
-  /// (Dynamic Visibility Engine flag on) -- surfaced from the Advanced
-  /// Parameters panel rather than duplicated here.
-  final VoidCallback? onOpenGridTab;
-  final VoidCallback? onOpenScalpingTab;
+  const CommandBarScreen({super.key});
 
   @override
   ConsumerState<CommandBarScreen> createState() => _CommandBarScreenState();
@@ -77,6 +72,21 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
   final _commentController = TextEditingController();
 
   String _symbol = '';
+
+  /// Which way this order goes, chosen **before** any field is filled.
+  ///
+  /// It used to be chosen last, at the footer's two buttons, which meant a
+  /// typed SL/TP price had to *infer* which side the trader meant from where
+  /// it sat relative to the market -- and silently mirrored itself if they
+  /// then pressed the other button. Choosing up front removes that whole
+  /// class of surprise; [_PipsAndPriceField] is handed this value instead of
+  /// guessing it.
+  ///
+  /// Defaults to buy, which is what the old inference already defaulted to,
+  /// so a trader who ignores this control sees exactly the previous
+  /// behaviour.
+  OrderSide _side = OrderSide.buy;
+
   ExecutionStrategy _strategy = ExecutionStrategy.scalper;
   String? _selectedPresetId;
   SizeMode _sizeMode = SizeMode.riskPercent;
@@ -333,12 +343,23 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                   const SizedBox(height: 8),
                   _PriceRow(symbol: _symbol, onRetry: () => ref.read(dashboardProvider.notifier).watchSymbol(_symbol)),
                   const Divider(height: 24),
+                  _DirectionSelector(
+                    side: _side,
+                    onChanged: (side) => setState(() => _side = side),
+                  ),
+                  const SizedBox(height: 16),
                   Row(
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<ExecutionStrategy>(
                           initialValue: _strategy,
-                          decoration: const InputDecoration(labelText: 'Strategy', isDense: true),
+                          // "Trade style", not "Strategy": this groups the
+                          // saved presets below (Scalper/Intraday/Position
+                          // horizons). The deploy strategy -- Manual, Grid,
+                          // Scalping -- is the segmented control at the top
+                          // of the tab. Two unrelated things on one screen
+                          // both used to be called "Strategy".
+                          decoration: const InputDecoration(labelText: 'Trade style', isDense: true),
                           items: [
                             for (final s in ExecutionStrategy.values) DropdownMenuItem(value: s, child: Text(s.label)),
                           ],
@@ -374,63 +395,42 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                   const SizedBox(height: 12),
                   Row(
                     children: [
-                      Text('Stop Loss / Take Profit', style: Theme.of(context).textTheme.labelLarge),
+                      Text('Stop Loss', style: Theme.of(context).textTheme.labelLarge),
                       const SizedBox(width: 4),
                       const FeatureInfoIcon(
-                        title: 'SL/TP in pips or exact price',
+                        title: 'Stop loss in pips or exact price',
+                        // Four paragraphs shorter than it used to be. Most of
+                        // the old text existed to explain that a typed price
+                        // *inferred* the side, and that pressing the other
+                        // button silently mirrored the stop. Direction is now
+                        // chosen above, before any of this, so none of that
+                        // is true any more.
                         explanation:
-                            'Each of Stop Loss and Take Profit has two boxes: a pips distance and an exact price. '
-                            'They stay in sync -- type in either one and the other updates instantly, so you can '
-                            'think in whichever unit suits the moment.\n\n'
-                            'Because this ticket has no direction chosen until you tap BUY or SELL, a price you type '
-                            'tells the app which side you mean: a stop below the current market can only belong to a '
-                            'BUY, one above it only to a SELL (take profits are the other way round). The pips box '
-                            'then fills in with that distance.\n\n'
-                            'The pips distance is what actually gets sent. So if you type a stop price that implies '
-                            'BUY and then press SELL, the stop is placed the same distance on the other side of the '
-                            'market -- not at the price you typed. Check the price box after switching sides.\n\n'
-                            'As the market moves, whichever box you did not just edit is the one that updates: a '
-                            'price you typed stays put while its pip distance shifts, and a pip distance you typed '
-                            'stays put while its price shifts.',
+                            'Two boxes, one distance: a pips distance and the exact price it lands on, for the '
+                            'direction you picked above. They stay in sync -- type in either and the other updates '
+                            'instantly.\n\n'
+                            'The pips distance is what actually gets sent. As the market moves, whichever box you '
+                            'did not just edit is the one that updates: a price you typed stays put while its pip '
+                            'distance shifts, and a pip distance you typed stays put while its price shifts.\n\n'
+                            'A stop loss is required -- the bridge and the EA both reject an order without one.',
                         example:
-                            'EURUSD trading 1.08500 / 1.08520.\n\n'
-                            'Type 20 into SL (Pips) -> SL (Price) shows 1.08320 (20 pips under the ask, a BUY stop).\n\n'
-                            'Or type 1.08700 into SL (Price) -> that is above the market, so it reads as a SELL stop '
-                            'and SL (Pips) fills in with 18.\n\n'
-                            'Type 1.08800 into TP (Price) -> above the ask, so a BUY target, and TP (Pips) shows 28.',
+                            'Buy selected, EURUSD trading 1.08500 / 1.08520.\n\n'
+                            'Type 20 into SL (Pips) -> SL (Price) shows 1.08320, 20 pips under the ask.\n\n'
+                            'Switch to Sell and the same 20 pips now reads 1.08700, above the bid.',
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: _PipsAndPriceField(
-                          pipsController: _slPipsController,
-                          label: 'SL',
-                          symbol: _symbol,
-                          isStopLoss: true,
-                          onChanged: () {
-                            setState(() {});
-                            _onSlTpEditedByHand();
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _PipsAndPriceField(
-                          pipsController: _tpPipsController,
-                          label: 'TP',
-                          symbol: _symbol,
-                          isStopLoss: false,
-                          onChanged: () {
-                            setState(() {});
-                            _onSlTpEditedByHand();
-                          },
-                        ),
-                      ),
-                    ],
+                  _PipsAndPriceField(
+                    pipsController: _slPipsController,
+                    label: 'SL',
+                    symbol: _symbol,
+                    isStopLoss: true,
+                    side: _side,
+                    onChanged: () {
+                      setState(() {});
+                      _onSlTpEditedByHand();
+                    },
                   ),
                   const SizedBox(height: 12),
                   _RiskPreviewSection(
@@ -448,8 +448,17 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                     commentController: _commentController,
                     broadcast: _broadcast,
                     onBroadcastChanged: flags.enableTradeCopierBroadcast ? (v) => setState(() => _broadcast = v) : null,
-                    onOpenGridTab: widget.onOpenGridTab,
-                    onOpenScalpingTab: widget.onOpenScalpingTab,
+                    tpField: _PipsAndPriceField(
+                      pipsController: _tpPipsController,
+                      label: 'TP',
+                      symbol: _symbol,
+                      isStopLoss: false,
+                      side: _side,
+                      onChanged: () {
+                        setState(() {});
+                        _onSlTpEditedByHand();
+                      },
+                    ),
                   ),
                   const SizedBox(height: 12),
                 ],
@@ -476,11 +485,11 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                   ),
                 _OrderStatusStrip(pendingOrderId: _pendingOrderId, pendingRejectReason: _pendingRejectReason),
                 if (_pendingOrderId != null || _pendingRejectReason != null) const SizedBox(height: 8),
-                _BuySellButtons(
+                _SubmitButton(
                   symbol: _symbol,
+                  side: _side,
                   submitting: _submitting,
-                  onBuy: () => _submit(OrderSide.buy),
-                  onSell: () => _submit(OrderSide.sell),
+                  onSubmit: () => _submit(_side),
                 ),
               ],
             ),
@@ -841,6 +850,7 @@ class _PipsAndPriceField extends ConsumerStatefulWidget {
     required this.label,
     required this.symbol,
     required this.isStopLoss,
+    required this.side,
     required this.onChanged,
   });
 
@@ -851,6 +861,15 @@ class _PipsAndPriceField extends ConsumerStatefulWidget {
   final String label;
   final String symbol;
   final bool isStopLoss;
+
+  /// The direction the ticket is set to, handed down from the screen.
+  ///
+  /// This used to be inferred here from where a typed price sat relative to
+  /// the market, because the ticket had no direction until the trader hit BUY
+  /// or SELL. That inference is gone: the side is now an explicit choice made
+  /// before any of these boxes are touched.
+  final OrderSide side;
+
   final VoidCallback onChanged;
 
   @override
@@ -860,9 +879,6 @@ class _PipsAndPriceField extends ConsumerStatefulWidget {
 class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
   final _priceController = TextEditingController();
 
-  /// Inferred from the last price the trader typed. BUY is the default, the
-  /// same assumption the old read-only price label made.
-  OrderSide _side = OrderSide.buy;
   _LastEdited _lastEdited = _LastEdited.pips;
 
   /// Guards the two controllers against feeding each other in a loop: every
@@ -887,12 +903,13 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
   @override
   void didUpdateWidget(covariant _PipsAndPriceField oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.symbol == widget.symbol) return;
-    // A different symbol means a different market and pip size, so the price
-    // box is stale even though the pips distance still reads fine. Recompute
-    // it from pips, and drop back to the default side -- the old inference
-    // was made against the previous symbol's prices.
-    _side = OrderSide.buy;
+    // A different symbol means a different market and pip size; a different
+    // side means the same distance now lands on the other side of the
+    // market. Either way the price box is stale even though the pips
+    // distance still reads fine, so recompute it from pips -- which is also
+    // what makes flipping Buy/Sell visibly move the price rather than
+    // silently changing what it means.
+    if (oldWidget.symbol == widget.symbol && oldWidget.side == widget.side) return;
     _lastEdited = _LastEdited.pips;
     _syncPriceFromPips();
   }
@@ -936,12 +953,12 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
       return;
     }
     final price = widget.isStopLoss
-        ? stopLossPriceFromPoints(side: _side, points: pips, point: info.pipSize, bid: tick.bid, ask: tick.ask)
-        : takeProfitPriceFromPoints(side: _side, points: pips, point: info.pipSize, bid: tick.bid, ask: tick.ask);
+        ? stopLossPriceFromPoints(side: widget.side, points: pips, point: info.pipSize, bid: tick.bid, ask: tick.ask)
+        : takeProfitPriceFromPoints(side: widget.side, points: pips, point: info.pipSize, bid: tick.bid, ask: tick.ask);
     _write(_priceController, price.toStringAsFixed(info.digits));
   }
 
-  /// price -> pips, also re-inferring which side the trader must mean.
+  /// price -> pips, against the side the ticket is already set to.
   void _syncPipsFromPrice() {
     final state = ref.read(dashboardProvider);
     final tick = state.tickForSymbol(widget.symbol);
@@ -957,7 +974,16 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
     // leaves the pips box untouched rather than writing a nonsense distance
     // -- the trader is most likely still mid-keystroke.
     if (resolved == null) return;
-    _side = resolved.side;
+    // The price sits on the wrong side of the market for the direction this
+    // ticket is set to -- a stop above the market on a Buy, say. Leave pips
+    // alone rather than converting it.
+    //
+    // The old screen accepted this and silently placed the stop the same
+    // distance on the *other* side of the market, which is precisely the
+    // surprise that made the help text four paragraphs long. Declining is
+    // both safer and honest: the price box keeps showing what was typed, so
+    // the disagreement stays visible instead of being quietly resolved.
+    if (resolved.side != widget.side) return;
     _write(widget.pipsController, resolved.pips.toStringAsFixed(1));
   }
 
@@ -1392,18 +1418,59 @@ class _OrderStatusStrip extends ConsumerWidget {
   }
 }
 
-class _BuySellButtons extends ConsumerWidget {
-  const _BuySellButtons({
+/// Buy or Sell, chosen before the ticket is filled in.
+///
+/// Colour-coded to match the submit button at the bottom of the screen, so
+/// the direction is stated twice: once where it is chosen, once where it is
+/// fired.
+class _DirectionSelector extends StatelessWidget {
+  const _DirectionSelector({required this.side, required this.onChanged});
+
+  final OrderSide side;
+  final ValueChanged<OrderSide> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final active = side == OrderSide.buy ? tokens.positive : tokens.negative;
+
+    return SizedBox(
+      width: double.infinity,
+      child: SegmentedButton<OrderSide>(
+        segments: const [
+          ButtonSegment(value: OrderSide.buy, label: Text('Buy'), icon: Icon(Icons.trending_up)),
+          ButtonSegment(value: OrderSide.sell, label: Text('Sell'), icon: Icon(Icons.trending_down)),
+        ],
+        selected: {side},
+        showSelectedIcon: false,
+        onSelectionChanged: (selection) => onChanged(selection.first),
+        style: SegmentedButton.styleFrom(
+          selectedBackgroundColor: tokens.fillOf(active),
+          selectedForegroundColor: active,
+        ),
+      ),
+    );
+  }
+}
+
+/// The single action, stating exactly what it will do.
+///
+/// This replaces a side-by-side BUY/SELL pair. Direction is now picked at the
+/// top of the ticket, so offering it again here would be a second, competing
+/// place to choose it -- and two adjacent buttons with opposite effects is a
+/// worse mis-tap target than one button that names its own direction.
+class _SubmitButton extends ConsumerWidget {
+  const _SubmitButton({
     required this.symbol,
+    required this.side,
     required this.submitting,
-    required this.onBuy,
-    required this.onSell,
+    required this.onSubmit,
   });
 
   final String symbol;
+  final OrderSide side;
   final bool submitting;
-  final VoidCallback onBuy;
-  final VoidCallback onSell;
+  final VoidCallback onSubmit;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1419,28 +1486,39 @@ class _BuySellButtons extends ConsumerWidget {
     final digits = symbolInfo?.digits ?? 5;
     final enabled = connected && !stale && !submitting && tick != null;
 
-    return Row(
-      children: [
-        Expanded(
-          child: FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.green.shade600),
-            onPressed: enabled ? onBuy : null,
-            child: Text(tick == null ? 'BUY' : 'BUY ${tick.ask.toStringAsFixed(digits)}'),
-          ),
+    final tokens = context.tokens;
+    final buying = side == OrderSide.buy;
+    // Buy fills at the ask, sell at the bid -- naming the side's own price is
+    // what makes this button a statement rather than a label.
+    final price = tick == null ? null : (buying ? tick.ask : tick.bid);
+    final verb = buying ? 'BUY' : 'SELL';
+
+    return SizedBox(
+      width: double.infinity,
+      child: FilledButton(
+        style: FilledButton.styleFrom(
+          backgroundColor: buying ? tokens.positive : tokens.negative,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(vertical: 14),
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
-            onPressed: enabled ? onSell : null,
-            child: Text(tick == null ? 'SELL' : 'SELL ${tick.bid.toStringAsFixed(digits)}'),
-          ),
-        ),
-      ],
+        onPressed: enabled ? onSubmit : null,
+        child: Text(price == null ? verb : '$verb ${price.toStringAsFixed(digits)}'),
+      ),
     );
   }
 }
 
+/// Everything genuinely optional, folded away.
+///
+/// Take Profit lives here; **Stop Loss deliberately does not**. A stop is
+/// required -- the bridge and the EA each independently reject an order
+/// without one -- so demoting it would be a safety regression dressed as
+/// simplification. A target is a choice, and most tickets do not set one.
+///
+/// The Strategy X Grid / Scalping deploy buttons that used to sit here are
+/// gone: they were a second way to open a position, hidden two taps deep
+/// under a panel whose heading gave no hint of it. They are now the
+/// [DeployMode] selector at the top of the tab.
 class _AdvancedParametersPanel extends StatelessWidget {
   const _AdvancedParametersPanel({
     required this.expanded,
@@ -1448,8 +1526,7 @@ class _AdvancedParametersPanel extends StatelessWidget {
     required this.commentController,
     required this.broadcast,
     required this.onBroadcastChanged,
-    this.onOpenGridTab,
-    this.onOpenScalpingTab,
+    required this.tpField,
   });
 
   final bool expanded;
@@ -1457,8 +1534,10 @@ class _AdvancedParametersPanel extends StatelessWidget {
   final TextEditingController commentController;
   final bool broadcast;
   final ValueChanged<bool>? onBroadcastChanged;
-  final VoidCallback? onOpenGridTab;
-  final VoidCallback? onOpenScalpingTab;
+
+  /// Built by the parent so it stays wired to the ticket's own TP controller
+  /// and chosen direction.
+  final Widget tpField;
 
   @override
   Widget build(BuildContext context) {
@@ -1469,15 +1548,14 @@ class _AdvancedParametersPanel extends StatelessWidget {
         decoration: BoxDecoration(border: Border.all(color: theme.colorScheme.outlineVariant), borderRadius: BorderRadius.circular(12)),
         clipBehavior: Clip.antiAlias,
         child: ExpansionTile(
-          leading: const Icon(Icons.settings_outlined),
-          title: const Text('Advanced Parameters'),
-          // Honest label: this panel only ever held Comment / Trade Copier /
-          // deploy shortcuts for the Grid and VWAP strategy sheets. The
-          // previous "TWAP / Grid / Indicators" subtitle promised a TWAP
-          // slicer and technical indicators that don't exist anywhere in
-          // this app -- TWAP is EA-side only, indicators aren't implemented
-          // at all.
-          subtitle: const Text('Comment / Trade Copier / Strategies'),
+          leading: const Icon(Icons.tune),
+          title: const Text('Advanced'),
+          // Honest label, listing what is actually inside. The previous
+          // "TWAP / Grid / Indicators" promised a TWAP slicer and technical
+          // indicators that don't exist anywhere in this app; the one after
+          // it advertised "Strategies", which have since moved to the top of
+          // the tab where they belong.
+          subtitle: const Text('Take Profit / Comment / Trade Copier'),
           initiallyExpanded: expanded,
           onExpansionChanged: onExpansionChanged,
           children: [
@@ -1486,6 +1564,10 @@ class _AdvancedParametersPanel extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Text('Take Profit', style: Theme.of(context).textTheme.labelLarge),
+                  const SizedBox(height: 8),
+                  tpField,
+                  const SizedBox(height: 12),
                   TextField(
                     controller: commentController,
                     decoration: const InputDecoration(labelText: 'Comment (optional)', isDense: true),
@@ -1498,18 +1580,6 @@ class _AdvancedParametersPanel extends StatelessWidget {
                       value: broadcast,
                       onChanged: onBroadcastChanged,
                       title: const Text('Broadcast to all accounts (Trade Copier)'),
-                    ),
-                  ],
-                  if (onOpenGridTab != null || onOpenScalpingTab != null) ...[
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        if (onOpenGridTab != null)
-                          OutlinedButton.icon(onPressed: onOpenGridTab, icon: const Icon(Icons.grid_view), label: const Text('Strategy X Grid')),
-                        if (onOpenScalpingTab != null)
-                          OutlinedButton.icon(onPressed: onOpenScalpingTab, icon: const Icon(Icons.bolt), label: const Text('Scalping (VWAP)')),
-                      ],
                     ),
                   ],
                 ],

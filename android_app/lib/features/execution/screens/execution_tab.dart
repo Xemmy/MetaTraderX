@@ -7,21 +7,39 @@ import '../../dashboard/widgets/strategy_x_grid_form.dart';
 import '../../dashboard/widgets/strategy_z_vwap_form.dart';
 import 'command_bar_screen.dart';
 
-/// Execution tab (CLAUDE.md Phase 1): a single, unified Command Bar
-/// execution ticket -- no sub-tabs (Command Bar / Market Order / Strategy X
-/// Grid / Scalping used to live here as a TabBar) and no scrolling
-/// "Analyzing market conditions" card above it. In their place, a slim top
-/// badge shows how much of the 10% hard account drawdown ceiling is still
-/// available (the Smart Strategy Recommendation Engine's REGIME_SNAPSHOT
-/// reading), refreshed on every symbol change or its own tap-to-refresh
-/// icon.
+/// How the trader is opening this position. The **first** decision on the
+/// screen, and the one that decides what the rest of it looks like.
 ///
-/// Strategy X Grid / Scalping (Strategy Z VWAP) deploys -- each
-/// independently hidden when its own Settings tab flag
-/// (showStrategyXMode/showStrategyZVwapMode) is off, per the Dynamic
-/// Visibility Engine -- stay reachable as full-height sheets opened from the
-/// Command Bar's Advanced Parameters panel, rather than living on their own
-/// tab.
+/// This used to be implicit and hidden: the manual ticket was the whole tab,
+/// and the two strategy deploys lived as full-height sheets behind buttons
+/// inside a collapsed "Advanced Parameters" panel. That meant the screen had
+/// two entirely separate ways to open a position, one of them two taps deep
+/// under a heading that gave no hint it was there.
+enum DeployMode {
+  manual('Manual'),
+  grid('Grid'),
+  scalping('Scalping');
+
+  const DeployMode(this.label);
+
+  final String label;
+}
+
+/// Execution tab: one linear decision, top to bottom -- **strategy, then
+/// direction, then quick-fill, then the essentials**, with everything
+/// optional folded under Advanced.
+///
+/// A slim top badge shows how much of the hard account drawdown ceiling is
+/// still available (the Smart Strategy Recommendation Engine's
+/// REGIME_SNAPSHOT reading), refreshed on every symbol change or its own
+/// tap-to-refresh icon.
+///
+/// Below it, the [DeployMode] selector picks between the manual ticket and
+/// the two strategy deploys, each independently hidden when its own Settings
+/// flag (showStrategyXMode/showStrategyZVwapMode) is off, per the Dynamic
+/// Visibility Engine. Selecting one swaps the body in place rather than
+/// opening a sheet -- so there is exactly one place a trade starts, and it is
+/// the first thing on screen.
 class ExecutionTab extends ConsumerStatefulWidget {
   const ExecutionTab({super.key});
 
@@ -35,6 +53,8 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
   /// every rebuild. A dropped connection leaves this unset, so the next
   /// rebuild after reconnect retries on its own.
   String? _requestedSymbol;
+
+  DeployMode _mode = DeployMode.manual;
 
   @override
   void initState() {
@@ -71,25 +91,44 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
     // idempotent per symbol.
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncRecommendationRequest());
 
+    final modes = <DeployMode>[
+      DeployMode.manual,
+      if (showStrategyX) DeployMode.grid,
+      if (showStrategyZVwap) DeployMode.scalping,
+    ];
+
+    // A flag turned off while its mode was selected would otherwise strand
+    // the tab on a body the trader can no longer reach any other way.
+    final mode = modes.contains(_mode) ? _mode : DeployMode.manual;
+
     return Column(
       children: [
         const _DrawdownBadgeRow(),
-        Expanded(
-          child: CommandBarScreen(
-            onOpenGridTab: showStrategyX ? () => _openStrategySheet(context, const StrategyXGridForm()) : null,
-            onOpenScalpingTab: showStrategyZVwap ? () => _openStrategySheet(context, const StrategyZVwapForm()) : null,
+        // With only one mode available there is no choice to present, and a
+        // one-segment control would be pure chrome.
+        if (modes.length > 1)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<DeployMode>(
+                segments: [
+                  for (final m in modes) ButtonSegment(value: m, label: Text(m.label)),
+                ],
+                selected: {mode},
+                showSelectedIcon: false,
+                onSelectionChanged: (selection) => setState(() => _mode = selection.first),
+              ),
+            ),
           ),
+        Expanded(
+          child: switch (mode) {
+            DeployMode.manual => const CommandBarScreen(),
+            DeployMode.grid => const StrategyXGridForm(),
+            DeployMode.scalping => const StrategyZVwapForm(),
+          },
         ),
       ],
-    );
-  }
-
-  void _openStrategySheet(BuildContext context, Widget form) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (sheetContext) => FractionallySizedBox(heightFactor: 0.92, child: form),
     );
   }
 }
