@@ -10,7 +10,7 @@
 > | 4 — Price and trend alerts | **done** | `df96327` |
 > | 5 — Plain-language feedback | **done** | `fde3fc6` |
 > | 6 — Manual reconnect | **done** | `c0d1e06` |
-> | 7 — Split and scale the Positions tab | **done** | `PLACEHOLDER_7` |
+> | 7 — Split and scale the Positions tab | **done** | `29c4769` |
 > | 8 — Design tokens and dual theme | **done** | `71fcbf0` |
 > | 9 — Chart primitives and equity history | **done** | `102d5e9` |
 > | 10 — Nav shell: bottom bar and centre FAB | **done** | `bf82517` |
