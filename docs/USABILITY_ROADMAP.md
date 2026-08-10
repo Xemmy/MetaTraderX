@@ -6,7 +6,7 @@
 > |---|---|---|
 > | 1 — Gate the PANIC button | **done** | `cf66f4c` |
 > | 2 — Per-pair weighted average entry, both sides | **done** | `61d1150` |
-> | 3 — Per-symbol breakeven auto-close | **done** | `<pending>` |
+> | 3 — Per-symbol breakeven auto-close | **done** | `c047571` |
 > | 4 — Price and trend alerts | **next** | — |
 > | 5 — Plain-language feedback | not started | — |
 > | 6 — Manual reconnect | not started | — |
