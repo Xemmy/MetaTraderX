@@ -6,8 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/background/background_keepalive_providers.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/settings_providers.dart';
+import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/theme_context.dart';
 import '../../activity/providers/chart_trading_provider.dart';
 import '../../activity/screens/activity_tab.dart';
+import '../../assistant/screens/assistant_tab.dart';
 import '../../activity/widgets/safety_lockout_banner.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/screens/dashboard_tab.dart';
@@ -18,10 +21,15 @@ import '../../settings/screens/settings_tab.dart';
 import '../state/selected_tab_provider.dart';
 import '../widgets/account_selector.dart';
 
-/// Main app scaffold (CLAUDE.md Phase 1): a BottomNavigationBar with 5
-/// tabs -- Dashboard, Execution, Positions, Activity, Settings -- backed by
-/// a PageController for state-preserved navigation between them, plus the
-/// global Multi-Account Selector in the AppBar.
+/// Main app scaffold: a [BottomAppBar] of four destinations around a docked,
+/// glowing FAB for Execution -- Dashboard, Positions, (Execution), Analytics,
+/// Assistant -- backed by a PageController for state-preserved navigation,
+/// plus the PANIC button, a Settings route and the global Multi-Account
+/// Selector in the AppBar.
+///
+/// Visual order is not index order: Execution is index 1 but renders in the
+/// centre, because it is the only destination that can open a position. See
+/// `selected_tab_provider.dart`.
 ///
 /// Also observes app lifecycle to run the background connection keep-alive
 /// (core/background/): starts a foreground service when backgrounded (if
@@ -39,15 +47,16 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
   int _index = 0;
   Timer? _keepAliveStopTimer;
 
+  /// Index order, not visual order -- see [kExecutionTabIndex].
   static const _tabs = [
     DashboardTab(),
     ExecutionTab(),
     PositionsTab(),
     ActivityTab(),
-    SettingsTab(),
+    AssistantTab(),
   ];
 
-  static const _titles = ['Dashboard', 'Execution', 'Positions', 'Activity', 'Settings'];
+  static const _titles = ['Dashboard', 'Execution', 'Positions', 'Analytics', 'Assistant'];
 
   @override
   void initState() {
@@ -215,6 +224,21 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
             tooltip: 'PANIC: Close All Positions',
             onPressed: () => _confirmPanicCloseAll(context),
           ),
+          // Settings left the bottom bar to make room for the Assistant.
+          // This is the entry point README.md already documented ("Tap the
+          // settings icon on the dashboard's app bar").
+          IconButton(
+            icon: const Icon(Icons.settings_outlined),
+            tooltip: 'Settings',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => Scaffold(
+                  appBar: AppBar(title: const Text('Settings')),
+                  body: const SettingsTab(),
+                ),
+              ),
+            ),
+          ),
           AccountSelector(
             accounts: state.sortedAccountEntries,
             selectedAccountId: state.selectedAccountId,
@@ -243,17 +267,138 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         },
         children: _tabs,
       ),
-      bottomNavigationBar: BottomNavigationBar(
-        type: BottomNavigationBarType.fixed,
-        currentIndex: _index,
-        onTap: _onTabTapped,
-        items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.dashboard_outlined), label: 'Dashboard'),
-          BottomNavigationBarItem(icon: Icon(Icons.bolt_outlined), label: 'Execution'),
-          BottomNavigationBarItem(icon: Icon(Icons.list_alt_outlined), label: 'Positions'),
-          BottomNavigationBarItem(icon: Icon(Icons.history_outlined), label: 'Activity'),
-          BottomNavigationBarItem(icon: Icon(Icons.settings_outlined), label: 'Settings'),
-        ],
+      // BottomAppBar + centerDocked rather than a hand-rolled Stack: the
+      // notch and the FAB stay in agreement, and the Scaffold keeps
+      // displacing SnackBars above the bar -- which matters, because the
+      // lastOrderFeedback listener above shows one on every order result.
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
+      floatingActionButton: _ExecutionFab(
+        active: _index == kExecutionTabIndex,
+        onPressed: () => _onTabTapped(kExecutionTabIndex),
+      ),
+      bottomNavigationBar: BottomAppBar(
+        shape: const CircularNotchedRectangle(),
+        notchMargin: 8,
+        padding: EdgeInsets.zero,
+        child: Row(
+          children: [
+            _NavItem(
+              index: kDashboardTabIndex,
+              current: _index,
+              icon: Icons.dashboard_outlined,
+              label: 'Dashboard',
+              onTap: _onTabTapped,
+            ),
+            _NavItem(
+              index: kPositionsTabIndex,
+              current: _index,
+              icon: Icons.list_alt_outlined,
+              label: 'Positions',
+              onTap: _onTabTapped,
+            ),
+            // The notch the FAB sits in. Execution lives here visually while
+            // keeping index 1.
+            const SizedBox(width: 72),
+            _NavItem(
+              index: kActivityTabIndex,
+              current: _index,
+              icon: Icons.insights_outlined,
+              label: 'Analytics',
+              onTap: _onTabTapped,
+            ),
+            _NavItem(
+              index: kAssistantTabIndex,
+              current: _index,
+              icon: Icons.auto_awesome_outlined,
+              label: 'Assistant',
+              onTap: _onTabTapped,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The docked, glowing centre action: Execution.
+///
+/// Elevated out of the bar because it is the only destination in the nav that
+/// can open a position. The glow is [AppTokens.glow], so it warms and widens
+/// in dark mode and stays restrained on a light ground.
+class _ExecutionFab extends StatelessWidget {
+  const _ExecutionFab({required this.active, required this.onPressed});
+
+  final bool active;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Container(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        boxShadow: tokens.glow(tokens.brand),
+      ),
+      child: FloatingActionButton(
+        onPressed: onPressed,
+        tooltip: 'Execution',
+        // The label lives in the tooltip rather than under the FAB, so the
+        // notch stays clean. Semantics keeps it announced either way.
+        child: Icon(active ? Icons.bolt : Icons.bolt_outlined),
+      ),
+    );
+  }
+}
+
+/// One bar destination.
+///
+/// Keeps a visible text label. An icon-only bar assumes you already recognise
+/// the glyphs, and the widget tests tap these by label.
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.index,
+    required this.current,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final int index;
+  final int current;
+  final IconData icon;
+  final String label;
+  final ValueChanged<int> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final selected = index == current;
+    final color = selected ? tokens.brand : tokens.textSecondary;
+
+    return Expanded(
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: InkWell(
+          onTap: () => onTap(index),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 22, color: color),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  style: context.text.labelSmall?.copyWith(
+                    color: color,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

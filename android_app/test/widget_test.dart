@@ -102,7 +102,9 @@ void main() {
     // otherwise filter out even once fully settled on the new page.
     expect(find.text('Dashboard', skipOffstage: false), findsWidgets);
 
-    await tester.tap(find.text('Execution'));
+    // Execution is the docked centre FAB now, not a bar item -- its label
+    // lives in the tooltip so the notch stays clean.
+    await tester.tap(find.byTooltip('Execution'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Execution'), findsOneWidget);
     // Direction is chosen at the top of the ticket now, so the footer is a
@@ -122,9 +124,10 @@ void main() {
     // tab itself rendered.
     expect(find.text('Emergency Actions', skipOffstage: false), findsOneWidget);
 
-    await tester.tap(find.text('Activity'));
+    // Labelled "Analytics" in the bar; the AppBar title matches.
+    await tester.tap(find.text('Analytics'));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(AppBar, 'Activity'), findsOneWidget);
+    expect(find.widgetWithText(AppBar, 'Analytics'), findsOneWidget);
     // The Market Watch panel now sits above the stats/log sections, which
     // can push 'Execution Log' beyond the tab ListView's lazy-build cache
     // extent (same reason the Positions assertion above checks the panel
@@ -132,7 +135,9 @@ void main() {
     // instead.
     expect(find.text('Market Watch', skipOffstage: false), findsOneWidget);
 
-    await tester.tap(find.text('Settings'));
+    // Settings left the bar for the Assistant, and opens as a pushed route
+    // from the AppBar gear -- the entry point README.md already documented.
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
     // The search field, not a section heading. It sits OUTSIDE the tab's

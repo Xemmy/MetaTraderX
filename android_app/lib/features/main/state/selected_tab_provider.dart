@@ -19,8 +19,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// the wrong screen if a tab is ever inserted.
 final selectedTabProvider = StateProvider<int>((ref) => kDashboardTabIndex);
 
+/// Tab *indices*, which are deliberately not the same as the bar's visual
+/// order. Execution is index 1 but renders in the centre slot, elevated as
+/// the docked FAB -- it is the only destination in the nav that can open a
+/// position, and lifting it out of the bar says so.
+///
+/// The values are unchanged from when Execution was simply the second bar
+/// item. Keeping them fixed is what let the shell be rebuilt without
+/// renumbering a single consumer.
 const int kDashboardTabIndex = 0;
 const int kExecutionTabIndex = 1;
 const int kPositionsTabIndex = 2;
+
+/// Labelled "Analytics" in the bar. The constant keeps the `Activity` name
+/// because that is still what the tab and its feature directory are called.
 const int kActivityTabIndex = 3;
-const int kSettingsTabIndex = 4;
+
+/// Was Settings, which has moved to a pushed route behind the AppBar's gear
+/// icon -- the entry point `README.md` already told people to use.
+const int kAssistantTabIndex = 4;

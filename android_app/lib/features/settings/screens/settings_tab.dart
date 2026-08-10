@@ -293,7 +293,18 @@ class _CrossLinkTile extends ConsumerWidget {
           return;
         }
         final index = link.tabIndex;
-        if (index != null) ref.read(selectedTabProvider.notifier).state = index;
+        if (index == null) return;
+        // Settings is a pushed route now, not a bottom-nav tab, so switching
+        // the tab underneath is not enough -- without popping first, the
+        // trader is left staring at Settings while the destination they
+        // asked for sits behind it. Pop first so the tab change lands on a
+        // screen they can actually see.
+        //
+        // Order matters the other way round too: MainScreen listens to this
+        // provider, and writing it before the pop would animate a tab change
+        // the trader never sees.
+        Navigator.of(context).maybePop();
+        ref.read(selectedTabProvider.notifier).state = index;
       },
     );
   }
