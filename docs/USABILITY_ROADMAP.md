@@ -13,11 +13,11 @@
 > | 7 — Split and scale the Positions tab | not started | — |
 > | 8 — Design tokens and dual theme | **done** | `71fcbf0` |
 > | 9 — Chart primitives and equity history | not started | — |
-> | 10 — Nav shell: bottom bar and centre FAB | not started | — |
+> | 10 — Nav shell: bottom bar and centre FAB | **done** | `bf82517` |
 > | 11 — Execution tab reorganisation | **done** | `3247137` |
 > | 12 — Shared atoms and colour-literal sweep | not started | — |
 > | 13 — Dashboard and Analytics redesign | not started | — |
-> | 14 — AI Assistant screen | not started | — |
+> | 14 — AI Assistant screen | **done** | `6f663af` |
 > | 15 — Design docs and React reference | **done** | `44e2a86` |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
@@ -496,7 +496,7 @@ rather than implying deeper history.
 
 ---
 
-## Phase 10 — Nav shell: bottom bar and centre FAB (app)
+## Phase 10 — Nav shell: bottom bar and centre FAB (app) — **done**
 
 `BottomAppBar(shape: CircularNotchedRectangle())` + `FloatingActionButtonLocation.centerDocked`, FAB
 carrying `tokens.glow(brand)`. **Not** a hand-rolled `Stack` — that loses the notch and breaks
@@ -615,7 +615,7 @@ reachable rather than just loosening the number.
 
 ---
 
-## Phase 14 — AI Assistant screen (app)
+## Phase 14 — AI Assistant screen (app) — **done**
 
 New `lib/features/assistant/`: a conversational column with pre-set query pills ("Where's my
 drawdown?", "What's XAUUSD costing me?", "Is this a trending market?", "What's my biggest exposure?"),
