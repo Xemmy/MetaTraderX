@@ -2,50 +2,29 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/settings/settings_providers.dart';
+import 'core/theme/app_theme.dart';
+import 'core/theme/theme_mode_providers.dart';
 import 'features/main/screens/main_screen.dart';
 import 'features/onboarding/screens/setup_screen.dart';
 
-class MetaTraderXApp extends StatelessWidget {
+/// Both themes are built from `core/theme/`'s token layer rather than being
+/// spelled out inline here. Light mode used to be a bare
+/// `ColorScheme.fromSeed(seedColor: Colors.teal)` with nothing else set, which
+/// is why it looked unfinished next to dark; both are now first-class.
+///
+/// A [ConsumerWidget] because the trader can now force Light or Dark from
+/// Settings instead of only following the system -- see [themeModeProvider].
+class MetaTraderXApp extends ConsumerWidget {
   const MetaTraderXApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return MaterialApp(
       title: 'MetaTraderX',
       debugShowCheckedModeBanner: false,
-      themeMode: ThemeMode.system,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal, brightness: Brightness.dark),
-        scaffoldBackgroundColor: const Color(0xFF14171D),
-        cardTheme: const CardThemeData(color: Color(0xFF1E222D)),
-        textTheme: ThemeData(brightness: Brightness.dark).textTheme.apply(
-              bodyColor: const Color(0xFFE1E1E1),
-              displayColor: const Color(0xFFE1E1E1),
-            ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: const Color(0xFF14171D),
-          labelStyle: const TextStyle(color: Color(0xFFA0A0A0)),
-          hintStyle: const TextStyle(color: Color(0xFFA0A0A0)),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: const BorderSide(color: Color(0xFF3A3F4B)),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: const BorderSide(color: Color(0xFF3A3F4B)),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(8),
-            borderSide: BorderSide(color: Colors.teal.shade300, width: 1.5),
-          ),
-        ),
-      ),
+      themeMode: ref.watch(themeModeProvider),
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
       home: const _AppRoot(),
     );
   }

@@ -11,6 +11,14 @@
 > | 5 — Plain-language feedback | **done** | `fde3fc6` |
 > | 6 — Manual reconnect | **next** | — |
 > | 7 — Split and scale the Positions tab | not started | — |
+> | 8 — Design tokens and dual theme | **done** | `pending` |
+> | 9 — Chart primitives and equity history | not started | — |
+> | 10 — Nav shell: bottom bar and centre FAB | not started | — |
+> | 11 — Execution tab reorganisation | not started | — |
+> | 12 — Shared atoms and colour-literal sweep | not started | — |
+> | 13 — Dashboard and Analytics redesign | not started | — |
+> | 14 — AI Assistant screen | not started | — |
+> | 15 — Design docs and React reference | not started | — |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **755 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
@@ -376,6 +384,266 @@ collapse-all. Reuse `CollapsibleSectionCard` and `_ColorAccentExpansionPanel`.
 
 ---
 
+# Phases 8-15 — Design system, dual theme, and an Execution tab that reads top-to-bottom
+
+A second effort on the same branch, continuing this board. Two problems, one pass.
+
+**There is no design system.** All theming lived in ~48 inline lines of `android_app/lib/app.dart`:
+light mode was a bare `ColorScheme.fromSeed(seedColor: Colors.teal)` with nothing else set, dark mode
+five hardcoded hexes — one of which (`#1E222D`) was *re-hardcoded* in
+`collapsible_section_card.dart:54`. Below that: 39 `Colors.green*`/`Colors.red*` P&L sites across 14
+files, ~50 more scattered accent swatches, 18 raw `Color(0x…)` values, six files independently
+recomputing `isDark` and branching, no type or spacing scale, four private copies of
+`_SectionCard`/`_MetricTile`/`_StatTile`, and — in a trading app — **zero charting**.
+
+**The Execution tab has two ways to buy and sell, one of them hidden.** The ticket ends in a sticky
+BUY/SELL footer, but `_AdvancedParametersPanel` (`command_bar_screen.dart:1444`) also held **Strategy
+X Grid** and **Scalping (VWAP)** buttons opening full-height sheets — separate deploy paths, buried
+under a collapsed panel. Worse, a **"Strategy" dropdown already sat at the top of the same screen**
+(`command_bar_screen.dart:339`), but it is `ExecutionStrategy {scalper, intraday, position}` — a
+*preset grouping*, not a deploy method. Two unrelated things, both called "Strategy". And direction
+was chosen **last**, at the footer, which is why the SL/TP help text needed four paragraphs explaining
+that a typed price *infers* which side you meant and that switching sides silently mirrors your stop.
+
+### Decisions
+
+- React is a **design spec**, Flutter is the product. The `.jsx` is never shipped or bundled.
+- Nav: Dashboard, Positions, [Execution FAB], Analytics, AI Assistant. Settings moves to an AppBar
+  gear icon — which `README.md` already describes as how you reconfigure.
+- Charts are hand-written `CustomPainter`s. No new dependency.
+- The **AI Assistant is deterministic and on-device**: it composes answers from
+  `StrategyRecommendation`, `MarketRegime`, `RecommendationRiskBudget`, `BasketStatusPayload` and
+  `SymbolExposureEntry`. **No LLM, no network call, no new secret.** That keeps `CLAUDE.md`'s
+  no-hallucination rule and the HMAC trust boundary intact, and the copy says what it is rather than
+  implying a model.
+
+**No schema, wire payload, or risk-guard changes anywhere in 8-15.** `vps_bridge` and `mt5_ea` are
+untouched. PANIC keeps its confirmation, its always-enabled state and its deliberate lockout bypass.
+
+---
+
+## Phase 8 — Design tokens and dual theme (app) — **done**
+
+New `lib/core/theme/`: `app_colors.dart` (raw hex — the only place a colour literal is allowed in
+`lib/`), `app_tokens.dart`, `app_spacing.dart`, `app_typography.dart`, `app_theme.dart`,
+`theme_context.dart`, `theme_mode_repository.dart`, `theme_mode_providers.dart`.
+
+| Token | Dark | Light |
+|---|---|---|
+| `background` | `#0A0B10` | `#F6F8FA` |
+| `surface` | `#141620` | `#FFFFFF` |
+| `surfaceRaised` | `#1C1F2E` | `#FFFFFF` + shadow |
+| `border` (1px) | `#2A2E42` | `#E2E8F0` |
+| `textPrimary` | `#FFFFFF` | `#0F172A` |
+| `textSecondary` | `#8E95A5` | `#64748B` |
+| `brand` — FAB, active nav, primary CTA | `#F59E0B` | `#D97706` |
+| `positive` — profit, connected | `#10B981` | `#0D9488` |
+| `negative` — loss, limits, PANIC | `#F43F5E` | `#E11D48` |
+
+**Colours are a `ThemeExtension`; spacing/radius/stroke/motion are plain `const` statics.** Colours
+earn the extension because six widgets already recompute `isDark` by hand, because `lerp` makes the
+now-user-toggleable theme switch animate rather than snap, and because a widget test can pump custom
+tokens with no global mutable state. The scales stay `const` because they are brightness-invariant and
+because routing them through a context lookup would drop `const` at ~200 `SizedBox`/`EdgeInsets` call
+sites and fight `prefer_const_constructors`.
+
+`AppTokens.pnl(value)` is the single sink for all 39 scattered green/red P&L literals. **Exactly zero
+resolves to `textSecondary`, not to green** — a basket sitting flat is not a winning one.
+
+`context.tokens` falls back to `AppTokens.dark` rather than asserting non-null. That is load-bearing:
+~20 widget tests pump a bare `MaterialApp` with no theme, and a `!` would null-crash every one of them
+the moment a token-using widget is pumped in isolation.
+
+**What made this additive rather than a 124-file rewrite:** `app_theme.dart` maps the token palette
+onto the Material `ColorScheme` slots the codebase already reads — `outline` → `textSecondary`
+(`live_metrics_panel.dart:56`, `dashboard_tab.dart:44`), `outlineVariant` → `border`, `error` →
+`negative`, `surfaceContainerHighest` → `surfaceRaised`. ~90 widgets picked up the new language
+untouched.
+
+`themeMode` is persisted in plain `SharedPreferences`, mirroring `FeatureFlagsRepository` exactly, and
+stored as a stable string rather than `ThemeMode.index` (an index would silently re-point if the enum
+gained a value). It deliberately does **not** join `BridgeSettings`, which lives in secure storage
+because it carries the HMAC secret and reads back `null` until first-run setup — while `SetupScreen`
+itself needs a theme. Surfaced as an Appearance section in Settings.
+
+**Result: 779 tests (755 baseline + 24 new), `flutter analyze` clean, zero existing tests touched.**
+
+---
+
+## Phase 9 — Chart primitives and equity history (app)
+
+New `lib/widgets/charts/`, each painter's geometry in a **pure separately-tested function** — the
+convention `grid_calculator.dart`, `price_axis_mapper.dart`, `position_average_calculator.dart` and
+`tranche_splitter.dart` already follow.
+
+| Widget | Geometry helper | Binds to |
+|---|---|---|
+| `ring_progress_chart.dart` — concentric arcs, round caps, `brand`→`negative` as usage nears the limit | `ring_geometry.dart` | Drawdown used vs `maxAccountDrawdownPercent` (default 20) from `RecommendationRiskBudget`; `marginLevelEstimate`; `remainingDrawdownPercentFor(symbol)` |
+| `gradient_line_chart.dart` — Catmull-Rom→cubic stroke, vertical fade fill | `line_geometry.dart` | `EquityHistory`; stroke colour `tokens.pnl(last − first)` |
+| `segmented_bar_chart.dart` — stacked rounded segments + legend | `segment_geometry.dart` | `exposureBySymbol` → `SymbolExposureEntry{openLots, pendingLots, activeRiskUsd}` |
+
+**Not `fl_chart`.** Real charting is already delegated to the TradingView WebView, so these three are
+static summary visuals that never need pan/zoom/crosshair — the exact features a chart library exists
+for. A third-party widget would also push this logic into golden tests the repo has no infrastructure
+for (zero goldens, no `flutter_test_config.dart`), and a transitive break would take down
+`android-apk.yml`'s release APK+AAB build, not just a test.
+
+**Nothing retains an equity time series today** — `BasketStatusPayload` is a snapshot. Add
+`lib/features/dashboard/state/equity_history.dart`, an immutable ring buffer (~120 samples, mirroring
+`AccountSnapshot`'s existing 50/20 caps), appended per account in the `ACCOUNT_INFO` handler at
+`dashboard_notifier.dart:904`. **Session-local, not persisted, no wire change** — the UI must say so
+rather than implying deeper history.
+
+---
+
+## Phase 10 — Nav shell: bottom bar and centre FAB (app)
+
+`BottomAppBar(shape: CircularNotchedRectangle())` + `FloatingActionButtonLocation.centerDocked`, FAB
+carrying `tokens.glow(brand)`. **Not** a hand-rolled `Stack` — that loses the notch and breaks
+`SnackBar` displacement, and `main_screen.dart` shows a SnackBar on every `lastOrderFeedback`.
+
+**The tab index constants do not change.** Visual order ≠ index order:
+
+```
+Row:  Dashboard(0)   Positions(2)   [notch → FAB = Execution(1)]   Analytics(3)   Assistant(4)
+```
+
+`kSettingsTabIndex` is renamed `kAssistantTabIndex` (same value, 4); Settings becomes a pushed route
+from an AppBar gear icon, and its "Also configured elsewhere" tiles must `Navigator.pop()` *then*
+write `selectedTabProvider`. `kActivityTabIndex` keeps its name and value; only its nav label reads
+"Analytics". Everything else in `selected_tab_provider.dart` is untouched — which is what keeps
+`settings_tab_test.dart:215-237` green.
+
+The four non-centre items **keep visible text labels**: `widget_test.dart:70/114/124/134` tap them by
+label, so an icon-only bar would break all four.
+
+---
+
+## Phase 11 — Execution tab reorganisation (app)
+
+The screen becomes one linear decision.
+
+```
+┌───────────────────────────────────────────┐
+│ XAUUSD ▾   ● Connected  1.08512/1.08530   │  symbol + status + price
+│ ⟨ Manual │ Grid │ Scalping ⟩              │  1. STRATEGY  (top level)
+│ ⟨   Buy   │   Sell   ⟩                    │  2. DIRECTION (first, not last)
+│ Quick fill: [0.5%] [1%] [2%] [Scalper…]   │  3. QUICK FILL (direction-aware)
+│ Size 0.20 lots       Stop loss 20 pips    │  4. ESSENTIALS ONLY
+│ Risk: 82.40 USD · 1.0% of equity          │
+│ ▸ Advanced  TP · exact prices · comment   │  5. optional, collapsed
+│          [  BUY 0.20 XAUUSD  ]            │  single action, states the order
+└───────────────────────────────────────────┘
+```
+
+**11a. Strategy selector to the top.** Segmented `Manual` / `Grid` / `Scalping`, each option gated by
+its existing flag (`showStrategyXMode`, `showStrategyZVwapMode`). `StrategyXGridForm` and
+`StrategyZVwapForm` stop being modal sheets and become bodies of this control. **This is the fix for
+"another way to buy/sell hidden under Advanced"** — one place a trade starts, and it is first on
+screen. `ExecutionTab._openStrategySheet` and the two `OutlinedButton.icon`s are deleted.
+
+**11b. Rename the existing dropdown to "Trade style."** Enum name and persisted values unchanged
+(`ExecutionPrefs` persists `.name`) — a label change only, no migration. Without it, two controls on
+one screen both say "Strategy".
+
+**11c. Direction to the top.** An explicit `OrderSide? _side` set before any field is filled. This
+retires `_PipsAndPriceField`'s side-inference and collapses the four-paragraph help string
+(`command_bar_screen.dart:381-407`) to one sentence. Footer becomes a single `FilledButton` reading
+`BUY 0.20 XAUUSD`, tinted `tokens.positive`/`tokens.negative`, disabled until a side is chosen.
+
+**11d. Quick-fill becomes direction-aware** — presets apply SL/TP on the correct side with no
+inference; risk-percent chips sit alongside.
+
+**11e. Advanced holds only what is optional:** Take Profit, exact-price SL variants, Comment, Trade
+Copier broadcast. **Stop Loss stays in the essentials, always visible** — the bridge and the EA both
+independently reject any order without one, so demoting it would be a safety regression, not a
+simplification. `showPipsFields` still governs the pips box in both tiers.
+
+**Expected test changes:** `execution_tab_test.dart:34-35` (`find.text('BUY')`/`'SELL'` each
+`findsOneWidget` — the footer becomes one direction-dependent button) and `:30`
+(`find.text('Strategy X Grid')` `findsNothing` — Grid is now a visible top-level segment; inverting
+this is the point of the phase).
+
+---
+
+## Phase 12 — Shared atoms and colour-literal sweep (app)
+
+Extract `AppCard`, `AppSectionCard`, `MetricTile`, `PnlText`, `StatusPill` to `lib/widgets/`, replacing
+the four duplicated private copies at `dashboard_tab.dart:337`, `structure_map_screen.dart:404`,
+`live_metrics_panel.dart:42`, `activity_tab.dart:144`. They must preserve the exact section title
+strings and `textTheme` roles — `widget_test.dart:64-66` and `structure_map_screen_test.dart` find by
+those strings.
+
+`CollapsibleSectionCard`'s `MaterialColor accent` is the one signature change with real reach: add an
+optional token-driven accent alongside, migrate call sites, drop the `MaterialColor` param last.
+
+Sweep order by verified density: `positions_tab.dart` (25), `command_bar_screen.dart` (13),
+`settings_tab.dart` (7), `recent_activity_panel.dart` (6), `chart_order_overlay.dart` (6),
+`emergency_panel.dart` (5), `smart_analysis_panel.dart` (5), tail. Mapping: `green.shade600/700` →
+`tokens.positive`; `red.shade600/700` → `tokens.negative`; `amber`/`orange.shade700` → `tokens.brand`;
+`teal` → `positive` or `brand` by semantics.
+
+**One documented exemption:** leave `tradingview_chart_screen.dart`'s `#131722` alone in both the Dart
+`setBackgroundColor` and the embedded HTML string — that is TradingView's own canvas colour, and
+matching it prevents a flash on load. A comment already says so at line 37; extend it.
+
+Ends by adding `test/no_raw_colors_test.dart`, walking `lib/` and failing on `Color(0x` or `Colors.`
+outside `lib/core/theme/` and that exemption. This is what stops the problem re-accumulating.
+
+---
+
+## Phase 13 — Dashboard and Analytics redesign (app)
+
+**Requires Phase 7a's Positions split first.**
+
+**Dashboard:** connection pill + latency (`showNetworkLatency`); account hub rail; hero card with
+equity and `PnlText` floating P&L; equity sparkline; drawdown + margin rings; exposure segmented bar;
+top-3 positions by `|floatingPnl|`; inline AI nudge card extending `recommendation_card.dart`'s
+existing `StrategyRecommendation` rendering (retiring its hardcoded `Color(0xFFEF6C00)` at `:295`).
+
+**Analytics** (the Activity tab, renamed in nav only): full equity curve; grid-cycle win rate as rings
+over `recentGridCycles`; per-symbol performance segmented bars; regime timeline. Structure Map entry
+stays behind `showStructureMap`.
+
+**Positions** picks up the new visual language alongside Phase 7b's search/filter/sort, keeping
+`orderId` grouping, swipe-to-close, per-pair averages and all 10 confirmations.
+
+Every new block must be gated on `featureFlagsProvider`. A new chart with no flag is a Dynamic
+Visibility Engine regression even though no test catches it. `widget_test.dart:63,88` drag offsets
+will need increasing as charts push content down — verify by eye that the target text is genuinely
+reachable rather than just loosening the number.
+
+---
+
+## Phase 14 — AI Assistant screen (app)
+
+New `lib/features/assistant/`: a conversational column with pre-set query pills ("Where's my
+drawdown?", "What's XAUUSD costing me?", "Is this a trending market?", "What's my biggest exposure?"),
+each resolved by a pure, unit-testable function over current state. **Read-only** — it never sends a
+trading command, matching `SmartAnalysisPanel`'s existing "purely a read/suggest surface" posture.
+Alert-driven nudges gated by `showAlerts`.
+
+---
+
+## Phase 15 — Design docs and React reference
+
+`docs/DESIGN_SYSTEM.md` (token table, light/dark comparison, five screen breakdowns) and
+`docs/design/metatraderx_dashboard_reference.jsx` + `docs/design/README.md`.
+
+The `.jsx` is a **single self-contained design spec**, not an app: a `TOKENS` object transcribing
+`app_colors.dart`'s hexes verbatim (not Tailwind class names — `amber-500` only approximates
+`#F59E0B`, and approximate is how drift starts), an `isDarkMode` toggle, Lucide icons, and the
+dashboard bound to realistic MetaTraderX values.
+
+**No CI exclusion is needed** — all three workflows are `paths:`-filtered to `android_app/**`,
+`vps_bridge/**` or their own YAML, so nothing under `docs/` triggers any of them.
+
+**Kept honest by a test, not a convention:** `test/design_token_parity_test.dart` reads the `.jsx`,
+regex-extracts `TOKENS` and asserts the hexes equal `AppColors`. It skips gracefully if the file is
+absent, so the app's suite never hard-depends on a docs file.
+
+---
+
 ## Verification
 
 Per phase, before its commit:
@@ -386,8 +654,10 @@ cd /home/user/MetaTraderX/android_app && flutter analyze && flutter test
 ```
 
 `flutter` is not on PATH — use `/root/flutter-sdk/flutter/bin`. Green baseline to hold or beat:
-**671 Flutter tests, 387 bridge tests, `flutter analyze` clean, `tsc --noEmit` clean.** Phases 3, 4a
-and 5c re-run the MQL5 desk-check (brace/paren balance + `StringFormat`/`PrintFormat` arity).
+**755 Flutter tests, 444 bridge tests, `flutter analyze` clean, `tsc --noEmit` clean** — measured at
+the start of Phase 8; this footer previously still quoted the pre-Phase-5 figures (671/387) while the
+status board above had the current ones. Phases 3, 4a and 5c re-run the MQL5 desk-check (brace/paren
+balance + `StringFormat`/`PrintFormat` arity).
 
 One commit per phase on `claude/trade-manager-ecosystem-ydk7np`, pushed with retry-with-backoff.
 READMEs updated **inside** the phase that changes behaviour, not batched at the end.

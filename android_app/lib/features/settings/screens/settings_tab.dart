@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/settings/feature_flag_catalog.dart';
 import '../../../core/settings/feature_flags.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/theme/theme_mode_providers.dart';
 import '../../../core/utils/ea_config_clamps.dart';
 import '../../../widgets/collapsible_section_card.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
@@ -56,7 +57,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     final grouped = groupedFlags(query: _query);
     final links = _crossLinks.where((l) => l.matches(_query)).toList();
     final searching = _query.isNotEmpty;
-    final nothingMatched = grouped.isEmpty && links.isEmpty && !_eaTuningMatches(_query);
+    final nothingMatched =
+        grouped.isEmpty && links.isEmpty && !_eaTuningMatches(_query) && !_appearanceMatches(_query);
 
     return SafeArea(
       child: Column(
@@ -125,6 +127,15 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                               ),
                           ],
                         ),
+                      if (_appearanceMatches(_query))
+                        CollapsibleSectionCard(
+                          accent: Colors.amber,
+                          icon: Icons.palette_outlined,
+                          title: 'Appearance',
+                          subtitle: 'Light, dark, or follow the system',
+                          forceExpanded: searching,
+                          children: const [_ThemeModeTile()],
+                        ),
                       if (_eaTuningMatches(_query))
                         CollapsibleSectionCard(
                           accent: Colors.deepOrange,
@@ -169,6 +180,13 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   /// Matched against the field labels themselves rather than a duplicate
   /// keyword list, so searching "abort" or "cycles" finds the section that
   /// actually contains them and the two can never disagree.
+  /// Keywords deliberately avoid every term the other sections match on, so
+  /// searching for a flag never drags the Appearance card along with it.
+  bool _appearanceMatches(String query) {
+    if (query.isEmpty) return true;
+    return 'appearance theme light dark system colour color display'.contains(query.toLowerCase());
+  }
+
   bool _eaTuningMatches(String query) {
     if (query.isEmpty) return true;
     final q = query.toLowerCase();
@@ -277,6 +295,46 @@ class _CrossLinkTile extends ConsumerWidget {
         final index = link.tabIndex;
         if (index != null) ref.read(selectedTabProvider.notifier).state = index;
       },
+    );
+  }
+}
+
+/// Light / Dark / System, persisted via [themeModeProvider].
+///
+/// A [SegmentedButton] rather than a switch: "follow the system" is a real
+/// third state, not the absence of a choice, and a two-position switch cannot
+/// express it. System is the default, so a trader who never opens this sees
+/// exactly the behaviour the app had before the setting existed.
+class _ThemeModeTile extends ConsumerWidget {
+  const _ThemeModeTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mode = ref.watch(themeModeProvider);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Theme', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<ThemeMode>(
+              segments: const [
+                ButtonSegment(value: ThemeMode.system, label: Text('System'), icon: Icon(Icons.brightness_auto)),
+                ButtonSegment(value: ThemeMode.light, label: Text('Light'), icon: Icon(Icons.light_mode_outlined)),
+                ButtonSegment(value: ThemeMode.dark, label: Text('Dark'), icon: Icon(Icons.dark_mode_outlined)),
+              ],
+              selected: {mode},
+              showSelectedIcon: false,
+              onSelectionChanged: (selection) =>
+                  ref.read(themeModeProvider.notifier).setThemeMode(selection.first),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
