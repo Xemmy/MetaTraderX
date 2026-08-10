@@ -31,6 +31,25 @@ export interface VerifyResult {
 }
 
 /**
+ * Trader-readable detail for a failed [verifySignedEnvelope], to ride the
+ * wire alongside the machine-stable SIGNATURE_INVALID code (see wsServer.ts's
+ * sendError call). The snake_case `reason` token itself is left untouched
+ * for logging -- only this wire-facing sentence changes.
+ */
+export function describeVerifyFailure(reason: VerifyResult["reason"]): string {
+  switch (reason) {
+    case "invalid_timestamp":
+      return "The message's timestamp was missing or not a valid number";
+    case "timestamp_expired":
+      return "The message's timestamp is too far from the server's clock to accept -- check this device's date and time";
+    case "signature_mismatch":
+      return "The message's signature did not verify -- check the shared signing secret configured on this device";
+    default:
+      return "The message's signature could not be verified";
+  }
+}
+
+/**
  * Signature covers
  * `type.timestamp.nonce.accountId.broadcast.canonicalPayload`, so a replayed
  * or tampered payload, type, timestamp, or ROUTING TARGET all invalidate it.

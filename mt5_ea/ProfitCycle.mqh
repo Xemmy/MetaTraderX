@@ -986,7 +986,7 @@ void HandleStartProfitCycle(const string &payloadJson)
 
    if(ticket == 0)
    {
-      SendProfitCycleRejected(cycleId, 0, "no targetTicket given");
+      SendProfitCycleRejected(cycleId, 0, "no position was named to shave down");
       return;
    }
 

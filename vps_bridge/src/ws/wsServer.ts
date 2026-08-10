@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import { config } from "../config";
 import { createLogger } from "../logger";
-import { verifySignedEnvelope, type SignedEnvelope } from "../security/hmac";
+import { verifySignedEnvelope, describeVerifyFailure, type SignedEnvelope } from "../security/hmac";
 import { verifyAccessToken } from "../security/jwt";
 import { NonceCache } from "../security/nonceCache";
 import { validateEnvelopeShape, validatePayloadForType } from "../schemas/validator";
@@ -135,6 +135,18 @@ export type MessageHandler = (type: MessageType, payload: unknown, meta: Message
  */
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+}
+
+/**
+ * Trader-readable detail for an INVALID_ENVELOPE/INVALID_PAYLOAD rejection.
+ * `errors` are ajv's own instancePath-keyed messages (e.g. "/payload/volume
+ * must be >= 0.01") -- genuinely useful for tracking down which field is
+ * wrong, so they ride along rather than being discarded, but a plain
+ * sentence goes in front rather than handing the trader a bare ajv dump.
+ */
+function describeValidationFailure(noun: "message" | "command", errors: string[] | undefined): string {
+  const detail = `The ${noun} didn't match the expected format`;
+  return errors && errors.length > 0 ? `${detail}: ${errors.join("; ")}` : detail;
 }
 
 /**
@@ -890,7 +902,7 @@ export class WsRelayServer {
 
     const envelopeCheck = validateEnvelopeShape(parsed);
     if (!envelopeCheck.valid) {
-      this.sendError(socket, "INVALID_ENVELOPE", envelopeCheck.errors?.join("; "));
+      this.sendError(socket, "INVALID_ENVELOPE", describeValidationFailure("message", envelopeCheck.errors));
       return;
     }
 
@@ -904,7 +916,7 @@ export class WsRelayServer {
 
     const verification = verifySignedEnvelope(config.hmac.secret, envelope, config.hmac.maxSkewMs);
     if (!verification.valid) {
-      this.sendError(socket, "SIGNATURE_INVALID", verification.reason);
+      this.sendError(socket, "SIGNATURE_INVALID", describeVerifyFailure(verification.reason));
       logger.warn("Rejected message: signature verification failed", {
         clientId,
         reason: verification.reason,
@@ -916,7 +928,7 @@ export class WsRelayServer {
     const type = envelope.type as MessageType;
     const payloadCheck = validatePayloadForType(type, envelope.payload);
     if (!payloadCheck.valid) {
-      this.sendError(socket, "INVALID_PAYLOAD", payloadCheck.errors?.join("; "));
+      this.sendError(socket, "INVALID_PAYLOAD", describeValidationFailure("command", payloadCheck.errors));
       return;
     }
 

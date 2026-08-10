@@ -32,9 +32,11 @@ class BlockedAction {
   /// The bridge's guard code, e.g. `MARKET_REGIME_TRENDING`.
   final String code;
 
-  /// The guard's own human-readable explanation, straight off the wire --
-  /// never re-worded here, so a new guard's reasoning shows up verbatim
-  /// without an app change.
+  /// The guard's explanation, run through `wire_labels.dart`'s
+  /// `humanGuardMessage`: a short plain-language label goes in front (or a
+  /// humanized [code] stands in if the bridge sent no detail), but the
+  /// bridge's own detail is never dropped or replaced, so a new guard's
+  /// reasoning still shows up without an app change.
   final String reason;
 
   final DateTime at;

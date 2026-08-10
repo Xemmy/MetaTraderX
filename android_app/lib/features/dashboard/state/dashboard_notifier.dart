@@ -44,6 +44,7 @@ import '../../../core/models/trade_update.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/network/websocket_service.dart';
 import '../../../core/security/nonce_generator.dart';
+import '../../../core/utils/wire_labels.dart';
 import 'dashboard_state.dart';
 
 /// Bridges the raw WebSocketService streams into UI-friendly, multi-account
@@ -1110,11 +1111,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         break;
       case AckMessage(:final ackType):
         state = state.copyWith(
-          lastOrderFeedback: OrderFeedback(success: true, message: ackType == null ? 'Order accepted' : '$ackType accepted'),
+          lastOrderFeedback: OrderFeedback(success: true, message: humanAckLabel(ackType)),
         );
       case BridgeErrorMessage(:final code, :final detail, :final orderId):
         state = state.copyWith(
-          lastOrderFeedback: OrderFeedback(success: false, message: detail == null ? code : '$code: $detail'),
+          lastOrderFeedback: OrderFeedback(success: false, message: humanGuardMessage(code, detail)),
         );
         // Beyond the transient snackbar above, keep an overridable rejection
         // around so the trader can act on it -- a "Trade Anyway" button needs
@@ -1123,7 +1124,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         if (blockedPayload != null && kOverridableGuardCodes.contains(code)) {
           final blocked = BlockedAction(
             code: code,
-            reason: detail ?? code,
+            reason: humanGuardMessage(code, detail),
             at: DateTime.now(),
             deployId: orderId,
             gridPayload: blockedPayload,

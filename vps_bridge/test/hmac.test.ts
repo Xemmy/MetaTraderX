@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeSignature, verifySignedEnvelope, type SignedEnvelope } from "../src/security/hmac";
+import { computeSignature, describeVerifyFailure, verifySignedEnvelope, type SignedEnvelope } from "../src/security/hmac";
 
 const SECRET = "test-secret";
 
@@ -75,6 +75,35 @@ describe("verifySignedEnvelope", () => {
     const a = computeSignature(SECRET, "EXECUTE_ORDER", 1000, "n1", { b: 1, a: 2 });
     const b = computeSignature(SECRET, "EXECUTE_ORDER", 1000, "n1", { a: 2, b: 1 });
     expect(a).toBe(b);
+  });
+});
+
+/**
+ * Phase 5 (plain language): the wire keeps the machine-stable
+ * "invalid_timestamp"/"timestamp_expired"/"signature_mismatch" tokens for
+ * logging, but the trader-facing SIGNATURE_INVALID detail sent over the
+ * wire must be a plain sentence, not the token itself.
+ */
+describe("describeVerifyFailure", () => {
+  it("describes an invalid timestamp in plain language", () => {
+    expect(describeVerifyFailure("invalid_timestamp")).not.toMatch(/^invalid_timestamp$/);
+    expect(describeVerifyFailure("invalid_timestamp")).toMatch(/timestamp/i);
+  });
+
+  it("describes an expired timestamp in plain language", () => {
+    expect(describeVerifyFailure("timestamp_expired")).not.toMatch(/^timestamp_expired$/);
+    expect(describeVerifyFailure("timestamp_expired")).toMatch(/clock|date and time/i);
+  });
+
+  it("describes a signature mismatch in plain language", () => {
+    expect(describeVerifyFailure("signature_mismatch")).not.toMatch(/^signature_mismatch$/);
+    expect(describeVerifyFailure("signature_mismatch")).toMatch(/signature/i);
+  });
+
+  it("never returns a raw snake_case token for any reason, including undefined", () => {
+    for (const reason of ["invalid_timestamp", "timestamp_expired", "signature_mismatch", undefined] as const) {
+      expect(describeVerifyFailure(reason)).not.toMatch(/_/);
+    }
   });
 });
 

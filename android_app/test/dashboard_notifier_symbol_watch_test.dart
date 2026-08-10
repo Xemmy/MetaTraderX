@@ -169,7 +169,7 @@ void main() {
       fakeService.emitMessage(const AckMessage(ackType: 'EXECUTE_ORDER', timestamp: 0));
       await Future<void>.delayed(Duration.zero);
       expect(notifier.state.lastOrderFeedback?.success, isTrue);
-      expect(notifier.state.lastOrderFeedback?.message, contains('EXECUTE_ORDER'));
+      expect(notifier.state.lastOrderFeedback?.message, 'Order placed');
     });
 
     test('DEPLOY_STRATEGY_X ack still produces order feedback', () async {
@@ -182,7 +182,7 @@ void main() {
       fakeService.emitMessage(const BridgeErrorMessage(code: 'INVALID_ENVELOPE', detail: 'bad payload', timestamp: 0));
       await Future<void>.delayed(Duration.zero);
       expect(notifier.state.lastOrderFeedback?.success, isFalse);
-      expect(notifier.state.lastOrderFeedback?.message, 'INVALID_ENVELOPE: bad payload');
+      expect(notifier.state.lastOrderFeedback?.message, 'Message was rejected: bad payload');
     });
   });
 }

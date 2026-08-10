@@ -8,12 +8,12 @@
 > | 2 — Per-pair weighted average entry, both sides | **done** | `61d1150` |
 > | 3 — Per-symbol breakeven auto-close | **done** | `c047571` |
 > | 4 — Price and trend alerts | **done** | `df96327` |
-> | 5 — Plain-language feedback | **next** | — |
-> | 6 — Manual reconnect | not started | — |
+> | 5 — Plain-language feedback | **done** | `pending` |
+> | 6 — Manual reconnect | **next** | — |
 > | 7 — Split and scale the Positions tab | not started | — |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
-> beat: **746 Flutter tests, 440 bridge tests**, `flutter analyze` clean,
+> beat: **755 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
 > `tsc --noEmit` clean. `flutter` is not on PATH — use
 > `/root/flutter-sdk/flutter/bin`. MQL5 has no compiler here; run
 > `python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` instead and
@@ -60,6 +60,24 @@
 >   would forget the condition was already true and could refire on the very next tick — at the cost of
 >   one extra SharedPreferences write per rule per state transition (not per tick: unchanged readings
 >   are filtered before the write, see `AlertEvaluationController._apply`).
+> - Phase 5a's `humanAckLabel` does **not** literally use this plan's own "Rescue armed" example for
+>   `RESCUE_HEDGE`: that command's ACK carries no `mode`, so the same label would also show for
+>   RELEASE/FLATTEN_HEDGE/FLATTEN_BOTH, one of which it would misdescribe. Every command whose ACK
+>   spans more than one outcome (`RESCUE_HEDGE`'s modes, every `enabled: true/false` toggle) gets a
+>   mode-neutral label instead — consistent with Phase 3c's "copy states the limit honestly" rule.
+> - Phase 5b's bridge audit found 19 `sendError` call sites, not 15 — but only 15 distinct `code`s
+>   (`GRID_RISK_EXCEEDED` alone covers 4 sites), so "15" already meant unique codes and nothing here
+>   was missed. Of those 15, every risk-guard `reason` was already a full sentence; the two genuine
+>   gaps were `SIGNATURE_INVALID` (carried a snake_case internal token — `invalid_timestamp` etc. —
+>   as its wire `detail`, now `describeVerifyFailure` in `hmac.ts`) and `INVALID_ENVELOPE`/
+>   `INVALID_PAYLOAD` (a bare ajv error dump with no framing sentence, now `describeValidationFailure`
+>   in `wsServer.ts`, which keeps the ajv detail but puts a plain sentence in front of it).
+> - Phase 5c's `mt5_ea` audit found two genuine jargon leaks reaching `RESCUE_REJECTED`/
+>   `PROFIT_CYCLE_REJECTED` (an EA input's compiled name, `InpRescueAdoptForeignMagic`, told the
+>   trader to go set it; a rejection echoed the wire payload's own `targetTicket` field name back
+>   verbatim) — both are string-literal fixes, no guard logic changed. Everything else already read
+>   as a full sentence, including terms this app's own UI already uses elsewhere (`magic`, `ADX`,
+>   `HEDGING`/`NETTING`) — those are established vocabulary here, not drift, and were left alone.
 
 ## Context
 

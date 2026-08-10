@@ -933,6 +933,13 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   hedge up would breach the volume ceiling whenever the minimum exceeds what remains of the host,
   flipping the pair net-reversed. It refuses to arm instead.
 
+  A "human reason" is only as human as the words in it: `RescueCheckAdoptable`'s foreign-magic
+  refusal used to tell the trader to "set `InpRescueAdoptForeignMagic`" -- a compiled input name that
+  means nothing on the app side. It now spells out what that toggle does ("adopt positions from other
+  EAs") alongside the name, so the reason reads on its own without a trip to the EA's Inputs tab.
+  Same fix on `ProfitCycle.mqh`'s `START_PROFIT_CYCLE` guard, which used to name the wire payload's
+  own `targetTicket` field back at the trader instead of saying what was actually missing.
+
   Fills are confirmed through `OnTradeTransaction`, never by observing that an order left the active
   list -- an order leaves it on *fill* as well as on cancel, which is a confirmed bug in
   `GridResizeQueueUpdate`. `RescueNoticeHostDeal` runs *before* `OnTradeTransaction`'s `IsOurMagic`

@@ -235,14 +235,21 @@ Every message is a signed envelope:
 The bridge replies with `{"type":"ACK","ackType":"...","timestamp":...}` on success or
 `{"type":"ERROR","code":"...","detail":"...","timestamp":...}` on rejection (`INVALID_JSON`,
 `INVALID_ENVELOPE`, `REPLAY_DETECTED`, `SIGNATURE_INVALID`, `INVALID_PAYLOAD`,
-`GRID_RISK_EXCEEDED`, `DRAWDOWN_LIMIT_EXCEEDED`, `SLIPPAGE_EXCEEDED`, `ACCOUNT_NOT_AUTHORIZED`,
-`TERMINAL_NOT_CONNECTED`).
+`ACCOUNT_NOT_AUTHORIZED`, `DRAWDOWN_LIMIT_EXCEEDED`, `DAILY_LOSS_LIMIT_EXCEEDED`,
+`MARKET_REGIME_TRENDING`, `GRID_RISK_EXCEEDED`, `MARGIN_REQUIREMENT_EXCEEDED`,
+`ZVWAP_CONSECUTIVE_LOSS_LIMIT`, `TREND_REGIME_BLOCKED`, `SLIPPAGE_EXCEEDED`,
+`TERMINAL_NOT_CONNECTED`). Every one of these `code`s always carries a `detail` a trader can
+actually read (`describeValidationFailure`/`describeVerifyFailure` in `src/ws/wsServer.ts` cover the
+protocol-level codes; every risk guard's own `reason` already was one) — the wire keeps `code`
+machine-stable for the app's `kOverridableGuardCodes` matching, but nothing here ever ships a bare
+enum value as the only explanation.
 
 An `ACK` now means the command actually reached a terminal. It is sent *after* delivery is
 attempted, not before — previously a command sent while the EA was disconnected was ACKed anyway,
-and the app renders every ACK as "&lt;TYPE&gt; accepted", so the trader saw a success toast for an
-order that reached nothing. A command that clears every guard but reaches no terminal now comes
-back as `TERMINAL_NOT_CONNECTED`.
+so the trader saw a success toast for an order that reached nothing. A command that clears every
+guard but reaches no terminal now comes back as `TERMINAL_NOT_CONNECTED` instead. (The app itself no
+longer renders a raw ACK as "&lt;TYPE&gt; accepted" either — see `android_app/README.md`'s Plain
+Language section.)
 
 The server pings each client every `HEARTBEAT_INTERVAL_MS` (default 3000ms) and terminates any
 connection that misses a pong.

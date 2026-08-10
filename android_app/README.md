@@ -261,6 +261,39 @@ evaluation in this version; the EA-side groundwork (`direction` on
 watchlist) is in place for that upgrade path if app-only evaluation proves
 too lossy in practice.
 
+## Plain language (wire feedback)
+
+`core/utils/wire_labels.dart` turns the two raw wire vocabularies a trader could
+otherwise see verbatim into plain sentences, mirroring
+`core/network/connection_error_formatter.dart`'s pure-function shape:
+
+- `humanAckLabel(ackType)` -- an accepted command used to render as
+  `"$ackType accepted"` (e.g. `"NUKE_ALL accepted"`). Now a short past-tense
+  phrase per command (`"Closed everything"`, `"Order placed"`, ...). A
+  command whose ack covers more than one outcome (an `enabled: true/false`
+  toggle, or `RESCUE_HEDGE`'s ARM/RELEASE/FLATTEN_HEDGE/FLATTEN_BOTH modes)
+  gets one mode-neutral label rather than a guess the ACK's own shape can't
+  back up -- the actual outcome is what the following
+  BASKET_STATUS/RESCUE_STATUS broadcast already shows.
+- `humanGuardMessage(code, detail)` -- a rejection used to render as
+  `"$code: $detail"` or a bare `code` when the bridge sent no `detail` (e.g.
+  `"DRAWDOWN_LIMIT_EXCEEDED"` alone). Now a short plain-language label in
+  front of the bridge's own detail sentence, e.g. *"Blocked by the drawdown
+  limit: Floating drawdown 22.00% exceeds the maximum allowed 20% of account
+  balance."* Every guard on the bridge now sends a `detail` (see
+  `vps_bridge/README.md`'s Protocol section), so the bare-code case is only
+  the deny-list fallback for a code this build doesn't recognise yet.
+
+Both feed `DashboardNotifier`'s `lastOrderFeedback` snackbar and
+`BlockedAction.reason` (`positions_tab.dart`'s "Trade Anyway" card). Neither
+touches `code` itself -- `kOverridableGuardCodes` (`blocked_action.dart`)
+keeps matching on the machine-stable value straight off
+`BridgeErrorMessage.code`. An unmapped `ackType`/`code` is never dropped
+silently: it still comes back as a humanized sentence
+(`"SOME_NEW_COMMAND"` -> `"Some new command accepted"`), the same
+deny-list reasoning `DashboardNotifier._silentAckTypes`'s own doc comment
+already uses.
+
 ## Running (development)
 
 `--dart-define` values are dev-convenience fallbacks/pre-fill values for the

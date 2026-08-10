@@ -773,7 +773,8 @@ bool RescueCheckAdoptable(ulong ticket, string &reason)
    }
    if(magic != 0 && !InpRescueAdoptForeignMagic)
    {
-      reason = StringFormat("position #%I64u belongs to another EA (magic %d); set InpRescueAdoptForeignMagic to allow adopting it",
+      reason = StringFormat("position #%I64u belongs to another EA (magic %d); this EA only rescues its own or hand-opened "
+                             "positions unless \"adopt positions from other EAs\" (InpRescueAdoptForeignMagic) is turned on in its inputs",
                              ticket, magic);
       return false;
    }
