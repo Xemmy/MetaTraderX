@@ -17,7 +17,7 @@
 > | 11 — Execution tab reorganisation | **done** | `3247137` |
 > | 12 — Shared atoms and colour-literal sweep | **done** | `384d1f5` |
 > | 13 — Dashboard: hero, rings, exposure, nudge | **done** | `00803f9` |
-> | 13b — Analytics redesign | **done** | `PLACEHOLDER_13b` |
+> | 13b — Analytics redesign | **done** | `20311fd` |
 > | 14 — AI Assistant screen | **done** | `6f663af` |
 > | 15 — Design docs and React reference | **done** | `44e2a86` |
 >
