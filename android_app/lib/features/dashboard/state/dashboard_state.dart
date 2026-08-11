@@ -9,6 +9,7 @@ import '../../../core/models/grid_cycle.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/models/mtf_structure.dart';
 import '../../../core/models/profit_cycle.dart';
+import '../../../core/models/regime_history.dart';
 import '../../../core/models/rescue_status.dart';
 import '../../../core/models/strategy_recommendation.dart';
 import '../../../core/models/symbol_exposure.dart';
@@ -225,6 +226,10 @@ class DashboardState {
   /// Phase 13 Smart Market Regime Detection status for the currently
   /// selected account. See [AccountSnapshot.marketRegime].
   MarketRegimeStatus? get marketRegime => _selected.marketRegime;
+
+  /// Phase 13b Analytics: [marketRegime] retained over the session for the
+  /// currently selected account. See [AccountSnapshot.regimeHistory].
+  RegimeHistory get regimeHistory => _selected.regimeHistory;
 
   /// Smart Strategy Recommendation Engine verdict for the currently
   /// selected account. See [AccountSnapshot.strategyRecommendation].

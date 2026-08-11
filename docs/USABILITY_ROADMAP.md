@@ -17,12 +17,12 @@
 > | 11 — Execution tab reorganisation | **done** | `3247137` |
 > | 12 — Shared atoms and colour-literal sweep | **done** | `384d1f5` |
 > | 13 — Dashboard: hero, rings, exposure, nudge | **done** | `00803f9` |
-> | 13b — Analytics redesign | not started | — |
+> | 13b — Analytics redesign | **done** | `PLACEHOLDER_13b` |
 > | 14 — AI Assistant screen | **done** | `6f663af` |
 > | 15 — Design docs and React reference | **done** | `44e2a86` |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
-> beat: **846 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
+> beat: **854 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
 > `tsc --noEmit` clean. `flutter` is not on PATH — use
 > `/root/flutter-sdk/flutter/bin`. MQL5 has no compiler here; run
 > `python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` instead and
@@ -631,7 +631,7 @@ outside `lib/core/theme/` and that exemption. This is what stops the problem re-
 
 ---
 
-## Phase 13 — Dashboard and Analytics redesign (app)
+## Phase 13 — Dashboard and Analytics redesign (app) — **done**
 
 **Requires Phase 7a's Positions split first.**
 
@@ -651,6 +651,52 @@ Every new block must be gated on `featureFlagsProvider`. A new chart with no fla
 Visibility Engine regression even though no test catches it. `widget_test.dart:63,88` drag offsets
 will need increasing as charts push content down — verify by eye that the target text is genuinely
 reachable rather than just loosening the number.
+
+---
+
+## Phase 13b — Analytics redesign (app) — **done**
+
+Four cards added to `activity_tab.dart` (nav-labelled "Analytics", folder still `features/activity/`
+per Phase 10) between the existing Stats Grid and Execution Log, in the same card chrome
+`dashboard_tab.dart`'s Equity Hero / Risk Rings / Exposure cards established -- lifted into a shared
+`_PerformanceCard` here since this file needed it four times where `dashboard_tab.dart` only needed it
+once each.
+
+- **Equity curve:** `GradientLineChart` over the existing session-local `state.equityHistory` -- no new
+  data source, just the full window at a taller 96px instead of the Dashboard hero's sparkline.
+- **Grid-cycle win rate:** `RingProgressChart` over `state.recentGridCycles`, wins defined as
+  `realizedProfit > 0`, with target-exit/give-back-exit counts and total banked P&L beside it.
+- **Per-symbol performance:** `SegmentedBarChart`, proportioned by `|floatingPnl|` and signed in the
+  trailing legend, same split `_ExposureCard` already uses between what proportions a bar and what the
+  legend states.
+- **Regime timeline:** a new `RegimeTimelineBar` (`lib/widgets/charts/`) over a new `RegimeHistory`
+  model (`lib/core/models/`), coloured "Grid Safe"/"Grid Danger" green/red like the existing Market
+  Regime Badge.
+
+No new feature flag -- Phase 13's Dashboard charts weren't gated either, and these are read-only like
+that page.
+
+**Two judgment calls, both forced by what the wire actually carries:**
+
+- **"Per-symbol performance" is live floating P&L, not a realized win/loss ledger.** `TRADE_UPDATE`
+  carries no `symbol` field at all (`trade_update.dart`) -- only `orderId`/`ticket`/`tranche` -- so
+  there is no way to group a *closed* trade by symbol without either a wire change (out of scope for
+  Phases 8-15, which state plainly "no schema, wire payload, or risk-guard changes anywhere in 8-15")
+  or a new app-side orderId-to-symbol cache whose bookkeeping this one chart does not justify. The card
+  instead sums `BasketPosition.floatingPnl` by symbol from live `BASKET_STATUS` -- "which symbols are
+  working for me right now" -- and is labelled "currently open positions only" so it never reads as a
+  historical record it isn't.
+- **`RegimeHistory` is single-symbol, unlike `EquityHistory`.** Phase 4a extended the EA's regime
+  analyzer to every watchlist symbol, so `MARKET_REGIME` broadcasts for several symbols can interleave
+  on one account. Buffering all of them into one timeline would draw a strip that jumps between
+  unrelated pairs mid-read. Instead the buffer tracks whichever symbol most recently reported and
+  discards the prior symbol's readings the moment a different one arrives -- the same "latest symbol
+  wins" contract `AccountSnapshot.marketRegime` itself already has, just retained over the session
+  instead of collapsed to one reading. Capacity 60, the same order as `EquityHistory` and the other
+  per-account caps, for the same "grows on every broadcast, forever, on a phone" reason.
+
+**Result: 854 tests (846 baseline + 8 new), `flutter analyze` clean, zero existing tests touched, bridge
+untouched (444 tests, unaffected).**
 
 ---
 

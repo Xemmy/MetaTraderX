@@ -9,6 +9,7 @@ import 'grid_cycle.dart';
 import 'market_regime.dart';
 import 'mtf_structure.dart';
 import 'profit_cycle.dart';
+import 'regime_history.dart';
 import 'rescue_status.dart';
 import 'strategy_recommendation.dart';
 import 'symbol_exposure.dart';
@@ -55,6 +56,7 @@ class AccountSnapshot {
     this.pendingDeploys = const {},
     this.blockedActions = const [],
     this.marketRegime,
+    this.regimeHistory = RegimeHistory.empty,
     this.strategyRecommendation,
     this.mtfStructure,
     this.structureSnapshot,
@@ -243,6 +245,11 @@ class AccountSnapshot {
   /// candle close. See [MarketRegimeStatus].
   final MarketRegimeStatus? marketRegime;
 
+  /// Phase 13b Analytics: [marketRegime] retained over the session, one
+  /// symbol at a time. See [RegimeHistory] for why it is single-symbol and
+  /// not persisted.
+  final RegimeHistory regimeHistory;
+
   /// Smart Strategy Recommendation Engine: the bridge's most recent reply
   /// to a GET_REGIME_SNAPSHOT this app asked for on behalf of this account.
   /// Null until the deployment screen requests one. Unlike [marketRegime]
@@ -331,6 +338,7 @@ class AccountSnapshot {
     Map<String, PendingDeploy>? pendingDeploys,
     List<BlockedAction>? blockedActions,
     MarketRegimeStatus? marketRegime,
+    RegimeHistory? regimeHistory,
     StrategyRecommendation? strategyRecommendation,
     MtfStructureMap? mtfStructure,
     MtfStructureSnapshot? structureSnapshot,
@@ -375,6 +383,7 @@ class AccountSnapshot {
       pendingDeploys: pendingDeploys ?? this.pendingDeploys,
       blockedActions: blockedActions ?? this.blockedActions,
       marketRegime: marketRegime ?? this.marketRegime,
+      regimeHistory: regimeHistory ?? this.regimeHistory,
       strategyRecommendation: strategyRecommendation ?? this.strategyRecommendation,
       mtfStructure: mtfStructure ?? this.mtfStructure,
       structureSnapshot: structureSnapshot ?? this.structureSnapshot,

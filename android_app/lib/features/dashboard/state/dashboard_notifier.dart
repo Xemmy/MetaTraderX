@@ -1062,7 +1062,10 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         });
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.marketRegime:
         final regime = MarketRegimeStatus.fromJson(payload);
-        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(marketRegime: regime));
+        _updateAccount(
+          _resolveAccountId(accountId),
+          (s) => s.copyWith(marketRegime: regime, regimeHistory: s.regimeHistory.append(regime)),
+        );
         _alertEvaluation?.onMarketRegime(regime);
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.mtfStructure:
         // Multi-Timeframe Structure & POI Engine. Covers both the EA's
