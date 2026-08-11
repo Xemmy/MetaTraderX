@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/theme_context.dart';
 import '../../../widgets/symbol_selector_widget.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
@@ -87,6 +89,8 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
           padding: const EdgeInsets.all(16),
           children: [
             if (market != null) MarketPreview(bid: market.bid, ask: market.ask),
+            const _HowScalpingWorksCard(),
+            const SizedBox(height: 16),
             SymbolSelectorWidget(
               selected: _symbol.isEmpty ? const [] : [_symbol],
               errorText: _symbolError,
@@ -315,6 +319,84 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
 /// Warning overlay for a XAUUSD (gold) deploy: high volatility and the
 /// strategy's own strict daily loss limit both warrant an explicit
 /// acknowledgement before the Deploy button unlocks -- see [_isXauSymbol].
+/// Plain-language answer to "how does this work, and where is Buy/Sell?".
+///
+/// This form has no direction control and no lot size, which reads as
+/// missing rather than deliberate unless it is said outright. Both absences
+/// are the same fact: this screen does not open a trade at all. It arms a
+/// standing rule on the EA, and the EA decides side and size later, when a
+/// signal actually fires.
+///
+/// Deliberately at the very top, above the symbol picker: it explains what
+/// the trader is about to configure, so it has to arrive before the fields
+/// rather than as a footnote under them.
+class _HowScalpingWorksCard extends StatelessWidget {
+  const _HowScalpingWorksCard();
+
+  static const _points = [
+    (
+      icon: Icons.schedule,
+      text: 'This does not open a trade now. It arms a rule that watches the '
+          'symbol and waits.',
+    ),
+    (
+      icon: Icons.swap_vert,
+      text: 'There is no Buy or Sell to pick because the rule chooses: it sells '
+          'when price stretches above the band and buys when it drops below, '
+          'each time aiming back at the VWAP line.',
+    ),
+    (
+      icon: Icons.straighten,
+      text: 'There is no lot size to set because size is worked out when a '
+          'signal fires, from your risk % and the stop distance at that moment.',
+    ),
+    (
+      icon: Icons.repeat,
+      text: 'It keeps watching after each trade, until you disarm it or the EA '
+          'restarts.',
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = context.tokens;
+
+    return Container(
+      padding: AppSpacing.cardPadding,
+      decoration: BoxDecoration(
+        color: tokens.fillOf(tokens.brand),
+        border: Border.all(color: tokens.strokeOf(tokens.brand)),
+        borderRadius: AppRadius.cardShape,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.auto_graph, size: 18, color: tokens.brand),
+              const SizedBox(width: AppSpacing.sm),
+              Text('How this works', style: theme.textTheme.titleSmall),
+            ],
+          ),
+          AppSpacing.gapMd,
+          for (final point in _points) ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(point.icon, size: 16, color: tokens.textSecondary),
+                const SizedBox(width: AppSpacing.md),
+                Expanded(child: Text(point.text, style: theme.textTheme.bodySmall)),
+              ],
+            ),
+            if (point != _points.last) AppSpacing.gapSm,
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _XauVolatilityWarning extends StatelessWidget {
   const _XauVolatilityWarning({required this.acknowledged, required this.onAcknowledge});
 

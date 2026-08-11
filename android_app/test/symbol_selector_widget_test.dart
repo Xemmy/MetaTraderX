@@ -62,13 +62,30 @@ void main() {
     );
   }
 
-  testWidgets('renders the preset category chip row', (tester) async {
+  testWidgets('keeps the category chips in the picker, not above the field', (tester) async {
+    // The row used to be mirrored inline, costing every form carrying a
+    // symbol a full extra row of height to filter a list that was not on
+    // screen. It now exists only where the list does.
     await tester.pumpWidget(host(selected: const [], onChanged: (_) {}));
     await tester.pumpAndSettle();
 
     for (final label in ['All', 'FX Majors', 'FX Minors', 'Metals & Energy', 'Indices']) {
-      expect(find.text(label), findsOneWidget);
+      expect(find.text(label), findsNothing, reason: '$label should not render inline');
     }
+
+    await tester.tap(find.byKey(const ValueKey('symbol-selector-field')));
+    await tester.pumpAndSettle();
+
+    for (final label in ['All', 'FX Majors', 'FX Minors', 'Metals & Energy', 'Indices']) {
+      expect(find.text(label), findsOneWidget, reason: '$label should render in the picker');
+    }
+  });
+
+  testWidgets('does not spend a line restating what the dropdown arrow says', (tester) async {
+    await tester.pumpWidget(host(selected: const [], onChanged: (_) {}));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Tap to choose a symbol'), findsNothing);
   });
 
   testWidgets('shows selected symbols as chips and removes one on dismiss', (tester) async {
@@ -157,7 +174,10 @@ void main() {
     await tester.pumpWidget(host(selected: const [], onChanged: (_) {}, multiSelect: true));
     await tester.pumpAndSettle();
 
-    // One tap on the chip opens the picker already filtered.
+    // The chips live in the picker now, so open it before filtering.
+    await tester.tap(find.byKey(const ValueKey('symbol-selector-field')));
+    await tester.pumpAndSettle();
+
     await tester.tap(find.byKey(const ValueKey('symbol-category-metalsEnergy')).first);
     await tester.pumpAndSettle();
 

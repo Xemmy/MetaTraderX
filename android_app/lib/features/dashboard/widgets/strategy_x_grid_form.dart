@@ -627,23 +627,43 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 ),
               ],
             ),
+            // Both of these carried a three-line paragraph as a permanent
+            // subtitle, which is most of a screen for two switches. The full
+            // explanation moved into the info icon this form already uses
+            // everywhere else -- there when it is wanted, not underfoot.
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Trailing stop on filled legs'),
-              subtitle: const Text(
-                'Each leg that fills gets a Chandelier ATR trailing stop that only ever tightens. '
-                'Armed for the whole grid, so one or two filled legs start trailing immediately '
-                'without waiting for the rest of the ladder.',
+              title: Row(
+                children: [
+                  const Flexible(child: Text('Trailing stop on filled legs')),
+                  const FeatureInfoIcon(
+                    title: 'Trailing stop on filled legs',
+                    explanation:
+                        'Each leg that fills gets a Chandelier ATR trailing stop that only ever tightens. '
+                        'Armed for the whole grid, so one or two filled legs start trailing immediately '
+                        'without waiting for the rest of the ladder.',
+                    example: 'Three of eight legs have filled. All three are already trailing; the five '
+                        'unfilled legs are unaffected until they fill.',
+                  ),
+                ],
               ),
               value: _trailingStop,
               onChanged: (value) => setState(() => _trailingStop = value),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Re-anchor ladder at deploy'),
-              subtitle: const Text(
-                'The EA slides the whole ladder onto the live price when it deploys, and again at each '
-                'cycle. Width and stop distance stay exactly as set here.',
+              title: Row(
+                children: [
+                  const Flexible(child: Text('Re-anchor ladder at deploy')),
+                  const FeatureInfoIcon(
+                    title: 'Re-anchor ladder at deploy',
+                    explanation:
+                        'The EA slides the whole ladder onto the live price when it deploys, and again at '
+                        'each cycle. Width and stop distance stay exactly as set here.',
+                    example: 'You set the ladder while EURUSD was 1.0850 but deploy at 1.0900 -- the rungs '
+                        'move up with the market instead of sitting 50 pips away.',
+                  ),
+                ],
               ),
               value: _autoRecenter,
               onChanged: (value) => setState(() => _autoRecenter = value),

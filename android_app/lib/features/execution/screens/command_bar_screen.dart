@@ -887,6 +887,10 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
 
   _LastEdited _lastEdited = _LastEdited.pips;
 
+  /// Which unit the one visible box is typed in. Defaults to pips: it is the
+  /// canonical submitted value and what every preset and quick chip writes.
+  _SlTpUnit _unit = _SlTpUnit.pips;
+
   /// Guards the two controllers against feeding each other in a loop: every
   /// programmatic write sets this, and both listeners bail out while it's up.
   bool _syncing = false;
@@ -1016,32 +1020,74 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
     final showPips = ref.watch(featureFlagsProvider.select((f) => f.showPipsFields));
     final hasPrice = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(widget.symbol) != null && s.symbolInfoForSymbol(widget.symbol) != null));
 
+    // One box, not two. This used to render a "(Pips)" field stacked on top
+    // of a "(Price)" field, both always visible, both live-updating each
+    // other -- two labelled inputs and 8px of gap for what is a single
+    // number in one of two units. The unit is now a dropdown on the box
+    // itself and the other unit becomes a quiet read-out underneath, so the
+    // ticket carries one row per stop instead of two.
+    //
+    // Without a price for this symbol there is no conversion to offer, so
+    // the Price unit is withdrawn rather than left selectable and dead --
+    // the old screen showed a disabled "--" box in that state.
+    final unit = hasPrice ? _unit : _SlTpUnit.pips;
+    final showUnitPicker = showPips && hasPrice;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (showPips) ...[
-          TextField(
-            controller: widget.pipsController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            inputFormatters: _decimalInputFormatters,
-            decoration: InputDecoration(labelText: '${widget.label} (Pips)', isDense: true),
-            onChanged: (_) => widget.onChanged(),
-          ),
-          const SizedBox(height: 8),
-        ],
         TextField(
-          controller: _priceController,
-          enabled: hasPrice,
+          controller: unit == _SlTpUnit.pips ? widget.pipsController : _priceController,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           inputFormatters: _decimalInputFormatters,
           decoration: InputDecoration(
-            labelText: '${widget.label} (Price)',
+            labelText: widget.label,
             isDense: true,
-            hintText: hasPrice ? null : '--',
+            hintText: hasPrice ? null : 'pips',
+            suffixIcon: showUnitPicker
+                ? Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<_SlTpUnit>(
+                        key: ValueKey('${widget.label}-unit'),
+                        value: unit,
+                        isDense: true,
+                        onChanged: (next) {
+                          if (next == null) return;
+                          setState(() => _unit = next);
+                        },
+                        items: [
+                          for (final u in _SlTpUnit.values)
+                            DropdownMenuItem(value: u, child: Text(u.label)),
+                        ],
+                      ),
+                    ),
+                  )
+                : null,
+            suffixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
           ),
-          onChanged: _onPriceChanged,
+          onChanged: (_) {
+            if (unit == _SlTpUnit.price) {
+              _onPriceChanged('');
+            } else {
+              widget.onChanged();
+            }
+          },
         ),
-        if (!showPips && hasPrice) ...[
+        // The same number in the other unit, stated rather than editable --
+        // the trader can see where a 20-pip stop actually lands without a
+        // second box competing for the tap.
+        if (hasPrice)
+          Builder(builder: (context) {
+            final other = unit == _SlTpUnit.pips ? _priceController.text : widget.pipsController.text;
+            if (other.trim().isEmpty) return const SizedBox(height: 4);
+            final suffix = unit == _SlTpUnit.pips ? '' : ' pips';
+            return Padding(
+              padding: const EdgeInsets.only(top: 4, left: 12),
+              child: Text('= $other$suffix', style: Theme.of(context).textTheme.bodySmall),
+            );
+          }),
+        if (hasPrice) ...[
           const SizedBox(height: 6),
           QuickOffsetChips(
             offsets: const [10, 20, 50, 100],
@@ -1056,6 +1102,19 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
       ],
     );
   }
+}
+
+/// Which unit the single SL/TP box is currently being typed in.
+///
+/// Pips stays the canonical value submitted either way -- picking Price only
+/// changes what the trader types and reads, never what goes on the wire.
+enum _SlTpUnit {
+  pips('Pips'),
+  price('Price');
+
+  const _SlTpUnit(this.label);
+
+  final String label;
 }
 
 /// One row of tap-to-apply SL/TP chips for the currently selected strategy.

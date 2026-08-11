@@ -134,4 +134,25 @@ void main() {
     );
     expect(submit.onPressed, isNull);
   });
+
+  testWidgets('SL is one box with a unit dropdown, not two stacked boxes', (tester) async {
+    // The ticket used to render "SL (Pips)" stacked on "SL (Price)" -- two
+    // labelled inputs for a single number in one of two units.
+    await tester.pumpWidget(appWithFakeSocket());
+    await tester.pumpAndSettle();
+
+    expect(find.text('SL (Pips)'), findsNothing);
+    expect(find.text('SL (Price)'), findsNothing);
+    expect(find.text('TP (Pips)'), findsNothing);
+    expect(find.text('TP (Price)'), findsNothing);
+  });
+
+  testWidgets('withdraws the Price unit while the symbol has no live price', (tester) async {
+    // No socket here, so no tick and no symbol info: there is nothing to
+    // convert a pip distance into, and a Price option would be dead.
+    await tester.pumpWidget(appWithFakeSocket());
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('SL-unit')), findsNothing);
+  });
 }

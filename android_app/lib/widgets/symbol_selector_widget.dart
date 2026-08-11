@@ -56,8 +56,6 @@ class SymbolSelectorWidget extends ConsumerStatefulWidget {
 }
 
 class _SymbolSelectorWidgetState extends ConsumerState<SymbolSelectorWidget> {
-  SymbolCategory _category = SymbolCategory.all;
-
   @override
   Widget build(BuildContext context) {
     final catalog = ref.watch(dashboardProvider.select((s) => s.symbolCatalog));
@@ -66,20 +64,15 @@ class _SymbolSelectorWidgetState extends ConsumerState<SymbolSelectorWidget> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _CategoryChipRow(
-          active: _category,
-          enabled: widget.enabled,
-          onSelected: (category) {
-            setState(() => _category = category);
-            // One tap: pick a category and land straight in the picker
-            // already filtered to it, rather than tap-chip-then-tap-field.
-            _openPicker(context, catalog, initialCategory: category);
-          },
-        ),
-        const SizedBox(height: 8),
+        // The All / FX Majors / FX Minors / Metals / Indices row used to sit
+        // here, above the field. It is gone from the inline widget: the same
+        // filter already exists inside the picker sheet, next to the long
+        // list it actually filters, and duplicating it out here cost a full
+        // row of height on every form carrying a symbol -- for a control
+        // that only makes sense once the list is open.
         InkWell(
           key: const ValueKey('symbol-selector-field'),
-          onTap: widget.enabled ? () => _openPicker(context, catalog, initialCategory: _category) : null,
+          onTap: widget.enabled ? () => _openPicker(context, catalog, initialCategory: SymbolCategory.all) : null,
           borderRadius: BorderRadius.circular(4),
           child: InputDecorator(
             decoration: InputDecoration(
@@ -87,9 +80,11 @@ class _SymbolSelectorWidgetState extends ConsumerState<SymbolSelectorWidget> {
               errorText: widget.errorText,
               enabled: widget.enabled,
               suffixIcon: const Icon(Icons.arrow_drop_down),
-              helperText: catalog.synced
-                  ? (widget.multiSelect ? 'Tap to add or remove symbols' : 'Tap to choose a symbol')
-                  : 'Waiting for MT5 to report its Market Watch',
+              isDense: true,
+              // Only the informative case survives. "Tap to choose a symbol"
+              // restated what a dropdown arrow already says, and spent a
+              // permanent third line doing it.
+              helperText: catalog.synced ? null : 'Waiting for MT5 to report its Market Watch',
             ),
             isEmpty: widget.selected.isEmpty,
             child: widget.selected.isEmpty
@@ -159,12 +154,16 @@ class _SymbolSelectorWidgetState extends ConsumerState<SymbolSelectorWidget> {
 
 /// The `[ All ] [ FX Majors ] [ FX Minors ] [ Metals & Energy ] [ Indices ]`
 /// preset row. Purely a filter over the list below -- see [SymbolCategory].
+///
+/// Lives only inside [_SymbolPickerSheet] now. It used to be mirrored above
+/// the inline field as well, where it filtered a list that was not on screen;
+/// the `enabled` flag went with that copy, since the sheet's row is never
+/// shown in a disabled state.
 class _CategoryChipRow extends StatelessWidget {
-  const _CategoryChipRow({required this.active, required this.onSelected, this.enabled = true});
+  const _CategoryChipRow({required this.active, required this.onSelected});
 
   final SymbolCategory active;
   final ValueChanged<SymbolCategory> onSelected;
-  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -177,7 +176,7 @@ class _CategoryChipRow extends StatelessWidget {
               key: ValueKey('symbol-category-${category.name}'),
               label: Text(category.label),
               selected: category == active,
-              onSelected: enabled ? (_) => onSelected(category) : null,
+              onSelected: (_) => onSelected(category),
             ),
             const SizedBox(width: 8),
           ],
