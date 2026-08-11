@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../../../core/models/market_regime.dart';
 import '../../dashboard/state/dashboard_state.dart';
 
@@ -79,7 +81,13 @@ abstract final class AssistantAnswers {
       );
     }
 
-    final remaining = max - used;
+    // The bridge's own figure, not a local `max - used`: strategyRecommender
+    // .ts clamps headroom at zero on purpose, and recomputing it here
+    // reproduced the subtraction WITHOUT that clamp -- which printed
+    // "leaving -3.2% of headroom" once usage passed the ceiling. Falls back
+    // to the same clamped arithmetic only for an older bridge that omits the
+    // field, never to the unclamped form.
+    final remaining = risk.remainingDrawdownPercent ?? math.max(0.0, max - used);
     final proportion = max <= 0 ? 0.0 : used / max;
     final tone = proportion >= 0.75
         ? AnswerTone.negative
@@ -87,9 +95,18 @@ abstract final class AssistantAnswers {
             ? AnswerTone.caution
             : AnswerTone.positive;
 
+    // Past the ceiling is reachable, not a rounding artefact: since the
+    // kill-switch began hedging rather than closing on trip, positions stay
+    // open and floating loss keeps accruing beyond the limit. Saying
+    // "leaving 0.0% of headroom" there would read as merely borderline, so
+    // the overshoot is stated outright.
+    final over = used - max;
     return AssistantAnswer(
-      text: 'You have used ${_pct(used)} of your ${_pct(max)} ceiling, '
-          'leaving ${_pct(remaining)} of headroom.',
+      text: over > 0
+          ? 'You have used ${_pct(used)} of your ${_pct(max)} ceiling — '
+              'that is ${_pct(over)} past it, with no headroom left.'
+          : 'You have used ${_pct(used)} of your ${_pct(max)} ceiling, '
+              'leaving ${_pct(remaining)} of headroom.',
       tone: tone,
       detail: 'Measured against ${recommendation.symbol}. '
           'If the EA trips the hard limit it hedges rather than closing out.',

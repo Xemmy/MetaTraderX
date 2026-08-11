@@ -508,10 +508,14 @@ class _ExposureCard extends StatelessWidget {
               // is what the bar is comparing, lots is what the trader
               // recognises the position by.
               segments: [for (final e in entries) (label: e.symbol, value: e.activeRiskUsd)],
+              // Summed over the segment's own sources rather than matched on
+              // its label, so the folded "Other" bucket states the lots of
+              // every symbol inside it instead of rendering blank.
               trailingOf: (segment) {
-                final match = entries.where((e) => e.symbol == segment.label);
-                if (match.isEmpty) return '';
-                return '${match.first.openLots.toStringAsFixed(2)} lots';
+                final lots = entries
+                    .where((e) => segment.sources.contains(e.symbol))
+                    .fold<double>(0, (sum, e) => sum + e.openLots);
+                return '${lots.toStringAsFixed(2)} lots';
               },
             ),
         ],

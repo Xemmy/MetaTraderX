@@ -438,7 +438,7 @@ export interface RegimeSnapshotPayload {
  * trader build a deploy that would only be refused at submit time.
  */
 export interface RegimeSnapshotRiskBudget {
-  /** config.risk.maxAccountDrawdownPercent -- the 10% hard account ceiling. */
+  /** config.risk.maxAccountDrawdownPercent -- the hard account ceiling (20% by default). */
   maxAccountDrawdownPercent: number;
   /** How much of that ceiling is already spent (floating + trailing-24h realized loss, as a percent of balance); null when balance is unknown. */
   usedDrawdownPercent: number | null;

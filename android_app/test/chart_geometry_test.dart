@@ -172,9 +172,10 @@ void main() {
     List<BarSegment> of(List<double> values) =>
         [for (var i = 0; i < values.length; i++) (label: '$i', value: values[i])];
 
-    test('leaves a list that already fits untouched', () {
-      final input = of([3, 2, 1]);
-      expect(bucketSegments(input, limit: 4), same(input));
+    test('leaves a list that already fits in its own order and values', () {
+      final result = bucketSegments(of([3, 2, 1]), limit: 4);
+      expect(result.map((s) => s.label), ['0', '1', '2']);
+      expect(result.map((s) => s.value), [3, 2, 1]);
     });
 
     test('does not create an Other bucket for a single leftover', () {
@@ -190,6 +191,31 @@ void main() {
       expect(result.last.label, 'Other');
       expect(result.last.value, 6); // 3 + 2 + 1
       expect(result.take(4).map((s) => s.value), [10, 9, 8, 7]);
+    });
+
+    test('every segment names the inputs it was built from', () {
+      // What lets a legend state a figure for Other, which matches no input
+      // label and so rendered blank when callers looked trailing values up
+      // by label alone.
+      final result = bucketSegments(of([10, 9, 8, 7, 3, 2, 1]), limit: 4);
+      expect(result.take(4).map((s) => s.sources), [
+        ['0'],
+        ['1'],
+        ['2'],
+        ['3'],
+      ]);
+      expect(result.last.sources, ['4', '5', '6']);
+    });
+
+    test('an unfolded list still carries per-segment sources', () {
+      expect(
+        bucketSegments(of([3, 2, 1]), limit: 4).map((s) => s.sources),
+        [
+          ['0'],
+          ['1'],
+          ['2'],
+        ],
+      );
     });
   });
 }

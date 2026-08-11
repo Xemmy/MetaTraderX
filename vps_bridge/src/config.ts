@@ -109,7 +109,8 @@ export const config = {
     maxDailyLossMoney: Number(process.env.MAX_DAILY_LOSS_MONEY ?? 500),
     // The account-level hard drawdown ceiling the whole ecosystem is built
     // around (CLAUDE.md / the EA's own equity kill-switch, and the app's
-    // persistent "SAFETY: 10% MAX DRAWDOWN" badge). The bridge does not
+    // persistent "SAFETY: n% MAX DRAWDOWN" badge, which renders whatever
+    // this resolves to). The bridge does not
     // enforce this one itself -- the EA's local kill-switch does, latched
     // and independent of any network hop -- it's read here only so the
     // Smart Strategy Recommendation Engine can size the risk budget it

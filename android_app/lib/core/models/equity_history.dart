@@ -36,15 +36,23 @@ class EquityHistory {
   /// Returns a new history with [equity] appended, dropping the oldest when
   /// full.
   ///
-  /// An unchanged reading at the same millisecond is ignored: ACCOUNT_INFO
-  /// repeats on a timer whether or not anything moved, and letting duplicates
-  /// in would spend the whole window on a still market and shorten the
-  /// visible history exactly when it is least interesting.
+  /// An unchanged reading is ignored: ACCOUNT_INFO repeats on a timer whether
+  /// or not anything moved, and letting duplicates in would spend the whole
+  /// window on a still market and shorten the visible history exactly when it
+  /// is least interesting.
+  ///
+  /// Compares the equity value ALONE. It previously also required the
+  /// timestamps to match, which made the guard dead code in practice: the
+  /// caller stamps each append with `DateTime.now()`, so two readings ~30s
+  /// apart never shared a millisecond and every repeat was retained. The
+  /// timestamp of a suppressed duplicate is deliberately not refreshed --
+  /// the retained sample keeps the moment the equity last actually changed,
+  /// which is what makes a flat stretch legible as one.
   EquityHistory append(double equity, int timestampMs) {
     if (!equity.isFinite) return this;
 
     final last = samples.isEmpty ? null : samples.last;
-    if (last != null && last.equity == equity && last.timestampMs == timestampMs) {
+    if (last != null && last.equity == equity) {
       return this;
     }
 

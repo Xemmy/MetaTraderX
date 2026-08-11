@@ -31,7 +31,11 @@ void main() {
       risk: RecommendationRiskBudget(
         maxAccountDrawdownPercent: max,
         usedDrawdownPercent: used,
-        remainingDrawdownPercent: used == null ? null : max - used,
+        // Clamped at zero, matching what the bridge actually sends
+        // (strategyRecommender.ts's `Math.max(0, max - used)`). This fixture
+        // previously used the bare subtraction, which is why an over-ceiling
+        // reading could print negative headroom with the suite still green.
+        remainingDrawdownPercent: used == null ? null : (max - used < 0 ? 0.0 : max - used),
         suggestedMaxRiskPercent: 1,
       ),
     );
@@ -85,6 +89,20 @@ void main() {
       expect(toneAt(2), AnswerTone.positive);
       expect(toneAt(12), AnswerTone.caution); // 60% of the ceiling
       expect(toneAt(18), AnswerTone.negative); // 90%
+    });
+
+    test('states the overshoot rather than negative headroom past the ceiling', () {
+      // Reachable in normal operation: the kill-switch hedges instead of
+      // closing on trip, so floating loss keeps accruing past the limit.
+      final answer = ask(
+        AssistantQuery.drawdown,
+        AccountSnapshot(strategyRecommendation: recommendation(used: 23.2)),
+      );
+      expect(answer.text, isNot(contains('-')), reason: 'headroom must never read negative');
+      expect(answer.text, contains('23.2%'));
+      expect(answer.text, contains('3.2% past it'));
+      expect(answer.text, contains('no headroom left'));
+      expect(answer.tone, AnswerTone.negative);
     });
 
     test('says the ceiling but admits the usage is unknown', () {

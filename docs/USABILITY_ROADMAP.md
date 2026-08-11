@@ -20,13 +20,71 @@
 > | 13b — Analytics redesign | **done** | `20311fd` |
 > | 14 — AI Assistant screen | **done** | `6f663af` |
 > | 15 — Design docs and React reference | **done** | `44e2a86` |
+> | Review — bug sweep across Phases 1–15 | **done** | see below |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
-> beat: **854 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
+> beat: **865 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
 > `tsc --noEmit` clean. `flutter` is not on PATH — use
 > `/root/flutter-sdk/flutter/bin`. MQL5 has no compiler here; run
 > `python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` instead and
 > read that script's "KNOWN LIMITATION" note before believing a failure.
+>
+> **The review pass, and what it found.** A read of every phase against a
+> green suite (854 Flutter / 444 bridge at the time) turned up seven defects
+> that the tests could not have caught, four of them because a test actively
+> pinned the wrong behaviour. Each fix below carries a regression test that
+> was confirmed to fail against the pre-fix code:
+>
+> 1. **The assistant printed negative drawdown headroom.**
+>    `assistant_answers.dart` recomputed `max - used` locally instead of
+>    reading `remainingDrawdownPercent`, which `strategyRecommender.ts:195`
+>    already clamps at zero. Past the ceiling it read "leaving -3.2% of
+>    headroom". Reachable in normal operation, not a corner case: since the
+>    kill-switch began hedging rather than closing on trip (`7c8cc51`),
+>    positions stay open and floating loss keeps accruing past the limit.
+>    `assistant_answers_test.dart`'s own fixture used the same unclamped
+>    subtraction, which is why the suite stayed green.
+> 2. **Six stale "10%" drawdown comments**, left by `7c8cc51` when it raised
+>    the ceiling to 20%. Values were all updated; not one comment was.
+>    `types.ts` — the file CLAUDE.md designates source of truth — misstated a
+>    risk parameter by 2×. No user-facing text was ever wrong.
+> 3. **`EquityHistory`'s duplicate guard was dead code.** It required the
+>    timestamps to match as well as the equity, but the caller stamps each
+>    append with `DateTime.now()`, so readings ~30s apart never collided and
+>    every repeat was retained — the opposite of what its own doc claimed.
+>    A still market consumed the whole 120-sample window.
+> 4. **The folded "Other" bar segment rendered with no figure.** Callers
+>    resolved a legend value by matching on `label`, and the synthesised
+>    bucket matches no input label, so the entry aggregating the most symbols
+>    was the only one without a number. `bucketSegments` now returns
+>    `BucketedSegment`, carrying the input labels each segment was built
+>    from; both call sites sum over those. Affected the Dashboard's Exposure
+>    card and Analytics' Per-Symbol Performance card.
+> 5. **`pnlThreshold` alerts matched symbols case-sensitively** while price
+>    and trend rules matched case-insensitively, so a spelling a `priceCross`
+>    rule survived made a `pnlThreshold` rule silently never fire.
+>    `AlertEvaluationController` had no direct test coverage at all; it now
+>    has five.
+> 6. **`no_raw_colors_test` had a hole**: `Color.fromARGB`/`Color.fromRGBO`
+>    matched neither of its two patterns, so either could have reintroduced a
+>    hard-coded colour with the suite green. Latent — nothing used them.
+> 7. `RegimeTimelineBar`'s Semantics label interpolated a nullable symbol
+>    unguarded, where the visible label two lines down guarded it.
+>
+> **The desk-check's own note was stale and is now corrected.** It reports
+> three `StringFormat` arity failures; all three are false positives (the arg
+> splitter counts each `? :` ternary twice), but the note named a different
+> three than the ones that actually fire, which would have let a genuine new
+> mismatch hide behind "known". All three current hits were counted by hand —
+> 18/18, 16/16, 11/11 — and are listed by name in the script.
+>
+> **Verified sound while reviewing, worth not re-auditing:**
+> `symbol_breakeven_calculator.dart` matches `BasketManager.mqh:569`'s
+> `ComputeSymbolCloseBuffer` line for line; `SymbolBreakevenCloseManager`'s
+> slot reuse and one-shot disarm are correct; the magic-band collision fix in
+> `7c8cc51` correctly upper-bounds `IsRescueMagic`; `alert_evaluator.dart`'s
+> edge-trigger logic is clean; `checkDrawdown` and `computeRiskBudget` fail
+> open consistently.
 >
 > **Deviations from this plan already made, and why** (all deliberate, not
 > drift):

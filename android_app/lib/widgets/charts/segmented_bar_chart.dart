@@ -25,7 +25,12 @@ class SegmentedBarChart extends StatelessWidget {
   /// the bar is actually of. Not derived from `value`, because the bar is
   /// usually proportioned by one figure (risk) while the legend states
   /// another (lots).
-  final String Function(BarSegment segment)? trailingOf;
+  ///
+  /// Receives the segment *after* bucketing, so
+  /// [BucketedSegment.sources] names every input segment folded into it.
+  /// Sum over that rather than matching on `label`: the synthesised "Other"
+  /// bucket matches no input label, and a label lookup leaves it blank.
+  final String Function(BucketedSegment segment)? trailingOf;
 
   final double height;
   final int maxSegments;
@@ -52,7 +57,10 @@ class SegmentedBarChart extends StatelessWidget {
       children: [
         LayoutBuilder(
           builder: (context, constraints) {
-            final widths = segmentWidths(shown, constraints.maxWidth);
+            final widths = segmentWidths(
+              [for (final s in shown) (label: s.label, value: s.value)],
+              constraints.maxWidth,
+            );
             return SizedBox(
               height: height,
               child: Row(

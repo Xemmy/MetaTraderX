@@ -104,13 +104,18 @@ class AlertEvaluationController {
   void onPositionsUpdated(List<BasketPosition> positions) {
     if (!_alertsEnabled()) return;
     final now = DateTime.now();
+    // Keyed upper-case, and looked up the same way below, so this path
+    // matches symbols exactly as case-insensitively as _rulesFor does for
+    // price and trend rules. Keying on the raw spelling made a pnlThreshold
+    // rule silently never fire on a case mismatch that a priceCross rule on
+    // the same symbol would have survived.
     final netPnlBySymbol = <String, double>{};
     for (final position in positions) {
       final net = position.floatingPnl + position.swap + position.commission;
-      netPnlBySymbol.update(position.symbol, (v) => v + net, ifAbsent: () => net);
+      netPnlBySymbol.update(position.symbol.toUpperCase(), (v) => v + net, ifAbsent: () => net);
     }
     for (final rule in _rulesFor(null, AlertRuleKind.pnlThreshold)) {
-      final pnl = netPnlBySymbol[rule.symbol];
+      final pnl = netPnlBySymbol[rule.symbol.toUpperCase()];
       if (pnl == null) continue;
       _apply(rule, evaluatePnlThreshold(rule: rule, currentPnl: pnl, now: now),
           message: '${rule.symbol} net P&L reached ${pnl.toStringAsFixed(2)}.');

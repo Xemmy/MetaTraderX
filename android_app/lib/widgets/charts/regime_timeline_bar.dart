@@ -31,7 +31,7 @@ class RegimeTimelineBar extends StatelessWidget {
     final latest = history.samples.last;
 
     return Semantics(
-      label: 'Regime timeline for ${history.symbol}, ${history.samples.length} readings. '
+      label: 'Regime timeline for ${history.symbol ?? "--"}, ${history.samples.length} readings. '
           'Latest: ${latest.regime == MarketRegime.trending ? "trending" : "ranging"}'
           '${latest.direction == null ? "" : ", ${latest.direction!.wireValue.toLowerCase()}"}.',
       child: Column(

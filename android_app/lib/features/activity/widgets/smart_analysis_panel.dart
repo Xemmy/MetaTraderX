@@ -21,8 +21,10 @@ import '../state/chart_order_draft_notifier.dart';
 /// Three pieces, top to bottom: the Market Regime Badge (green Ranging /
 /// red Trending, mt5_ea/MarketRegimeAnalyzer.mqh's classification), the
 /// Auto-Grid Suggestion chip (only shown while the Grid strategy is active
-/// and a live ATR reading exists), and a persistent "SAFETY: 10% MAX
-/// DRAWDOWN" badge -- which becomes a full-screen "TRADING HALTED" lockout
+/// and a live ATR reading exists), and a persistent "SAFETY: n% MAX
+/// DRAWDOWN" badge, showing whatever ceiling the EA actually reports (20%
+/// by default) rather than a hardcoded figure -- which becomes a
+/// full-screen "TRADING HALTED" lockout
 /// overlay the instant the EA's hard equity kill-switch fires (see
 /// safetyLockoutActiveProvider).
 class SmartAnalysisPanel extends ConsumerWidget {

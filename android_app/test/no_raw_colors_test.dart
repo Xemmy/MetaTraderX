@@ -36,7 +36,16 @@ void main() {
 
   // Negative lookbehind excludes `AppColors.xxx` -- that's the token
   // layer's own namespace, not the raw `dart:ui`/material `Colors` class.
-  final rawColorPattern = RegExp(r'(?<![A-Za-z])Colors\.\w+|(?<![A-Za-z])Color\(0x[0-9A-Fa-f]+\)');
+  //
+  // `Color.fromARGB`/`Color.fromRGBO` are matched too. They were the way
+  // round this test: neither is a `Colors.` member nor a `Color(0x...)`
+  // literal, so both could have reintroduced a hard-coded colour with the
+  // suite still green.
+  final rawColorPattern = RegExp(
+    r'(?<![A-Za-z])Colors\.\w+'
+    r'|(?<![A-Za-z])Color\(0x[0-9A-Fa-f]+\)'
+    r'|(?<![A-Za-z])Color\.from(?:ARGB|RGBO)\b',
+  );
 
   test('lib/ has no raw Colors.*/Color(0x...) literals outside the token layer', () {
     expect(libDir.existsSync(), isTrue, reason: 'expected ${libDir.path} to exist');

@@ -43,9 +43,25 @@ void main() {
       expect(twice, same(once));
     });
 
-    test('keeps an unchanged reading that arrived at a different time', () {
-      final history = EquityHistory.empty.append(100, 5).append(100, 6);
-      expect(history.values, [100, 100]);
+    test('ignores an unchanged reading that arrived at a different time', () {
+      // The real shape of the duplicate this guard exists for: the caller
+      // stamps every append with DateTime.now(), so a still market delivers
+      // the same equity under a fresh timestamp every ~30s. Requiring the
+      // timestamps to match too made the guard dead code.
+      final once = EquityHistory.empty.append(100, 5);
+      expect(once.append(100, 6).values, [100]);
+      expect(once.append(100, 6), same(once));
+    });
+
+    test('a still market cannot crowd real history out of the window', () {
+      var history = EquityHistory.empty.append(100, 0);
+      for (var i = 1; i < EquityHistory.capacity * 2; i++) {
+        history = history.append(100, i);
+      }
+      expect(history.values, [100]);
+      // The move that finally arrives lands next to the reading it moved from,
+      // rather than at the end of a window full of identical samples.
+      expect(history.append(101, 9999).values, [100, 101]);
     });
 
     test('rejects a non-finite reading rather than poisoning the curve', () {

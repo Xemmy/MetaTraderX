@@ -62,7 +62,9 @@ class RecommendationRiskBudget {
     );
   }
 
-  /// The hard account ceiling the whole ecosystem is built around (10%).
+  /// The hard account ceiling the whole ecosystem is built around (20% by
+  /// default; the bridge's MAX_ACCOUNT_DRAWDOWN_PERCENT sets it, and the EA
+  /// clamps its own kill-switch into 1-25%). Read it, never hardcode it.
   final double maxAccountDrawdownPercent;
 
   /// How much of that ceiling is already spent. Null when the bridge had no

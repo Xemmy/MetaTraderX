@@ -133,7 +133,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
   }
 }
 
-/// `[ Drawdown Left: 7.3% of 10% ]` -- the only thing left of the old
+/// `[ Drawdown Left: 7.3% of 20% ]` -- the only thing left of the old
 /// "Analyzing market conditions" card. Its own [Consumer] so a fresh
 /// REGIME_SNAPSHOT reply only repaints this one row, not the whole screen.
 class _DrawdownBadgeRow extends ConsumerWidget {

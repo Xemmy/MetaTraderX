@@ -20,10 +20,20 @@ Exit status is 0 when clean, 1 otherwise, so it can gate CI.
 KNOWN LIMITATION, stated because a false "FAILED" is worse than no tool:
 the arity check cannot parse format strings assembled by concatenation or
 carrying heavily escaped JSON (the big SendBasketStatus/SendRescueStatus
-builders). Those report a spurious mismatch. Verify such a hit by hand
-before believing it -- three are known and were checked: BridgeEA.mq5's
-basket-status and structure builders, and RescueHedge.mqh's rescue-status
-builder.
+builders), and it counts each `? :` ternary argument twice because it
+splits arguments on top-level commas. Those report a spurious mismatch.
+Verify such a hit by hand before believing it.
+
+Three fire as of the Phase 8-15 review, and all three were counted by hand
+and are correct:
+
+  RescueHedge.mqh   RescueConfigJson        18 specifiers / 18 args
+  BridgeEA.mq5      SendBasketStatus leg    16 specifiers / 16 args
+  BridgeEA.mq5      BuildAccountInfoJson    11 specifiers / 11 args
+
+Re-check this list when it drifts rather than trusting it: an earlier
+version of this note named the structure builder instead of the account-info
+one, which would have let a genuine new mismatch hide behind "known".
 
 An earlier version of this script also counted `%%` followed by a space and
 a conversion letter (`"%.1f%% give-back"`) as a second specifier, because

@@ -111,6 +111,16 @@ Path smoothPath(List<Offset> points) {
 /// One segment's share of a segmented bar.
 typedef BarSegment = ({String label, double value});
 
+/// A segment after [bucketSegments] has run, carrying the labels of every
+/// input segment folded into it.
+///
+/// [sources] exists so a legend can state a value for the synthesised "Other"
+/// bucket. Without it a caller can only look its trailing figure up by label,
+/// and "Other" matches no input segment -- which left the one entry
+/// aggregating the most symbols as the only one with no number beside it.
+/// A plain (unfolded) segment carries its own single label here.
+typedef BucketedSegment = ({String label, double value, List<String> sources});
+
 /// Widths, in logical pixels, for [segments] laid across [totalWidth].
 ///
 /// Two rules beyond simple proportion:
@@ -170,23 +180,33 @@ List<double> segmentWidths(
 /// [otherLabel], so a long tail of small symbols does not turn the legend
 /// into a wall.
 ///
-/// Returns the input untouched when it already fits, and never creates an
-/// "Other" bucket for a single leftover segment -- naming it costs nothing
-/// and reads better than hiding it.
-List<BarSegment> bucketSegments(
+/// Keeps the input's own order and values when it already fits, and never
+/// creates an "Other" bucket for a single leftover segment -- naming it costs
+/// nothing and reads better than hiding it.
+///
+/// Every returned segment carries the input labels it was built from in
+/// [BucketedSegment.sources], so a caller can compute a legend figure for the
+/// folded bucket as well as for the named ones.
+List<BucketedSegment> bucketSegments(
   List<BarSegment> segments, {
   int limit = 4,
   String otherLabel = 'Other',
 }) {
-  if (segments.length <= limit) return segments;
+  BucketedSegment own(BarSegment s) => (label: s.label, value: s.value, sources: [s.label]);
+
+  if (segments.length <= limit) return [for (final s in segments) own(s)];
 
   final sorted = [...segments]..sort((a, b) => b.value.compareTo(a.value));
-  if (segments.length == limit + 1) return sorted;
+  if (segments.length == limit + 1) return [for (final s in sorted) own(s)];
 
-  final kept = sorted.take(limit).toList();
-  final rest = sorted.skip(limit);
+  final kept = sorted.take(limit);
+  final rest = sorted.skip(limit).toList();
   return [
-    ...kept,
-    (label: otherLabel, value: rest.fold<double>(0, (sum, s) => sum + s.value)),
+    for (final s in kept) own(s),
+    (
+      label: otherLabel,
+      value: rest.fold<double>(0, (sum, s) => sum + s.value),
+      sources: [for (final s in rest) s.label],
+    ),
   ];
 }

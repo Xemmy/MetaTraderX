@@ -7,7 +7,7 @@ import '../../../core/theme/theme_context.dart';
 /// Smart Strategy Recommendation Engine, app side: the pre-trade card
 /// pinned above the deployment tabs. Shows the bridge's read of the current
 /// market (Ranging vs. Trending, with the raw ADX behind it), which
-/// strategy it suggests, how much of the 10% hard account drawdown limit is
+/// strategy it suggests, how much of the hard account drawdown limit is
 /// still available, and -- when it is steering the trader away from a grid
 /// -- an explicit override.
 ///

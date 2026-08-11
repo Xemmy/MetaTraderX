@@ -401,9 +401,16 @@ class _SymbolPerformanceCard extends StatelessWidget {
                   // between what proportions the bar and what the legend
                   // states.
                   segments: [for (final e in entries) (label: e.key, value: e.value.abs())],
+                  // Summed over the segment's own sources rather than matched
+                  // on its label, so the folded "Other" bucket states a net
+                  // figure instead of rendering blank. Legs inside it can
+                  // cancel -- that is the honest net, and the bar beside it
+                  // still shows the gross swing.
                   trailingOf: (segment) {
-                    final match = entries.where((e) => e.key == segment.label);
-                    return match.isEmpty ? '' : match.first.value.toStringAsFixed(2);
+                    final pnl = entries
+                        .where((e) => segment.sources.contains(e.key))
+                        .fold<double>(0, (sum, e) => sum + e.value);
+                    return pnl.toStringAsFixed(2);
                   },
                 ),
                 const SizedBox(height: 4),
