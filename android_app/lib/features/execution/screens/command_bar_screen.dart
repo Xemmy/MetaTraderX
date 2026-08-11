@@ -21,16 +21,20 @@ import '../../dashboard/widgets/feature_info_icon.dart';
 import '../../dashboard/widgets/quick_offset_chips.dart';
 
 /// Command Bar Execution screen: a compact, single-screen order ticket
-/// (symbol, strategy, named SL/TP presets, a Risk %/Lots sizer, live risk
-/// preview, and two-tap BUY/SELL) that sends its resolved lot size as
-/// EXECUTE_ORDER.volume -- BridgeEA.mq5's InpVolumeIsRiskPercent input
-/// decides whether that field means lots or risk % on the EA side, so this
-/// screen assumes the connected EA is configured for literal lots and does
-/// its own risk-%-to-lots conversion client-side when the trader picks that
-/// mode. This is the entire Execution tab (execution_tab.dart no longer
-/// wraps it in a TabBar) -- Strategy X Grid and Scalping (Strategy Z VWAP)
-/// deploys open as sheets from the Advanced Parameters panel below instead
-/// of living on their own tab.
+/// (symbol, trade style, named SL/TP presets, an explicit Buy/Sell selector,
+/// a Risk %/Lots sizer, live risk preview, and one direction-stating action
+/// button) that sends its resolved lot size as EXECUTE_ORDER.volume --
+/// BridgeEA.mq5's InpVolumeIsRiskPercent input decides whether that field
+/// means lots or risk % on the EA side, so this screen assumes the connected
+/// EA is configured for literal lots and does its own risk-%-to-lots
+/// conversion client-side when the trader picks that mode.
+///
+/// This is the **Manual** body of the Execution tab, not the whole tab.
+/// Phase 11 put a Manual/Grid/Scalping selector above it
+/// (execution_tab.dart's [DeployMode]) and swapped the two strategy forms in
+/// beside this one. They are no longer sheets opened from the Advanced
+/// panel below -- that path is deleted, and with it the screen's second,
+/// hidden way to open a position.
 ///
 /// Rewritten to fix a hard bug: BUY/SELL used to go permanently dead with no
 /// explanation whenever the live spread crossed a fixed 3-pip threshold (or
