@@ -28,20 +28,29 @@ class QuickOffsetChips extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: 4),
             child: Text(label!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
           ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            for (final offset in offsets)
-              ActionChip(
-                label: Text(
-                  chipLabelBuilder != null
-                      ? chipLabelBuilder!(offset)
-                      : '${offset % 1 == 0 ? offset.toStringAsFixed(0) : offset.toStringAsFixed(1)} pips',
+        // A Wrap here used to let a row of four-plus chips spill onto a
+        // second line -- the last chip stranded alone under the others,
+        // sprawling the form by a row it didn't need. Horizontally
+        // scrolling instead keeps every preset row a single line, matching
+        // how _CategoryChipRow already solves the identical problem for the
+        // symbol picker's category row.
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final offset in offsets) ...[
+                ActionChip(
+                  label: Text(
+                    chipLabelBuilder != null
+                        ? chipLabelBuilder!(offset)
+                        : '${offset % 1 == 0 ? offset.toStringAsFixed(0) : offset.toStringAsFixed(1)} pips',
+                  ),
+                  onPressed: () => onSelected(offset),
                 ),
-                onPressed: () => onSelected(offset),
-              ),
-          ],
+                const SizedBox(width: 8),
+              ],
+            ],
+          ),
         ),
       ],
     );

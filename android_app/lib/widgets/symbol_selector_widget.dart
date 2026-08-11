@@ -87,27 +87,42 @@ class _SymbolSelectorWidgetState extends ConsumerState<SymbolSelectorWidget> {
               helperText: catalog.synced ? null : 'Waiting for MT5 to report its Market Watch',
             ),
             isEmpty: widget.selected.isEmpty,
+            // Single-select renders the pick as plain text, not a chip: a
+            // chip's own pill border plus delete button, sitting inside the
+            // field's own outline and dropdown arrow, read as two nested
+            // boxes for one value that can only ever be *replaced* (tap
+            // anywhere to reopen the picker), never cleared to empty -- the
+            // form always needs exactly one symbol. Multi-select keeps the
+            // chip treatment below it, where "remove just this one" without
+            // reopening the picker is a real action worth the affordance.
             child: widget.selected.isEmpty
                 ? null
-                : Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        for (final symbol in widget.selected)
-                          _SelectedSymbolChip(
-                            symbol: symbol,
-                            // Green tick only once the terminal has actually
-                            // confirmed it carries this instrument; anything
-                            // unverified is flagged, never quietly blessed.
-                            verified: catalog.contains(symbol),
-                            catalogSynced: catalog.synced,
-                            onRemoved: widget.enabled ? () => _remove(symbol) : null,
-                          ),
-                      ],
-                    ),
-                  ),
+                : (!widget.multiSelect
+                    ? _SingleSelectedSymbolText(
+                        symbol: widget.selected.first,
+                        verified: catalog.contains(widget.selected.first),
+                        catalogSynced: catalog.synced,
+                      )
+                    : Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            for (final symbol in widget.selected)
+                              _SelectedSymbolChip(
+                                symbol: symbol,
+                                // Green tick only once the terminal has
+                                // actually confirmed it carries this
+                                // instrument; anything unverified is
+                                // flagged, never quietly blessed.
+                                verified: catalog.contains(symbol),
+                                catalogSynced: catalog.synced,
+                                onRemoved: widget.enabled ? () => _remove(symbol) : null,
+                              ),
+                          ],
+                        ),
+                      )),
           ),
         ),
         if (widget.selected.any((s) => catalog.synced && !catalog.contains(s)))
@@ -182,6 +197,36 @@ class _CategoryChipRow extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// Single-select's rendering of the chosen symbol -- plain text with a
+/// leading status icon carrying the same meaning as [_SelectedSymbolChip]'s
+/// avatar (green check = the terminal confirmed it, amber/hourglass = it
+/// doesn't or hasn't reported yet), but no chip border and no delete
+/// button: there's nothing to delete *to*, only another symbol to pick.
+class _SingleSelectedSymbolText extends StatelessWidget {
+  const _SingleSelectedSymbolText({required this.symbol, required this.verified, required this.catalogSynced});
+
+  final String symbol;
+  final bool verified;
+  final bool catalogSynced;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          verified ? Icons.check_circle : (catalogSynced ? Icons.warning_amber_rounded : Icons.hourglass_empty),
+          size: 18,
+          color: verified ? theme.colorScheme.primary : (catalogSynced ? theme.colorScheme.error : theme.colorScheme.outline),
+        ),
+        const SizedBox(width: 8),
+        Text(symbol, style: theme.textTheme.bodyLarge),
+      ],
     );
   }
 }

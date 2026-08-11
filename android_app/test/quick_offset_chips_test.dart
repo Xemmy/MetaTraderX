@@ -36,4 +36,21 @@ void main() {
 
     expect(find.byType(Text), findsOneWidget); // just the chip's own label
   });
+
+  testWidgets('a row too wide to fit stays on one line by scrolling, not wrapping', (tester) async {
+    // A Wrap used to drop the last of four+ chips onto a second line,
+    // sprawling the form by a row it didn't need -- pinned narrow enough
+    // (200px) that four "N pips" chips cannot fit without either wrapping
+    // or staying on one scrollable line.
+    await tester.pumpWidget(pumpable(
+      SizedBox(
+        width: 200,
+        child: QuickOffsetChips(offsets: const [50, 100, 200, 500], onSelected: (_) {}),
+      ),
+    ));
+
+    final firstTop = tester.getTopLeft(find.text('50 pips')).dy;
+    final lastTop = tester.getTopLeft(find.text('500 pips')).dy;
+    expect(lastTop, firstTop);
+  });
 }

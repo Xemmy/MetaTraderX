@@ -88,9 +88,9 @@ void main() {
     expect(find.text('Tap to choose a symbol'), findsNothing);
   });
 
-  testWidgets('shows selected symbols as chips and removes one on dismiss', (tester) async {
+  testWidgets('multi-select shows selected symbols as chips and removes one on dismiss', (tester) async {
     var latest = <String>['EURUSDm', 'XAUUSDm'];
-    await tester.pumpWidget(host(selected: latest, onChanged: (s) => latest = s));
+    await tester.pumpWidget(host(selected: latest, onChanged: (s) => latest = s, multiSelect: true));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('selected-symbol-EURUSDm')), findsOneWidget);
@@ -230,6 +230,19 @@ void main() {
 
     expect(find.byIcon(Icons.check_circle), findsOneWidget);
     expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+  });
+
+  testWidgets('single-select renders the pick as plain text, not a nested chip', (tester) async {
+    // A chip's own pill border plus delete button, sitting inside the
+    // field's own outline, read as two nested boxes for one value that can
+    // only ever be replaced (tap the field to reopen the picker), never
+    // cleared to empty. Pins that single-select drops the chip treatment.
+    await tester.pumpWidget(host(selected: const ['XAUUSDm'], onChanged: (_) {}));
+    await tester.pumpAndSettle();
+
+    expect(find.text('XAUUSDm'), findsOneWidget);
+    expect(find.byKey(const ValueKey('selected-symbol-XAUUSDm')), findsNothing);
+    expect(find.byIcon(Icons.close), findsNothing);
   });
 
   testWidgets('surfaces an external validation error', (tester) async {

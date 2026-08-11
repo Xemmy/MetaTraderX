@@ -23,7 +23,7 @@
 > | Review — bug sweep across Phases 1–15 | **done** | see below |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
-> beat: **865 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
+> beat: **873 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
 > `tsc --noEmit` clean. `flutter` is not on PATH — use
 > `/root/flutter-sdk/flutter/bin`. MQL5 has no compiler here; run
 > `python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` instead and
