@@ -984,7 +984,8 @@ void StaggeredQueueUpdate()
       // cancelling outright on a transient indicator gap.
       ENUM_MARKET_REGIME regime;
       double adx, atr, smaSlopePips;
-      if(!g_regimeAnalyzer.Evaluate(regime, adx, atr, smaSlopePips))
+      ENUM_REGIME_DIRECTION direction;
+      if(!g_regimeAnalyzer.Evaluate(regime, adx, atr, smaSlopePips, direction))
          continue;
 
       // Safety Guard 2: price hasn't slipped past the acceptable threshold
@@ -1251,7 +1252,8 @@ void DormantGridUpdate()
 
       ENUM_MARKET_REGIME regime;
       double adx, atr, smaSlopePips;
-      if(!g_regimeAnalyzer.Evaluate(regime, adx, atr, smaSlopePips))
+      ENUM_REGIME_DIRECTION direction;
+      if(!g_regimeAnalyzer.Evaluate(regime, adx, atr, smaSlopePips, direction))
          continue; // indicator not warmed up yet -- stay dormant, try again next tick
 
       if(adx < InpRegimeAdxTrendThreshold)
