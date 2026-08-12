@@ -21,7 +21,7 @@
 > | 14 — AI Assistant screen | **done** | `6f663af` |
 > | 15 — Design docs and React reference | **done** | `44e2a86` |
 > | Review — bug sweep across Phases 1–15 | **done** | see below |
-> | 16 — Real LLM-backed AI Assistant | **done** | `pending` |
+> | 16 — Real LLM-backed AI Assistant | **done** | `c541943` |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **884 Flutter tests, 481 bridge tests**, `flutter analyze` clean,
