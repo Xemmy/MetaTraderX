@@ -38,6 +38,7 @@ import { activateDormantGridSchema } from "./activateDormantGrid.schema";
 import { enableAutoStrategySchema } from "./enableAutoStrategy.schema";
 import { disableAutoStrategySchema } from "./disableAutoStrategy.schema";
 import { subscribeSymbolsSchema } from "./subscribeSymbols.schema";
+import { qAssistantSchema } from "./qAssistant.schema";
 import { pingSchema } from "./ping.schema";
 import type { MessageType } from "./types";
 
@@ -91,6 +92,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   ENABLE_AUTO_STRATEGY: ajv.compile(enableAutoStrategySchema),
   DISABLE_AUTO_STRATEGY: ajv.compile(disableAutoStrategySchema),
   SUBSCRIBE_SYMBOLS: ajv.compile(subscribeSymbolsSchema),
+  Q_ASSISTANT: ajv.compile(qAssistantSchema),
   PING: ajv.compile(pingSchema),
 };
 

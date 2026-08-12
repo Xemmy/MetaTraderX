@@ -44,7 +44,9 @@ import '../../../core/models/trade_update.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/network/websocket_service.dart';
 import '../../../core/security/nonce_generator.dart';
+import '../../../core/utils/assistant_context.dart';
 import '../../../core/utils/wire_labels.dart';
+import '../../assistant/state/assistant_turn.dart';
 import 'dashboard_state.dart';
 
 /// Bridges the raw WebSocketService streams into UI-friendly, multi-account
@@ -219,6 +221,45 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// while an attempt is in flight, so there is nothing for the notifier to
   /// gate here.
   void reconnectNow() => _webSocketService.reconnectNow();
+
+  /// Sends a Q_ASSISTANT for [question] with a freshly-built, redacted
+  /// context snapshot (core/utils/assistant_context.dart) of whatever the
+  /// app currently knows about the selected account. Appends a pending
+  /// [AssistantTurn] immediately; the ASSISTANT_RESPONSE/ERROR arm of
+  /// [_handleMessage] fills it in once the bridge replies.
+  ///
+  /// Buffered (v1): [isAssistantResponding] is a plain boolean, not a
+  /// per-turn progress state, because at most one question is ever in
+  /// flight -- the UI disables the send button while true (assistant_tab.dart).
+  void askAssistant(String question) {
+    final turn = AssistantTurn(question: question, at: DateTime.now());
+    state = state.copyWith(
+      assistantConversation: [...state.assistantConversation, turn],
+      isAssistantResponding: true,
+    );
+
+    final context = buildAssistantContext(state);
+    final sent = _webSocketService.sendAssistantQuestion(question, context, accountId: state.selectedAccountId);
+    if (!sent) {
+      _completeLastAssistantTurn(error: 'Not connected to the bridge');
+    }
+  }
+
+  /// Fills in whichever [AssistantTurn] is still pending (there is at most
+  /// one, since [askAssistant] is the only writer and the UI serializes
+  /// questions behind [isAssistantResponding]) and clears the loading flag.
+  /// A reply arriving with no pending turn (a stale response after the
+  /// conversation was somehow cleared) is dropped rather than guessed onto
+  /// the wrong turn.
+  void _completeLastAssistantTurn({String? answer, String? error}) {
+    final conversation = state.assistantConversation;
+    final pendingIndex = conversation.lastIndexWhere((t) => t.isPending);
+    if (pendingIndex == -1) return;
+
+    final updated = [...conversation];
+    updated[pendingIndex] = conversation[pendingIndex].copyWith(answer: answer, error: error);
+    state = state.copyWith(assistantConversation: updated, isAssistantResponding: false);
+  }
 
   /// Cancels every pending order this EA owns. Returns false without
   /// sending if there is no live connection.
@@ -1107,6 +1148,12 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // same way everything else does.
         final recommendation = StrategyRecommendation.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(strategyRecommendation: recommendation));
+      case BridgeBroadcastMessage(:final type, :final payload) when type == MessageType.assistantResponse:
+        // Reply to this app's own Q_ASSISTANT, not an EA broadcast -- same
+        // routing as REGIME_SNAPSHOT/STRUCTURE_SNAPSHOT above, but resolved
+        // against the pending AssistantTurn rather than per-account state:
+        // a conversation is a UI session concept, not account telemetry.
+        _completeLastAssistantTurn(answer: payload['answer'] as String? ?? '');
       // Real-Time Telemetry Fix / watch-list housekeeping: acks for the idle
       // app-level heartbeat and other background control-plane requests are
       // not order feedback -- surfacing "PING accepted" or "SUBSCRIBE_
@@ -1127,6 +1174,12 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         state = state.copyWith(
           lastOrderFeedback: OrderFeedback(success: true, message: humanAckLabel(ackType)),
         );
+      // AI Assistant failures (ASSISTANT_UNAVAILABLE/ASSISTANT_PROVIDER_ERROR)
+      // resolve the pending AssistantTurn inline in the chat, not as a
+      // generic order-feedback snackbar -- caught ahead of the general
+      // BridgeErrorMessage arm below so they never fall through to it.
+      case BridgeErrorMessage(:final code, :final detail) when code.startsWith('ASSISTANT_'):
+        _completeLastAssistantTurn(error: humanGuardMessage(code, detail));
       case BridgeErrorMessage(:final code, :final detail, :final orderId):
         state = state.copyWith(
           lastOrderFeedback: OrderFeedback(success: false, message: humanGuardMessage(code, detail)),

@@ -238,7 +238,8 @@ The bridge replies with `{"type":"ACK","ackType":"...","timestamp":...}` on succ
 `ACCOUNT_NOT_AUTHORIZED`, `DRAWDOWN_LIMIT_EXCEEDED`, `DAILY_LOSS_LIMIT_EXCEEDED`,
 `MARKET_REGIME_TRENDING`, `GRID_RISK_EXCEEDED`, `MARGIN_REQUIREMENT_EXCEEDED`,
 `ZVWAP_CONSECUTIVE_LOSS_LIMIT`, `TREND_REGIME_BLOCKED`, `SLIPPAGE_EXCEEDED`,
-`TERMINAL_NOT_CONNECTED`). Every one of these `code`s always carries a `detail` a trader can
+`TERMINAL_NOT_CONNECTED`, `ASSISTANT_UNAVAILABLE`, `ASSISTANT_PROVIDER_ERROR`). Every one of these
+`code`s always carries a `detail` a trader can
 actually read (`describeValidationFailure`/`describeVerifyFailure` in `src/ws/wsServer.ts` cover the
 protocol-level codes; every risk guard's own `reason` already was one) — the wire keeps `code`
 machine-stable for the app's `kOverridableGuardCodes` matching, but nothing here ever ships a bare
@@ -490,6 +491,9 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
   - `GET_AVAILABLE_SYMBOLS` (`getAvailableSymbols.schema.ts`) — no fields; the envelope's own
     `accountId` (or the lone connected terminal) says whose Market Watch is wanted. The other
     self-answered type — see Dynamic Symbol Synchronization below.
+  - `Q_ASSISTANT` (`qAssistant.schema.ts`) — `question` (1-500 chars) and `context` (an allow-listed
+    account snapshot object) required. Answered by this bridge with a single `ASSISTANT_RESPONSE`
+    from an LLM call it makes server-side, never relayed to the EA — see AI Assistant below.
   - `ENABLE_AUTO_STRATEGY` / `DISABLE_AUTO_STRATEGY` (`enableAutoStrategy.schema.ts` /
     `disableAutoStrategy.schema.ts`) — no fields, same shape as `CANCEL_PENDINGS`/`CLOSE_ALL`/
     `NUKE_ALL`. Dashboard Auto-Strategy toggle: arms/disarms the EA's `g_AutoStrategyActive`, which
@@ -643,6 +647,40 @@ stale on most polls.
 `DEPLOY_STRATEGY_X` on, nothing in `src/risk/` imports `MtfStructurePayload`. Keep it that way:
 turning a structural level into a trade gate would change this from an advisory read into
 execution logic.
+
+### AI Assistant
+
+`src/assistant/` answers a free-text question from the trader using an LLM the bridge calls
+server-side — the app sends `Q_ASSISTANT` (question + a redacted account context it built from its
+own `DashboardState`), the bridge builds a prompt (`promptBuilder.ts`) and calls whichever provider
+is configured, and replies point-to-point with a single `ASSISTANT_RESPONSE` frame carrying the
+whole answer (buffered, not streamed — a stated future upgrade, not built). Same "answered directly,
+before the risk guards, because it places nothing" stance as `GET_STRUCTURE_SNAPSHOT` above, and
+deliberately absent from `relay.ts`'s `forwardedToEa` for the same reason.
+
+**The API key lives only here, never on the device.** `ASSISTANT_LLM_API_KEY`/`_PROVIDER`/`_MODEL`/
+`_BASE_URL` in `.env` (see `.env.example`) — unset disables the feature entirely (`ASSISTANT_RESPONSE`
+never fires; every question gets back `ASSISTANT_UNAVAILABLE`) rather than the bridge failing to
+start, since this is opt-in, not load-bearing security like `HMAC_SECRET`/`JWT_SECRET`. Two
+interchangeable adapters behind one `LlmProvider` interface (`assistant/llmProvider.ts`):
+`anthropicProvider.ts` (Anthropic's Messages API) and `openAiCompatibleProvider.ts` (OpenAI's Chat
+Completions shape, which also covers Groq/Together/a self-hosted gateway via `ASSISTANT_LLM_BASE_URL`
+— that compatibility is the entire point of the category). Both use Node's global `fetch`
+(`engines.node >= 20`), no SDK dependency.
+
+**The context is app-built, not bridge-cached.** Unlike `GET_STRUCTURE_SNAPSHOT`/`GET_REGIME_SNAPSHOT`
+above, the bridge holds no account-data cache to answer from — `qAssistant.schema.ts`'s `context` is
+an explicit allow-list the app serializes fresh from its own already-current `DashboardState` on
+every question (`android_app/lib/core/utils/assistant_context.dart`), never a credential, never the
+raw MT5 account id. The prompt (`promptBuilder.ts`) tells the model plainly that it is read-only and
+must only use the given figures — CLAUDE.md's no-destructive-assumptions and no-hallucination rules,
+enforced in the system prompt itself since there is no tool-use surface on the wire for the model to
+misuse either way (`llmProvider.ts`'s `LlmProvider.complete` returns text, nothing else).
+
+A per-connection rate limit (`config.assistant.maxRequestsPerMinutePerConnection`, default 6/min)
+guards against runaway spend — an LLM call has real per-request cost, unlike everything else this
+bridge relays. Provider failures/timeouts come back as `ASSISTANT_PROVIDER_ERROR` with a
+trader-readable detail, never a raw provider error string.
 
 ### Max-drawdown guard
 

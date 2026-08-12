@@ -294,6 +294,40 @@ silently: it still comes back as a humanized sentence
 deny-list reasoning `DashboardNotifier._silentAckTypes`'s own doc comment
 already uses.
 
+## AI Assistant
+
+`features/assistant/` (`AssistantTab`) is a free-text question box, backed by a real LLM the bridge
+calls server-side — not the on-device pattern-matching it started as. Every question, typed or one
+of the five quick-fill starter chips (`AssistantQuery` in `state/assistant_quick_questions.dart`),
+goes over the existing signed WSS connection as `Q_ASSISTANT`; the bridge answers with one buffered
+`ASSISTANT_RESPONSE` (see `vps_bridge/README.md`'s AI Assistant section for the server side).
+
+- **No new transport, no new dependency.** `WebSocketService.sendAssistantQuestion` is a plain
+  `send*` method like every other command — the round trip rides the same HMAC-signed envelope, so
+  there was nothing to add to `pubspec.yaml`.
+- **The context is built and redacted here, not on the bridge.** `core/utils/assistant_context.dart`
+  is a pure function, `DashboardState -> Map`, reusing the exact field reads the pre-set-question
+  screen's now-retired pure functions made — same numbers, now handed to the LLM instead of
+  formatted into a sentence. Allow-listed by design: every field is named explicitly, so a future
+  `DashboardState` field never leaks into a prompt just by existing. The raw MT5 account id is left
+  out on purpose (`brokerCompanyRaw` travels instead); `hmacSecret`/`authToken` were never on
+  `DashboardState` to begin with, and `assistant_context_test.dart` pins both negatives.
+- **Buffered (v1), not streamed.** `DashboardState.isAssistantResponding` is a single bool — at most
+  one question is ever in flight, and the UI disables the send button and shows "Thinking…" rather
+  than a per-token progress state. `DashboardState.assistantConversation` is a
+  `List<AssistantTurn>`, in-memory only like the screen it replaces (never persisted, never synced).
+- **Errors resolve inline, not as a snackbar.** `ASSISTANT_UNAVAILABLE`/`ASSISTANT_PROVIDER_ERROR`
+  are intercepted ahead of `DashboardNotifier`'s general `BridgeErrorMessage` arm and written onto
+  the pending turn instead — a failed question reads as a failed answer bubble in the conversation,
+  not a generic toast unrelated to what the trader was looking at. Every other error code is
+  untouched and still becomes ordinary order feedback, same as before this feature existed.
+- **The preamble says what leaves the device.** Unlike the on-device version this replaced, a
+  question and an account summary now go to a third-party API the bridge operator configured — the
+  screen states that plainly rather than implying nothing left the phone.
+- **Still strictly read-only.** The wire protocol has no path from an answer to a trading command —
+  `LlmProvider.complete` (bridge-side) returns text and nothing else, and this screen holds no
+  controller that could send one either way.
+
 ## Running (development)
 
 `--dart-define` values are dev-convenience fallbacks/pre-fill values for the

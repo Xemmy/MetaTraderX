@@ -18,6 +18,7 @@ import '../../../core/models/tick.dart';
 import '../../../core/models/trade_update.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/models/blocked_action.dart';
+import '../../assistant/state/assistant_turn.dart';
 
 /// Sentinel used by [DashboardState.copyWith] to tell "no value passed,
 /// keep the current one" apart from "explicitly clear this to null".
@@ -61,6 +62,8 @@ class DashboardState {
     this.accounts = const {},
     this.selectedAccountId,
     this.lastOrderFeedback,
+    this.assistantConversation = const [],
+    this.isAssistantResponding = false,
   });
 
   static const List<double> riskPresets = [0.5, 1.0, 2.0];
@@ -103,6 +106,17 @@ class DashboardState {
   final String? selectedAccountId;
 
   final OrderFeedback? lastOrderFeedback;
+
+  /// AI Assistant session (features/assistant/): every question asked since
+  /// the app started, in order. In-memory only, like the pre-set-question
+  /// screen it replaces -- never persisted, never per-account (a
+  /// conversation is a UI session concept, not account telemetry).
+  final List<AssistantTurn> assistantConversation;
+
+  /// True from the moment a question is sent until its ASSISTANT_RESPONSE
+  /// or error arrives. Buffered (v1): the whole answer lands at once, so
+  /// this is a simple boolean, not a streaming progress state.
+  final bool isAssistantResponding;
 
   AccountSnapshot get _selected => selectedAccountId == null ? const AccountSnapshot() : (accounts[selectedAccountId] ?? const AccountSnapshot());
 
@@ -252,6 +266,8 @@ class DashboardState {
     Map<String, AccountSnapshot>? accounts,
     String? selectedAccountId,
     Object? lastOrderFeedback = _unset,
+    List<AssistantTurn>? assistantConversation,
+    bool? isAssistantResponding,
   }) {
     return DashboardState(
       connectionStatus: connectionStatus ?? this.connectionStatus,
@@ -264,6 +280,8 @@ class DashboardState {
       selectedAccountId: selectedAccountId ?? this.selectedAccountId,
       lastOrderFeedback:
           identical(lastOrderFeedback, _unset) ? this.lastOrderFeedback : lastOrderFeedback as OrderFeedback?,
+      assistantConversation: assistantConversation ?? this.assistantConversation,
+      isAssistantResponding: isAssistantResponding ?? this.isAssistantResponding,
     );
   }
 }

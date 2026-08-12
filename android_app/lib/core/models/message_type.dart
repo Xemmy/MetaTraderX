@@ -38,6 +38,12 @@ enum MessageType {
   /// broadcast, same status as [regimeSnapshot]/[availableSymbols].
   structureSnapshot('STRUCTURE_SNAPSHOT'),
 
+  /// Bridge's point-to-point reply to a Q_ASSISTANT (AI Assistant): the
+  /// LLM's answer to the trader's question, buffered as one complete string
+  /// -- not streamed, see [DashboardNotifier.askAssistant]. Not an EA
+  /// broadcast either, same status as [structureSnapshot]/[regimeSnapshot].
+  assistantResponse('ASSISTANT_RESPONSE'),
+
   /// Distance-Aware Grid Deployment Guard: fired once per touch when price
   /// reaches a Dormant/Pending grid's range but the regime re-check still
   /// says trending, so the grid stays parked (StrategyXGrid.mqh's

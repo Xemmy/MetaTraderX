@@ -37,6 +37,7 @@ export type MessageType =
   | "SET_EA_CONFIG"
   | "START_PROFIT_CYCLE"
   | "STOP_PROFIT_CYCLE"
+  | "Q_ASSISTANT"
   | "PING";
 
 /**
@@ -1373,4 +1374,74 @@ export interface AvailableSymbolsPayload {
   /** Mirrors MarketWatchSymbolsPayload.truncated for the cached export this was built from. */
   truncated: boolean;
   timestamp: number;
+}
+
+/** One open position, redacted to what the assistant needs to reason over -- no ticket id, no magic number. */
+export interface AssistantContextPosition {
+  symbol: string;
+  direction: "BUY" | "SELL";
+  volume: number;
+  openPrice: number;
+  floatingPnl: number;
+}
+
+/** Per-symbol net exposure, mirroring the app's DashboardState.exposureBySymbol. */
+export interface AssistantContextExposure {
+  symbol: string;
+  netVolume: number;
+}
+
+export interface AssistantContextRegime {
+  symbol: string;
+  regime: "TRENDING" | "RANGING" | "UNKNOWN";
+}
+
+/**
+ * The redacted account snapshot the app builds from its own DashboardState
+ * (android_app's core/models/assistant_context.dart) and sends alongside
+ * every question. Allow-listed by design: never a credential (HMAC/JWT
+ * secrets aren't part of DashboardState in the first place, and the app's
+ * context builder is unit-tested to pin that this stays true), and the raw
+ * MT5 account id is deliberately omitted -- brokerCompanyRaw is useful
+ * context without being as identifying.
+ */
+export interface AssistantContextPayload {
+  balance: number | null;
+  equity: number | null;
+  currency: string | null;
+  marginMode: string | null;
+  brokerCompanyRaw: string | null;
+  floatingPnl: number | null;
+  drawdownUsedPercent: number | null;
+  drawdownCeilingPercent: number | null;
+  positions: AssistantContextPosition[];
+  exposure: AssistantContextExposure[];
+  regimes: AssistantContextRegime[];
+  rulesArmed: {
+    rescueActive: boolean;
+    basketTargetArmed: boolean;
+    profitCycleActive: boolean;
+  };
+}
+
+/**
+ * App->bridge, answered directly by the bridge -- never forwarded to the EA
+ * (relay.ts's forwardedToEa deliberately omits it), same stance as
+ * GetStructureSnapshotPayload. `question` is the trader's free-text (or a
+ * quick-start pill's prefilled) question; `context` is built app-side from
+ * data that already arrived over this same connection.
+ */
+export interface QAssistantPayload {
+  question: string;
+  context: AssistantContextPayload;
+}
+
+/**
+ * Bridge->app reply to Q_ASSISTANT. Sent point-to-point to the requesting
+ * socket only, never broadcast. Buffered (v1): one complete answer, not
+ * streamed chunks -- see docs/USABILITY_ROADMAP.md's AI Assistant phase for
+ * why, and the stated upgrade path if that changes later.
+ */
+export interface AssistantResponsePayload {
+  answer: string;
 }

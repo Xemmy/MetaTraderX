@@ -295,6 +295,19 @@ class WebSocketService {
     return _sendSigned('GET_STRUCTURE_SNAPSHOT', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a Q_ASSISTANT envelope (AI Assistant): asks the bridge
+  /// to answer [question] using [context] (built by
+  /// core/utils/assistant_context.dart -- already redacted before this is
+  /// ever called). Read-only and answered by the bridge itself, from an LLM
+  /// call it makes server-side, never relayed to MT5 -- same "answered
+  /// directly" stance as [sendGetStructureSnapshot] above. The reply arrives
+  /// asynchronously as an ASSISTANT_RESPONSE message on [messages], or an
+  /// ERROR (`ASSISTANT_UNAVAILABLE`/`ASSISTANT_PROVIDER_ERROR`) if the bridge
+  /// has no provider configured or the call fails.
+  bool sendAssistantQuestion(String question, Map<String, dynamic> context, {String? accountId}) {
+    return _sendSigned('Q_ASSISTANT', {'question': question, 'context': context}, accountId: accountId);
+  }
+
   /// Signs and sends a REQUEST_STRUCTURE_ANALYSIS envelope: re-runs the
   /// structural read on a different timeframe preset.
   ///

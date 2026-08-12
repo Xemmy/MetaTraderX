@@ -4,19 +4,27 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
-import '../state/assistant_answers.dart';
+import '../../dashboard/state/dashboard_notifier.dart';
+import '../state/assistant_quick_questions.dart';
+import '../state/assistant_turn.dart';
 
-/// The Assistant tab: tap a question, get an answer composed from what the
-/// app already knows.
+/// The Assistant tab: ask a free-text question, get an answer from a real
+/// LLM the bridge calls server-side.
 ///
-/// **It is not a model.** Every answer comes from [AssistantAnswers], a set of
-/// pure functions over the live [DashboardState] -- no LLM, no network call,
-/// no new secret or endpoint, nothing that could invent a figure. The copy on
-/// screen says as much rather than implying otherwise, because a trader who
-/// thinks they are talking to something clever will over-trust it.
+/// **A real model now answers, but the trust boundary is still explicit on
+/// screen.** Earlier versions of this tab answered five fixed questions
+/// entirely on-device, no network call. That's gone: every question --
+/// canned or free-form -- now goes to Q_ASSISTANT, and the bridge relays it
+/// to whichever LLM provider its operator configured
+/// (vps_bridge/src/assistant/). [_Preamble] says so plainly, because a
+/// trader who thinks nothing left the device would be wrong.
 ///
-/// It is also strictly read-only: it holds no controller and can send no
-/// command. That is the same posture SmartAnalysisPanel already takes.
+/// What hasn't changed: it is still strictly **read-only**. This screen
+/// holds no trading command and can send none -- the wire protocol itself
+/// has no path from an assistant answer to an order (see
+/// vps_bridge/src/assistant/llmProvider.ts's `LlmProvider` interface, which
+/// exposes nothing but a text completion). Same posture SmartAnalysisPanel
+/// already takes.
 class AssistantTab extends ConsumerStatefulWidget {
   const AssistantTab({super.key});
 
@@ -25,13 +33,29 @@ class AssistantTab extends ConsumerStatefulWidget {
 }
 
 class _AssistantTabState extends ConsumerState<AssistantTab> {
-  /// Newest last, so the column reads like a conversation.
-  final _asked = <AssistantQuery>[];
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _send(DashboardNotifier notifier, bool responding) {
+    if (responding) return; // Buffered (v1): at most one question in flight.
+    final question = _controller.text.trim();
+    if (question.isEmpty) return;
+    notifier.askAssistant(question);
+    _controller.clear();
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final state = ref.watch(dashboardProvider);
+    final notifier = ref.read(dashboardProvider.notifier);
+    final conversation = state.assistantConversation;
+    final responding = state.isAssistantResponding;
 
     return SafeArea(
       child: Column(
@@ -40,12 +64,12 @@ class _AssistantTabState extends ConsumerState<AssistantTab> {
             child: ListView(
               padding: AppSpacing.pagePadding,
               children: [
-                _Preamble(),
+                const _Preamble(),
                 AppSpacing.gapLg,
-                for (final query in _asked) ...[
-                  _QuestionBubble(label: query.label),
+                for (final turn in conversation) ...[
+                  _QuestionBubble(label: turn.question),
                   AppSpacing.gapSm,
-                  _AnswerCard(answer: AssistantAnswers.answer(query, state)),
+                  _AnswerCard(turn: turn),
                   AppSpacing.gapLg,
                 ],
               ],
@@ -61,8 +85,10 @@ class _AssistantTabState extends ConsumerState<AssistantTab> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('ASK', style: context.text.labelSmall),
-                AppSpacing.gapSm,
+                // Quick-fill starters, not direct answer triggers -- tapping
+                // one just puts its text in the box below, same as typing
+                // it, so every question (canned or free-form) takes the
+                // identical path to the assistant.
                 Wrap(
                   spacing: AppSpacing.sm,
                   runSpacing: AppSpacing.sm,
@@ -71,15 +97,45 @@ class _AssistantTabState extends ConsumerState<AssistantTab> {
                       ActionChip(
                         label: Text(query.label),
                         onPressed: () => setState(() {
-                          // Re-asking moves the question to the bottom rather
-                          // than stacking a duplicate: the answer is derived
-                          // live, so two copies would always agree and only
-                          // cost scroll.
-                          _asked
-                            ..remove(query)
-                            ..add(query);
+                          _controller
+                            ..text = query.label
+                            ..selection = TextSelection.collapsed(offset: query.label.length);
                         }),
                       ),
+                  ],
+                ),
+                AppSpacing.gapSm,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('assistant-question-field'),
+                        controller: _controller,
+                        enabled: !responding,
+                        minLines: 1,
+                        maxLines: 4,
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: (_) => _send(notifier, responding),
+                        decoration: const InputDecoration(
+                          hintText: 'Ask about this account…',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    IconButton(
+                      key: const ValueKey('assistant-send-button'),
+                      tooltip: 'Ask',
+                      onPressed: responding ? null : () => _send(notifier, responding),
+                      icon: responding
+                          ? SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: tokens.textSecondary),
+                            )
+                          : const Icon(Icons.send),
+                    ),
                   ],
                 ),
               ],
@@ -92,6 +148,8 @@ class _AssistantTabState extends ConsumerState<AssistantTab> {
 }
 
 class _Preamble extends StatelessWidget {
+  const _Preamble();
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
@@ -109,17 +167,15 @@ class _Preamble extends StatelessWidget {
             children: [
               Icon(Icons.auto_awesome, size: 18, color: tokens.brand),
               const SizedBox(width: AppSpacing.sm),
-              Text(
-                'Reads your account, nothing else',
-                style: context.text.titleSmall?.copyWith(color: tokens.brand),
-              ),
+              Text('Reads your account, never trades', style: context.text.titleSmall?.copyWith(color: tokens.brand)),
             ],
           ),
           AppSpacing.gapSm,
           Text(
-            'Answers are worked out on this phone from the readings your EA and bridge '
-            'already send. Nothing is sent anywhere, and nothing here can place, change '
-            'or close a trade.',
+            'Your question and a summary of this account (balance, positions, exposure, '
+            'drawdown -- never a password or access key) are sent to the AI provider your '
+            'bridge is configured to use, to generate an answer. Nothing here can place, '
+            'change, or close a trade.',
             style: context.text.bodySmall,
           ),
         ],
@@ -152,19 +208,35 @@ class _QuestionBubble extends StatelessWidget {
 }
 
 class _AnswerCard extends StatelessWidget {
-  const _AnswerCard({required this.answer});
+  const _AnswerCard({required this.turn});
 
-  final AssistantAnswer answer;
+  final AssistantTurn turn;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final accent = switch (answer.tone) {
-      AnswerTone.positive => tokens.positive,
-      AnswerTone.negative => tokens.negative,
-      AnswerTone.caution => tokens.brand,
-      AnswerTone.neutral => tokens.textSecondary,
-    };
+
+    if (turn.isPending) {
+      return Container(
+        padding: AppSpacing.cardPadding,
+        decoration: BoxDecoration(
+          color: tokens.surface,
+          border: Border.all(color: tokens.border),
+          borderRadius: AppRadius.cardShape,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: tokens.textSecondary)),
+            const SizedBox(width: AppSpacing.sm),
+            Text('Thinking…', style: context.text.bodySmall),
+          ],
+        ),
+      );
+    }
+
+    final isError = turn.error != null;
+    final accent = isError ? tokens.negative : tokens.textSecondary;
 
     return Container(
       padding: AppSpacing.cardPadding,
@@ -186,16 +258,7 @@ class _AnswerCard extends StatelessWidget {
             decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(2)),
           ),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(answer.text, style: context.text.bodyMedium),
-                if (answer.detail != null) ...[
-                  AppSpacing.gapXs,
-                  Text(answer.detail!, style: context.text.bodySmall),
-                ],
-              ],
-            ),
+            child: Text(isError ? turn.error! : turn.answer!, style: context.text.bodyMedium),
           ),
         ],
       ),

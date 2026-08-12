@@ -20,10 +20,13 @@ interface EaEnvelope {
  *
  * Read requests split two ways, and the split is deliberate:
  *
- *   - GET_REGIME_SNAPSHOT, GET_STRUCTURE_SNAPSHOT and GET_AVAILABLE_SYMBOLS
- *     are absent by design: wsServer.ts answers all three from its own
- *     caches and returns before ever reaching this handler, so the EA never
- *     sees a pre-trade analysis request or a symbol-picker refresh.
+ *   - GET_REGIME_SNAPSHOT, GET_STRUCTURE_SNAPSHOT, GET_AVAILABLE_SYMBOLS and
+ *     Q_ASSISTANT are absent by design: wsServer.ts answers all four itself
+ *     (the first three from its own caches, Q_ASSISTANT from the context the
+ *     app already sent inline) and returns before ever reaching this
+ *     handler, so the EA never sees a pre-trade analysis request, a
+ *     symbol-picker refresh, or an assistant question -- it has nothing to
+ *     do with any of them.
  *   - REQUEST_STRUCTURE_ANALYSIS *is* forwarded, and is the only analysis
  *     type that is. It cannot be answered from cache: the bridge holds one
  *     structural reading per account (the EA's default preset), and a re-run

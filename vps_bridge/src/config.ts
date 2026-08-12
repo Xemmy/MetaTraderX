@@ -25,6 +25,20 @@ if (!jwtSecret) {
   );
 }
 
+// Unlike hmac/jwt above, there is no sane fallback for a third-party LLM API
+// key, and unlike those two the assistant is an optional feature, not load-
+// bearing security -- so an unset key never throws, in prod or otherwise. It
+// just means Q_ASSISTANT answers ASSISTANT_UNAVAILABLE (wsServer.ts) instead
+// of the bridge failing to start over a feature the trader may not want.
+const assistantProviderRaw = process.env.ASSISTANT_LLM_PROVIDER;
+const assistantApiKey = process.env.ASSISTANT_LLM_API_KEY;
+if (assistantApiKey && assistantProviderRaw !== "anthropic" && assistantProviderRaw !== "openai_compatible") {
+  // eslint-disable-next-line no-console
+  console.warn(
+    `[config] ASSISTANT_LLM_API_KEY is set but ASSISTANT_LLM_PROVIDER is "${assistantProviderRaw}" (expected "anthropic" or "openai_compatible") -- the assistant will report ASSISTANT_UNAVAILABLE until this is fixed.`
+  );
+}
+
 export const config = {
   env: process.env.NODE_ENV ?? "development",
   wss: {
@@ -149,5 +163,27 @@ export const config = {
     // InpMtfBroadcastSeconds; 15 minutes is three broadcast intervals, so it
     // only trips once the EA link has actually degraded.
     structureStaleAfterMs: Number(process.env.STRUCTURE_STALE_AFTER_MS ?? 15 * 60 * 1000),
+  },
+  assistant: {
+    // "anthropic" | "openai_compatible" | undefined (feature off). The
+    // openai_compatible adapter also covers any Chat Completions-shaped
+    // endpoint (OpenAI itself, Groq, Together, a self-hosted gateway) via
+    // baseUrl -- see src/assistant/providerFactory.ts.
+    provider:
+      assistantProviderRaw === "anthropic" || assistantProviderRaw === "openai_compatible"
+        ? assistantProviderRaw
+        : undefined,
+    apiKey: assistantApiKey,
+    model: process.env.ASSISTANT_LLM_MODEL,
+    // Only meaningful for openai_compatible -- the Anthropic adapter always
+    // targets Anthropic's own API. Unset falls back to OpenAI's own base URL
+    // (src/assistant/openAiCompatibleProvider.ts).
+    baseUrl: process.env.ASSISTANT_LLM_BASE_URL,
+    requestTimeoutMs: Number(process.env.ASSISTANT_LLM_TIMEOUT_MS ?? 20_000),
+    // Per-connection cap, not global -- an LLM call has real per-request
+    // cost, unlike everything else this bridge relays. Deliberately coarse
+    // (a fixed window count, not a token bucket): this only needs to stop a
+    // runaway client loop, not shape traffic precisely.
+    maxRequestsPerMinutePerConnection: Number(process.env.ASSISTANT_MAX_REQUESTS_PER_MINUTE ?? 6),
   },
 } as const;

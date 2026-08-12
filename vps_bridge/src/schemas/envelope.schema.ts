@@ -45,6 +45,7 @@ export const envelopeSchema = {
         "ACTIVATE_DORMANT_GRID",
         "ENABLE_AUTO_STRATEGY",
         "DISABLE_AUTO_STRATEGY",
+        "Q_ASSISTANT",
         "PING",
       ],
     },

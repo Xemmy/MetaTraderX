@@ -73,6 +73,8 @@ const Map<String, String> _guardLabels = {
   'REPLAY_DETECTED': 'Message was rejected',
   'SIGNATURE_INVALID': 'Message was rejected',
   'INVALID_PAYLOAD': 'Message was rejected',
+  'ASSISTANT_UNAVAILABLE': 'Assistant is unavailable',
+  'ASSISTANT_PROVIDER_ERROR': 'Assistant could not answer',
 };
 
 /// `SOME_WIRE_TOKEN` -> `Some wire token`. Used only as the deny-list

@@ -11,6 +11,7 @@ import { NonceCache } from "../security/nonceCache";
 import { validateEnvelopeShape, validatePayloadForType } from "../schemas/validator";
 import type {
   AccountInfoPayload,
+  AssistantResponsePayload,
   AutoStrategyStatusPayload,
   AvailableSymbolsPayload,
   BasketStatusPayload,
@@ -28,6 +29,7 @@ import type {
   MarketWatchSymbolsPayload,
   MessageType,
   ModifyGridPayload,
+  QAssistantPayload,
   SymbolExposurePayload,
   SymbolInfoPayload,
   TickPayload,
@@ -36,6 +38,9 @@ import type {
 import { symbolCatalog, withResolvedSymbol } from "../utils/symbolMapper";
 import { recommendStrategy } from "../analysis/strategyRecommender";
 import { buildStructureSnapshot } from "../analysis/structureSnapshot";
+import { createAssistantProvider } from "../assistant/providerFactory";
+import { buildAssistantPrompt } from "../assistant/promptBuilder";
+import { LlmProviderError } from "../assistant/llmProvider";
 import {
   computeSymbolExposure,
   type ExposurePendingOrder,
@@ -307,6 +312,22 @@ export class WsRelayServer {
    *     account's default reading. Those frames are relayed, never stored.
    */
   private readonly lastMtfStructureByAccount = new Map<string, MtfStructurePayload>();
+
+  /**
+   * AI Assistant (Q_ASSISTANT). `null` when unconfigured (no
+   * ASSISTANT_LLM_API_KEY) -- built once at construction, not per-request,
+   * since a provider adapter holds nothing account-specific.
+   */
+  private readonly assistantProvider = createAssistantProvider();
+
+  /**
+   * Per-connection Q_ASSISTANT timestamps, trimmed to the trailing 60s on
+   * every check. An LLM call has real per-request cost, unlike everything
+   * else this bridge relays -- see config.assistant.maxRequestsPerMinutePerConnection.
+   * Deliberately per-clientId, not global: one chatty device must not lock
+   * out every other paired device.
+   */
+  private readonly assistantRequestTimestampsByClient = new Map<string, number[]>();
 
   /**
    * Latest MARKET_WATCH_SYMBOLS per account_id (Dynamic Symbol
@@ -883,6 +904,10 @@ export class WsRelayServer {
 
     socket.on("close", () => {
       this.clients.delete(socket);
+      // clientId is a fresh randomUUID() per connection (above), so this
+      // entry is never revisited after disconnect -- clear it rather than
+      // let the map grow for the life of the process across reconnects.
+      this.assistantRequestTimestampsByClient.delete(id);
       logger.info("Client disconnected", { clientId: id });
     });
 
@@ -1027,6 +1052,21 @@ export class WsRelayServer {
     // seen, so it falls through to relay.ts and reaches the EA.
     if (type === "GET_STRUCTURE_SNAPSHOT") {
       this.sendStructureSnapshot(socket, clientId, envelope.payload as GetStructureSnapshotPayload, accountId);
+      return;
+    }
+
+    // AI Assistant: same stance as GET_STRUCTURE_SNAPSHOT immediately above
+    // -- answered directly, before the risk guards below, because it places
+    // nothing. The context payload was already built and redacted app-side
+    // (android_app's core/models/assistant_context.dart), so there is no
+    // cache to consult here, only a provider call to make. That call is
+    // genuinely async (an HTTP round-trip to the LLM), unlike every other
+    // branch in this method -- handleAssistantQuery is fire-and-forget from
+    // handleMessage's perspective (it catches its own errors and always
+    // sends exactly one reply), so this stays a synchronous `void` call
+    // rather than making the whole dispatcher async.
+    if (type === "Q_ASSISTANT") {
+      void this.handleAssistantQuery(socket, clientId, envelope.payload as QAssistantPayload, accountId);
       return;
     }
 
@@ -1439,6 +1479,82 @@ export class WsRelayServer {
   private resolveImplicitStructureAccountId(): string | undefined {
     const ids = [...this.lastMtfStructureByAccount.keys()];
     return ids.length === 1 ? ids[0] : undefined;
+  }
+
+  /**
+   * Answers a Q_ASSISTANT. Always sends exactly one reply -- ASSISTANT_RESPONSE
+   * on success, or an ERROR (never a thrown/unhandled rejection, since
+   * handleMessage calls this without awaiting it).
+   *
+   * Deliberately does not touch this.lastBalanceByAccount or any other cache:
+   * the app already built `payload.context` from its own current
+   * DashboardState (core/models/assistant_context.dart) and sent it inline,
+   * so there is nothing further to look up here -- see qAssistant.schema.ts's
+   * doc comment for why the bridge holds no account-data cache of its own.
+   */
+  private async handleAssistantQuery(
+    socket: WebSocket,
+    clientId: string,
+    payload: QAssistantPayload,
+    accountId: string | undefined
+  ): Promise<void> {
+    if (!this.assistantProvider) {
+      this.sendError(socket, "ASSISTANT_UNAVAILABLE", "The AI Assistant is not configured on this bridge.");
+      return;
+    }
+
+    if (!this.checkAssistantRateLimit(clientId)) {
+      this.sendError(
+        socket,
+        "ASSISTANT_UNAVAILABLE",
+        `Too many questions -- wait a moment before asking another (max ${config.assistant.maxRequestsPerMinutePerConnection}/minute).`
+      );
+      return;
+    }
+
+    const { system, userMessage } = buildAssistantPrompt(payload.question, payload.context);
+
+    let answer: string;
+    try {
+      answer = await this.assistantProvider.complete(system, userMessage);
+    } catch (error) {
+      const detail = error instanceof LlmProviderError ? error.message : "The assistant could not answer that.";
+      this.sendError(socket, "ASSISTANT_PROVIDER_ERROR", detail);
+      logger.warn("Q_ASSISTANT provider call failed", { clientId, accountId, error });
+      return;
+    }
+
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(
+        JSON.stringify({
+          type: "ASSISTANT_RESPONSE",
+          accountId,
+          payload: { answer } satisfies AssistantResponsePayload,
+          timestamp: Date.now(),
+        })
+      );
+    }
+    logger.debug("Answered Q_ASSISTANT", { clientId, accountId, questionLength: payload.question.length });
+  }
+
+  /**
+   * Sliding 60s window, per clientId. Records this attempt and returns
+   * whether it's allowed -- true also records it, so a caller never needs a
+   * separate "now count it" step (and can't forget to).
+   */
+  private checkAssistantRateLimit(clientId: string): boolean {
+    const now = Date.now();
+    const windowStart = now - 60_000;
+    const recent = (this.assistantRequestTimestampsByClient.get(clientId) ?? []).filter((ts) => ts > windowStart);
+
+    if (recent.length >= config.assistant.maxRequestsPerMinutePerConnection) {
+      this.assistantRequestTimestampsByClient.set(clientId, recent);
+      return false;
+    }
+
+    recent.push(now);
+    this.assistantRequestTimestampsByClient.set(clientId, recent);
+    return true;
   }
 
   /**

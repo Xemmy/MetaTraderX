@@ -21,9 +21,10 @@
 > | 14 — AI Assistant screen | **done** | `6f663af` |
 > | 15 — Design docs and React reference | **done** | `44e2a86` |
 > | Review — bug sweep across Phases 1–15 | **done** | see below |
+> | 16 — Real LLM-backed AI Assistant | **done** | `pending` |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
-> beat: **873 Flutter tests, 444 bridge tests**, `flutter analyze` clean,
+> beat: **884 Flutter tests, 481 bridge tests**, `flutter analyze` clean,
 > `tsc --noEmit` clean. `flutter` is not on PATH — use
 > `/root/flutter-sdk/flutter/bin`. MQL5 has no compiler here; run
 > `python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` instead and
@@ -784,6 +785,70 @@ dashboard bound to realistic MetaTraderX values.
 **Kept honest by a test, not a convention:** `test/design_token_parity_test.dart` reads the `.jsx`,
 regex-extracts `TOKENS` and asserts the hexes equal `AppColors`. It skips gracefully if the file is
 absent, so the app's suite never hard-depends on a docs file.
+
+---
+
+## Phase 16 — Real LLM-backed AI Assistant (app + bridge) — **done**
+
+Phase 14's Assistant was never actually AI-backed — five fixed questions, each resolved on-device by
+a pure function, no model, no network call. This phase replaces that with a real one, on user
+request, with three constraints given up front: provider **selectable and changeable** (Anthropic
+and a general/OpenAI-compatible option, not locked to one vendor), responses **buffered** (not
+streamed, v1), and a **free-text question box** (not just the five pills).
+
+**The one architectural call this hinged on: where the API key lives.** The app has zero
+HTTP-client precedent (`pubspec.yaml` — only `web_socket_channel`) and its entire secret posture
+keeps credentials server-side (HMAC/JWT secrets both live in `vps_bridge`'s `.env`, never shipped in
+the device build). vps_bridge already had the exact machinery this needed: `config.ts`'s proven
+required-in-prod-else-warn secret pattern, the schema/validator pipeline, and a precedent for
+"answered directly, before the risk guards, because it places nothing" — `GET_STRUCTURE_SNAPSHOT`.
+**Conclusion: the bridge proxies the LLM call server-side**, over the existing signed WSS
+connection — no new HTTP route on the bridge, no new HTTP client in the app, no API key ever
+reaching the device. "Provider changeable" resolves as bridge-operator `.env` config, not an
+in-app setting — the trader's phone never sees or types a key, same posture as HMAC/JWT.
+
+**Bridge** (`vps_bridge/src/assistant/`): `llmProvider.ts`'s `LlmProvider` interface exposes exactly
+one capability, a text completion — no tool-use surface exists anywhere for a model to misuse, since
+CLAUDE.md's no-destructive-assumptions rule makes this a hard constraint, not a convention.
+`anthropicProvider.ts`/`openAiCompatibleProvider.ts` are thin `fetch`-based adapters (no SDK
+dependency — Node 20+'s global `fetch` is enough), selected by `providerFactory.ts` from
+`config.assistant` at startup. `promptBuilder.ts` states the read-only/no-hallucination contract
+directly in the system prompt. New `Q_ASSISTANT`/`ASSISTANT_RESPONSE` pair follows
+`GET_STRUCTURE_SNAPSHOT`'s exact shape in `wsServer.ts` — answered before the risk guards, point-to-
+point, never in `relay.ts`'s `forwardedToEa`. A per-connection rate limit
+(`maxRequestsPerMinutePerConnection`, default 6/min) guards against runaway spend, the one guard this
+bridge needed that has nothing to do with trading risk.
+
+**App**: `core/utils/assistant_context.dart` builds the redacted context sent alongside every
+question — a pure function reusing the exact `DashboardState` field reads the retired
+`assistant_answers.dart` made, allow-listed by design (raw MT5 account id deliberately omitted,
+secrets were never on `DashboardState` to begin with). `WebSocketService.sendAssistantQuestion` is a
+plain `send*` method like every other command; `ASSISTANT_RESPONSE` needs no new message class,
+reusing `BridgeBroadcastMessage` the same way `STRUCTURE_SNAPSHOT` already does.
+`DashboardState.assistantConversation`/`isAssistantResponding` hold the round trip, in-memory only.
+`ASSISTANT_UNAVAILABLE`/`ASSISTANT_PROVIDER_ERROR` are intercepted ahead of the general
+`BridgeErrorMessage` arm so a failed question resolves inline in the chat, never as an unrelated
+snackbar. `assistant_tab.dart`'s five pills are now tap-to-fill quick-starters for the text box, not
+direct answer triggers — every question, canned or free-form, takes the same path to the LLM. The
+preamble was rewritten to say plainly that a question and an account summary now leave the device,
+since the old copy ("nothing is sent anywhere") would otherwise be false.
+
+**Retired, not just replaced**: `assistant_answers.dart`'s per-topic pure functions (drawdown %,
+exposure ranking, worst-leg costing) are gone — their exact field reads live on in
+`assistant_context.dart` instead, feeding the model rather than formatting a sentence directly.
+`assistant_answers_test.dart` is deleted alongside it; the surviving `AssistantQuery` enum (just the
+five labels) moved to `state/assistant_quick_questions.dart`.
+
+**Out of scope, flagged not silently dropped**: streaming responses (buffered only; the upgrade path
+is chunked `ASSISTANT_RESPONSE_CHUNK`/`_DONE` messages through the same schema pipeline),
+conversation memory across turns (each question is answered from the current snapshot alone), any
+tool-use/action capability (deliberately never built, would need its own safety review), and
+in-app provider/key configuration (flagged as a judgment call on "changeable" — if a trader-facing
+picker was actually wanted, that needs a different, weaker security model and should be confirmed
+first).
+
+884 Flutter tests (873 + 11), 481 bridge tests (444 + 37), `flutter analyze` clean, `tsc --noEmit`
+clean, bridge `eslint` clean.
 
 ---
 
