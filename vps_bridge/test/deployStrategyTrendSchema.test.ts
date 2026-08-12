@@ -1,6 +1,35 @@
 import { describe, expect, it } from "vitest";
-import { validatePayloadForType } from "../src/schemas/validator";
+import { validateEnvelopeShape, validatePayloadForType } from "../src/schemas/validator";
 import { forwardedToEa } from "../src/relay";
+
+/**
+ * Envelope-level acceptance, kept as its own describe block because it's a
+ * different schema than the payload checks below: envelope.schema.ts's own
+ * `type` enum is a second, separate list from validator.ts's
+ * payloadValidators map, and DEPLOY_STRATEGY_TREND was added to the latter
+ * without the former for a while -- validatePayloadForType alone stayed
+ * green throughout, since it never touches the envelope's type enum. A real
+ * DEPLOY_STRATEGY_TREND message would have been rejected at the envelope
+ * check, before ever reaching payload validation, so this is the check that
+ * actually would have caught it.
+ */
+describe("DEPLOY_STRATEGY_TREND envelope acceptance", () => {
+  const envelope = {
+    type: "DEPLOY_STRATEGY_TREND",
+    timestamp: 1_700_000_000_000,
+    nonce: "abcdefgh1234",
+    signature: "a".repeat(64),
+    payload: { deployId: "d1", symbol: "EURUSD", totalRiskPercent: 1 },
+  };
+
+  it("accepts the type on the signed envelope", () => {
+    expect(validateEnvelopeShape(envelope).valid).toBe(true);
+  });
+
+  it("accepts it with an explicit accountId (multi-terminal routing)", () => {
+    expect(validateEnvelopeShape({ ...envelope, accountId: "12345678" }).valid).toBe(true);
+  });
+});
 
 /**
  * Wire-level boundary checks for DEPLOY_STRATEGY_TREND, upstream of
