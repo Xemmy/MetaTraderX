@@ -5,8 +5,8 @@ import '../../../core/models/basket_status.dart';
 import '../../../core/models/equity_history.dart';
 import '../../../core/models/grid_cycle.dart';
 import '../../../core/models/regime_history.dart';
-import '../../../core/models/trade_update.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/utils/session_trade_stats.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
@@ -42,7 +42,7 @@ class ActivityTab extends ConsumerWidget {
     final showStructureMap = ref.watch(featureFlagsProvider.select((f) => f.showStructureMap));
     final showAlerts = ref.watch(featureFlagsProvider.select((f) => f.showAlerts));
     final structure = ref.watch(mtfStructureProvider);
-    final stats = _ActivityStats.from(state.recentTradeUpdates);
+    final stats = SessionTradeStats.from(state.recentTradeUpdates);
 
     return SafeArea(
       child: ListView(
@@ -78,54 +78,10 @@ class ActivityTab extends ConsumerWidget {
   }
 }
 
-class _ActivityStats {
-  const _ActivityStats({
-    required this.realizedPnl,
-    required this.winRatePercent,
-    required this.closedCount,
-    required this.avgLatencyMs,
-    required this.maxLatencyMs,
-  });
-
-  factory _ActivityStats.from(List<TradeUpdatePayload> updates) {
-    double realized = 0;
-    int wins = 0;
-    int closed = 0;
-    final latencies = <int>[];
-
-    for (final update in updates) {
-      if (update.profit != null) realized += update.profit!;
-      if (update.status == TradeStatus.closed) {
-        closed++;
-        if ((update.profit ?? 0) > 0) wins++;
-      }
-      if (update.latencyMs != null) latencies.add(update.latencyMs!);
-    }
-
-    final winRate = closed == 0 ? null : (wins / closed) * 100;
-    final avgLatency = latencies.isEmpty ? null : latencies.reduce((a, b) => a + b) / latencies.length;
-    final maxLatency = latencies.isEmpty ? null : latencies.reduce((a, b) => a > b ? a : b);
-
-    return _ActivityStats(
-      realizedPnl: realized,
-      winRatePercent: winRate,
-      closedCount: closed,
-      avgLatencyMs: avgLatency,
-      maxLatencyMs: maxLatency,
-    );
-  }
-
-  final double realizedPnl;
-  final double? winRatePercent;
-  final int closedCount;
-  final double? avgLatencyMs;
-  final int? maxLatencyMs;
-}
-
 class _StatsGrid extends StatelessWidget {
   const _StatsGrid({required this.stats, required this.showLatency});
 
-  final _ActivityStats stats;
+  final SessionTradeStats stats;
   final bool showLatency;
 
   @override

@@ -1,0 +1,391 @@
+import 'dart:async';
+
+import 'package:android_app/core/models/bridge_inbound_message.dart';
+import 'package:android_app/core/models/message_type.dart';
+import 'package:android_app/core/network/connection_status.dart';
+import 'package:android_app/core/network/websocket_service.dart';
+import 'package:android_app/core/theme/app_tokens.dart';
+import 'package:android_app/features/dashboard/providers/dashboard_providers.dart';
+import 'package:android_app/features/dashboard/screens/dashboard_tab.dart';
+import 'package:android_app/widgets/charts/ring_progress_chart.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Dashboard tab, with accounts actually present -- `widget_test.dart` only
+/// ever sees its disconnected empty state.
+///
+/// The load-bearing case here is the drawdown ring. `strategyRecommendation`
+/// is populated solely from a REGIME_SNAPSHOT reply, so before
+/// `DashboardNotifier.refreshRiskReading` existed the Dashboard never asked
+/// for one and the ring collapsed an unknown drawdown to 0.0 -- rendered in
+/// the positive token. That told a trader their risk budget was untouched
+/// when the app had simply never been told. See the 'unknown drawdown'
+/// group.
+class _FakeWebSocketService extends WebSocketService {
+  final _status = StreamController<WebSocketConnectionStatus>.broadcast();
+  final _msgs = StreamController<BridgeInboundMessage>.broadcast();
+  final _err = StreamController<String?>.broadcast();
+  final _latency = StreamController<int>.broadcast();
+
+  /// Every GET_REGIME_SNAPSHOT this screen caused, so a test can assert the
+  /// Dashboard asks for its own risk read rather than waiting on Execution.
+  final regimeRequests = <Map<String, Object?>>[];
+
+  @override
+  Stream<WebSocketConnectionStatus> get statusStream => _status.stream;
+  @override
+  Stream<BridgeInboundMessage> get messages => _msgs.stream;
+  @override
+  Stream<String?> get errorStream => _err.stream;
+  @override
+  Stream<int> get latencyStream => _latency.stream;
+
+  @override
+  bool sendGetRegimeSnapshot(Map<String, Object?> payloadJson, {String? accountId}) {
+    regimeRequests.add(payloadJson);
+    return true;
+  }
+
+  void emitConnected() => _status.add(WebSocketConnectionStatus.connected);
+
+  void emitAccountInfo({
+    required String accountId,
+    double balance = 10000.0,
+    double equity = 9800.0,
+  }) {
+    _msgs.add(
+      BridgeBroadcastMessage(
+        type: MessageType.accountInfo,
+        payload: {
+          'broker': 'Test Broker',
+          'accountId': accountId,
+          'balance': balance,
+          'equity': equity,
+          'currency': 'USD',
+          'leverage': 500,
+          'server': 'Test-Demo',
+        },
+        accountId: accountId,
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
+  void emitBasket({String accountId = 'acct-1', List<Object> positions = const []}) {
+    _msgs.add(
+      BridgeBroadcastMessage(
+        type: MessageType.basketStatus,
+        payload: {
+          'totalFloatingPnl': -12.5,
+          'accountFloatingPnl': -20.0,
+          'breakevenEnabled': false,
+          'breakevenLocked': false,
+          'timestamp': 1735689600000,
+          'positions': positions,
+          'pendingOrders': const [],
+        },
+        accountId: accountId,
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
+  /// Bridge-derived SYMBOL_EXPOSURE, pushed straight after each BASKET_STATUS
+  /// relay. This -- not BASKET_STATUS -- is what fills `exposureBySymbol`,
+  /// which is where `refreshRiskReading` picks the symbol to ask about.
+  void emitExposure({String accountId = 'acct-1', required List<Map<String, Object?>> entries}) {
+    _msgs.add(
+      BridgeBroadcastMessage(
+        type: MessageType.symbolExposure,
+        payload: {'entries': entries, 'timestamp': 1735689600000},
+        accountId: accountId,
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
+  /// The bridge's answer to a GET_REGIME_SNAPSHOT -- the only thing that ever
+  /// populates the drawdown reading.
+  void emitRegimeSnapshot({String accountId = 'acct-1', double used = 2.5, double max = 10}) {
+    _msgs.add(
+      BridgeBroadcastMessage(
+        type: MessageType.regimeSnapshot,
+        payload: {
+          'symbol': 'EURUSD',
+          'regime': 'RANGING',
+          'recommended': 'STRATEGY_X_GRID',
+          'adx_value': 14.2,
+          'message': 'Market is consolidating.',
+          'eaRegime': 'RANGING',
+          'atr': 0.00092,
+          'smaSlopePips': 1.4,
+          'asOfMs': 1700000000000,
+          'ageMs': 30000,
+          'stale': false,
+          'risk': {
+            'maxAccountDrawdownPercent': max,
+            'usedDrawdownPercent': used,
+            'remainingDrawdownPercent': max - used,
+            'suggestedMaxRiskPercent': max - used,
+          },
+        },
+        accountId: accountId,
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
+  Future<void> disposeFake() async {
+    await _status.close();
+    await _msgs.close();
+    await _err.close();
+    await _latency.close();
+  }
+}
+
+Map<String, Object?> _position({required int ticket, required String symbol, bool isManaged = true}) => {
+      'ticket': ticket,
+      'orderId': isManaged ? 'grid-1' : '',
+      'tranche': 'Grid-L0',
+      'symbol': symbol,
+      'floatingPnl': -10.0,
+      'swap': 0.0,
+      'commission': 0.0,
+      'direction': 'BUY',
+      'volume': 0.10,
+      'openPrice': 1.2000,
+      'sl': 1.1900,
+      'isManaged': isManaged,
+      if (!isManaged) 'magic': 0,
+    };
+
+void main() {
+  late _FakeWebSocketService fake;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues(const {});
+    fake = _FakeWebSocketService();
+  });
+
+  tearDown(() async {
+    await fake.disposeFake();
+  });
+
+  Future<void> pump(WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 3000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [webSocketServiceProvider.overrideWithValue(fake)],
+        child: const MaterialApp(home: Scaffold(body: DashboardTab())),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  group('account hub', () {
+    testWidgets('no accounts: one waiting card stands in for the whole tab', (tester) async {
+      await pump(tester);
+
+      expect(find.text('Waiting for a connected account...'), findsOneWidget);
+      // A screen of dashes helps nobody -- the glance blocks stay off until
+      // there is something to put in them.
+      expect(find.text('EQUITY'), findsNothing);
+      expect(find.text('DRAWDOWN USED'), findsNothing);
+      expect(find.text('Automation'), findsNothing);
+    });
+
+    testWidgets('one account: no hub, because there is no choice to make', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      await tester.pumpAndSettle();
+
+      // The hub's per-card labels, not the hero's.
+      expect(find.text('Bal'), findsNothing);
+      expect(find.text('Eq'), findsNothing);
+      // The hero is what states this account's figures instead.
+      expect(find.text('EQUITY'), findsOneWidget);
+    });
+
+    testWidgets('two accounts: the hub appears, one card each', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      fake.emitAccountInfo(accountId: 'acct-2', balance: 5000, equity: 5100);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Bal'), findsNWidgets(2));
+      expect(find.text('Eq'), findsNWidgets(2));
+      expect(find.text('Eq/Bal'), findsNWidgets(2));
+    });
+  });
+
+  group('unknown drawdown is not a drawdown of zero', () {
+    testWidgets('renders -- in the neutral token, never the positive one', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      await tester.pumpAndSettle();
+
+      // No REGIME_SNAPSHOT has arrived, so there is no risk reading.
+      final ring = tester.widget<RingProgressChart>(find.byType(RingProgressChart));
+      expect(ring.rings, hasLength(1), reason: 'the bogus 1000%-scale margin ring is gone');
+      expect(
+        ring.rings.first.color,
+        AppTokens.dark.textSecondary,
+        reason: 'an unreported drawdown must read as unknown, not as healthy',
+      );
+      expect(ring.rings.first.color, isNot(AppTokens.dark.positive));
+
+      expect(find.text('DRAWDOWN USED'), findsOneWidget);
+      expect(find.text('--'), findsWidgets);
+      expect(find.text('Waiting on the bridge for this account\'s risk read.'), findsOneWidget);
+    });
+
+    testWidgets('a low reported drawdown does read as healthy', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      fake.emitRegimeSnapshot(used: 2.5, max: 10);
+      await tester.pumpAndSettle();
+
+      final ring = tester.widget<RingProgressChart>(find.byType(RingProgressChart));
+      expect(ring.rings.first.color, AppTokens.dark.positive);
+      expect(find.text('2.5% of 10%'), findsOneWidget);
+      expect(find.text('7.5%'), findsOneWidget); // headroom, in the ring's hole
+    });
+
+    testWidgets('a drawdown near its ceiling reads as negative', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      fake.emitRegimeSnapshot(used: 8.0, max: 10);
+      await tester.pumpAndSettle();
+
+      final ring = tester.widget<RingProgressChart>(find.byType(RingProgressChart));
+      expect(ring.rings.first.color, AppTokens.dark.negative);
+    });
+
+    testWidgets('the Dashboard asks for its own risk read once exposure is known', (tester) async {
+      await pump(tester);
+      fake.emitConnected();
+      fake.emitAccountInfo(accountId: 'acct-1');
+      fake.emitExposure(
+        entries: [
+          {'symbol': 'GBPUSD', 'openLots': 0.1, 'pendingLots': 0.0, 'activeRiskUsd': 40.0},
+          // The most money is riding on this one, so this is what the risk
+          // read should be asked about.
+          {'symbol': 'EURUSD', 'openLots': 0.5, 'pendingLots': 0.0, 'activeRiskUsd': 250.0},
+        ],
+      );
+      await tester.pumpAndSettle();
+
+      // The watchdog drives this, so let a tick elapse.
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(
+        fake.regimeRequests,
+        isNotEmpty,
+        reason: 'the drawdown ring used to stay blank until the trader visited Execution',
+      );
+      expect(fake.regimeRequests.first['symbol'], 'EURUSD');
+    });
+
+    testWidgets('asks for nothing while no symbol is known', (tester) async {
+      await pump(tester);
+      fake.emitConnected();
+      fake.emitAccountInfo(accountId: 'acct-1');
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 2));
+
+      // Guessing a symbol would produce a risk figure for a market this
+      // account has nothing riding on. The ring stays honestly blank instead.
+      expect(fake.regimeRequests, isEmpty);
+    });
+  });
+
+  group('every figure appears exactly once', () {
+    testWidgets('balance and equity are stated in the hero and nowhere else', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1', balance: 10000, equity: 9800);
+      await tester.pumpAndSettle();
+
+      expect(find.text('EQUITY'), findsOneWidget);
+      expect(find.text('BALANCE'), findsOneWidget);
+      expect(find.text('9800.00 USD'), findsOneWidget);
+      expect(find.text('10000.00'), findsOneWidget);
+
+      // The old LiveMetricsPanel's tiles, and the spread reading that belongs
+      // on Execution with the ticket it affects.
+      expect(find.text('Balance'), findsNothing);
+      expect(find.text('Equity'), findsNothing);
+      expect(find.text('Spread'), findsNothing);
+
+      // The broker name had a titled card of its own; the AppBar dropdown
+      // already carries it.
+      expect(find.text('Account Profile'), findsNothing);
+    });
+  });
+
+  group('working set', () {
+    testWidgets('counts EA-owned and hand-opened positions separately', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      fake.emitBasket(
+        positions: [
+          _position(ticket: 1, symbol: 'EURUSD'),
+          _position(ticket: 2, symbol: 'GBPUSD'),
+          _position(ticket: 3, symbol: 'AUDUSD', isManaged: false),
+        ],
+      );
+      await tester.pumpAndSettle();
+
+      // PANIC only ever reaches the EA's own positions, so a single merged
+      // count would overstate what "close everything" closes.
+      expect(find.text('EA POSITIONS'), findsOneWidget);
+      expect(find.text('HAND-OPENED'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
+    });
+
+    testWidgets('says so plainly when nothing is open', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      fake.emitBasket();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Nothing open and nothing resting.'), findsOneWidget);
+    });
+  });
+
+  group('automation', () {
+    testWidgets('both switches live in one card and are disabled while disconnected', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Automation'), findsOneWidget);
+      expect(find.text('Global Basket Breakeven'), findsOneWidget);
+      expect(find.text('Auto-Strategy'), findsOneWidget);
+
+      final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
+      expect(switches, hasLength(2));
+      for (final s in switches) {
+        expect(s.onChanged, isNull, reason: 'nothing to arm without a connection');
+        expect(s.value, isFalse);
+      }
+    });
+
+    testWidgets('switches become operable once connected', (tester) async {
+      await pump(tester);
+      fake.emitConnected();
+      fake.emitAccountInfo(accountId: 'acct-1');
+      await tester.pumpAndSettle();
+
+      final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
+      expect(switches, hasLength(2));
+      for (final s in switches) {
+        expect(s.onChanged, isNotNull);
+      }
+    });
+  });
+}

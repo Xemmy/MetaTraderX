@@ -99,7 +99,10 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     // ACK, or error) in [_telemetryStaleAfter] while the socket still
     // reports connected means a half-open connection the transport layer
     // hasn't noticed yet -- see DashboardState.telemetryStale's doc comment.
-    _staleWatchdog = Timer.periodic(const Duration(seconds: 1), (_) => _checkTelemetryStaleness());
+    _staleWatchdog = Timer.periodic(const Duration(seconds: 1), (_) {
+      _checkTelemetryStaleness();
+      _checkRiskReading();
+    });
   }
 
   final WebSocketService _webSocketService;
@@ -145,6 +148,35 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     if (stale != state.telemetryStale) state = state.copyWith(telemetryStale: stale);
   }
 
+  /// How long to wait before re-asking for a risk reading the Dashboard
+  /// still hasn't received. Deliberately slow: this is background advice
+  /// answered by the bridge's own cache, and the Dashboard renders an honest
+  /// "--" in the meantime rather than anything misleading.
+  static const Duration _riskReadingRetryAfter = Duration(seconds: 15);
+
+  /// When the last GET_REGIME_SNAPSHOT actually went out on the Dashboard's
+  /// behalf. Null re-arms the request immediately -- see [selectAccount].
+  DateTime? _lastRiskReadingAt;
+
+  /// Keeps [DashboardState.strategyRecommendation] populated for whichever
+  /// account is selected, so the Dashboard's drawdown reading fills in on
+  /// its own instead of waiting on a visit to the Execution tab.
+  ///
+  /// Runs off the existing watchdog tick rather than firing once on connect,
+  /// because the symbol [refreshRiskReading] needs comes from exposure and
+  /// tick data that lands *after* the socket opens -- a single connect-time
+  /// attempt would almost always find nothing to ask about. It stops asking
+  /// the moment a reading exists, and [refreshRiskReading] returns false
+  /// without sending while no symbol is known, so the common cases cost
+  /// nothing on the wire.
+  void _checkRiskReading() {
+    if (state.connectionStatus != WebSocketConnectionStatus.connected) return;
+    if (state.strategyRecommendation != null) return;
+    final last = _lastRiskReadingAt;
+    if (last != null && DateTime.now().difference(last) < _riskReadingRetryAfter) return;
+    if (refreshRiskReading()) _lastRiskReadingAt = DateTime.now();
+  }
+
   void setRiskPreset(double percent) => state = state.copyWith(riskPresetPercent: percent);
 
   void dismissOrderFeedback() => state = state.copyWith(lastOrderFeedback: null);
@@ -154,6 +186,10 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   void selectAccount(String accountId) {
     if (!state.accounts.containsKey(accountId)) return;
     state = state.copyWith(selectedAccountId: accountId);
+    // The newly selected account has its own risk reading, or none at all --
+    // clearing this re-arms [_checkRiskReading] on the next tick instead of
+    // making the trader wait out the previous account's retry window.
+    _lastRiskReadingAt = null;
   }
 
   /// Force-closes any position this EA owns (CLOSE_POSITION isn't
@@ -833,6 +869,37 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       {'symbol': trimmed},
       accountId: state.selectedAccountId,
     );
+  }
+
+  /// Populates [DashboardState.strategyRecommendation] for the Dashboard's
+  /// own sake.
+  ///
+  /// [strategyRecommendation] is only ever set from a REGIME_SNAPSHOT reply,
+  /// and until this existed the sole caller of [requestRegimeSnapshot] was
+  /// the Execution tab. That left the Dashboard's drawdown ring blank on a
+  /// fresh launch until the trader happened to visit Execution -- a risk
+  /// reading absent for no reason the trader could see. This asks on the
+  /// Dashboard's behalf instead.
+  ///
+  /// The payload is per-symbol, so this picks the symbol the account has the
+  /// most money riding on ([SymbolExposureEntry.activeRiskUsd]) and falls
+  /// back to whatever symbol is currently streaming. With neither known
+  /// there is nothing meaningful to ask about, so it sends nothing rather
+  /// than guessing a symbol -- the ring stays honestly blank.
+  ///
+  /// Silent on failure for the same reason [requestRegimeSnapshot] is, and
+  /// GET_REGIME_SNAPSHOT is already in [_silentAckTypes], so a reply never
+  /// raises order feedback.
+  bool refreshRiskReading() {
+    final exposures = state.exposureBySymbol.values.toList();
+    String? symbol;
+    if (exposures.isNotEmpty) {
+      exposures.sort((a, b) => b.activeRiskUsd.compareTo(a.activeRiskUsd));
+      symbol = exposures.first.symbol;
+    }
+    symbol ??= state.symbolInfo?.name;
+    if (symbol == null) return false;
+    return requestRegimeSnapshot(symbol);
   }
 
   /// Cached structural map for [symbol] (Multi-Timeframe Structure & POI

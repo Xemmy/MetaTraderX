@@ -35,7 +35,7 @@ abstract final class AppTheme {
       onSurface: t.textPrimary,
 
       // The migration-critical slots. Existing call sites use `outline` for
-      // muted label text (live_metrics_panel.dart, dashboard_tab.dart) and
+      // muted label text (metric_tile.dart, positions_tab.dart) and
       // `outlineVariant` for container borders (command_bar_screen.dart's
       // Advanced panel, its sticky footer) -- so those two must land on
       // textSecondary and border respectively, not on Material defaults.

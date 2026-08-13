@@ -403,11 +403,20 @@ class AccountSnapshot {
     return broker == null ? accountId : '$broker ($accountId)';
   }
 
-  /// Margin level % (equity / margin-in-use * 100) -- there is no explicit
-  /// "margin used" broadcast field, so this is approximated from equity
-  /// vs. balance headroom when both are known, else null (the Dashboard
-  /// Account Hub shows "--" in that case rather than guessing).
-  double? get marginLevelEstimate {
+  /// Equity as a percentage of balance -- i.e. how much of the account's
+  /// closed balance the open floating P&L is currently adding or eating.
+  /// 100% means nothing is floating, below 100% means open positions are
+  /// underwater, above means they are ahead. Null until both figures are
+  /// known (callers show "--" rather than guessing).
+  ///
+  /// This is deliberately **not** MT5's margin level. Margin level is
+  /// `equity / margin-in-use * 100`, and no broadcast carries a
+  /// "margin used" field, so it cannot be computed here. This getter used
+  /// to be named `marginLevelEstimate` and was rendered on the Dashboard as
+  /// "MARGIN LEVEL" against a 1000% full scale -- it sits near 100%
+  /// permanently, so that ring read as ~10% filled forever and told the
+  /// trader something false. Renamed to what it actually measures.
+  double? get equityToBalancePercent {
     final bal = balance;
     final eq = equity;
     if (bal == null || eq == null || bal <= 0) return null;

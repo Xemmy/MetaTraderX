@@ -196,9 +196,9 @@ class DashboardState {
   /// symbol picker. See [AccountSnapshot.symbolCatalog].
   SymbolCatalog get symbolCatalog => _selected.symbolCatalog;
 
-  /// See [AccountSnapshot.marginLevelEstimate] -- same formula, for the
-  /// currently selected account.
-  double? get marginLevelEstimate => _selected.marginLevelEstimate;
+  /// See [AccountSnapshot.equityToBalancePercent] -- same formula, for the
+  /// currently selected account. Not MT5 margin level; see that doc comment.
+  double? get equityToBalancePercent => _selected.equityToBalancePercent;
 
   /// Phase RISK Safety Lockout status for the currently selected account.
   /// See [AccountSnapshot.emergencyHalt].

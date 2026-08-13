@@ -2,11 +2,15 @@ import 'package:flutter/material.dart';
 
 import 'app_card.dart';
 
-/// A label/value stat card: `LiveMetricsPanel`'s Balance/Equity/Spread tiles
+/// A label/value stat card: the Dashboard's old Balance/Equity/Spread tiles
 /// and `ActivityTab`'s Realized P/L/Win Rate/Latency tiles used to be two
 /// near-identical private widgets (`_MetricTile` and `_StatTile`) differing
 /// only in the optional [subtitle] and [valueColor] the activity tab needed.
 /// This is their merge -- both now pass whichever optional fields they use.
+///
+/// The Dashboard no longer uses it: those tiles restated balance and equity
+/// that the equity hero already carried, and were removed rather than
+/// restyled. `ActivityTab`'s stats grid is the remaining caller.
 class MetricTile extends StatelessWidget {
   const MetricTile({super.key, required this.label, required this.value, this.subtitle, this.valueColor});
 

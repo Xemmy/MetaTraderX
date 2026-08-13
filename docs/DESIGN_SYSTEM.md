@@ -129,17 +129,44 @@ recognise the glyphs, and the widget tests tap these by label.
 Answerable in one glance, without scrolling.
 
 1. Connection pill + latency
-2. Account hub rail — one card per connected MT5 terminal
-3. **Hero:** equity, floating P&L in `pnl()` colour, gradient equity sparkline
-4. **Concentric rings:** drawdown used vs the 20% ceiling (outer), margin level
-   (inner), headroom % in the middle
-5. **Segmented bar:** exposure by symbol, from `SymbolExposureEntry`
-6. Inline AI nudge card
-7. Top 3 positions by `|floatingPnl|`
-8. Global Basket Breakeven / Auto-Strategy switches
+2. Account hub rail — one card per connected MT5 terminal, and **only when two
+   or more are connected**. With one account there is no choice to make and the
+   AppBar dropdown can still switch; the rail was 108px restating what the hero
+   below already says.
+3. **Hero:** equity, floating P&L in `pnl()` colour, then balance and session
+   realized P&L as supporting figures, then the gradient equity sparkline
+4. **Ring:** drawdown used against its ceiling, headroom % in the middle
+5. Inline AI nudge card
+6. **Working set:** EA-owned positions, hand-opened positions and resting
+   pendings, counted separately
+7. **Segmented bar:** exposure by symbol, from `SymbolExposureEntry`
+8. One **Automation** card holding the Global Basket Breakeven and
+   Auto-Strategy switches
+
+Every figure appears exactly once. Balance and equity each used to render three
+times over (an account card, a ring legend, and a metrics panel) and the broker
+name three times including a titled card of its own — it is now carried by the
+AppBar dropdown label alone.
+
+Two honesty rules this screen exists to demonstrate:
+
+- **Unknown is not zero.** `strategyRecommendation` only arrives in reply to a
+  `GET_REGIME_SNAPSHOT`, so a fresh launch has no drawdown reading at all. The
+  ring renders `--` in `textSecondary` rather than a 0% ring in `positive` — the
+  latter told a trader their risk budget was intact when the app had simply
+  never been told. `DashboardNotifier.refreshRiskReading` now asks on the
+  Dashboard's behalf instead of leaving the ring blank until someone visits
+  Execution.
+- **Name the figure you actually have.** There is no margin-used field on the
+  wire, so MT5 margin level cannot be computed. What the app has is
+  `AccountSnapshot.equityToBalancePercent`, and that is what it now says. It was
+  previously labelled "Margin level" and scaled against an arbitrary 1000%,
+  which left the ring ~10% filled permanently.
 
 The equity series is session-local and the UI says so, rather than implying
-history the app does not keep.
+history the app does not keep. Session realized P&L is folded from the retained
+`TRADE_UPDATE` window (capped at 50) by `SessionTradeStats`, shared with the
+Analytics tab, and is labelled as session-scoped for the same reason.
 
 ### Positions — the list
 

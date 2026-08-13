@@ -6,25 +6,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'mtf_structure_test.dart' show broadcast;
 
 void main() {
-  group('marginLevelEstimate', () {
-    test('equity == balance -> 100%', () {
+  // Formerly `marginLevelEstimate`, which is what the Dashboard labelled it.
+  // It never computed MT5's margin level (equity / margin-in-use) -- no
+  // broadcast carries a margin-used field -- so it is now named for the ratio
+  // it actually returns. Behaviour is unchanged; only the name is.
+  group('equityToBalancePercent', () {
+    test('equity == balance -> 100%, i.e. nothing floating', () {
       const snapshot = AccountSnapshot(balance: 1000, equity: 1000);
-      expect(snapshot.marginLevelEstimate, closeTo(100, 1e-9));
+      expect(snapshot.equityToBalancePercent, closeTo(100, 1e-9));
     });
 
     test('equity above balance -> above 100%', () {
       const snapshot = AccountSnapshot(balance: 1000, equity: 1250);
-      expect(snapshot.marginLevelEstimate, closeTo(125, 1e-9));
+      expect(snapshot.equityToBalancePercent, closeTo(125, 1e-9));
+    });
+
+    test('equity below balance -> below 100%, i.e. open positions underwater', () {
+      const snapshot = AccountSnapshot(balance: 1000, equity: 900);
+      expect(snapshot.equityToBalancePercent, closeTo(90, 1e-9));
     });
 
     test('null when balance or equity is missing', () {
-      expect(const AccountSnapshot(equity: 1000).marginLevelEstimate, isNull);
-      expect(const AccountSnapshot(balance: 1000).marginLevelEstimate, isNull);
+      expect(const AccountSnapshot(equity: 1000).equityToBalancePercent, isNull);
+      expect(const AccountSnapshot(balance: 1000).equityToBalancePercent, isNull);
     });
 
     test('null when balance is zero or negative', () {
-      expect(const AccountSnapshot(balance: 0, equity: 100).marginLevelEstimate, isNull);
-      expect(const AccountSnapshot(balance: -50, equity: 100).marginLevelEstimate, isNull);
+      expect(const AccountSnapshot(balance: 0, equity: 100).equityToBalancePercent, isNull);
+      expect(const AccountSnapshot(balance: -50, equity: 100).equityToBalancePercent, isNull);
     });
   });
 
