@@ -150,10 +150,10 @@ void main() {
     testWidgets('renders the grid recommendation with its ADX and drawdown headroom', (tester) async {
       await tester.pumpWidget(wrap(card(recommendation: StrategyRecommendation.fromJson(snapshotJson()))));
 
-      expect(find.text('Ranging market -- Strategy X Grid recommended'), findsOneWidget);
+      expect(find.text('Ranging market -- Grid recommended'), findsOneWidget);
       expect(find.text('ADX 14.2'), findsOneWidget);
       expect(find.text('Drawdown left 7.5% of 10%'), findsOneWidget);
-      expect(find.text('Open Strategy X Grid'), findsOneWidget);
+      expect(find.text('Open Grid'), findsOneWidget);
       // Nothing to override when the grid is what's being recommended.
       expect(find.text('Deploy grid anyway'), findsNothing);
     });
@@ -203,7 +203,7 @@ void main() {
       // Falls back to the waiting state rather than showing EURUSD's verdict
       // against XAUUSD.
       expect(find.text('Analyzing market conditions'), findsOneWidget);
-      expect(find.text('Ranging market -- Strategy X Grid recommended'), findsNothing);
+      expect(find.text('Ranging market -- Grid recommended'), findsNothing);
     });
 
     testWidgets('re-analyze button asks for a fresh reading', (tester) async {

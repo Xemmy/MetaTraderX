@@ -88,17 +88,21 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
     write: _writePricePointsCalc,
   ),
   FeatureFlagDescriptor(
+    // `id` is a persisted SharedPreferences key -- it keeps the EA's internal
+    // "Strategy X" name even though no trader-facing string does any more.
+    // Renaming it would silently reset everyone's saved preference.
     id: 'show_strategy_x_mode',
-    title: 'Strategy X Grid Mode',
-    subtitle: 'Show the Manual Order / Strategy X Grid toggle and grid deploy form.',
+    title: 'Grid Mode',
+    subtitle: 'Show the Manual / Grid toggle on the Execution tab, and the grid deploy form.',
     section: SettingsSection.execution,
     read: _readStrategyXMode,
     write: _writeStrategyXMode,
   ),
   FeatureFlagDescriptor(
+    // Persisted key, same reasoning as `show_strategy_x_mode` above.
     id: 'show_strategy_z_vwap_mode',
-    title: 'Scalping Mode (Strategy Z VWAP)',
-    subtitle: 'Show the Scalping tab and its XAUUSD VWAP-fade deploy form.',
+    title: 'VWAP Fade Mode',
+    subtitle: 'Show the VWAP Fade toggle on the Execution tab, and its XAUUSD VWAP-fade deploy form.',
     section: SettingsSection.execution,
     read: _readStrategyZVwapMode,
     write: _writeStrategyZVwapMode,

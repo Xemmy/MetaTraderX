@@ -23,7 +23,7 @@ const Map<String, String> _ackLabels = {
   'CLOSE_POSITION': 'Position closed',
   'SET_GLOBAL_BREAKEVEN': 'Breakeven-lock setting updated',
   'DEPLOY_STRATEGY_X': 'Grid deployed',
-  'DEPLOY_STRATEGY_Z_VWAP': 'Z VWAP strategy deployed',
+  'DEPLOY_STRATEGY_Z_VWAP': 'VWAP Fade deployed',
   'DEPLOY_STRATEGY_ENVELOPES': 'Envelopes strategy deployed',
   'DEPLOY_STRATEGY_TREND': 'Trend strategy deployed',
   'CANCEL_PENDINGS': 'Pending orders cancelled',

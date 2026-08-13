@@ -288,7 +288,7 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
     return showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Confirm Strategy Z VWAP deploy'),
+        title: const Text('Confirm VWAP Fade deploy'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

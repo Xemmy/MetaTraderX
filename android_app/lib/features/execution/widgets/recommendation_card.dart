@@ -197,7 +197,7 @@ class _Actions extends StatelessWidget {
         alignment: Alignment.centerLeft,
         child: TextButton.icon(
           icon: const Icon(Icons.grid_on, size: 18),
-          label: const Text('Open Strategy X Grid'),
+          label: const Text('Open Grid'),
           onPressed: onOpenGridTab,
         ),
       );
@@ -316,7 +316,7 @@ class _CardStyle {
         background: tokens.fillOf(tokens.positive),
         border: tokens.strokeOf(tokens.positive),
         icon: Icons.grid_on,
-        headline: 'Ranging market -- Strategy X Grid recommended',
+        headline: 'Ranging market -- Grid recommended',
       );
     }
 

@@ -34,7 +34,7 @@ void main() {
     // default on, so all three modes are offered.
     expect(find.text('Manual'), findsOneWidget);
     expect(find.text('Grid'), findsOneWidget);
-    expect(find.text('Scalping'), findsOneWidget);
+    expect(find.text('VWAP Fade'), findsOneWidget);
 
     // Manual is selected by default, so the ticket renders.
     expect(find.text('Trade style'), findsOneWidget);
@@ -108,7 +108,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Trade style'), findsNothing, reason: 'the manual ticket should be gone');
 
-    await tester.tap(find.text('Scalping'));
+    await tester.tap(find.text('VWAP Fade'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Manual'));

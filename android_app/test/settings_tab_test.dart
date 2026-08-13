@@ -157,7 +157,7 @@ void main() {
     testWidgets('matches on subtitle text too, not just the title', (tester) async {
       await pump(tester);
 
-      // 'VWAP' appears in the Scalping Mode subtitle and title; 'breakdown'
+      // 'VWAP' appears in the VWAP Fade Mode subtitle and title; 'breakdown'
       // only in Detailed Tranche Preview's subtitle.
       await tester.enterText(find.byType(TextField), 'breakdown');
       await tester.pumpAndSettle();

@@ -106,6 +106,41 @@ registered, so a widget pumped bare in a test still renders.
 
 ---
 
+## 1b. Vocabulary — wire names vs trader-facing names
+
+The EA and the wire protocol identify strategies by letter code. The app never
+shows a trader a letter code. These are the only two vocabularies, and this
+table is the mapping between them:
+
+| Wire / MQL5 (never displayed) | Trader-facing name |
+|---|---|
+| `DEPLOY_STRATEGY_X`, `StrategyXGrid.mqh`, `STRATEGY_X_GRID` | **Grid** |
+| `DEPLOY_STRATEGY_Z_VWAP`, `StrategyZ_VWAP.mqh` | **VWAP Fade** |
+
+`VWAP Fade` was labelled "Scalping" until it collided with the **Scalp Grid
+preset** button inside the Grid form — two unrelated features sharing one word,
+one of them not even the same strategy. The preset kept its name (it is the EA's
+own term for that profit-cycle shape); the mode was renamed for what it does.
+
+Two words that look interchangeable but are not, and must not be merged:
+
+- **Basket** — every position and order this EA instance owns, account-wide,
+  across all symbols and all strategies. Scoped by `IsOurMagic()`.
+- **Grid** — one `DEPLOY_STRATEGY_X` ladder of legs on one symbol. Scoped by
+  `IsGridMagic()`, a strict subset of `IsOurMagic()`.
+
+Every exit rule exists as a matched pair across those two scopes
+(`SET_BASKET_TARGET` flattens everything via `NukeAll()`; `gridTpPercent` closes
+one `gridId`). Collapsing the vocabulary would erase a distinction the risk
+model depends on.
+
+Renaming rule: display text is free to change, wire tokens are not.
+`core/utils/wire_labels.dart` is the layer that separates them, and
+feature-flag `id:` values are persisted storage keys — changing one silently
+resets that preference for every existing user.
+
+---
+
 ## 2. Screens
 
 Five destinations. The centre one is a docked, glowing FAB rather than a bar
@@ -141,7 +176,12 @@ Answerable in one glance, without scrolling.
    pendings, counted separately
 7. **Segmented bar:** exposure by symbol, from `SymbolExposureEntry`
 8. One **Automation** card holding the Global Basket Breakeven and
-   Auto-Strategy switches
+   Auto-Strategy switches. Both are written optimistically and reconciled by
+   the EA's own `BASKET_STATUS` / `AUTO_STRATEGY_STATUS` broadcast — and rolled
+   back on `TERMINAL_NOT_CONNECTED`, since with no EA attached the
+   reconciliation that would correct them can never arrive. A master switch
+   reading "Armed" for a command nothing received is the same class of lie as
+   the two risk readings above.
 
 Every figure appears exactly once. Balance and equity each used to render three
 times over (an account card, a ring legend, and a metrics panel) and the broker
@@ -182,7 +222,7 @@ Reads as one linear decision, top to bottom:
 
 ```
 symbol · price
-⟨ Manual │ Grid │ Scalping ⟩     ← strategy, first
+⟨ Manual │ Grid │ VWAP Fade ⟩    ← strategy, first
 ⟨   Buy   │   Sell   ⟩           ← direction, before any field
 quick fill: [0.5%] [1%] [2%] […] ← direction-aware
 size · stop loss · risk preview  ← essentials only

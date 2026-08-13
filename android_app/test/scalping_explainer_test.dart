@@ -7,7 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// The Scalping form has no Buy/Sell control and no lot size field. Both are
+/// The VWAP Fade form has no Buy/Sell control and no lot size field. Both are
 /// deliberate -- it arms a standing rule rather than opening a trade -- but
 /// an absence reads as an omission unless the screen says otherwise, and it
 /// did not.

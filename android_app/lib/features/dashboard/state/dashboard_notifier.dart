@@ -121,6 +121,41 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   static const Duration _telemetryStaleAfter = Duration(seconds: 5);
   DateTime? _lastTelemetryAt;
 
+  /// The Automation card's two switches (Global Basket Breakeven,
+  /// Auto-Strategy) are written optimistically and reconciled by the EA's
+  /// own BASKET_STATUS / AUTO_STRATEGY_STATUS broadcast. That reconciliation
+  /// is the whole safety net -- and it cannot arrive when there is no EA.
+  ///
+  /// A live bridge with no MT5 terminal attached still accepts the signed
+  /// frame (so `sendX` returns true and the optimistic write lands), then
+  /// answers TERMINAL_NOT_CONNECTED. Without this, the card sat there
+  /// reading "Armed" for a command the EA never received -- an autonomous
+  /// entry engine claiming to be running when nothing was.
+  ///
+  /// So each toggle stashes the pre-toggle values here, and the
+  /// TERMINAL_NOT_CONNECTED arm in [_handleMessage] puts them back. Cleared
+  /// the moment a real EA broadcast reconciles the state, since from then on
+  /// the broadcast is the authority and an unrelated later undelivered
+  /// command must not roll back a value the EA has since confirmed.
+  ({String accountId, bool autoStrategyActive, bool globalBreakevenEnabled})? _automationRevert;
+
+  /// Captures the pre-toggle Automation state for [_automationRevert].
+  /// `accountId` is null only when no account has been selected yet, in
+  /// which case the optimistic write is skipped too and there is nothing to
+  /// revert.
+  void _rememberAutomationState(String? accountId) {
+    if (accountId == null) {
+      _automationRevert = null;
+      return;
+    }
+    final snapshot = state.accounts[accountId] ?? const AccountSnapshot();
+    _automationRevert = (
+      accountId: accountId,
+      autoStrategyActive: snapshot.autoStrategyActive,
+      globalBreakevenEnabled: snapshot.globalBreakevenEnabled,
+    );
+  }
+
   /// Ack types that are pure control-plane housekeeping, not something a
   /// trader submitted and is waiting on -- see the `case AckMessage` arm in
   /// [_handleMessage] for why this is an explicit deny-list rather than an
@@ -214,7 +249,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   bool closeRunner(int ticket) => closePosition(ticket);
 
   /// Toggles the EA's GlobalBreakevenManager. Updates state optimistically;
-  /// the next BASKET_STATUS broadcast reconciles it with the EA's actual state.
+  /// the next BASKET_STATUS broadcast reconciles it with the EA's actual
+  /// state, and an undelivered command rolls it back -- see
+  /// [_automationRevert].
   void setGlobalBreakeven(bool enabled) {
     final accountId = state.selectedAccountId;
     final sent = _webSocketService.sendSetGlobalBreakeven(
@@ -227,14 +264,17 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       );
       return;
     }
+    _rememberAutomationState(accountId);
     if (accountId != null) _updateAccount(accountId, (s) => s.copyWith(globalBreakevenEnabled: enabled));
   }
 
   /// Arms/disarms the EA's autonomous entry logic (Dashboard Auto-Strategy
-  /// toggle -- Distance-Aware Grid Deployment Guard activation, Strategy Z
-  /// VWAP signal evaluation, and the Staggered/TWAP Execution Engine's
-  /// slice queue). Updates state optimistically; the EA's own
-  /// AUTO_STRATEGY_STATUS reply reconciles it, same pattern as
+  /// toggle -- Distance-Aware Grid Deployment Guard activation, VWAP Fade
+  /// signal evaluation, the Envelopes and Trend evaluators, and the
+  /// Staggered/TWAP Execution Engine's slice queue; see BridgeEA.mq5's
+  /// `if(g_AutoStrategyActive)` block in OnTick). Updates state
+  /// optimistically; the EA's own AUTO_STRATEGY_STATUS reply reconciles it
+  /// and an undelivered command rolls it back, same pattern as
   /// [setGlobalBreakeven]. Turning it off also has the EA instantly clear
   /// any in-flight staggered execution queue (Emergency Cancel).
   bool setAutoStrategy(bool enabled) {
@@ -248,6 +288,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       );
       return false;
     }
+    _rememberAutomationState(accountId);
     if (accountId != null) _updateAccount(accountId, (s) => s.copyWith(autoStrategyActive: enabled));
     return sent;
   }
@@ -1090,6 +1131,8 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
           _resolveAccountId(accountId),
           (s) => s.copyWith(basketStatus: basketStatus, globalBreakevenEnabled: basketStatus.breakevenEnabled),
         );
+        // An EA has spoken, so this value is confirmed rather than assumed.
+        _automationRevert = null;
         _alertEvaluation?.onPositionsUpdated(basketStatus.positions);
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.emergencyHalt:
         final halt = EmergencyHaltStatus.fromJson(payload);
@@ -1191,6 +1234,8 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.autoStrategyStatus:
         final autoStrategy = AutoStrategyStatus.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(autoStrategyActive: autoStrategy.active));
+        // Confirmed by the EA -- see the BASKET_STATUS arm above.
+        _automationRevert = null;
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId)
           when type == MessageType.marketWatchSymbols || type == MessageType.availableSymbols:
         // Dynamic Symbol Synchronization. Both carry the same catalog shape
@@ -1251,6 +1296,14 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         state = state.copyWith(
           lastOrderFeedback: OrderFeedback(success: false, message: humanGuardMessage(code, detail)),
         );
+        // Nothing reached an EA, so any Automation switch flipped
+        // optimistically since the last EA broadcast is claiming a state no
+        // EA holds. TERMINAL_NOT_CONNECTED means there is no terminal on
+        // this account at all, so it is safe to roll both switches back
+        // without knowing which command drew the error -- ENABLE_AUTO_
+        // STRATEGY sends an empty payload, so the bridge's correlationIdFor
+        // has no deployId/orderId to tag it with.
+        if (code == 'TERMINAL_NOT_CONNECTED') _revertAutomationOptimism();
         // Beyond the transient snackbar above, keep an overridable rejection
         // around so the trader can act on it -- a "Trade Anyway" button needs
         // something to retry, and a snackbar is gone in seconds.
@@ -1272,6 +1325,23 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       case UnknownBridgeMessage():
         break;
     }
+  }
+
+  /// Puts the Automation switches back where they were before the last
+  /// optimistic toggle, after the bridge reported the command reached no
+  /// terminal. No-op once an EA broadcast has confirmed the state, or when
+  /// nothing has been toggled since.
+  void _revertAutomationOptimism() {
+    final revert = _automationRevert;
+    if (revert == null) return;
+    _automationRevert = null;
+    _updateAccount(
+      revert.accountId,
+      (s) => s.copyWith(
+        autoStrategyActive: revert.autoStrategyActive,
+        globalBreakevenEnabled: revert.globalBreakevenEnabled,
+      ),
+    );
   }
 
   /// Broadcasts always carry `accountId` from a current-build bridge; the

@@ -681,8 +681,8 @@ class _AutomationCard extends ConsumerWidget {
             ),
             status: autoStrategy ? 'Armed' : 'Off',
             detail: autoStrategy
-                ? 'Dormant grid activation, Strategy Z VWAP watching and staggered fills are live.'
-                : 'Dormant grids and standing VWAP deploys stay paused. Manual orders are unaffected.',
+                ? 'Dormant grid activation, VWAP Fade watching and staggered fills are live.'
+                : 'Dormant grids and standing VWAP Fade deploys stay paused. Manual orders are unaffected.',
             enabled: autoStrategy,
             onChanged: connected ? notifier.setAutoStrategy : null,
           ),
@@ -761,34 +761,38 @@ const _breakevenExample =
 
 const _autoStrategyExplanation =
     'This is the ONE Auto-Strategy control -- a single account-wide master switch '
-    'on the EA, not a strategy picker. You still choose Market Order, Strategy X '
-    'Grid, or Strategy Z VWAP yourself on the Execution tab, exactly as before, '
-    'whether this is on or off.\n\n'
-    'What it actually arms: three pieces of autonomous entry logic that only fire '
-    'while this switch is on --\n'
-    '1. Distance-Aware Grid Deployment Guard: activates a Strategy X Grid that came '
-    'back Dormant/Pending once price reaches its range and the trend clears.\n'
-    '2. Strategy Z VWAP\'s standing entry signal: keeps watching every closed '
-    'candle for its fade entry.\n'
-    '3. Staggered/TWAP Execution Engine: slices a market-order grid leg into '
-    'smaller fills over time instead of one shot.\n\n'
-    'Manually submitted orders and deploys (anything that fills immediately) are '
-    'unaffected either way. Switching this off immediately cancels any in-flight '
-    'staggered execution queue, but never touches positions already open.\n\n'
+    'on the EA, not a strategy picker. You still choose Manual, Grid or VWAP Fade '
+    'yourself on the Execution tab, exactly as before, whether this is on or off.\n\n'
+    'What it gates is every entry the EA would take LATER, on its own, without you '
+    'pressing anything. An entry that fills the moment you submit it is never '
+    'affected. While the switch is off, the EA still accepts and remembers those '
+    'deploys -- it just never acts on them.\n\n'
+    'The deferred entries you can create from this app:\n'
+    '1. Dormant grids (Distance-Aware Grid Deployment Guard): activates a Grid that '
+    'came back Dormant/Pending once price reaches its range and the trend clears.\n'
+    '2. VWAP Fade\'s standing entry signal: keeps watching every closed candle for '
+    'its fade entry.\n'
+    '3. Staggered/TWAP execution: slices a market-order grid leg into smaller fills '
+    'over time instead of one shot.\n\n'
+    'The same switch also gates two further strategies the EA carries, Envelopes and '
+    'Trend. This build ships no deploy form for either, so nothing on your phone can '
+    'arm them -- they are listed only so the switch\'s scope is not understated.\n\n'
+    'Switching this off immediately cancels any in-flight staggered execution queue, '
+    'but never touches positions already open, and never closes anything.\n\n'
     'How to use it: deploy your strategy from the Execution tab first, then come '
     'back here and turn this on if you want its dormant/standing behavior to run '
     'unattended. Leave it off if you\'d rather every entry happen only when you '
     'explicitly submit it.';
 
 const _autoStrategyExample =
-    'Example 1 -- Grid: you deploy a Strategy X Grid while the market is trending, '
-    'so it comes back Dormant/Pending. With Auto-Strategy ON, the EA activates it '
-    'on its own the moment price reaches your range and ADX drops back below '
-    'threshold. With it OFF, that grid just sits dormant forever, no matter what '
-    'price does, until you turn the switch on.\n\n'
-    'Example 2 -- VWAP: you deploy Strategy Z VWAP (a standing watcher, not a '
-    'one-shot order). With Auto-Strategy OFF, the EA holds the deploy but never '
-    'evaluates its entry signal. Turn it ON and the EA starts checking every '
-    'closed candle for the fade condition.\n\n'
+    'Example 1 -- Grid: you deploy a Grid while the market is trending, so it comes '
+    'back Dormant/Pending. With Auto-Strategy ON, the EA activates it on its own the '
+    'moment price reaches your range and ADX drops back below threshold. With it '
+    'OFF, that grid just sits dormant forever, no matter what price does, until you '
+    'turn the switch on.\n\n'
+    'Example 2 -- VWAP Fade: you deploy it (a standing watcher, not a one-shot '
+    'order). With Auto-Strategy OFF, the EA holds the deploy but never evaluates its '
+    'entry signal. Turn it ON and the EA starts checking every closed candle for the '
+    'fade condition.\n\n'
     'Example 3 -- Market order: you place a plain Market Order on the Execution '
     'tab. It fills immediately either way -- this switch has no effect on it.';

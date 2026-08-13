@@ -392,15 +392,15 @@ release key instead -- out of scope while distributing via GitHub Releases.
   - `ConnectionStatusBadge` (Dashboard tab): a refresh icon next to the
     badge whenever disconnected or already retrying, and a "Retry now"
     action in the connection-error dialog.
-  - The Strategy X Grid and Z VWAP deploy forms' submit button, which used
+  - The Grid and VWAP Fade deploy forms' submit button, which used
     to go dead with a static "Not connected" label while offline. It's now
     live: tapping it while disconnected calls `reconnectNow()` instead of
     doing nothing, labelled "Not connected — tap to retry".
 - `RiskCalculator` and `TrancheSplitter` are pure functions with no Flutter
   dependency — safe to unit test and reuse from the auto-strategy engine
   later.
-- **Trailing stop on filled legs** (Strategy X Grid form, and the same
-  `trailingStop` field on the Z VWAP / Envelopes deploys) arms the EA's
+- **Trailing stop on filled legs** (Grid form, and the same
+  `trailingStop` field on the VWAP Fade / Envelopes deploys) arms the EA's
   Chandelier ATR trail for that deploy's positions — see `mt5_ea/README.md`.
   Armed for the deploy as a whole, so one or two filled legs start trailing
   straight away instead of waiting for the full ladder. Carried through
@@ -430,7 +430,7 @@ release key instead -- out of scope while distributing via GitHub Releases.
   — an unknown budget is not evidence of an exhausted one.
 - **Pending & Blocked** (top of the Positions tab, `BlockedActionCard`) shows
   anything the system is holding back, with a **Trade Anyway** override:
-  Strategy X grids the EA parked as Dormant/Pending (Distance-Aware Grid
+  Grids the EA parked as Dormant/Pending (Distance-Aware Grid
   Deployment Guard — these have no positions *and* no pending orders, so
   they appear nowhere else in the app), and commands a bridge guard refused.
   The button is offered only for guards on `kOverridableGuardCodes`
@@ -599,7 +599,7 @@ release key instead -- out of scope while distributing via GitHub Releases.
   the same path as the Execution tab. The new position arrives as its own
   group -- fresh orderId, not merged into the tapped one -- which the
   confirmation dialog says explicitly.
-- Expanding a Strategy X grid's group card on the Positions tab reveals a
+- Expanding a grid's group card on the Positions tab reveals a
   "Runner Isolation" switch (`SET_RUNNER_ISOLATION`, see `mt5_ea/README.md`
   for the rule's behaviour) -- only on grid groups (`Grid-L` tranches with a
   real `orderId`), since the EA's rule is per grid deploy. The switch is

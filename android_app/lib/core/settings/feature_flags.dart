@@ -22,12 +22,12 @@ class FeatureFlags {
   /// Execution tab: the Price <-> Points calculator card.
   final bool showPricePointsCalc;
 
-  /// Execution tab: the Manual Order vs. Strategy X Grid toggle and its
-  /// grid-deploy form. Off collapses Execution to manual orders only.
+  /// Execution tab: the Manual vs. Grid toggle and its grid-deploy form (the
+  /// wire's DEPLOY_STRATEGY_X). Off collapses Execution to manual orders only.
   final bool showStrategyXMode;
 
-  /// Execution tab: the Scalping tab and its Strategy Z VWAP (XAUUSD fade)
-  /// deploy form.
+  /// Execution tab: the VWAP Fade mode and its deploy form (the wire's
+  /// DEPLOY_STRATEGY_Z_VWAP -- an XAUUSD-oriented fade back to VWAP).
   final bool showStrategyZVwapMode;
 
   /// Execution tab: the per-tranche (A/B/C) lot breakdown inside the Order

@@ -42,9 +42,32 @@ class _FakeWebSocketService extends WebSocketService {
   @override
   Stream<int> get latencyStream => _latency.stream;
 
+  /// Every Automation command this screen sent, in order, by wire type --
+  /// the Automation switches were previously only asserted to *render*, so
+  /// nothing pinned that flipping one actually puts a command on the wire.
+  final automationCommands = <String>[];
+
   @override
   bool sendGetRegimeSnapshot(Map<String, Object?> payloadJson, {String? accountId}) {
     regimeRequests.add(payloadJson);
+    return true;
+  }
+
+  @override
+  bool sendEnableAutoStrategy({String? accountId}) {
+    automationCommands.add('ENABLE_AUTO_STRATEGY');
+    return true;
+  }
+
+  @override
+  bool sendDisableAutoStrategy({String? accountId}) {
+    automationCommands.add('DISABLE_AUTO_STRATEGY');
+    return true;
+  }
+
+  @override
+  bool sendSetGlobalBreakeven(Map<String, Object?> payloadJson, {String? accountId}) {
+    automationCommands.add('SET_GLOBAL_BREAKEVEN');
     return true;
   }
 
@@ -132,6 +155,32 @@ class _FakeWebSocketService extends WebSocketService {
           },
         },
         accountId: accountId,
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
+  /// The EA's own confirmation of `g_AutoStrategyActive` (BridgeEA.mq5's
+  /// SendAutoStrategyStatus), which is what makes the Auto-Strategy switch
+  /// something other than permanently optimistic.
+  void emitAutoStrategyStatus({String accountId = 'acct-1', required bool active}) {
+    _msgs.add(
+      BridgeBroadcastMessage(
+        type: MessageType.autoStrategyStatus,
+        payload: {'active': active, 'timestamp': 1735689600000},
+        accountId: accountId,
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
+  /// The bridge's answer when a command passed every guard but reached no
+  /// MT5 terminal (`wsServer.ts`'s TERMINAL_NOT_CONNECTED).
+  void emitTerminalNotConnected() {
+    _msgs.add(
+      const BridgeErrorMessage(
+        code: 'TERMINAL_NOT_CONNECTED',
+        detail: 'No MT5 terminal is connected',
         timestamp: 1735689600000,
       ),
     );
@@ -386,6 +435,87 @@ void main() {
       for (final s in switches) {
         expect(s.onChanged, isNotNull);
       }
+    });
+
+    // The card rendering was covered; the card *doing* anything was not.
+    // Both switches gate real EA behaviour -- Auto-Strategy is the master
+    // gate over every autonomous entry path in BridgeEA.mq5's OnTick -- so
+    // a toggle that quietly stopped reaching the wire would be invisible.
+    testWidgets('flipping a switch puts its command on the wire', (tester) async {
+      await pump(tester);
+      fake.emitConnected();
+      fake.emitAccountInfo(accountId: 'acct-1');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(Switch).last);
+      await tester.pumpAndSettle();
+      expect(fake.automationCommands, ['ENABLE_AUTO_STRATEGY']);
+
+      await tester.tap(find.byType(Switch).first);
+      await tester.pumpAndSettle();
+      expect(fake.automationCommands, ['ENABLE_AUTO_STRATEGY', 'SET_GLOBAL_BREAKEVEN']);
+    });
+
+    testWidgets('the EA disagreeing wins over the optimistic flip', (tester) async {
+      await pump(tester);
+      fake.emitConnected();
+      fake.emitAccountInfo(accountId: 'acct-1');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(Switch).last);
+      await tester.pumpAndSettle();
+      expect(tester.widgetList<Switch>(find.byType(Switch)).last.value, isTrue);
+
+      // The EA reports it never armed -- e.g. the command raced a restart.
+      fake.emitAutoStrategyStatus(active: false);
+      await tester.pumpAndSettle();
+
+      expect(tester.widgetList<Switch>(find.byType(Switch)).last.value, isFalse);
+      expect(find.text('Off'), findsNWidgets(2));
+    });
+
+    // `connected` is WebSocket-to-*bridge* status only. With the bridge up
+    // but no MT5 terminal attached the frame is accepted, the optimistic
+    // write lands, and the AUTO_STRATEGY_STATUS that would correct it can
+    // never arrive -- so the card claimed autonomous entry was armed when
+    // the EA had received nothing at all.
+    testWidgets('an undelivered command rolls the switch back off', (tester) async {
+      await pump(tester);
+      fake.emitConnected();
+      fake.emitAccountInfo(accountId: 'acct-1');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(Switch).last);
+      await tester.pumpAndSettle();
+      expect(tester.widgetList<Switch>(find.byType(Switch)).last.value, isTrue);
+
+      fake.emitTerminalNotConnected();
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widgetList<Switch>(find.byType(Switch)).last.value,
+        isFalse,
+        reason: 'nothing reached an EA, so nothing is armed',
+      );
+    });
+
+    testWidgets('a rejection after the EA confirmed does not undo the EA', (tester) async {
+      await pump(tester);
+      fake.emitConnected();
+      fake.emitAccountInfo(accountId: 'acct-1');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(Switch).last);
+      fake.emitAutoStrategyStatus(active: true);
+      await tester.pumpAndSettle();
+
+      // A later, unrelated command fails to reach a terminal. The confirmed
+      // Auto-Strategy state must survive it -- the revert only ever undoes
+      // an optimistic write no EA has spoken to.
+      fake.emitTerminalNotConnected();
+      await tester.pumpAndSettle();
+
+      expect(tester.widgetList<Switch>(find.byType(Switch)).last.value, isTrue);
     });
   });
 }

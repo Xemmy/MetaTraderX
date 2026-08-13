@@ -15,10 +15,20 @@ import 'command_bar_screen.dart';
 /// inside a collapsed "Advanced Parameters" panel. That meant the screen had
 /// two entirely separate ways to open a position, one of them two taps deep
 /// under a heading that gave no hint it was there.
+/// The labels are the app's canonical trader-facing names for these
+/// strategies, and the only names any screen shows: the EA's internal
+/// "Strategy X" / "Strategy Z" letter codes stay on the wire
+/// (DEPLOY_STRATEGY_X, DEPLOY_STRATEGY_Z_VWAP) and in the MQL5 sources,
+/// but a trader never reads them. See `core/utils/wire_labels.dart` for the
+/// same wire-token-vs-display-text split applied to ACKs and guard codes.
+///
+/// [vwapFade] was labelled "Scalping" until it collided with the "Scalp Grid
+/// preset" button inside [grid]'s own form -- two unrelated features sharing
+/// one word. It is named for what it does instead.
 enum DeployMode {
   manual('Manual'),
   grid('Grid'),
-  scalping('Scalping');
+  vwapFade('VWAP Fade');
 
   const DeployMode(this.label);
 
@@ -94,7 +104,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
     final modes = <DeployMode>[
       DeployMode.manual,
       if (showStrategyX) DeployMode.grid,
-      if (showStrategyZVwap) DeployMode.scalping,
+      if (showStrategyZVwap) DeployMode.vwapFade,
     ];
 
     // A flag turned off while its mode was selected would otherwise strand
@@ -125,7 +135,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
           child: switch (mode) {
             DeployMode.manual => const CommandBarScreen(),
             DeployMode.grid => const StrategyXGridForm(),
-            DeployMode.scalping => const StrategyZVwapForm(),
+            DeployMode.vwapFade => const StrategyZVwapForm(),
           },
         ),
       ],

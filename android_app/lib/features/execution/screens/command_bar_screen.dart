@@ -30,7 +30,7 @@ import '../../dashboard/widgets/quick_offset_chips.dart';
 /// conversion client-side when the trader picks that mode.
 ///
 /// This is the **Manual** body of the Execution tab, not the whole tab.
-/// Phase 11 put a Manual/Grid/Scalping selector above it
+/// Phase 11 put a Manual/Grid/VWAP Fade selector above it
 /// (execution_tab.dart's [DeployMode]) and swapped the two strategy forms in
 /// beside this one. They are no longer sheets opened from the Advanced
 /// panel below -- that path is deleted, and with it the screen's second,
@@ -361,7 +361,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                           // "Trade style", not "Strategy": this groups the
                           // saved presets below (Scalper/Intraday/Position
                           // horizons). The deploy strategy -- Manual, Grid,
-                          // Scalping -- is the segmented control at the top
+                          // VWAP Fade -- is the segmented control at the top
                           // of the tab. Two unrelated things on one screen
                           // both used to be called "Strategy".
                           decoration: const InputDecoration(labelText: 'Trade style', isDense: true),
