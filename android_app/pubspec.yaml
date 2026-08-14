@@ -1,5 +1,5 @@
 name: android_app
-description: "A new Flutter project."
+description: "MetaTraderX mobile trade manager: monitors and manually intervenes on the MT5 EA over the vps_bridge WSS relay."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -79,6 +79,21 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^5.0.0
 
+  # Regenerates android launcher icons (mipmap-*/, adaptive icon XML) from
+  # assets/icon/app_icon.png -- run `dart run flutter_launcher_icons` after
+  # editing the source image.
+  flutter_launcher_icons: ^0.14.3
+
+# flutter_launcher_icons config: source image + adaptive icon setup. See
+# assets/icon/app_icon.png for the master artwork (dark navy background,
+# amber crossed-candlestick mark, matching AppColors.darkBackground /
+# AppColors.darkBrand).
+flutter_launcher_icons:
+  image_path: "assets/icon/app_icon.png"
+  android: true
+  adaptive_icon_background: "#0A0B10"
+  adaptive_icon_foreground: "assets/icon/app_icon_foreground.png"
+
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
 
@@ -94,6 +109,8 @@ flutter:
   # assets:
   #   - images/a_dot_burr.jpeg
   #   - images/a_dot_ham.jpeg
+  assets:
+    - assets/icon/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

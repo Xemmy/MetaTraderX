@@ -1,4 +1,4 @@
-# android_app
+# MetaTraderX
 
 Flutter foundation for the MetaTraderX mobile dashboard: connects to `vps_bridge`
 over WSS, signs every outgoing message with HMAC-SHA256, and previews risk-based
