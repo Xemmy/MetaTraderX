@@ -225,6 +225,14 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     // clearing this re-arms [_checkRiskReading] on the next tick instead of
     // making the trader wait out the previous account's retry window.
     _lastRiskReadingAt = null;
+    // Position symbols are per-account and in that account's own broker
+    // spelling, so the outgoing account's are meaningless to the incoming
+    // terminal. Dropped rather than translated; the next BASKET_STATUS from
+    // the newly selected account repopulates them (see [_syncPositionSymbols]).
+    if (_positionSymbols.isNotEmpty) {
+      _positionSymbols = {};
+      _resendWatchList();
+    }
   }
 
   /// Force-closes any position this EA owns (CLOSE_POSITION isn't
@@ -1006,6 +1014,32 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// full list is always resent from -- see [watchSymbol]/[unwatchSymbol].
   final Set<String> _watchedSymbols = {};
 
+  /// Symbols carried by the selected account's OPEN POSITIONS, derived from
+  /// each BASKET_STATUS rather than requested by a screen.
+  ///
+  /// Kept separate from [_watchedSymbols] rather than merged into it, because
+  /// the two have opposite lifecycles: [_watchedSymbols] is owned by paired
+  /// [watchSymbol]/[unwatchSymbol] calls, so a position symbol living there
+  /// would be dropped the moment the Execution tab's `dispose()` unwatches
+  /// its own symbol, and would leak forever when the position closed. This
+  /// set is recomputed wholesale instead, and is never mutated by a screen.
+  ///
+  /// Why this exists at all: before it, a position open on any pair other
+  /// than the one the Execution tab happened to be showing had NO live price
+  /// -- nothing subscribed it. See [_syncPositionSymbols].
+  Set<String> _positionSymbols = {};
+
+  /// Ceiling on the combined watch list sent to the EA.
+  ///
+  /// MUST match BridgeEA.mq5's SYMBOL_WATCHLIST_MAX and
+  /// vps_bridge/src/schemas/subscribeSymbols.schema.ts's maxItems. The bridge
+  /// cap is a HARD REJECTION -- one symbol over and the whole SUBSCRIBE_SYMBOLS
+  /// envelope fails validation, so the EA keeps its previous list and every
+  /// symbol the app wanted goes unstreamed, surfacing as an ERROR that reads
+  /// like a rejected order. Truncating here means that rejection is a backstop
+  /// that should never fire rather than the thing doing the limiting.
+  static const int maxWatchedSymbols = 32;
+
   /// Starts (or keeps) watching [symbol] -- e.g. the Execution tab's picked
   /// symbol, or a position's symbol while its detail sheet is open. Safe to
   /// call repeatedly with the same symbol. Resends the *entire* watch set,
@@ -1038,8 +1072,51 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// watch list, so a dropped-then-restored socket otherwise leaves every
   /// previously-watched symbol frozen on its last price forever).
   bool _resendWatchList() {
-    if (_watchedSymbols.isEmpty) return false;
-    return _webSocketService.sendSubscribeSymbols(_watchedSymbols.toList(), accountId: state.selectedAccountId);
+    final symbols = _effectiveWatchList();
+    if (symbols.isEmpty) return false;
+    return _webSocketService.sendSubscribeSymbols(symbols, accountId: state.selectedAccountId);
+  }
+
+  /// The full list actually sent to the EA: what screens explicitly asked for
+  /// ([_watchedSymbols]) followed by the open positions' symbols
+  /// ([_positionSymbols]), de-duplicated case-insensitively and truncated to
+  /// [maxWatchedSymbols].
+  ///
+  /// **The ordering is load-bearing.** Screen-requested symbols come first so
+  /// that when truncation bites, the symbol the trader is actively looking at
+  /// on the Execution tab is never the one dropped -- a position's price going
+  /// unstreamed degrades a row on the Positions tab, but the Execution symbol
+  /// going unstreamed breaks the screen the trader is about to trade from.
+  /// It also decides which symbols fall inside the EA's smaller
+  /// REGIME_WATCHLIST_MAX prefix and so get a trend reading.
+  List<String> _effectiveWatchList() {
+    final ordered = <String>[];
+    final seen = <String>{};
+    for (final symbol in [..._watchedSymbols, ..._positionSymbols]) {
+      final trimmed = symbol.trim();
+      if (trimmed.isEmpty) continue;
+      if (!seen.add(trimmed.toUpperCase())) continue;
+      ordered.add(trimmed);
+      if (ordered.length == maxWatchedSymbols) break;
+    }
+    return ordered;
+  }
+
+  /// Folds the selected account's open-position symbols into the watch list.
+  ///
+  /// Called on every BASKET_STATUS, which broadcasts on a timer -- so the
+  /// `setEquals` early return is what keeps this from resending
+  /// SUBSCRIBE_SYMBOLS several times a second. The symbol set only actually
+  /// changes when a position opens or closes.
+  void _syncPositionSymbols(List<BasketPosition> positions) {
+    final candidate = <String>{};
+    for (final position in positions) {
+      final symbol = position.symbol.trim();
+      if (symbol.isNotEmpty) candidate.add(symbol);
+    }
+    if (setEquals(candidate, _positionSymbols)) return;
+    _positionSymbols = candidate;
+    _resendWatchList();
   }
 
   void _handleMessage(BridgeInboundMessage message) {
@@ -1127,13 +1204,22 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         );
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.basketStatus:
         final basketStatus = BasketStatusPayload.fromJson(payload);
+        final basketAccountId = _resolveAccountId(accountId);
         _updateAccount(
-          _resolveAccountId(accountId),
+          basketAccountId,
           (s) => s.copyWith(basketStatus: basketStatus, globalBreakevenEnabled: basketStatus.breakevenEnabled),
         );
         // An EA has spoken, so this value is confirmed rather than assumed.
         _automationRevert = null;
         _alertEvaluation?.onPositionsUpdated(basketStatus.positions);
+        // Only the SELECTED account's symbols: _resendWatchList addresses
+        // whatever selectedAccountId currently is, so folding another
+        // terminal's positions in here would send that broker's own symbol
+        // spellings to a terminal that has never heard of them -- which the
+        // EA answers with "unknown symbol, skipped" for each one.
+        if (basketAccountId == state.selectedAccountId) {
+          _syncPositionSymbols(basketStatus.positions);
+        }
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.emergencyHalt:
         final halt = EmergencyHaltStatus.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(emergencyHalt: halt));

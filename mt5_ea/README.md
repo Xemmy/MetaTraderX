@@ -106,10 +106,17 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   `currency`, `leverage`, `server`), plus an additional `symbol` object with the chart symbol's
   specs (`SymbolInfoDouble`: point, tick value/size, volume min/max/step, contract size) and
   current spread. The bridge doesn't schema-validate this direction, so the extra field is safe.
-- `TICK` — pushed from `OnTick()` whenever bid/ask actually changes: `symbol`, `bid`, `ask`,
-  `spreadPoints`, `timestamp`. Not one of the bridge-defined message types; the relay forwards
-  whatever `type` the EA sends, so this rides the same channel without needing a bridge-side
-  schema change.
+- `TICK` — `symbol`, `bid`, `ask`, `spreadPoints`, `timestamp`, pushed only when bid/ask actually
+  changes (an unchanged quote is dropped, not re-sent). Two producers, same payload shape:
+  - **the attached chart symbol**, from `OnTick()` — genuinely per-tick;
+  - **every `SUBSCRIBE_SYMBOLS` watch-list entry**, from `OnTimer()` at `InpSocketPollMs`
+    (default 100ms) via `UpdateWatchedSymbolTicks`. MQL5 fires `OnTick` only for the symbol the EA
+    is attached to, so there is no per-tick hook available for the others — polling their already-
+    cached quote (`SymbolInfoTick` does no network I/O) is the cheapest way to notice a change.
+    This is a platform limit, not a throttle.
+
+  Not one of the bridge-defined message types; the relay forwards whatever `type` the EA sends, so
+  this rides the same channel without needing a bridge-side schema change.
 - `TRADE_UPDATE` — one per fill, partial close, full close, rejection, or SL/TP modification,
   matching `tradeUpdate.schema.ts`: `orderId`, `ticket`, `status`, `price`, `volume`, `timestamp`,
   plus `tranche` (`"A-Scalp"`/`"B-Structure"`/`"C-Runner"`, omitted when not known -- e.g. an
@@ -379,6 +386,25 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   Market Watch export, answered with one `MARKET_WATCH_SYMBOLS` line. The bridge only sends it when
   it finds nothing cached for this account (see `vps_bridge/README.md`'s Dynamic Symbol
   Synchronization) — the unprompted export on connect is the normal path.
+- `SUBSCRIBE_SYMBOLS` — `{ symbols: [...] }`. Multi-Symbol Price Streaming: which symbols to stream
+  live `TICK`/`SYMBOL_INFO` for *in addition to* the attached chart symbol, which `OnTick` streams
+  unconditionally and which is therefore skipped if named here.
+
+  **A full snapshot that replaces the watch list wholesale** — `HandleSubscribeSymbols` clears both
+  arrays before rebuilding, so the app resends its complete list on every change rather than
+  tracking adds/removes, and switching symbols cannot leak a stale watch. The EA starts every
+  connection with an empty list, so the app must also resend after each reconnect. Each accepted
+  symbol is `SymbolSelect`ed into Market Watch (an unknown one is logged and skipped, not fatal)
+  and immediately answered with one `SYMBOL_INFO` and one `TICK`, so a freshly picked symbol shows
+  a price without waiting for the next poll.
+
+  Two caps, deliberately different: **`SYMBOL_WATCHLIST_MAX` (32)** bounds how many symbols stream
+  quotes, and must stay in lockstep with `vps_bridge/src/schemas/subscribeSymbols.schema.ts`'s
+  `maxItems` and the app's `DashboardNotifier.maxWatchedSymbols` — the bridge cap is a hard
+  rejection of the whole envelope, not a trim. **`REGIME_WATCHLIST_MAX` (20)** bounds how many of
+  those also get a `MarketRegimeAnalyzer`: streaming a quote is one cached read, but each analyzer
+  allocates four indicator handles, so only the first 20 entries get a TRENDING/RANGING reading.
+  Symbols past that still stream prices; they just feed no trendFlip alert.
 
 - `REQUEST_STRUCTURE_ANALYSIS` — `{ symbol, preset, requestId? }`. Re-runs the structural read on a
   different timeframe preset (`"SWING"`/`"INTRADAY"`/`"SCALP"`). The only analysis message the

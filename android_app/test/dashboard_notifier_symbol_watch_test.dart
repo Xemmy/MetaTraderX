@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:android_app/core/models/bridge_inbound_message.dart';
+import 'package:android_app/core/models/message_type.dart';
 import 'package:android_app/core/network/connection_status.dart';
 import 'package:android_app/core/network/websocket_service.dart';
 import 'package:android_app/features/dashboard/state/dashboard_notifier.dart';
@@ -134,6 +135,132 @@ void main() {
       fakeService.emitStatus(WebSocketConnectionStatus.connected);
       await Future<void>.delayed(Duration.zero);
       expect(fakeService.subscribeCalls, isEmpty);
+    });
+  });
+
+  /// Open positions' symbols are folded into the watch list automatically.
+  /// Before this, a position on any pair other than the one the Execution tab
+  /// happened to be showing had NO live price -- nothing ever subscribed it.
+  group('DashboardNotifier position-symbol auto-subscribe', () {
+    late _FakeWebSocketService fakeService;
+    late DashboardNotifier notifier;
+
+    setUp(() {
+      fakeService = _FakeWebSocketService();
+      notifier = DashboardNotifier(fakeService);
+    });
+
+    tearDown(() async {
+      notifier.dispose();
+      await fakeService.disposeFake();
+    });
+
+    Map<String, dynamic> position(int ticket, String symbol) => {
+          'ticket': ticket,
+          'orderId': 'o-$ticket',
+          'tranche': 'A-Scalp',
+          'symbol': symbol,
+          'floatingPnl': -10.0,
+          'swap': 0.0,
+          'commission': 0.0,
+        };
+
+    Map<String, dynamic> basket(List<Map<String, dynamic>> positions) => {
+          'totalFloatingPnl': -10.0,
+          'breakevenEnabled': false,
+          'breakevenLocked': false,
+          'positions': positions,
+          'timestamp': 1700000000000,
+        };
+
+    Future<void> emitBasket(List<Map<String, dynamic>> positions, {String? accountId}) async {
+      fakeService.emitMessage(
+        BridgeBroadcastMessage(
+          type: MessageType.basketStatus,
+          payload: basket(positions),
+          timestamp: DateTime.now().millisecondsSinceEpoch,
+          accountId: accountId,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    test('open positions get subscribed without any screen asking', () async {
+      await emitBasket([position(1, 'EURUSD'), position(2, 'GBPUSD')]);
+
+      expect(fakeService.subscribeCalls, isNotEmpty);
+      expect(fakeService.subscribeCalls.last.toSet(), {'EURUSD', 'GBPUSD'});
+    });
+
+    test(
+      'a repeat BASKET_STATUS with the SAME symbols resends nothing -- '
+      'BASKET_STATUS broadcasts on a timer, so without this guard the app '
+      'would spam SUBSCRIBE_SYMBOLS several times a second',
+      () async {
+        await emitBasket([position(1, 'EURUSD')]);
+        final callsAfterFirst = fakeService.subscribeCalls.length;
+
+        await emitBasket([position(1, 'EURUSD')]);
+        await emitBasket([position(1, 'EURUSD')]);
+
+        expect(fakeService.subscribeCalls.length, callsAfterFirst);
+      },
+    );
+
+    test('closing a position drops its symbol from the list', () async {
+      await emitBasket([position(1, 'EURUSD'), position(2, 'GBPUSD')]);
+      await emitBasket([position(1, 'EURUSD')]);
+
+      expect(fakeService.subscribeCalls.last.toSet(), {'EURUSD'});
+    });
+
+    test('a position symbol survives unwatchSymbol on the Execution tab symbol', () async {
+      notifier.watchSymbol('XAUUSD');
+      await emitBasket([position(1, 'EURUSD')]);
+
+      // The Execution tab going away must not take the position's price with
+      // it -- the two sets have independent lifecycles.
+      notifier.unwatchSymbol('XAUUSD');
+
+      expect(fakeService.subscribeCalls.last.toSet(), {'EURUSD'});
+    });
+
+    test('a screen-watched symbol that is also an open position is not sent twice', () async {
+      notifier.watchSymbol('EURUSD');
+      await emitBasket([position(1, 'EURUSD')]);
+
+      expect(fakeService.subscribeCalls.last, ['EURUSD']);
+    });
+
+    test(
+      'the combined list truncates to maxWatchedSymbols with the screen-requested '
+      'symbol FIRST -- the bridge rejects an over-long list wholesale, and the '
+      'symbol the trader is actively looking at must never be the one dropped',
+      () async {
+        notifier.watchSymbol('XAUUSD');
+        await emitBasket([
+          for (var i = 0; i < DashboardNotifier.maxWatchedSymbols + 5; i++) position(i, 'SYM$i'),
+        ]);
+
+        final sent = fakeService.subscribeCalls.last;
+        expect(sent.length, DashboardNotifier.maxWatchedSymbols);
+        expect(sent.first, 'XAUUSD');
+      },
+    );
+
+    test('BASKET_STATUS for an account that is not selected is ignored', () async {
+      // Establish a selected account first: the FIRST account seen becomes
+      // the selection (see _updateAccount), so without this the "other"
+      // terminal would legitimately become the selected one.
+      await emitBasket([position(1, 'EURUSD')], accountId: 'terminal-a');
+      final callsBefore = fakeService.subscribeCalls.length;
+
+      await emitBasket([position(2, 'USDJPY')], accountId: 'terminal-b');
+
+      // Folding another terminal's positions in would send that broker's own
+      // symbol spellings to a terminal that has never heard of them.
+      expect(fakeService.subscribeCalls.length, callsBefore);
+      expect(fakeService.subscribeCalls.last.toSet(), {'EURUSD'});
     });
   });
 

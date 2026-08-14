@@ -87,7 +87,12 @@ export const qAssistantSchema = {
         },
         regimes: {
           type: "array",
-          // Mirrors SUBSCRIBE_SYMBOLS's own watch-list cap.
+          // Mirrors BridgeEA.mq5's REGIME_WATCHLIST_MAX -- only the first N
+          // watched symbols get a MarketRegimeAnalyzer, so no more than that
+          // many regime readings can exist to report. Deliberately NOT
+          // SUBSCRIBE_SYMBOLS's own cap, which is higher: streaming a quote
+          // for a symbol is cheap, allocating four indicator handles for it
+          // is not.
           maxItems: 20,
           items: {
             type: "object",

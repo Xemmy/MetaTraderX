@@ -261,6 +261,43 @@ evaluation in this version; the EA-side groundwork (`direction` on
 watchlist) is in place for that upgrade path if app-only evaluation proves
 too lossy in practice.
 
+## Live prices (which symbols actually stream)
+
+The EA streams its attached chart symbol unconditionally; everything else has
+to be asked for by `SUBSCRIBE_SYMBOLS`, which replaces the EA's watch list
+*wholesale* on every send. `DashboardNotifier` therefore keeps the full list
+and always resends all of it — including after every reconnect, since the EA
+starts each connection with an empty list.
+
+Two sources feed that list, kept as separate sets because their lifecycles are
+opposite:
+
+- **`_watchedSymbols`** — what a screen explicitly asked for via
+  `watchSymbol`/`unwatchSymbol`: the Execution tab's picked symbol, and a
+  position's symbol while its Modify-Grid or Scale-In sheet is open. Paired
+  add/remove, owned by the screen.
+- **`_positionSymbols`** — every open position's symbol on the *selected*
+  account, derived from each `BASKET_STATUS` and never touched by a screen.
+  Before this existed, a position on any pair other than the one the Execution
+  tab happened to be showing had **no live price at all**, because nothing
+  subscribed it. Recomputed wholesale; a `setEquals` check means a repeat
+  `BASKET_STATUS` (which arrives on a timer) resends nothing, so the symbol set
+  only goes on the wire when a position actually opens or closes.
+
+`_effectiveWatchList()` concatenates them — screen-requested symbols **first**
+— de-duplicates case-insensitively, and truncates to
+`DashboardNotifier.maxWatchedSymbols` (32). That ordering is load-bearing:
+truncation drops from the tail, so the symbol the trader is actively looking at
+can never be the one lost. 32 must match `SYMBOL_WATCHLIST_MAX` in the EA and
+`maxItems` in `subscribeSymbols.schema.ts` — the bridge cap rejects an
+over-long list *wholesale* rather than trimming it, which would take every
+symbol dark at once, so truncating here keeps that rejection a backstop that
+never fires.
+
+Non-chart symbols update up to ~10×/second rather than truly per-tick: MQL5
+fires `OnTick` only for the symbol the EA is attached to, so the rest are
+polled from `OnTimer`. That is a platform limit, not a throttle.
+
 ## Plain language (wire feedback)
 
 `core/utils/wire_labels.dart` turns the two raw wire vocabularies a trader could

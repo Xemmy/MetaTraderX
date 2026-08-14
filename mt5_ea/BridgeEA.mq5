@@ -332,7 +332,29 @@ int         g_groupSeq = 0;
 // pass (every InpSocketPollMs) can afford per CLAUDE.md's tick-performance
 // budget: each entry costs one cheap cached-quote read (SymbolInfoTick does
 // no network I/O), so even the full cap is negligible.
-#define SYMBOL_WATCHLIST_MAX 20
+//
+// Raised 20 -> 32 so the app can stream every open position's symbol, not
+// just the one symbol its Execution tab has picked (a position on a pair the
+// trader isn't currently looking at had no live price at all before).
+//
+// MUST stay in lockstep with vps_bridge/src/schemas/subscribeSymbols.schema.ts's
+// maxItems and DashboardNotifier.maxWatchedSymbols. Deliberately a #define
+// rather than an input: the bridge's maxItems is a static JSON-schema literal
+// that cannot read an EA input, so any input value above it would be
+// unreachable (the envelope is rejected wholesale before reaching the EA) and
+// any value below it would turn a loud bridge-level rejection into a silent
+// EA-side drop. One constant mirrored in three files beats a tunable that can
+// disagree with its own wire contract.
+#define SYMBOL_WATCHLIST_MAX 32
+
+// The quote read above is cheap; a MarketRegimeAnalyzer is not. Each one
+// allocates FOUR indicator handles (iADX/iMA/iATR/iMA-on-HTF, see
+// MarketRegimeAnalyzer.mqh's Init), so allocating one per watched symbol is
+// what actually bounds this feature -- not the streaming. Held at the
+// pre-existing 20 while the quote watch list grew to 32: symbols past this
+// point still stream prices (which is what the app asked for), they just get
+// no TRENDING/RANGING reading, which only the trendFlip alert consumes.
+#define REGIME_WATCHLIST_MAX 20
 struct WatchedSymbol
 {
    string symbol;
@@ -342,9 +364,14 @@ struct WatchedSymbol
 WatchedSymbol g_watchedSymbols[];
 
 // Phase 4a: one MarketRegimeAnalyzer per watched symbol, index-aligned with
-// g_watchedSymbols (rebuilt together in HandleSubscribeSymbols). Gives every
-// symbol the app is watching -- not just the attached chart -- a TRENDING/
-// RANGING + direction reading for the trendFlip alert
+// g_watchedSymbols (rebuilt together in HandleSubscribeSymbols) -- but only
+// for the first REGIME_WATCHLIST_MAX entries, so this array is a PREFIX of
+// g_watchedSymbols rather than the same length. A symbol past that point
+// streams quotes with no regime reading. Nothing cross-indexes the two
+// arrays (UpdateWatchedSymbolTicks and UpdateWatchedSymbolRegimes each loop
+// their own ArraySize), which is what makes the shorter array safe. Gives
+// the symbols the app is watching -- not just the attached chart -- a
+// TRENDING/RANGING + direction reading for the trendFlip alert
 // (android_app/lib/core/utils/alert_evaluator.dart). See
 // MarketRegimeAnalyzer.mqh's header comment for why g_regimeAnalyzer alone
 // cannot serve this: it is bound to _Symbol on PERIOD_CURRENT.
@@ -3149,8 +3176,16 @@ void HandleSubscribeSymbols(const string &payloadJson)
       g_watchedSymbols[n].lastBid = 0.0;
       g_watchedSymbols[n].lastAsk = 0.0;
 
-      ArrayResize(g_watchedRegimeAnalyzers, n + 1);
-      g_watchedRegimeAnalyzers[n].Init(symbol);
+      // Its own index, NOT n: past REGIME_WATCHLIST_MAX this array stops
+      // growing while g_watchedSymbols keeps going, so the two lengths
+      // diverge. They stay a valid prefix relationship because analyzers are
+      // allocated in the same order and only ever stop early.
+      int r = ArraySize(g_watchedRegimeAnalyzers);
+      if(r < REGIME_WATCHLIST_MAX)
+      {
+         ArrayResize(g_watchedRegimeAnalyzers, r + 1);
+         g_watchedRegimeAnalyzers[r].Init(symbol);
+      }
       accepted++;
 
       SendSymbolInfo(symbol);

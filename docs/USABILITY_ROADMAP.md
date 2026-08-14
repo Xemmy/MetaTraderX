@@ -22,7 +22,8 @@
 > | 15 — Design docs and React reference | **done** | `44e2a86` |
 > | Review — bug sweep across Phases 1–15 | **done** | see below |
 > | 16 — Real LLM-backed AI Assistant | **done** | `c541943` |
-> | 17 — Rescue Hedge on app-opened tranche positions | **done** | see below |
+> | 17 — Rescue Hedge on app-opened tranche positions | **done** | `5731ad6` |
+> | 18 — Live prices for every symbol the app needs | **done** | see below |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **884 Flutter tests, 481 bridge tests**, `flutter analyze` clean,
@@ -910,6 +911,68 @@ known/hand-verified ternary-double-count false positives as before, one count up
 args after the new `adoptOwnTranche` config field); `flutter analyze` clean (one pre-existing,
 unrelated deprecation warning); new `BasketPosition.isHedgeable` test group (4 cases) passes;
 `vps_bridge` build + 483 tests unaffected.
+
+---
+
+## Phase 18 — Live prices for every symbol the app needs (EA + bridge + app) — **done**
+
+The trader asked for the price feed to cover "all pairs instead of the one on the chart". The real
+gap was narrower and worse than it sounds: the Execution tab streamed exactly one symbol (its own
+picked one), and **an open position on any other pair had no live price at all** — nothing ever
+subscribed it. The multi-symbol plumbing (`SUBSCRIBE_SYMBOLS` → `HandleSubscribeSymbols` →
+`OnTimer` pump → `TICK`) already existed and worked; it was simply never asked for more than one
+symbol. `_watchedSymbols`' own doc comment already named "Positions' open symbols" as an intended
+source, unwired.
+
+**Clarified with the user**: Market Watch as the pool (already what the symbol dropdown draws
+from), symbols streamed **only when the app requests them** (already the design — the EA streams
+nothing until subscribed), and **unthrottled** (already true — the only filter is a
+skip-if-unchanged check).
+
+**The constraint that shaped it: a 20-symbol cap in two tiers.**
+`subscribeSymbols.schema.ts`'s `maxItems` and the EA's `SYMBOL_WATCHLIST_MAX` were both 20, and the
+bridge one is a **hard rejection, not a trim** — 21 symbols fails validation and the EA keeps its
+old list, taking *every* symbol dark, surfacing as an ERROR that reads like a rejected order. Both
+raised to 32, with the app truncating client-side so the schema rejection is a backstop that never
+fires. The three constants must move together; deliberately left a `#define` rather than an EA
+input, since a static JSON-schema literal cannot read one and any input value would either be
+unreachable or silently under-cut the wire contract.
+
+**What actually costs per symbol** turned out not to be the quote read (one cached `SymbolInfoTick`,
+no network I/O) but the `MarketRegimeAnalyzer` each watched symbol allocates — **four** indicator
+handles (iADX/iMA/iATR/iMA-HTF). So the two limits were split: `SYMBOL_WATCHLIST_MAX` 32 for
+streaming, new `REGIME_WATCHLIST_MAX` 20 for analyzers, making `g_watchedRegimeAnalyzers` a *prefix*
+of `g_watchedSymbols` rather than the same length. Safe because nothing cross-indexes them — both
+pump loops read their own `ArraySize`. Handle allocation stays pinned at today's 80 while streaming
+grew 60%.
+
+**App**: `_positionSymbols` is a second, derived set beside `_watchedSymbols` rather than merged
+into it — the two have opposite lifecycles, and a position symbol living in the screen-owned set
+would be dropped the moment the Execution tab's `dispose()` unwatched, or leak forever when the
+position closed. `_effectiveWatchList()` concatenates them screen-first, de-dupes
+case-insensitively and truncates to 32; **the ordering is load-bearing**, since truncation drops
+from the tail and the symbol the trader is actively looking at must never be the one lost. A
+`setEquals` early return in `_syncPositionSymbols` is the anti-spam gate — `BASKET_STATUS` arrives
+on a timer, so without it the app would resend `SUBSCRIBE_SYMBOLS` several times a second. Guarded
+on `selectedAccountId`, because folding another terminal's positions in would send that broker's own
+symbol spellings to a terminal that has never heard of them; cleared on account switch.
+
+**No pacing change, and an honest limit recorded rather than papered over**: MQL5 fires `OnTick`
+only for the attached chart symbol, so non-chart symbols are necessarily polled (`OnTimer` at
+`InpSocketPollMs`, 100ms) and refresh up to ~10×/second rather than truly per-tick. Platform limit,
+not a throttle. The chart symbol keeps its genuine per-tick path. `mt5_ea/README.md`'s TICK entry
+was **stale** — it claimed `OnTick`-only and omitted the `OnTimer` path entirely — and
+`SUBSCRIBE_SYMBOLS` was absent from the inbound-message list altogether; both fixed.
+
+**Out of scope, flagged**: the Execution screen's "Indicative" staleness label is computed inside
+`build()` with no ticking clock, so a price going stale after the last rebuild stays unlabelled.
+Real bug, but the fix needs a periodic rebuild whose battery cost was deliberately avoided, and
+folding it into a trading-path change is the wrong place for it.
+
+21 tests in `dashboard_notifier_symbol_watch_test.dart` (14 pre-existing, unmodified, + 7 new
+covering fold-in, anti-spam, shrink-on-close, unwatch isolation, dedupe, truncation ordering and
+foreign-account rejection), 483 bridge tests, `flutter analyze` clean, deskcheck's three known
+false positives only.
 
 ---
 
