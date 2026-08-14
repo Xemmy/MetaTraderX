@@ -631,6 +631,20 @@ release key instead -- out of scope while distributing via GitHub Releases.
     defaults **off**, unlike every other flag) -- freezes the position with
     an opposite-side hedge and works that hedge toward flat.
 
+    **Not confined to this section.** When the EA has opted into
+    `InpRescueAdoptOwnTranche` (see `mt5_ea/README.md`'s Rescue Hedge
+    section), an app-opened tranche leg (EXECUTE_ORDER A/B/C) can be
+    rescued too -- its row inside the tranche group card (not this
+    "Not EA-managed" section, since it's still EA-managed) grows the same
+    Rescue button, the same arm dialog (`showRescueArmDialog`, shared
+    between both card types), and the same live panel once armed. Grid,
+    Z VWAP, Envelopes, Trend and Profit Cycle legs never get one, opt-in or
+    not -- see the eligibility note on `BasketPosition.isHedgeable`. The app
+    never re-derives this itself: `rescueSlDistance`'s presence on a
+    position (this section's or a tranche leg's) is the sole signal that
+    Rescue is offered on it, since only the EA knows its own magic-band
+    membership and `InpRescueAdopt*` input state.
+
     The gate **fails closed**: the control is disabled and relabelled
     "Rescue N/A" not only on a netting or exchange account but also when the
     margin mode is *unknown* (an EA build older than `ACCOUNT_INFO`'s

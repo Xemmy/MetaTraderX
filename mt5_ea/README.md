@@ -878,8 +878,12 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   from data it may not have cached for every held symbol.
 
   **The two documented exceptions to the ownership rule** both live in `RescueHedge.mqh`, beside
-  each other, and both act only on a hand-opened position the trader explicitly adopted by arming a
-  Rescue Hedge on it. Every gate is asserted inside the function rather than trusted to callers:
+  each other, and both act only on a position the trader explicitly adopted by arming a Rescue Hedge
+  on it -- a hand-opened position (magic 0) always, another EA's position when
+  `InpRescueAdoptForeignMagic` is on, or this EA's OWN app-opened tranche leg (EXECUTE_ORDER A/B/C)
+  when `InpRescueAdoptOwnTranche` is on. Grid/Z-VWAP/Envelopes/Trend/Profit-Cycle legs are never
+  adoptable regardless of any flag -- see the Rescue Hedge section below for why. Every gate is
+  asserted inside the function rather than trusted to callers:
 
   - `RescueCloseHost` closes the adopted host **in full**. Gated on the ticket being exactly that
     rescue slot's adopted host, **and** the slot already being in its `RESCUE_CLOSING` phase.
@@ -939,6 +943,29 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   EAs") alongside the name, so the reason reads on its own without a trip to the EA's Inputs tab.
   Same fix on `ProfitCycle.mqh`'s `START_PROFIT_CYCLE` guard, which used to name the wire payload's
   own `targetTicket` field back at the trader instead of saying what was actually missing.
+
+  **`InpRescueAdoptOwnTranche` (default off): rescuing this EA's own app-opened tranche legs.**
+  `RescueCheckAdoptable`'s blanket `IsOurMagic` refusal has one narrow, opt-in carve-out: an
+  EXECUTE_ORDER tranche leg (`IsTrancheMagic`, `magic - InpMagicBase < InpGridMagicOffset`), and
+  nothing else EA-owned. Grid, Z VWAP, Envelopes, Trend and Profit Cycle legs stay refused
+  unconditionally, because they already run their own independent protection (TP1/2/3 ladders,
+  Chandelier trail, give-back lock, zone re-arm) -- a second, independent hedge state machine on the
+  same ticket is exactly the "two systems fighting over one position" scenario the refusal message
+  warns about. A tranche leg, by contrast, carries only FIBL (fee-inclusive breakeven, armed once on
+  tranche A's TP1) and the basket-wide `GlobalBreakevenManager` sweep as its automated stop movers, so
+  those two are taught to skip a ticket `IsRescueAdoptedTicket` reports as actively managed -- FIBL
+  deliberately does NOT mark `fiblApplied` on a skipped leg, since it only ever fires once per group,
+  so `RescueFinish` retries it (and force-re-arms `GlobalBreakevenManager`) the moment the rescue
+  ends, rather than stranding the leg without either protection. Every basket-wide write path that
+  could otherwise reach the same ticket out from under an active rescue -- `MODIFY_SL_TP`'s
+  `applyToAll`/orderId-group sweeps, `NUKE_ALL`/`CLOSE_ALL`, `SCALE_OUT`, `REVERSE_ALL`, and
+  `SET_TIME_EXIT_RULE`'s auto-close -- gained the same `IsRescueAdoptedTicket` exclusion, mirroring
+  the pattern the equity kill-switch's own trip handler already used. `RescueNoticeHostDeal`'s
+  `IsOurMagic` early-out is untouched (widening it would swallow a tranche host's own fill dispatch);
+  instead its deal-booking body is now a shared `RescueBookHostDeal`, called additively from the
+  tranche-fill dispatch in `BridgeEA.mq5` so a tranche-hosted rescue gets the same immediate
+  host-vanished/host-trimmed detection a hand-opened host already gets, instead of waiting on
+  `RescueEvaluate`'s slower per-tick/per-timer polling.
 
   Fills are confirmed through `OnTradeTransaction`, never by observing that an order left the active
   list -- an order leaves it on *fill* as well as on cancel, which is a confirmed bug in

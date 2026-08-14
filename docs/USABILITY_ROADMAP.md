@@ -22,6 +22,7 @@
 > | 15 — Design docs and React reference | **done** | `44e2a86` |
 > | Review — bug sweep across Phases 1–15 | **done** | see below |
 > | 16 — Real LLM-backed AI Assistant | **done** | `c541943` |
+> | 17 — Rescue Hedge on app-opened tranche positions | **done** | see below |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **884 Flutter tests, 481 bridge tests**, `flutter analyze` clean,
@@ -849,6 +850,66 @@ first).
 
 884 Flutter tests (873 + 11), 481 bridge tests (444 + 37), `flutter analyze` clean, `tsc --noEmit`
 clean, bridge `eslint` clean.
+
+---
+
+## Phase 17 — Rescue Hedge on app-opened tranche positions (EA + app) — **done**
+
+Rescue Hedge (Part 3, above) only ever accepted a hand-opened position (`magic == 0`) or another
+EA's (opt-in via `InpRescueAdoptForeignMagic`). Any position this EA itself opened — including the
+app's own manual EXECUTE_ORDER trades — was hard-refused with no override, by
+`RescueCheckAdoptable`'s blanket `IsOurMagic` check. On user request to extend hedging to positions
+the app or the EA opens, investigation ruled out a blanket "allow our own magic" flip: grid/Z-VWAP/
+Envelopes/Trend/Profit-Cycle legs already run independent protection (TP1/2/3 ladders, Chandelier
+trail, give-back lock, zone re-arm), and a second hedge state machine on the same ticket is exactly
+the "two systems fighting over one position" scenario the refusal message warns about.
+
+**Decided scope**: adoption extends to **EXECUTE_ORDER tranche legs only**. Every other EA-owned band
+stays refused regardless of any flag. New behavior is **opt-in, off by default**
+(`InpRescueAdoptOwnTranche`), mirroring `InpRescueAdoptForeignMagic`'s existing precedent.
+
+**mt5_ea**: `IsTrancheMagic` (`BridgeEA.mq5`, mirrors `IsGridMagic`'s `rel = magic - InpMagicBase`
+pattern) narrows `RescueCheckAdoptable`'s carve-out to tranche magics only, keeping the `IsOurMagic`
+and foreign-magic branches structurally separate so no other EA-owned band can ever fall through.
+While a tranche ticket is under active rescue, every automated mechanism that could otherwise move
+its stop or close it out from under the rescue now checks `IsRescueAdoptedTicket` and skips it: FIBL
+(`ArmFIBL`, which deliberately does NOT mark the leg `fiblApplied` so it retries once the rescue
+ends, since FIBL only ever fires once per group), `GlobalBreakevenManager`'s sweep (shared by its
+threshold arm and `PANIC_BREAKEVEN`), `MODIFY_SL_TP`'s `applyToAll`/orderId-group sweeps, and every
+basket-wide close path (`NUKE_ALL`/`CLOSE_ALL`, `SCALE_OUT`, `SET_TIME_EXIT_RULE`'s auto-close,
+`REVERSE_ALL`) — mirroring the exclusion the kill-switch trip handler already applied for its own
+hedge legs. `RescueFinish` gives a freed leg an immediate catch-up: it retries `ArmFIBL` and calls a
+new `GlobalBreakevenManager.ForceRearm()` rather than waiting for the next natural trigger, which for
+FIBL may never come again. `RescueNoticeHostDeal`'s `IsOurMagic` early-out is untouched (widening it
+would swallow a tranche host's own fill dispatch); its deal-booking body is now a shared
+`RescueBookHostDeal`, called additively from the tranche-fill `DEAL_ENTRY_OUT`/`OUT_BY` branch so a
+tranche-hosted rescue gets the same immediate host-vanished/host-trimmed detection a hand-opened host
+already gets, instead of relying solely on `RescueEvaluate`'s slower polling. `SendBasketStatus`
+widens its `rescueSlDistance` gate to include an opted-in tranche leg — no new wire field, since that
+field's presence/absence is already the app's eligibility signal.
+
+**No `vps_bridge` change**: `rescueHedge.schema.ts` carries no ownership/magic field, and
+`RESCUE_HEDGE` forwards to the EA verbatim with zero bridge-side ownership validation — confirmed by
+the unchanged 483-test bridge suite.
+
+**App**: `BasketPosition.isHedgeable` (`rescueSlDistance != null`) is the single eligibility signal,
+covering all three adoptable cases without the app re-deriving magic-band membership or EA input
+state itself. The ~180-line arm-confirm dialog, previously private to `UnmanagedPositionCard`, is
+extracted to `showRescueArmDialog` (`widgets/rescue_arm_dialog.dart`) since its content was already
+generic over `BasketPosition` fields — both `UnmanagedPositionCard` and the new tranche-row Rescue
+button call it, so the copy (and any future change to it) lives in exactly one place.
+`TranchePositionRow`/`PositionGroupCard` grow the same `rescue`/`canHedge`/`showRescue`/`onArmRescue`/
+`onEndRescue` params `UnmanagedPositionCard` already takes, rendering `RescuePanel` (already
+ticket-agnostic) or a Rescue button gated on `isHedgeable`. The managed/unmanaged grouping in
+`positions_tab.dart` is untouched — a rescued tranche leg is still `isManaged: true` and stays in its
+tranche group card; only that card's row rendering changes. "Hedge All" stays scoped to the
+unmanaged section this iteration — a deliberate, flagged scope decision, not an oversight.
+
+**Verified**: `python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` clean (same three
+known/hand-verified ternary-double-count false positives as before, one count updated from 18→19
+args after the new `adoptOwnTranche` config field); `flutter analyze` clean (one pre-existing,
+unrelated deprecation warning); new `BasketPosition.isHedgeable` test group (4 cases) passes;
+`vps_bridge` build + 483 tests unaffected.
 
 ---
 

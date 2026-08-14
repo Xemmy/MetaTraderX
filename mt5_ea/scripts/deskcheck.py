@@ -27,7 +27,7 @@ Verify such a hit by hand before believing it.
 Three fire as of the Phase 8-15 review, and all three were counted by hand
 and are correct:
 
-  RescueHedge.mqh   RescueConfigJson        18 specifiers / 18 args
+  RescueHedge.mqh   RescueConfigJson        19 specifiers / 19 args
   BridgeEA.mq5      SendBasketStatus leg    16 specifiers / 16 args
   BridgeEA.mq5      BuildAccountInfoJson    11 specifiers / 11 args
 

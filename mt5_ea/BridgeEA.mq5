@@ -563,6 +563,12 @@ public:
    bool IsEnabled() const { return m_enabled; }
    bool IsLocked() const  { return m_locked; }
 
+   // Lets a ticket freed from rescue adoption (RescueFinish) get an
+   // immediate re-check instead of waiting for a fresh threshold crossing --
+   // Update() only re-sweeps when NOT already locked, and the basket could
+   // already be latched locked while this one ticket sat excluded.
+   void ForceRearm() { m_locked = false; }
+
    // Sums POSITION_PROFIT + POSITION_SWAP + accrued commission across every
    // position carrying one of our magic numbers, regardless of group. See
    // ComputeBasketFloatingProfit (BasketManager.mqh), shared with
@@ -1380,6 +1386,21 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
       bool stillOpen = PositionSelectByTicket(positionId);
       long latency = TakePendingCloseLatency((long)positionId, GetTickCount());
       SendTradeUpdate(orderId, (long)positionId, stillOpen ? "PARTIAL" : "CLOSED", price, volume, tranche, dealProfit, dealCommission, dealSwap, latency);
+
+      // Additive, not a substitute for RescueNoticeHostDeal above: this
+      // branch only ever runs for an EA-owned (IsOurMagic) deal, so
+      // RescueNoticeHostDeal's own IsOurMagic early-out already skipped it.
+      // A tranche leg under an active InpRescueAdoptOwnTranche rescue is
+      // exactly that case -- book it here so a tranche-hosted rescue gets
+      // the same immediate host-vanished/host-trimmed detection a
+      // hand-opened host already gets from RescueNoticeHostDeal, instead of
+      // waiting on RescueEvaluate's slower per-tick/per-timer G7 polling.
+      if(IsRescueAdoptedTicket(positionId))
+      {
+         int ri = FindRescueByHostTicket(positionId);
+         if(ri >= 0)
+            RescueBookHostDeal(ri, trans.deal, positionId);
+      }
 
       // FIBL trigger: tranche A (Scalp/TP1) hit its take-profit.
       if(trancheIdx == 0 && reason == DEAL_REASON_TP)
@@ -2234,6 +2255,13 @@ void ArmFIBL(int groupId)
          continue;
       if(g_tranches[i].trancheIdx == 0 || g_tranches[i].fiblApplied)
          continue;
+      if(IsRescueAdoptedTicket(g_tranches[i].ticket))
+         // A live rescue is managing this leg's stop loss (InpRescueAdoptOwnTranche).
+         // Deliberately does NOT set fiblApplied -- ArmFIBL only ever fires once per
+         // group (on tranche A's TP1), so leaving this leg un-armed lets
+         // RescueFinish's retry call catch it once the rescue ends, instead of
+         // permanently stranding it without FIBL protection.
+         continue;
 
       double be = ComputeFeeInclusiveBreakeven(g_tranches[i].ticket);
       if(be <= 0)
@@ -2292,6 +2320,11 @@ int LockAllWinningLegsToBreakeven()
       if(ticket == 0)
          continue;
       if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         continue;
+      if(IsRescueAdoptedTicket(ticket))
+         // A live rescue is managing this ticket's stop loss
+         // (InpRescueAdoptOwnTranche) -- don't fight it, whether this sweep
+         // was triggered by the threshold arm or by PANIC_BREAKEVEN.
          continue;
 
       double be = ComputeFeeInclusiveBreakeven(ticket);
@@ -2774,6 +2807,18 @@ void ParseMagic(long magic, int &groupId, int &trancheIdx)
 bool IsOurMagic(long magic)
 {
    return magic >= InpMagicBase;
+}
+
+// True only for a tranche-group magic (EXECUTE_ORDER's A/B/C legs), never
+// for grid/Z-VWAP/Envelopes/Trend/Profit-Cycle/Rescue/kill-switch bands --
+// mirrors IsGridMagic's own rel-offset pattern (StrategyXGrid.mqh). Used by
+// RescueHedge.mqh's InpRescueAdoptOwnTranche carve-out to allow adopting an
+// app-opened tranche leg without loosening IsOurMagic's blanket refusal for
+// every other EA-owned band.
+bool IsTrancheMagic(long magic)
+{
+   long rel = magic - InpMagicBase;
+   return IsOurMagic(magic) && rel < InpGridMagicOffset;
 }
 
 //+------------------------------------------------------------------+
@@ -3408,17 +3453,22 @@ void SendBasketStatus()
       // The stop distance a Rescue Hedge on THIS position would actually
       // use, so the arm dialog can show it instead of the app guessing.
       //
-      // Only for unmanaged positions: they are the only ones the Rescue
-      // button is offered on, and there is no reason to spend the ATR read
-      // on positions that can never be adopted. Omitted (not zeroed) for
-      // managed ones so the app can tell "not applicable" from a real
-      // number -- the same reason `sl` is a real value rather than a flag.
+      // For unmanaged positions always, and for a managed one only when
+      // it's an app-opened tranche leg AND InpRescueAdoptOwnTranche is on
+      // (RescueCheckAdoptable's own eligibility test, mirrored here rather
+      // than re-derived differently) -- those are the only positions the
+      // Rescue button is offered on, and there is no reason to spend the
+      // ATR read on ones that can never be adopted (grid/Z-VWAP/Envelopes/
+      // Trend/Profit-Cycle legs stay excluded regardless of the flag).
+      // Omitted (not zeroed) when ineligible so the app can tell "not
+      // applicable" from a real number -- the same reason `sl` is a real
+      // value rather than a flag.
       //
       // Computed by the EA rather than mirrored app-side deliberately: this
       // is symbol ATR the app cannot see, and a mirrored copy would drift
       // from what the hedge is really submitted with.
       string rescueSlField = "";
-      if(!managed)
+      if(!managed || (IsTrancheMagic(magic) && InpRescueAdoptOwnTranche))
          rescueSlField = StringFormat(",\"rescueSlDistance\":%s",
                                       DoubleToString(RescueDefaultHedgeSlDistance(symbol), digits));
 

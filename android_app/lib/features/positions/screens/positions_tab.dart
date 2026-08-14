@@ -371,6 +371,18 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 ),
                 onResetZone: (orderId) => notifier.resetZone(ResetZonePayload(orderId: orderId)),
                 onModifyGrid: notifier.modifyGrid,
+                rescueForTicket: state.rescueForTicket,
+                canHedge: state.canHedge,
+                hedgeUnavailableReason: hedgeUnavailableReasonFor(state.marginMode),
+                showRescue: flags.showRescueHedge,
+                enabled: connected,
+                onArmRescue: (ticket, target, hedgeSl, deleverage) => notifier.armRescue(
+                  ticket: ticket,
+                  netTargetMoney: target,
+                  hedgeSlDistance: hedgeSl,
+                  deleverage: deleverage ? true : null,
+                ),
+                onEndRescue: (ticket, mode) => notifier.endRescue(ticket: ticket, mode: mode),
               ),
           if (filteredUnmanagedPositions.isNotEmpty) ...[
             const SizedBox(height: 8),

@@ -205,6 +205,7 @@ input int    InpRescueSubmitTimeoutMs   = 10000;   // give up waiting for a hedg
 input int    InpRescueCloseTimeoutSec   = 60;      // stop retrying a rescue's flatten after this long
 input int    InpRescueMaxFailedSubmits  = 3;       // abort the rescue after this many failed hedge submits
 input bool   InpRescueAdoptForeignMagic = false;   // allow rescuing a position owned by a DIFFERENT EA (default: only hand-opened, magic 0)
+input bool   InpRescueAdoptOwnTranche   = false;   // allow rescuing this EA's OWN app-opened tranche positions (EXECUTE_ORDER A/B/C legs, see IsTrancheMagic). Does NOT extend to grid, Z VWAP, Envelopes, Trend or Profit Cycle legs -- those stay refused regardless of this flag, since they already run their own independent protection (TP ladder, trail, give-back) that a second hedge state machine on the same ticket would fight. Default off, same posture as InpRescueAdoptForeignMagic
 
 //+------------------------------------------------------------------+
 //| Runtime override layer (SET_EA_CONFIG)                            |
@@ -767,11 +768,29 @@ bool RescueCheckAdoptable(ulong ticket, string &reason)
    long magic = (long)PositionGetInteger(POSITION_MAGIC);
    if(IsOurMagic(magic))
    {
-      reason = StringFormat("position #%I64u is already managed by this EA (magic %d) - rescuing it would put two systems on one position",
-                             ticket, magic);
-      return false;
+      // Narrow carve-out: an app-opened tranche leg (EXECUTE_ORDER A/B/C),
+      // explicitly opted in. Every other EA-owned band (grid, Z VWAP,
+      // Envelopes, Trend, Profit Cycle, Rescue's own hedge legs, the
+      // kill-switch band) falls through to the refusal below regardless of
+      // this flag -- see IsTrancheMagic and InpRescueAdoptOwnTranche's own
+      // doc comment for why those stay off-limits.
+      if(IsTrancheMagic(magic) && InpRescueAdoptOwnTranche)
+      {
+         // falls through to the remaining checks below (already-rescued,
+         // profit-cycle conflict, concurrency ceiling)
+      }
+      else
+      {
+         reason = StringFormat(
+            "position #%I64u is already managed by this EA (magic %d) - rescuing it would put two systems on one position%s",
+            ticket, magic,
+            IsTrancheMagic(magic)
+               ? " unless \"adopt this EA's own tranche positions\" (InpRescueAdoptOwnTranche) is turned on in its inputs"
+               : "");
+         return false;
+      }
    }
-   if(magic != 0 && !InpRescueAdoptForeignMagic)
+   else if(magic != 0 && !InpRescueAdoptForeignMagic)
    {
       reason = StringFormat("position #%I64u belongs to another EA (magic %d); this EA only rescues its own or hand-opened "
                              "positions unless \"adopt positions from other EAs\" (InpRescueAdoptForeignMagic) is turned on in its inputs",
@@ -1355,6 +1374,7 @@ void RescueBeginClose(int ri, int reason, bool closeHost)
 
 void RescueFinish(int ri, ENUM_RESCUE_STATE finalState)
 {
+   ulong hostTicket    = g_rescues[ri].hostTicket;
    g_rescues[ri].state  = finalState;
    g_rescues[ri].active = false;
    PrintFormat("BridgeEA: rescue %s ENDED (%s) - %s %.2f against a starting %.2f, over %d cycle(s) and %d hedge(s)",
@@ -1366,6 +1386,20 @@ void RescueFinish(int ri, ENUM_RESCUE_STATE finalState)
                g_rescues[ri].cyclesDone,
                g_rescues[ri].hedgesOpened);
    SendRescueStatus();
+
+   // The host may have been a tranche leg FIBL and GlobalBreakevenManager
+   // skipped while this rescue was active (InpRescueAdoptOwnTranche). Give
+   // it an immediate chance to catch up instead of waiting for the next
+   // natural TP1/threshold trigger, which may never come again for FIBL
+   // (it only ever fires once per group). Both calls are safe no-ops for a
+   // hand-opened/foreign host: ArmFIBL only touches this ticket if it's
+   // still a tracked tranche leg (FindTrancheByTicket returns -1
+   // otherwise), and ForceRearm just clears a latch that Update() re-checks
+   // on its own on the next OnTimer pass.
+   int ti = FindTrancheByTicket(hostTicket);
+   if(ti >= 0)
+      ArmFIBL(g_tranches[ti].groupId);
+   g_globalBE.ForceRearm();
 }
 
 //+------------------------------------------------------------------+
@@ -1803,32 +1837,25 @@ void HandleRescueDealTransaction(long magic, ulong dealTicket)
 //| Returns true when the deal belonged to an adopted host, so the     |
 //| caller stops there.                                                |
 //+------------------------------------------------------------------+
-bool RescueNoticeHostDeal(ulong dealTicket, long magic)
+// BOOK THE HOST'S REALIZED SIDE. Every way the host can shrink arrives here
+// -- our own deleverage shave, our own final close, and the trader's hand
+// partial-close -- and all three must land in the net, because all three
+// move loss out of RescueHostFloating. Skipping it would make the net jump
+// upward by exactly the amount closed and report progress nobody made; see
+// RescueNetPnl.
+//
+// This is also the POSITIVE confirmation that clears a shave's in-flight
+// reservation. Deliberately not `!PositionSelectByTicket(...)`: absence is
+// not confirmation anywhere in this file.
+//
+// Shared by two callers that each already confirmed dealTicket is a
+// DEAL_ENTRY_OUT/OUT_BY on g_rescues[ri].hostTicket before calling this:
+// RescueNoticeHostDeal (a hand-opened/foreign host, deal magic 0 or
+// foreign) and BridgeEA.mq5's tranche-fill DEAL_ENTRY_OUT/OUT_BY branch (an
+// app-opened tranche host under InpRescueAdoptOwnTranche, deal magic
+// IsOurMagic).
+void RescueBookHostDeal(int ri, ulong dealTicket, ulong positionId)
 {
-   if(IsOurMagic(magic))
-      return false; // an EA-owned deal is not a host deal
-   if(dealTicket == 0 || !HistoryDealSelect(dealTicket))
-      return false;
-
-   ulong positionId = (ulong)HistoryDealGetInteger(dealTicket, DEAL_POSITION_ID);
-   int ri = FindRescueByHostTicket(positionId);
-   if(ri < 0)
-      return false;
-
-   ENUM_DEAL_ENTRY entry = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(dealTicket, DEAL_ENTRY);
-   if(entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY)
-      return true; // a deal on the host we don't need to act on, but still ours to swallow
-
-   // BOOK THE HOST'S REALIZED SIDE. Every way the host can shrink arrives
-   // here -- our own deleverage shave, our own final close, and the trader's
-   // hand partial-close -- and all three must land in the net, because all
-   // three move loss out of RescueHostFloating. Skipping it would make the
-   // net jump upward by exactly the amount closed and report progress nobody
-   // made; see RescueNetPnl.
-   //
-   // This is also the POSITIVE confirmation that clears a shave's in-flight
-   // reservation. Deliberately not `!PositionSelectByTicket(...)`: absence is
-   // not confirmation anywhere in this file.
    double hostRealized = HistoryDealGetDouble(dealTicket, DEAL_PROFIT)
                        + HistoryDealGetDouble(dealTicket, DEAL_COMMISSION)
                        + HistoryDealGetDouble(dealTicket, DEAL_SWAP);
@@ -1840,12 +1867,13 @@ bool RescueNoticeHostDeal(ulong dealTicket, long magic)
       if(g_rescues[ri].state == RESCUE_CLOSING)
       {
          // The EA's OWN RescueCloseHost order settling, not an external
-         // close: a closing deal on an adopted (magic 0) host carries that
-         // same magic 0, which looks identical here to the trader closing
-         // it by hand. RescueBeginClose is a no-op once already CLOSING, so
-         // there is nothing left to do -- just don't mislabel this as
-         // "outside this EA" when it is this rescue finishing its own exit.
-         return true;
+         // close: a closing deal on an adopted host can carry that same
+         // ticket's ordinary close magic, which looks identical here to the
+         // trader (or the position's own resting TP) closing it. RescueBeginClose
+         // is a no-op once already CLOSING, so there is nothing left to do --
+         // just don't mislabel this as "outside this EA" when it is this
+         // rescue finishing its own exit.
+         return;
       }
       PrintFormat("BridgeEA: rescue %s - the host #%I64u was closed outside this EA; flattening the hedge immediately",
                   g_rescues[ri].rescueId, positionId);
@@ -1859,6 +1887,27 @@ bool RescueNoticeHostDeal(ulong dealTicket, long magic)
       // cheap no-op in that case rather than a second code path.
       RescueTrimHedgeToCeiling(ri);
    }
+}
+
+bool RescueNoticeHostDeal(ulong dealTicket, long magic)
+{
+   if(IsOurMagic(magic))
+      return false; // an EA-owned deal is not a host deal; see the additive
+                     // tranche-fill hook in BridgeEA.mq5's OnTradeTransaction
+                     // for the InpRescueAdoptOwnTranche case instead
+   if(dealTicket == 0 || !HistoryDealSelect(dealTicket))
+      return false;
+
+   ulong positionId = (ulong)HistoryDealGetInteger(dealTicket, DEAL_POSITION_ID);
+   int ri = FindRescueByHostTicket(positionId);
+   if(ri < 0)
+      return false;
+
+   ENUM_DEAL_ENTRY entry = (ENUM_DEAL_ENTRY)HistoryDealGetInteger(dealTicket, DEAL_ENTRY);
+   if(entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY)
+      return true; // a deal on the host we don't need to act on, but still ours to swallow
+
+   RescueBookHostDeal(ri, dealTicket, positionId);
    return true;
 }
 
@@ -1963,7 +2012,7 @@ string BuildEaRescueConfigJson(bool useSeed)
       "\"defaultHarvestGiveBackPct\":%s,\"defaultDeleverage\":%s,\"defaultDeleverageReinvestPct\":%s,"
       "\"rehedgeUsd\":%s,\"maxCyclesCeiling\":%d,\"maxHedgesCeiling\":%d,\"maxLossMoney\":%s,"
       "\"maxMarginFraction\":%s,\"minSlSpreadMult\":%s,\"submitTimeoutMs\":%d,\"closeTimeoutSec\":%d,"
-      "\"maxFailedSubmits\":%d,\"magicOffset\":%d,\"adoptForeignMagic\":%s}",
+      "\"maxFailedSubmits\":%d,\"magicOffset\":%d,\"adoptForeignMagic\":%s,\"adoptOwnTranche\":%s}",
       maxConcurrent,
       DoubleToString(hedgeRatio, 4),
       DoubleToString(hedgeSlDistance, 2),
@@ -1980,7 +2029,8 @@ string BuildEaRescueConfigJson(bool useSeed)
       DoubleToString(InpRescueMinSlSpreadMult, 2),
       InpRescueSubmitTimeoutMs, InpRescueCloseTimeoutSec, InpRescueMaxFailedSubmits,
       InpRescueMagicOffset,
-      InpRescueAdoptForeignMagic ? "true" : "false");
+      InpRescueAdoptForeignMagic ? "true" : "false",
+      InpRescueAdoptOwnTranche ? "true" : "false");
 }
 
 //+------------------------------------------------------------------+

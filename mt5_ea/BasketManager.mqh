@@ -212,6 +212,12 @@ int CloseAllPositions()
          continue;
       if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
          continue;
+      if(IsRescueAdoptedTicket(ticket))
+         // A live rescue is managing this ticket (InpRescueAdoptOwnTranche).
+         // Skip it here, matching HedgeOrCloseAllOwnedPositions's (kill-switch)
+         // existing stance -- NUKE_ALL closing it out from under an active
+         // rescue would leave the hedge leg naked instead of a clean unwind.
+         continue;
       if(ClosePositionAsync(ticket))
          closed++;
    }
@@ -234,6 +240,8 @@ int CloseAllPositionsForSymbol(string symbol)
          continue;
       if(PositionGetString(POSITION_SYMBOL) != symbol)
          continue;
+      if(IsRescueAdoptedTicket(ticket))
+         continue; // see CloseAllPositions's comment
       if(ClosePositionAsync(ticket))
          closed++;
    }
@@ -267,6 +275,8 @@ int ScaleOutAll(double percent)
          continue;
       if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
          continue;
+      if(IsRescueAdoptedTicket(ticket))
+         continue; // see CloseAllPositions's comment (BasketManager.mqh)
 
       if(ReducePositionByTicket(ticket, percent, "SCALE_OUT"))
          scaledOut++;
@@ -514,6 +524,8 @@ public:
             continue;
          if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
             continue;
+         if(IsRescueAdoptedTicket(ticket))
+            continue; // don't auto-close a rescue-managed leg out from under it
          datetime openTime = (datetime)PositionGetInteger(POSITION_TIME);
          if(openTime <= cutoff)
             ClosePositionAsync(ticket);
@@ -802,6 +814,11 @@ void HandleReverseAll(const string &payloadJson)
          continue;
       if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
          continue;
+      if(IsRescueAdoptedTicket(ticket))
+      {
+         PrintFormat("BridgeEA: REVERSE_ALL skipping #%d - a rescue is actively managing this position", ticket);
+         continue;
+      }
 
       string symbol    = PositionGetString(POSITION_SYMBOL);
       long   type        = PositionGetInteger(POSITION_TYPE);
@@ -1206,6 +1223,8 @@ void HandleModifySlTp(const string &payloadJson)
             continue;
          if(hasDirection && ((PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) != wantBuy))
             continue;
+         if(IsRescueAdoptedTicket(t))
+            continue; // group sweep -- don't silently move a rescue-managed stop
          double outSL, outTP;
          ResolveModifyStopsForSelectedPosition(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
          ModifySlTpAsync(t, outSL, hasSlValue, outTP, hasTpValue);
@@ -1231,6 +1250,8 @@ void HandleModifySlTp(const string &payloadJson)
          string label;
          if(ResolveOrderIdForMagic(magic, label) != orderId)
             continue;
+         if(IsRescueAdoptedTicket(ticket))
+            continue; // group sweep -- don't silently move a rescue-managed stop
          double outSL, outTP;
          ResolveModifyStopsForSelectedPosition(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
          ModifySlTpAsync(ticket, outSL, hasSlValue, outTP, hasTpValue);
@@ -1255,6 +1276,8 @@ void HandleModifySlTp(const string &payloadJson)
          continue;
       if(hasDirection && ((PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) != wantBuy))
          continue;
+      if(IsRescueAdoptedTicket(ticket))
+         continue; // group sweep -- don't silently move a rescue-managed stop
 
       double outSL, outTP;
       ResolveModifyStopsForSelectedPosition(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);

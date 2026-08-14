@@ -102,9 +102,13 @@ class BasketPosition {
   /// rather than mirrored here: the app cannot see that ATR, and a mirrored
   /// copy would drift from what the hedge is really submitted with.
   ///
-  /// Null in two cases the UI must distinguish from a real number, which is
-  /// why the EA omits the field rather than sending 0:
-  ///  - the position is EA-managed, so no rescue is offered on it;
+  /// Null when this position cannot be rescued right now, which is why the
+  /// EA omits the field rather than sending 0:
+  ///  - it's EA-managed and not an app-opened tranche leg the EA has opted
+  ///    into adopting (InpRescueAdoptOwnTranche) -- grid, Z VWAP, Envelopes,
+  ///    Trend and Profit Cycle legs are never eligible, opt-in or not;
+  ///  - it's a foreign EA's position and adoption of those isn't opted into
+  ///    (InpRescueAdoptForeignMagic);
   ///  - the EA build predates this field, in which case the arm dialog says
   ///    "the EA's default" instead of inventing a figure.
   final double? rescueSlDistance;
@@ -113,6 +117,15 @@ class BasketPosition {
   /// one owned by a different EA. A foreign EA's position must not be
   /// adopted -- two systems managing one position is how orders fight.
   bool get isHandOpened => !isManaged && magic == 0;
+
+  /// Whether a Rescue Hedge can be armed on THIS position right now.
+  ///
+  /// True for a hand-opened position, a foreign-EA position the EA has
+  /// opted into adopting, or an app-opened tranche leg the EA has opted
+  /// into adopting -- the EA is the single source of truth for all three
+  /// cases via [rescueSlDistance]'s presence, since the app has no way to
+  /// re-derive magic-band membership or InpRescue* input state on its own.
+  bool get isHedgeable => rescueSlDistance != null;
 
   bool get isRunner => tranche == 'C-Runner';
 }

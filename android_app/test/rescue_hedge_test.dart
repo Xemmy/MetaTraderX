@@ -257,6 +257,77 @@ void main() {
     });
   });
 
+  group('BasketPosition.isHedgeable', () {
+    // The EA is the single source of truth for eligibility across all three
+    // adoptable cases (hand-opened, opted-in foreign, opted-in own tranche)
+    // -- the app just reads rescueSlDistance's presence rather than
+    // re-deriving magic-band membership or InpRescue* flag state itself.
+
+    test('an app-opened tranche leg with InpRescueAdoptOwnTranche on is hedgeable', () {
+      final position = BasketPosition.fromJson({
+        'ticket': 10,
+        'orderId': 'o-10',
+        'tranche': 'A-Scalp',
+        'symbol': 'XAUUSD',
+        'floatingPnl': -50.0,
+        'swap': 0.0,
+        'commission': 0.0,
+        'isManaged': true,
+        'magic': 900012,
+        'rescueSlDistance': 15.0,
+      });
+      expect(position.isHedgeable, isTrue);
+    });
+
+    test('a managed position without rescueSlDistance is NOT hedgeable', () {
+      // The default case for every grid/Z-VWAP/Envelopes/Trend/Profit-Cycle
+      // leg, and for a tranche leg when InpRescueAdoptOwnTranche is off.
+      final position = BasketPosition.fromJson({
+        'ticket': 11,
+        'orderId': 'o-11',
+        'tranche': 'Grid-L1',
+        'symbol': 'XAUUSD',
+        'floatingPnl': -30.0,
+        'swap': 0.0,
+        'commission': 0.0,
+        'isManaged': true,
+        'magic': 1400500,
+      });
+      expect(position.isHedgeable, isFalse);
+    });
+
+    test('a hand-opened position is hedgeable (regression guard)', () {
+      final position = BasketPosition.fromJson({
+        'ticket': 12,
+        'orderId': '',
+        'tranche': 'Manual',
+        'symbol': 'XAUUSD',
+        'floatingPnl': -200.0,
+        'swap': -1.5,
+        'commission': -3.0,
+        'isManaged': false,
+        'magic': 0,
+        'rescueSlDistance': 12.5,
+      });
+      expect(position.isHedgeable, isTrue);
+    });
+
+    test("a foreign EA's position without InpRescueAdoptForeignMagic is NOT hedgeable", () {
+      final position = BasketPosition.fromJson({
+        'ticket': 13,
+        'orderId': '',
+        'tranche': 'Manual',
+        'symbol': 'EURUSD',
+        'floatingPnl': 5.0,
+        'swap': 0.0,
+        'commission': 0.0,
+        'isManaged': false,
+        'magic': 555555,
+      });
+      expect(position.isHedgeable, isFalse);
+    });
+  });
+
   group('BasketStatusPayload with unmanaged positions', () {
     BasketStatusPayload parse() => BasketStatusPayload.fromJson({
           'totalFloatingPnl': -40.0,

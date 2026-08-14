@@ -5,10 +5,14 @@ import '../../../core/models/basket_status.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/modify_grid.dart';
 import '../../../core/models/modify_sl_tp.dart';
+import '../../../core/models/rescue_hedge.dart';
+import '../../../core/models/rescue_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
+import 'rescue_arm_dialog.dart';
+import 'rescue_panel.dart';
 import 'sheets/edit_sheet_row.dart';
 import 'sheets/modify_grid_sheet.dart';
 import 'sheets/modify_sl_tp_sheet.dart';
@@ -87,6 +91,13 @@ class PositionGroupCard extends StatelessWidget {
     required this.onScaleIn,
     required this.onResetZone,
     required this.onModifyGrid,
+    required this.rescueForTicket,
+    required this.canHedge,
+    required this.hedgeUnavailableReason,
+    required this.showRescue,
+    required this.enabled,
+    required this.onArmRescue,
+    required this.onEndRescue,
     this.collapseSignal = 0,
   });
 
@@ -119,6 +130,19 @@ class PositionGroupCard extends StatelessWidget {
   final void Function(String symbol, OrderSide side, double volume, double stopLoss) onScaleIn;
   final void Function(String orderId) onResetZone;
   final bool Function(ModifyGridPayload) onModifyGrid;
+
+  /// A tranche leg is EA-managed, so a Rescue affordance is only ever
+  /// offered on one when the EA has opted into adopting its own app-opened
+  /// tranche positions (InpRescueAdoptOwnTranche) -- see
+  /// [BasketPosition.isHedgeable], which this row checks per-position.
+  final RescueEntry? Function(int ticket) rescueForTicket;
+  final bool canHedge;
+  final String hedgeUnavailableReason;
+  final bool showRescue;
+  final bool enabled;
+  final void Function(int ticket, double netTargetMoney, double? hedgeSlDistance, bool deleverage)
+      onArmRescue;
+  final void Function(int ticket, RescueMode mode) onEndRescue;
 
   @override
   Widget build(BuildContext context) {
@@ -381,7 +405,18 @@ class PositionGroupCard extends StatelessWidget {
                 ),
               ),
             for (final position in positions)
-              TranchePositionRow(position: position, onClose: onClose, onModify: onModify),
+              TranchePositionRow(
+                position: position,
+                onClose: onClose,
+                onModify: onModify,
+                rescue: rescueForTicket(position.ticket),
+                canHedge: canHedge,
+                hedgeUnavailableReason: hedgeUnavailableReason,
+                showRescue: showRescue,
+                enabled: enabled,
+                onArmRescue: onArmRescue,
+                onEndRescue: onEndRescue,
+              ),
             if (restingLegs.isNotEmpty) ...[
               const Divider(height: 1),
               Padding(
@@ -597,11 +632,35 @@ class PnlBadge extends StatelessWidget {
 }
 
 class TranchePositionRow extends StatelessWidget {
-  const TranchePositionRow({super.key, required this.position, required this.onClose, required this.onModify});
+  const TranchePositionRow({
+    super.key,
+    required this.position,
+    required this.onClose,
+    required this.onModify,
+    required this.rescue,
+    required this.canHedge,
+    required this.hedgeUnavailableReason,
+    required this.showRescue,
+    required this.enabled,
+    required this.onArmRescue,
+    required this.onEndRescue,
+  });
 
   final BasketPosition position;
   final ValueChanged<int> onClose;
   final bool Function(ModifySlTpPayload) onModify;
+
+  /// Non-null only while a rescue is actively running on THIS tranche leg
+  /// (InpRescueAdoptOwnTranche opted in). See [BasketPosition.isHedgeable]
+  /// for whether arming one is even offered when this is null.
+  final RescueEntry? rescue;
+  final bool canHedge;
+  final String hedgeUnavailableReason;
+  final bool showRescue;
+  final bool enabled;
+  final void Function(int ticket, double netTargetMoney, double? hedgeSlDistance, bool deleverage)
+      onArmRescue;
+  final void Function(int ticket, RescueMode mode) onEndRescue;
 
   @override
   Widget build(BuildContext context) {
@@ -661,6 +720,39 @@ class TranchePositionRow extends StatelessWidget {
                 InfoChip(label: 'comm ${position.commission.toStringAsFixed(2)}'),
               ],
             ),
+            if (rescue != null) ...[
+              const Divider(height: 20),
+              RescuePanel(
+                rescue: rescue!,
+                enabled: enabled,
+                onEnd: (mode) => onEndRescue(position.ticket, mode),
+              ),
+            ] else if (showRescue && position.isHedgeable) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: canHedge
+                    ? OutlinedButton.icon(
+                        onPressed: enabled
+                            ? () => showRescueArmDialog(
+                                  context,
+                                  position: position,
+                                  onArmRescue: onArmRescue,
+                                )
+                            : null,
+                        icon: const Icon(Icons.shield_outlined, size: 16),
+                        label: const Text('Rescue'),
+                      )
+                    : Tooltip(
+                        message: hedgeUnavailableReason,
+                        child: OutlinedButton.icon(
+                          onPressed: null,
+                          icon: const Icon(Icons.shield_outlined, size: 16),
+                          label: const Text('Rescue N/A'),
+                        ),
+                      ),
+              ),
+            ],
           ],
         ),
       ),
