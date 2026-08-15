@@ -1156,12 +1156,13 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
           final ticksBySymbol = Map<String, TickPayload>.from(s.ticksBySymbol);
           ticksBySymbol[tick.symbol] = tick;
           // [AccountSnapshot.latestTick] is read together with [symbolInfo]
-          // by several widgets that assume both describe the EA's own
-          // attached chart symbol (chart_order_overlay, strategy_x_grid_form,
-          // strategy_z_vwap_form) -- only update it when this tick actually
-          // is for that symbol, so a Multi-Symbol Price Streaming
-          // subscription for a different symbol can't silently swap the
-          // price shown against the chart symbol's own specs.
+          // by widgets that assume both describe the EA's own attached
+          // chart symbol (chart_order_overlay, strategy_z_vwap_form --
+          // strategy_x_grid_form moved to the per-symbol [tickForSymbol]/
+          // [symbolInfoForSymbol] lookup instead) -- only update it when
+          // this tick actually is for that symbol, so a Multi-Symbol Price
+          // Streaming subscription for a different symbol can't silently
+          // swap the price shown against the chart symbol's own specs.
           final isChartSymbol = s.symbolInfo != null && s.symbolInfo!.name.toUpperCase() == tick.symbol.toUpperCase();
           return s.copyWith(ticksBySymbol: ticksBySymbol, latestTick: isChartSymbol ? tick : s.latestTick);
         });

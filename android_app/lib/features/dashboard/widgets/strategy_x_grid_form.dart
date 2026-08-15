@@ -50,8 +50,10 @@ const _scalpTrailGiveBackPercent = 40.0;
 /// need a live tick to submit -- the EA resolves market-vs-pending per
 /// level against its own current price at deploy time -- but the
 /// per-level lot size preview needs the live symbol specs (tick
-/// value/size, volume step/min/max), which only exist for the EA's own
-/// attached chart symbol.
+/// value/size, volume step/min/max). Multi-Symbol Price Streaming:
+/// [_syncSymbolSubscription] asks the EA to stream those for whichever
+/// symbol is picked here, same as the Execution tab, so the preview isn't
+/// limited to the EA's own attached chart symbol.
 class StrategyXGridForm extends ConsumerStatefulWidget {
   const StrategyXGridForm({super.key});
 
@@ -93,11 +95,19 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   String? _submitError;
   bool _submitting = false;
 
+  /// Multi-Symbol Price Streaming: the symbol this form has actually asked
+  /// the EA to stream ticks for via [DashboardNotifier.watchSymbol], so
+  /// [_syncSymbolSubscription] knows what to unwatch when [_symbol] changes
+  /// again or this form is disposed. Mirrors command_bar_screen.dart's
+  /// `_watchedSymbol`.
+  String? _watchedSymbol;
+
   @override
   void initState() {
     super.initState();
     final state = ref.read(dashboardProvider);
     _symbol = state.symbolInfo?.name ?? '';
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbolSubscription());
     for (final controller in [
       _rangeStartController,
       _rangeEndController,
@@ -116,6 +126,8 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
 
   @override
   void dispose() {
+    final symbol = _watchedSymbol;
+    if (symbol != null) ref.read(dashboardProvider.notifier).unwatchSymbol(symbol);
     _rangeStartController.dispose();
     _rangeEndController.dispose();
     _gridLevelsController.dispose();
@@ -129,6 +141,25 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     super.dispose();
   }
 
+  /// Multi-Symbol Price Streaming: asks the EA to stream ticks/specs for
+  /// whatever symbol is currently typed, same lifecycle
+  /// command_bar_screen.dart's `_syncSymbolSubscription` uses -- without
+  /// this, a symbol other than the EA's own attached chart symbol (e.g. the
+  /// trader picks BTCUSDm while the chart is on EURUSD) never gets a
+  /// SUBSCRIBE_SYMBOLS request and [_liveMarket]/[_liveSymbolSpecs] never
+  /// see a price for it.
+  void _syncSymbolSubscription() {
+    if (!mounted) return;
+    final typed = _symbol.trim();
+    if (typed.isEmpty || typed == _watchedSymbol) return;
+    final previous = _watchedSymbol;
+    final notifier = ref.read(dashboardProvider.notifier);
+    if (notifier.watchSymbol(typed)) {
+      if (previous != null) notifier.unwatchSymbol(previous);
+      setState(() => _watchedSymbol = typed);
+    }
+  }
+
   int? get _gridLevels => int.tryParse(_gridLevelsController.text.trim());
   double? get _rangeStart => double.tryParse(_rangeStartController.text.trim());
   double? get _rangeEnd => double.tryParse(_rangeEndController.text.trim());
@@ -140,14 +171,16 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   double? get _gridTrailArmPercent => double.tryParse(_gridTrailArmPercentController.text.trim());
   double? get _gridTrailGiveBackPercent => double.tryParse(_gridTrailGiveBackPercentController.text.trim());
 
-  /// Live tick-value/tick-size/volume specs for the typed symbol -- only
-  /// ever available when it matches the EA's own attached chart symbol,
-  /// same limitation as PlaceOrderScreen's points-distance mode.
+  /// Live tick-value/tick-size/volume specs for the typed symbol.
+  /// Multi-Symbol Price Streaming: reads [AccountSnapshot.symbolInfoForSymbol]
+  /// rather than the chart-only [AccountSnapshot.symbolInfo], so this works
+  /// for any symbol [_syncSymbolSubscription] has asked the EA to stream,
+  /// not just the EA's own attached chart symbol.
   ({double tickValue, double tickSize, double lotStep, double minLot, double maxLot})? _liveSymbolSpecs() {
-    final symbolInfo = ref.read(dashboardProvider).symbolInfo;
     final typed = _symbol.trim();
-    if (symbolInfo == null || typed.isEmpty) return null;
-    if (symbolInfo.name.toUpperCase() != typed.toUpperCase()) return null;
+    if (typed.isEmpty) return null;
+    final symbolInfo = ref.read(dashboardProvider).symbolInfoForSymbol(typed);
+    if (symbolInfo == null) return null;
     return (
       tickValue: symbolInfo.tickValue,
       tickSize: symbolInfo.tickSize,
@@ -157,19 +190,20 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     );
   }
 
-  /// Live bid/ask/point/digits for the typed symbol -- same limitation as
-  /// [_liveSymbolSpecs] (and execution_tab.dart's `_liveMarket`): only
-  /// available when it matches the EA's own attached chart symbol. Powers
-  /// the quick-set chips below, which need an actual current price to
-  /// offset from.
+  /// Live bid/ask/point/digits for the typed symbol. Multi-Symbol Price
+  /// Streaming: reads [AccountSnapshot.tickForSymbol]/[symbolInfoForSymbol]
+  /// (same lookup command_bar_screen.dart uses) rather than the chart-only
+  /// [AccountSnapshot.latestTick]/[symbolInfo], so this works for any symbol
+  /// [_syncSymbolSubscription] has asked the EA to stream. Powers the
+  /// quick-set chips below, which need an actual current price to offset
+  /// from.
   ({double bid, double ask, double pipSize, int digits})? _liveMarket() {
-    final state = ref.read(dashboardProvider);
-    final symbolInfo = state.symbolInfo;
-    final tick = state.latestTick;
     final typed = _symbol.trim();
-    if (symbolInfo == null || tick == null || typed.isEmpty) return null;
-    if (symbolInfo.name.toUpperCase() != typed.toUpperCase()) return null;
-    if (tick.symbol.toUpperCase() != typed.toUpperCase()) return null;
+    if (typed.isEmpty) return null;
+    final state = ref.read(dashboardProvider);
+    final symbolInfo = state.symbolInfoForSymbol(typed);
+    final tick = state.tickForSymbol(typed);
+    if (symbolInfo == null || tick == null) return null;
     return (bid: tick.bid, ask: tick.ask, pipSize: symbolInfo.pipSize, digits: symbolInfo.digits);
   }
 
@@ -379,10 +413,13 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
             SymbolSelectorWidget(
               selected: _symbol.isEmpty ? const [] : [_symbol],
               errorText: _symbolError,
-              onSelectionChanged: (symbols) => setState(() {
-                _symbol = symbols.isEmpty ? '' : symbols.first;
-                _symbolError = null;
-              }),
+              onSelectionChanged: (symbols) {
+                setState(() {
+                  _symbol = symbols.isEmpty ? '' : symbols.first;
+                  _symbolError = null;
+                });
+                WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbolSubscription());
+              },
             ),
             const SizedBox(height: 16),
             SegmentedButton<OrderSide>(
@@ -1052,10 +1089,12 @@ class _GridSummaryCard extends StatelessWidget {
 ///
 /// The preset needs two live inputs the app can't synthesize: a tick (for the
 /// price to anchor at) and an ATR reading from the EA's MARKET_REGIME
-/// broadcast (for the spacing and stop distance). Both only exist for the EA's
-/// own attached chart symbol, so rather than silently disabling itself the
-/// button says which one is missing -- a greyed-out control with no reason is
-/// the thing that makes a feature look broken.
+/// broadcast (for the spacing and stop distance). Both need the picked
+/// symbol to actually be streaming -- [_syncSymbolSubscription] requests
+/// that as soon as it's picked, but the EA can take a moment to answer with
+/// the first tick/ATR reading -- so rather than silently disabling itself
+/// the button says which one is missing -- a greyed-out control with no
+/// reason is the thing that makes a feature look broken.
 class _ScalpPresetButton extends StatelessWidget {
   const _ScalpPresetButton({required this.atr, required this.hasMarket, required this.onPressed});
 
@@ -1068,7 +1107,7 @@ class _ScalpPresetButton extends StatelessWidget {
     final theme = Theme.of(context);
     final String? blockedReason;
     if (!hasMarket) {
-      blockedReason = 'Needs a live price for this symbol -- only the EA\'s attached chart symbol has one.';
+      blockedReason = 'Waiting for the EA\'s first live price for this symbol.';
     } else if (atr == null) {
       blockedReason = 'Waiting for the EA\'s first ATR reading for this symbol.';
     } else {
