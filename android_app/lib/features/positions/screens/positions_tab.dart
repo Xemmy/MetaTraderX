@@ -353,6 +353,9 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 groupKey: key,
                 positions: grouped[key] ?? const [],
                 pendingOrders: pendingGrouped[key] ?? const [],
+                symbolInfo: state.symbolInfoForSymbol(
+                  (grouped[key]?.isNotEmpty ?? false) ? grouped[key]!.first.symbol : pendingGrouped[key]!.first.symbol,
+                ),
                 collapseSignal: _collapseGeneration,
                 onClose: notifier.closePosition,
                 onModify: notifier.modifySlTp,

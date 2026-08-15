@@ -628,6 +628,21 @@ release key instead -- out of scope while distributing via GitHub Releases.
   scoped to every leg in that grid/tranche group at once. Leaving a field
   blank means "leave that stop unchanged" -- there's no way to clear an
   existing Stop Loss from this sheet, matching the EA's own refusal to do so.
+- Every `PositionGroupCard` shows a total SL / total TP exposure line under
+  its title, always visible without expanding the card (`_exposureSummary`,
+  `core/utils/group_exposure_calculator.dart`): the money lost if every open
+  position's stop fires and the money gained if every open position's target
+  fires, each split into what's already open and what the group's still-
+  resting pending orders would add if they filled at their current SL/TP. A
+  grid whose legs are all still resting shows a pending-only figure; a group
+  with no SL or TP set anywhere shows "not set" instead of a misleading
+  "$0.00"; the line is omitted entirely until the group's symbol has
+  streamed via `SYMBOL_INFO` (see "Live prices" above) since the money
+  conversion needs that symbol's `tickValue`/`tickSize`. The formula mirrors
+  `grid_modify_calculator.dart`'s `riskUsd` and the bridge's
+  `symbolExposure.ts` exactly -- `(|entry - stop| / tickSize) * tickValue *
+  volume` per leg -- but is scoped to one group's legs rather than a whole
+  symbol, and reports the TP side too, which neither of those does.
 - A group card's header also has a "Scale In" (+) icon whenever the EA
   reports the group's `direction` in `BASKET_STATUS`: it opens a bottom
   sheet fixed to the group's symbol/direction with lots and Stop Loss

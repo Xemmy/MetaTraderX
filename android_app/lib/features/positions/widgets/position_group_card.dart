@@ -7,7 +7,9 @@ import '../../../core/models/modify_grid.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/rescue_hedge.dart';
 import '../../../core/models/rescue_status.dart';
+import '../../../core/models/symbol_info.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/utils/group_exposure_calculator.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
@@ -82,6 +84,7 @@ class PositionGroupCard extends StatelessWidget {
     required this.groupKey,
     required this.positions,
     required this.pendingOrders,
+    required this.symbolInfo,
     required this.onClose,
     required this.onModify,
     required this.runnerIsolationArmed,
@@ -117,6 +120,11 @@ class PositionGroupCard extends StatelessWidget {
 
   /// This group's working orders -- the legs waiting at the broker.
   final List<PendingOrder> pendingOrders;
+
+  /// Tick meta for this group's symbol, needed to turn SL/TP price
+  /// distances into a money exposure total. Null when the symbol hasn't
+  /// streamed yet -- the exposure line is simply omitted in that case.
+  final SymbolInfo? symbolInfo;
 
   final ValueChanged<int> onClose;
   final bool Function(ModifySlTpPayload) onModify;
@@ -229,7 +237,21 @@ class PositionGroupCard extends StatelessWidget {
               if (positions.isNotEmpty) PnlBadge(value: totalPnl, color: pnlColor),
             ],
           ),
-          subtitle: Text(_groupSubtitle(), style: theme.textTheme.bodySmall),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_groupSubtitle(), style: theme.textTheme.bodySmall),
+              if (_exposureSummary() case final summary?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    summary,
+                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  ),
+                ),
+            ],
+          ),
           children: [
             if (isGridGroup)
               Padding(
@@ -444,6 +466,30 @@ class PositionGroupCard extends StatelessWidget {
       if (pendingOrders.isNotEmpty) '${pendingOrders.length} pending',
     ];
     return parts.join(' · ');
+  }
+
+  /// "SL $420.00 · +$180.00 pending   TP $650.00 · +$300.00 pending" -- what
+  /// this group loses if every SL fires and what it gains if every TP fires,
+  /// each split into what's already open and what pending legs would add.
+  /// Null when the symbol's tick meta hasn't streamed yet, or when nothing
+  /// in the group has an SL or TP set at all.
+  String? _exposureSummary() {
+    final info = symbolInfo;
+    if (info == null) return null;
+    final totals = computeGroupExposureTotals(positions: positions, pendingOrders: pendingOrders, symbolInfo: info);
+    if (!totals.hasOpenSl && !totals.hasPendingSl && !totals.hasOpenTp && !totals.hasPendingTp) return null;
+
+    final sl = _exposureClause(totals.hasOpenSl, totals.slOpenUsd, totals.hasPendingSl, totals.slWithPendingUsd);
+    final tp = _exposureClause(totals.hasOpenTp, totals.tpOpenUsd, totals.hasPendingTp, totals.tpWithPendingUsd);
+    return 'SL $sl   TP $tp';
+  }
+
+  String _exposureClause(bool hasOpen, double openUsd, bool hasPending, double withPendingUsd) {
+    if (!hasOpen && !hasPending) return 'not set';
+    if (!hasOpen) return '\$${withPendingUsd.toStringAsFixed(2)} pending';
+    final openText = '\$${openUsd.toStringAsFixed(2)}';
+    if (!hasPending) return openText;
+    return '$openText · +\$${(withPendingUsd - openUsd).toStringAsFixed(2)} pending';
   }
 
   Future<void> _showScaleInSheet(BuildContext context) async {

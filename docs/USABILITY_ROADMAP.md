@@ -25,6 +25,7 @@
 > | 17 — Rescue Hedge on app-opened tranche positions | **done** | `5731ad6` |
 > | 18 — Live prices for every symbol the app needs | **done** | `699ba86` |
 > | 19 — Fix EXECUTE_ORDER.volume risk-%/lots misread (money-safety) | **done** | see below |
+> | 20 — Total SL/TP exposure per position group (open vs. open+pending) | **done** | see below |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **884 Flutter tests, 481 bridge tests**, `flutter analyze` clean,
@@ -1016,6 +1017,42 @@ the real ceiling). This is an EA-only fix requiring a recompile and redeploy to 
 take effect.
 
 `deskcheck.py`'s three known false positives only, `flutter analyze` clean (one pre-existing
+unrelated warning).
+
+---
+
+## Phase 20 — Total SL/TP exposure per position group, open vs. open+pending (app only) — **done**
+
+Request: for a grid deploy (or any tranche strategy) with both filled positions and resting pending
+orders under one shared stop/target scheme, show the total money at risk if every SL fires and the
+total money gained if every TP fires — each computed two ways, open positions only and open +
+pending combined — right on the Positions tab after a trade is placed.
+
+Every field needed was already on the wire and in the Dart models (`BasketPosition`/`PendingOrder`'s
+`sl`/`tp`/`volume`/`openPrice`/`price`, normalized so an unset stop is `null` not `0`) and
+`PositionGroupCard` already receives one group's positions and pending orders together — a group is
+always single-symbol. What didn't exist was the money conversion aggregated per group with an
+open/pending split: the only prior aggregate, the bridge's `SymbolExposureEntry.activeRiskUsd`, is
+per-symbol (not per-group) and SL-only (no TP side).
+
+**Fix**: new pure calculator `core/utils/group_exposure_calculator.dart`
+(`computeGroupExposureTotals`), reusing the same per-leg formula
+`grid_modify_calculator.dart`'s `riskUsd` and the bridge's `symbolExposure.ts` already establish —
+`(|entry - stop| / tickSize) * tickValue * volume` — summed once over open positions and once over
+open + pending. `PositionGroupCard` gained a `SymbolInfo?` param (looked up in `positions_tab.dart`
+via the existing `state.symbolInfoForSymbol(symbol)`, the same lookup Multi-Symbol Price Streaming
+already populates for every open position's symbol) and renders the total always visible in the
+tile's header, not gated behind expansion, e.g. `SL $420.00 · +$180.00 pending   TP $650.00 ·
++$300.00 pending`. A group with no SL/TP set anywhere shows "not set" rather than a misleading
+"$0.00"; the whole line is omitted until the symbol's tick meta has streamed, rather than showing a
+fabricated figure. Rescue-adopted positions use their plain `sl` field like any other leg —
+`rescueSlDistance` is a separate synthetic stop the Rescue Hedge machinery tracks on its own and is
+intentionally not folded into this total.
+
+App-only change, no EA or bridge touch — the money conversion runs entirely client-side from data
+already being broadcast.
+
+5 new tests (`group_exposure_calculator_test.dart`), `flutter analyze` clean (one pre-existing
 unrelated warning).
 
 ---
