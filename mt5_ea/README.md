@@ -421,12 +421,19 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
 
 ## Multi-Timeframe Structure & POI Engine
 
-`MtfStructureAnalyzer.mqh` builds a read-only structural map of the attached chart symbol across
-three timeframes and locates the Points of Interest between them. It places no trades, holds no
-ticket state, contains no `OrderSend`/`MqlTradeRequest`, and — unlike `MarketRegimeAnalyzer.mqh`,
-whose verdict gates `DEPLOY_STRATEGY_X` — **no guard on either side of the bridge reads its
-output**. Its `Update()` call sits outside `OnTick`'s `g_AutoStrategyActive` block on purpose: that
-gate stops autonomous *entries*, and this triggers none.
+`MtfStructureAnalyzer.mqh` builds a read-only structural map of a symbol across three timeframes
+and locates the Points of Interest between them. It places no trades, holds no ticket state,
+contains no `OrderSend`/`MqlTradeRequest`, and — unlike `MarketRegimeAnalyzer.mqh`, whose verdict
+gates `DEPLOY_STRATEGY_X` — **no guard on either side of the bridge reads its output**. Its
+`Update()` call sits outside `OnTick`'s `g_AutoStrategyActive` block on purpose: that gate stops
+autonomous *entries*, and this triggers none.
+
+The periodic broadcast always reports on the EA's own attached chart symbol — that's what the
+bridge caches per account and replays on connect. An on-demand `REQUEST_STRUCTURE_ANALYSIS` can
+target any symbol the broker carries: the app's Structure Map screen lets the trader pick one the
+same way `SymbolSelectorWidget` picks one for an order, and the EA `SymbolSelect`s it into Market
+Watch before reading its history, the same way `HandleSubscribeSymbols` already does for tick data.
+Those on-demand readings are relayed live and never cached.
 
 ### Timeframe presets
 

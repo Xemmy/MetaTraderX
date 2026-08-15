@@ -7,6 +7,7 @@ import '../../../core/models/mtf_structure.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../widgets/status_pill.dart';
+import '../../../widgets/symbol_selector_widget.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../providers/chart_trading_provider.dart';
 import '../state/structure_notes.dart';
@@ -15,9 +16,9 @@ import '../state/structure_notes.dart';
 /// tab.
 ///
 /// **Read-only by construction.** The only messages it can send are the two
-/// analysis reads (GET_STRUCTURE_SNAPSHOT on open, REQUEST_STRUCTURE_ANALYSIS
-/// on Re-run); there is no path from this screen to an order, and nothing
-/// here writes to the chart order draft.
+/// analysis reads (GET_STRUCTURE_SNAPSHOT on open/symbol change,
+/// REQUEST_STRUCTURE_ANALYSIS on Re-run); there is no path from this screen
+/// to an order, and nothing here writes to the chart order draft.
 ///
 /// That is a deliberate departure from the neighbouring
 /// SmartAnalysisPanel, whose Auto-Grid Suggestion chip *does* pre-fill a
@@ -31,6 +32,18 @@ import '../state/structure_notes.dart';
 /// missing reading renders as an explicit waiting state; a session the EA
 /// could not measure renders as unavailable; a stale reading is labelled
 /// with its age rather than shown as current.
+///
+/// **The trader picks the pair.** The symbol selector below re-uses
+/// [SymbolSelectorWidget] -- the same broker-verified picker every order
+/// form uses -- rather than free text, so a re-run always names a symbol the
+/// EA's `SymbolSelect` can actually resolve. Picking a symbol is free, same
+/// as picking a preset: it fires only the cache-answered
+/// GET_STRUCTURE_SNAPSHOT, never REQUEST_STRUCTURE_ANALYSIS, so a trader
+/// browsing pairs costs the EA nothing until they explicitly tap Re-run.
+/// Sections only ever render a reading whose `symbol` matches the current
+/// selection -- a periodic broadcast for the EA's own chart symbol arriving
+/// while a different pair is selected must never be mistaken for that
+/// pair's map.
 class StructureMapScreen extends ConsumerStatefulWidget {
   const StructureMapScreen({super.key});
 
@@ -46,6 +59,13 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
 
   StructurePreset _selectedPreset = StructurePreset.swing;
 
+  /// The symbol this screen is about, chosen through [SymbolSelectorWidget].
+  /// Seeded from the latest reading (if any) or the account's reported
+  /// symbol so the screen is useful before the trader ever touches the
+  /// picker, but from then on it answers only to their selection -- never
+  /// silently re-derived from whatever the EA happens to broadcast next.
+  String? _selectedSymbol;
+
   /// The requestId of the re-run currently in flight, or null when idle.
   /// Arriving broadcasts are matched against it so the EA's periodic
   /// broadcast -- or a late answer to a request the trader already
@@ -57,6 +77,7 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
   @override
   void initState() {
     super.initState();
+    _selectedSymbol = _initialSymbol();
     // Deferred: the first frame hasn't been built yet, and requesting during
     // initState would touch the notifier mid-build.
     WidgetsBinding.instance.addPostFrameCallback((_) => _requestSnapshot());
@@ -69,23 +90,42 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
   }
 
   void _requestSnapshot() {
-    final symbol = _symbol();
+    final symbol = _selectedSymbol;
     if (symbol == null) return;
     ref.read(dashboardProvider.notifier).requestStructureSnapshot(symbol);
   }
 
-  /// The symbol this screen is about. Taken from the reading itself rather
-  /// than from any app-side selection: the EA analyzes only its own attached
-  /// chart symbol, so that reading *is* the answer to "which symbol?". Falls
-  /// back to the account's reported symbol before the first map lands.
-  String? _symbol() {
+  /// The symbol the picker starts on, before the trader has touched it:
+  /// whatever the EA already reported (its own chart symbol, via the last
+  /// reading) or, failing that, the account's reported symbol. Never a
+  /// guess -- just the best available default for a control the trader is
+  /// always free to change.
+  String? _initialSymbol() {
     final map = ref.read(mtfStructureProvider);
     if (map != null && map.symbol.isNotEmpty) return map.symbol;
     return ref.read(dashboardProvider).symbolInfo?.name;
   }
 
+  /// Picking a symbol is free, same as picking a preset: it only refreshes
+  /// from the bridge's cache (which will usually answer "unavailable" for
+  /// anything but the EA's own chart symbol) and abandons whatever re-run
+  /// was in flight for the symbol just left behind -- that answer, if it
+  /// ever arrives, is no longer about the pair on screen.
+  void _onSymbolChanged(List<String> selection) {
+    final symbol = selection.isEmpty ? null : selection.first;
+    if (symbol == _selectedSymbol) return;
+
+    _rerunTimeout_?.cancel();
+    setState(() {
+      _selectedSymbol = symbol;
+      _pendingRequestId = null;
+      _rerunError = null;
+    });
+    _requestSnapshot();
+  }
+
   void _rerun() {
-    final symbol = _symbol();
+    final symbol = _selectedSymbol;
     if (symbol == null) return;
 
     final requestId = ref.read(dashboardProvider.notifier).requestStructureAnalysis(symbol, _selectedPreset);
@@ -138,13 +178,28 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
     final snapshot = ref.watch(structureSnapshotProvider);
     _settleIfMatching(map);
 
+    final selected = _selectedSymbol;
+    // Guarded by symbol, not just presence: the EA's own periodic broadcast
+    // (or a snapshot reply for a symbol the trader has since moved away
+    // from) must never be rendered as if it were about the selected pair --
+    // that would be the exact fabrication this screen's "real data only"
+    // rule exists to prevent.
+    final matchedMap = (map != null && selected != null && _symbolsMatch(map.symbol, selected)) ? map : null;
+    final matchedSnapshot =
+        (snapshot != null && selected != null && _symbolsMatch(snapshot.symbol, selected)) ? snapshot : null;
+
     return Scaffold(
       appBar: AppBar(title: const Text('Structure Map')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            _Header(map: map, snapshot: snapshot),
+            _Header(
+              selectedSymbol: selected,
+              map: matchedMap,
+              snapshot: matchedSnapshot,
+              onSymbolChanged: _onSymbolChanged,
+            ),
             const SizedBox(height: 12),
             _TimeframeControl(
               selected: _selectedPreset,
@@ -154,10 +209,10 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
               onRerun: _rerun,
             ),
             const SizedBox(height: 16),
-            if (map == null)
-              _EmptyState(snapshot: snapshot)
+            if (matchedMap == null)
+              _EmptyState(symbol: selected, snapshot: matchedSnapshot)
             else
-              ..._sections(context, map),
+              ..._sections(context, matchedMap),
             const SizedBox(height: 16),
             const _AdvisoryCaption(),
             const SizedBox(height: 24),
@@ -219,11 +274,22 @@ String _price(MtfStructureMap map, double? value) {
 
 String _pips(double? value) => value == null ? '—' : '${value.toStringAsFixed(1)} pips';
 
-class _Header extends StatelessWidget {
-  const _Header({required this.map, required this.snapshot});
+/// Case-insensitive on purpose, matching vps_bridge/src/analysis/
+/// structureSnapshot.ts's helper of the same name: broker suffixes
+/// ("XAUUSDm") are case-sensitive on the wire, but comparing a symbol
+/// against itself for display purposes carries none of that risk.
+bool _symbolsMatch(String a, String b) => a.trim().toUpperCase() == b.trim().toUpperCase();
 
+class _Header extends StatelessWidget {
+  const _Header({required this.selectedSymbol, required this.map, required this.snapshot, required this.onSymbolChanged});
+
+  /// The symbol the trader picked. [map] and [snapshot], when non-null, are
+  /// always readings *for this symbol* -- the screen filters out anything
+  /// else before it ever reaches here.
+  final String? selectedSymbol;
   final MtfStructureMap? map;
   final MtfStructureSnapshot? snapshot;
+  final ValueChanged<List<String>> onSymbolChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -237,14 +303,19 @@ class _Header extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: Text(
-                    current == null || current.symbol.isEmpty ? 'No symbol yet' : current.symbol,
-                    style: theme.textTheme.titleMedium,
+                  child: SymbolSelectorWidget(
+                    selected: selectedSymbol == null ? const [] : [selectedSymbol!],
+                    onSelectionChanged: onSymbolChanged,
+                    label: 'Symbol',
                   ),
                 ),
-                if (current != null && current.isStale) StatusPill(label: 'Stale', accent: context.tokens.negative),
+                if (current != null && current.isStale) ...[
+                  const SizedBox(width: 8),
+                  StatusPill(label: 'Stale', accent: context.tokens.negative),
+                ],
               ],
             ),
             if (current != null) ...[
@@ -359,13 +430,17 @@ class _TimeframeControl extends StatelessWidget {
 }
 
 class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.snapshot});
+  const _EmptyState({required this.symbol, required this.snapshot});
 
+  /// The selected symbol, so the hint below can point the trader at the
+  /// Re-run button by name instead of a generic "nothing is shown".
+  final String? symbol;
   final MtfStructureSnapshot? snapshot;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final selected = symbol;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -377,13 +452,17 @@ class _EmptyState extends StatelessWidget {
             Text(
               snapshot?.message.isNotEmpty == true
                   ? snapshot!.message
-                  : 'The EA broadcasts a structural map on its own schedule. '
-                      'Nothing is shown until a real reading arrives.',
+                  : selected == null
+                      ? 'The EA broadcasts a structural map on its own schedule. '
+                          'Nothing is shown until a real reading arrives.'
+                      : 'No cached reading for $selected yet.',
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
             Text(
-              'The EA analyses only the chart it is attached to, so the map is always for that symbol.',
+              selected == null
+                  ? 'Pick a symbol above, then tap Re-run to ask the EA for a live reading.'
+                  : 'Tap Re-run below to ask the EA for a live reading of $selected.',
               style: theme.textTheme.bodySmall,
             ),
           ],

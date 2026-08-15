@@ -3,11 +3,23 @@
 //|                                          Trade Manager Ecosystem  |
 //+------------------------------------------------------------------+
 //
-// Multi-Timeframe Structure & POI Engine: builds a structural map of the
-// EA's attached chart symbol across three timeframes -- a macro corridor, a
-// swing range, and an intraday session window -- and locates the Points of
-// Interest between them (session sweep extremes, the mid-range equilibrium,
-// and the higher-timeframe support/resistance boundaries).
+// Multi-Timeframe Structure & POI Engine: builds a structural map of a
+// symbol across three timeframes -- a macro corridor, a swing range, and an
+// intraday session window -- and locates the Points of Interest between
+// them (session sweep extremes, the mid-range equilibrium, and the
+// higher-timeframe support/resistance boundaries).
+//
+// The periodic broadcast (Update(), every InpMtfBroadcastSeconds or new
+// entry-TF bar) always reports on the EA's own attached chart symbol -- that
+// is what the bridge caches per account and replays to newly connecting
+// clients. On-demand runs (RunOnDemand(), driven by the app's
+// REQUEST_STRUCTURE_ANALYSIS) can target any symbol the broker carries: the
+// trader picks a pair in the Structure Map screen the same way
+// SymbolSelectorWidget picks one for an order, and the EA SymbolSelect's it
+// into Market Watch before reading its history, exactly like
+// HandleSubscribeSymbols already does for tick data. Those on-demand
+// readings are relayed live and never cached (see wsServer.ts's
+// lastMtfStructureByAccount).
 //
 // READ-ONLY. This file places no trades and holds no ticket state. It
 // contains no OrderSend/OrderSendAsync/PositionClose call and no
@@ -305,11 +317,14 @@ private:
    bool     m_ready;
    bool     m_historyWarned;        // one-shot "series still downloading" log
 
-   // Lazily created ATR handles, keyed by timeframe. The ATR timeframe is
-   // not fixed once presets exist, so handles cannot all be built in Init;
-   // this is the same shape as BridgeEA.mq5's per-symbol
-   // GetOrCreateATRHandle cache. At most five distinct timeframes across
-   // every preset, so it stays tiny and bounded.
+   // Lazily created ATR handles, keyed by (symbol, timeframe). On-demand
+   // re-runs can target a symbol other than the chart's own (see
+   // RunOnDemand), so the timeframe alone is no longer a unique key -- two
+   // symbols sharing a timeframe must not share a handle, or one's ATR
+   // would silently answer for the other. At most a handful of distinct
+   // pairs accumulate across a session, so this stays tiny and bounded the
+   // same way the single-symbol cache did.
+   string          m_atrSymbols[];
    ENUM_TIMEFRAMES m_atrTimeframes[];
    int             m_atrHandles[];
 
@@ -327,6 +342,7 @@ public:
    void Init(string symbol)
    {
       m_symbol = symbol;
+      ArrayResize(m_atrSymbols, 0);
       ArrayResize(m_atrTimeframes, 0);
       ArrayResize(m_atrHandles, 0);
       m_lastBarTime   = 0;
@@ -352,6 +368,7 @@ public:
       for(int i = 0; i < ArraySize(m_atrHandles); i++)
          if(m_atrHandles[i] != INVALID_HANDLE)
             IndicatorRelease(m_atrHandles[i]);
+      ArrayResize(m_atrSymbols, 0);
       ArrayResize(m_atrTimeframes, 0);
       ArrayResize(m_atrHandles, 0);
       m_ready = false;
@@ -389,7 +406,7 @@ public:
          return false;
 
       MtfStructure s;
-      if(!Evaluate(s, InpMtfDefaultPreset))
+      if(!Evaluate(s, m_symbol, InpMtfDefaultPreset))
          return false;
 
       // Stamped only once a reading was actually produced -- a history
@@ -399,7 +416,7 @@ public:
       m_lastBroadcastTime = now;
       m_lastBarTime       = newBar ? barTime : iTime(m_symbol, entryTf, 0);
 
-      BroadcastStructure(s, "", false);
+      BroadcastStructure(s, m_symbol, "", false);
       return true;
    }
 
@@ -407,11 +424,22 @@ public:
    // BridgeEA.mq5's dispatch). Read-only like everything else here: it
    // answers with one MTF_STRUCTURE broadcast and nothing more.
    //
+   // [symbol] lets the trader inspect any instrument the broker carries, not
+   // only the chart this EA is attached to -- the app's picker sends the
+   // broker's own spelling verbatim (see SymbolSelectorWidget), same
+   // contract EXECUTE_ORDER and SUBSCRIBE_SYMBOLS already rely on. Empty
+   // means "the chart's own symbol", matching every caller before this
+   // parameter existed. A symbol the terminal doesn't know is rejected via
+   // SymbolSelect rather than evaluated against whatever stale/absent data
+   // happens to be cached for it -- same stance HandleSubscribeSymbols
+   // takes.
+   //
    // Deliberately does NOT touch m_lastBroadcastTime/m_lastBarTime. The
    // periodic default-preset broadcast is what the bridge caches and replays
-   // to newly connecting clients, and one trader inspecting SCALP for a
-   // moment must not delay or displace that.
-   void RunOnDemand(ENUM_MTF_PRESET preset, string requestId)
+   // to newly connecting clients, and one trader inspecting SCALP -- or a
+   // different symbol entirely -- for a moment must not delay or displace
+   // that.
+   void RunOnDemand(string symbol, ENUM_MTF_PRESET preset, string requestId)
    {
       if(!InpMtfEnabled || !m_ready)
       {
@@ -419,10 +447,19 @@ public:
          return;
       }
 
+      string target = (StringLen(symbol) == 0) ? m_symbol : symbol;
+      if(target != m_symbol && !SymbolSelect(target, true))
+      {
+         PrintFormat("BridgeEA: MTF Structure re-run rejected -- unknown symbol %s", target);
+         return;
+      }
+
       // Rate-limit before touching any history. This request arrives on the
       // socket-poll path, so without the gate a client holding the button
       // down could drive repeated D1 CopyRates calls straight through the
-      // EA's tick budget.
+      // EA's tick budget. Shared across every symbol on purpose -- it is a
+      // tick-budget guard on the on-demand channel itself, not a per-symbol
+      // allowance.
       datetime now = TimeCurrent();
       int minGap = (InpMtfMinManualIntervalSeconds > 0) ? InpMtfMinManualIntervalSeconds : 0;
       if(m_lastManualRunTime != 0 && (now - m_lastManualRunTime) < minGap)
@@ -433,20 +470,22 @@ public:
       }
 
       MtfStructure s;
-      if(!Evaluate(s, preset))
+      if(!Evaluate(s, target, preset))
       {
-         EALog(StringFormat("BridgeEA: MTF Structure re-run for preset %s produced no reading (history may still be downloading)",
-                            MtfPresetToString(preset)));
+         EALog(StringFormat("BridgeEA: MTF Structure re-run for %s preset %s produced no reading (history may still be downloading)",
+                            target, MtfPresetToString(preset)));
          return;
       }
 
       m_lastManualRunTime = now;
-      BroadcastStructure(s, requestId, true);
+      BroadcastStructure(s, target, requestId, true);
    }
 
    // Exposed independently of the new-bar gate so a caller (or a future
    // unit-style harness) can pull a reading on demand for any preset.
-   bool Evaluate(MtfStructure &out, ENUM_MTF_PRESET preset)
+   // [symbol] must already be known to the terminal (RunOnDemand's
+   // SymbolSelect, or m_symbol which Init already verified).
+   bool Evaluate(MtfStructure &out, string symbol, ENUM_MTF_PRESET preset)
    {
       if(!m_ready)
          return false;
@@ -455,17 +494,17 @@ public:
       MtfResolvePreset(preset, out.macroTf, out.swingTf, out.entryTf);
 
       double macroLastClose, swingLastClose;
-      if(!CopyCorridor(out.macroTf, InpMtfMacroBars, out.macroHigh, out.macroLow, macroLastClose))
+      if(!CopyCorridor(symbol, out.macroTf, InpMtfMacroBars, out.macroHigh, out.macroLow, macroLastClose))
          return false;
-      if(!CopyCorridor(out.swingTf, InpMtfSwingBars, out.swingHigh, out.swingLow, swingLastClose))
-         return false;
-
-      if(!ReadAtr(out.macroTf, out.macroAtr))
-         return false;
-      if(!ReadAtr(out.swingTf, out.swingAtr))
+      if(!CopyCorridor(symbol, out.swingTf, InpMtfSwingBars, out.swingHigh, out.swingLow, swingLastClose))
          return false;
 
-      double pip = PipSize(m_symbol);
+      if(!ReadAtr(symbol, out.macroTf, out.macroAtr))
+         return false;
+      if(!ReadAtr(symbol, out.swingTf, out.swingAtr))
+         return false;
+
+      double pip = PipSize(symbol);
       if(pip <= 0)
          return false;
 
@@ -487,7 +526,7 @@ public:
       ResolveAsianSession(out.serverGmtOffsetMinutes, sessionStart, sessionEnd);
       out.asianComplete = (TimeCurrent() >= sessionEnd);
 
-      out.asianValid = ScanSessionExtremes(out.entryTf, sessionStart, sessionEnd,
+      out.asianValid = ScanSessionExtremes(symbol, out.entryTf, sessionStart, sessionEnd,
                                            out.asianHigh, out.asianLow, out.asianBars);
       out.asianRangePips = out.asianValid ? (out.asianHigh - out.asianLow) / pip : 0.0;
 
@@ -495,12 +534,12 @@ public:
       // levels -- the app renders the absence rather than a price of 0.
       double sweepBuffer = InpMtfSweepBufferPips * pip;
       out.entryBias = out.asianValid
-                      ? (DetectSweepRevert(out.entryTf, out.asianHigh, out.asianLow, sweepBuffer)
+                      ? (DetectSweepRevert(symbol, out.entryTf, out.asianHigh, out.asianLow, sweepBuffer)
                          ? MTF_ENTRY_SWEEP_REVERT : MTF_ENTRY_NEUTRAL)
                       : MTF_ENTRY_UNKNOWN;
 
-      double bid = SymbolInfoDouble(m_symbol, SYMBOL_BID);
-      double ask = SymbolInfoDouble(m_symbol, SYMBOL_ASK);
+      double bid = SymbolInfoDouble(symbol, SYMBOL_BID);
+      double ask = SymbolInfoDouble(symbol, SYMBOL_ASK);
       if(bid <= 0 || ask <= 0)
          return false;
       out.midPrice = (bid + ask) / 2.0;
@@ -516,24 +555,27 @@ private:
    // calls when three quantities come out of the same window. start=1 skips
    // the still-forming bar: a partial candle would make the corridor jitter
    // on every tick.
-   bool CopyCorridor(ENUM_TIMEFRAMES tf, int bars, double &highOut, double &lowOut, double &lastCloseOut)
+   bool CopyCorridor(string symbol, ENUM_TIMEFRAMES tf, int bars, double &highOut, double &lowOut, double &lastCloseOut)
    {
       if(bars < 2)
          bars = 2;
 
       MqlRates rates[];
       ArraySetAsSeries(rates, true);
-      int copied = CopyRates(m_symbol, tf, 1, bars, rates);
+      int copied = CopyRates(symbol, tf, 1, bars, rates);
       if(copied < bars)
       {
-         WarnHistoryOnce(tf, copied);
+         WarnHistoryOnce(symbol, tf, copied);
          return false;
       }
 
       // Re-arm the one-shot warning: the series is healthy again, so a
       // later stall (symbol removed from Market Watch, history purged)
       // should be reported rather than swallowed by a latch set hours ago.
-      m_historyWarned = false;
+      // Scoped to the chart's own symbol -- an on-demand run against a
+      // different symbol has no business touching this latch.
+      if(symbol == m_symbol)
+         m_historyWarned = false;
 
       highOut = rates[0].high;
       lowOut  = rates[0].low;
@@ -546,9 +588,9 @@ private:
       return (highOut > lowOut);
    }
 
-   bool ReadAtr(ENUM_TIMEFRAMES tf, double &atrOut)
+   bool ReadAtr(string symbol, ENUM_TIMEFRAMES tf, double &atrOut)
    {
-      int handle = GetOrCreateAtrHandle(tf);
+      int handle = GetOrCreateAtrHandle(symbol, tf);
       if(handle == INVALID_HANDLE)
          return false;
 
@@ -561,38 +603,49 @@ private:
       return true;
    }
 
-   int GetOrCreateAtrHandle(ENUM_TIMEFRAMES tf)
+   int GetOrCreateAtrHandle(string symbol, ENUM_TIMEFRAMES tf)
    {
       for(int i = 0; i < ArraySize(m_atrTimeframes); i++)
-         if(m_atrTimeframes[i] == tf)
+         if(m_atrTimeframes[i] == tf && m_atrSymbols[i] == symbol)
             return m_atrHandles[i];
 
-      int handle = iATR(m_symbol, tf, InpMtfAtrPeriod);
+      int handle = iATR(symbol, tf, InpMtfAtrPeriod);
       if(handle == INVALID_HANDLE)
       {
          PrintFormat("MtfStructureAnalyzer: iATR handle creation failed for %s %s, err=%d",
-                     m_symbol, MtfTimeframeToString(tf), GetLastError());
+                     symbol, MtfTimeframeToString(tf), GetLastError());
          return INVALID_HANDLE;
       }
 
       int n = ArraySize(m_atrTimeframes);
+      ArrayResize(m_atrSymbols, n + 1);
       ArrayResize(m_atrTimeframes, n + 1);
       ArrayResize(m_atrHandles, n + 1);
+      m_atrSymbols[n]    = symbol;
       m_atrTimeframes[n] = tf;
       m_atrHandles[n]    = handle;
       return handle;
    }
 
-   // Logged once rather than per tick: a symbol whose D1 series hasn't been
-   // downloaded yet would otherwise fill the Experts tab while the terminal
-   // fetches it in the background.
-   void WarnHistoryOnce(ENUM_TIMEFRAMES tf, int copied)
+   // Logged once per attach for the chart's own symbol, same as before --
+   // rather than per tick, a symbol whose D1 series hasn't been downloaded
+   // yet would otherwise fill the Experts tab while the terminal fetches it
+   // in the background. An on-demand run against a DIFFERENT symbol logs
+   // every time instead: it is already rate-limited to at most one attempt
+   // per InpMtfMinManualIntervalSeconds, and a trader who just picked that
+   // symbol is actively waiting on the answer, not watching a background
+   // stream.
+   void WarnHistoryOnce(string symbol, ENUM_TIMEFRAMES tf, int copied)
    {
-      if(m_historyWarned)
-         return;
-      m_historyWarned = true;
+      bool chartSymbol = (symbol == m_symbol);
+      if(chartSymbol)
+      {
+         if(m_historyWarned)
+            return;
+         m_historyWarned = true;
+      }
       EALog(StringFormat("BridgeEA: MTF Structure waiting on %s %s history (copied %d, err=%d) -- will retry",
-                         m_symbol, MtfTimeframeToString(tf), copied, GetLastError()));
+                         symbol, MtfTimeframeToString(tf), copied, GetLastError()));
    }
 
    //--- session -------------------------------------------------------------
@@ -647,7 +700,7 @@ private:
    // minimum scales with the timeframe rather than being a flat bar count,
    // or an M1 session with a few gaps would sail past a threshold calibrated
    // for M15.
-   bool ScanSessionExtremes(ENUM_TIMEFRAMES tf, datetime start, datetime end,
+   bool ScanSessionExtremes(string symbol, ENUM_TIMEFRAMES tf, datetime start, datetime end,
                             double &highOut, double &lowOut, int &barsOut)
    {
       highOut = 0.0;
@@ -657,8 +710,8 @@ private:
       if(end <= start)
          return false;
 
-      int startShift = iBarShift(m_symbol, tf, start, false);
-      int endShift   = iBarShift(m_symbol, tf, end,   false);
+      int startShift = iBarShift(symbol, tf, start, false);
+      int endShift   = iBarShift(symbol, tf, end,   false);
       if(startShift < 0 || endShift < 0 || startShift < endShift)
          return false;
 
@@ -670,7 +723,7 @@ private:
 
       MqlRates rates[];
       ArraySetAsSeries(rates, true);
-      int copied = CopyRates(m_symbol, tf, endShift, count, rates);
+      int copied = CopyRates(symbol, tf, endShift, count, rates);
       if(copied <= 0)
          return false;
 
@@ -704,13 +757,13 @@ private:
    // lookback pierced the buffered extreme, and a LATER bar closed back
    // inside the session range. Requiring the revert to follow the pierce is
    // what separates an exhaustion tell from an ordinary breakout.
-   bool DetectSweepRevert(ENUM_TIMEFRAMES tf, double asianHigh, double asianLow, double buffer)
+   bool DetectSweepRevert(string symbol, ENUM_TIMEFRAMES tf, double asianHigh, double asianLow, double buffer)
    {
       int bars = (InpMtfSweepLookbackBars > 1) ? InpMtfSweepLookbackBars : 2;
 
       MqlRates rates[];
       ArraySetAsSeries(rates, true);
-      int copied = CopyRates(m_symbol, tf, 1, bars, rates);
+      int copied = CopyRates(symbol, tf, 1, bars, rates);
       if(copied <= 1)
          return false;
 
@@ -775,9 +828,9 @@ private:
 
    //--- wire ----------------------------------------------------------------
 
-   void BroadcastStructure(const MtfStructure &s, string requestId, bool onDemand)
+   void BroadcastStructure(const MtfStructure &s, string symbol, string requestId, bool onDemand)
    {
-      int digits = (int)SymbolInfoInteger(m_symbol, SYMBOL_DIGITS);
+      int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
 
       string pois = "[";
       for(int i = 0; i < s.poiCount; i++)
@@ -804,7 +857,7 @@ private:
          "\"asianHigh\":%s,\"asianLow\":%s,\"asianRangePips\":%s,\"asianBars\":%d,"
          "\"asianStartHourGmt\":%d,\"asianEndHourGmt\":%d,\"serverGmtOffsetMinutes\":%d,"
          "\"midPrice\":%s,\"poiCount\":%d,\"pois\":%s,\"timestamp\":%d}",
-         JsonEscape(m_symbol), MtfPresetToString(s.preset),
+         JsonEscape(symbol), MtfPresetToString(s.preset),
          MtfTimeframeToString(s.macroTf), MtfTimeframeToString(s.swingTf), MtfTimeframeToString(s.entryTf),
          JsonEscape(requestId), onDemand ? "true" : "false",
          MtfMacroBiasToString(s.macroBias), MtfSwingBiasToString(s.swingBias), MtfEntryBiasToString(s.entryBias),
@@ -819,8 +872,8 @@ private:
          DoubleToString(s.midPrice, digits), s.poiCount, pois, EpochMillis());
 
       SendLine(BuildEnvelope("MTF_STRUCTURE", payload));
-      EALog(StringFormat("BridgeEA: MTF Structure [%s %s/%s/%s] -> %s / %s / %s, %d POI(s), Asian %s (%d bars), offset %+d min%s",
-                         MtfPresetToString(s.preset),
+      EALog(StringFormat("BridgeEA: MTF Structure %s [%s %s/%s/%s] -> %s / %s / %s, %d POI(s), Asian %s (%d bars), offset %+d min%s",
+                         symbol, MtfPresetToString(s.preset),
                          MtfTimeframeToString(s.macroTf), MtfTimeframeToString(s.swingTf), MtfTimeframeToString(s.entryTf),
                          MtfMacroBiasToString(s.macroBias), MtfSwingBiasToString(s.swingBias), MtfEntryBiasToString(s.entryBias),
                          s.poiCount, s.asianValid ? "valid" : "unavailable", s.asianBars,

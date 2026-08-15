@@ -102,6 +102,43 @@ void main() {
     expect(find.textContaining('not connected'), findsNothing);
   });
 
+  testWidgets('lets the trader pick a symbol without firing a re-run', (tester) async {
+    // Selecting is free; only Re-run costs the EA anything -- same contract
+    // as the preset chips above, now extended to the symbol picker.
+    await tester.pumpWidget(screen());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('symbol-selector-field')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('symbol-picker-search')), 'EURUSD');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('symbol-manual-entry')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Analysing…'), findsNothing);
+    expect(find.textContaining('not connected'), findsNothing);
+  });
+
+  testWidgets('a periodic broadcast for a different symbol is not shown as the selected pair', (tester) async {
+    await tester.pumpWidget(screen());
+    await tester.pumpAndSettle();
+    expect(find.text('D1 — Macro Baseline'), findsOneWidget);
+
+    // The EA's own chart symbol keeps broadcasting periodically regardless
+    // of what the trader has selected in the app.
+    emitBroadcast(MtfStructureMap.fromJson(broadcast(overrides: {
+      'symbol': 'EURUSD',
+      'macroBias': 'EXPANSION',
+      'onDemand': false,
+      'requestId': '',
+    })));
+    await tester.pumpAndSettle();
+
+    expect(find.text('D1 — Macro Baseline'), findsNothing);
+    expect(find.text('Expansion'), findsNothing);
+    expect(find.textContaining('No cached reading for XAUUSD'), findsOneWidget);
+  });
+
   testWidgets('an unrelated periodic broadcast does not disturb the idle button', (tester) async {
     await tester.pumpWidget(screen());
     await tester.pumpAndSettle();

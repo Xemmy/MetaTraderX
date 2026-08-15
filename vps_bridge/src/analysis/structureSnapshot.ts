@@ -22,11 +22,17 @@ export interface StructureSnapshotInput {
  *
  * Three things it deliberately does NOT do:
  *
- *   1. It never answers with another symbol's levels. The EA reports only on
- *      its attached chart symbol, so a request for anything else legitimately
- *      has no data -- exactly the stance recommendStrategy takes, and for the
- *      same reason: a structural map is only meaningful for the instrument it
- *      was measured on.
+ *   1. It never answers with another symbol's levels. This cache only ever
+ *      holds the EA's *periodic* reading of its own attached chart symbol
+ *      (see wsServer.ts's lastMtfStructureByAccount) -- an on-demand
+ *      REQUEST_STRUCTURE_ANALYSIS reading for a different pair, which the app
+ *      can request via the Structure Map screen's symbol picker, is relayed
+ *      live and never lands here. So a GET_STRUCTURE_SNAPSHOT for anything
+ *      but the chart symbol legitimately has no cached data -- exactly the
+ *      stance recommendStrategy takes, and for the same reason: a structural
+ *      map is only meaningful for the instrument it was measured on. The app
+ *      still gets a live one, just via the on-demand channel instead of this
+ *      cache.
  *   2. It never fabricates a level. When a reading is missing, or the Asian
  *      window was too thin to trust (`asianValid: false`), the corresponding
  *      fields come back null and `pois` comes back empty, so the app renders
@@ -121,8 +127,8 @@ function unavailable(requestedSymbol: string, structure?: MtfStructurePayload): 
     midPrice: null,
     pois: [],
     message: structure
-      ? `No structural map for ${requestedSymbol} yet -- the EA is reporting on ${structure.symbol}. ` +
-        "Attach it to a chart for this symbol to get a reading."
+      ? `No cached structural map for ${requestedSymbol} yet -- the EA's periodic reading is for ${structure.symbol}. ` +
+        "Re-run the analysis for this symbol from the Structure Map screen to request a live one."
       : "Waiting for the first structural reading from MT5 -- no map yet.",
     asOfMs: null,
     ageMs: null,

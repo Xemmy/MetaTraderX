@@ -2075,15 +2075,26 @@ void HandleSetGlobalBreakeven(const string &payloadJson)
 //+------------------------------------------------------------------+
 //| Multi-Timeframe Structure & POI Engine: on-demand re-run           |
 //+------------------------------------------------------------------+
-// Read-only handler. Parses the requested preset and correlation id, then
-// asks the analyzer for one extra reading. Nothing here trades.
+// Read-only handler. Parses the requested symbol, preset and correlation
+// id, then asks the analyzer for one extra reading. Nothing here trades.
 //
 // The preset is matched against a strict allow-list and an unrecognized
 // value is REJECTED rather than defaulted to SWING: silently answering about
 // a timeframe the trader did not ask for would be worse than not answering,
-// because the reply looks identical either way.
+// because the reply looks identical either way. requestStructureAnalysis.schema.ts
+// requires "symbol" the same way -- a missing one is rejected here too,
+// rather than silently falling back to the chart's own symbol, so a
+// malformed client finds out from an Experts-tab log instead of a reading
+// for the wrong pair.
 void HandleRequestStructureAnalysis(const string &payloadJson)
 {
+   string symbol;
+   if(!JsonExtractString(payloadJson, "symbol", symbol) || StringLen(symbol) == 0)
+   {
+      Print("BridgeEA: REQUEST_STRUCTURE_ANALYSIS missing symbol: ", payloadJson);
+      return;
+   }
+
    string presetStr;
    if(!JsonExtractString(payloadJson, "preset", presetStr))
    {
@@ -2104,7 +2115,7 @@ void HandleRequestStructureAnalysis(const string &payloadJson)
    string requestId = "";
    JsonExtractString(payloadJson, "requestId", requestId);
 
-   g_mtfStructure.RunOnDemand(preset, requestId);
+   g_mtfStructure.RunOnDemand(symbol, preset, requestId);
 }
 
 //+------------------------------------------------------------------+

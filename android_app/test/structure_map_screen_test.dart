@@ -139,6 +139,29 @@ void main() {
     expect(find.text('Reference levels — analysis only, not a trade signal.'), findsOneWidget);
   });
 
+  testWidgets('switching to a different symbol hides the previous reading', (tester) async {
+    await tester.pumpWidget(screenWith(map: MtfStructureMap.fromJson(broadcast())));
+    await tester.pumpAndSettle();
+
+    expect(find.text('XAUUSD'), findsOneWidget);
+    expect(find.text('D1 — Macro Baseline'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('symbol-selector-field')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('symbol-picker-search')), 'EURUSD');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('symbol-manual-entry')));
+    await tester.pumpAndSettle();
+
+    // The stale XAUUSD reading must not be shown under the newly selected
+    // symbol -- rendering another instrument's levels as this one's would be
+    // exactly the fabrication the "real data only" rule forbids.
+    expect(find.text('D1 — Macro Baseline'), findsNothing);
+    expect(find.text('XAUUSD'), findsNothing);
+    expect(find.text('EURUSD'), findsOneWidget);
+    expect(find.textContaining('No cached reading for EURUSD'), findsOneWidget);
+  });
+
   /// The read-only contract, machine-checked.
   ///
   /// This screen deliberately departs from SmartAnalysisPanel, whose
