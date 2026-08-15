@@ -62,22 +62,68 @@
  *                      setters later needs only new optional properties
  *                      here.
  *
- * The `rescue` nesting leaves room for a future `grid`/`envelopes` group
- * without minting a second message type.
+ * The `rescue` nesting leaves room for a future `envelopes` group without
+ * minting a second message type -- `gridBreakeven` below is the first group
+ * added that way.
  */
 export const setEaConfigSchema = {
   $id: "SET_EA_CONFIG",
   type: "object",
   additionalProperties: false,
-  // At least one of the two tuning groups must be present -- an update with
-  // neither is a mistake, not a no-op read (EA_CONFIG is already broadcast on
-  // connect). Unlike `rescue`, `killSwitch` is not unconditionally required:
-  // a write can touch just the kill-switch group without saying anything
-  // about rescue tuning, and vice versa.
-  anyOf: [{ required: ["rescue"] }, { required: ["killSwitch"] }],
+  // At least one tuning group must be present -- an update with none is a
+  // mistake, not a no-op read (EA_CONFIG is already broadcast on connect).
+  // No group is unconditionally required: a write can touch just the
+  // kill-switch, just the grid breakeven, or just the rescue tuning without
+  // saying anything about the others.
+  anyOf: [
+    { required: ["rescue"] },
+    { required: ["killSwitch"] },
+    { required: ["gridBreakeven"] },
+  ],
   properties: {
     /** Echoed back on the answering EA_CONFIG so the app can settle this specific write. */
     requestId: { type: "string", minLength: 1, maxLength: 64 },
+    /**
+     * Runtime override of the Grid Breakeven Lock (StrategyXGrid.mqh's
+     * GridBreakevenUpdate): moves a STRATEGY X GRID leg's stop to that leg's
+     * own fee-inclusive breakeven once the leg itself is far enough into
+     * profit.
+     *
+     * Deliberately scoped to grid legs. The pre-existing account-wide
+     * GlobalBreakevenManager (SET_GLOBAL_BREAKEVEN) arms off total basket
+     * profit and then sweeps every magic band with no per-strategy branch, so
+     * a grid leg could be moved to breakeven by profit earned somewhere else
+     * entirely. While `enabled` is true that sweep skips grid legs, leaving
+     * exactly one automatic breakeven writer on them.
+     *
+     * All three only ever decide whether a FUTURE sweep fires; none opens or
+     * closes anything, and the sweep never loosens a stop that is already
+     * tighter (a Chandelier-trailed leg keeps the trail's stop), so all three
+     * apply live with no arm-time snapshot to reason about.
+     */
+    gridBreakeven: {
+      type: "object",
+      additionalProperties: false,
+      minProperties: 1,
+      properties: {
+        /** Master switch. False -- the default -- leaves grid legs to the outer SL and whatever trail is armed. */
+        enabled: { type: "boolean" },
+        /**
+         * Profit in POINTS, measured on the leg itself, at which that leg is
+         * moved to its own breakeven. 0 disables this trigger. Evaluated
+         * against `triggerMoney` as whichever-comes-first, so enabling with
+         * both at 0 arms nothing -- the EA says so in its EA_CONFIG notes
+         * rather than silently protecting nothing.
+         */
+        triggerPoints: { type: "number", minimum: 0, maximum: 1000000 },
+        /**
+         * The same trigger in account currency, counting P&L + swap +
+         * commission (the formula every "profit" figure in the EA uses).
+         * 0 disables this trigger.
+         */
+        triggerMoney: { type: "number", minimum: 0, maximum: 1000000 },
+      },
+    },
     /**
      * Runtime override of the account-level equity kill-switch
      * (BridgeEA.mq5's CheckEquityKillSwitch). Both fields only ever change

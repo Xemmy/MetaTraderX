@@ -219,3 +219,73 @@ describe("SET_EA_CONFIG killSwitch", () => {
     expect(killSwitchOk({ maxConcurrent: 5 })).toBe(false);
   });
 });
+
+describe("SET_EA_CONFIG gridBreakeven", () => {
+  const gridBreakevenOk = (gridBreakeven: Record<string, unknown>) =>
+    validatePayloadForType("SET_EA_CONFIG", { gridBreakeven }).valid;
+
+  it("is accepted on its own, with no rescue or killSwitch object present", () => {
+    expect(gridBreakevenOk({ enabled: true })).toBe(true);
+  });
+
+  it("accepts all three groups together in one write", () => {
+    expect(
+      validatePayloadForType("SET_EA_CONFIG", {
+        rescue: { maxLossMoney: 25 },
+        killSwitch: { preferHedgeOnTrip: false },
+        gridBreakeven: { enabled: true, triggerPoints: 200 },
+      }).valid,
+    ).toBe(true);
+  });
+
+  it("rejects an empty gridBreakeven object", () => {
+    expect(gridBreakevenOk({})).toBe(false);
+  });
+
+  it("takes each settable field on its own", () => {
+    for (const [key, value] of Object.entries({
+      enabled: true,
+      triggerPoints: 200,
+      triggerMoney: 15,
+    })) {
+      expect(gridBreakevenOk({ [key]: value }), `${key} should be independently settable`).toBe(true);
+    }
+  });
+
+  it("accepts enabled as a boolean and rejects a non-boolean", () => {
+    expect(gridBreakevenOk({ enabled: true })).toBe(true);
+    expect(gridBreakevenOk({ enabled: false })).toBe(true);
+    expect(gridBreakevenOk({ enabled: "true" })).toBe(false);
+    expect(gridBreakevenOk({ enabled: 1 })).toBe(false);
+  });
+
+  it("bounds triggerPoints to [0, 1000000], matching the EA's kGridBEMinTrigger/kGridBEMaxTriggerPoints", () => {
+    // 0 is explicitly allowed and means "this trigger is off" -- it is not a
+    // degenerate value to reject.
+    expect(gridBreakevenOk({ triggerPoints: 0 })).toBe(true);
+    expect(gridBreakevenOk({ triggerPoints: 200 })).toBe(true);
+    expect(gridBreakevenOk({ triggerPoints: 1000000 })).toBe(true);
+    expect(gridBreakevenOk({ triggerPoints: -1 })).toBe(false);
+    expect(gridBreakevenOk({ triggerPoints: 1000001 })).toBe(false);
+  });
+
+  it("bounds triggerMoney to [0, 1000000], matching kGridBEMinTrigger/kGridBEMaxTriggerMoney", () => {
+    expect(gridBreakevenOk({ triggerMoney: 0 })).toBe(true);
+    expect(gridBreakevenOk({ triggerMoney: 15.5 })).toBe(true);
+    expect(gridBreakevenOk({ triggerMoney: 1000000 })).toBe(true);
+    expect(gridBreakevenOk({ triggerMoney: -0.01 })).toBe(false);
+    expect(gridBreakevenOk({ triggerMoney: 1000001 })).toBe(false);
+  });
+
+  it("allows enabled with both triggers at 0 -- the EA reports it as arming nothing rather than the schema refusing it", () => {
+    // A schema rejection here would make the state unreachable over the wire,
+    // and the trader would have no way to see WHY. The EA accepts it and says
+    // so in EA_CONFIG's notes instead.
+    expect(gridBreakevenOk({ enabled: true, triggerPoints: 0, triggerMoney: 0 })).toBe(true);
+  });
+
+  it("rejects unknown properties inside gridBreakeven", () => {
+    expect(gridBreakevenOk({ maxConcurrent: 5 })).toBe(false);
+    expect(gridBreakevenOk({ triggerPips: 20 })).toBe(false);
+  });
+});

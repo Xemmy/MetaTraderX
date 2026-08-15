@@ -177,6 +177,52 @@ class EaKillSwitchConfigValues {
   }
 }
 
+/// Mirrors the `gridBreakeven` group of an EA_CONFIG broadcast: the runtime
+/// state of the Grid Breakeven Lock (StrategyXGrid.mqh's
+/// GridBreakevenUpdate), which moves a Strategy X GRID leg's stop to that
+/// leg's own fee-inclusive breakeven once the leg itself is far enough into
+/// profit.
+///
+/// All three apply LIVE, for the same reason the kill-switch pair above does:
+/// none of them is itself an action, they only decide whether a FUTURE sweep
+/// moves a stop -- and that sweep never loosens a stop that is already
+/// tighter, so a leg the Chandelier trail has already tightened keeps the
+/// trail's stop.
+class EaGridBreakevenConfigValues {
+  const EaGridBreakevenConfigValues({
+    required this.enabled,
+    required this.triggerPoints,
+    required this.triggerMoney,
+  });
+
+  final bool enabled;
+
+  /// Per-leg profit in points that moves that leg to its own breakeven.
+  /// 0 means this trigger is off, not "immediately".
+  final double triggerPoints;
+
+  /// The same trigger in account currency, counting P&L + swap + commission.
+  /// 0 means this trigger is off.
+  final double triggerMoney;
+
+  /// True when the switch is on but neither threshold can ever be met, so no
+  /// leg will be moved. Worth saying out loud in the UI rather than showing a
+  /// switch that reads as armed and does nothing.
+  bool get armsNothing => enabled && triggerPoints <= 0 && triggerMoney <= 0;
+
+  static EaGridBreakevenConfigValues? fromJson(Object? json) {
+    if (json is! Map) return null;
+    // Unlike the kill-switch's maxDrawdownPercent there is no field whose
+    // absence should void the whole group: `enabled` alone is meaningful, and
+    // both numerics legitimately default to 0 ("that trigger is off").
+    return EaGridBreakevenConfigValues(
+      enabled: json['enabled'] == true,
+      triggerPoints: (json['triggerPoints'] as num?)?.toDouble() ?? 0,
+      triggerMoney: (json['triggerMoney'] as num?)?.toDouble() ?? 0,
+    );
+  }
+}
+
 class EaConfigPayload {
   const EaConfigPayload({
     required this.effective,
@@ -192,6 +238,10 @@ class EaConfigPayload {
     this.killSwitchSeed,
     this.killSwitchSettable = const [],
     this.killSwitchBounds = const {},
+    this.gridBreakevenEffective,
+    this.gridBreakevenSeed,
+    this.gridBreakevenSettable = const [],
+    this.gridBreakevenBounds = const {},
   });
 
   /// What the EA is running right now.
@@ -216,6 +266,17 @@ class EaConfigPayload {
   final Map<String, EaConfigBound> killSwitchBounds;
 
   bool isKillSwitchSettable(String key) => killSwitchSettable.contains(key);
+
+  /// The Grid Breakeven Lock's runtime state. Null when the EA build predates
+  /// the feature -- same "degrade to not reported" stance as the kill-switch
+  /// above, so an older EA shows the section as unavailable rather than as a
+  /// confident "off".
+  final EaGridBreakevenConfigValues? gridBreakevenEffective;
+  final EaGridBreakevenConfigValues? gridBreakevenSeed;
+  final List<String> gridBreakevenSettable;
+  final Map<String, EaConfigBound> gridBreakevenBounds;
+
+  bool isGridBreakevenSettable(String key) => gridBreakevenSettable.contains(key);
 
   /// How many rescues are running, so the UI can say what a change won't affect.
   final int activeRescues;
@@ -278,6 +339,27 @@ class EaConfigPayload {
       }
     }
 
+    final gridBreakeven = json['gridBreakeven'];
+    EaGridBreakevenConfigValues? gridBreakevenEffective;
+    EaGridBreakevenConfigValues? gridBreakevenSeed;
+    var gridBreakevenSettable = const <String>[];
+    var gridBreakevenBounds = const <String, EaConfigBound>{};
+    if (gridBreakeven is Map) {
+      gridBreakevenEffective = EaGridBreakevenConfigValues.fromJson(gridBreakeven['effective']);
+      gridBreakevenSeed = EaGridBreakevenConfigValues.fromJson(gridBreakeven['seed']);
+      gridBreakevenSettable =
+          (gridBreakeven['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+      final rawGridBreakevenBounds = gridBreakeven['bounds'];
+      if (rawGridBreakevenBounds is Map) {
+        final parsed = <String, EaConfigBound>{};
+        rawGridBreakevenBounds.forEach((key, value) {
+          final bound = EaConfigBound.fromJson(value);
+          if (bound != null) parsed[key.toString()] = bound;
+        });
+        gridBreakevenBounds = parsed;
+      }
+    }
+
     return EaConfigPayload(
       effective: effective,
       seed: seed,
@@ -292,6 +374,10 @@ class EaConfigPayload {
       killSwitchSeed: killSwitchSeed,
       killSwitchSettable: killSwitchSettable,
       killSwitchBounds: killSwitchBounds,
+      gridBreakevenEffective: gridBreakevenEffective,
+      gridBreakevenSeed: gridBreakevenSeed,
+      gridBreakevenSettable: gridBreakevenSettable,
+      gridBreakevenBounds: gridBreakevenBounds,
     );
   }
 }

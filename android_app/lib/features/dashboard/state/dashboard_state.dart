@@ -188,6 +188,10 @@ class DashboardState {
   /// Grids "Let it run" is set for: see [AccountSnapshot.letItRunOrderIds].
   Set<String> get letItRunOrderIds => _selected.letItRunOrderIds;
 
+  /// Grids whose Chandelier ATR trail is armed: see
+  /// [AccountSnapshot.trailingOrderIds].
+  Set<String> get trailingOrderIds => _selected.trailingOrderIds;
+
   /// Dashboard Auto-Strategy toggle state for the currently selected
   /// account. See [AccountSnapshot.autoStrategyActive].
   bool get autoStrategyActive => _selected.autoStrategyActive;

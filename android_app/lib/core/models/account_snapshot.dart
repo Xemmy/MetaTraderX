@@ -52,6 +52,7 @@ class AccountSnapshot {
     this.timeExitMaxMinutes,
     this.runnerIsolationOrderIds = const {},
     this.letItRunOrderIds = const {},
+    this.trailingOrderIds = const {},
     this.emergencyHalt,
     this.pendingDeploys = const {},
     this.blockedActions = const [],
@@ -216,6 +217,20 @@ class AccountSnapshot {
   /// [runnerIsolationOrderIds] is: nothing reports the flag back from the EA.
   final Set<String> letItRunOrderIds;
 
+  /// deployIds of the grids whose Chandelier ATR trail is armed on this
+  /// account, so their open legs get a stop that only ever tightens.
+  ///
+  /// Optimistic-only like the two sets above, but seeded from BOTH ways a
+  /// trail can be armed -- the grid deploy form's `trailingStop` flag and the
+  /// grid card's own switch -- since both are app-originated. An app restart
+  /// still loses it, same caveat as the others.
+  ///
+  /// Kept separate from [letItRunOrderIds] on purpose: "Let it run" used to
+  /// arm the trail as a side effect of suspending the give-back lock, which
+  /// meant a trader could not tell which of the two they had turned on, and
+  /// could not turn the trail off at all.
+  final Set<String> trailingOrderIds;
+
   /// Phase RISK Safety Lockout: set once the EA's local hard equity
   /// kill-switch has fired for this account, and cleared only by the EA's
   /// SAFETY_LOCKOUT_CLEARED confirmation (see
@@ -334,6 +349,7 @@ class AccountSnapshot {
     Object? timeExitMaxMinutes = _unset,
     Set<String>? runnerIsolationOrderIds,
     Set<String>? letItRunOrderIds,
+    Set<String>? trailingOrderIds,
     Object? emergencyHalt = _unset,
     Map<String, PendingDeploy>? pendingDeploys,
     List<BlockedAction>? blockedActions,
@@ -379,6 +395,7 @@ class AccountSnapshot {
       timeExitMaxMinutes: identical(timeExitMaxMinutes, _unset) ? this.timeExitMaxMinutes : timeExitMaxMinutes as int?,
       runnerIsolationOrderIds: runnerIsolationOrderIds ?? this.runnerIsolationOrderIds,
       letItRunOrderIds: letItRunOrderIds ?? this.letItRunOrderIds,
+      trailingOrderIds: trailingOrderIds ?? this.trailingOrderIds,
       emergencyHalt: identical(emergencyHalt, _unset) ? this.emergencyHalt : emergencyHalt as EmergencyHaltStatus?,
       pendingDeploys: pendingDeploys ?? this.pendingDeploys,
       blockedActions: blockedActions ?? this.blockedActions,

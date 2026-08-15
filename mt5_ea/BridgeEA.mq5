@@ -544,6 +544,38 @@ void ArmTrailingForDeploy(const string &deployId)
                deployId, InpChandelierATRPeriod, InpChandelierATRMult, EnumToString(InpChandelierTimeframe));
 }
 
+//+------------------------------------------------------------------+
+//| Stops trailing a deploy. Deliberately does NOT touch any stop     |
+//| the trail has already set: every leg keeps exactly the SL it is   |
+//| carrying, it simply stops being tightened further.                |
+//|                                                                    |
+//| This used to be refused outright, on the reasoning that a disarm  |
+//| would mean "silently WIDENING a stop that is already protecting   |
+//| live money". That conflates two different things. Ceasing to      |
+//| tighten is not widening -- and with no disarm at all, a trail      |
+//| armed once (including as a side effect of "Let it run") kept       |
+//| moving a grid's stops for the rest of that grid's life with no    |
+//| way for the trader to stop it. Widening a stop remains something  |
+//| only an explicit MODIFY_GRID / MODIFY_SL_TP can do.               |
+//+------------------------------------------------------------------+
+void DisarmTrailingForDeploy(const string &deployId)
+{
+   if(StringLen(deployId) == 0)
+      return;
+   int n = ArraySize(g_trailingDeployIds);
+   for(int i = 0; i < n; i++)
+   {
+      if(g_trailingDeployIds[i] != deployId)
+         continue;
+      for(int j = i; j < n - 1; j++)
+         g_trailingDeployIds[j] = g_trailingDeployIds[j + 1];
+      ArrayResize(g_trailingDeployIds, n - 1);
+      PrintFormat("BridgeEA: Chandelier trail DISARMED for deploy %s - open legs keep the stop they already have",
+                  deployId);
+      return;
+   }
+}
+
 //--- Dashboard Auto-Strategy toggle -------------------------------------------
 // Gates every autonomous entry-triggering call in OnTick (Distance-Aware Grid
 // Deployment Guard activation, Strategy Z VWAP signal evaluation, the
@@ -733,6 +765,9 @@ int OnInit()
 
    // Same again for the Profit Cycle's own bounds (ProfitCycle.mqh).
    ProfitCycleInitConfig();
+
+   // And for the Grid Breakeven Lock (StrategyXGrid.mqh).
+   GridBreakevenInitConfig();
 
    // Dashboard Auto-Strategy toggle: defaults to InpAutoStrategyActiveDefault,
    // but the Strategy Tester harness (InpTesterAutoTrade) is self-contained --
@@ -955,6 +990,7 @@ void OnTimer()
       g_timeExit.Update();
       g_symBEClose.Update();
       RunnerIsolationUpdate();      // per-grid Runner Isolation standing rule (StrategyXGrid.mqh)
+      GridBreakevenUpdate();        // per-leg Grid Breakeven Lock, after the trail above so its ratchet sees the trail's stop (StrategyXGrid.mqh)
       GridProfitUpdate();           // per-grid Scalp Grid profit cycle: target, give-back lock, recycle (StrategyXGrid.mqh)
       RescueHedgeUpdate();          // Rescue Hedge settlement: fill timeouts, flatten retries, terminal resync (RescueHedge.mqh)
       ProfitCycleUpdate();          // Profit Cycle: notices a target that vanished on a symbol OnTick never fires for (ProfitCycle.mqh)
@@ -2397,6 +2433,14 @@ int LockAllWinningLegsToBreakeven()
          // A live rescue is managing this ticket's stop loss
          // (InpRescueAdoptOwnTranche) -- don't fight it, whether this sweep
          // was triggered by the threshold arm or by PANIC_BREAKEVEN.
+         continue;
+      if(g_gridBEEnabled && IsGridMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         // Grid Breakeven Lock owns grid legs while it is enabled
+         // (StrategyXGrid.mqh's GridBreakevenUpdate), so exactly one automatic
+         // breakeven writer touches them. Without this carve-out a grid leg
+         // could be moved to breakeven by profit earned anywhere else on the
+         // account, which is the whole behaviour that feature exists to make
+         // explicit. Disabled -- the default -- this sweep is unchanged.
          continue;
 
       double be = ComputeFeeInclusiveBreakeven(ticket);

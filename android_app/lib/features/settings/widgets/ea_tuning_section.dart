@@ -1230,3 +1230,550 @@ class _KillSwitchScopeChip extends StatelessWidget {
     return StatusPill(label: 'applies to next trip', accent: context.tokens.positive);
   }
 }
+
+/// The Grid Breakeven Lock's tuning: an enable switch plus two per-leg
+/// triggers, whichever is met first.
+///
+/// Self-contained in the same way [KillSwitchTuningSection] is, rather than
+/// catalogue-driven like [EaTuningSection]: `kEaTuningFields` describes the
+/// rescue group only, and bending it to carry a second group's fields would
+/// couple two unrelated sections through one list.
+class GridBreakevenTuningSection extends ConsumerStatefulWidget {
+  const GridBreakevenTuningSection({super.key});
+
+  @override
+  ConsumerState<GridBreakevenTuningSection> createState() => _GridBreakevenTuningSectionState();
+}
+
+class _GridBreakevenTuningSectionState extends ConsumerState<GridBreakevenTuningSection> {
+  bool? _draftEnabled;
+  double? _draftTriggerPoints;
+  double? _draftTriggerMoney;
+  String? _pendingRequestId;
+  Timer? _pendingTimeout;
+  bool _timedOut = false;
+
+  static const _waitForWrite = Duration(seconds: 10);
+
+  @override
+  void dispose() {
+    _pendingTimeout?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(dashboardProvider);
+    final connected = state.connectionStatus == WebSocketConnectionStatus.connected;
+    final config = state.eaConfig;
+    final effective = config?.gridBreakevenEffective;
+    final seed = config?.gridBreakevenSeed;
+
+    if (_pendingRequestId != null && config?.requestId == _pendingRequestId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          _pendingRequestId = null;
+          _timedOut = false;
+          _draftEnabled = null;
+          _draftTriggerPoints = null;
+          _draftTriggerMoney = null;
+        });
+      });
+    }
+
+    if (config == null || effective == null) {
+      return _StatusNote(
+        icon: connected ? Icons.hourglass_empty : Icons.cloud_off,
+        message: !connected
+            ? 'Not connected — the EA reports the Grid Breakeven Lock once the bridge is up.'
+            : 'This EA build does not report the Grid Breakeven Lock. Update mt5_ea/, recompile and '
+                're-attach it to tune from here.',
+      );
+    }
+
+    final readOnly = !connected || config.gridBreakevenSettable.isEmpty;
+    final fieldsEnabled = !readOnly && _pendingRequestId == null;
+    final enabledSettable = config.isGridBreakevenSettable('enabled');
+    final pointsSettable = config.isGridBreakevenSettable('triggerPoints');
+    final moneySettable = config.isGridBreakevenSettable('triggerMoney');
+    final pointsBound = config.gridBreakevenBounds['triggerPoints'];
+    final moneyBound = config.gridBreakevenBounds['triggerMoney'];
+
+    final draftCount = (_draftEnabled != null ? 1 : 0) +
+        (_draftTriggerPoints != null ? 1 : 0) +
+        (_draftTriggerMoney != null ? 1 : 0);
+
+    // What the EA would be running if the staged edits landed -- so the
+    // "arms nothing" warning reacts to the draft rather than only appearing
+    // after a write the trader could have been warned about first.
+    final shownEnabled = _draftEnabled ?? effective.enabled;
+    final shownPoints = _draftTriggerPoints ?? effective.triggerPoints;
+    final shownMoney = _draftTriggerMoney ?? effective.triggerMoney;
+    final armsNothing = shownEnabled && shownPoints <= 0 && shownMoney <= 0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                !connected
+                    ? 'Not connected — showing the values the EA last reported.'
+                    : config.gridBreakevenSettable.isEmpty
+                        ? 'This EA build reports the Grid Breakeven Lock but does not accept changes. '
+                            'Update and recompile mt5_ea/ to edit from here.'
+                        : 'Read from the EA. Applies to Strategy X grid legs only — each leg moves '
+                            'when that leg itself qualifies.',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.outline,
+                    ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            const FeatureInfoIcon(
+              title: 'Grid Breakeven Lock',
+              explanation:
+                  'Moves a grid leg\'s stop loss up to that leg\'s own breakeven once the leg is far '
+                  'enough into profit, so it can no longer lose money. Breakeven here is '
+                  'fee-inclusive: entry price adjusted for spread, commission and swap, so being '
+                  'stopped there nets zero rather than a small loss.\n\n'
+                  'Each leg is judged on its OWN profit, not the grid\'s combined profit, and moves '
+                  'independently — grid legs fill at different prices, so they qualify at different '
+                  'moments. Set a points trigger, a money trigger, or both; whichever is met first '
+                  'moves that leg. 0 turns a trigger off.\n\n'
+                  'Scoped to grid legs on purpose. The separate account-wide Global Basket Breakeven '
+                  'arms off your WHOLE account\'s floating profit and then sweeps every position, so '
+                  'a grid leg could be moved by profit earned somewhere else entirely. While this is '
+                  'on, that sweep leaves grid legs alone.\n\n'
+                  'Never loosens a stop: a leg already carrying a tighter stop (from a trailing stop, '
+                  'say) keeps it.\n\n'
+                  'Lasts until the EA restarts or is recompiled — then MT5\'s Inputs dialog takes over '
+                  'again.',
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        _GridBreakevenSwitchRow(
+          effective: effective.enabled,
+          seed: seed?.enabled,
+          overridden: seed != null && seed.enabled != effective.enabled,
+          draftValue: _draftEnabled,
+          enabled: fieldsEnabled && enabledSettable,
+          onChanged: (value, live) => setState(() => _draftEnabled = value == live ? null : value),
+        ),
+        _GridBreakevenTriggerRow(
+          label: 'Move after profit of',
+          unitSuffix: ' pts',
+          effective: effective.triggerPoints,
+          seed: seed?.triggerPoints,
+          overridden: seed != null && seed.triggerPoints != effective.triggerPoints,
+          draftValue: _draftTriggerPoints,
+          enabled: fieldsEnabled && pointsSettable,
+          onEdit: () => _editTrigger(
+            title: 'Profit in points',
+            helper: 'How far into profit a single grid leg must be, in points, before its stop moves '
+                'to that leg\'s breakeven. 0 turns this trigger off.',
+            suffix: 'points',
+            min: pointsBound?.min ?? 0,
+            max: pointsBound?.max ?? 1000000,
+            liveValue: effective.triggerPoints,
+            draft: _draftTriggerPoints,
+            onResult: (v) => setState(() => _draftTriggerPoints = v),
+          ),
+        ),
+        _GridBreakevenTriggerRow(
+          label: 'or profit of',
+          unitPrefix: '\$',
+          effective: effective.triggerMoney,
+          seed: seed?.triggerMoney,
+          overridden: seed != null && seed.triggerMoney != effective.triggerMoney,
+          draftValue: _draftTriggerMoney,
+          enabled: fieldsEnabled && moneySettable,
+          onEdit: () => _editTrigger(
+            title: 'Profit in account currency',
+            helper: 'How much a single grid leg must be up, counting P&L plus swap and commission, '
+                'before its stop moves to that leg\'s breakeven. 0 turns this trigger off.',
+            suffix: null,
+            min: moneyBound?.min ?? 0,
+            max: moneyBound?.max ?? 1000000,
+            liveValue: effective.triggerMoney,
+            draft: _draftTriggerMoney,
+            onResult: (v) => setState(() => _draftTriggerMoney = v),
+          ),
+        ),
+        if (armsNothing) ...[
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Advisory, not dangerous -- the brand amber, same as the
+              // Execution tab's own warning_amber advisories, rather than the
+              // coral reserved for loss/limit/PANIC.
+              Icon(Icons.warning_amber_rounded, size: 16, color: context.tokens.brand),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Both triggers are 0, so no leg will ever be moved. Set a points or money trigger '
+                  'for this switch to do anything.',
+                  style:
+                      Theme.of(context).textTheme.bodySmall?.copyWith(color: context.tokens.brand),
+                ),
+              ),
+            ],
+          ),
+        ],
+        if (config.notes.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          for (final note in config.notes)
+            if (note.startsWith('gridBreakeven'))
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.info_outline, size: 14),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text(note, style: Theme.of(context).textTheme.bodySmall)),
+                ],
+              ),
+        ],
+        if (_pendingRequestId != null) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _timedOut
+                      ? 'The EA has not confirmed. The values above are the last it reported.'
+                      : 'Applying…',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ],
+          ),
+        ],
+        if (draftCount > 0 && _pendingRequestId == null) ...[
+          const Divider(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '$draftCount change${draftCount == 1 ? '' : 's'} pending',
+                  style:
+                      Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextButton(
+                onPressed: () => setState(() {
+                  _draftEnabled = null;
+                  _draftTriggerPoints = null;
+                  _draftTriggerMoney = null;
+                }),
+                child: const Text('Discard'),
+              ),
+              const SizedBox(width: 4),
+              FilledButton(onPressed: _confirmApply, child: const Text('Apply')),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _editTrigger({
+    required String title,
+    required String helper,
+    required String? suffix,
+    required double min,
+    required double max,
+    required double liveValue,
+    required double? draft,
+    required ValueChanged<double?> onResult,
+  }) async {
+    final current = draft ?? liveValue;
+    final controller = TextEditingController(text: current.toStringAsFixed(2));
+
+    final result = await showDialog<double>(
+      context: context,
+      builder: (dialogContext) {
+        String? error;
+        return StatefulBuilder(
+          builder: (builderContext, setDialogState) => AlertDialog(
+            title: Text(title),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(helper, style: Theme.of(builderContext).textTheme.bodySmall),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: 'Value',
+                    suffixText: suffix,
+                    helperText: 'Allowed: ${min.toStringAsFixed(0)} – ${max.toStringAsFixed(0)}',
+                    errorText: error,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final parsed = double.tryParse(controller.text.trim());
+                  if (parsed == null) {
+                    setDialogState(() => error = 'Enter a number');
+                    return;
+                  }
+                  if (parsed < min || parsed > max) {
+                    setDialogState(() => error =
+                        'Must be between ${min.toStringAsFixed(0)} and ${max.toStringAsFixed(0)}');
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop(parsed);
+                },
+                child: const Text('Set'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    if (result == null) return;
+    // Setting a value back to what the EA already runs is not a change --
+    // same rule every other row in this file follows.
+    onResult(result == liveValue ? null : result);
+  }
+
+  Future<void> _confirmApply() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Apply grid breakeven settings?'),
+        content: Text(
+          'Applies to Strategy X grid legs from the next check onward. It never loosens a stop that '
+          'is already tighter. Lasts until the EA restarts or is recompiled, then MT5\'s Inputs '
+          'dialog takes over again.',
+          style: Theme.of(dialogContext).textTheme.bodySmall,
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Apply')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    final requestId = 'gbe-${DateTime.now().microsecondsSinceEpoch}';
+    final payload = SetEaConfigPayload.gridBreakeven(
+      requestId: requestId,
+      enabled: _draftEnabled,
+      triggerPoints: _draftTriggerPoints,
+      triggerMoney: _draftTriggerMoney,
+    );
+    if (payload.isEmpty) return;
+
+    final sent = ref.read(dashboardProvider.notifier).setEaConfig(payload);
+    if (!sent) return;
+
+    setState(() {
+      _pendingRequestId = requestId;
+      _timedOut = false;
+    });
+    _pendingTimeout?.cancel();
+    _pendingTimeout = Timer(_waitForWrite, () {
+      if (mounted) setState(() => _timedOut = true);
+    });
+  }
+}
+
+class _GridBreakevenSwitchRow extends StatelessWidget {
+  const _GridBreakevenSwitchRow({
+    required this.effective,
+    required this.seed,
+    required this.overridden,
+    required this.draftValue,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final bool effective;
+  final bool? seed;
+  final bool overridden;
+  final bool? draftValue;
+  final bool enabled;
+  final void Function(bool value, bool liveValue) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final pending = draftValue != null;
+    final shown = draftValue ?? effective;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Move grid stops to breakeven', style: theme.textTheme.bodyLarge),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    const _GridBreakevenScopeChip(),
+                    if (overridden && seed != null) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        'default ${seed! ? 'ON' : 'OFF'}',
+                        style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          if (pending)
+            Text.rich(
+              TextSpan(children: [
+                TextSpan(
+                  text: effective ? 'ON' : 'OFF',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    decoration: TextDecoration.lineThrough,
+                    color: theme.colorScheme.outline,
+                  ),
+                ),
+                const TextSpan(text: '  '),
+                TextSpan(
+                  text: draftValue! ? 'ON' : 'OFF',
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w700, color: theme.colorScheme.primary),
+                ),
+              ]),
+            ),
+          Switch(value: shown, onChanged: enabled ? (v) => onChanged(v, effective) : null),
+        ],
+      ),
+    );
+  }
+}
+
+class _GridBreakevenTriggerRow extends StatelessWidget {
+  const _GridBreakevenTriggerRow({
+    required this.label,
+    required this.effective,
+    required this.seed,
+    required this.overridden,
+    required this.draftValue,
+    required this.enabled,
+    required this.onEdit,
+    this.unitPrefix = '',
+    this.unitSuffix = '',
+  });
+
+  final String label;
+  final String unitPrefix;
+  final String unitSuffix;
+  final double effective;
+  final double? seed;
+  final bool overridden;
+  final double? draftValue;
+  final bool enabled;
+  final VoidCallback onEdit;
+
+  /// "off" rather than "0", because 0 here means the trigger is disabled --
+  /// showing a bare 0 reads as "moves immediately", the opposite of the truth.
+  String _format(double value) =>
+      value <= 0 ? 'off' : '$unitPrefix${value.toStringAsFixed(2)}$unitSuffix';
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final pending = draftValue != null;
+
+    return InkWell(
+      onTap: enabled ? onEdit : null,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: theme.textTheme.bodyLarge),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      const _GridBreakevenScopeChip(),
+                      if (overridden && seed != null) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          'default ${_format(seed!)}',
+                          style:
+                              theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            if (pending)
+              Text.rich(
+                TextSpan(children: [
+                  TextSpan(
+                    text: _format(effective),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      decoration: TextDecoration.lineThrough,
+                      color: theme.colorScheme.outline,
+                    ),
+                  ),
+                  const TextSpan(text: '  '),
+                  TextSpan(
+                    text: _format(draftValue!),
+                    style: theme.textTheme.bodyMedium
+                        ?.copyWith(fontWeight: FontWeight.w700, color: theme.colorScheme.primary),
+                  ),
+                ]),
+              )
+            else
+              Text(
+                _format(effective),
+                style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+              ),
+            if (enabled) const Icon(Icons.chevron_right, size: 18),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// All three grid-breakeven fields apply live to the next sweep -- none is
+/// itself an action -- so like [_KillSwitchScopeChip] there is one label.
+class _GridBreakevenScopeChip extends StatelessWidget {
+  const _GridBreakevenScopeChip();
+
+  @override
+  Widget build(BuildContext context) {
+    return StatusPill(label: 'applies to next check', accent: context.tokens.positive);
+  }
+}

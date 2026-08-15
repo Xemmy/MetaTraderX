@@ -143,7 +143,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                           accent: context.tokens.brand,
                           icon: Icons.memory,
                           title: 'EA Tuning',
-                          subtitle: 'Rescue Hedge settings inside the EA itself',
+                          subtitle: 'Rescue Hedge, kill switch and grid breakeven, inside the EA itself',
                           // Starts collapsed even though it is the newest
                           // section: it is the only one that writes to a
                           // live EA, so it should be opened deliberately.
@@ -152,6 +152,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                             EaTuningSection(),
                             Divider(height: 24),
                             KillSwitchTuningSection(),
+                            Divider(height: 24),
+                            GridBreakevenTuningSection(),
                           ],
                         ),
                       if (links.isNotEmpty)
@@ -192,7 +194,10 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   bool _eaTuningMatches(String query) {
     if (query.isEmpty) return true;
     final q = query.toLowerCase();
-    if ('ea tuning rescue hedge kill switch drawdown'.contains(q)) return true;
+    if ('ea tuning rescue hedge kill switch drawdown grid breakeven stop loss trigger points'
+        .contains(q)) {
+      return true;
+    }
     return kEaTuningFields.any(
       (f) => f.label.toLowerCase().contains(q) || (f.helper?.toLowerCase().contains(q) ?? false),
     );

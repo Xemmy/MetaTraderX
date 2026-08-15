@@ -1067,6 +1067,20 @@ export interface EaConfigBound {
 }
 
 /**
+ * The Grid Breakeven Lock's tuning, as the EA is actually running it
+ * (StrategyXGrid.mqh's GridBreakevenUpdate). Scoped to Strategy X grid legs
+ * -- see setEaConfig.schema.ts's `gridBreakeven` for why that scope, and why
+ * all three values are safe to apply live.
+ */
+export interface EaGridBreakevenConfigValues {
+  enabled: boolean;
+  /** Per-leg profit in points that moves that leg to its own breakeven; 0 = off. */
+  triggerPoints: number;
+  /** The same trigger in account currency (P&L + swap + commission); 0 = off. */
+  triggerMoney: number;
+}
+
+/**
  * EA->bridge->app only (RescueHedge.mqh's SendEaConfig), not app-originated
  * -- not part of MessageType/payloadValidators, same as RescueStatusPayload.
  *
@@ -1091,6 +1105,20 @@ export interface EaConfigPayload {
      */
     bounds: Record<string, EaConfigBound>;
   };
+  /**
+   * Grid Breakeven Lock tuning, same effective/seed/settable/bounds shape as
+   * `rescue`. Optional: an EA build older than the feature omits it, and the
+   * app degrades that to "not reported" rather than showing a confident off.
+   * `enabled` appears in `settable` but never in `bounds` -- a bool has no
+   * range, and a {min:0,max:1} would have the app render a slider for a
+   * switch (same treatment as `rescue`'s defaultDeleverage).
+   */
+  gridBreakeven?: {
+    effective: EaGridBreakevenConfigValues;
+    seed: EaGridBreakevenConfigValues;
+    settable: string[];
+    bounds: Record<string, EaConfigBound>;
+  };
   /** How many rescues are running, so the app can say what a change won't affect. */
   activeRescues: number;
   /**
@@ -1107,13 +1135,19 @@ export interface EaConfigPayload {
 }
 
 /**
- * Runtime override of the EA's Rescue Hedge tuning. Every field optional --
- * a partial update is the normal case. See setEaConfig.schema.ts for what is
+ * Runtime override of the EA's tuning. Every field optional -- a partial
+ * update is the normal case. See setEaConfig.schema.ts for what is
  * deliberately absent and why.
+ *
+ * Every GROUP is optional too, matching the schema's `anyOf`: a write may
+ * carry any one of them alone. (`rescue` was previously typed as required
+ * and `killSwitch` was missing entirely, which had drifted from the schema
+ * -- nothing validates against this interface at runtime, the JSON Schema
+ * does, so the drift was inert but misleading.)
  */
 export interface SetEaConfigPayload {
   requestId?: string;
-  rescue: {
+  rescue?: {
     maxConcurrent?: number;
     defaultHedgeRatio?: number;
     defaultHedgeSlDistance?: number;
@@ -1127,6 +1161,15 @@ export interface SetEaConfigPayload {
     maxCyclesCeiling?: number;
     maxHedgesCeiling?: number;
     maxLossMoney?: number;
+  };
+  killSwitch?: {
+    maxDrawdownPercent?: number;
+    preferHedgeOnTrip?: boolean;
+  };
+  gridBreakeven?: {
+    enabled?: boolean;
+    triggerPoints?: number;
+    triggerMoney?: number;
   };
 }
 

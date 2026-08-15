@@ -21,6 +21,17 @@ Map<String, dynamic> values({double maxLossMoney = 50, int maxCyclesCeiling = 10
       'adoptForeignMagic': false,
     };
 
+Map<String, dynamic> gridBreakevenValues({
+  bool enabled = true,
+  double triggerPoints = 200,
+  double triggerMoney = 15,
+}) =>
+    {
+      'enabled': enabled,
+      'triggerPoints': triggerPoints,
+      'triggerMoney': triggerMoney,
+    };
+
 Map<String, dynamic> frame({
   Map<String, dynamic>? effective,
   Map<String, dynamic>? seed,
@@ -28,6 +39,9 @@ Map<String, dynamic> frame({
   bool withSettable = true,
   List<String>? notes,
   String? requestId,
+  Map<String, dynamic>? gridBreakevenEffective,
+  Map<String, dynamic>? gridBreakevenSeed,
+  bool withGridBreakeven = true,
 }) =>
     {
       'rescue': {
@@ -41,6 +55,16 @@ Map<String, dynamic> frame({
             'maxCyclesCeiling': {'min': 1, 'max': 20},
           },
       },
+      if (withGridBreakeven)
+        'gridBreakeven': {
+          'effective': gridBreakevenEffective ?? gridBreakevenValues(),
+          'seed': gridBreakevenSeed ?? gridBreakevenValues(),
+          'settable': ['enabled', 'triggerPoints', 'triggerMoney'],
+          'bounds': {
+            'triggerPoints': {'min': 0, 'max': 1000000},
+            'triggerMoney': {'min': 0, 'max': 1000000},
+          },
+        },
       'activeRescues': 2,
       'persisted': false,
       if (requestId != null) 'requestId': requestId,
@@ -143,6 +167,118 @@ void main() {
       // The connect-handshake broadcast. A pending write must not settle on
       // it, which is why the UI matches on requestId rather than on arrival.
       expect(EaConfigPayload.fromJson(frame())!.requestId, isNull);
+    });
+  });
+
+  group('EaConfigPayload gridBreakeven', () {
+    test('parses effective, seed, settable and bounds', () {
+      final config = EaConfigPayload.fromJson(frame())!;
+      expect(config.gridBreakevenEffective!.enabled, isTrue);
+      expect(config.gridBreakevenEffective!.triggerPoints, 200);
+      expect(config.gridBreakevenEffective!.triggerMoney, 15);
+      expect(config.isGridBreakevenSettable('enabled'), isTrue);
+      expect(config.isGridBreakevenSettable('triggerPoints'), isTrue);
+      expect(config.gridBreakevenBounds['triggerPoints']!.max, 1000000);
+    });
+
+    test('an EA build older than the feature degrades to not reported, not to a confident off', () {
+      // Showing "off" for an EA that never mentioned the feature would tell
+      // the trader their grids are unprotected by a rule that does not exist
+      // in that build at all.
+      final config = EaConfigPayload.fromJson(frame(withGridBreakeven: false))!;
+      expect(config.gridBreakevenEffective, isNull);
+      expect(config.gridBreakevenSeed, isNull);
+      expect(config.gridBreakevenSettable, isEmpty);
+    });
+
+    test('a missing trigger reads as 0 (off), and a missing enabled as false', () {
+      final config = EaConfigPayload.fromJson(
+        frame(gridBreakevenEffective: {'enabled': true}),
+      )!;
+      expect(config.gridBreakevenEffective!.triggerPoints, 0);
+      expect(config.gridBreakevenEffective!.triggerMoney, 0);
+      expect(
+        EaGridBreakevenConfigValues.fromJson({'triggerPoints': 100})!.enabled,
+        isFalse,
+      );
+    });
+
+    test('armsNothing is true only when enabled with both triggers at 0', () {
+      // The state the UI warns about: a switch that reads as on and moves
+      // nothing, because neither threshold can ever be met.
+      expect(
+        EaGridBreakevenConfigValues.fromJson(
+          gridBreakevenValues(enabled: true, triggerPoints: 0, triggerMoney: 0),
+        )!
+            .armsNothing,
+        isTrue,
+      );
+      expect(
+        EaGridBreakevenConfigValues.fromJson(
+          gridBreakevenValues(enabled: true, triggerPoints: 200, triggerMoney: 0),
+        )!
+            .armsNothing,
+        isFalse,
+      );
+      // Off with both at 0 is simply off -- nothing to warn about.
+      expect(
+        EaGridBreakevenConfigValues.fromJson(
+          gridBreakevenValues(enabled: false, triggerPoints: 0, triggerMoney: 0),
+        )!
+            .armsNothing,
+        isFalse,
+      );
+    });
+
+    test('an override is visible as effective differing from seed', () {
+      final config = EaConfigPayload.fromJson(frame(
+        gridBreakevenEffective: gridBreakevenValues(enabled: true, triggerPoints: 500),
+        gridBreakevenSeed: gridBreakevenValues(enabled: false, triggerPoints: 0),
+      ))!;
+      expect(config.gridBreakevenEffective!.enabled, isTrue);
+      expect(config.gridBreakevenSeed!.enabled, isFalse);
+      expect(config.gridBreakevenEffective!.triggerPoints, 500);
+      expect(config.gridBreakevenSeed!.triggerPoints, 0);
+    });
+  });
+
+  group('SetEaConfigPayload.gridBreakeven', () {
+    test('nests under gridBreakeven and omits everything unset', () {
+      final json = SetEaConfigPayload.gridBreakeven(enabled: true).toJson();
+      expect(json, {
+        'gridBreakeven': {'enabled': true},
+      });
+    });
+
+    test('sends a 0 trigger rather than dropping it -- 0 means "turn this trigger off"', () {
+      // The one place a falsy value must survive: omitting it would leave the
+      // EA running the previous threshold while the UI showed "off".
+      final json = SetEaConfigPayload.gridBreakeven(triggerPoints: 0).toJson();
+      expect((json['gridBreakeven']! as Map<String, Object?>)['triggerPoints'], 0);
+    });
+
+    test('carries all three together', () {
+      final json = SetEaConfigPayload.gridBreakeven(
+        requestId: 'gbe-1',
+        enabled: true,
+        triggerPoints: 200,
+        triggerMoney: 15,
+      ).toJson();
+      expect(json['requestId'], 'gbe-1');
+      expect(json['gridBreakeven'], {
+        'enabled': true,
+        'triggerPoints': 200,
+        'triggerMoney': 15,
+      });
+      // Never leaks into another group's object.
+      expect(json.containsKey('rescue'), isFalse);
+      expect(json.containsKey('killSwitch'), isFalse);
+    });
+
+    test('an empty gridBreakeven update is isEmpty, so the schema never sees {}', () {
+      expect(SetEaConfigPayload.gridBreakeven(requestId: 'gbe-2').isEmpty, isTrue);
+      expect(SetEaConfigPayload.gridBreakeven(requestId: 'gbe-2').toJson().containsKey('gridBreakeven'),
+          isFalse);
     });
   });
 

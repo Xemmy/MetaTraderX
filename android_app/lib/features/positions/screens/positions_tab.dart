@@ -363,8 +363,23 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 onSetRunnerIsolation: (orderId, enabled) =>
                     notifier.setRunnerIsolation(orderId: orderId, enabled: enabled),
                 letItRunArmed: state.letItRunOrderIds.contains(key),
-                onSetLetItRun: (orderId, letItRun) =>
-                    notifier.setGridRunMode(orderId: orderId, letItRun: letItRun, trailingStop: letItRun),
+                // SET_GRID_RUN_MODE always carries both flags, so each switch
+                // passes the OTHER one's current value through unchanged.
+                // "Let it run" used to send its own value as `trailingStop`,
+                // which armed the ATR trail as an invisible side effect --
+                // the trail would then re-price the grid's stops every few
+                // seconds with nothing in the UI saying so, and no way off.
+                onSetLetItRun: (orderId, letItRun) => notifier.setGridRunMode(
+                  orderId: orderId,
+                  letItRun: letItRun,
+                  trailingStop: state.trailingOrderIds.contains(orderId),
+                ),
+                trailingArmed: state.trailingOrderIds.contains(key),
+                onSetTrailing: (orderId, enabled) => notifier.setGridRunMode(
+                  orderId: orderId,
+                  letItRun: state.letItRunOrderIds.contains(orderId),
+                  trailingStop: enabled,
+                ),
                 onScaleIn: (symbol, side, volume, stopLoss) => notifier.submitOrder(
                   symbol: symbol,
                   side: side,

@@ -91,6 +91,8 @@ class PositionGroupCard extends StatelessWidget {
     required this.onSetRunnerIsolation,
     required this.letItRunArmed,
     required this.onSetLetItRun,
+    required this.trailingArmed,
+    required this.onSetTrailing,
     required this.onScaleIn,
     required this.onResetZone,
     required this.onModifyGrid,
@@ -135,6 +137,12 @@ class PositionGroupCard extends StatelessWidget {
   /// like [runnerIsolationArmed] -- see [AccountSnapshot.letItRunOrderIds].
   final bool letItRunArmed;
   final void Function(String orderId, bool letItRun) onSetLetItRun;
+
+  /// Whether this app last armed the Chandelier ATR trail on this grid --
+  /// via this switch OR via the deploy form's own `trailingStop` flag.
+  /// Optimistic, like [letItRunArmed]; see [AccountSnapshot.trailingOrderIds].
+  final bool trailingArmed;
+  final void Function(String orderId, bool enabled) onSetTrailing;
   final void Function(String symbol, OrderSide side, double volume, double stopLoss) onScaleIn;
   final void Function(String orderId) onResetZone;
   final bool Function(ModifyGridPayload) onModifyGrid;
@@ -254,7 +262,7 @@ class PositionGroupCard extends StatelessWidget {
                   accent: context.tokens.brand,
                   icon: Icons.grid_view,
                   title: 'Grid Controls',
-                  subtitle: 'Let it run · Runner Isolation · Reset Zone',
+                  subtitle: 'Let it run · Trailing stop · Runner Isolation · Reset Zone',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -268,7 +276,7 @@ class PositionGroupCard extends StatelessWidget {
                             const Text('Let it run'),
                             const SizedBox(width: 6),
                             const FeatureInfoIcon(
-                              title: 'Let it run (give-back lock off, trailing stop on)',
+                              title: 'Let it run (give-back lock off)',
                               explanation:
                                   'A Scalp Grid cycle normally has two exits: its profit target, and a '
                                   'give-back lock that banks whatever is left once the grid hands back '
@@ -276,28 +284,61 @@ class PositionGroupCard extends StatelessWidget {
                                   'fires first and often -- that is what closes a grid "early" for a '
                                   'few dollars when nothing hit SL or TP.\n\n'
                                   'Switching this on suspends the give-back lock for THIS grid only, '
-                                  'so the cycle runs on to its profit target or its outer stop loss, '
-                                  'and arms the EA\'s Chandelier ATR trailing stop on whatever legs '
-                                  'are open -- one or two is fine, it does not wait for the rest of '
-                                  'the ladder. Protection becomes a stop that follows price up rather '
-                                  'than a fixed percentage off the peak.\n\n'
-                                  'It stays set across cycles until you switch it back off. Switching '
-                                  'off restores your original give-back percentage, but does NOT '
-                                  'remove the trailing stop -- the EA never widens a stop that is '
-                                  'already protecting an open position.\n\n'
+                                  'so the cycle runs on to its profit target or its outer stop loss.\n\n'
+                                  'This used to arm the trailing stop as a side effect, which meant a '
+                                  'grid could start moving its own stops without that being obvious. '
+                                  'The trailing stop is now its own switch below -- turn it on '
+                                  'separately if you want a moving stop instead of a fixed one.\n\n'
+                                  'It stays set across cycles until you switch it back off, which '
+                                  'restores your original give-back percentage.\n\n'
                                   'Optimistic: nothing reports this back from the EA, so the switch '
                                   'shows what this phone last asked for. Check the Experts tab to '
                                   'confirm.',
                               example:
                                   'Balance 10,000, target 0.25% (\$25), give-back arm 0.15% (\$15) / 40%:\n'
                                   'Peak \$17 -> lock armed -> price slips -> closed at \$7.50\n'
-                                  '-> With Let it run: no give-back close.\n'
-                                  '   Runs to \$25, or the trailing stop takes it on the way.',
+                                  '-> With Let it run: no give-back close. Runs to \$25 or the outer SL.',
                             ),
                           ],
                         ),
                         subtitle: const Text(
-                          'Stop banking small give-backs on this grid; protect it with a trailing stop instead',
+                          'Stop banking small give-backs on this grid; run to the target or the outer SL',
+                        ),
+                      ),
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: trailingArmed,
+                        onChanged: (enabled) => _confirmTrailing(context, rawOrderId, enabled),
+                        title: Row(
+                          children: [
+                            const Text('Trailing stop'),
+                            const SizedBox(width: 6),
+                            const FeatureInfoIcon(
+                              title: 'Trailing stop (Chandelier ATR)',
+                              explanation:
+                                  'Gives every open leg of this grid a stop that follows price and '
+                                  'only ever tightens, placed a multiple of ATR back from the best '
+                                  'price the move has reached. Armed for the whole grid, so legs start '
+                                  'trailing as they fill -- it does not wait for the full ladder.\n\n'
+                                  'Switching it OFF stops further tightening and leaves every leg on '
+                                  'exactly the stop it already has. It never widens a stop back out: '
+                                  'if you want a stop moved out, edit it directly.\n\n'
+                                  'This is what moves a grid\'s stops away from the outer SL you set '
+                                  'at deploy. If you have seen legs of the same grid sitting on '
+                                  'different stops, this is usually why.\n\n'
+                                  'Optimistic: nothing reports it back from the EA, so the switch '
+                                  'shows what this phone last asked for, and it resets if you restart '
+                                  'the app.',
+                              example:
+                                  'BUY grid, ATR 200 pts, multiplier 3:\n'
+                                  'Price peaks 63,400 -> stop trails to 62,800.\n'
+                                  'Price falls back to 63,100 -> stop STAYS at 62,800.',
+                            ),
+                          ],
+                        ),
+                        subtitle: const Text(
+                          'Let the EA tighten this grid\'s stops as price moves in your favour',
                         ),
                       ),
                       SwitchListTile(
@@ -583,16 +624,14 @@ class PositionGroupCard extends StatelessWidget {
         content: Text(
           letItRun
               ? 'Suspends the give-back lock on this $symbol grid, so the cycle runs on to its profit '
-                    'target or its outer stop loss instead of banking a percentage off its peak, and arms a '
-                    'Chandelier ATR trailing stop on its open legs.\n\n'
+                    'target or its outer stop loss instead of banking a percentage off its peak.\n\n'
                     'Only this grid is affected -- never other grids, never other accounts. It stays set '
-                    'across cycles until you switch it back off. Switching off restores your give-back '
-                    'percentage but leaves the trailing stop in place.'
+                    'across cycles until you switch it back off, which restores your give-back percentage.\n\n'
+                    'Does not touch the trailing stop, which is its own switch.'
               : 'Re-arms the give-back lock on this $symbol grid at the percentage it was deployed with. '
                     'If the grid is already past its arm level and off its peak, this can close the cycle '
                     'within seconds.\n\n'
-                    'The trailing stop already on the open legs stays -- the EA never widens a stop that is '
-                    'protecting an open position.',
+                    'Does not touch the trailing stop, which is its own switch.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
@@ -604,6 +643,34 @@ class PositionGroupCard extends StatelessWidget {
       ),
     );
     if (confirmed == true) onSetLetItRun(orderId, letItRun);
+  }
+
+  Future<void> _confirmTrailing(BuildContext context, String orderId, bool enabled) async {
+    final symbol = positions.isNotEmpty ? positions.first.symbol : pendingOrders.first.symbol;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(enabled ? 'Arm the trailing stop?' : 'Turn the trailing stop off?'),
+        content: Text(
+          enabled
+              ? 'Arms a Chandelier ATR trailing stop on this $symbol grid, so every open leg gets a stop '
+                    'that follows price and only ever tightens. Legs that fill later start trailing too.\n\n'
+                    'This will move these legs off the outer stop loss you deployed with. Only this grid '
+                    'is affected -- never other grids, never other accounts.'
+              : 'Stops the trail tightening this $symbol grid any further.\n\n'
+                    'Every open leg keeps exactly the stop loss it has right now -- nothing is widened and '
+                    'nothing is closed. If you want a stop moved back out, edit it directly.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(enabled ? 'Arm trail' : 'Turn off'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) onSetTrailing(orderId, enabled);
   }
 
   Future<void> _confirmResetZone(BuildContext context, String orderId, String symbol) async {

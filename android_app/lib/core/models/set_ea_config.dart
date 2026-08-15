@@ -32,6 +32,9 @@ class SetEaConfigPayload {
     this.maxCyclesCeiling,
     this.maxHedgesCeiling,
     this.maxLossMoney,
+    this.gridBreakevenEnabled,
+    this.gridBreakevenTriggerPoints,
+    this.gridBreakevenTriggerMoney,
   });
 
   /// Echoed back on the answering EA_CONFIG, so a pending write settles on
@@ -70,11 +73,21 @@ class SetEaConfigPayload {
   final int? maxHedgesCeiling;
   final double? maxLossMoney;
 
+  /// Grid Breakeven Lock master switch. Grid legs only -- see
+  /// [EaGridBreakevenConfigValues].
+  final bool? gridBreakevenEnabled;
+
+  /// Per-leg profit in points / account currency that moves a grid leg to its
+  /// own breakeven. 0 is a meaningful value here -- it turns that trigger off
+  /// -- so these are only omitted when null, never when zero.
+  final double? gridBreakevenTriggerPoints;
+  final double? gridBreakevenTriggerMoney;
+
   /// Whether this carries any change at all. The schema sets
-  /// `minProperties: 1` on both the `rescue` and `killSwitch` objects, so an
-  /// update with neither populated is refused rather than treated as a
-  /// no-op read.
-  bool get isEmpty => _rescue().isEmpty && _killSwitch().isEmpty;
+  /// `minProperties: 1` on each of the `rescue`, `killSwitch` and
+  /// `gridBreakeven` objects, so an update with none populated is refused
+  /// rather than treated as a no-op read.
+  bool get isEmpty => _rescue().isEmpty && _killSwitch().isEmpty && _gridBreakeven().isEmpty;
 
   Map<String, Object?> _rescue() => {
         if (maxConcurrent != null) 'maxConcurrent': maxConcurrent,
@@ -96,11 +109,33 @@ class SetEaConfigPayload {
         if (preferHedgeOnTrip != null) 'preferHedgeOnTrip': preferHedgeOnTrip,
       };
 
+  Map<String, Object?> _gridBreakeven() => {
+        if (gridBreakevenEnabled != null) 'enabled': gridBreakevenEnabled,
+        if (gridBreakevenTriggerPoints != null) 'triggerPoints': gridBreakevenTriggerPoints,
+        if (gridBreakevenTriggerMoney != null) 'triggerMoney': gridBreakevenTriggerMoney,
+      };
+
   Map<String, Object?> toJson() => {
         if (requestId != null) 'requestId': requestId,
         if (_rescue().isNotEmpty) 'rescue': _rescue(),
         if (_killSwitch().isNotEmpty) 'killSwitch': _killSwitch(),
+        if (_gridBreakeven().isNotEmpty) 'gridBreakeven': _gridBreakeven(),
       };
+
+  /// Builds a gridBreakeven-only payload, same reasoning as [killSwitch]:
+  /// its own Settings section, its own draft, no overlap with rescue tuning.
+  static SetEaConfigPayload gridBreakeven({
+    String? requestId,
+    bool? enabled,
+    double? triggerPoints,
+    double? triggerMoney,
+  }) =>
+      SetEaConfigPayload(
+        requestId: requestId,
+        gridBreakevenEnabled: enabled,
+        gridBreakevenTriggerPoints: triggerPoints,
+        gridBreakevenTriggerMoney: triggerMoney,
+      );
 
   /// Builds a kill-switch-only payload -- the counterpart to [fromDraft],
   /// which is strictly rescue tuning. Kept separate rather than folded into

@@ -26,6 +26,7 @@
 > | 18 — Live prices for every symbol the app needs | **done** | `699ba86` |
 > | 19 — Fix EXECUTE_ORDER.volume risk-%/lots misread (money-safety) | **done** | see below |
 > | 20 — Total SL/TP exposure per position group (open vs. open+pending) | **done** | see below |
+> | 21 — Grid Breakeven Lock + a real trailing-stop off switch | **done** | see below |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **884 Flutter tests, 481 bridge tests**, `flutter analyze` clean,
@@ -1054,6 +1055,67 @@ already being broadcast.
 
 5 new tests (`group_exposure_calculator_test.dart`), `flutter analyze` clean (one pre-existing
 unrelated warning).
+
+---
+
+## Phase 21 — Grid Breakeven Lock + a real trailing-stop off switch (EA + bridge + app) — **done**
+
+Trader report: a grid deployed with a chosen outer SL had two open legs sitting on *different*
+stops (62,796.60 and 62,798.38), both far above the outer SL its resting legs still carried
+(60,997.94), with nothing they did having moved them.
+
+**Root cause.** The **Chandelier ATR trail** (`UpdateChandelierTrail`, `BridgeEA.mq5`) re-prices
+each armed leg's stop every `InpChandelierCheckSec` (5s). It was armed for that deploy by one of two
+opt-in paths — the grid form's "Trailing stop on filled legs" checkbox, or **"Let it run"**, which
+sent its own value through as `trailingStop` and so armed the trail as an invisible side effect
+(`positions_tab.dart`). The small gap between the two legs is one leg having missed an update:
+`ModifySlTpAsync` is fire-and-forget with no retry. Notably NOT breakeven — for a BUY, breakeven
+sits *above* entry, and both stops sat below it.
+
+Two real defects followed, both fixed here:
+
+**1. The trail had no off switch.** `ArmTrailingForDeploy` had no inverse and `HandleSetGridRunMode`
+ignored `trailingStop:false`, documented as deliberate: *"inventing one here would mean silently
+WIDENING a stop that is already protecting live money."* That conflates two things — ceasing to
+tighten is not widening. New `DisarmTrailingForDeploy` stops further tightening and leaves every leg
+on exactly the stop it has; widening remains something only an explicit `MODIFY_GRID`/`MODIFY_SL_TP`
+can do. "Let it run" and the trail are now independent switches, each passing the other's current
+value through, with the trail's armed state tracked in `AccountSnapshot.trailingOrderIds` (seeded
+from both arming paths).
+
+**2. The only automatic breakeven was not controllable per-strategy.** `GlobalBreakevenManager` arms
+off *account-wide* floating profit and sweeps every position via `LockAllWinningLegsToBreakeven`,
+which filters on `IsOurMagic` with no grid/tranche branch — so a grid leg could be moved to
+breakeven by profit earned anywhere else on the account. New **Grid Breakeven Lock**
+(`GridBreakevenUpdate`, `StrategyXGrid.mqh`): an explicit enable plus per-leg triggers in points or
+account currency, whichever is met first, moving that leg to its own fee-inclusive breakeven.
+Runtime-settable via a new `gridBreakeven` group on `SET_EA_CONFIG` (the third sibling beside
+`rescue`/`killSwitch`), with its own Settings section. While enabled, the account-wide sweep skips
+grid legs, so exactly one automatic writer owns them; disabled — the default — that sweep is
+unchanged.
+
+Two guards before any write: the breakeven must not sit on the wrong side of market (the same test
+the account-wide sweep applies), and it must **improve** the existing stop. That ratchet is the
+load-bearing property — a grid leg can already carry a tighter stop from the trail, and writing
+breakeven unconditionally there would widen a stop protecting more money. It runs immediately after
+`RunnerIsolationUpdate` in the shared `OnTimer` block so it sees the trail's stop on that same tick.
+
+Both numerics default to `0` and `enabled` to `false`, so a fresh deploy changes nothing until the
+trader turns it on. Enabled with both triggers at 0 arms nothing, and is surfaced as a warning at
+init, in `EA_CONFIG`'s `notes`, and against the staged draft in the UI rather than silently reading
+as armed.
+
+Also fixed in passing: `SetEaConfigPayload` in `vps_bridge/src/schemas/types.ts` had drifted from
+its schema (`rescue` typed as required, `killSwitch` missing entirely). Inert — the JSON Schema does
+the runtime validation — but misleading, so it now matches the `anyOf`.
+
+`deskcheck.py`'s three known false positives only; `flutter analyze` clean (one pre-existing
+unrelated warning); **492 bridge tests** (11 new) and 14 new Flutter widget tests plus 11 new model
+tests. The 14 failures in `settings_tab_test.dart` are pre-existing and unrelated — confirmed by
+stashing every change in this phase and re-running to an identical count (a Flutter-SDK
+`ListTile`-inside-`DecoratedBox` assertion in `CollapsibleSectionCard`, untouched here).
+
+**EA change: needs a recompile and redeploy to the live VPS before any of it takes effect.**
 
 ---
 

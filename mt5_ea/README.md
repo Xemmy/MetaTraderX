@@ -296,15 +296,24 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
 - `SET_GRID_RUN_MODE` — `{ orderId, giveBackEnabled, trailingStop }`. The **"Let it run"** control:
   changes how one live Scalp Grid cycle is allowed to end. `giveBackEnabled: false` suspends that
   grid's give-back exit, so the cycle runs on to its own profit target or the outer SL instead of
-  banking a percentage off the peak; `trailingStop: true` arms the Chandelier ATR trail for that
-  deployId, so whatever legs are open get a stop that only ever tightens. Both booleans are
+  banking a percentage off the peak; `trailingStop` arms (`true`) or disarms (`false`) the
+  Chandelier ATR trail for that deployId. Both booleans are
   required — the command replaces the grid's run mode outright, and a half-specified payload would
   leave the app and the EA disagreeing about whether the lock is live.
   Held as a flag (`giveBackSuspended`) rather than by rewriting the deploy's
   `gridTrailGiveBackPercent`, so re-enabling restores the trader's original percent; like
-  `runnerIsolation` it belongs to the deploy, so it survives a recycle into the next cycle. Arming
-  the trail is one-way — there is no disarm, because removing it would mean widening a stop that is
-  already protecting an open position. Scoped strictly to the one named grid; `orderId` unknown to
+  `runnerIsolation` it belongs to the deploy, so it survives a recycle into the next cycle.
+  The two flags are **independent**: the app sends each switch's own value and passes the other
+  through unchanged. It used to send "Let it run"'s value as `trailingStop` as well, so turning that
+  switch on armed the ATR trail as an invisible side effect — the trail would then re-price the
+  grid's stops every `InpChandelierCheckSec` with nothing in the UI saying so.
+  **Disarming** (`trailingStop: false`, `DisarmTrailingForDeploy`) stops further tightening and
+  leaves every open leg on exactly the stop it already carries — it never rewrites one. This was
+  previously refused outright on the grounds that a disarm would mean "widening a stop that is
+  already protecting live money", but ceasing to tighten is not widening, and with no disarm at all
+  a trail armed once kept moving a grid's stops for the rest of that grid's life. Widening a stop
+  remains something only an explicit `MODIFY_GRID`/`MODIFY_SL_TP` can do.
+  Scoped strictly to the one named grid; `orderId` unknown to
   this EA's registry is rejected, same as `SET_RUNNER_ISOLATION`.
 - `MODIFY_GRID` — `{ orderId, outerSL?, tp1?, tp2?, tp3?, legVolumes? }`. Edits a **live** grid in
   place: the shared outer stop, the three TP bucket prices, and the size of individual resting
@@ -1168,6 +1177,45 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   it, and reports `seed` (the OnInit-clamped input) beside `effective` so an override is visible as
   an override. It is sent on the connect handshake and after every accepted write, echoing the
   write's `requestId` -- the app settles a change on that confirmation, never optimistically.
+
+  `SET_EA_CONFIG` carries three sibling groups: `rescue` (above), `killSwitch`
+  (`maxDrawdownPercent`, `preferHedgeOnTrip`) and `gridBreakeven` (below). A write may target any
+  one of them alone.
+- **Grid Breakeven Lock** (`gridBreakeven` on `SET_EA_CONFIG`, `GridBreakevenUpdate` in
+  `StrategyXGrid.mqh`) -- moves a **grid leg's** stop to **that leg's own** fee-inclusive breakeven
+  (`ComputeFeeInclusiveBreakeven`: entry + spread + commission + swap + `InpFIBL_BufferPips`) once
+  the leg itself is far enough into profit.
+
+  | field | input | meaning |
+  |---|---|---|
+  | `enabled` | `InpGridBEEnabled` (false) | master switch |
+  | `triggerPoints` | `InpGridBETriggerPoints` (0) | per-leg profit in POINTS that moves that leg; 0 = off |
+  | `triggerMoney` | `InpGridBETriggerMoney` (0) | the same in account currency (P&L + swap + commission); 0 = off |
+
+  Measured **per leg**, not per grid: grid legs fill at different prices, so each one qualifies at
+  its own moment and moves independently. Whichever trigger is met first fires. Enabled with both at
+  0 arms nothing -- the EA logs that at init and returns it in `EA_CONFIG`'s `notes` on a write,
+  rather than presenting a switch that reads as armed and moves nothing.
+
+  Scoped to `IsGridMagic` legs deliberately. The pre-existing account-wide `GlobalBreakevenManager`
+  (`SET_GLOBAL_BREAKEVEN`) arms off **total basket** floating profit and then sweeps every magic band
+  with no per-strategy branch at all, so a grid leg could be moved to breakeven by profit earned
+  somewhere else entirely on the account. While `enabled` is true, `LockAllWinningLegsToBreakeven`
+  skips grid legs, leaving exactly one automatic breakeven writer on them; with it false -- the
+  default -- that sweep is unchanged.
+
+  Two guards before any write, in order: the breakeven must not sit on the **wrong side of market**
+  (it would be rejected outright rather than "closing at a small loss" -- the same test the
+  account-wide sweep applies), and the write must **improve** the existing stop. That second guard
+  is the ratchet: a grid leg can already carry a tighter stop than its own breakeven, because the
+  Chandelier trail ratchets one toward price every `InpChandelierCheckSec` on any deploy it is armed
+  for, and writing breakeven unconditionally there would *widen* a stop already protecting more
+  money. Runs from the shared `OnTimer` cadence block immediately after `RunnerIsolationUpdate`, so
+  it sees the trail's stop for that same tick. Rescue-adopted tickets are skipped, same exclusion
+  every other sweep applies.
+
+  All three apply **live** under the governing invariant above: none opens or closes anything, they
+  only decide whether a future sweep moves a stop.
 - **Magic-number bands**, all relative to `InpMagicBase`, each bounded above by the next so shared
   sweeps can never misclassify one scheme's magics as another's:
   `[0, InpGridMagicOffset)` tranche groups · `[InpGridMagicOffset, InpZVwapMagicOffset)` grid legs ·

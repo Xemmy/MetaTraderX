@@ -631,17 +631,25 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   ///
   /// [letItRun] true suspends that grid's give-back lock, so the cycle runs
   /// on to its profit target or the outer SL instead of banking a percentage
-  /// off the peak, and (when [trailingStop] is set) arms the EA's Chandelier
-  /// ATR trail so the open legs are protected by a moving stop instead.
+  /// off the peak. [trailingStop] arms or disarms the EA's Chandelier ATR
+  /// trail, which gives the open legs a stop that only ever tightens.
+  ///
+  /// The two are INDEPENDENT, and both are carried on every call because
+  /// SET_GRID_RUN_MODE always sets both. "Let it run" used to pass its own
+  /// value through as `trailingStop`, so switching it on armed the trail as a
+  /// silent side effect -- a trader could then neither tell which of the two
+  /// was moving their stops nor turn the trail off. Callers pass the grid's
+  /// CURRENT trail state when changing only the give-back flag, and vice
+  /// versa.
+  ///
+  /// Disarming the trail leaves every open leg on exactly the stop it already
+  /// has (the EA's DisarmTrailingForDeploy never rewrites one) -- it only
+  /// stops being tightened further.
   ///
   /// Same optimistic-state caveat as [setRunnerIsolation]: nothing reports
-  /// the flag back, so [AccountSnapshot.letItRunOrderIds] is what this app
-  /// last asked for, not what the EA confirmed.
-  ///
-  /// Turning it back off re-enables the give-back lock but deliberately
-  /// leaves [trailingStop] to the caller: the EA has no disarm for the
-  /// Chandelier trail, and inventing one would mean widening a stop that is
-  /// already protecting live money.
+  /// either flag back, so [AccountSnapshot.letItRunOrderIds] and
+  /// [AccountSnapshot.trailingOrderIds] are what this app last asked for, not
+  /// what the EA confirmed.
   bool setGridRunMode({required String orderId, required bool letItRun, required bool trailingStop}) {
     final accountId = state.selectedAccountId;
     final sent = _sendOrReportDisconnected(
@@ -656,16 +664,38 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     );
     if (sent && accountId != null) {
       _updateAccount(accountId, (s) {
-        final ids = Set<String>.of(s.letItRunOrderIds);
+        final letItRunIds = Set<String>.of(s.letItRunOrderIds);
         if (letItRun) {
-          ids.add(orderId);
+          letItRunIds.add(orderId);
         } else {
-          ids.remove(orderId);
+          letItRunIds.remove(orderId);
         }
-        return s.copyWith(letItRunOrderIds: ids);
+        final trailingIds = Set<String>.of(s.trailingOrderIds);
+        if (trailingStop) {
+          trailingIds.add(orderId);
+        } else {
+          trailingIds.remove(orderId);
+        }
+        return s.copyWith(letItRunOrderIds: letItRunIds, trailingOrderIds: trailingIds);
       });
     }
     return sent;
+  }
+
+  /// Records that a grid was deployed with its Chandelier trail already
+  /// armed, so the grid card's Trailing stop switch shows ON for a trail the
+  /// deploy form turned on rather than only for one switched on afterwards.
+  ///
+  /// Separate from [setGridRunMode] because deploying does not send
+  /// SET_GRID_RUN_MODE at all -- `trailingStop` rides on the deploy payload.
+  void noteGridTrailArmedOnDeploy(String orderId) {
+    final accountId = state.selectedAccountId;
+    if (accountId == null || orderId.isEmpty) return;
+    _updateAccount(accountId, (s) {
+      final ids = Set<String>.of(s.trailingOrderIds);
+      ids.add(orderId);
+      return s.copyWith(trailingOrderIds: ids);
+    });
   }
 
   /// Manually clears the EA's Zone Exhaustion Guard state for one grid
@@ -863,6 +893,14 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
       );
       return null;
+    }
+    // A trail armed by the deploy payload is armed just as much as one armed
+    // by the grid card's switch -- record it either way, or the card would
+    // show "off" for a grid that is in fact being trailed. Skipped for a
+    // broadcast deploy: it lands on every terminal, not the selected one, so
+    // there is no single account whose state this belongs to.
+    if (trailingStop && !broadcast) {
+      noteGridTrailArmedOnDeploy(deployId);
     }
     return deployId;
   }

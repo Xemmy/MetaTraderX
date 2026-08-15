@@ -2095,12 +2095,27 @@ void SendEaConfig(const string requestId, const string notes)
       DoubleToString(g_maxDrawdownPercentSeed, 2), g_killSwitchPreferHedgeSeed ? "true" : "false",
       killSwitchSettable, killSwitchBounds);
 
+   // `enabled` is settable but carries no bounds entry, exactly as
+   // defaultDeleverage does above: a bool has no range, and inventing a
+   // {min:0,max:1} would have the app render a slider for a switch.
+   string gridBEBounds = StringFormat(
+      "{\"triggerPoints\":{\"min\":%s,\"max\":%s},\"triggerMoney\":{\"min\":%s,\"max\":%s}}",
+      DoubleToString(kGridBEMinTrigger, 2), DoubleToString(kGridBEMaxTriggerPoints, 2),
+      DoubleToString(kGridBEMinTrigger, 2), DoubleToString(kGridBEMaxTriggerMoney, 2));
+   string gridBESettable = "[\"enabled\",\"triggerPoints\",\"triggerMoney\"]";
+   string gridBreakevenJson = StringFormat(
+      "{\"effective\":%s,\"seed\":%s,\"settable\":%s,\"bounds\":%s}",
+      BuildGridBreakevenConfigJson(false), BuildGridBreakevenConfigJson(true),
+      gridBESettable, gridBEBounds);
+
    string payload = StringFormat(
       "{\"rescue\":{\"effective\":%s,\"seed\":%s,\"settable\":%s,\"bounds\":%s},"
       "\"killSwitch\":%s,"
+      "\"gridBreakeven\":%s,"
       "\"activeRescues\":%d,\"persisted\":false%s%s,\"timestamp\":%d}",
       BuildEaRescueConfigJson(false), BuildEaRescueConfigJson(true), settable, bounds,
       killSwitchJson,
+      gridBreakevenJson,
       CountActiveRescues(), requestIdField, notesField, EpochMillis());
 
    SendLine(BuildEnvelope("EA_CONFIG", payload));
@@ -2121,9 +2136,11 @@ void HandleSetEaConfig(const string &payloadJson)
    bool haveRescue = JsonExtractObject(payloadJson, "rescue", rescueJson);
    string killSwitchJson = "";
    bool haveKillSwitch = JsonExtractObject(payloadJson, "killSwitch", killSwitchJson);
-   if(!haveRescue && !haveKillSwitch)
+   string gridBreakevenJson = "";
+   bool haveGridBreakeven = JsonExtractObject(payloadJson, "gridBreakeven", gridBreakevenJson);
+   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven)
    {
-      Print("BridgeEA: SET_EA_CONFIG rejected - neither a rescue nor a killSwitch object: ", payloadJson);
+      Print("BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch or gridBreakeven object: ", payloadJson);
       return;
    }
 
@@ -2153,6 +2170,39 @@ void HandleSetEaConfig(const string &payloadJson)
          g_killSwitchPreferHedge = kb;
       PrintFormat("BridgeEA: SET_EA_CONFIG applied - killSwitch.maxDrawdownPercent %.2f, preferHedgeOnTrip %s",
                   g_maxDrawdownPercent, g_killSwitchPreferHedge ? "true" : "false");
+   }
+
+   // gridBreakeven: all three only ever decide whether a FUTURE sweep moves a
+   // grid leg's stop to its own breakeven (StrategyXGrid.mqh's
+   // GridBreakevenUpdate). Nothing here opens or closes anything, and the
+   // sweep never loosens an existing tighter stop, so all three apply live.
+   if(haveGridBreakeven)
+   {
+      bool gb = false;
+      if(JsonExtractBool(gridBreakevenJson, "enabled", gb))
+         g_gridBEEnabled = gb;
+      double gv = 0;
+      if(JsonExtractNumber(gridBreakevenJson, "triggerPoints", gv))
+      {
+         double c = GridBEClamp(gv, kGridBEMinTrigger, kGridBEMaxTriggerPoints);
+         if(c != gv)
+            notes += StringFormat("gridBreakeven.triggerPoints %.2f clamped to %.2f; ", gv, c);
+         g_gridBETriggerPoints = c;
+      }
+      if(JsonExtractNumber(gridBreakevenJson, "triggerMoney", gv))
+      {
+         double c = GridBEClamp(gv, kGridBEMinTrigger, kGridBEMaxTriggerMoney);
+         if(c != gv)
+            notes += StringFormat("gridBreakeven.triggerMoney %.2f clamped to %.2f; ", gv, c);
+         g_gridBETriggerMoney = c;
+      }
+      // Enabled with nothing to trigger on protects nothing -- surface it as a
+      // note so the app can say so, rather than showing a switch that is on
+      // and doing nothing.
+      if(g_gridBEEnabled && g_gridBETriggerPoints <= 0 && g_gridBETriggerMoney <= 0)
+         notes += "gridBreakeven is enabled but both triggers are 0, so no leg will be moved; ";
+      PrintFormat("BridgeEA: SET_EA_CONFIG applied - gridBreakeven.enabled %s, triggerPoints %.2f, triggerMoney %.2f",
+                  g_gridBEEnabled ? "true" : "false", g_gridBETriggerPoints, g_gridBETriggerMoney);
    }
 
    if(!haveRescue)

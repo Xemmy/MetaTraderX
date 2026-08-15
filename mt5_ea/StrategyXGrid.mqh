@@ -211,9 +211,10 @@
 //   {"type":"SET_GRID_RUN_MODE","payload":{"orderId":"<deployId>",
 //    "giveBackEnabled":false,"trailingStop":true}}
 // giveBackEnabled=false suspends that grid's give-back exit entirely (the
-// cycle runs to its target or the outer SL); trailingStop=true arms the
-// Chandelier ATR trail for the deployId so whatever legs are open get a stop
-// that only tightens. Held as giveBackSuspended rather than by rewriting
+// cycle runs to its target or the outer SL); trailingStop arms (true) or
+// disarms (false) the Chandelier ATR trail for the deployId -- armed, whatever
+// legs are open get a stop that only tightens; disarmed, they keep the stop
+// they already have and stop being tightened. Held as giveBackSuspended rather than by rewriting
 // trailGiveBackPct, so re-enabling restores the trader's original percent, and
 // the setting survives a recycle -- like runnerIsolation it belongs to the
 // deploy, not to the cycle. Scoped strictly to the one named grid.
@@ -280,6 +281,10 @@
 // JsonExtractObjectArray, for MODIFY_GRID's legVolumes),
 // SendTradeUpdate, NormalizePrice, NormalizeVolume, CalculateLotSize,
 // GetFillingMode, IsOurMagic, GetPositionCommission, ClosePositionAsync,
+// ComputeFeeInclusiveBreakeven and ModifyStopLossAsync (the Grid Breakeven
+// Lock's own write path), IsRescueAdoptedTicket (RescueHedge.mqh -- so a
+// sweep here never fights a live rescue for a stop),
+// ArmTrailingForDeploy / DisarmTrailingForDeploy (Chandelier trail opt-in),
 // ModifySlTpAsync (TRADE_ACTION_SLTP, open positions) and
 // ModifyPendingOrderStops (TRADE_ACTION_MODIFY, resting orders) -- the two
 // halves MODIFY_GRID applies a new shared stop through,
@@ -307,6 +312,19 @@ input int    InpMaxZoneRearms       = 3;            // Zone Exhaustion Guard: to
 input int    InpMaxGridCycles       = 10;           // Scalp Grid: hard local ceiling on total cycles per deploy, independent of the payload's gridCycles (CLAUDE.md-style cap, mirrors InpMaxGridLevels)
 input double InpMaxGridTpPercent    = 5.0;          // Scalp Grid: hard local ceiling on gridTpPercent/gridTrailArmPercent, independent of the payload
 input int    InpGridCycleCloseTimeoutSec = 60;      // Scalp Grid: stop retrying a cycle close after this long and disarm recycling for that grid (never loop forever against a rejecting broker)
+
+input group "=== Grid Breakeven Lock ==="
+// Moves a GRID leg's own stop to its OWN fee-inclusive breakeven once that leg
+// is far enough into profit. Deliberately separate from GlobalBreakevenManager
+// (BridgeEA.mq5), which arms off ACCOUNT-WIDE floating profit and sweeps every
+// magic band at once: a trader who wants breakeven protection on their grid
+// should not have to arm it for their tranche groups too, and should be able
+// to say how far into profit "far enough" is. All three are runtime-settable
+// via SET_EA_CONFIG's `gridBreakeven` group -- read the g_ globals below,
+// never these inputs.
+input bool   InpGridBEEnabled       = false;        // Grid Breakeven Lock master switch; off means grid legs keep whatever stop the grid/trail gave them
+input double InpGridBETriggerPoints = 0;            // move a grid leg to breakeven once it is this many POINTS in profit; 0 = this trigger off
+input double InpGridBETriggerMoney  = 0;            // move a grid leg to breakeven once it is this much account currency in profit (P&L + swap + commission); 0 = this trigger off
 
 input group "=== Staggered / TWAP Execution Engine ==="
 input double InpTotalVolume            = 0.50;  // hard cap (lots) on any single staggered market entry's total volume (CLAUDE.md-style position-size cap, mirrors InpMaxLotCap) -- e.g. 0.50 lots sliced into InpSliceCount=5 clips of 0.10 each
@@ -1059,6 +1077,165 @@ void ParseGridMagic(long magic, int &gridId, int &level)
    level  = (int)(rel % 100);
 }
 
+//+------------------------------------------------------------------+
+//| Grid Breakeven Lock                                                |
+//|                                                                    |
+//| Moves a grid leg's stop to ITS OWN fee-inclusive breakeven once    |
+//| THAT leg is far enough into profit -- measured per leg, in points  |
+//| or in account currency, whichever threshold is met first.          |
+//|                                                                    |
+//| Scoped to IsGridMagic legs only, on purpose. The pre-existing      |
+//| GlobalBreakevenManager (BridgeEA.mq5) arms off account-wide        |
+//| floating profit and then sweeps EVERY magic band with no           |
+//| grid/tranche branch at all, which is why a grid leg could already  |
+//| be moved to breakeven by profit earned somewhere else entirely.    |
+//| While this feature is enabled, LockAllWinningLegsToBreakeven skips |
+//| grid legs so exactly one writer owns them.                         |
+//|                                                                    |
+//| Runtime-settable through SET_EA_CONFIG's `gridBreakeven` group,    |
+//| following the same override pattern documented in RescueHedge.mqh: |
+//| the inputs seed these globals in OnInit and every read site uses   |
+//| the global. Both numerics only ever decide whether a FUTURE sweep  |
+//| fires -- neither opens nor closes anything -- so both apply live.  |
+//+------------------------------------------------------------------+
+
+// Hard bounds. NOT inputs: a bound that the wire could widen is not a bound.
+const double kGridBEMinTrigger        = 0.0;
+const double kGridBEMaxTriggerPoints  = 1000000.0;
+const double kGridBEMaxTriggerMoney   = 1000000.0;
+
+// The values actually read. Seeded from the inputs by GridBreakevenInitConfig.
+bool   g_gridBEEnabled       = false;
+double g_gridBETriggerPoints = 0.0;
+double g_gridBETriggerMoney  = 0.0;
+
+// The OnInit-clamped input values, kept so EA_CONFIG can report `seed`
+// alongside `effective` -- which is how the app knows a field is overridden.
+bool   g_gridBESeedEnabled       = false;
+double g_gridBESeedTriggerPoints = 0.0;
+double g_gridBESeedTriggerMoney  = 0.0;
+
+double GridBEClamp(double value, double lo, double hi)
+{
+   if(value < lo) return lo;
+   if(value > hi) return hi;
+   return value;
+}
+
+void GridBreakevenInitConfig()
+{
+   g_gridBEEnabled       = InpGridBEEnabled;
+   g_gridBETriggerPoints = GridBEClamp(InpGridBETriggerPoints, kGridBEMinTrigger, kGridBEMaxTriggerPoints);
+   g_gridBETriggerMoney  = GridBEClamp(InpGridBETriggerMoney, kGridBEMinTrigger, kGridBEMaxTriggerMoney);
+
+   // Loudly, for the same reason every other clamp here is loud: silently
+   // enforcing a different number than the Inputs dialog shows is exactly the
+   // kind of mismatch that costs money.
+   if(g_gridBETriggerPoints != InpGridBETriggerPoints)
+      PrintFormat("BridgeEA: InpGridBETriggerPoints %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpGridBETriggerPoints, kGridBEMinTrigger, kGridBEMaxTriggerPoints, g_gridBETriggerPoints);
+   if(g_gridBETriggerMoney != InpGridBETriggerMoney)
+      PrintFormat("BridgeEA: InpGridBETriggerMoney %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpGridBETriggerMoney, kGridBEMinTrigger, kGridBEMaxTriggerMoney, g_gridBETriggerMoney);
+
+   // Enabled with nothing to trigger on protects nothing. Say so rather than
+   // letting the trader believe a switch they turned on is doing something.
+   if(g_gridBEEnabled && g_gridBETriggerPoints <= 0 && g_gridBETriggerMoney <= 0)
+      Print("BridgeEA: WARNING - Grid Breakeven Lock is enabled but both triggers are 0, so no leg will ever be moved. Set a points or money trigger.");
+
+   g_gridBESeedEnabled       = g_gridBEEnabled;
+   g_gridBESeedTriggerPoints = g_gridBETriggerPoints;
+   g_gridBESeedTriggerMoney  = g_gridBETriggerMoney;
+}
+
+string BuildGridBreakevenConfigJson(bool useSeed)
+{
+   bool   enabled       = useSeed ? g_gridBESeedEnabled       : g_gridBEEnabled;
+   double triggerPoints = useSeed ? g_gridBESeedTriggerPoints : g_gridBETriggerPoints;
+   double triggerMoney  = useSeed ? g_gridBESeedTriggerMoney  : g_gridBETriggerMoney;
+
+   return StringFormat("{\"enabled\":%s,\"triggerPoints\":%s,\"triggerMoney\":%s}",
+                       enabled ? "true" : "false",
+                       DoubleToString(triggerPoints, 2),
+                       DoubleToString(triggerMoney, 2));
+}
+
+//+------------------------------------------------------------------+
+//| Called from the shared OnTimer cadence block (BridgeEA.mq5).      |
+//+------------------------------------------------------------------+
+void GridBreakevenUpdate()
+{
+   if(!g_gridBEEnabled)
+      return;
+   if(g_gridBETriggerPoints <= 0 && g_gridBETriggerMoney <= 0)
+      return; // nothing armed -- warned about once at init, not every 5 seconds
+
+   int totalPositions = PositionsTotal();
+   for(int i = 0; i < totalPositions; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      if(!IsGridMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         continue;
+      if(IsRescueAdoptedTicket(ticket))
+         // A live rescue owns this ticket's stop -- same exclusion every other
+         // sweep in this EA applies. Don't fight it.
+         continue;
+
+      string symbol    = PositionGetString(POSITION_SYMBOL);
+      long   type      = PositionGetInteger(POSITION_TYPE);
+      double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
+      double curSL     = PositionGetDouble(POSITION_SL);
+      double point     = SymbolInfoDouble(symbol, SYMBOL_POINT);
+      if(point <= 0 || openPrice <= 0)
+         continue;
+
+      MqlTick tick;
+      if(!SymbolInfoTick(symbol, tick))
+         continue;
+
+      // Profit measured two ways, per leg. The money figure uses exactly the
+      // formula ComputeGridFloatingProfit and ComputeBasketFloatingProfit use,
+      // so "profit" means the same thing everywhere in this EA.
+      double profitPoints = (type == POSITION_TYPE_BUY) ? (tick.bid - openPrice) / point
+                                                        : (openPrice - tick.ask) / point;
+      double profitMoney  = PositionGetDouble(POSITION_PROFIT)
+                            + PositionGetDouble(POSITION_SWAP)
+                            + GetPositionCommission(ticket);
+
+      bool fire = (g_gridBETriggerPoints > 0 && profitPoints >= g_gridBETriggerPoints)
+                  || (g_gridBETriggerMoney > 0 && profitMoney >= g_gridBETriggerMoney);
+      if(!fire)
+         continue;
+
+      double be = ComputeFeeInclusiveBreakeven(ticket);
+      if(be <= 0)
+         continue; // couldn't compute (missing tick value etc.) -- skip, don't guess
+
+      // Never hand the broker a stop on the wrong side of market: it would be
+      // rejected outright rather than "closing at a small loss". Same test
+      // LockAllWinningLegsToBreakeven applies.
+      bool reachedBreakeven = (type == POSITION_TYPE_BUY) ? (tick.bid > be) : (tick.ask < be);
+      if(!reachedBreakeven)
+         continue;
+
+      // RATCHET. A grid leg can already be carrying a TIGHTER stop than its own
+      // breakeven -- the Chandelier trail ratchets one toward price every few
+      // seconds on any deploy it is armed for. Writing breakeven unconditionally
+      // there would WIDEN a stop that is already protecting more money, which no
+      // feature called "breakeven lock" should ever do.
+      bool improves = (curSL == 0) || ((type == POSITION_TYPE_BUY) ? (be > curSL) : (be < curSL));
+      if(!improves)
+         continue;
+
+      ModifyStopLossAsync(ticket, be);
+      PrintFormat("BridgeEA: Grid Breakeven Lock moved leg %I64u to its breakeven %s (%.1f points / %.2f in profit)",
+                  ticket, DoubleToString(be, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)),
+                  profitPoints, profitMoney);
+   }
+}
+
 int FindGridDeploy(int gridId)
 {
    for(int i = 0; i < ArraySize(g_gridDeploys); i++)
@@ -1725,11 +1902,17 @@ void HandleSetRunnerIsolation(const string &payloadJson)
 //|     than by zeroing trailGiveBackPct, so re-enabling restores the  |
 //|     trader's original percent rather than a guess at it.           |
 //|                                                                    |
-//|   trailingStop=true -- arm the Chandelier ATR trail for this       |
-//|     deployId, so whatever legs are open get a stop that only ever  |
-//|     tightens. One-way on purpose: ArmTrailingForDeploy has no      |
-//|     disarm, and inventing one here would mean silently WIDENING a  |
-//|     stop that is already protecting live money.                     |
+//|   trailingStop -- arm or disarm the Chandelier ATR trail for this  |
+//|     deployId. Armed, whatever legs are open get a stop that only   |
+//|     ever tightens; disarmed, they keep the stop they already have  |
+//|     and simply stop being tightened further.                       |
+//|                                                                    |
+//|     The disarm was previously refused, on the reasoning that it    |
+//|     would mean "silently WIDENING a stop that is already           |
+//|     protecting live money" -- but ceasing to tighten is not        |
+//|     widening (see DisarmTrailingForDeploy in BridgeEA.mq5). With   |
+//|     no disarm at all, a trail armed once kept re-pricing a grid's  |
+//|     stops for the rest of that grid's life with no way to stop it. |
 //+------------------------------------------------------------------+
 void HandleSetGridRunMode(const string &payloadJson)
 {
@@ -1768,11 +1951,13 @@ void HandleSetGridRunMode(const string &payloadJson)
 
    if(trailingStop)
       ArmTrailingForDeploy(orderId);
+   else
+      DisarmTrailingForDeploy(orderId);
 
-   PrintFormat("BridgeEA: grid %d (%s) run mode set - give-back lock %s%s",
+   PrintFormat("BridgeEA: grid %d (%s) run mode set - give-back lock %s, Chandelier trail %s",
                g_gridDeploys[gi].gridId, orderId,
                giveBackEnabled ? "ACTIVE" : "SUSPENDED (running to target or the outer SL)",
-               trailingStop ? ", Chandelier trail armed" : "");
+               trailingStop ? "armed" : "off");
 }
 
 //+------------------------------------------------------------------+

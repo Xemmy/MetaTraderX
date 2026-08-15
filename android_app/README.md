@@ -200,6 +200,31 @@ and `ea_tuning_section.dart` is built around that difference:
   Every settable field the EA reports now has both a descriptor *and* a
   payload path, and `ea_config_test.dart` asserts that pairing directly.
 
+The card carries three sibling sections, each with its own draft and its own
+`requestId`: **Rescue Hedge** (catalogue-driven from `kEaTuningFields`), **Kill
+Switch**, and **Grid Breakeven Lock**. A write targets one group at a time.
+
+#### Grid Breakeven Lock
+
+Moves a **Strategy X grid leg's** stop to that leg's own fee-inclusive
+breakeven (entry adjusted for spread, commission and swap) once the leg itself
+is far enough into profit -- a switch plus two triggers, "move after X points"
+and "or after $X", whichever is met first. `0` turns a trigger off.
+
+- **Grid legs only, and per leg.** The separate account-wide Global Basket
+  Breakeven arms off the *whole account's* floating profit and then sweeps every
+  position, so a grid leg could be moved by profit earned somewhere else
+  entirely. This one judges each leg on its own profit, and while it is on the
+  account-wide sweep leaves grid legs alone.
+- **`0` renders as "off", never as `0.00`.** A bare zero reads as "moves
+  immediately" -- the opposite of what it means.
+- **Enabled with both triggers at 0 is called out**, since that is a switch that
+  reads as armed and moves nothing. The EA returns the same warning in
+  `EA_CONFIG`'s `notes`; the app shows it against the staged draft too, so it
+  appears before the write rather than after it.
+- Never loosens a stop: a leg already carrying a tighter stop (from the trailing
+  stop, say) keeps it.
+
 ## Background connection keep-alive
 
 Android tears down the socket almost immediately when the app is
@@ -651,6 +676,19 @@ release key instead -- out of scope while distributing via GitHub Releases.
   the same path as the Execution tab. The new position arrives as its own
   group -- fresh orderId, not merged into the tapped one -- which the
   confirmation dialog says explicitly.
+- A grid's Grid Controls panel has a **Trailing stop** switch beside "Let it run"
+  (`SET_GRID_RUN_MODE`'s `trailingStop`). On arms the EA's Chandelier ATR trail so every open leg
+  gets a stop that only ever tightens; off stops further tightening and leaves each leg on exactly
+  the stop it already has -- nothing is widened and nothing is closed.
+  The two switches are now **independent**. "Let it run" used to send its own value as
+  `trailingStop` as well, so switching it on armed the trail as an invisible side effect: the grid's
+  stops would then be re-priced every few seconds, moving legs well off the outer SL they were
+  deployed with, with nothing in the UI saying so and no way to stop it. Each switch now sends the
+  other's current value through unchanged, and the trail has a real off position.
+  Armed state is optimistic like "Let it run" and Runner Isolation -- nothing reports it back from
+  the EA -- but it is seeded from BOTH ways a trail can be armed: this switch, and the grid deploy
+  form's own "Trailing stop on filled legs" checkbox (`AccountSnapshot.trailingOrderIds`). An app
+  restart still loses it.
 - Expanding a grid's group card on the Positions tab reveals a
   "Runner Isolation" switch (`SET_RUNNER_ISOLATION`, see `mt5_ea/README.md`
   for the rule's behaviour) -- only on grid groups (`Grid-L` tranches with a
