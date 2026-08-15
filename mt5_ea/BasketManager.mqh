@@ -784,11 +784,16 @@ void HandlePanicBreakeven(const string &payloadJson)
 // the closed position's SL distance from its own entry (direction-flipped)
 // onto the new entry -- CLAUDE.md requires every order carry a Stop Loss,
 // so a reversed position skips re-entry if the original had none to mirror.
-// Submitted as a single plain market leg (not run through the multi-tranche
-// risk-percent path -- OpenTrancheGroup's `volume` means Risk % when
-// InpVolumeIsRiskPercent is true, which would silently reinterpret the
-// mirrored lot size), tagged with its own orderId so it shows up as its own
-// group in TRADE_UPDATE/BASKET_STATUS. Best-effort per position: a failed
+// Submitted as a single plain market leg, not run through the multi-tranche
+// EXECUTE_ORDER path -- a mirrored position already has a known, exact lot
+// size to preserve, and that path exists to size and split a NEW order from
+// scratch, not to re-open one at a volume already decided. (This used to
+// also dodge a risk-percent/lots ambiguity in that path -- see
+// BridgeEA.mq5's header comment for the incident; that ambiguity is gone
+// EA-wide now, but going through a 3-way split for a same-volume mirror
+// would still be the wrong tool for the job.) Tagged with its own orderId
+// so it shows up as its own group in TRADE_UPDATE/BASKET_STATUS. Best-effort
+// per position: a failed
 // close or re-entry for one ticket doesn't block the rest. Skipped entirely
 // while the equity kill-switch has latched, same as any other
 // position-opening command.

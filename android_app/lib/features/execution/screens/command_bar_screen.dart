@@ -24,10 +24,16 @@ import '../../dashboard/widgets/quick_offset_chips.dart';
 /// (symbol, trade style, named SL/TP presets, an explicit Buy/Sell selector,
 /// a Risk %/Lots sizer, live risk preview, and one direction-stating action
 /// button) that sends its resolved lot size as EXECUTE_ORDER.volume --
-/// BridgeEA.mq5's InpVolumeIsRiskPercent input decides whether that field
-/// means lots or risk % on the EA side, so this screen assumes the connected
-/// EA is configured for literal lots and does its own risk-%-to-lots
-/// conversion client-side when the trader picks that mode.
+/// that field is ALWAYS a literal lot size on the EA side (BridgeEA.mq5's
+/// header comment), so this screen does its own risk-%-to-lots conversion
+/// client-side when the trader picks that mode, unconditionally, rather
+/// than depending on an EA-side setting the app can neither see nor
+/// control. (An earlier EA build had an InpVolumeIsRiskPercent input this
+/// screen's own docs used to say it was merely "assuming" was configured
+/// correctly -- that assumption was the bug: a "1 lot" order got silently
+/// read as "1% of account balance" and multi-tranche-split into grossly
+/// oversized positions. The input is gone; this is now a guarantee, not an
+/// assumption.)
 ///
 /// This is the **Manual** body of the Execution tab, not the whole tab.
 /// Phase 11 put a Manual/Grid/VWAP Fade selector above it

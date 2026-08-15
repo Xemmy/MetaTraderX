@@ -23,7 +23,8 @@
 > | Review — bug sweep across Phases 1–15 | **done** | see below |
 > | 16 — Real LLM-backed AI Assistant | **done** | `c541943` |
 > | 17 — Rescue Hedge on app-opened tranche positions | **done** | `5731ad6` |
-> | 18 — Live prices for every symbol the app needs | **done** | see below |
+> | 18 — Live prices for every symbol the app needs | **done** | `699ba86` |
+> | 19 — Fix EXECUTE_ORDER.volume risk-%/lots misread (money-safety) | **done** | see below |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **884 Flutter tests, 481 bridge tests**, `flutter analyze` clean,
@@ -973,6 +974,49 @@ folding it into a trading-path change is the wrong place for it.
 covering fold-in, anti-spam, shrink-on-close, unwatch isolation, dedupe, truncation ordering and
 foreign-account rejection), 483 bridge tests, `flutter analyze` clean, deskcheck's three known
 false positives only.
+
+---
+
+## Phase 19 — Fix EXECUTE_ORDER.volume risk-%/lots misread (EA + docs) — **done**
+
+Trader report: Scale In with 1 lot produced 3 positions sized 6–8 lots each. Root cause,
+fully verified against source and **not confined to Scale In**: `OpenTrancheGroup`
+(`BridgeEA.mq5`) read `EXECUTE_ORDER.volume` as risk-% of balance by default
+(`InpVolumeIsRiskPercent = true`), running it through `CalculateLotSize` and splitting the result
+40/30/30 across tranches A/B/C. But every app-side submission path — the Place Order screen's
+"Risk %" mode (resolves to lots client-side via `RiskCalculator` before sending), its "Lots" mode,
+and Scale In — already sent a literal lot number. The EA's default silently reinterpreted every one
+of them, and a "1" meant as 1 lot became "1% of balance," matching both the reported "3 positions"
+(the tranche split) and the 6–8 lot magnitude.
+
+This was a known-dangerous ambiguity, not a fresh mistake: `HandleReverseAll`
+(`BasketManager.mqh`) already routed around it with an explicit comment warning
+`InpVolumeIsRiskPercent` "would silently reinterpret" a mirrored lot size — applied to one call
+site, never closed at the source.
+
+**Fix**: removed the ambiguity structurally rather than flipping a default. `InpVolumeIsRiskPercent`
+is gone; `EXECUTE_ORDER.volume` unconditionally means literal lots now, matching what every real
+caller has always sent. The one legitimate internal caller that wanted risk-percent sizing — the
+Strategy Tester harness's `TesterDriverOnTick` synthesizer, via `InpTesterRiskPercent` — now
+resolves that to lots at its own point of synthesis (calling `CalculateLotSize` directly, same
+pattern the app already used), preserving its calibration without reopening the ambiguity.
+`CalculateLotSize` itself, and `InpMaxLotCap`'s hard ceiling, are untouched — the former is still
+correctly used by `DEPLOY_STRATEGY_X`/`ENVELOPES`/`TREND`/Grid deploys, which all carry their own
+explicit, unambiguous `riskPercent`/`totalRiskPercent` wire field.
+
+A per-terminal `input` whose value could silently drift from what the wire protocol means was
+judged the actual hazard, not just its default — an app-side doc comment on
+`command_bar_screen.dart` had literally recorded this as an *assumption* ("this screen assumes the
+connected EA is configured for literal lots"), which is exactly the crack the bug fell through.
+Corrected to state the now-unconditional guarantee instead.
+
+No app or bridge code change: both were already correct (the app never sent a true
+risk-percentage; `executeOrder.schema.ts`'s bound doesn't need tightening since `InpMaxLotCap` is
+the real ceiling). This is an EA-only fix requiring a recompile and redeploy to the live VPS to
+take effect.
+
+`deskcheck.py`'s three known false positives only, `flutter analyze` clean (one pre-existing
+unrelated warning).
 
 ---
 

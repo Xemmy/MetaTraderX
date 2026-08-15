@@ -108,10 +108,21 @@
 //                 reconnect loop, which only fires once the OS actually
 //                 reports the socket as closed/erroring.
 //
-// EXECUTE_ORDER.volume is treated as Risk % of account balance (0-100), not
-// a raw lot size (matches the schema's `maximum: 100` bound and the "dynamic
-// lot size calculation based on risk % and tick value" requirement). Set
-// InpVolumeIsRiskPercent = false to instead treat it as a literal lot size.
+// EXECUTE_ORDER.volume is ALWAYS a literal lot size, unconditionally --
+// there is no risk-percent interpretation on this wire message, and no
+// input to opt into one (see "=== Risk & Position Sizing ===" above). Every
+// order-sizing path in the app -- both the Place Order screen's "Risk %"
+// mode and its "Lots" mode, plus Scale In -- already resolves to a literal
+// lot number client-side before it ever builds an EXECUTE_ORDER payload
+// (android_app's RiskCalculator.calculateLotSize, called before the wire
+// send, never after). This file used to have a risk-percent-by-default
+// input (InpVolumeIsRiskPercent) that disagreed with that, so a trader's
+// "1 lot" was silently read as "1% of account balance," multi-tranche-split
+// into three grossly oversized positions. Strategy deploys that genuinely
+// want risk-percent sizing (DEPLOY_STRATEGY_X/ENVELOPES/TREND/Grid) use
+// their own explicit, unambiguous `riskPercent`/`totalRiskPercent` wire
+// field instead -- this file's CalculateLotSize is still the shared
+// risk%-to-lots converter for all of those, untouched by this change.
 //
 // Each order is split into up to three simultaneous tranches (Lot Splitting
 // per CLAUDE.md): A-Scalp (TP1), B-Structure (TP2), C-Runner (Chandelier
@@ -193,7 +204,16 @@ input int    InpWatchdogDisconnectSec      = 15;    // seconds without any inbou
 input bool   InpWatchdogAutoCancelPending  = true;  // auto-cancel this EA's pending orders (e.g. unfilled grid legs) when tripped
 
 input group "=== Risk & Position Sizing ==="
-input bool   InpVolumeIsRiskPercent = true;         // EXECUTE_ORDER.volume is Risk % (else literal lots)
+// EXECUTE_ORDER.volume is ALWAYS a literal lot size -- there is no
+// risk-percent interpretation, and no input to switch one on. That knob
+// used to exist (InpVolumeIsRiskPercent) and defaulted to risk-percent,
+// but every real caller (the app) already resolves risk% to lots itself
+// before it ever reaches the wire, so the input's "true" default silently
+// reinterpreted a literal lot number as a risk percentage -- see this
+// file's header comment for the incident this caused. Removed rather than
+// defaulted to false, because a per-terminal input whose saved value can
+// silently drift from what the wire protocol actually means is exactly
+// the hazard that produced the bug; there is no longer anything to drift.
 input double InpMaxLotCap           = 5.0;           // hard position-size cap enforced locally (CLAUDE.md)
 input double InpSlippagePips        = 2.0;           // OrderSendAsync deviation tolerance, broker-normalized (see PipsToPoints)
 
@@ -283,7 +303,7 @@ input group "=== Strategy Tester Harness ==="
 input bool   InpTesterAutoTrade       = false;              // auto-generate EXECUTE_ORDER commands while running in Strategy Tester (no live bridge required)
 input int    InpTesterOrderEveryNBars = 20;                 // synthesize one order every N closed bars of the chart's own period
 input ENUM_TESTER_SIDE InpTesterSide  = TESTER_SIDE_ALTERNATE; // side for synthesized tester orders
-input double InpTesterRiskPercent     = 1.0;                // risk % for synthesized tester orders (ignored if InpVolumeIsRiskPercent = false, treated as lots instead)
+input double InpTesterRiskPercent     = 1.0;                // risk % for synthesized tester orders, resolved to a literal lot size at synthesis time (see TesterDriverOnTick) before being sent as EXECUTE_ORDER.volume
 input double InpTesterSLPips          = 20.0;               // stop-loss distance (pips) for synthesized tester orders
 input double InpTesterTPPips          = 40.0;               // take-profit distance (pips) for synthesized tester orders
 input bool   InpTesterArmTrend        = false;              // arm Strategy Trend on the tester's own symbol at OnInit (standalone: needs no bridge and no InpTesterAutoTrade)
@@ -1500,11 +1520,19 @@ void TesterDriverOnTick()
    double tp     = (side == "BUY") ? entry + InpTesterTPPips * pip : entry - InpTesterTPPips * pip;
    int    digits = (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS);
 
+   // HandleExecuteOrder's `volume` is always a literal lot size (see its own
+   // comment) -- InpTesterRiskPercent is resolved to lots HERE, at the point
+   // of synthesis, exactly the same way the app resolves its own "Risk %"
+   // mode to lots before ever building an EXECUTE_ORDER payload. This keeps
+   // the tester harness's existing risk-based calibration while never asking
+   // HandleExecuteOrder to guess which meaning a bare number carries.
+   double lots = CalculateLotSize(_Symbol, InpTesterRiskPercent, MathAbs(entry - sl));
+
    string orderId = StringFormat("TESTER-%d", ++g_testerOrderSeq);
    string payload = StringFormat(
       "{\"orderId\":\"%s\",\"symbol\":\"%s\",\"side\":\"%s\",\"volume\":%s,\"stopLoss\":%s,\"takeProfit\":%s,\"comment\":\"tester\"}",
       orderId, JsonEscape(_Symbol), side,
-      DoubleToString(InpTesterRiskPercent, 2),
+      DoubleToString(lots, 2),
       DoubleToString(NormalizePrice(_Symbol, sl), digits),
       DoubleToString(NormalizePrice(_Symbol, tp), digits));
 
@@ -2198,8 +2226,14 @@ void OpenTrancheGroup(string orderId, string symbolName, string side, double ris
       return;
    }
 
-   double totalLots = InpVolumeIsRiskPercent ? CalculateLotSize(symbolName, riskInput, slDistance) : riskInput;
-   totalLots = MathMin(totalLots, InpMaxLotCap); // hard position-size cap (CLAUDE.md)
+   // volume is ALWAYS a literal lot size -- see this file's header comment.
+   // No risk-percent interpretation exists here any more: every real caller
+   // (the app) already resolves risk% to lots itself before this ever
+   // reaches the wire, and the one caller that legitimately wants
+   // risk-percent sizing (the tester synthesizer, TesterDriverOnTick) now
+   // does that same resolution at its own point of origin instead of asking
+   // this function to guess which meaning "volume" carries.
+   double totalLots = MathMin(riskInput, InpMaxLotCap); // hard position-size cap (CLAUDE.md)
 
    double minVol = SymbolInfoDouble(symbolName, SYMBOL_VOLUME_MIN);
    double lotsA = NormalizeVolume(symbolName, totalLots * g_pctA / 100.0);

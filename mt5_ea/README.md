@@ -190,13 +190,20 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   `vps_bridge/src/tcp/tcpBridge.ts`) to every registered terminal. The EA answers with `PONG` and
   also treats this (like any inbound message) as proof the bridge link is alive -- see Disconnect
   Watchdog below.
-- `EXECUTE_ORDER` — matches `executeOrder.schema.ts`. **`volume` is interpreted as Risk % of
-  account balance (0-100), not a raw lot size** — this is what lets the EA's dynamic lot-size
-  calculation (risk % x `SYMBOL_TRADE_TICK_VALUE` vs. stop distance) mean anything; it also
-  matches the schema's `maximum: 100` bound far better than a literal lot cap would. Set
-  `InpVolumeIsRiskPercent = false` on the EA if you'd rather send literal lots instead.
-  `stopLoss` is required — the EA independently rejects any order missing it, on top of the
-  bridge already enforcing that at the schema level (CLAUDE.md safety rule).
+- `EXECUTE_ORDER` — matches `executeOrder.schema.ts`. **`volume` is ALWAYS a literal lot size** —
+  there is no risk-percent interpretation on this message, and no EA input to opt into one. Every
+  order-sizing path in the app resolves risk-percent sizing to a literal lot number client-side
+  (`android_app`'s `RiskCalculator.calculateLotSize`) before it ever builds this payload, so the
+  wire never carries a raw percentage. (An earlier EA build had an `InpVolumeIsRiskPercent` input,
+  defaulting to risk-percent, that disagreed with this — a trader's "1 lot" was silently read as
+  "1% of account balance" and multi-tranche-split into grossly oversized positions. Removed, not
+  defaulted off: a per-terminal input whose saved value can silently drift from what the wire
+  protocol means is the hazard, not just its default.) Strategy deploys that genuinely want
+  risk-percent sizing (`DEPLOY_STRATEGY_X`/`ENVELOPES`/`TREND`/Grid) carry their own explicit
+  `riskPercent`/`totalRiskPercent` field instead — unaffected by this. `InpMaxLotCap` (default 5.0)
+  remains the hard position-size ceiling. `stopLoss` is required — the EA independently rejects any
+  order missing it, on top of the bridge already enforcing that at the schema level (CLAUDE.md
+  safety rule).
 - `CLOSE_POSITION` — `{ ticket, reason? }`. Force-closes any position carrying one of this EA's
   magic numbers via `OrderSendAsync`, regardless of tranche -- the wire command isn't
   tranche-restricted, but the reference Android UI only ever sends it for Runner (tranche C)
