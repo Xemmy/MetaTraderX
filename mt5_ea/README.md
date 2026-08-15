@@ -623,8 +623,20 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   to `outerSL` differs, so an even lot split would give each level a different actual risk),
   reusing the same risk/tick-value lot-size formula as `EXECUTE_ORDER`, then normalized to the
   symbol's volume step/min/max and clamped to `InpMaxLotCap`. `gridLevels` is additionally capped
-  at `InpMaxGridLevels` (default 10), a hard local ceiling independent of the bridge schema's own
-  looser bound.
+  at `InpMaxGridLevels` (default 500), a hard local ceiling independent of the bridge schema's own
+  bound (which mirrors it).
+
+  Each leg's magic number is `InpMagicBase + InpGridMagicOffset + gridId*1000 + level` — a
+  fixed-width base-1000 encoding (`MagicForGridLevel`/`ParseGridMagic`), so `level` must stay in
+  `[0, 999]`; `InpMaxGridLevels` must never be raised past 999 without widening this encoding
+  first, or a level ≥1000 overflows into the next `gridId`'s digit position and gets decoded as a
+  *different* grid's leg (wrong TP1 harvest, wrong cancel, wrong close). This trades away `gridId`
+  headroom for `level` headroom: the `[InpGridMagicOffset, InpZVwapMagicOffset)` band is 400000
+  wide, so base-1000 supports ~400 fresh grid deploys (`++g_gridSeq`) per EA session before
+  `gridId` itself would collide with ZVwap's band — down from ~4000 at the old base-100 encoding.
+  `RecycleGrid` reuses its deploy's `gridId` across cycles rather than incrementing it, so this is
+  a *deploy* count, not a cycle count, and resets on every EA restart — not a realistic ceiling for
+  normal use.
   Every leg carries `outerSL` as its stop loss -- and because every leg shares that *one* stop,
   `direction` isn't optional or inferred: a `BUY` leg's stop must sit below its entry price and a
   `SELL` leg's must sit above it, so a single shared `outerSL` can only ever be valid for one

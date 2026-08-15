@@ -31,12 +31,12 @@ describe("DEPLOY_STRATEGY_X schema boundaries", () => {
     expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridLevels: 1 }).valid).toBe(false);
   });
 
-  it("accepts the maximum grid size (20 levels)", () => {
-    expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridLevels: 20 }).valid).toBe(true);
+  it("accepts the maximum grid size (500 levels, matching the EA's base-1000 magic-number encoding)", () => {
+    expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridLevels: 500 }).valid).toBe(true);
   });
 
-  it("rejects a 'grid overload' request past the maximum size (21 levels)", () => {
-    const result = validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridLevels: 21 });
+  it("rejects a 'grid overload' request past the maximum size (501 levels)", () => {
+    const result = validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridLevels: 501 });
     expect(result.valid).toBe(false);
     expect(result.errors?.join(" ")).toMatch(/gridLevels/);
   });

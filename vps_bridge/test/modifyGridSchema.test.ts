@@ -72,6 +72,23 @@ describe("MODIFY_GRID", () => {
     ).toBe(false);
   });
 
+  it("bounds level to [0, 999], the safe range of the EA's base-1000 magic-number encoding", () => {
+    const withLegs = (legVolumes: unknown) => validatePayloadForType("MODIFY_GRID", { orderId: "grid-1", legVolumes });
+
+    expect(withLegs([{ level: 999, volume: 0.05 }]).valid).toBe(true);
+    // 1000+ would overflow into the next gridId's digit position when the EA
+    // decodes it (ParseGridMagic) -- a different grid's leg entirely.
+    expect(withLegs([{ level: 1000, volume: 0.05 }]).valid).toBe(false);
+  });
+
+  it("allows resizing every leg of a max-size (500-level) grid in one call", () => {
+    const legVolumes = Array.from({ length: 500 }, (_, level) => ({ level, volume: 0.01 }));
+    expect(validatePayloadForType("MODIFY_GRID", { orderId: "grid-1", legVolumes }).valid).toBe(true);
+
+    const tooMany = Array.from({ length: 501 }, (_, level) => ({ level, volume: 0.01 }));
+    expect(validatePayloadForType("MODIFY_GRID", { orderId: "grid-1", legVolumes: tooMany }).valid).toBe(false);
+  });
+
   it("accepts a full edit combining every field", () => {
     expect(
       validatePayloadForType("MODIFY_GRID", {

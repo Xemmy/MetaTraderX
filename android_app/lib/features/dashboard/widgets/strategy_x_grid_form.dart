@@ -486,7 +486,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               validator: (value) {
                 if (value == null || value.trim().isEmpty) return 'Grid Levels is required';
                 final parsed = int.tryParse(value.trim());
-                if (parsed == null || parsed < 2 || parsed > 20) return 'Must be a whole number between 2 and 20';
+                if (parsed == null || parsed < 2 || parsed > 500) return 'Must be a whole number between 2 and 500';
                 return null;
               },
             ),

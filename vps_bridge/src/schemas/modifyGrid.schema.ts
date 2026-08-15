@@ -47,7 +47,12 @@
  *     by the recycle;
  *   - `legVolumes[].level` is validated against the grid's own gridLevels,
  *     not the bound below, and each volume is normalized to the broker's lot
- *     step and clamped to InpMaxLotCap.
+ *     step and clamped to InpMaxLotCap. The bound below is wider than that --
+ *     999, the safe range of the EA's base-1000 magic-number encoding
+ *     (MagicForGridLevel/ParseGridMagic in StrategyXGrid.mqh) -- rather than
+ *     the deploy ceiling, since a resize addresses a level index that must
+ *     stay representable by the encoding regardless of what any one deploy
+ *     asked for.
  *
  * The bridge additionally re-checks the resulting total risk across the
  * grid's open AND pending legs before this ever reaches the EA
@@ -82,13 +87,13 @@ export const modifyGridSchema = {
       // Mirrors DEPLOY_STRATEGY_X's gridLevels ceiling. The EA clamps again
       // to its own stricter InpMaxGridLevels, and rejects any level index
       // beyond the grid's actual level count.
-      maxItems: 20,
+      maxItems: 500,
       items: {
         type: "object",
         additionalProperties: false,
         required: ["level", "volume"],
         properties: {
-          level: { type: "integer", minimum: 0, maximum: 99 },
+          level: { type: "integer", minimum: 0, maximum: 999 },
           volume: { type: "number", exclusiveMinimum: 0, maximum: 100 },
         },
       },

@@ -27,6 +27,7 @@
 > | 19 — Fix EXECUTE_ORDER.volume risk-%/lots misread (money-safety) | **done** | see below |
 > | 20 — Total SL/TP exposure per position group (open vs. open+pending) | **done** | see below |
 > | 21 — Grid Breakeven Lock + a real trailing-stop off switch | **done** | see below |
+> | 22 — Raise grid-levels ceiling to 500 (widen magic-number encoding) | **done** | see below |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **884 Flutter tests, 481 bridge tests**, `flutter analyze` clean,
@@ -1116,6 +1117,49 @@ stashing every change in this phase and re-running to an identical count (a Flut
 `ListTile`-inside-`DecoratedBox` assertion in `CollapsibleSectionCard`, untouched here).
 
 **EA change: needs a recompile and redeploy to the live VPS before any of it takes effect.**
+
+---
+
+## Phase 22 — Raise the Strategy X grid-levels ceiling to 500 (EA + bridge + app) — **done**
+
+Trader hit: `BridgeEA: rejecting grid deploy ... - gridLevels must be between 2 and 10`
+(`InpMaxGridLevels`, default 10) and wanted the ceiling raised well past 200.
+
+**Not a one-line default bump.** Every grid leg's magic number is `MagicForGridLevel(gridId, level)`
+= `InpMagicBase + InpGridMagicOffset + gridId*100 + level` — a fixed-width base-100 encoding.
+Confirmed directly against source: the moment any grid's `level` reaches 100 it overflows into the
+next `gridId`'s digit position, and `ParseGridMagic` decodes the collision as a *different* grid's
+leg — wrong TP1 harvest, wrong cancel, wrong close, wrong zone re-arm. Raising `InpMaxGridLevels`
+above 99 without fixing this would have silently corrupted grid-leg attribution for any deploy that
+actually used the raised range, not a hypothetical edge case. Corroborated independently:
+`modifyGrid.schema.ts`'s `legVolumes[].level` was already bounded to `maximum: 99` with a comment
+tying it to this exact encoding.
+
+**Fix, agreed with the trader:** widen the encoding to base-1000 (`gridId*1000 + level`, safe for
+level 0–999) and set the new ceiling to **500** — comfortable headroom, verified round-trip by hand
+(`MagicForGridLevel`/`ParseGridMagic` for `(3,500)`, `(1,999)`, `(399,999)` all decode back exactly,
+no boundary collisions). `InpMaxGridLevels` 10 → 500 (`StrategyXGrid.mqh`); `deployStrategyX.schema.ts`'s
+`gridLevels` maximum 20 → 500; `modifyGrid.schema.ts`'s `legVolumes[].level` maximum 99 → 999 (the
+encoding's true safe range, not the deploy ceiling — a resize addresses a level index that must stay
+representable regardless of what any one deploy asked for) and `legVolumes` `maxItems` 20 → 500 to
+match; the grid deploy form's validator 2–20 → 2–500.
+
+**Trade-off, documented rather than hidden:** the `[InpGridMagicOffset, InpZVwapMagicOffset)` magic
+band is 400000 wide, so base-1000 supports ~400 fresh grid deploys (`++g_gridSeq`) per EA session
+before `gridId` itself would collide with ZVwap's band, down from ~4000 at base-100.
+`RecycleGrid` reuses its `gridId` across cycles rather than incrementing (confirmed by reading it),
+so this is a *deploy* count, not a cycle count, and resets on every EA restart — not a realistic
+ceiling for normal use, but recorded in a comment beside the offsets for whoever touches this next.
+
+**Left alone on purpose, per the trader's choice:** the Scalp Grid one-tap preset's own separate
+soft default (`buildScalpGridPreset`'s `maxGridLevels = 20`) — a quick-start convenience, not the
+path that produced the rejection; manual entry already accepts up to the new ceiling.
+
+`deskcheck.py`'s three known false positives only; `flutter analyze` clean; **494 bridge tests**
+(2 new: max-grid-size boundary, level/maxItems boundary).
+
+**EA change: needs a recompile and redeploy to the live VPS before it takes effect.** Until then the
+terminal keeps rejecting anything above 10 levels.
 
 ---
 

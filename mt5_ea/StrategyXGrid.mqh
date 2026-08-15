@@ -159,7 +159,7 @@
 // slices that already filled stay filled, only the remainder is stopped.
 //
 // Grid legs are assigned magic numbers under the same InpMagicBase scheme as
-// tranche groups (InpMagicBase + InpGridMagicOffset + gridId*100 + level),
+// tranche groups (InpMagicBase + InpGridMagicOffset + gridId*1000 + level),
 // so IsOurMagic() already recognizes them -- GlobalBreakevenManager's
 // basket-wide profit sweep (BridgeEA.mq5) picks up open grid legs
 // automatically, with no separate profit tracker needed. This is a
@@ -303,7 +303,7 @@
 input group "=== Strategy X Grid ==="
 input int    InpGridMagicOffset     = 500000;      // offset added to InpMagicBase so grid magics never collide with tranche groups
 input double InpGridSlippagePips    = 2.0;          // OrderSendAsync deviation tolerance for grid legs, broker-normalized (see PipsToPoints)
-input int    InpMaxGridLevels       = 10;           // hard local ceiling on gridLevels per deploy (CLAUDE.md-style position-size cap)
+input int    InpMaxGridLevels       = 500;          // hard local ceiling on gridLevels per deploy (CLAUDE.md-style position-size cap). MagicForGridLevel encodes level base-1000, so this must never exceed 999 without widening that encoding too.
 input double InpLotMultiplier       = 1.0;          // scales each level's risk-computed lot size by this factor raised to how many levels it sits from the level nearest current market price (0 there, increasing toward the far end of the range) -- 1.0 keeps the original equal-risk-per-level split; >1.0 grows deeper levels' size as the grid expands further against the initial entry, still bounded by InpMaxLotCap
 input double InpGridTP1ClosePct     = 50.0;         // % of this grid's remaining legs (worst floating P&L/lot first) closed when a TP1 leg fills
 input double InpRunnerProtectPct    = 33.0;         // Runner Isolation: % of a grid's best legs (highest floating P&L/lot) never harvested
@@ -1053,10 +1053,26 @@ void ClearStaggeredQueues()
 
 //+------------------------------------------------------------------+
 //| Grid magic numbering / bookkeeping                                 |
+//|                                                                    |
+//| Base-1000 fixed-width encoding: gridId*1000 + level. `level` MUST  |
+//| stay in [0, 999] -- InpMaxGridLevels enforces that at deploy, and  |
+//| MODIFY_GRID's legVolumes[].level schema bound mirrors it. A level  |
+//| of 1000+ would overflow into the next gridId's digit position and |
+//| ParseGridMagic would decode it back as a DIFFERENT grid's leg --   |
+//| wrong TP1 harvest, wrong cancel, wrong close. This was previously  |
+//| base-100 (level capped at 99 by InpMaxGridLevels=10); widening to  |
+//| base-1000 trades away gridId headroom for level headroom -- the    |
+//| [InpGridMagicOffset, InpZVwapMagicOffset) band is 400000 wide, so  |
+//| base-1000 supports ~400 fresh grid deploys (++g_gridSeq) per EA    |
+//| session before gridId itself would overflow into ZVwap's band,     |
+//| down from ~4000 at base-100. RecycleGrid reuses its gridId across  |
+//| cycles rather than incrementing, so this is deploy count, not      |
+//| cycle count, and resets on every EA restart -- not a realistic     |
+//| ceiling for normal use.                                            |
 //+------------------------------------------------------------------+
 long MagicForGridLevel(int gridId, int level)
 {
-   return InpMagicBase + InpGridMagicOffset + (long)gridId * 100 + level;
+   return InpMagicBase + InpGridMagicOffset + (long)gridId * 1000 + level;
 }
 
 // Bounded above by InpZVwapMagicOffset (StrategyZ_VWAP.mqh) so the two
@@ -1073,8 +1089,8 @@ bool IsGridMagic(long magic)
 void ParseGridMagic(long magic, int &gridId, int &level)
 {
    long rel = magic - InpMagicBase - InpGridMagicOffset;
-   gridId = (int)(rel / 100);
-   level  = (int)(rel % 100);
+   gridId = (int)(rel / 1000);
+   level  = (int)(rel % 1000);
 }
 
 //+------------------------------------------------------------------+

@@ -43,7 +43,11 @@ export const deployStrategyXSchema = {
     direction: { type: "string", enum: ["BUY", "SELL"] },
     rangeStart: { type: "number", exclusiveMinimum: 0 },
     rangeEnd: { type: "number", exclusiveMinimum: 0 },
-    gridLevels: { type: "integer", minimum: 2, maximum: 20 },
+    // Mirrors the EA's InpMaxGridLevels ceiling (StrategyXGrid.mqh, default
+    // 500) and the base-1000 width of its magic-number encoding
+    // (MagicForGridLevel/ParseGridMagic) -- see modifyGrid.schema.ts's
+    // `legVolumes[].level` for the same bound from the other direction.
+    gridLevels: { type: "integer", minimum: 2, maximum: 500 },
     outerSL: { type: "number", exclusiveMinimum: 0 },
     totalRiskPercent: { type: "number", exclusiveMinimum: 0, maximum: 20 },
     tp1: { type: "number", exclusiveMinimum: 0 },
