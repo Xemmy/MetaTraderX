@@ -242,14 +242,8 @@ class PositionGroupCard extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(_groupSubtitle(), style: theme.textTheme.bodySmall),
-              if (_exposureSummary() case final summary?)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    summary,
-                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                  ),
-                ),
+              if (_exposureSummary(context) case final summary?)
+                Padding(padding: const EdgeInsets.only(top: 4), child: summary),
             ],
           ),
           children: [
@@ -471,25 +465,68 @@ class PositionGroupCard extends StatelessWidget {
   /// "SL $420.00 · +$180.00 pending   TP $650.00 · +$300.00 pending" -- what
   /// this group loses if every SL fires and what it gains if every TP fires,
   /// each split into what's already open and what pending legs would add.
-  /// Null when the symbol's tick meta hasn't streamed yet, or when nothing
-  /// in the group has an SL or TP set at all.
-  String? _exposureSummary() {
+  /// Color-coded (SL in the negative token, TP in the positive one) and
+  /// bold, matching the weight of the tile's own title, rather than a plain
+  /// caption -- a figure a trader is meant to actually read at a glance, not
+  /// a footnote. Null when the symbol's tick meta hasn't streamed yet, or
+  /// when nothing in the group has an SL or TP set at all.
+  Widget? _exposureSummary(BuildContext context) {
     final info = symbolInfo;
     if (info == null) return null;
     final totals = computeGroupExposureTotals(positions: positions, pendingOrders: pendingOrders, symbolInfo: info);
     if (!totals.hasOpenSl && !totals.hasPendingSl && !totals.hasOpenTp && !totals.hasPendingTp) return null;
 
-    final sl = _exposureClause(totals.hasOpenSl, totals.slOpenUsd, totals.hasPendingSl, totals.slWithPendingUsd);
-    final tp = _exposureClause(totals.hasOpenTp, totals.tpOpenUsd, totals.hasPendingTp, totals.tpWithPendingUsd);
-    return 'SL $sl   TP $tp';
+    final tokens = context.tokens;
+    return Wrap(
+      spacing: 14,
+      runSpacing: 2,
+      children: [
+        _exposureClauseText(
+          context: context,
+          label: 'SL',
+          hasOpen: totals.hasOpenSl,
+          hasPending: totals.hasPendingSl,
+          openUsd: totals.slOpenUsd,
+          withPendingUsd: totals.slWithPendingUsd,
+          activeColor: tokens.negative,
+        ),
+        _exposureClauseText(
+          context: context,
+          label: 'TP',
+          hasOpen: totals.hasOpenTp,
+          hasPending: totals.hasPendingTp,
+          openUsd: totals.tpOpenUsd,
+          withPendingUsd: totals.tpWithPendingUsd,
+          activeColor: tokens.positive,
+        ),
+      ],
+    );
   }
 
-  String _exposureClause(bool hasOpen, double openUsd, bool hasPending, double withPendingUsd) {
-    if (!hasOpen && !hasPending) return 'not set';
-    if (!hasOpen) return '\$${withPendingUsd.toStringAsFixed(2)} pending';
-    final openText = '\$${openUsd.toStringAsFixed(2)}';
-    if (!hasPending) return openText;
-    return '$openText · +\$${(withPendingUsd - openUsd).toStringAsFixed(2)} pending';
+  Widget _exposureClauseText({
+    required BuildContext context,
+    required String label,
+    required bool hasOpen,
+    required bool hasPending,
+    required double openUsd,
+    required double withPendingUsd,
+    required Color activeColor,
+  }) {
+    final theme = Theme.of(context);
+    final baseStyle = theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700);
+
+    if (!hasOpen && !hasPending) {
+      return Text(
+        '$label not set',
+        style: baseStyle?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontWeight: FontWeight.w600),
+      );
+    }
+
+    final buffer = StringBuffer('$label \$${(hasOpen ? openUsd : withPendingUsd).toStringAsFixed(2)}');
+    if (hasPending) {
+      buffer.write(hasOpen ? ' · +\$${(withPendingUsd - openUsd).toStringAsFixed(2)} pending' : ' pending');
+    }
+    return Text(buffer.toString(), style: baseStyle?.copyWith(color: activeColor));
   }
 
   Future<void> _showScaleInSheet(BuildContext context) async {
