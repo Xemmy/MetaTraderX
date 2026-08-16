@@ -200,8 +200,9 @@ input bool   InpAutoStrategyActiveDefault = false; // initial state; toggled at 
 
 input group "=== Disconnect Watchdog ==="
 input bool   InpWatchdogEnabled            = true;  // watch for a silent (non-erroring) bridge link
-input int    InpWatchdogDisconnectSec      = 15;    // seconds without any inbound bridge message (incl. PING) before tripping
-input bool   InpWatchdogAutoCancelPending  = true;  // auto-cancel this EA's pending orders (e.g. unfilled grid legs) when tripped
+input int    InpWatchdogDisconnectSec      = 15;    // seconds of total silence tolerated while the socket reports CONNECTED (the silently-hung-bridge case) -- see InpWatchdogReconnectGraceSec for the separate, longer allowance while the socket is disconnected and TryReconnect() is retrying
+input int    InpWatchdogReconnectGraceSec  = 120;   // seconds of total silence tolerated while the socket is disconnected and actively reconnecting -- covers a routine bridge restart/redeploy (git pull/npm run build/Scheduled Task bounce) without cancelling pending grid orders
+input bool   InpWatchdogAutoCancelPending  = true;  // auto-cancel this EA's pending orders (e.g. unfilled grid legs) when either tier above trips
 
 input group "=== Risk & Position Sizing ==="
 // EXECUTE_ORDER.volume is ALWAYS a literal lot size -- there is no
@@ -443,6 +444,8 @@ uint   g_lastAccountInfoTick = 0;
 //--- disconnect watchdog state (see CheckBridgeWatchdog) --------------------
 uint   g_lastBridgeRxTick = 0;     // GetTickCount() of the last inbound bridge message of ANY kind (incl. PING)
 bool   g_watchdogTripped  = false; // latched per outage so a sustained silence doesn't re-cancel every OnTimer tick
+bool   g_socketConnected       = false; // mirrors SocketIsConnected(g_socket); set once per OnTimer inside PollSocket so CheckBridgeWatchdog never needs a second socket syscall
+uint   g_disconnectedSinceTick = 0;     // GetTickCount() when the socket was first observed disconnected this outage; 0 while connected
 
 //--- Account Capital Protection hard equity kill-switch (see CheckEquityKillSwitch) ------
 double g_peakEquity     = 0.0;   // this session's high-water mark for ACCOUNT_EQUITY
@@ -732,6 +735,8 @@ int OnInit()
    g_lastAsk = 0.0;
    g_lastBridgeRxTick = 0;
    g_watchdogTripped = false;
+   g_socketConnected       = false;
+   g_disconnectedSinceTick = 0;
 
    // Account Capital Protection: peak equity restarts from whatever this
    // session's starting equity is -- a restarted EA is a deliberate reset
@@ -768,6 +773,14 @@ int OnInit()
 
    // And for the Grid Breakeven Lock (StrategyXGrid.mqh).
    GridBreakevenInitConfig();
+
+   // Restore any grid ladder/cycle state persisted before this restart
+   // (StrategyXGrid.mqh), reconciled against whatever grid-magic
+   // positions/orders actually exist live on the broker right now. Placed
+   // here -- before the bridge handshake below -- so g_gridDeploys[] is
+   // already populated the instant SendInit()/SendEaConfig() run.
+   if(!IsTesterMode())
+      RestoreGridState();
 
    // Dashboard Auto-Strategy toggle: defaults to InpAutoStrategyActiveDefault,
    // but the Strategy Tester harness (InpTesterAutoTrade) is self-contained --
@@ -829,6 +842,14 @@ int OnInit()
 
 void OnDeinit(const int reason)
 {
+   // Captures the exact latest grid ladder/cycle state before this restart --
+   // a clean shutdown (recompile/remove/terminal close) always fires this, so
+   // this is the save that actually matters; the periodic OnTimer save below
+   // is only a safety net for an unclean crash. See StrategyXGrid.mqh's grid
+   // state persistence header comment.
+   if(!IsTesterMode())
+      PersistGridState();
+
    EventKillTimer();
    g_regimeAnalyzer.Deinit();
    for(int i = 0; i < ArraySize(g_watchedRegimeAnalyzers); i++)
@@ -994,6 +1015,12 @@ void OnTimer()
       GridProfitUpdate();           // per-grid Scalp Grid profit cycle: target, give-back lock, recycle (StrategyXGrid.mqh)
       RescueHedgeUpdate();          // Rescue Hedge settlement: fill timeouts, flatten retries, terminal resync (RescueHedge.mqh)
       ProfitCycleUpdate();          // Profit Cycle: notices a target that vanished on a symbol OnTick never fires for (ProfitCycle.mqh)
+
+      // Periodic grid-state snapshot (StrategyXGrid.mqh) -- safety net for an
+      // unclean crash between now and the next OnDeinit save; skipped
+      // entirely once no grids are deployed.
+      if(!IsTesterMode() && ArraySize(g_gridDeploys) > 0)
+         PersistGridState();
    }
 
    if(now - g_lastBasketStatusTick >= (uint)(InpBasketStatusIntervalSec * 1000))
@@ -1632,9 +1659,16 @@ void PollSocket()
 {
    if(g_socket == INVALID_HANDLE || !SocketIsConnected(g_socket))
    {
+      if(g_disconnectedSinceTick == 0)
+         g_disconnectedSinceTick = GetTickCount(); // first tick this outage was noticed
       TryReconnect();
+      g_socketConnected = (g_socket != INVALID_HANDLE && SocketIsConnected(g_socket));
+      if(g_socketConnected)
+         g_disconnectedSinceTick = 0; // TryReconnect succeeded within this same tick
       return;
    }
+   g_socketConnected       = true;
+   g_disconnectedSinceTick = 0;
 
    uint avail = SocketIsReadable(g_socket);
    if(avail == 0)
@@ -1660,9 +1694,17 @@ void PollSocket()
 }
 
 // Fires when nothing at all has arrived from the bridge -- not even a
-// heartbeat PING -- for InpWatchdogDisconnectSec, even though the socket
-// itself may still report connected (a silently dead/unreachable bridge
-// process, not a socket-level close TryReconnect would already catch).
+// heartbeat PING -- for a threshold that depends on the socket's own state.
+// Two tiers, both measured from the same g_lastBridgeRxTick:
+//   - socket CONNECTED but silent: InpWatchdogDisconnectSec (short fuse --
+//     a silently dead/unreachable bridge process the socket itself hasn't
+//     noticed yet, not a socket-level close TryReconnect would already
+//     catch).
+//   - socket DISCONNECTED and TryReconnect is actively retrying:
+//     InpWatchdogReconnectGraceSec (long fuse -- covers a routine bridge
+//     restart/redeploy, which TryReconnect's own backoff is already
+//     handling correctly on its own; auto-cancelling pending orders during
+//     an ordinary restart is the bug this tier exists to avoid).
 // Latched via g_watchdogTripped so a sustained outage only cancels pendings
 // once; HandleIncomingMessage clears the latch the moment the link recovers,
 // re-arming it for the next outage.
@@ -1671,20 +1713,28 @@ void CheckBridgeWatchdog()
    if(!InpWatchdogEnabled || g_lastBridgeRxTick == 0 || g_watchdogTripped)
       return;
 
-   uint now = GetTickCount();
-   if(now - g_lastBridgeRxTick < (uint)(InpWatchdogDisconnectSec * 1000))
+   uint now      = GetTickCount();
+   uint silentMs = now - g_lastBridgeRxTick;
+
+   bool reconnecting = (!g_socketConnected && g_disconnectedSinceTick != 0);
+   uint thresholdMs   = reconnecting ? (uint)InpWatchdogReconnectGraceSec * 1000
+                                      : (uint)InpWatchdogDisconnectSec * 1000;
+   if(silentMs < thresholdMs)
       return;
 
    g_watchdogTripped = true;
+   string tierMsg = reconnecting
+      ? StringFormat("no bridge heartbeat for over %d sec while disconnected and reconnecting", InpWatchdogReconnectGraceSec)
+      : StringFormat("no bridge heartbeat for over %d sec while the socket reports connected", InpWatchdogDisconnectSec);
+
    if(InpWatchdogAutoCancelPending)
    {
       int n = CancelAllPendingOrders();
-      PrintFormat("BridgeEA: Watchdog - no bridge heartbeat for over %d sec, cancelling %d pending order(s)",
-                  InpWatchdogDisconnectSec, n);
+      PrintFormat("BridgeEA: Watchdog - %s, cancelling %d pending order(s)", tierMsg, n);
    }
    else
    {
-      PrintFormat("BridgeEA: Watchdog - no bridge heartbeat for over %d sec (auto-cancel disabled)", InpWatchdogDisconnectSec);
+      PrintFormat("BridgeEA: Watchdog - %s (auto-cancel disabled)", tierMsg);
    }
 }
 

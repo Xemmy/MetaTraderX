@@ -359,8 +359,11 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   until a re-arm or redeploy — logged loudly, with `g_gridLevels[].lots` deliberately left at the
   old value so a later re-arm restores the intended size.
 
-  Rejected when the grid is unknown to this EA's registry (which includes the post-restart case —
-  the broker's orders outlive `g_gridDeploys[]`), when the equity kill-switch is latched, and when
+  Rejected when the grid is unknown to this EA's registry — normally restored from the grid-state
+  snapshot on the next `OnInit` after an EA restart (see "Grid State Persistence" below), so this
+  now only bites when no snapshot exists to restore from (first run after upgrading, the snapshot
+  file was deleted, or a crash landed between two periodic saves and orphaned a deploy that was
+  never written) — when the equity kill-switch is latched, and when
   the grid is mid-cycle-close (`closingCycle`): its legs are already being torn down and anything
   written would be overwritten by the recycle. `outerSL` must be positive — a grid's stop can be
   moved but never cleared — and must clear the *entire* ladder on the correct side, the same
@@ -540,16 +543,61 @@ symbol with "unavailable" rather than another instrument's levels.
 
 Separate from `ConnectBridge`/`TryReconnect`'s own socket-level reconnect loop (which only fires
 once the OS actually reports the TCP socket closed/erroring), `CheckBridgeWatchdog` (called every
-`OnTimer` tick, `InpSocketPollMs` cadence) catches a **silently dead** link -- the socket still
-reports connected, but the bridge process is gone, unreachable, or hung. It tracks
+`OnTimer` tick, `InpSocketPollMs` cadence) catches a **silently dead** link. It tracks
 `g_lastBridgeRxTick`, the timestamp of the last inbound message of *any* kind (including the
-bridge's own heartbeat `PING`, see above); if nothing at all has arrived for
-`InpWatchdogDisconnectSec` (default 15s) and `InpWatchdogEnabled` is true, it fires once per outage
-(latched via `g_watchdogTripped`, cleared the moment a message arrives again) and, if
-`InpWatchdogAutoCancelPending` is true (default), cancels every pending order this EA owns via the
-same `CancelAllPendingOrders()` the `CANCEL_PENDINGS` command uses -- e.g. unfilled Strategy X Grid
-legs left dangling while the bridge (and therefore the trader's visibility/control over them) is
-unreachable. Open positions are never touched by the watchdog, only pending orders.
+bridge's own heartbeat `PING`, see above), and applies one of two thresholds depending on whether
+the socket currently reports connected:
+
+- **Socket connected but silent** -- the actually-dangerous case, a bridge process that is gone,
+  unreachable, or hung without the socket itself noticing. Fires after `InpWatchdogDisconnectSec`
+  (default 15s).
+- **Socket disconnected and `TryReconnect` is actively retrying** -- e.g. a routine bridge
+  restart/redeploy (`git pull && npm install && npm run build` + Scheduled Task bounce, see
+  "Updating" in `vps_bridge/README.md`). Given a much longer allowance,
+  `InpWatchdogReconnectGraceSec` (default 120s), since `TryReconnect`'s own backoff is already
+  handling this case correctly on its own and a routine restart should not cost the trader their
+  pending grid orders.
+
+Either way, if `InpWatchdogEnabled` is true, the watchdog fires once per outage (latched via
+`g_watchdogTripped`, cleared the moment a message arrives again) once its threshold is exceeded,
+and, if `InpWatchdogAutoCancelPending` is true (default), cancels every pending order this EA owns
+via the same `CancelAllPendingOrders()` the `CANCEL_PENDINGS` command uses -- e.g. unfilled
+Strategy X Grid legs left dangling while the bridge (and therefore the trader's
+visibility/control over them) is unreachable. Open positions are never touched by the watchdog,
+only pending orders.
+
+## Grid State Persistence
+
+The broker's own positions and pending orders already survive an EA restart (recompile,
+remove/reattach, terminal restart); without this, `g_gridDeploys[]`/`g_gridLevels[]`
+(`StrategyXGrid.mqh`) did not, since they are otherwise pure in-memory state. That made every live
+grid unaddressable after a restart -- `MODIFY_GRID`, TP1 harvesting, breakeven, Zone Exhaustion
+re-arm, and recycling all require a registry hit that a restart used to wipe out.
+
+`PersistGridState()` serializes the full grid ladder/cycle state (ladder geometry, `tp1`/`tp2`/
+`tp3`, dormant range, Scalp Grid cycle counters and give-back-lock state, per-level Zone Exhaustion
+re-arm counters) to a small JSON file, `MTX_GridState_<login>_<magic base>.json`, in the terminal's
+`MQL5/Files` sandbox -- one file per `(ACCOUNT_LOGIN, InpMagicBase)`, the same ownership boundary
+`IsOurMagic`/`IsGridMagic` already use, so multiple terminals/EAs on one machine never clobber each
+other's snapshot. It is called once, unconditionally, from `OnDeinit` (a clean restart always fires
+this, so it captures the exact latest state with zero staleness) and periodically from `OnTimer`
+(every `InpChandelierCheckSec`, only while at least one grid is deployed) as a safety net for an
+unclean crash, bounding the worst-case staleness to that same interval. `EA_CONFIG` runtime tuning
+overrides (rescue hedge, kill-switch ceiling, grid breakeven lock) are deliberately **not** part of
+this snapshot -- see `RescueHedge.mqh`'s header for why those stay reverting to compiled `Inputs`
+values on every restart.
+
+`RestoreGridState()` reads that snapshot back in `OnInit`, before the bridge handshake, and
+reconciles it against whatever grid-magic positions/pending orders actually exist live on the
+broker at that moment (walking `PositionsTotal()`/`OrdersTotal()`, same pattern
+`CancelGridPendings` uses): a persisted deploy with no matching live leg is dropped as
+stale/already-closed, **except** a dormant deploy (`isDormant`), which legitimately has zero live
+legs by design until price touches its range and is always kept. A live grid-magic leg with no
+matching persisted deploy is logged as a loud warning -- it keeps trading on its existing
+broker-side SL/TP but stays unaddressable until redeployed (see the "no snapshot to restore from"
+cases above). `g_gridSeq` is restored to `max(persisted gridSeq, max(reconciled gridId) + 1)`, so a
+freshly registered grid after a restart can never collide with a still-live persisted grid's
+magic-number band.
 
 ## Trading model
 
@@ -778,10 +826,13 @@ unreachable. Open positions are never touched by the watchdog, only pending orde
   `checkMarketRegimeForGrid` and `checkDailyLossLimit` all fire when the deploy payload arrives and
   never see a recycle. What bounds a recycling grid is local: `InpMaxGridCycles` (a hard ceiling that
   clamps whatever `gridCycles` asked for), the per-activation ADX re-check above, `g_AutoStrategyActive`,
-  and `CheckEquityKillSwitch`'s peak-equity floor. Note also that a live grid does not survive an EA
-  restart -- all grid state is in memory and `g_gridSeq` restarts at 0 -- so a restart mid-cycle
-  orphans the legs and the cycle is lost; that is pre-existing, but a recycling grid widens the window
-  in which it can happen.
+  and `CheckEquityKillSwitch`'s peak-equity floor. Note also that a live grid's in-memory state is
+  now snapshotted to disk and restored on the next `OnInit` (see "Grid State Persistence" below),
+  so a clean EA restart mid-cycle no longer orphans the legs or loses the cycle. The remaining
+  exposure is an unclean crash: state is captured on a periodic `InpChandelierCheckSec` cadence, so
+  a crash between two saves can still lose whatever changed in that window (at most a few seconds) —
+  a recycling grid widens that window slightly versus a one-shot deploy, but it is no longer the
+  restart itself that loses state.
 
   Reported back as a broadcast-only `GRID_CYCLE` (never app-originated, same status as
   `MARKET_REGIME`/`GRID_WARNING`):

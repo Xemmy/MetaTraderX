@@ -1063,12 +1063,14 @@ void ClearStaggeredQueues()
 //| base-100 (level capped at 99 by InpMaxGridLevels=10); widening to  |
 //| base-1000 trades away gridId headroom for level headroom -- the    |
 //| [InpGridMagicOffset, InpZVwapMagicOffset) band is 400000 wide, so  |
-//| base-1000 supports ~400 fresh grid deploys (++g_gridSeq) per EA    |
-//| session before gridId itself would overflow into ZVwap's band,     |
-//| down from ~4000 at base-100. RecycleGrid reuses its gridId across  |
-//| cycles rather than incrementing, so this is deploy count, not      |
-//| cycle count, and resets on every EA restart -- not a realistic     |
-//| ceiling for normal use.                                            |
+//| base-1000 supports ~400 fresh grid deploys (++g_gridSeq) before    |
+//| gridId itself would overflow into ZVwap's band, down from ~4000 at |
+//| base-100. RecycleGrid reuses its gridId across cycles rather than  |
+//| incrementing, so this is deploy count, not cycle count. g_gridSeq  |
+//| is restored (not reset) across an EA restart by RestoreGridState,  |
+//| so this ceiling is now cumulative across the EA's whole persisted  |
+//| lifetime rather than per-session -- still not a realistic ceiling  |
+//| for normal use.                                                    |
 //+------------------------------------------------------------------+
 long MagicForGridLevel(int gridId, int level)
 {
@@ -1368,6 +1370,395 @@ void ResolveGridCycleTargets(int gi)
    // cycle 1 would be exactly the quiet substitution RecycleGrid refuses to
    // make with the ladder geometry.
    g_gridDeploys[gi].giveBackFloorLogged = false;
+}
+
+//+------------------------------------------------------------------+
+//| Grid state persistence -- survives EA restart/recompile/terminal   |
+//| restart. The broker's own positions/pending orders already survive |
+//| a restart; without this, g_gridDeploys[]/g_gridLevels[] do not,    |
+//| and every live grid becomes unaddressable (MODIFY_GRID, TP1        |
+//| harvesting, breakeven, recycling -- see this file's magic-         |
+//| numbering header comment). Snapshotted periodically and on         |
+//| OnDeinit (see BridgeEA.mq5's OnTimer/OnDeinit), restored and        |
+//| reconciled against live broker state in OnInit (RestoreGridState). |
+//| EA_CONFIG runtime tuning overrides are deliberately NOT part of     |
+//| this -- see RescueHedge.mqh's header for why those stay reverting  |
+//| to compiled Inputs on every restart; only grid ladder/cycle state   |
+//| is persisted here.                                                  |
+//+------------------------------------------------------------------+
+
+// One file per (account, magic base) -- the same ownership boundary
+// IsOurMagic/IsGridMagic already use to tell one EA instance's orders from
+// another's, so multiple terminals/EAs on one machine can never clobber
+// each other's snapshot.
+string GridStateFilename()
+{
+   return StringFormat("MTX_GridState_%s_%d.json",
+                        IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN)),
+                        InpMagicBase);
+}
+
+// Reads an entire (small, single-line) text file into one string. Only used
+// for the grid state snapshot below.
+string ReadWholeFile(string filename)
+{
+   int handle = FileOpen(filename, FILE_READ | FILE_TXT | FILE_ANSI, 0, CP_UTF8);
+   if(handle == INVALID_HANDLE)
+      return "";
+   string content = "";
+   while(!FileIsEnding(handle))
+      content += FileReadString(handle);
+   FileClose(handle);
+   return content;
+}
+
+string BuildGridLevelJson(int idx)
+{
+   return StringFormat(
+      "{\"level_id\":%d,\"price_level\":%s,\"lots\":%s,\"legTp\":%s,\"rearm_count\":%d,\"max_rearms\":%d,\"is_exhausted\":%s}",
+      g_gridLevels[idx].level_id,
+      DoubleToString(g_gridLevels[idx].price_level, 8),
+      DoubleToString(g_gridLevels[idx].lots, 8),
+      DoubleToString(g_gridLevels[idx].legTp, 8),
+      g_gridLevels[idx].rearm_count,
+      g_gridLevels[idx].max_rearms,
+      g_gridLevels[idx].is_exhausted ? "true" : "false");
+}
+
+// Fields not written here (cycleTargetMoney/cycleArmMoney, giveBackFloorLogged,
+// closingCycle/closeReason/closeProfit/closePeak/closeStartedAt) are the ones
+// RestoreGridDeployFromJson safely re-derives/re-defaults on restore rather
+// than round-tripping -- see that function.
+string BuildGridDeployJson(int gi)
+{
+   string levelsJson = "";
+   for(int i = 0; i < ArraySize(g_gridLevels); i++)
+   {
+      if(!g_gridLevels[i].active || g_gridLevels[i].gridId != g_gridDeploys[gi].gridId)
+         continue;
+      if(StringLen(levelsJson) > 0)
+         levelsJson += ",";
+      levelsJson += BuildGridLevelJson(i);
+   }
+
+   return StringFormat(
+      "{\"gridId\":%d,\"deployId\":\"%s\",\"symbol\":\"%s\",\"gridLevels\":%d,"
+      "\"tp1\":%s,\"tp2\":%s,\"tp3\":%s,\"tp1Triggered\":%s,\"runnerIsolation\":%s,"
+      "\"directionBuy\":%s,\"outerSL\":%s,"
+      "\"isDormant\":%s,\"dormantLower\":%s,\"dormantUpper\":%s,\"dormantTotalRiskPercent\":%s,\"dormantTriggerWarned\":%s,"
+      "\"tpPercent\":%s,\"trailArmPercent\":%s,\"trailGiveBackPct\":%s,"
+      "\"peakProfit\":%s,\"trailArmed\":%s,\"giveBackSuspended\":%s,"
+      "\"cyclesRemaining\":%d,\"cyclesDone\":%d,\"cyclesTotal\":%d,\"autoRecenter\":%s,"
+      "\"cycleWidth\":%s,\"cycleSlOffset\":%s,\"cycleRiskPercent\":%s,"
+      "\"levels\":[%s]}",
+      g_gridDeploys[gi].gridId,
+      JsonEscape(g_gridDeploys[gi].deployId),
+      JsonEscape(g_gridDeploys[gi].symbol),
+      g_gridDeploys[gi].gridLevels,
+      DoubleToString(g_gridDeploys[gi].tp1, 8),
+      DoubleToString(g_gridDeploys[gi].tp2, 8),
+      DoubleToString(g_gridDeploys[gi].tp3, 8),
+      g_gridDeploys[gi].tp1Triggered ? "true" : "false",
+      g_gridDeploys[gi].runnerIsolation ? "true" : "false",
+      g_gridDeploys[gi].directionBuy ? "true" : "false",
+      DoubleToString(g_gridDeploys[gi].outerSL, 8),
+      g_gridDeploys[gi].isDormant ? "true" : "false",
+      DoubleToString(g_gridDeploys[gi].dormantLower, 8),
+      DoubleToString(g_gridDeploys[gi].dormantUpper, 8),
+      DoubleToString(g_gridDeploys[gi].dormantTotalRiskPercent, 8),
+      g_gridDeploys[gi].dormantTriggerWarned ? "true" : "false",
+      DoubleToString(g_gridDeploys[gi].tpPercent, 8),
+      DoubleToString(g_gridDeploys[gi].trailArmPercent, 8),
+      DoubleToString(g_gridDeploys[gi].trailGiveBackPct, 8),
+      DoubleToString(g_gridDeploys[gi].peakProfit, 8),
+      g_gridDeploys[gi].trailArmed ? "true" : "false",
+      g_gridDeploys[gi].giveBackSuspended ? "true" : "false",
+      g_gridDeploys[gi].cyclesRemaining,
+      g_gridDeploys[gi].cyclesDone,
+      g_gridDeploys[gi].cyclesTotal,
+      g_gridDeploys[gi].autoRecenter ? "true" : "false",
+      DoubleToString(g_gridDeploys[gi].cycleWidth, 8),
+      DoubleToString(g_gridDeploys[gi].cycleSlOffset, 8),
+      DoubleToString(g_gridDeploys[gi].cycleRiskPercent, 8),
+      levelsJson);
+}
+
+string BuildGridStateJson()
+{
+   string deploysJson = "";
+   for(int gi = 0; gi < ArraySize(g_gridDeploys); gi++)
+   {
+      if(StringLen(deploysJson) > 0)
+         deploysJson += ",";
+      deploysJson += BuildGridDeployJson(gi);
+   }
+   return StringFormat("{\"schemaVersion\":1,\"gridSeq\":%d,\"deploys\":[%s]}", g_gridSeq, deploysJson);
+}
+
+// Called every InpChandelierCheckSec from OnTimer (only while at least one
+// grid is deployed) and once, unconditionally, from OnDeinit -- see
+// BridgeEA.mq5. The OnDeinit call is what actually matters for a clean
+// restart (recompile/remove/terminal close all fire it): it captures the
+// exact latest state with zero staleness. The timer call is purely a safety
+// net for an unclean crash, with an explicit, bounded (~InpChandelierCheckSec)
+// worst-case staleness window.
+void PersistGridState()
+{
+   string filename = GridStateFilename();
+   int handle = FileOpen(filename, FILE_WRITE | FILE_TXT | FILE_ANSI, 0, CP_UTF8);
+   if(handle == INVALID_HANDLE)
+   {
+      PrintFormat("BridgeEA: WARNING - could not open %s for writing grid state (error %d)", filename, GetLastError());
+      return;
+   }
+   FileWriteString(handle, BuildGridStateJson());
+   FileClose(handle);
+}
+
+bool ArrayContainsInt(const int &arr[], int v)
+{
+   for(int i = 0; i < ArraySize(arr); i++)
+      if(arr[i] == v)
+         return true;
+   return false;
+}
+
+void AppendUniqueGridId(int &arr[], int gridId)
+{
+   if(ArrayContainsInt(arr, gridId))
+      return;
+   int n = ArraySize(arr);
+   ArrayResize(arr, n + 1);
+   arr[n] = gridId;
+}
+
+// Every live grid-magic position/order's gridId, deduplicated. Used by
+// RestoreGridState to tell a still-live persisted deploy from a stale one.
+// Same position/order walk pattern CancelGridPendings uses, just collecting
+// gridIds instead of acting on them.
+void CollectLiveGridIds(int &out[])
+{
+   ArrayResize(out, 0);
+   int total = PositionsTotal();
+   for(int i = 0; i < total; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      long magic = (long)PositionGetInteger(POSITION_MAGIC);
+      if(!IsGridMagic(magic))
+         continue;
+      int gridId, level;
+      ParseGridMagic(magic, gridId, level);
+      AppendUniqueGridId(out, gridId);
+   }
+
+   total = OrdersTotal();
+   for(int i = 0; i < total; i++)
+   {
+      ulong ticket = OrderGetTicket(i);
+      if(ticket == 0)
+         continue;
+      long magic = (long)OrderGetInteger(ORDER_MAGIC);
+      if(!IsGridMagic(magic))
+         continue;
+      int gridId, level;
+      ParseGridMagic(magic, gridId, level);
+      AppendUniqueGridId(out, gridId);
+   }
+}
+
+void RestoreGridLevelFromJson(int gridId, const string &obj)
+{
+   double levelIdField = 0, priceField = 0, lotsField = 0, legTpField = 0, rearmField = 0, maxRearmField = 0;
+   bool exhaustedField = false;
+   JsonExtractNumber(obj, "level_id", levelIdField);
+   JsonExtractNumber(obj, "price_level", priceField);
+   JsonExtractNumber(obj, "lots", lotsField);
+   JsonExtractNumber(obj, "legTp", legTpField);
+   JsonExtractNumber(obj, "rearm_count", rearmField);
+   JsonExtractNumber(obj, "max_rearms", maxRearmField);
+   JsonExtractBool(obj, "is_exhausted", exhaustedField);
+
+   int n = ArraySize(g_gridLevels);
+   ArrayResize(g_gridLevels, n + 1);
+   g_gridLevels[n].gridId       = gridId;
+   g_gridLevels[n].level_id     = (int)levelIdField;
+   g_gridLevels[n].price_level  = priceField;
+   g_gridLevels[n].lots         = lotsField;
+   g_gridLevels[n].legTp        = legTpField;
+   g_gridLevels[n].rearm_count  = (int)rearmField;
+   g_gridLevels[n].max_rearms   = (int)maxRearmField;
+   g_gridLevels[n].is_exhausted = exhaustedField;
+   g_gridLevels[n].active       = true;
+}
+
+// Appends one persisted deploy back into g_gridDeploys[]/g_gridLevels[].
+// Caller (RestoreGridState) has already decided this entry should be kept.
+void RestoreGridDeployFromJson(const string &obj)
+{
+   double gridIdField = 0;
+   if(!JsonExtractNumber(obj, "gridId", gridIdField))
+      return;
+   int gridId = (int)gridIdField;
+
+   string deployId = "", symbolName = "";
+   JsonExtractString(obj, "deployId", deployId);
+   JsonExtractString(obj, "symbol", symbolName);
+
+   double gridLevelsField = 0, tp1 = 0, tp2 = 0, tp3 = 0, outerSL = 0;
+   bool directionBuy = true;
+   JsonExtractNumber(obj, "gridLevels", gridLevelsField);
+   JsonExtractNumber(obj, "tp1", tp1);
+   JsonExtractNumber(obj, "tp2", tp2);
+   JsonExtractNumber(obj, "tp3", tp3);
+   JsonExtractNumber(obj, "outerSL", outerSL);
+   JsonExtractBool(obj, "directionBuy", directionBuy);
+
+   // RegisterGridDeploy always appends at ArraySize(g_gridDeploys) before the
+   // call, same as every other caller of it.
+   int gi = ArraySize(g_gridDeploys);
+   RegisterGridDeploy(gridId, deployId, symbolName, (int)gridLevelsField, tp1, tp2, tp3, directionBuy, outerSL);
+
+   bool tp1Triggered = false, runnerIsolation = false, isDormantField = false, dormantTriggerWarned = false;
+   double dormantLower = 0, dormantUpper = 0, dormantTotalRiskPercent = 0;
+   JsonExtractBool(obj, "tp1Triggered", tp1Triggered);
+   JsonExtractBool(obj, "runnerIsolation", runnerIsolation);
+   JsonExtractBool(obj, "isDormant", isDormantField);
+   JsonExtractNumber(obj, "dormantLower", dormantLower);
+   JsonExtractNumber(obj, "dormantUpper", dormantUpper);
+   JsonExtractNumber(obj, "dormantTotalRiskPercent", dormantTotalRiskPercent);
+   JsonExtractBool(obj, "dormantTriggerWarned", dormantTriggerWarned);
+   g_gridDeploys[gi].tp1Triggered            = tp1Triggered;
+   g_gridDeploys[gi].runnerIsolation         = runnerIsolation;
+   g_gridDeploys[gi].isDormant               = isDormantField;
+   g_gridDeploys[gi].dormantLower            = dormantLower;
+   g_gridDeploys[gi].dormantUpper            = dormantUpper;
+   g_gridDeploys[gi].dormantTotalRiskPercent = dormantTotalRiskPercent;
+   g_gridDeploys[gi].dormantTriggerWarned    = dormantTriggerWarned;
+
+   double tpPercent = 0, trailArmPercent = 0, trailGiveBackPct = 0, peakProfit = 0;
+   bool   trailArmed = false, giveBackSuspended = false, autoRecenter = false;
+   double cyclesRemainingField = 0, cyclesDoneField = 0, cyclesTotalField = 1;
+   double cycleWidth = 0, cycleSlOffset = 0, cycleRiskPercent = 0;
+   JsonExtractNumber(obj, "tpPercent", tpPercent);
+   JsonExtractNumber(obj, "trailArmPercent", trailArmPercent);
+   JsonExtractNumber(obj, "trailGiveBackPct", trailGiveBackPct);
+   JsonExtractNumber(obj, "peakProfit", peakProfit);
+   JsonExtractBool(obj, "trailArmed", trailArmed);
+   JsonExtractBool(obj, "giveBackSuspended", giveBackSuspended);
+   JsonExtractNumber(obj, "cyclesRemaining", cyclesRemainingField);
+   JsonExtractNumber(obj, "cyclesDone", cyclesDoneField);
+   JsonExtractNumber(obj, "cyclesTotal", cyclesTotalField);
+   JsonExtractBool(obj, "autoRecenter", autoRecenter);
+   JsonExtractNumber(obj, "cycleWidth", cycleWidth);
+   JsonExtractNumber(obj, "cycleSlOffset", cycleSlOffset);
+   JsonExtractNumber(obj, "cycleRiskPercent", cycleRiskPercent);
+
+   g_gridDeploys[gi].tpPercent         = tpPercent;
+   g_gridDeploys[gi].trailArmPercent   = trailArmPercent;
+   g_gridDeploys[gi].trailGiveBackPct  = trailGiveBackPct;
+   g_gridDeploys[gi].giveBackSuspended = giveBackSuspended;
+   g_gridDeploys[gi].cyclesRemaining   = (int)cyclesRemainingField;
+   g_gridDeploys[gi].cyclesDone        = (int)cyclesDoneField;
+   g_gridDeploys[gi].cyclesTotal       = (int)cyclesTotalField;
+   g_gridDeploys[gi].autoRecenter      = autoRecenter;
+   g_gridDeploys[gi].cycleWidth        = cycleWidth;
+   g_gridDeploys[gi].cycleSlOffset     = cycleSlOffset;
+   g_gridDeploys[gi].cycleRiskPercent  = cycleRiskPercent;
+
+   // Recomputes cycleTargetMoney/cycleArmMoney against the CURRENT balance
+   // and resets peakProfit/trailArmed/giveBackFloorLogged -- then peakProfit/
+   // trailArmed are immediately overwritten below from the snapshot, since
+   // those two (unlike the money targets) are meant to survive a restart:
+   // re-zeroing them would silently let a grid give back more profit than
+   // the trader configured. closingCycle/closeReason/closeProfit/closePeak/
+   // closeStartedAt are left at RegisterGridDeploy's defaults (not mid-close)
+   // -- resuming that state machine across a restart, when its OrderSendAsync
+   // calls may or may not have landed, is not attempted; see this section's
+   // header comment.
+   ResolveGridCycleTargets(gi);
+   g_gridDeploys[gi].peakProfit = peakProfit;
+   g_gridDeploys[gi].trailArmed = trailArmed;
+
+   string levelObjs[];
+   if(JsonExtractObjectArray(obj, "levels", levelObjs))
+      for(int i = 0; i < ArraySize(levelObjs); i++)
+         RestoreGridLevelFromJson(gridId, levelObjs[i]);
+}
+
+// Restores g_gridDeploys[]/g_gridLevels[]/g_gridSeq from the last snapshot,
+// reconciled against whatever grid-magic positions/orders actually exist
+// live on the broker right now. Called once from OnInit, before the bridge
+// handshake -- see BridgeEA.mq5.
+void RestoreGridState()
+{
+   string filename = GridStateFilename();
+   if(!FileIsExist(filename))
+   {
+      Print("BridgeEA: no grid-state snapshot found - starting with an empty grid registry");
+      return;
+   }
+
+   string json = ReadWholeFile(filename);
+   if(StringLen(json) == 0)
+   {
+      PrintFormat("BridgeEA: WARNING - grid-state snapshot %s is empty or unreadable; starting with an empty grid registry", filename);
+      return;
+   }
+
+   string deployObjs[];
+   if(!JsonExtractObjectArray(json, "deploys", deployObjs))
+   {
+      PrintFormat("BridgeEA: WARNING - grid-state snapshot %s has no readable 'deploys' array; starting with an empty grid registry", filename);
+      return;
+   }
+
+   double gridSeqField = 0;
+   JsonExtractNumber(json, "gridSeq", gridSeqField);
+
+   int liveGridIds[];
+   CollectLiveGridIds(liveGridIds);
+
+   int restoredCount = 0, droppedCount = 0, maxGridId = -1;
+
+   for(int i = 0; i < ArraySize(deployObjs); i++)
+   {
+      double gridIdField;
+      if(!JsonExtractNumber(deployObjs[i], "gridId", gridIdField))
+         continue;
+      int gridId = (int)gridIdField;
+
+      bool isDormantField = false;
+      JsonExtractBool(deployObjs[i], "isDormant", isDormantField);
+
+      // A dormant grid legitimately has ZERO live legs by design (its
+      // levels are never placed until DormantGridUpdate activates it) --
+      // only drop when there are no live legs AND it isn't dormant.
+      // Getting this wrong would silently discard every still-waiting
+      // Distance-Aware Deployment Guard grid on every restart.
+      bool hasLiveLeg = ArrayContainsInt(liveGridIds, gridId);
+      if(!hasLiveLeg && !isDormantField)
+      {
+         droppedCount++;
+         continue; // stale/already-closed grid -- do not resurrect a corpse
+      }
+
+      RestoreGridDeployFromJson(deployObjs[i]);
+      maxGridId = (int)MathMax(maxGridId, gridId);
+      restoredCount++;
+   }
+
+   for(int i = 0; i < ArraySize(liveGridIds); i++)
+   {
+      if(FindGridDeploy(liveGridIds[i]) < 0)
+         PrintFormat("BridgeEA: WARNING - live grid-magic position/order found for gridId %d with no matching persisted deploy (snapshot missing/deleted, or first run after upgrading). Its config (TPs, cycle target, breakeven/re-arm state) could not be recovered -- it keeps trading on its existing broker-side SL/TP but is no longer addressable via MODIFY_GRID and Zone Exhaustion re-arm will not work for it.",
+                     liveGridIds[i]);
+   }
+
+   g_gridSeq = (int)MathMax(gridSeqField, maxGridId + 1);
+   PrintFormat("BridgeEA: grid-state restored - %d deploy(s) recovered, %d stale entr%s dropped, gridSeq resumed at %d",
+               restoredCount, droppedCount, droppedCount == 1 ? "y" : "ies", g_gridSeq);
 }
 
 //+------------------------------------------------------------------+
@@ -2010,9 +2401,10 @@ void HandleModifyGrid(const string &payloadJson)
    int gi = FindGridDeployByOrderId(orderId);
    if(gi < 0)
    {
-      // Also the post-restart case: the broker's orders survive an EA
-      // restart but g_gridDeploys[] does not, so the grid is unaddressable
-      // until it is redeployed. Refuse rather than half-apply.
+      // Also the case where no grid-state snapshot existed to restore this
+      // deploy from on the last OnInit (first run after upgrading, snapshot
+      // deleted, or a crash before the first periodic save) -- see
+      // RestoreGridState. Refuse rather than half-apply.
       Print("BridgeEA: MODIFY_GRID rejected - no grid deploy known for orderId ", orderId);
       return;
    }
