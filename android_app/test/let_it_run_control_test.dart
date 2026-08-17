@@ -134,7 +134,8 @@ void main() {
     expect(fakeService.runModeCalls, isEmpty);
   });
 
-  testWidgets('confirming suspends the give-back lock and arms the trail, for this grid only', (tester) async {
+  testWidgets('confirming suspends the give-back lock WITHOUT arming the trail, for this grid only',
+      (tester) async {
     await pumpWithGrid(tester);
 
     await tester.tap(find.text('Let it run'));
@@ -142,9 +143,42 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Let it run'));
     await tester.pumpAndSettle();
 
+    // SET_GRID_RUN_MODE always carries both flags, so this passes the trail's
+    // CURRENT state through unchanged -- off, since nothing armed it.
+    //
+    // This used to send `trailingStop: true`, arming the Chandelier ATR trail
+    // as a side effect of suspending the give-back lock. That meant a trader
+    // who wanted the cycle to run to target also, invisibly, got their grid's
+    // stops re-priced every few seconds, with nothing in the UI saying so and
+    // no way to turn it back off. The two are separate switches now.
     expect(fakeService.runModeCalls.single, {
       'orderId': 'grid-1',
       'giveBackEnabled': false,
+      'trailingStop': false,
+    });
+  });
+
+  testWidgets('the trailing stop is its own switch, and arming it leaves the give-back lock alone',
+      (tester) async {
+    await pumpWithGrid(tester);
+
+    expect(find.text('Trailing stop'), findsOneWidget);
+    await tester.tap(find.text('Trailing stop'));
+    await tester.pumpAndSettle();
+
+    // Same confirm-first stance as Let it run: nothing reaches the EA until
+    // the dialog is accepted.
+    expect(find.text('Arm the trailing stop?'), findsOneWidget);
+    expect(fakeService.runModeCalls, isEmpty);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Arm trail'));
+    await tester.pumpAndSettle();
+
+    expect(fakeService.runModeCalls.single, {
+      'orderId': 'grid-1',
+      // Give-back lock untouched: the trail switch carries its current value
+      // through, and nothing suspended it.
+      'giveBackEnabled': true,
       'trailingStop': true,
     });
   });
