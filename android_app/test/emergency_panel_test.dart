@@ -1,8 +1,11 @@
+import 'package:android_app/core/models/basket_status.dart';
 import 'package:android_app/features/dashboard/widgets/emergency_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  basketScopeCopyTests();
+
   Widget pumpable(Widget child) => MaterialApp(home: Scaffold(body: SingleChildScrollView(child: child)));
 
   EmergencyPanel buildPanel({
@@ -129,5 +132,66 @@ void main() {
     for (final button in tester.widgetList<FilledButton>(find.bySubtype<FilledButton>())) {
       expect(button.onPressed, isNull);
     }
+  });
+}
+
+/// The confirmation copy must name the trades a command will actually hit.
+///
+/// These dialogs said "every position this EA owns" unconditionally, which was
+/// accurate at the default scope and became a lie the moment the trader widened
+/// it -- and, read the other way, was the reason Panic Break-Even doing nothing
+/// to a hand-opened trade looked like a bug rather than a setting.
+void basketScopeCopyTests() {
+  Widget pumpable(Widget child) =>
+      MaterialApp(home: Scaffold(body: SingleChildScrollView(child: child)));
+
+  Future<void> openDialog(WidgetTester tester, BasketCommandScope scope, String button) async {
+    await tester.pumpWidget(pumpable(EmergencyPanel(
+      connected: true,
+      basketScope: scope,
+      onCloseAll: () {},
+      onNukeAll: () {},
+      onReverseAll: () {},
+      onPanicBreakeven: () {},
+    )));
+    await tester.tap(find.text('Emergency Actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(button));
+    await tester.pumpAndSettle();
+  }
+
+  String dialogBody(WidgetTester tester) {
+    // The body is the only Text in the dialog that is not a title or button.
+    return tester
+        .widgetList<Text>(find.byType(Text))
+        .map((t) => t.data ?? '')
+        .firstWhere((s) => s.contains('position'), orElse: () => '');
+  }
+
+  testWidgets('at the default scope Panic Break-Even says it only touches EA-opened trades',
+      (tester) async {
+    await openDialog(tester, BasketCommandScope.eaOnly, 'Panic Break-Even');
+    final body = dialogBody(tester);
+    expect(body, contains('the EA opened'));
+    expect(body, isNot(contains('hand-opened')));
+  });
+
+  testWidgets('with hand-opened trades in scope Panic Break-Even says so', (tester) async {
+    await openDialog(tester, BasketCommandScope.eaAndManual, 'Panic Break-Even');
+    final body = dialogBody(tester);
+    expect(body, contains('hand-opened'));
+    // And warns about the case that only arises once manual trades are in
+    // scope: a trade that has never carried a stop loss gets one.
+    expect(body, contains('no stop loss'));
+  });
+
+  testWidgets('at the widest scope Close All admits it reaches other EAs\' trades', (tester) async {
+    await openDialog(tester, BasketCommandScope.all, 'Close All');
+    expect(dialogBody(tester), contains('other EAs'));
+  });
+
+  testWidgets('Nuke All names the scope too', (tester) async {
+    await openDialog(tester, BasketCommandScope.eaAndManual, 'Nuke All');
+    expect(dialogBody(tester), contains('hand-opened'));
   });
 }

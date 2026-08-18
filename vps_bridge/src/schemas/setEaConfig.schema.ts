@@ -63,8 +63,8 @@
  *                      here.
  *
  * The `rescue` nesting leaves room for a future `envelopes` group without
- * minting a second message type -- `gridBreakeven` below is the first group
- * added that way.
+ * minting a second message type -- `gridBreakeven` below was the first group
+ * added that way, then `basketScope` and `globalBreakeven`.
  */
 export const setEaConfigSchema = {
   $id: "SET_EA_CONFIG",
@@ -79,10 +79,88 @@ export const setEaConfigSchema = {
     { required: ["rescue"] },
     { required: ["killSwitch"] },
     { required: ["gridBreakeven"] },
+    { required: ["basketScope"] },
+    { required: ["globalBreakeven"] },
   ],
   properties: {
     /** Echoed back on the answering EA_CONFIG so the app can settle this specific write. */
     requestId: { type: "string", minLength: 1, maxLength: 64 },
+    /**
+     * Which positions a BASKET COMMAND may write to (BridgeEA.mq5's
+     * IsCommandableMagic). Both false -- the default -- means only positions
+     * this EA opened, which is how every basket command behaved before this
+     * group existed.
+     *
+     * This is the setting that makes Global Basket Breakeven, PANIC_BREAKEVEN,
+     * MODIFY_SL_TP's "every position" scope, CLOSE_ALL/NUKE_ALL, SCALE_OUT,
+     * REVERSE_ALL and the standing basket rules act on trades the trader placed
+     * by hand, and it also folds those trades' floating P&L into the basket
+     * total those features arm on. It does NOT widen
+     * BASKET_STATUS.totalFloatingPnl, so risk/drawdownGuard.ts keeps measuring
+     * exactly what it measured before -- widening what that guard polices is a
+     * separate risk-policy decision, not a side effect of widening control.
+     *
+     * WHAT STAYS OUT OF SCOPE regardless, each for its own reason:
+     *
+     *   equity kill-switch   fires autonomously on a drawdown trip. Flattening
+     *                        hand-placed trades without anyone asking needs its
+     *                        own deliberate decision, not this one.
+     *   Chandelier trail,
+     *   Grid Breakeven Lock  continuous writers keyed by our own magic bands.
+     *                        Under this scope they would re-stop a hand-placed
+     *                        trade every few seconds, forever.
+     *   MODIFY_SL_TP by
+     *   orderId              an orderId names a grid deploy or tranche group;
+     *                        a hand-opened position has none to match.
+     */
+    basketScope: {
+      type: "object",
+      additionalProperties: false,
+      minProperties: 1,
+      properties: {
+        /** Let basket commands act on positions opened BY HAND in the terminal (magic 0). */
+        includeManual: { type: "boolean" },
+        /**
+         * Additionally let them act on ANOTHER EA's positions.
+         *
+         * A separate switch because it is a different hazard, not a larger
+         * version of the same one: the other EA keeps managing those tickets,
+         * so both systems write stops to one position and the last writer wins.
+         * The EA refuses this unless `includeManual` is also on, so the widest
+         * scope can never be reached by flipping one switch, and the app puts a
+         * typed confirmation in front of it -- the same treatment
+         * `rescue.adoptForeignMagic` was held back for above.
+         */
+        includeForeign: { type: "boolean" },
+      },
+    },
+    /**
+     * Runtime override of the account-wide Global Basket Breakeven
+     * (BridgeEA.mq5's GlobalBreakevenManager). SET_GLOBAL_BREAKEVEN already
+     * toggles the feature on and off; this sets the money threshold it arms at,
+     * which until now existed only as an EA input. That gap is most of why the
+     * feature read as "does nothing": with no way to see or change the number
+     * being waited for, a basket that never reached it looked identical to a
+     * basket the feature was ignoring.
+     *
+     * Only ever decides WHEN a protective stop is tightened, so it can neither
+     * open nor close a position and applies live with no arm-time snapshot.
+     */
+    globalBreakeven: {
+      type: "object",
+      additionalProperties: false,
+      minProperties: 1,
+      properties: {
+        /**
+         * Total basket floating profit (P&L + swap + commission, across the
+         * positions the current basketScope covers) at which every winning leg
+         * is locked to its own fee-inclusive breakeven. Must be > 0: a
+         * threshold of 0 would arm the sweep permanently, including on a basket
+         * sitting at a loss, which is not what "once profit crosses X" means.
+         */
+        thresholdMoney: { type: "number", exclusiveMinimum: 0, maximum: 1000000 },
+      },
+    },
     /**
      * Runtime override of the Grid Breakeven Lock (StrategyXGrid.mqh's
      * GridBreakevenUpdate): moves a STRATEGY X GRID leg's stop to that leg's

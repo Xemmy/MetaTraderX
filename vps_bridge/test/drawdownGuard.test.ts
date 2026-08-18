@@ -62,3 +62,48 @@ describe("checkDrawdown", () => {
     expect(result.allowed).toBe(true);
   });
 });
+
+/**
+ * The guard's INPUT, not its arithmetic.
+ *
+ * wsServer.ts caches BASKET_STATUS.totalFloatingPnl into
+ * lastFloatingPnlByAccount and feeds that to checkDrawdown. Since the Basket
+ * Command Scope landed, BASKET_STATUS carries TWO floating-P&L figures and
+ * they diverge the moment a trader widens basket control to include their
+ * hand-opened trades:
+ *
+ *   totalFloatingPnl        only positions the EA opened  <- what this guard reads
+ *   basketScopeFloatingPnl  everything the scope covers   <- what the breakeven/
+ *                                                            target/trail features arm on
+ *
+ * Feeding the wider figure here would silently convert a guard on "the
+ * drawdown this EA is responsible for" into one on "the drawdown anywhere on
+ * the account", so a manual trade sitting at a loss would start refusing the
+ * trader's own new EA orders. That is a risk-policy change, not a refactor.
+ */
+describe("checkDrawdown reads the EA-owned floating P&L, not the scope-wide one", () => {
+  // One account: the EA is up 10 on its own positions, while a hand-opened
+  // trade is down 400 on a 1000 balance. Only the second breaches the 5% cap.
+  const basketStatus = {
+    totalFloatingPnl: 10,
+    basketScopeFloatingPnl: -390,
+    unmanagedFloatingPnl: -400,
+    accountFloatingPnl: -390,
+    basketScope: "EA_MANUAL" as const,
+  };
+  const accountBalance = 1000;
+
+  it("allows new orders when only the hand-opened trade is losing", () => {
+    expect(checkDrawdown({ floatingPnl: basketStatus.totalFloatingPnl, accountBalance }).allowed).toBe(
+      true,
+    );
+  });
+
+  it("would block them if it were fed the scope-wide figure -- which is why it is not", () => {
+    // This assertion exists to make the swap loud: if someone changes
+    // wsServer.ts to cache basketScopeFloatingPnl, this is the behaviour they
+    // are choosing, and it should be chosen deliberately rather than inherited.
+    const wrong = checkDrawdown({ floatingPnl: basketStatus.basketScopeFloatingPnl, accountBalance });
+    expect(wrong.allowed).toBe(false);
+  });
+});

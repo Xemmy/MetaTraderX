@@ -2108,14 +2108,44 @@ void SendEaConfig(const string requestId, const string notes)
       BuildGridBreakevenConfigJson(false), BuildGridBreakevenConfigJson(true),
       gridBESettable, gridBEBounds);
 
+   // Two bools, so `bounds` is empty -- same reason defaultDeleverage and
+   // gridBreakeven.enabled carry none: a bool has no range, and a
+   // {min:0,max:1} would have the app render a slider for a switch.
+   string basketScopeSettable = "[\"includeManual\",\"includeForeign\"]";
+   string basketScopeJson = StringFormat(
+      "{\"effective\":{\"includeManual\":%s,\"includeForeign\":%s},"
+      "\"seed\":{\"includeManual\":%s,\"includeForeign\":%s},"
+      "\"settable\":%s,\"bounds\":{}}",
+      g_manageManualPositions ? "true" : "false",
+      g_manageForeignPositions ? "true" : "false",
+      g_manageManualPositionsSeed ? "true" : "false",
+      g_manageForeignPositionsSeed ? "true" : "false",
+      basketScopeSettable);
+
+   string globalBEBounds = StringFormat(
+      "{\"thresholdMoney\":{\"min\":%s,\"max\":%s}}",
+      DoubleToString(kGlobalBEMinThreshold, 2), DoubleToString(kGlobalBEMaxThreshold, 2));
+   string globalBESettable = "[\"thresholdMoney\"]";
+   string globalBreakevenJson = StringFormat(
+      "{\"effective\":{\"thresholdMoney\":%s},"
+      "\"seed\":{\"thresholdMoney\":%s},"
+      "\"settable\":%s,\"bounds\":%s}",
+      DoubleToString(g_globalBEThresholdMoney, 2),
+      DoubleToString(g_globalBEThresholdMoneySeed, 2),
+      globalBESettable, globalBEBounds);
+
    string payload = StringFormat(
       "{\"rescue\":{\"effective\":%s,\"seed\":%s,\"settable\":%s,\"bounds\":%s},"
       "\"killSwitch\":%s,"
       "\"gridBreakeven\":%s,"
+      "\"basketScope\":%s,"
+      "\"globalBreakeven\":%s,"
       "\"activeRescues\":%d,\"persisted\":false%s%s,\"timestamp\":%d}",
       BuildEaRescueConfigJson(false), BuildEaRescueConfigJson(true), settable, bounds,
       killSwitchJson,
       gridBreakevenJson,
+      basketScopeJson,
+      globalBreakevenJson,
       CountActiveRescues(), requestIdField, notesField, EpochMillis());
 
    SendLine(BuildEnvelope("EA_CONFIG", payload));
@@ -2138,9 +2168,13 @@ void HandleSetEaConfig(const string &payloadJson)
    bool haveKillSwitch = JsonExtractObject(payloadJson, "killSwitch", killSwitchJson);
    string gridBreakevenJson = "";
    bool haveGridBreakeven = JsonExtractObject(payloadJson, "gridBreakeven", gridBreakevenJson);
-   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven)
+   string basketScopeJson = "";
+   bool haveBasketScope = JsonExtractObject(payloadJson, "basketScope", basketScopeJson);
+   string globalBreakevenJson = "";
+   bool haveGlobalBreakeven = JsonExtractObject(payloadJson, "globalBreakeven", globalBreakevenJson);
+   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven)
    {
-      Print("BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch or gridBreakeven object: ", payloadJson);
+      Print("BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch, gridBreakeven, basketScope or globalBreakeven object: ", payloadJson);
       return;
    }
 
@@ -2203,6 +2237,60 @@ void HandleSetEaConfig(const string &payloadJson)
          notes += "gridBreakeven is enabled but both triggers are 0, so no leg will be moved; ";
       PrintFormat("BridgeEA: SET_EA_CONFIG applied - gridBreakeven.enabled %s, triggerPoints %.2f, triggerMoney %.2f",
                   g_gridBEEnabled ? "true" : "false", g_gridBETriggerPoints, g_gridBETriggerMoney);
+   }
+
+   // basketScope: widens or narrows which positions a basket COMMAND may write
+   // to (BridgeEA.mq5's IsCommandableMagic). It opens and closes nothing by
+   // itself, and it cannot retroactively touch anything -- it only decides what
+   // the NEXT command is allowed to reach -- so it applies live, like
+   // killSwitch and gridBreakeven and unlike the rescue tuning.
+   //
+   // NARROWING is as safe as widening here, and worth stating because it is not
+   // obvious: turning the scope back down cannot orphan anything. A stop this
+   // EA already wrote to a hand-opened position simply stays where it is, under
+   // the trader's own management again, exactly as if they had placed it.
+   if(haveBasketScope)
+   {
+      bool bs = false;
+      if(JsonExtractBool(basketScopeJson, "includeManual", bs))
+         g_manageManualPositions = bs;
+      if(JsonExtractBool(basketScopeJson, "includeForeign", bs))
+         g_manageForeignPositions = bs;
+
+      // Foreign-EA control requires hand-opened control, the same dependency
+      // OnInit enforces. "Every position on the account except the ones I
+      // placed myself" is not a coherent basket, and letting it be reachable
+      // would mean one flipped switch could jump straight to the widest scope.
+      if(g_manageForeignPositions && !g_manageManualPositions)
+      {
+         g_manageForeignPositions = false;
+         notes += "basketScope.includeForeign requires includeManual, so it was left off; ";
+      }
+      PrintFormat("BridgeEA: SET_EA_CONFIG applied - basketScope %s (includeManual %s, includeForeign %s)",
+                  BasketScopeName(),
+                  g_manageManualPositions ? "true" : "false",
+                  g_manageForeignPositions ? "true" : "false");
+   }
+
+   // globalBreakeven.thresholdMoney: only ever decides WHEN an already-enabled
+   // sweep tightens protective stops, so it can neither open nor close a
+   // position and applies live. SetThreshold re-arms deliberately -- see its
+   // comment in BridgeEA.mq5.
+   if(haveGlobalBreakeven)
+   {
+      double bev = 0;
+      if(JsonExtractNumber(globalBreakevenJson, "thresholdMoney", bev))
+      {
+         double c = bev;
+         if(c < kGlobalBEMinThreshold) c = kGlobalBEMinThreshold;
+         if(c > kGlobalBEMaxThreshold) c = kGlobalBEMaxThreshold;
+         if(c != bev)
+            notes += StringFormat("globalBreakeven.thresholdMoney %.2f clamped to %.2f; ", bev, c);
+         g_globalBEThresholdMoney = c;
+         g_globalBE.SetThreshold(c);
+      }
+      PrintFormat("BridgeEA: SET_EA_CONFIG applied - globalBreakeven.thresholdMoney %.2f (enabled %s)",
+                  g_globalBEThresholdMoney, g_globalBE.IsEnabled() ? "true" : "false");
    }
 
    if(!haveRescue)

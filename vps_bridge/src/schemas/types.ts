@@ -509,6 +509,36 @@ export interface BasketStatusPayload {
   unmanagedFloatingPnl?: number;
   /** `totalFloatingPnl + unmanagedFloatingPnl`, precomputed for display. */
   accountFloatingPnl?: number;
+  /**
+   * Which positions a basket command may currently write to -- the EA's
+   * Basket Command Scope (BridgeEA.mq5's IsCommandableMagic):
+   *
+   *   "EA"         only positions this EA opened. The default.
+   *   "EA_MANUAL"  plus positions opened by hand in the terminal (magic 0).
+   *   "ALL"        plus positions belonging to another EA.
+   *
+   * Absent on EA builds older than the scope, which is equivalent to "EA".
+   * The app needs this to say which trades a command will touch instead of
+   * promising "every position" and meaning something narrower.
+   */
+  basketScope?: "EA" | "EA_MANUAL" | "ALL";
+  /**
+   * Floating P&L across exactly the positions `basketScope` covers -- the
+   * number Global Basket Breakeven, Basket Target and Basket Equity Trail
+   * actually arm on. Equals `totalFloatingPnl` at the default scope and
+   * diverges once the scope widens.
+   *
+   * Deliberately a separate field from `totalFloatingPnl`: no risk guard reads
+   * this one, so widening basket control cannot reach drawdownGuard.ts.
+   */
+  basketScopeFloatingPnl?: number;
+  /**
+   * Global Basket Breakeven's current arming threshold in account currency, so
+   * the app can show what `breakevenEnabled` is waiting for rather than leaving
+   * an armed-but-never-firing feature unexplained. Settable via SET_EA_CONFIG's
+   * `globalBreakeven` group. Absent on older EA builds.
+   */
+  breakevenThresholdMoney?: number;
   /** How many unmanaged positions are in `positions`. */
   unmanagedCount?: number;
   /** True when unmanaged positions were capped and the list is incomplete. */
@@ -1081,6 +1111,30 @@ export interface EaGridBreakevenConfigValues {
 }
 
 /**
+ * Which positions a basket COMMAND may write to (BridgeEA.mq5's
+ * IsCommandableMagic). Both false is the default and reproduces the behaviour
+ * every basket command had before this group existed: EA-owned positions only.
+ * See setEaConfig.schema.ts's `basketScope` for what stays out of scope
+ * regardless, and why.
+ */
+export interface EaBasketScopeConfigValues {
+  /** Act on positions opened by hand in the terminal (magic 0). */
+  includeManual: boolean;
+  /** Also act on ANOTHER EA's positions. The EA refuses this unless `includeManual` is on too. */
+  includeForeign: boolean;
+}
+
+/**
+ * Global Basket Breakeven's arming threshold (BridgeEA.mq5's
+ * GlobalBreakevenManager). The on/off switch stays on SET_GLOBAL_BREAKEVEN --
+ * only the money threshold lives here.
+ */
+export interface EaGlobalBreakevenConfigValues {
+  /** Total in-scope basket floating profit that arms the breakeven lock. Always > 0. */
+  thresholdMoney: number;
+}
+
+/**
  * EA->bridge->app only (RescueHedge.mqh's SendEaConfig), not app-originated
  * -- not part of MessageType/payloadValidators, same as RescueStatusPayload.
  *
@@ -1116,6 +1170,28 @@ export interface EaConfigPayload {
   gridBreakeven?: {
     effective: EaGridBreakevenConfigValues;
     seed: EaGridBreakevenConfigValues;
+    settable: string[];
+    bounds: Record<string, EaConfigBound>;
+  };
+  /**
+   * Basket Command Scope, same effective/seed/settable/bounds shape. Optional
+   * for the same reason as `gridBreakeven`: an older EA omits it, and the app
+   * must read that as "not reported" rather than as a confident "off" -- though
+   * off IS what such a build does, since it has no scope to widen.
+   *
+   * Both fields are bools, so `bounds` is always empty here (see
+   * `gridBreakeven`'s note on why a bool gets no {min,max}).
+   */
+  basketScope?: {
+    effective: EaBasketScopeConfigValues;
+    seed: EaBasketScopeConfigValues;
+    settable: string[];
+    bounds: Record<string, EaConfigBound>;
+  };
+  /** Global Basket Breakeven's threshold, same shape. `thresholdMoney` does carry bounds. */
+  globalBreakeven?: {
+    effective: EaGlobalBreakevenConfigValues;
+    seed: EaGlobalBreakevenConfigValues;
     settable: string[];
     bounds: Record<string, EaConfigBound>;
   };
@@ -1170,6 +1246,13 @@ export interface SetEaConfigPayload {
     enabled?: boolean;
     triggerPoints?: number;
     triggerMoney?: number;
+  };
+  basketScope?: {
+    includeManual?: boolean;
+    includeForeign?: boolean;
+  };
+  globalBreakeven?: {
+    thresholdMoney?: number;
   };
 }
 

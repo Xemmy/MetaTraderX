@@ -35,6 +35,9 @@ class SetEaConfigPayload {
     this.gridBreakevenEnabled,
     this.gridBreakevenTriggerPoints,
     this.gridBreakevenTriggerMoney,
+    this.basketScopeIncludeManual,
+    this.basketScopeIncludeForeign,
+    this.globalBreakevenThresholdMoney,
   });
 
   /// Echoed back on the answering EA_CONFIG, so a pending write settles on
@@ -83,11 +86,29 @@ class SetEaConfigPayload {
   final double? gridBreakevenTriggerPoints;
   final double? gridBreakevenTriggerMoney;
 
+  /// Whether basket commands may act on hand-opened positions (magic 0), and
+  /// on another EA's positions. See [EaBasketScopeConfigValues].
+  ///
+  /// The EA refuses `includeForeign` unless `includeManual` is on as well, so
+  /// turning the wider one on means sending both.
+  final bool? basketScopeIncludeManual;
+  final bool? basketScopeIncludeForeign;
+
+  /// Global Basket Breakeven's arming threshold in account currency. Must be
+  /// > 0 -- unlike the grid triggers, 0 is not "off" here, it would arm the
+  /// sweep permanently, and the schema rejects it.
+  final double? globalBreakevenThresholdMoney;
+
   /// Whether this carries any change at all. The schema sets
-  /// `minProperties: 1` on each of the `rescue`, `killSwitch` and
-  /// `gridBreakeven` objects, so an update with none populated is refused
-  /// rather than treated as a no-op read.
-  bool get isEmpty => _rescue().isEmpty && _killSwitch().isEmpty && _gridBreakeven().isEmpty;
+  /// `minProperties: 1` on each of the `rescue`, `killSwitch`,
+  /// `gridBreakeven`, `basketScope` and `globalBreakeven` objects, so an
+  /// update with none populated is refused rather than treated as a no-op read.
+  bool get isEmpty =>
+      _rescue().isEmpty &&
+      _killSwitch().isEmpty &&
+      _gridBreakeven().isEmpty &&
+      _basketScope().isEmpty &&
+      _globalBreakeven().isEmpty;
 
   Map<String, Object?> _rescue() => {
         if (maxConcurrent != null) 'maxConcurrent': maxConcurrent,
@@ -115,12 +136,53 @@ class SetEaConfigPayload {
         if (gridBreakevenTriggerMoney != null) 'triggerMoney': gridBreakevenTriggerMoney,
       };
 
+  Map<String, Object?> _basketScope() => {
+        if (basketScopeIncludeManual != null) 'includeManual': basketScopeIncludeManual,
+        if (basketScopeIncludeForeign != null) 'includeForeign': basketScopeIncludeForeign,
+      };
+
+  Map<String, Object?> _globalBreakeven() => {
+        if (globalBreakevenThresholdMoney != null)
+          'thresholdMoney': globalBreakevenThresholdMoney,
+      };
+
   Map<String, Object?> toJson() => {
         if (requestId != null) 'requestId': requestId,
         if (_rescue().isNotEmpty) 'rescue': _rescue(),
         if (_killSwitch().isNotEmpty) 'killSwitch': _killSwitch(),
         if (_gridBreakeven().isNotEmpty) 'gridBreakeven': _gridBreakeven(),
+        if (_basketScope().isNotEmpty) 'basketScope': _basketScope(),
+        if (_globalBreakeven().isNotEmpty) 'globalBreakeven': _globalBreakeven(),
       };
+
+  /// Builds a basketScope-only payload, same reasoning as [killSwitch] and
+  /// [gridBreakeven]: its own Settings section, its own draft.
+  ///
+  /// Turning [includeForeign] ON sends [includeManual] true alongside it
+  /// whatever the caller passed, because the EA refuses the wider scope
+  /// without the narrower one and would otherwise silently drop it. Turning it
+  /// OFF is left exactly as asked -- narrowing never needs help.
+  static SetEaConfigPayload basketScope({
+    String? requestId,
+    bool? includeManual,
+    bool? includeForeign,
+  }) =>
+      SetEaConfigPayload(
+        requestId: requestId,
+        basketScopeIncludeManual: includeForeign == true ? true : includeManual,
+        basketScopeIncludeForeign: includeForeign,
+      );
+
+  /// Builds a globalBreakeven-only payload. The on/off switch is NOT here --
+  /// that is SET_GLOBAL_BREAKEVEN's job; this is only the money threshold.
+  static SetEaConfigPayload globalBreakeven({
+    String? requestId,
+    double? thresholdMoney,
+  }) =>
+      SetEaConfigPayload(
+        requestId: requestId,
+        globalBreakevenThresholdMoney: thresholdMoney,
+      );
 
   /// Builds a gridBreakeven-only payload, same reasoning as [killSwitch]:
   /// its own Settings section, its own draft, no overlap with rescue tuning.

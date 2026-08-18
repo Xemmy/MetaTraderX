@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/models/basket_status.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../widgets/confirm_destructive_action.dart';
 import 'feature_info_icon.dart';
@@ -9,13 +10,16 @@ import 'feature_info_icon.dart';
 /// Time Exit Rule). The most destructive, no-second-chance actions (Close
 /// All, Nuke All, Reverse All, Panic Break-Even) live in their own red
 /// [EmergencyPanel] instead, so they don't blend in with routine controls.
-/// Every action this panel sends is magic-number scoped on the EA side -- it
-/// only ever touches positions/orders this EA owns, never the whole account
-/// (see mt5_ea/BasketManager.mqh).
+///
+/// Every action this panel sends is scoped on the EA side by the Basket
+/// Command Scope, which by default means it only ever touches positions and
+/// orders this EA opened. [basketScope] carries what the EA is really running
+/// so the copy names the trades each action will hit.
 class EmergencyActionsPanel extends StatefulWidget {
   const EmergencyActionsPanel({
     super.key,
     required this.connected,
+    this.basketScope = BasketCommandScope.eaOnly,
     required this.basketTargetEnabled,
     required this.basketTargetMoney,
     required this.basketEquityTrailEnabled,
@@ -31,6 +35,11 @@ class EmergencyActionsPanel extends StatefulWidget {
   });
 
   final bool connected;
+
+  /// Which positions the EA will let these actions touch. Defaults to the
+  /// narrowest scope, which is also what an EA build predating it does.
+  final BasketCommandScope basketScope;
+
   final bool basketTargetEnabled;
   final double? basketTargetMoney;
   final bool basketEquityTrailEnabled;
@@ -44,12 +53,12 @@ class EmergencyActionsPanel extends StatefulWidget {
   final void Function(bool enabled, double? trailMoney)? onSetBasketEquityTrail;
   final void Function(bool enabled, int? maxMinutesOpen)? onSetTimeExitRule;
 
-  /// Applies a SL/TP to every position this EA owns on the active account,
-  /// either as an absolute price ([SlTpMode.price] -- only sensible for a
-  /// single-symbol account) or a pips distance from each position's own
-  /// entry price ([SlTpMode.pips], the multi-symbol-safe default). Never
-  /// fans out to other connected accounts (there is no such scope on the
-  /// wire).
+  /// Applies a SL/TP to every in-scope position on the active account (see
+  /// [basketScope]), either as an absolute price ([SlTpMode.price] -- only
+  /// sensible for a single-symbol account) or a pips distance from each
+  /// position's own entry price ([SlTpMode.pips], the multi-symbol-safe
+  /// default). Never fans out to other connected accounts (there is no such
+  /// scope on the wire).
   final void Function(SlTpMode mode, double? sl, double? tp)? onModifyAccountSlTp;
 
   @override
@@ -141,17 +150,20 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
         Row(
           children: [
             Text('Modify SL/TP for every position', style: theme.textTheme.labelLarge),
-            const FeatureInfoIcon(
+            FeatureInfoIcon(
               title: 'Modify SL/TP for every position',
               explanation:
-                  'Moves the stop loss and/or take profit for every open position this EA owns '
-                  'on the active account, all at once. Pips mode measures a distance from each '
-                  'position\'s OWN entry price, applied on the correct side for its direction -- '
-                  'the safe choice when positions span different symbols/directions. Price mode '
-                  'applies one raw price to every matched position instead, which only makes '
-                  'sense when they all share a symbol. Leave a field blank to leave that stop '
-                  'unchanged. This never touches other connected accounts, only the one '
-                  'currently selected.',
+                  'Moves the stop loss and/or take profit for every open position '
+                  '${widget.basketScope.describeTargets} on the active account, all at once. Pips '
+                  'mode measures a distance from each position\'s OWN entry price, applied on the '
+                  'correct side for its direction -- the safe choice when positions span different '
+                  'symbols/directions. Price mode applies one raw price to every matched position '
+                  'instead, which only makes sense when they all share a symbol. Leave a field '
+                  'blank to leave that stop unchanged. This never touches other connected accounts, '
+                  'only the one currently selected.\n\n'
+                  '"Every position" means whatever the EA\'s Basket Command Scope currently allows '
+                  '-- Settings > EA Tuning > Basket Command Scope. With it at its default, trades '
+                  'you opened by hand in MT5 are skipped.',
               example: 'Pips mode, SL 20 / TP 40: a EURUSD BUY entered at 1.1000 gets '
                   'SL 1.0980 / TP 1.1040. A GBPUSD SELL entered at 1.2650 gets SL 1.2670 / '
                   'TP 1.2610 -- same 20/40 pip distances, mirrored for the SELL direction.',
@@ -365,12 +377,12 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
       context,
       'Modify SL/TP for all positions',
       pipsMode
-          ? 'Moves the stop loss and/or take profit for every open position this EA owns on the '
-              'active account, measured from each position\'s own entry price. This does not affect '
-              'other connected accounts.'
-          : 'Applies this exact stop loss and/or take profit price to every open position this EA '
-              'owns on the active account -- only sensible when they all share a symbol. This does '
-              'not affect other connected accounts.',
+          ? 'Moves the stop loss and/or take profit for every open position '
+              '${widget.basketScope.describeTargets} on the active account, measured from each '
+              'position\'s own entry price. This does not affect other connected accounts.'
+          : 'Applies this exact stop loss and/or take profit price to every open position '
+              '${widget.basketScope.describeTargets} on the active account -- only sensible when '
+              'they all share a symbol. This does not affect other connected accounts.',
       () => widget.onModifyAccountSlTp?.call(mode, slValue, tpValue),
     );
   }

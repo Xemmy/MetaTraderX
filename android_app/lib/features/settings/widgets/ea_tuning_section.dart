@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/models/basket_status.dart';
 import '../../../core/models/ea_config.dart';
 import '../../../core/models/set_ea_config.dart';
 import '../../../core/network/connection_status.dart';
@@ -1775,5 +1776,629 @@ class _GridBreakevenScopeChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return StatusPill(label: 'applies to next check', accent: context.tokens.positive);
+  }
+}
+
+/// The Settings tab's Basket Command Scope section: which positions a basket
+/// command is allowed to write to, read from and written to the live EA.
+///
+/// This is the switch that decides whether Panic Break-Even, Global Basket
+/// Breakeven, "Modify SL/TP for every position", Close All, Nuke All, Scale
+/// Out, Reverse All and the standing basket rules act on trades opened by hand
+/// in MT5. With it off -- the default -- every one of those quietly skips a
+/// hand-opened trade, which is why they read as doing nothing on an account
+/// traded by hand.
+///
+/// Same remote-section discipline as [EaTuningSection]: nothing is applied
+/// optimistically, and a write settles only on the EA_CONFIG carrying its
+/// requestId.
+class BasketScopeTuningSection extends ConsumerStatefulWidget {
+  const BasketScopeTuningSection({super.key});
+
+  @override
+  ConsumerState<BasketScopeTuningSection> createState() => _BasketScopeTuningSectionState();
+}
+
+class _BasketScopeTuningSectionState extends ConsumerState<BasketScopeTuningSection> {
+  bool? _draftIncludeManual;
+  bool? _draftIncludeForeign;
+  double? _draftThreshold;
+  String? _pendingRequestId;
+  Timer? _pendingTimeout;
+  bool _timedOut = false;
+
+  static const _waitForWrite = Duration(seconds: 10);
+
+  @override
+  void dispose() {
+    _pendingTimeout?.cancel();
+    super.dispose();
+  }
+
+  void _clearDrafts() {
+    _draftIncludeManual = null;
+    _draftIncludeForeign = null;
+    _draftThreshold = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(dashboardProvider);
+    final connected = state.connectionStatus == WebSocketConnectionStatus.connected;
+    final config = state.eaConfig;
+    final effective = config?.basketScopeEffective;
+    final seed = config?.basketScopeSeed;
+    final breakeven = config?.globalBreakevenEffective;
+    final breakevenSeed = config?.globalBreakevenSeed;
+
+    if (_pendingRequestId != null && config?.requestId == _pendingRequestId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          _pendingRequestId = null;
+          _timedOut = false;
+          _clearDrafts();
+        });
+      });
+    }
+
+    if (config == null || effective == null) {
+      return _StatusNote(
+        icon: connected ? Icons.hourglass_empty : Icons.cloud_off,
+        message: !connected
+            ? 'Not connected — the EA reports the Basket Command Scope once the bridge is up.'
+            : 'This EA build does not report the Basket Command Scope, so its basket commands only '
+                'ever act on positions it opened itself. Update mt5_ea/, recompile and re-attach it '
+                'to include hand-opened trades.',
+      );
+    }
+
+    final readOnly = !connected || config.basketScopeSettable.isEmpty;
+    final fieldsEnabled = !readOnly && _pendingRequestId == null;
+    final manualSettable = config.isBasketScopeSettable('includeManual');
+    final foreignSettable = config.isBasketScopeSettable('includeForeign');
+    final thresholdSettable = config.isGlobalBreakevenSettable('thresholdMoney');
+    final thresholdBound = config.globalBreakevenBounds['thresholdMoney'];
+
+    // What the EA would be running if the staged edits landed, so the summary
+    // line and the foreign switch's gating both react to the draft rather than
+    // only after a write.
+    final shownManual = _draftIncludeManual ?? effective.includeManual;
+    final shownForeign = _draftIncludeForeign ?? effective.includeForeign;
+    // Routed through the BASKET_STATUS enum rather than phrased again here, so
+    // this line and the command confirmation dialogs can never describe the
+    // same scope two different ways.
+    final shownScope = BasketCommandScope.fromWire(
+      EaBasketScopeConfigValues(includeManual: shownManual, includeForeign: shownForeign).wireName,
+    );
+
+    final draftCount = (_draftIncludeManual != null ? 1 : 0) +
+        (_draftIncludeForeign != null ? 1 : 0) +
+        (_draftThreshold != null ? 1 : 0);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                !connected
+                    ? 'Not connected — showing the values the EA last reported.'
+                    : config.basketScopeSettable.isEmpty
+                        ? 'This EA build reports the Basket Command Scope but does not accept changes. '
+                            'Update and recompile mt5_ea/ to edit from here.'
+                        : 'Read from the EA. Decides which trades every basket command is allowed to '
+                            'touch.',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.outline,
+                    ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            const FeatureInfoIcon(
+              title: 'Basket Command Scope',
+              explanation:
+                  'Every basket command — Close All, Nuke All, Scale Out, Reverse All, Panic '
+                  'Break-Even, Global Basket Breakeven, and "Modify SL/TP for every position" — only '
+                  'acts on positions this EA opened, unless you widen it here.\n\n'
+                  'That is why those commands appear to do nothing to trades you placed by hand in '
+                  'MT5: they are being skipped, not failing. Turning on hand-opened trades brings '
+                  'them into the basket, so those commands manage them alongside the EA\'s own '
+                  'positions — and their floating profit starts counting toward the total that arms '
+                  'Global Basket Breakeven, Basket Target and Basket Equity Trail.\n\n'
+                  'It does NOT change what the drawdown guard measures, so a loss on a hand-opened '
+                  'trade still cannot block your new EA orders.\n\n'
+                  'Three things stay out of scope whatever you set here: the equity kill-switch '
+                  '(it fires on its own, so flattening your hand-placed trades needs its own '
+                  'decision), the Chandelier trail and Grid Breakeven Lock (they rewrite stops '
+                  'continuously, which would fight you), and Modify SL/TP addressed to one grid '
+                  'deploy (a hand-opened trade is not part of one).\n\n'
+                  'Lasts until the EA restarts or is recompiled — then MT5\'s Inputs dialog takes '
+                  'over again.',
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        _BasketScopeSwitchRow(
+          title: 'Include hand-opened trades',
+          subtitle: 'Trades you placed yourself in MT5',
+          effective: effective.includeManual,
+          seed: seed?.includeManual,
+          overridden: seed != null && seed.includeManual != effective.includeManual,
+          draftValue: _draftIncludeManual,
+          enabled: fieldsEnabled && manualSettable,
+          onChanged: (value, live) => setState(() {
+            _draftIncludeManual = value == live ? null : value;
+            // Turning the narrower switch off must take the wider one with it:
+            // the EA refuses foreign-only and would drop it silently, leaving
+            // the UI showing a state the EA never accepted.
+            if (!value && (_draftIncludeForeign ?? effective.includeForeign)) {
+              _draftIncludeForeign = effective.includeForeign ? false : null;
+            }
+          }),
+        ),
+        _BasketScopeSwitchRow(
+          title: 'Include other EAs\' trades',
+          subtitle: shownManual
+              ? 'Positions another EA is actively managing'
+              : 'Requires hand-opened trades to be on first',
+          effective: effective.includeForeign,
+          seed: seed?.includeForeign,
+          overridden: seed != null && seed.includeForeign != effective.includeForeign,
+          draftValue: _draftIncludeForeign,
+          // Gated on the narrower switch, matching what the EA enforces, so an
+          // impossible combination cannot even be staged.
+          enabled: fieldsEnabled && foreignSettable && shownManual,
+          danger: true,
+          onChanged: (value, live) async {
+            if (!value) {
+              setState(() => _draftIncludeForeign = value == live ? null : value);
+              return;
+            }
+            // Widening onto another EA's positions gets a typed confirmation,
+            // not a switch: the other EA keeps managing those tickets, so both
+            // systems write stops to one position and the last writer wins.
+            final confirmed = await _confirmForeign();
+            if (!confirmed || !mounted) return;
+            setState(() => _draftIncludeForeign = value == live ? null : value);
+          },
+        ),
+        const Divider(height: 20),
+        _BasketScopeThresholdRow(
+          effective: breakeven?.thresholdMoney,
+          seed: breakevenSeed?.thresholdMoney,
+          draftValue: _draftThreshold,
+          enabled: fieldsEnabled && thresholdSettable && breakeven != null,
+          onEdit: breakeven == null
+              ? null
+              : () => _editThreshold(
+                    min: thresholdBound?.min ?? 0.01,
+                    max: thresholdBound?.max ?? 1000000,
+                    liveValue: breakeven.thresholdMoney,
+                  ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.info_outline, size: 16, color: Theme.of(context).colorScheme.outline),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'Basket commands will act on positions ${shownScope.describeTargets}.',
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(color: Theme.of(context).colorScheme.outline),
+              ),
+            ),
+          ],
+        ),
+        if (config.notes.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          for (final note in config.notes)
+            if (note.startsWith('basketScope') || note.startsWith('globalBreakeven'))
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.info_outline, size: 14),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text(note, style: Theme.of(context).textTheme.bodySmall)),
+                ],
+              ),
+        ],
+        if (_pendingRequestId != null) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _timedOut
+                      ? 'The EA has not confirmed. The values above are the last it reported.'
+                      : 'Applying…',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ],
+          ),
+        ],
+        if (draftCount > 0 && _pendingRequestId == null) ...[
+          const Divider(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '$draftCount change${draftCount == 1 ? '' : 's'} pending',
+                  style:
+                      Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              TextButton(
+                onPressed: () => setState(_clearDrafts),
+                child: const Text('Discard'),
+              ),
+              const SizedBox(width: 4),
+              FilledButton(onPressed: _confirmApply, child: const Text('Apply')),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// Typed confirmation for widening onto another EA's positions. Deliberately
+  /// heavier than the Apply dialog: this is the one setting on the screen whose
+  /// hazard is two systems fighting over the same tickets, which no amount of
+  /// care on our side can prevent.
+  Future<bool> _confirmForeign() async {
+    final controller = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        var typed = '';
+        return StatefulBuilder(
+          builder: (builderContext, setDialogState) => AlertDialog(
+            title: const Text('Include other EAs\' trades?'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'This lets basket commands close, scale, reverse and re-stop positions that a '
+                  'DIFFERENT EA is actively managing on this terminal.\n\n'
+                  'That other EA does not stop managing them. Both systems will write stops to the '
+                  'same tickets and whichever wrote last wins — including after a Panic Break-Even '
+                  'or a Modify SL/TP.\n\n'
+                  'Only turn this on if you know what else is running on this account.',
+                  style: Theme.of(builderContext).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(
+                    labelText: 'Type INCLUDE to confirm',
+                  ),
+                  onChanged: (value) => setDialogState(() => typed = value.trim().toUpperCase()),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: builderContext.tokens.negative,
+                ),
+                onPressed: typed == 'INCLUDE'
+                    ? () => Navigator.of(dialogContext).pop(true)
+                    : null,
+                child: const Text('Include'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    return confirmed == true;
+  }
+
+  Future<void> _editThreshold({
+    required double min,
+    required double max,
+    required double liveValue,
+  }) async {
+    final current = _draftThreshold ?? liveValue;
+    final controller = TextEditingController(text: current.toStringAsFixed(2));
+
+    final result = await showDialog<double>(
+      context: context,
+      builder: (dialogContext) {
+        String? error;
+        return StatefulBuilder(
+          builder: (builderContext, setDialogState) => AlertDialog(
+            title: const Text('Global Breakeven threshold'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Total basket floating profit — counting P&L, swap and commission across every '
+                  'position in scope — at which Global Basket Breakeven locks each winning position '
+                  'to its own fee-inclusive breakeven.\n\n'
+                  'Must be above 0: a threshold of 0 would arm permanently, including while the '
+                  'basket is down.',
+                  style: Theme.of(builderContext).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: 'Value',
+                    helperText: 'Allowed: ${min.toStringAsFixed(2)} – ${max.toStringAsFixed(0)}',
+                    errorText: error,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final parsed = double.tryParse(controller.text.trim());
+                  if (parsed == null) {
+                    setDialogState(() => error = 'Enter a number');
+                    return;
+                  }
+                  if (parsed < min || parsed > max) {
+                    setDialogState(() => error =
+                        'Must be between ${min.toStringAsFixed(2)} and ${max.toStringAsFixed(0)}');
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop(parsed);
+                },
+                child: const Text('Set'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    if (result == null) return;
+    setState(() => _draftThreshold = result == liveValue ? null : result);
+  }
+
+  Future<void> _confirmApply() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Apply basket scope?'),
+        content: Text(
+          'Changes which positions the NEXT basket command acts on. It does not close, open or '
+          're-stop anything by itself, and narrowing the scope leaves any stop the EA already wrote '
+          'exactly where it is. Lasts until the EA restarts or is recompiled, then MT5\'s Inputs '
+          'dialog takes over again.',
+          style: Theme.of(dialogContext).textTheme.bodySmall,
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Apply')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    final requestId = 'bscope-${DateTime.now().microsecondsSinceEpoch}';
+    // One envelope carries both groups: they are edited together in this
+    // section, and two writes would settle on two different requestIds.
+    final payload = SetEaConfigPayload(
+      requestId: requestId,
+      basketScopeIncludeManual:
+          _draftIncludeForeign == true ? true : _draftIncludeManual,
+      basketScopeIncludeForeign: _draftIncludeForeign,
+      globalBreakevenThresholdMoney: _draftThreshold,
+    );
+    if (payload.isEmpty) return;
+
+    final sent = ref.read(dashboardProvider.notifier).setEaConfig(payload);
+    if (!sent) return;
+
+    setState(() {
+      _pendingRequestId = requestId;
+      _timedOut = false;
+    });
+    _pendingTimeout?.cancel();
+    _pendingTimeout = Timer(_waitForWrite, () {
+      if (mounted) setState(() => _timedOut = true);
+    });
+  }
+}
+
+class _BasketScopeSwitchRow extends StatelessWidget {
+  const _BasketScopeSwitchRow({
+    required this.title,
+    required this.subtitle,
+    required this.effective,
+    required this.seed,
+    required this.overridden,
+    required this.draftValue,
+    required this.enabled,
+    required this.onChanged,
+    this.danger = false,
+  });
+
+  final String title;
+  final String subtitle;
+  final bool effective;
+  final bool? seed;
+  final bool overridden;
+  final bool? draftValue;
+  final bool enabled;
+  final bool danger;
+  final void Function(bool value, bool liveValue) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final pending = draftValue != null;
+    final shown = draftValue ?? effective;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: Text(title, style: theme.textTheme.bodyLarge)),
+                    if (danger && shown) ...[
+                      const SizedBox(width: 6),
+                      StatusPill(label: 'shared control', accent: context.tokens.negative),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        subtitle,
+                        style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+                      ),
+                    ),
+                    if (overridden && seed != null) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        'default ${seed! ? 'ON' : 'OFF'}',
+                        style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          if (pending)
+            Text.rich(
+              TextSpan(children: [
+                TextSpan(
+                  text: effective ? 'ON' : 'OFF',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    decoration: TextDecoration.lineThrough,
+                    color: theme.colorScheme.outline,
+                  ),
+                ),
+                const TextSpan(text: '  '),
+                TextSpan(
+                  text: draftValue! ? 'ON' : 'OFF',
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w700, color: theme.colorScheme.primary),
+                ),
+              ]),
+            ),
+          Switch(value: shown, onChanged: enabled ? (v) => onChanged(v, effective) : null),
+        ],
+      ),
+    );
+  }
+}
+
+class _BasketScopeThresholdRow extends StatelessWidget {
+  const _BasketScopeThresholdRow({
+    required this.effective,
+    required this.seed,
+    required this.draftValue,
+    required this.enabled,
+    required this.onEdit,
+  });
+
+  final double? effective;
+  final double? seed;
+  final double? draftValue;
+  final bool enabled;
+  final VoidCallback? onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final pending = draftValue != null;
+    final overridden = seed != null && effective != null && seed != effective;
+
+    return InkWell(
+      onTap: enabled ? onEdit : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Global Breakeven arms at', style: theme.textTheme.bodyLarge),
+                  const SizedBox(height: 2),
+                  Text(
+                    effective == null
+                        ? 'This EA build does not report the threshold'
+                        : 'Total in-scope basket profit that locks every winner',
+                    style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            if (effective != null)
+              Text.rich(
+                TextSpan(children: [
+                  TextSpan(
+                    text: '\$${effective!.toStringAsFixed(2)}',
+                    style: pending
+                        ? theme.textTheme.bodyMedium?.copyWith(
+                            decoration: TextDecoration.lineThrough,
+                            color: theme.colorScheme.outline,
+                          )
+                        : theme.textTheme.bodyMedium,
+                  ),
+                  if (pending) ...[
+                    const TextSpan(text: '  '),
+                    TextSpan(
+                      text: '\$${draftValue!.toStringAsFixed(2)}',
+                      style: theme.textTheme.bodyMedium
+                          ?.copyWith(fontWeight: FontWeight.w700, color: theme.colorScheme.primary),
+                    ),
+                  ],
+                  if (overridden && !pending) ...[
+                    const TextSpan(text: '  '),
+                    TextSpan(
+                      text: 'default \$${seed!.toStringAsFixed(2)}',
+                      style:
+                          theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
+                    ),
+                  ],
+                ]),
+              ),
+            if (enabled) const Icon(Icons.chevron_right, size: 18),
+          ],
+        ),
+      ),
+    );
   }
 }

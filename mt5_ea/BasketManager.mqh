@@ -6,18 +6,23 @@
 // Basket & Execution Control Tools for BridgeEA.mq5: one-shot commands
 // (CANCEL_PENDINGS, CLOSE_ALL, NUKE_ALL, SCALE_OUT) plus standing rules
 // evaluated every OnTimer tick (SET_BASKET_TARGET, SET_BASKET_EQUITY_TRAIL,
-// SET_TIME_EXIT_RULE). Every action here is scoped to IsOurMagic() -- this
-// EA only ever touches positions/orders carrying one of its own magic
-// numbers, never the whole account, matching the scoping rule the rest of
-// BridgeEA.mq5 already follows (CLOSE_POSITION, GlobalBreakevenManager,
-// BASKET_STATUS).
+// SET_TIME_EXIT_RULE). Every action here is scoped to IsCommandableMagic()
+// (BridgeEA.mq5) -- by default that is exactly IsOurMagic(), i.e. only
+// positions/orders carrying one of this EA's own magic numbers, and the
+// trader can widen it to hand-opened and/or foreign-EA positions via the
+// Basket Command Scope. The same predicate governs CLOSE_POSITION and
+// GlobalBreakevenManager, so every command agrees on what "the basket" is.
+// BASKET_STATUS reports the active scope so the app can say so out loud.
 //
 // FLIP_BASKET from the original design doc is intentionally NOT implemented
 // here -- reversing a basket means opening new positions on the other side,
 // which needs its own SL/sizing rule that hasn't been specified yet. Deferred
 // until that's nailed down.
 //
-// Wire format (matches vps_bridge/src/schemas/basketControl.schema.ts):
+// Wire format (matches the per-command schemas in vps_bridge/src/schemas/ --
+// setBasketTarget, setBasketEquityTrail, scaleOut, setTimeExitRule,
+// panicBreakeven, modifySlTp, and so on; there is no single basketControl
+// schema, they were split one file per message type):
 //   {"type":"CANCEL_PENDINGS","payload":{}}
 //   {"type":"CLOSE_ALL","payload":{}}
 //   {"type":"NUKE_ALL","payload":{}}
@@ -127,12 +132,19 @@ double PositionFloatingProfitContribution(ulong ticket)
 }
 
 //+------------------------------------------------------------------+
-//| Shared basket-wide floating profit sum (P&L + swap + commission, |
-//| every position carrying one of our magic numbers) -- used here   |
-//| and by GlobalBreakevenManager (BridgeEA.mq5) so every "basket    |
-//| profit" feature agrees on exactly the same number.               |
+//| Floating profit across only the positions this EA OPENED.         |
+//|                                                                    |
+//| Deliberately IsOurMagic-narrow no matter what the Basket Command  |
+//| Scope is set to, because exactly one consumer needs that meaning: |
+//| BASKET_STATUS.totalFloatingPnl, which                              |
+//| vps_bridge/src/risk/drawdownGuard.ts gates every new EXECUTE_ORDER |
+//| and DEPLOY_STRATEGY_X off. Widening THAT number would start        |
+//| refusing the trader's own orders citing a drawdown on trades they  |
+//| opened by hand and can close by hand -- a risk-policy decision in  |
+//| its own right, not a side effect of widening basket control. See   |
+//| the comment above the field in SendBasketStatus.                   |
 //+------------------------------------------------------------------+
-double ComputeBasketFloatingProfit()
+double ComputeOwnedFloatingProfit()
 {
    double total = 0.0;
    int totalPositions = PositionsTotal();
@@ -149,9 +161,43 @@ double ComputeBasketFloatingProfit()
 }
 
 //+------------------------------------------------------------------+
+//| Shared basket-wide floating profit sum (P&L + swap + commission), |
+//| across every position the Basket Command Scope lets a command act |
+//| on -- used here and by GlobalBreakevenManager (BridgeEA.mq5) so    |
+//| every "basket profit" feature agrees on exactly the same number.   |
+//|                                                                    |
+//| Scope-aware ON PURPOSE: a feature must arm on the same set of      |
+//| trades it will act on. Summing only EA-owned profit and then       |
+//| moving a hand-opened position's stop would mean the trader's own   |
+//| trades could never arm the very sweep that manages them -- which   |
+//| is precisely why Global Basket Breakeven read as "does nothing" on |
+//| a hand-traded account: the sum sat at 0.00 forever.                |
+//|                                                                    |
+//| With the scope at its default this is byte-for-byte                |
+//| ComputeOwnedFloatingProfit.                                        |
+//+------------------------------------------------------------------+
+double ComputeBasketFloatingProfit()
+{
+   double total = 0.0;
+   int totalPositions = PositionsTotal();
+   for(int i = 0; i < totalPositions; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         continue;
+      total += PositionFloatingProfitContribution(ticket);
+   }
+   return total;
+}
+
+//+------------------------------------------------------------------+
 //| Same sum as ComputeBasketFloatingProfit, narrowed to ONE symbol -- |
 //| Symbol Breakeven Auto-Close's trigger. See                        |
-//| PositionFloatingProfitContribution for why the two can't drift.   |
+//| PositionFloatingProfitContribution for why the two can't drift,   |
+//| and note it follows the same scope: this rule CLOSES the symbol,  |
+//| so what it measures and what it closes must be the same set.      |
 //+------------------------------------------------------------------+
 double ComputeSymbolFloatingProfit(string symbol)
 {
@@ -162,7 +208,7 @@ double ComputeSymbolFloatingProfit(string symbol)
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0)
          continue;
-      if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+      if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
          continue;
       if(PositionGetString(POSITION_SYMBOL) != symbol)
          continue;
@@ -183,7 +229,10 @@ int CancelAllPendingOrders()
       ulong ticket = OrderGetTicket(i);
       if(ticket == 0)
          continue;
-      if(!IsOurMagic((long)OrderGetInteger(ORDER_MAGIC)))
+      // Resting orders follow the same scope as positions: a NUKE_ALL that
+      // closed a hand-opened position but left its hand-placed pending order
+      // resting would re-open the exposure it had just flattened.
+      if(!IsCommandableMagic((long)OrderGetInteger(ORDER_MAGIC)))
          continue;
 
       MqlTradeRequest req;
@@ -210,7 +259,7 @@ int CloseAllPositions()
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0)
          continue;
-      if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+      if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
          continue;
       if(IsRescueAdoptedTicket(ticket))
          // A live rescue is managing this ticket (InpRescueAdoptOwnTranche).
@@ -236,7 +285,7 @@ int CloseAllPositionsForSymbol(string symbol)
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0)
          continue;
-      if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+      if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
          continue;
       if(PositionGetString(POSITION_SYMBOL) != symbol)
          continue;
@@ -255,7 +304,8 @@ void NukeAll()
    PrintFormat("BridgeEA: NUKE_ALL - cancelling %d pending order(s), closing %d position(s)", pendingsCancelled, positionsClosed);
 }
 
-// Partially closes `percent` of every one of our open positions' volume.
+// Partially closes `percent` of every open position the Basket Command Scope
+// covers (this EA's own by default -- see IsCommandableMagic in BridgeEA.mq5).
 // A level whose scaled-out volume would round below the broker minimum
 // falls back to closing SYMBOL_VOLUME_MIN instead of being silently
 // skipped (Error 4756 fix: e.g. 10% of 0.30 lots = 0.015, which rounds to
@@ -273,7 +323,7 @@ int ScaleOutAll(double percent)
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0)
          continue;
-      if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+      if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
          continue;
       if(IsRescueAdoptedTicket(ticket))
          continue; // see CloseAllPositions's comment (BasketManager.mqh)
@@ -292,10 +342,11 @@ int ScaleOutAll(double percent)
 //| handling exist in exactly one place -- two copies of this would     |
 //| drift, and the one that drifted would be the one that under-closes. |
 //|                                                                    |
-//| Ownership is the CALLER's job: ScaleOutAll filters on IsOurMagic,   |
-//| HandleReducePosition checks ownership-or-adoption. This function    |
-//| deliberately does not re-check, because the rescue path needs it to |
-//| work on an adopted host that IsOurMagic would reject.               |
+//| Ownership is the CALLER's job: ScaleOutAll filters on               |
+//| IsCommandableMagic, HandleReducePosition checks ownership-or-       |
+//| adoption. This function deliberately does not re-check, because the |
+//| rescue path needs it to work on an adopted host that even a widened |
+//| IsCommandableMagic could reject.                                    |
 //|                                                                    |
 //| `label` only names the command in the logs.                        |
 //+------------------------------------------------------------------+
@@ -522,7 +573,7 @@ public:
          ulong ticket = PositionGetTicket(i);
          if(ticket == 0)
             continue;
-         if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
             continue;
          if(IsRescueAdoptedTicket(ticket))
             continue; // don't auto-close a rescue-managed leg out from under it
@@ -596,7 +647,10 @@ double ComputeSymbolCloseBuffer(string symbol, double flatFloor, double spreadMu
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0)
          continue;
-      if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+      // Same scope as ComputeSymbolFloatingProfit and CloseAllPositionsForSymbol:
+      // this buffer sizes the cost of closing exactly the legs that will be
+      // closed, so measuring a different set would under-buffer the close.
+      if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
          continue;
       if(PositionGetString(POSITION_SYMBOL) != symbol)
          continue;
@@ -775,8 +829,14 @@ void HandleNukeAll(const string &payloadJson)
 // just be rejected by the broker.
 void HandlePanicBreakeven(const string &payloadJson)
 {
-   int n = LockAllWinningLegsToBreakeven();
-   PrintFormat("BridgeEA: PANIC_BREAKEVEN - locked %d position(s) already past their own fee-inclusive breakeven", n);
+   int outOfScope = 0;
+   int n = LockAllWinningLegsToBreakeven(outOfScope);
+   // Both counts, always: "locked 0" on its own cannot distinguish "nothing was
+   // far enough into profit" from "every open trade was hand-placed and the
+   // Basket Command Scope excluded it", and confusing those two is exactly why
+   // this command looked broken on a hand-traded account.
+   PrintFormat("BridgeEA: PANIC_BREAKEVEN (scope=%s) - locked %d position(s) already past their own fee-inclusive breakeven, %d skipped as out of scope",
+               BasketScopeName(), n, outOfScope);
 }
 
 // REVERSE_ALL: closes every open position this EA owns and immediately
@@ -817,7 +877,7 @@ void HandleReverseAll(const string &payloadJson)
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0)
          continue;
-      if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+      if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
          continue;
       if(IsRescueAdoptedTicket(ticket))
       {
@@ -963,10 +1023,10 @@ void HandleReducePosition(const string &payloadJson)
    }
 
    long magic = (long)PositionGetInteger(POSITION_MAGIC);
-   if(!IsOurMagic(magic) && !IsRescueAdoptedTicket(ticket))
+   if(!IsCommandableMagic(magic) && !IsRescueAdoptedTicket(ticket))
    {
-      PrintFormat("BridgeEA: REDUCE_POSITION #%I64u refused - not managed by this EA (magic %d) and not adopted by a rescue",
-                  ticket, magic);
+      PrintFormat("BridgeEA: REDUCE_POSITION #%I64u refused - outside the %s basket command scope (magic %d) and not adopted by a rescue",
+                  ticket, BasketScopeName(), magic);
       return;
    }
 
@@ -1196,9 +1256,10 @@ void HandleModifySlTp(const string &payloadJson)
          return;
       }
       long magic = (long)PositionGetInteger(POSITION_MAGIC);
-      if(!IsOurMagic(magic))
+      if(!IsCommandableMagic(magic))
       {
-         PrintFormat("BridgeEA: MODIFY_SL_TP #%d refused - not managed by this EA (magic %d)", ticket, magic);
+         PrintFormat("BridgeEA: MODIFY_SL_TP #%d refused - outside the %s basket command scope (magic %d)",
+                     ticket, BasketScopeName(), magic);
          return;
       }
 
@@ -1211,21 +1272,25 @@ void HandleModifySlTp(const string &payloadJson)
          return;
       }
 
-      // applyToAll + ticket: batch across every one of our positions on
-      // THIS ticket's own symbol -- "the active magic-number/symbol group"
-      // instead of just the one ticket.
+      // applyToAll + ticket: batch across every in-scope position on THIS
+      // ticket's own symbol -- "the active magic-number/symbol group" instead
+      // of just the one ticket.
       string refSymbol = PositionGetString(POSITION_SYMBOL);
       int matched = 0;
+      int outOfScope = 0;
       int total = PositionsTotal();
       for(int i = 0; i < total; i++)
       {
          ulong t = PositionGetTicket(i);
          if(t == 0)
             continue;
-         if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
-            continue;
          if(PositionGetString(POSITION_SYMBOL) != refSymbol)
             continue;
+         if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         {
+            outOfScope++;
+            continue;
+         }
          if(hasDirection && ((PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) != wantBuy))
             continue;
          if(IsRescueAdoptedTicket(t))
@@ -1235,8 +1300,9 @@ void HandleModifySlTp(const string &payloadJson)
          ModifySlTpAsync(t, outSL, hasSlValue, outTP, hasTpValue);
          matched++;
       }
-      EALog(StringFormat("BridgeEA: MODIFY_SL_TP applyToAll (symbol=%s, side=%s, %s) - submitted for %d position(s)",
-                          refSymbol, hasDirection ? directionStr : "BOTH", pipsMode ? "pips" : "price", matched));
+      EALog(StringFormat("BridgeEA: MODIFY_SL_TP applyToAll (symbol=%s, side=%s, %s, scope=%s) - submitted for %d position(s), %d skipped as out of scope",
+                          refSymbol, hasDirection ? directionStr : "BOTH", pipsMode ? "pips" : "price",
+                          BasketScopeName(), matched, outOfScope));
       return;
    }
 
@@ -1250,6 +1316,11 @@ void HandleModifySlTp(const string &payloadJson)
          if(ticket == 0)
             continue;
          long magic = (long)PositionGetInteger(POSITION_MAGIC);
+         // IsOurMagic, NOT IsCommandableMagic, and this one does not follow the
+         // Basket Command Scope: an orderId addresses one grid deploy or tranche
+         // group, and only a magic inside our own bands carries one. A
+         // hand-opened position has no orderId to match, so widening here could
+         // only ever mean inventing a group membership it does not have.
          if(!IsOurMagic(magic))
             continue;
          string label;
@@ -1266,19 +1337,25 @@ void HandleModifySlTp(const string &payloadJson)
       return;
    }
 
-   // Neither ticket nor orderId: every position this EA owns, any symbol.
-   // Price mode applies the same raw price to every matched position (only
-   // sensible when they share a symbol); pips mode is the multi-symbol-safe
-   // default, offset from each position's OWN entry price.
+   // Neither ticket nor orderId: every position within the Basket Command
+   // Scope, any symbol -- this EA's own by default, plus hand-opened and/or
+   // foreign-EA positions once the trader widens it. Price mode applies the
+   // same raw price to every matched position (only sensible when they share a
+   // symbol); pips mode is the multi-symbol-safe default, offset from each
+   // position's OWN entry price.
    int modified = 0;
+   int outOfScope = 0;
    int total = PositionsTotal();
    for(int i = 0; i < total; i++)
    {
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0)
          continue;
-      if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+      if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
+      {
+         outOfScope++;
          continue;
+      }
       if(hasDirection && ((PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) != wantBuy))
          continue;
       if(IsRescueAdoptedTicket(ticket))
@@ -1289,8 +1366,12 @@ void HandleModifySlTp(const string &payloadJson)
       ModifySlTpAsync(ticket, outSL, hasSlValue, outTP, hasTpValue);
       modified++;
    }
-   EALog(StringFormat("BridgeEA: MODIFY_SL_TP account-wide (side=%s, %s) - submitted for %d position(s)",
-                      hasDirection ? directionStr : "BOTH", pipsMode ? "pips" : "price", modified));
+   // The out-of-scope count is what makes "Apply to all positions" honest: a
+   // bare "submitted for 0 position(s)" reads identically whether nothing was
+   // open or every open trade was hand-placed and therefore skipped.
+   EALog(StringFormat("BridgeEA: MODIFY_SL_TP account-wide (side=%s, %s, scope=%s) - submitted for %d position(s), %d skipped as out of scope",
+                      hasDirection ? directionStr : "BOTH", pipsMode ? "pips" : "price",
+                      BasketScopeName(), modified, outOfScope));
 }
 
 #endif // BASKET_MANAGER_MQH

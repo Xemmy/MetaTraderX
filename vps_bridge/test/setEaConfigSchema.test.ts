@@ -289,3 +289,77 @@ describe("SET_EA_CONFIG gridBreakeven", () => {
     expect(gridBreakevenOk({ triggerPips: 20 })).toBe(false);
   });
 });
+
+const basketScopeOk = (basketScope: Record<string, unknown>) =>
+  validatePayloadForType("SET_EA_CONFIG", { basketScope }).valid;
+
+describe("SET_EA_CONFIG basketScope", () => {
+  it("stands alone -- no rescue object required", () => {
+    // The whole point of the group: widening basket control is edited from its
+    // own Settings section, with no rescue tuning staged alongside it.
+    expect(basketScopeOk({ includeManual: true })).toBe(true);
+    expect(basketScopeOk({ includeForeign: false })).toBe(true);
+    expect(basketScopeOk({ includeManual: true, includeForeign: true })).toBe(true);
+  });
+
+  it("rejects an empty basketScope object", () => {
+    expect(basketScopeOk({})).toBe(false);
+  });
+
+  it("requires booleans, not truthy stand-ins", () => {
+    expect(basketScopeOk({ includeManual: 1 })).toBe(false);
+    expect(basketScopeOk({ includeManual: "true" })).toBe(false);
+  });
+
+  it("rejects unknown properties inside basketScope", () => {
+    // Notably `magicBase` and anything else that would let a client redefine
+    // ownership itself rather than merely widen what commands may reach.
+    expect(basketScopeOk({ includeAll: true })).toBe(false);
+    expect(basketScopeOk({ magicBase: 900000 })).toBe(false);
+  });
+
+  it("does not itself refuse foreign-without-manual -- the EA enforces that", () => {
+    // Deliberately representable on the wire: the EA refuses the combination
+    // and says so in EA_CONFIG's notes, which is visible to the trader. A
+    // schema rejection would surface as a generic INVALID_PAYLOAD instead.
+    expect(basketScopeOk({ includeForeign: true })).toBe(true);
+    expect(basketScopeOk({ includeManual: false, includeForeign: true })).toBe(true);
+  });
+});
+
+const globalBreakevenOk = (globalBreakeven: Record<string, unknown>) =>
+  validatePayloadForType("SET_EA_CONFIG", { globalBreakeven }).valid;
+
+describe("SET_EA_CONFIG globalBreakeven", () => {
+  it("stands alone, and takes a positive threshold", () => {
+    expect(globalBreakevenOk({ thresholdMoney: 50 })).toBe(true);
+    expect(globalBreakevenOk({ thresholdMoney: 0.01 })).toBe(true);
+    expect(globalBreakevenOk({ thresholdMoney: 1000000 })).toBe(true);
+  });
+
+  it("rejects a zero or negative threshold", () => {
+    // Unlike the grid triggers, 0 is not "off" here: it would arm the sweep
+    // permanently, including while the basket is down.
+    expect(globalBreakevenOk({ thresholdMoney: 0 })).toBe(false);
+    expect(globalBreakevenOk({ thresholdMoney: -1 })).toBe(false);
+    expect(globalBreakevenOk({ thresholdMoney: 1000001 })).toBe(false);
+  });
+
+  it("rejects an empty object and unknown properties", () => {
+    expect(globalBreakevenOk({})).toBe(false);
+    // `enabled` lives on SET_GLOBAL_BREAKEVEN, not here -- two switches for one
+    // feature is how they drift apart.
+    expect(globalBreakevenOk({ enabled: true })).toBe(false);
+  });
+
+  it("can be sent in the same envelope as basketScope", () => {
+    // The Settings section edits both together and settles on one requestId.
+    expect(
+      validatePayloadForType("SET_EA_CONFIG", {
+        requestId: "bscope-1",
+        basketScope: { includeManual: true },
+        globalBreakeven: { thresholdMoney: 25 },
+      }).valid,
+    ).toBe(true);
+  });
+});

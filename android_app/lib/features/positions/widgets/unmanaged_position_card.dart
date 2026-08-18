@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/execute_order.dart';
+import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/profit_cycle.dart';
 import '../../../core/models/rescue_hedge.dart';
 import '../../../core/models/rescue_status.dart';
@@ -11,6 +12,8 @@ import '../../dashboard/widgets/feature_info_icon.dart';
 import 'profit_cycle_panel.dart';
 import 'rescue_arm_dialog.dart';
 import 'rescue_panel.dart';
+import 'sheets/edit_sheet_row.dart';
+import 'sheets/modify_sl_tp_sheet.dart';
 
 /// Why hedging is unavailable on this account, or null when it is fine.
 String hedgeUnavailableReasonFor(String? marginMode) {
@@ -206,14 +209,22 @@ class UnmanagedSectionHeader extends StatelessWidget {
   }
 }
 
-/// A card for a position the EA does not own.
+/// A card for a position the EA did not open.
 ///
-/// Deliberately offers none of the controls a MANAGED position gets -- no
-/// Close, no Modify SL/TP, no Scale In -- because the EA refuses all three
-/// on a magic it does not own, and a button that silently fails is worse
-/// than no button. The two it does offer both work on an unowned ticket:
-/// Reduce, which the EA accepts on an adopted host, and Rescue, which is
-/// what does the adopting.
+/// Which controls it offers follows the EA's Basket Command Scope, not the
+/// position's provenance. [commandable] says whether a basket command will
+/// actually reach this ticket right now:
+///
+///  - false (the default scope): Close and Modify SL/TP are omitted, because
+///    the EA refuses both on a magic outside its scope and a button that
+///    silently fails is worse than no button. Reduce and Rescue still appear --
+///    both work on an unowned ticket, the first because the EA accepts it on an
+///    adopted host, the second because it is what does the adopting.
+///  - true: Close and Modify SL/TP appear too, so a hand-opened trade the
+///    trader has deliberately brought into the basket gets the same controls as
+///    an EA-owned one. Offering them while the EA would refuse is exactly the
+///    silent-failure this card was built to avoid, which is why they are gated
+///    rather than always shown.
 class UnmanagedPositionCard extends StatelessWidget {
   const UnmanagedPositionCard({
     super.key,
@@ -230,9 +241,25 @@ class UnmanagedPositionCard extends StatelessWidget {
     required this.onEndRescue,
     required this.onStartProfitCycle,
     required this.onStopProfitCycle,
+    this.commandable = false,
+    this.showPipsFields = true,
+    this.onClose,
+    this.onModify,
   });
 
   final BasketPosition position;
+
+  /// Whether the EA's current Basket Command Scope covers this ticket.
+  final bool commandable;
+
+  /// Mirrors the Pips Fields setting the managed cards honour, so the SL/TP
+  /// sheet offered here behaves identically to the one they open.
+  final bool showPipsFields;
+
+  /// Close / re-stop this one ticket. Both are only ever invoked while
+  /// [commandable] is true; null leaves the buttons out entirely.
+  final void Function(int ticket)? onClose;
+  final void Function(ModifySlTpPayload payload)? onModify;
   final RescueEntry? rescue;
   final ProfitCycleEntry? profitCycle;
   final bool canHedge;
@@ -308,8 +335,13 @@ class UnmanagedPositionCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       position.isHandOpened
-                          ? 'Opened by hand — the EA will not act on it'
-                          : 'Another EA owns this (magic ${position.magic ?? '?'})',
+                          ? commandable
+                              ? 'Opened by hand — in scope, so basket commands act on it'
+                              : 'Opened by hand — out of basket scope, so basket commands skip it'
+                          : commandable
+                              ? 'Another EA owns this (magic ${position.magic ?? '?'}) — in scope, '
+                                  'so both systems can write to it'
+                              : 'Another EA owns this (magic ${position.magic ?? '?'})',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                         fontStyle: FontStyle.italic,
@@ -343,6 +375,22 @@ class UnmanagedPositionCard extends StatelessWidget {
                       icon: const Icon(Icons.content_cut, size: 16),
                       label: const Text('Reduce'),
                     ),
+                    // Only while the scope actually covers this ticket -- see
+                    // the class comment on why these are gated rather than
+                    // always rendered.
+                    if (commandable && onModify != null)
+                      OutlinedButton.icon(
+                        onPressed: enabled ? () => _showEditSheet(context) : null,
+                        icon: const Icon(Icons.edit_outlined, size: 16),
+                        label: Text(position.sl == null ? 'Set SL/TP' : 'Modify SL/TP'),
+                      ),
+                    if (commandable && onClose != null)
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(foregroundColor: tokens.negative),
+                        onPressed: enabled ? () => _confirmClose(context) : null,
+                        icon: const Icon(Icons.close, size: 16),
+                        label: const Text('Close'),
+                      ),
                     if (showRescue)
                       canHedge
                           ? OutlinedButton.icon(
@@ -394,6 +442,67 @@ class UnmanagedPositionCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Future<void> _confirmClose(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Close position?'),
+        content: Text(
+          position.isHandOpened
+              ? 'Force-closes #${position.ticket} on ${position.symbol} at market. You opened this '
+                  'trade by hand — the EA can close it because you brought hand-opened trades into '
+                  'the basket scope.'
+              : 'Force-closes #${position.ticket} on ${position.symbol} at market. Another EA opened '
+                  'this trade and may react to it disappearing.',
+          style: Theme.of(dialogContext).textTheme.bodySmall,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: dialogContext.tokens.negative),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) onClose?.call(position.ticket);
+  }
+
+  Future<void> _showEditSheet(BuildContext context) async {
+    final result = await showModalBottomSheet<ModifySlTpResult>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => ModifySlTpSheet(
+        title: '${position.symbol} · ${position.isHandOpened ? 'Manual' : 'Foreign EA'} · '
+            '#${position.ticket}',
+        // No applyToAll: it batches across the ticket's symbol, and sweeping
+        // every trade on a symbol off the back of a hand-opened one is a
+        // bigger action than this card should offer without saying so.
+        initialSl: position.sl,
+        initialTp: position.tp,
+        showPipsFields: showPipsFields,
+        infoRows: [
+          EditSheetRow(label: 'Floating P/L', value: position.floatingPnl.toStringAsFixed(2)),
+          EditSheetRow(label: 'Swap', value: position.swap.toStringAsFixed(2)),
+          EditSheetRow(label: 'Commission', value: position.commission.toStringAsFixed(2)),
+        ],
+      ),
+    );
+    if (result == null) return;
+    onModify?.call(
+      ModifySlTpPayload(
+        ticket: position.ticket,
+        mode: result.mode,
+        sl: result.sl,
+        tp: result.tp,
       ),
     );
   }

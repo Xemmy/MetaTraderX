@@ -223,6 +223,79 @@ class EaGridBreakevenConfigValues {
   }
 }
 
+/// Mirrors the `basketScope` group of an EA_CONFIG broadcast: which positions
+/// a basket COMMAND may write to (BridgeEA.mq5's `IsCommandableMagic`).
+///
+/// Both false is the default, and reproduces exactly what every basket command
+/// did before this group existed -- only positions the EA opened itself. That
+/// is why hand-opened trades were untouched by Global Basket Breakeven, Panic
+/// Break-Even and "Modify SL/TP for every position": all three walk the
+/// position list behind this predicate.
+///
+/// Applies LIVE, and narrowing is as safe as widening: a stop the EA already
+/// wrote to a hand-opened position simply stays put, back under the trader's
+/// own management.
+class EaBasketScopeConfigValues {
+  const EaBasketScopeConfigValues({
+    required this.includeManual,
+    required this.includeForeign,
+  });
+
+  /// Basket commands may act on positions opened by hand in MT5 (magic 0).
+  final bool includeManual;
+
+  /// They may also act on another EA's positions. The EA refuses this unless
+  /// [includeManual] is on too, so the widest scope is never one switch away.
+  final bool includeForeign;
+
+  /// The EA's own wire vocabulary for the same three states, so the UI and the
+  /// BASKET_STATUS `basketScope` field can be compared without a second
+  /// spelling of the mapping.
+  String get wireName {
+    if (includeForeign) return 'ALL';
+    if (includeManual) return 'EA_MANUAL';
+    return 'EA';
+  }
+
+  /// True when a basket command reaches beyond this EA's own positions.
+  bool get includesUnmanaged => includeManual || includeForeign;
+
+  static EaBasketScopeConfigValues? fromJson(Object? json) {
+    if (json is! Map) return null;
+    // Absent means false: an EA reporting the group at all reports both fields,
+    // and "off" is the safe reading either way.
+    return EaBasketScopeConfigValues(
+      includeManual: json['includeManual'] == true,
+      includeForeign: json['includeForeign'] == true,
+    );
+  }
+}
+
+/// Mirrors the `globalBreakeven` group of an EA_CONFIG broadcast: the money
+/// threshold at which Global Basket Breakeven locks every winning leg to its
+/// own fee-inclusive breakeven.
+///
+/// The on/off switch is not here -- that stays on SET_GLOBAL_BREAKEVEN. Only
+/// the threshold lives in this group, and until it did there was no way to see
+/// or change the number the feature was waiting for, which is most of why an
+/// enabled-but-never-firing lock read as broken.
+class EaGlobalBreakevenConfigValues {
+  const EaGlobalBreakevenConfigValues({required this.thresholdMoney});
+
+  /// Total in-scope basket floating profit that arms the lock. Always > 0.
+  final double thresholdMoney;
+
+  static EaGlobalBreakevenConfigValues? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final threshold = (json['thresholdMoney'] as num?)?.toDouble();
+    // Unlike the grid triggers, 0 is not a meaningful "off" here -- a zero
+    // threshold would arm the sweep permanently, so the EA never sends one.
+    // Treat a missing or non-positive value as "not reported".
+    if (threshold == null || threshold <= 0) return null;
+    return EaGlobalBreakevenConfigValues(thresholdMoney: threshold);
+  }
+}
+
 class EaConfigPayload {
   const EaConfigPayload({
     required this.effective,
@@ -242,6 +315,13 @@ class EaConfigPayload {
     this.gridBreakevenSeed,
     this.gridBreakevenSettable = const [],
     this.gridBreakevenBounds = const {},
+    this.basketScopeEffective,
+    this.basketScopeSeed,
+    this.basketScopeSettable = const [],
+    this.globalBreakevenEffective,
+    this.globalBreakevenSeed,
+    this.globalBreakevenSettable = const [],
+    this.globalBreakevenBounds = const {},
   });
 
   /// What the EA is running right now.
@@ -277,6 +357,30 @@ class EaConfigPayload {
   final Map<String, EaConfigBound> gridBreakevenBounds;
 
   bool isGridBreakevenSettable(String key) => gridBreakevenSettable.contains(key);
+
+  /// The Basket Command Scope's runtime state. Null when the EA build predates
+  /// it -- such a build has no scope to widen, so it behaves as both-false, but
+  /// the UI shows the section as unavailable rather than offering switches the
+  /// EA would silently ignore.
+  ///
+  /// No `bounds` companion: both fields are bools, and the EA deliberately
+  /// sends an empty bounds map for them (a {min:0,max:1} would have the UI
+  /// render a slider for a switch).
+  final EaBasketScopeConfigValues? basketScopeEffective;
+  final EaBasketScopeConfigValues? basketScopeSeed;
+  final List<String> basketScopeSettable;
+
+  bool isBasketScopeSettable(String key) => basketScopeSettable.contains(key);
+
+  /// Global Basket Breakeven's threshold. Null on an EA build that predates
+  /// the group, in which case the threshold exists but is only visible in the
+  /// EA's own Inputs dialog.
+  final EaGlobalBreakevenConfigValues? globalBreakevenEffective;
+  final EaGlobalBreakevenConfigValues? globalBreakevenSeed;
+  final List<String> globalBreakevenSettable;
+  final Map<String, EaConfigBound> globalBreakevenBounds;
+
+  bool isGlobalBreakevenSettable(String key) => globalBreakevenSettable.contains(key);
 
   /// How many rescues are running, so the UI can say what a change won't affect.
   final int activeRescues;
@@ -360,6 +464,39 @@ class EaConfigPayload {
       }
     }
 
+    final basketScope = json['basketScope'];
+    EaBasketScopeConfigValues? basketScopeEffective;
+    EaBasketScopeConfigValues? basketScopeSeed;
+    var basketScopeSettable = const <String>[];
+    if (basketScope is Map) {
+      basketScopeEffective = EaBasketScopeConfigValues.fromJson(basketScope['effective']);
+      basketScopeSeed = EaBasketScopeConfigValues.fromJson(basketScope['seed']);
+      basketScopeSettable =
+          (basketScope['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+      // No bounds parsed: the EA sends an empty map for this group on purpose.
+    }
+
+    final globalBreakeven = json['globalBreakeven'];
+    EaGlobalBreakevenConfigValues? globalBreakevenEffective;
+    EaGlobalBreakevenConfigValues? globalBreakevenSeed;
+    var globalBreakevenSettable = const <String>[];
+    var globalBreakevenBounds = const <String, EaConfigBound>{};
+    if (globalBreakeven is Map) {
+      globalBreakevenEffective = EaGlobalBreakevenConfigValues.fromJson(globalBreakeven['effective']);
+      globalBreakevenSeed = EaGlobalBreakevenConfigValues.fromJson(globalBreakeven['seed']);
+      globalBreakevenSettable =
+          (globalBreakeven['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+      final rawGlobalBreakevenBounds = globalBreakeven['bounds'];
+      if (rawGlobalBreakevenBounds is Map) {
+        final parsed = <String, EaConfigBound>{};
+        rawGlobalBreakevenBounds.forEach((key, value) {
+          final bound = EaConfigBound.fromJson(value);
+          if (bound != null) parsed[key.toString()] = bound;
+        });
+        globalBreakevenBounds = parsed;
+      }
+    }
+
     return EaConfigPayload(
       effective: effective,
       seed: seed,
@@ -378,6 +515,13 @@ class EaConfigPayload {
       gridBreakevenSeed: gridBreakevenSeed,
       gridBreakevenSettable: gridBreakevenSettable,
       gridBreakevenBounds: gridBreakevenBounds,
+      basketScopeEffective: basketScopeEffective,
+      basketScopeSeed: basketScopeSeed,
+      basketScopeSettable: basketScopeSettable,
+      globalBreakevenEffective: globalBreakevenEffective,
+      globalBreakevenSeed: globalBreakevenSeed,
+      globalBreakevenSettable: globalBreakevenSettable,
+      globalBreakevenBounds: globalBreakevenBounds,
     );
   }
 }

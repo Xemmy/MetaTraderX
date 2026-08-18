@@ -159,6 +159,11 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
     final pendingOrders = state.basketStatus?.pendingOrders ?? const <PendingOrder>[];
     final connected = state.connectionStatus == WebSocketConnectionStatus.connected;
 
+    // What the EA will actually let a basket command touch right now. Every
+    // confirmation dialog below is phrased from this, so none of them can
+    // promise "every position" while the EA means something narrower.
+    final basketScope = state.basketStatus?.basketScope ?? BasketCommandScope.eaOnly;
+
     // Positions and resting orders are grouped together under the same key,
     // so one grid is one card showing its complete state. That matters most
     // for a grid that has filled nothing yet: it has no positions at all,
@@ -166,11 +171,13 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
     // were reported) left it invisible.
     //
     // Unmanaged (hand-opened / foreign-EA) positions are split out BEFORE
-    // grouping rather than keyed alongside. They report `orderId: ""`, so
-    // the empty-orderId fallback below would key them by symbol and merge
-    // them into whichever managed card shares that symbol -- putting
-    // positions the EA cannot touch behind controls that would silently
-    // refuse them. They get their own section instead.
+    // grouping rather than keyed alongside, and stay split even when the scope
+    // brings them under EA control. Two reasons: they report `orderId: ""`, so
+    // the empty-orderId fallback below would key them by symbol and silently
+    // merge them into whichever grid card shares that symbol; and their
+    // provenance is genuinely different information from whether a command can
+    // reach them. What the scope changes is the CONTROLS the section offers,
+    // not where the positions live.
     final managedPositions = positions.where((p) => p.isManaged).toList();
     final unmanagedPositions = positions.where((p) => !p.isManaged).toList();
 
@@ -240,6 +247,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
             EmergencyPanel(
               connected: connected,
               lockoutActive: state.emergencyHalt != null,
+              basketScope: basketScope,
               onCloseAll: notifier.closeAllPositions,
               onNukeAll: notifier.nukeAll,
               onReverseAll: notifier.reverseAllPositions,
@@ -254,6 +262,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               subtitle: 'Cancel Pendings · Scale Out · Modify SL/TP · standing rules',
               child: EmergencyActionsPanel(
                 connected: connected,
+                basketScope: basketScope,
                 basketTargetEnabled: state.basketTargetEnabled,
                 basketTargetMoney: state.basketTargetMoney,
                 basketEquityTrailEnabled: state.basketEquityTrailEnabled,
@@ -429,6 +438,12 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 showRescue: flags.showRescueHedge,
                 showProfitCycle: flags.showProfitCycle,
                 enabled: connected,
+                // Asked of the status frame, not inferred from isManaged: the
+                // EA is the only authority on which magics its commands reach.
+                commandable: state.basketStatus?.canCommand(position) ?? false,
+                showPipsFields: flags.showPipsFields,
+                onClose: notifier.closePosition,
+                onModify: notifier.modifySlTp,
                 onReduce: (ticket, percent) => notifier.reducePosition(ticket: ticket, percent: percent),
                 onArmRescue: (ticket, target, hedgeSl, deleverage) => notifier.armRescue(
                   ticket: ticket,

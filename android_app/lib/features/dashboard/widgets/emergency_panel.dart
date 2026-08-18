@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/models/basket_status.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../widgets/confirm_destructive_action.dart';
@@ -9,15 +10,21 @@ import '../../../widgets/confirm_destructive_action.dart';
 /// Break-Even. Kept separate from [EmergencyActionsPanel] (Cancel
 /// Pendings/Scale Out/Modify SL-TP/standing rules) so the most
 /// destructive, no-second-chance actions get their own unmistakable
-/// styling instead of blending in with routine basket controls. Every
-/// action here is magic-number scoped on the EA side (see
-/// mt5_ea/BasketManager.mqh) -- it never touches a position/order this EA
-/// doesn't own.
+/// styling instead of blending in with routine basket controls.
+///
+/// Every action here is scoped on the EA side by the Basket Command Scope
+/// (BridgeEA.mq5's `IsCommandableMagic`), which by default means it only ever
+/// touches a position or order this EA opened. [basketScope] carries what the
+/// EA is actually running so each confirmation names the trades it will hit --
+/// these dialogs used to say "every position this EA owns" unconditionally,
+/// which was right for the default and became a lie the moment the scope
+/// widened.
 class EmergencyPanel extends StatelessWidget {
   const EmergencyPanel({
     super.key,
     required this.connected,
     this.lockoutActive = false,
+    this.basketScope = BasketCommandScope.eaOnly,
     this.onCloseAll,
     this.onNukeAll,
     this.onReverseAll,
@@ -26,6 +33,10 @@ class EmergencyPanel extends StatelessWidget {
   });
 
   final bool connected;
+
+  /// Which positions the EA will let these commands act on. Defaults to the
+  /// narrowest scope, which is also what an EA build predating the field does.
+  final BasketCommandScope basketScope;
 
   /// Whether the EA's equity kill-switch is currently latched for this
   /// account. Gates the Reset Safety Lockout button -- there is nothing to
@@ -91,7 +102,7 @@ class EmergencyPanel extends StatelessWidget {
                         ? () => _confirm(
                               context,
                               'Close All',
-                              'Force-closes every open position this EA owns at market.',
+                              'Force-closes at market every open position ${basketScope.describeTargets}.',
                               onCloseAll,
                             )
                         : null,
@@ -104,8 +115,8 @@ class EmergencyPanel extends StatelessWidget {
                         ? () => _confirm(
                               context,
                               'Nuke All',
-                              'Cancels every pending order and force-closes every open position this EA '
-                                  'owns. This cannot be undone.',
+                              'Cancels every pending order and force-closes every open position '
+                                  '${basketScope.describeTargets}. This cannot be undone.',
                               onNukeAll,
                             )
                         : null,
@@ -118,9 +129,10 @@ class EmergencyPanel extends StatelessWidget {
                         ? () => _confirm(
                               context,
                               'Reverse All Positions',
-                              'Closes every open position this EA owns and immediately reopens the same '
-                                  'volume on the OPPOSITE side, mirroring each one\'s stop-loss distance '
-                                  'onto the new entry.',
+                              'Closes every open position ${basketScope.describeTargets} and immediately '
+                                  'reopens the same volume on the OPPOSITE side, mirroring each one\'s '
+                                  'stop-loss distance onto the new entry. A position with no stop loss to '
+                                  'mirror is closed but not reopened.',
                               onReverseAll,
                             )
                         : null,
@@ -133,9 +145,12 @@ class EmergencyPanel extends StatelessWidget {
                         ? () => _confirm(
                               context,
                               'Panic Break-Even',
-                              'Immediately moves every currently-winning position\'s stop loss to its own '
-                                  'fee-inclusive breakeven (entry + spread + commission + swap). Positions '
-                                  'still underwater relative to their own fees are left untouched.',
+                              'Immediately moves the stop loss of every currently-winning position '
+                                  '${basketScope.describeTargets} to its own fee-inclusive breakeven '
+                                  '(entry + spread + commission + swap). Positions still underwater '
+                                  'relative to their own fees are left untouched.'
+                                  '${basketScope.includesManual ? ' A hand-opened trade with no stop loss '
+                                      'gets one for the first time.' : ''}',
                               onPanicBreakeven,
                             )
                         : null,

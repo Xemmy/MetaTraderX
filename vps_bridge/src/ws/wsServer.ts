@@ -527,6 +527,12 @@ export class WsRelayServer {
     } else if ((type as string) === "BASKET_STATUS") {
       // Same EA-originated-only caveat as TICK above.
       const status = payload as Partial<BasketStatusPayload> | undefined;
+      // totalFloatingPnl, NOT basketScopeFloatingPnl. The EA sends both, and
+      // they differ once the trader widens the Basket Command Scope to include
+      // hand-opened trades. The guard must keep measuring only what the EA
+      // opened: folding a manual loss in here would start refusing the
+      // trader's own new orders citing a drawdown they never asked this guard
+      // to police. Widening the guard is a risk-policy decision of its own.
       if (typeof status?.totalFloatingPnl === "number") {
         this.lastFloatingPnlByAccount.set(accountId, status.totalFloatingPnl);
       }

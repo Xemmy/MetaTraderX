@@ -81,13 +81,17 @@ class BasketPosition {
   final double? openPrice;
   final double? currentPrice;
 
-  /// Whether the EA owns this position and can act on it.
+  /// Whether the EA OPENED this position -- provenance, not permission.
   ///
   /// False for hand-opened trades (magic 0) and for positions belonging to a
-  /// different EA on the same terminal. The EA reports these read-only so a
-  /// Rescue Hedge can be offered on one, but every basket command
-  /// (CLOSE_ALL, NUKE_ALL, SCALE_OUT, MODIFY_SL_TP, CLOSE_POSITION) will
-  /// refuse them -- so the UI must not offer those controls here.
+  /// different EA on the same terminal.
+  ///
+  /// This used to double as "can a basket command touch it", because the
+  /// answer was always the same. It no longer is: whether CLOSE_ALL, NUKE_ALL,
+  /// SCALE_OUT, MODIFY_SL_TP, CLOSE_POSITION or the breakeven sweeps will act
+  /// on a position is the EA's Basket Command Scope's answer, carried once per
+  /// frame as [BasketStatus.basketScope]. Ask [BasketStatus.canCommand] rather
+  /// than this field before deciding whether to offer a control.
   final bool isManaged;
 
   /// The MT5 magic number. 0 means hand-opened in the terminal; any other
@@ -293,6 +297,58 @@ class SymbolBreakevenCloseStatus {
   double get distanceToTrigger => buffer - net;
 }
 
+/// Which positions a basket COMMAND may write to, as reported by the EA's
+/// `basketScope` field (BridgeEA.mq5's `IsCommandableMagic`).
+///
+/// This is the difference between "every position" as a promise the UI makes
+/// and "every position the EA is allowed to touch" as the thing that actually
+/// happens. Panic Break-Even, Global Basket Breakeven and "Modify SL/TP for
+/// every position" all silently skipped hand-opened trades before the scope
+/// existed, and a confirmation dialog saying "every position" was the reason
+/// that read as a bug rather than as a setting.
+enum BasketCommandScope {
+  /// Only positions the EA opened itself. The default, and the only behaviour
+  /// available on EA builds that predate the scope.
+  eaOnly('EA'),
+
+  /// Also positions opened by hand in the terminal (magic 0).
+  eaAndManual('EA_MANUAL'),
+
+  /// Also positions belonging to another EA on the same terminal.
+  all('ALL');
+
+  const BasketCommandScope(this.wireValue);
+
+  final String wireValue;
+
+  /// Unknown and absent both fall back to [eaOnly] -- the narrowest reading.
+  /// A newer EA inventing a wider name must never be read as permission the
+  /// app cannot describe.
+  static BasketCommandScope fromWire(String? wire) {
+    for (final scope in BasketCommandScope.values) {
+      if (scope.wireValue == wire) return scope;
+    }
+    return BasketCommandScope.eaOnly;
+  }
+
+  bool get includesManual => this != BasketCommandScope.eaOnly;
+  bool get includesForeign => this == BasketCommandScope.all;
+
+  /// Short phrase naming the trades a command will touch, for confirmation
+  /// dialogs and status lines. Reads as the tail of a sentence, e.g.
+  /// "Closes every position **the EA opened**".
+  String get describeTargets {
+    switch (this) {
+      case BasketCommandScope.eaOnly:
+        return 'the EA opened';
+      case BasketCommandScope.eaAndManual:
+        return 'the EA opened, plus your hand-opened trades';
+      case BasketCommandScope.all:
+        return 'open on this account, including other EAs\' trades';
+    }
+  }
+}
+
 /// Mirrors the EA's periodic BASKET_STATUS broadcast (mt5_ea/README.md):
 /// sent every second while the EA has at least one open position *or* one
 /// working order, never when it holds neither.
@@ -308,6 +364,9 @@ class BasketStatusPayload {
     this.unmanagedFloatingPnl,
     this.unmanagedTruncated = false,
     this.symbolBreakevenClose = const [],
+    this.basketScope = BasketCommandScope.eaOnly,
+    this.basketScopeFloatingPnl,
+    this.breakevenThresholdMoney,
   });
 
   factory BasketStatusPayload.fromJson(Map<String, dynamic> json) {
@@ -329,6 +388,12 @@ class BasketStatusPayload {
       pendingTruncated: json['pendingTruncated'] as bool? ?? false,
       unmanagedFloatingPnl: (json['unmanagedFloatingPnl'] as num?)?.toDouble(),
       unmanagedTruncated: json['unmanagedTruncated'] as bool? ?? false,
+      // Absent on an EA build older than the Basket Command Scope. Such a
+      // build has no scope to widen and only ever touched its own positions,
+      // so the narrowest value is the accurate reading, not a guess.
+      basketScope: BasketCommandScope.fromWire(json['basketScope'] as String?),
+      basketScopeFloatingPnl: (json['basketScopeFloatingPnl'] as num?)?.toDouble(),
+      breakevenThresholdMoney: (json['breakevenThresholdMoney'] as num?)?.toDouble(),
       // Absent entirely against an EA build older than Symbol Breakeven
       // Auto-Close -- an empty list, exactly what "nothing armed" looks like.
       symbolBreakevenClose: symBECloseJson is List
@@ -378,11 +443,48 @@ class BasketStatusPayload {
     return null;
   }
 
-  /// Every position the EA owns and can act on.
+  /// Which positions a basket command will act on right now. See
+  /// [BasketCommandScope]; defaults to [BasketCommandScope.eaOnly] against an
+  /// EA build that predates the field, which is what such a build does.
+  final BasketCommandScope basketScope;
+
+  /// Floating P&L across exactly the positions [basketScope] covers -- the
+  /// number Global Basket Breakeven, Basket Target and Basket Equity Trail
+  /// actually arm on.
+  ///
+  /// Equal to [totalFloatingPnl] at [BasketCommandScope.eaOnly] and diverging
+  /// once the scope widens. Null against an older EA; use
+  /// [effectiveBasketFloatingPnl] rather than reaching for this directly.
+  final double? basketScopeFloatingPnl;
+
+  /// The money threshold Global Basket Breakeven arms at. Null against an EA
+  /// build that predates the field, where the threshold is only visible in the
+  /// EA's own Inputs dialog.
+  final double? breakevenThresholdMoney;
+
+  /// The basket profit figure the breakeven/target/trail features are really
+  /// comparing against their thresholds, falling back to [totalFloatingPnl]
+  /// when the EA doesn't report it (where the two are equal anyway, since such
+  /// a build has no scope to widen).
+  double get effectiveBasketFloatingPnl => basketScopeFloatingPnl ?? totalFloatingPnl;
+
+  /// Every position the EA opened itself.
   List<BasketPosition> get managedPositions => positions.where((p) => p.isManaged).toList();
 
-  /// Positions visible but not controllable -- hand-opened, or another EA's.
+  /// Positions the EA did not open -- hand-opened, or another EA's. Whether a
+  /// command can touch these depends on [basketScope], not on this split.
   List<BasketPosition> get unmanagedPositions => positions.where((p) => !p.isManaged).toList();
+
+  /// Whether a basket command will act on [position] under the current scope.
+  ///
+  /// This is the question the UI must ask before offering Close, Scale Out or
+  /// Modify SL/TP on a position -- not `isManaged`, which only says who opened
+  /// it. Mirrors the EA's `IsCommandableMagic` exactly.
+  bool canCommand(BasketPosition position) {
+    if (position.isManaged) return true;
+    if (position.isHandOpened) return basketScope.includesManual;
+    return basketScope.includesForeign;
+  }
 
   /// Floating P&L across every position on the account, managed or not.
   double get accountFloatingPnl => totalFloatingPnl + (unmanagedFloatingPnl ?? 0);

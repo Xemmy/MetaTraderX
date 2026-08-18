@@ -128,4 +128,136 @@ void main() {
       expect(payload.symbolBreakevenCloseFor('EURUSD'), isNull);
     });
   });
+
+  _basketScopeTests();
+}
+
+void _basketScopeTests() {
+  BasketStatusPayload payloadWith(Map<String, dynamic> extra) => BasketStatusPayload.fromJson({
+        'totalFloatingPnl': 10.0,
+        'breakevenEnabled': true,
+        'breakevenLocked': false,
+        'positions': const [],
+        'timestamp': 1,
+        ...extra,
+      });
+
+  BasketPosition position({required bool isManaged, required int magic, int ticket = 1}) =>
+      BasketPosition.fromJson({
+        'ticket': ticket,
+        'orderId': isManaged ? 'abc' : '',
+        'tranche': isManaged ? 'A-Scalp' : 'Manual',
+        'symbol': 'EURUSD',
+        'floatingPnl': 1.0,
+        'swap': 0.0,
+        'commission': 0.0,
+        'isManaged': isManaged,
+        'magic': magic,
+      });
+
+  group('BasketCommandScope', () {
+    test('an EA build that omits basketScope reads as the narrowest scope', () {
+      // Such a build has no scope to widen and only ever touched its own
+      // positions, so eaOnly is accurate rather than a guess.
+      final status = payloadWith({});
+      expect(status.basketScope, BasketCommandScope.eaOnly);
+      expect(status.basketScope.includesManual, isFalse);
+      expect(status.basketScope.includesForeign, isFalse);
+    });
+
+    test('an unrecognised scope name falls back to the narrowest, never the widest', () {
+      // A newer EA inventing a wider name must not be read as permission the
+      // app cannot describe.
+      expect(BasketCommandScope.fromWire('EVERYTHING'), BasketCommandScope.eaOnly);
+      expect(BasketCommandScope.fromWire(null), BasketCommandScope.eaOnly);
+    });
+
+    test('parses each wire value the EA sends', () {
+      expect(payloadWith({'basketScope': 'EA'}).basketScope, BasketCommandScope.eaOnly);
+      expect(payloadWith({'basketScope': 'EA_MANUAL'}).basketScope, BasketCommandScope.eaAndManual);
+      expect(payloadWith({'basketScope': 'ALL'}).basketScope, BasketCommandScope.all);
+    });
+  });
+
+  group('BasketStatusPayload.canCommand', () {
+    final managed = position(isManaged: true, magic: 900000, ticket: 1);
+    final handOpened = position(isManaged: false, magic: 0, ticket: 2);
+    final foreignEa = position(isManaged: false, magic: 12345, ticket: 3);
+
+    test('at the default scope only the EA\'s own positions are commandable', () {
+      // This is the reported bug, stated as a test: Panic Break-Even and
+      // "Modify SL/TP for every position" skip a hand-opened trade here.
+      final status = payloadWith({'basketScope': 'EA'});
+      expect(status.canCommand(managed), isTrue);
+      expect(status.canCommand(handOpened), isFalse);
+      expect(status.canCommand(foreignEa), isFalse);
+    });
+
+    test('EA_MANUAL adds hand-opened trades but NOT another EA\'s', () {
+      final status = payloadWith({'basketScope': 'EA_MANUAL'});
+      expect(status.canCommand(managed), isTrue);
+      expect(status.canCommand(handOpened), isTrue);
+      expect(status.canCommand(foreignEa), isFalse);
+    });
+
+    test('ALL covers every position on the account', () {
+      final status = payloadWith({'basketScope': 'ALL'});
+      expect(status.canCommand(managed), isTrue);
+      expect(status.canCommand(handOpened), isTrue);
+      expect(status.canCommand(foreignEa), isTrue);
+    });
+
+    test('provenance and permission are separate -- a hand-opened trade stays unmanaged in scope', () {
+      final status = BasketStatusPayload.fromJson({
+        'totalFloatingPnl': 10.0,
+        'breakevenEnabled': false,
+        'breakevenLocked': false,
+        'basketScope': 'EA_MANUAL',
+        'positions': [
+          {
+            'ticket': 2,
+            'orderId': '',
+            'tranche': 'Manual',
+            'symbol': 'EURUSD',
+            'floatingPnl': 1.0,
+            'swap': 0.0,
+            'commission': 0.0,
+            'isManaged': false,
+            'magic': 0,
+          },
+        ],
+        'timestamp': 1,
+      });
+      expect(status.unmanagedPositions, hasLength(1));
+      expect(status.managedPositions, isEmpty);
+      expect(status.canCommand(status.unmanagedPositions.single), isTrue);
+    });
+  });
+
+  group('BasketStatusPayload floating P&L figures', () {
+    test('totalFloatingPnl stays EA-owned while basketScopeFloatingPnl widens', () {
+      // The two must not be conflated: the bridge's drawdown guard reads the
+      // first, the breakeven/target/trail features arm on the second.
+      final status = payloadWith({
+        'totalFloatingPnl': 10.0,
+        'basketScopeFloatingPnl': -390.0,
+        'unmanagedFloatingPnl': -400.0,
+        'basketScope': 'EA_MANUAL',
+      });
+      expect(status.totalFloatingPnl, 10.0);
+      expect(status.effectiveBasketFloatingPnl, -390.0);
+      expect(status.accountFloatingPnl, -390.0);
+    });
+
+    test('falls back to totalFloatingPnl when the EA does not report the scoped figure', () {
+      // On such a build the two are equal anyway -- it has no scope to widen.
+      final status = payloadWith({'totalFloatingPnl': 42.0});
+      expect(status.effectiveBasketFloatingPnl, 42.0);
+    });
+
+    test('carries the breakeven threshold so the UI can say what it is waiting for', () {
+      expect(payloadWith({'breakevenThresholdMoney': 50.0}).breakevenThresholdMoney, 50.0);
+      expect(payloadWith({}).breakevenThresholdMoney, isNull);
+    });
+  });
 }

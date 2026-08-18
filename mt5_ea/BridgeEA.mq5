@@ -263,12 +263,38 @@ input double InpTrancheB_RMultiple  = 2.0;           // TP2 = entry +/- slDistan
 input int    InpMagicBase           = 900000;        // magic = base + groupId*10 + trancheIdx
 
 input group "=== Unmanaged (hand-opened) position reporting ==="
-// REPORTING ONLY. Turning this on lets the app SEE positions this EA does not
-// own so a Rescue Hedge can be offered on one; it does NOT let any basket
-// command touch them. Every mutation path keeps its own IsOurMagic filter --
-// see the comment in SendBasketStatus.
-input bool   InpReportUnmanagedPositions = true;     // report hand-opened / foreign-EA positions in BASKET_STATUS (read-only)
+// REPORTING. Turning this on lets the app SEE positions this EA does not own,
+// so a Rescue Hedge can be offered on one. It grants no control by itself:
+// whether a basket command may TOUCH such a position is decided separately by
+// the Basket Command Scope switches below, and every mutation path filters on
+// IsCommandableMagic rather than on this flag. See the comment in
+// SendBasketStatus for how the two halves stay separate.
+input bool   InpReportUnmanagedPositions = true;     // report hand-opened / foreign-EA positions in BASKET_STATUS
 input int    InpMaxUnmanagedReported     = 50;       // cap on unmanaged positions per frame, so a busy account can't bloat the wire
+
+input group "=== Basket Command Scope ==="
+// Which positions a BASKET COMMAND may write to. Both OFF -- the default --
+// makes IsCommandableMagic identical to IsOurMagic, i.e. exactly the behaviour
+// that shipped before these switches existed: only this EA's own positions are
+// ever closed, scaled, reversed or re-stopped.
+//
+// InpManageManualPositions widens that to positions opened BY HAND in the
+// terminal (magic 0). This is what makes Global Basket Breakeven, PANIC_BREAKEVEN
+// and MODIFY_SL_TP's "every position" scope include the trades you placed
+// yourself, and it also folds their floating P&L into the basket total that arms
+// Global Basket Breakeven / Basket Target / Basket Equity Trail.
+//
+// InpManageForeignPositions additionally widens it to ANOTHER EA's positions.
+// That is a genuinely different hazard, not a bigger version of the same one:
+// the other EA keeps managing those tickets, so both systems write stops to one
+// position and the last writer wins. It is a separate switch, defaults off, and
+// the app puts a typed confirmation in front of it (see setEaConfig.schema.ts's
+// note on adoptForeignMagic, which is the same hazard).
+//
+// Both are settable at runtime via SET_EA_CONFIG's `basketScope` group; the
+// inputs only seed the globals in OnInit.
+input bool   InpManageManualPositions  = false;      // let basket commands act on hand-opened positions (magic 0)
+input bool   InpManageForeignPositions = false;      // DANGER: also let them act on ANOTHER EA's positions
 
 input group "=== Fee-Inclusive Breakeven Lock ==="
 input double InpFIBL_BufferPips     = 1.0;           // buffer added on top of spread+commission+swap
@@ -467,6 +493,32 @@ double g_maxDrawdownPercentSeed = 20.0;
 bool   g_killSwitchPreferHedge     = true;
 bool   g_killSwitchPreferHedgeSeed = true;
 
+// Basket Command Scope. Seeded from InpManageManualPositions /
+// InpManageForeignPositions in OnInit and overridable at runtime via
+// SET_EA_CONFIG's `basketScope` group, because MQL5 `input` variables are
+// read-only once the EA is running. Read these, never the raw inputs --
+// IsCommandableMagic is the only thing that should be consulting them at all.
+bool   g_manageManualPositions      = false;
+bool   g_manageManualPositionsSeed  = false;
+bool   g_manageForeignPositions     = false;
+bool   g_manageForeignPositionsSeed = false;
+
+// The enforced Global Basket Breakeven arming threshold: seeded from
+// InpGlobalBEThresholdMoney, clamped into [kGlobalBEMinThreshold,
+// kGlobalBEMaxThreshold], and settable at runtime via SET_EA_CONFIG's
+// `globalBreakeven` group. Before it was settable, the only way to find out
+// what the feature was waiting for was to open the Inputs dialog.
+double g_globalBEThresholdMoney     = 50.0;
+double g_globalBEThresholdMoneySeed = 50.0;
+
+// Usability bounds, not safety ones: this threshold only ever decides WHEN a
+// protective stop is tightened, so a badly chosen value delays protection
+// rather than risking capital. A floor above zero is still needed -- a
+// threshold of 0 would arm the sweep permanently, including on a basket
+// sitting at a loss, which is not what "once profit crosses X" means.
+const double kGlobalBEMinThreshold = 0.01;
+const double kGlobalBEMaxThreshold = 1000000.0;
+
 // Host tickets the kill-switch has frozen with an opposite-side hedge rather
 // than closed. SweepResidualHaltExposure must never try to flatten these --
 // that would defeat the entire point of hedging instead of closing -- so
@@ -600,11 +652,18 @@ int      g_testerOrderSeq = 0;
 //+------------------------------------------------------------------+
 //| GlobalBreakevenManager                                            |
 //|                                                                    |
-//| Tracks total floating profit across every position this EA owns   |
-//| (any magic >= InpMagicBase -- every tranche group AND every        |
-//| Strategy X grid leg combined, since both schemes live under the    |
-//| same magic base; see StrategyXGrid.mqh's IsGridMagic/IsOurMagic)   |
-//| and, once armed and that total crosses a money threshold, locks    |
+//| Tracks total floating profit across every position the Basket      |
+//| Command Scope covers -- by default every position this EA owns     |
+//| (any magic >= InpMagicBase: every tranche group AND every Strategy |
+//| X grid leg combined, since both schemes live under the same magic  |
+//| base; see StrategyXGrid.mqh's IsGridMagic/IsOurMagic), and         |
+//| optionally hand-opened and foreign-EA positions too. It measures   |
+//| the same set it acts on, which is what makes the feature usable on |
+//| an account traded by hand: before the scope existed this sum       |
+//| excluded every manual trade, sat at 0.00 forever, and the lock     |
+//| could therefore never arm at all.                                  |
+//|                                                                    |
+//| Once armed and that total crosses a money threshold, it locks      |
 //| each currently-winning leg's SL to its own fee-inclusive breakeven |
 //| (spread + commission + swap + buffer -- the same FIBL formula,     |
 //| applied basket-wide).                                              |
@@ -644,6 +703,19 @@ public:
 
    bool IsEnabled() const { return m_enabled; }
    bool IsLocked() const  { return m_locked; }
+
+   // Runtime threshold change (SET_EA_CONFIG's `globalBreakeven` group). The
+   // caller clamps; this only stores. Re-arms, because the sweep's whole
+   // decision was made against the OLD number: lowering the threshold should
+   // let an already-profitable basket lock now rather than waiting for a round
+   // trip below half the new value and back up again.
+   void SetThreshold(double thresholdMoney)
+   {
+      m_thresholdMoney = thresholdMoney;
+      m_locked = false;
+   }
+
+   double Threshold() const { return m_thresholdMoney; }
 
    // Lets a ticket freed from rescue adoption (RescueFinish) get an
    // immediate re-check instead of waiting for a fresh threshold crossing --
@@ -689,7 +761,8 @@ private:
    // outside of this class's own threshold arming.
    void LockWinningLegsToBreakeven()
    {
-      LockAllWinningLegsToBreakeven();
+      int outOfScope = 0;   // the armed sweep has nobody to report this to; PANIC_BREAKEVEN logs it
+      LockAllWinningLegsToBreakeven(outOfScope);
    }
 };
 
@@ -763,6 +836,30 @@ int OnInit()
    g_killSwitchPreferHedgeSeed = InpKillSwitchPreferHedge;
    ArrayResize(g_killSwitchFrozenHosts, 0);
 
+   // Basket Command Scope. Foreign-EA control is meaningless without the
+   // hand-opened switch also being on -- "every position on the account except
+   // the ones I placed myself" is not a coherent basket -- so the narrower
+   // switch gates the wider one here, exactly as the app's settings UI does.
+   g_manageManualPositions  = InpManageManualPositions;
+   g_manageForeignPositions = InpManageForeignPositions && g_manageManualPositions;
+   if(InpManageForeignPositions && !g_manageManualPositions)
+      Print("BridgeEA: InpManageForeignPositions ignored - it requires InpManageManualPositions to be on as well");
+   g_manageManualPositionsSeed  = g_manageManualPositions;
+   g_manageForeignPositionsSeed = g_manageForeignPositions;
+   if(g_manageManualPositions)
+      PrintFormat("BridgeEA: Basket Command Scope = %s - basket commands will act on positions this EA did not open",
+                  BasketScopeName());
+
+   g_globalBEThresholdMoney = InpGlobalBEThresholdMoney;
+   if(g_globalBEThresholdMoney < kGlobalBEMinThreshold)
+      g_globalBEThresholdMoney = kGlobalBEMinThreshold;
+   if(g_globalBEThresholdMoney > kGlobalBEMaxThreshold)
+      g_globalBEThresholdMoney = kGlobalBEMaxThreshold;
+   if(g_globalBEThresholdMoney != InpGlobalBEThresholdMoney)
+      PrintFormat("BridgeEA: InpGlobalBEThresholdMoney %.2f clamped to %.2f",
+                  InpGlobalBEThresholdMoney, g_globalBEThresholdMoney);
+   g_globalBEThresholdMoneySeed = g_globalBEThresholdMoney;
+
    // Same arrangement for the Rescue Hedge tuning: inputs seed mutable
    // globals that SET_EA_CONFIG can override at runtime, clamped into const
    // bounds that are deliberately not inputs. See RescueHedge.mqh's header.
@@ -790,7 +887,9 @@ int OnInit()
 
    g_regimeAnalyzer.Init(_Symbol);
    g_mtfStructure.Init(_Symbol);
-   g_globalBE.Init(InpGlobalBEEnabledDefault, InpGlobalBEThresholdMoney);
+   // Clamped global, not the raw input -- SET_EA_CONFIG can move the threshold
+   // after this, and the manager must read the same number EA_CONFIG reports.
+   g_globalBE.Init(InpGlobalBEEnabledDefault, g_globalBEThresholdMoney);
    g_basketTarget.Init(InpBasketTargetEnabledDefault, InpBasketTargetMoneyDefault);
    g_basketEquityTrail.Init(InpBasketEquityTrailEnabledDefault, InpBasketEquityTrailMoneyDefault);
    g_timeExit.Init(InpTimeExitEnabledDefault, InpTimeExitMaxMinutesDefault);
@@ -1203,6 +1302,13 @@ void HedgeOrCloseAllOwnedPositions(int &positionsHedged, int &positionsClosed)
       if(ticket == 0)
          continue;
       long magic = (long)PositionGetInteger(POSITION_MAGIC);
+      // IsOurMagic, NOT IsCommandableMagic -- the equity kill-switch does not
+      // follow the Basket Command Scope, deliberately. It is an autonomous
+      // guard that fires without anyone asking, and having a drawdown trip
+      // flatten trades the trader placed by hand is a decision that needs to be
+      // made on its own terms, not inherited from a setting whose stated
+      // purpose is which positions a COMMAND may touch. Widen this only with a
+      // switch of its own.
       if(!IsOurMagic(magic))
          continue;
       if(IsRescueMagic(magic) || IsRescueAdoptedTicket(ticket))
@@ -2100,9 +2206,10 @@ void HandleClosePosition(const string &payloadJson)
       return;
    }
    long magic = (long)PositionGetInteger(POSITION_MAGIC);
-   if(!IsOurMagic(magic))
+   if(!IsCommandableMagic(magic))
    {
-      PrintFormat("BridgeEA: CLOSE_POSITION #%d refused - not managed by this EA (magic %d)", ticket, magic);
+      PrintFormat("BridgeEA: CLOSE_POSITION #%d refused - outside the %s basket command scope (magic %d)",
+                  ticket, BasketScopeName(), magic);
       return;
    }
 
@@ -2461,24 +2568,36 @@ double ComputeFeeInclusiveBreakeven(ulong ticket)
 }
 
 // Shared by GlobalBreakevenManager's threshold-armed sweep and the
-// PANIC_BREAKEVEN one-shot command (BasketManager.mqh): locks every one of
-// this EA's positions that has ALREADY reached its own fee-inclusive
-// breakeven (spread + commission + swap + FIBL buffer) to that breakeven
-// price. A position still underwater relative to its own fees is left
+// PANIC_BREAKEVEN one-shot command (BasketManager.mqh): locks every position
+// within the Basket Command Scope that has ALREADY reached its own
+// fee-inclusive breakeven (spread + commission + swap + FIBL buffer) to that
+// breakeven price. A position still underwater relative to its own fees is left
 // alone -- moving its SL there would sit on the wrong side of the current
 // price and be rejected by the broker outright, not "close it at a small
-// loss". Returns how many positions were locked.
-int LockAllWinningLegsToBreakeven()
+// loss". Returns how many positions were locked, and reports through
+// `outOfScope` how many were skipped purely for being outside the scope, so
+// the caller can tell "nothing qualified" apart from "nothing was eligible".
+//
+// A hand-opened position brought into scope frequently has NO stop loss at
+// all, and this is the first one it ever gets. That is the intended effect,
+// and it is safe in the same way it is for an EA-owned leg: the price test
+// below runs first, so a stop is only ever written where it would not fire
+// immediately.
+int LockAllWinningLegsToBreakeven(int &outOfScope)
 {
    int locked = 0;
+   outOfScope = 0;
    int totalPositions = PositionsTotal();
    for(int i = 0; i < totalPositions; i++)
    {
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0)
          continue;
-      if(!IsOurMagic((long)PositionGetInteger(POSITION_MAGIC)))
+      if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
+      {
+         outOfScope++;
          continue;
+      }
       if(IsRescueAdoptedTicket(ticket))
          // A live rescue is managing this ticket's stop loss
          // (InpRescueAdoptOwnTranche) -- don't fight it, whether this sweep
@@ -2754,6 +2873,12 @@ void UpdateChandelierTrail()
       if(ticket == 0 || !PositionSelectByTicket(ticket))
          continue;
       long magic = (long)PositionGetInteger(POSITION_MAGIC);
+      // IsOurMagic, NOT IsCommandableMagic -- the Chandelier trail is a
+      // CONTINUOUS autonomous writer, not a command, and it is keyed by a
+      // deployId only our own magic bands carry. Widening it would have the EA
+      // silently re-stop a hand-placed trade every InpChandelierCheckSec, which
+      // is not what widening basket CONTROL asked for. Same reasoning keeps
+      // StrategyXGrid.mqh's GridBreakevenUpdate on IsGridMagic.
       if(!IsOurMagic(magic))
          continue;
 
@@ -2973,6 +3098,48 @@ void ParseMagic(long magic, int &groupId, int &trancheIdx)
 bool IsOurMagic(long magic)
 {
    return magic >= InpMagicBase;
+}
+
+//+------------------------------------------------------------------+
+//| Ownership for COMMANDS, as opposed to IsOurMagic's identity test. |
+//|                                                                    |
+//| IsOurMagic answers "did this EA open the position", and that is    |
+//| the only question that may ever be asked when DECODING a magic:    |
+//| ResolveOrderIdForMagic, ParseMagic/ParseGridMagic, IsGridMagic /   |
+//| IsTrancheMagic, the OnTradeTransaction banking paths and Rescue    |
+//| adoption all stay on it, because a magic outside our bands carries |
+//| no groupId, no tranche index and no orderId to recover.            |
+//|                                                                    |
+//| This answers the different question "may a basket command WRITE to |
+//| this position", which the trader configures. With both switches    |
+//| off -- the shipped default -- the two are identical, so an         |
+//| untouched install behaves exactly as it did before the Basket      |
+//| Command Scope existed. That equivalence is the safety property     |
+//| this whole feature rests on; keep it true.                          |
+//|                                                                    |
+//| Foreign-EA control is deliberately gated behind hand-opened        |
+//| control (OnInit and HandleSetEaConfig both enforce it), so the     |
+//| widest scope can never be reached by flipping one switch.           |
+//+------------------------------------------------------------------+
+bool IsCommandableMagic(long magic)
+{
+   if(IsOurMagic(magic))
+      return true;
+   if(magic == 0)
+      return g_manageManualPositions;   // hand-opened in the terminal
+   return g_manageForeignPositions;     // another EA's position
+}
+
+// The active scope, for logs and for BASKET_STATUS's `basketScope` field, so
+// the app can say which trades a command is about to touch instead of
+// promising "every position" and meaning something narrower.
+string BasketScopeName()
+{
+   if(g_manageForeignPositions)
+      return "ALL";
+   if(g_manageManualPositions)
+      return "EA_MANUAL";
+   return "EA";
 }
 
 // True only for a tranche-group magic (EXECUTE_ORDER's A/B/C legs), never
@@ -3578,20 +3745,27 @@ void SendBasketStatus()
          continue;
       long magic = (long)PositionGetInteger(POSITION_MAGIC);
 
-      // REPORTING widens to positions this EA does not own; CONTROL does not.
+      // REPORTING and CONTROL are still two separate decisions, and this loop
+      // makes only the first one.
       //
-      // Everything that WRITES to a position -- CloseAllPositions,
-      // ScaleOutAll, NukeAll, HandleReverseAll, TimeExitManager,
-      // LockAllWinningLegsToBreakeven, UpdateChandelierTrail,
-      // HandleClosePosition, HandleModifySlTp, CancelAllPendingOrders --
-      // walks PositionsTotal() itself and keeps its own IsOurMagic filter.
-      // None of them reads this broadcast, so widening it here cannot widen
-      // any of them. That separation is the entire safety property: the app
-      // can SEE a hand-opened position (and therefore offer a Rescue Hedge
-      // on it) without NUKE_ALL suddenly being able to close it.
+      // `isManaged` below answers "did this EA open it" (IsOurMagic) and
+      // nothing else -- it is provenance, which never changes. Whether a
+      // command may WRITE to the position is the Basket Command Scope's
+      // answer, reported once per frame as `basketScope`, and every mutation
+      // path -- CloseAllPositions, ScaleOutAll, NukeAll, HandleReverseAll,
+      // TimeExitManager, LockAllWinningLegsToBreakeven, HandleClosePosition,
+      // HandleModifySlTp, CancelAllPendingOrders -- walks PositionsTotal()
+      // itself and applies IsCommandableMagic there. None of them reads this
+      // broadcast, so widening what is REPORTED here still cannot widen what
+      // any of them TOUCHES. Keep it that way.
       //
-      // The ONE documented exception is RescueCloseHost, which closes a
-      // single explicitly-adopted host ticket during RESCUE_CLOSING only.
+      // (UpdateChandelierTrail and GridBreakevenUpdate stay narrower still --
+      // they are continuous autonomous writers keyed by our own magic bands,
+      // not commands. The equity kill-switch likewise. See their comments.)
+      //
+      // The ONE documented exception to scope-driven control is RescueCloseHost,
+      // which closes a single explicitly-adopted host ticket during
+      // RESCUE_CLOSING only, regardless of scope.
       bool managed = IsOurMagic(magic);
       if(!managed)
       {
@@ -3745,17 +3919,28 @@ void SendBasketStatus()
    if(ourCount == 0 && pendingCount == 0)
       return;
 
-   // totalFloatingPnl DELIBERATELY stays IsOurMagic-narrow.
+   // totalFloatingPnl DELIBERATELY stays IsOurMagic-narrow, which is why this
+   // reads ComputeOwnedFloatingProfit and NOT the scope-aware
+   // ComputeBasketFloatingProfit that the basket features themselves arm on.
    //
    // vps_bridge/src/risk/drawdownGuard.ts blocks every new EXECUTE_ORDER and
    // DEPLOY_STRATEGY_X off this number, and analysis/strategyRecommender.ts
    // reads it too. Folding a hand-opened position's floating loss into it
-   // would start refusing the trader's own orders, citing a drawdown this EA
-   // neither owns nor can act on. Widening what that guard measures is a
-   // risk-policy decision in its own right, not a side effect of a reporting
-   // change -- so the widened view goes in its own fields instead, and
-   // nothing existing changes meaning.
-   double ourFloating = g_globalBE.ComputeTotalBasketProfit();
+   // would start refusing the trader's own orders, citing a drawdown that
+   // widening basket CONTROL never asked the guard to police. Widening what
+   // that guard measures is a risk-policy decision in its own right -- so the
+   // widened views go in their own fields (basketScopeFloatingPnl below,
+   // unmanagedFloatingPnl/accountFloatingPnl further down) and nothing
+   // existing changes meaning.
+   double ourFloating = ComputeOwnedFloatingProfit();
+
+   // What the basket features actually arm on right now: Global Basket
+   // Breakeven's money threshold, Basket Target and Basket Equity Trail all
+   // compare against THIS number, not totalFloatingPnl. At the default scope
+   // the two are identical; once the scope widens they diverge, and the app
+   // needs to show the one the feature is really using or the trader is left
+   // watching a figure that never crosses the threshold they set.
+   double basketScopeFloating = ComputeBasketFloatingProfit();
 
    // Symbol Breakeven Auto-Close: only the CURRENTLY ARMED symbols, same
    // "only what's live now" convention as positions/pendingOrders above --
@@ -3788,10 +3973,13 @@ void SendBasketStatus()
    }
 
    string payload = StringFormat(
-      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"timestamp\":%d}",
+      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"basketScope\":\"%s\",\"basketScopeFloatingPnl\":%s,\"breakevenThresholdMoney\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"timestamp\":%d}",
       DoubleToString(ourFloating, 2),
       DoubleToString(unmanagedPnl, 2),
       DoubleToString(ourFloating + unmanagedPnl, 2),
+      BasketScopeName(),
+      DoubleToString(basketScopeFloating, 2),
+      DoubleToString(g_globalBEThresholdMoney, 2),
       unmanagedCount,
       unmanagedTruncated ? "true" : "false",
       g_globalBE.IsEnabled() ? "true" : "false",

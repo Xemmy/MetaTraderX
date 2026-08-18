@@ -139,6 +139,13 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   `pendingOrders`, `pendingTruncated`, `symbolBreakevenClose`, `timestamp`. Like `TICK`, not
   schema-validated by the bridge.
 
+  Three fields describe the **Basket Command Scope** (see below): `basketScope` is the active scope
+  as `"EA"` / `"EA_MANUAL"` / `"ALL"`, `basketScopeFloatingPnl` is the same P&L sum taken across
+  exactly the positions that scope covers -- the number Global Basket Breakeven, Basket Target and
+  Basket Equity Trail actually compare against their thresholds -- and `breakevenThresholdMoney` is
+  the threshold Global Basket Breakeven is currently waiting for. `totalFloatingPnl` stays
+  EA-owned-only regardless of scope; `basketScopeFloatingPnl` is the one that widens.
+
   `symbolBreakevenClose` is one entry per symbol currently armed for Symbol Breakeven Auto-Close
   (empty array when none are): `{symbol, flatFloor, spreadMult, pctOfPrice, net, buffer}`. `net` and
   `buffer` are computed fresh on every broadcast from live market data, not cached from arm time --
@@ -204,14 +211,15 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   remains the hard position-size ceiling. `stopLoss` is required — the EA independently rejects any
   order missing it, on top of the bridge already enforcing that at the schema level (CLAUDE.md
   safety rule).
-- `CLOSE_POSITION` — `{ ticket, reason? }`. Force-closes any position carrying one of this EA's
-  magic numbers via `OrderSendAsync`, regardless of tranche -- the wire command isn't
+- `CLOSE_POSITION` — `{ ticket, reason? }`. Force-closes any position within the **Basket Command
+  Scope** (see below) via `OrderSendAsync`, regardless of tranche -- the wire command isn't
   tranche-restricted, but the reference Android UI only ever sends it for Runner (tranche C)
-  positions via the "Close Runner" button. A ticket that isn't currently open, or doesn't belong
-  to this EA (checked via magic number), is silently refused (logged, no action taken).
+  positions via the "Close Runner" button. A ticket that isn't currently open, or that the scope
+  doesn't cover (checked via magic number), is refused with a log line naming the active scope.
 - `SET_GLOBAL_BREAKEVEN` — `{ enabled }`. Toggles `GlobalBreakevenManager` on/off at runtime;
   see below for what it does. Persists only for the EA's current run (not written back to
-  inputs), so it resets to `InpGlobalBEEnabledDefault` on EA restart.
+  inputs), so it resets to `InpGlobalBEEnabledDefault` on EA restart. The money **threshold** it
+  arms at is not here -- that is `SET_EA_CONFIG`'s `globalBreakeven.thresholdMoney`.
 - `DEPLOY_STRATEGY_X` — matches `deployStrategyX.schema.ts` (`deployId`, `symbol`, `direction`,
   `rangeStart`, `rangeEnd`, `gridLevels`, `outerSL`, `totalRiskPercent`, plus optional `tp1`/`tp2`/
   `tp3`). Handled by `StrategyXGrid.mqh` (see below); `outerSL` is required, same "no SL, no order"
@@ -264,11 +272,17 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   - `{ orderId, sl?, tp? }` — every leg of one grid deploy or tranche group (`orderId` matches
     `BASKET_STATUS`'s per-position `orderId`), absolute price. A group's legs always share one
     symbol, so one absolute price is meaningful for the whole group.
-  - `{ slPips?, tpPips? }` (neither `ticket` nor `orderId`) — every position this EA owns,
-    distance from each position's OWN entry price rather than one shared price, since positions
-    can be on different symbols/directions. Direction-aware (subtracted for BUY, added for SELL
-    on `sl`; the reverse for `tp`), using the same broker-normalized `PipSize()` as everything
-    else (see "Broker digit normalization" below).
+  - `{ slPips?, tpPips? }` (neither `ticket` nor `orderId`) — every position within the **Basket
+    Command Scope**, distance from each position's OWN entry price rather than one shared price,
+    since positions can be on different symbols/directions. Direction-aware (subtracted for BUY,
+    added for SELL on `sl`; the reverse for `tp`), using the same broker-normalized `PipSize()` as
+    everything else (see "Broker digit normalization" below). The Experts log reports both how many
+    positions were submitted for and how many were skipped as out of scope, so "0 positions" can be
+    told apart from "nothing was open".
+
+  The `orderId` scope is the one branch that does **not** follow the Basket Command Scope: an
+  `orderId` names a grid deploy or tranche group, and only a magic inside this EA's own bands
+  carries one, so a hand-opened position has no `orderId` to match.
 - `SET_RUNNER_ISOLATION` — `{ enabled, orderId }`. Arms/disarms the per-grid **Runner Isolation**
   standing rule for the Strategy X grid whose deploy is `orderId` (required even for disarm — the
   rule is per grid; an `orderId` that doesn't name a known grid deploy is rejected). See the
@@ -283,10 +297,10 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   side fixed, so narrowing there would silently match nothing instead of doing what was asked.
 
   `sl` must be positive when present -- this command can never clear a position's Stop Loss, only
-  move it. `ticket` and `orderId` are never both present. Scoped to `IsOurMagic()` like every other
-  command here, and — same as every command in this section — there is no "all connected accounts"
-  scope; each MT5 terminal only ever sees commands routed to it specifically (see vps_bridge's
-  `relay.ts`).
+  move it. `ticket` and `orderId` are never both present. Scoped to `IsCommandableMagic()` like
+  every other command here, and — same as every command in this section — there is no "all connected
+  accounts" scope; each MT5 terminal only ever sees commands routed to it specifically (see
+  vps_bridge's `relay.ts`).
 - `RESET_ZONE` — `{ orderId, level? }`. Manually clears the **Zone Exhaustion Guard**'s
   `is_exhausted`/`rearm_count` state for the Strategy X grid deploy `orderId` names — one specific
   `level` if given, every currently-exhausted level in that grid if omitted — and immediately
@@ -1011,15 +1025,20 @@ magic-number band.
 - **Unmanaged position reporting** (`InpReportUnmanagedPositions`, default on): `SendBasketStatus`'s
   positions loop reports positions the EA does *not* own -- hand-opened trades (magic 0) and other
   EAs' -- flagged `"isManaged":false` with their raw `"magic"`, bounded by `InpMaxUnmanagedReported`.
-  This widens **reporting only**. Every path that WRITES to a position walks `PositionsTotal()`
-  itself and keeps its own `IsOurMagic` filter, so none of them can reach the newly-visible rows;
-  the app can show a hand-opened position (and offer a Rescue Hedge on it) without `NUKE_ALL`
-  suddenly being able to close it. The pendings loop keeps its hard `IsOurMagic` skip.
+  This widens **reporting only**, and grants no control by itself. `isManaged` answers "did this EA
+  open it" -- provenance, which never changes. Whether a command may WRITE to the position is the
+  **Basket Command Scope**'s separate answer (`basketScope` on the same frame): every mutation path
+  walks `PositionsTotal()` itself and applies `IsCommandableMagic` there, so widening what is
+  reported here still cannot widen what any of them touches. With the scope at its default the app
+  can show a hand-opened position (and offer a Rescue Hedge on it) without `NUKE_ALL` being able to
+  close it. The pendings loop follows the scope like everything else that acts.
 
-  `totalFloatingPnl` deliberately stays EA-owned-only. `vps_bridge`'s `drawdownGuard.ts` blocks new
+  `totalFloatingPnl` deliberately stays EA-owned-only, whatever the scope is set to
+  (`ComputeOwnedFloatingProfit`). `vps_bridge`'s `drawdownGuard.ts` blocks new
   `EXECUTE_ORDER`/`DEPLOY_STRATEGY_X` off that number, so folding a hand-opened loss into it would
-  start refusing the trader's own orders citing a drawdown this EA neither owns nor can act on. The
-  widened view goes in `unmanagedFloatingPnl` / `accountFloatingPnl` instead.
+  start refusing the trader's own orders citing a drawdown widening basket *control* never asked
+  that guard to police. The widened views go in `basketScopeFloatingPnl` (what the basket features
+  arm on) and `unmanagedFloatingPnl` / `accountFloatingPnl` (the whole account) instead.
 - **`REDUCE_POSITION`** (`BasketManager.mqh`): partially closes ONE named ticket, the per-ticket
   counterpart to basket-wide `SCALE_OUT`. `ScaleOutAll`'s per-position body is factored into
   `ReducePositionByTicket` and both callers share it, so the broker-minimum fallback and its
@@ -1241,9 +1260,63 @@ magic-number band.
   an override. It is sent on the connect handshake and after every accepted write, echoing the
   write's `requestId` -- the app settles a change on that confirmation, never optimistically.
 
-  `SET_EA_CONFIG` carries three sibling groups: `rescue` (above), `killSwitch`
-  (`maxDrawdownPercent`, `preferHedgeOnTrip`) and `gridBreakeven` (below). A write may target any
-  one of them alone.
+  `SET_EA_CONFIG` carries five sibling groups: `rescue` (above), `killSwitch`
+  (`maxDrawdownPercent`, `preferHedgeOnTrip`), `gridBreakeven`, `basketScope` and `globalBreakeven`
+  (all below). A write may target any one of them alone.
+- **Basket Command Scope** (`basketScope` on `SET_EA_CONFIG`, `IsCommandableMagic` in
+  `BridgeEA.mq5`) -- which positions a basket **command** may write to.
+
+  | field | input | meaning |
+  |---|---|---|
+  | `includeManual` | `InpManageManualPositions` (false) | act on positions opened BY HAND in the terminal (magic 0) |
+  | `includeForeign` | `InpManageForeignPositions` (false) | also act on ANOTHER EA's positions |
+
+  Both false -- the default -- makes `IsCommandableMagic` identical to `IsOurMagic`, so an untouched
+  install behaves exactly as it did before this group existed: only positions this EA opened are
+  ever closed, scaled, reversed or re-stopped. **That equivalence is the safety property the whole
+  feature rests on.**
+
+  This is what decides whether `CLOSE_ALL`, `NUKE_ALL`, `SCALE_OUT`, `REVERSE_ALL`,
+  `CLOSE_POSITION`, `CANCEL_PENDINGS`, `PANIC_BREAKEVEN`, `MODIFY_SL_TP`'s ticket and account-wide
+  scopes, `GlobalBreakevenManager`, the Basket Target, the Basket Equity Trail, the Time Exit rule
+  and Symbol Breakeven Auto-Close act on trades placed by hand in MT5. At the default they all skip
+  such a trade silently -- which is why they read as doing nothing on a hand-traded account rather
+  than as being scoped.
+
+  It also widens `ComputeBasketFloatingProfit`, the sum those money-threshold features arm on: a
+  feature has to measure the same set it acts on, or the trader's own trades could never arm the
+  sweep that manages them. `BASKET_STATUS.totalFloatingPnl` stays `IsOurMagic`-narrow regardless
+  (`ComputeOwnedFloatingProfit`), because `vps_bridge/src/risk/drawdownGuard.ts` gates new orders
+  off it -- widening what that guard polices is a risk-policy decision of its own, not a side effect
+  of widening control. The widened figure rides alongside as `basketScopeFloatingPnl`.
+
+  `includeForeign` is a **separate switch, not a bigger version of the same one**: the other EA
+  keeps managing those tickets, so both systems write stops to one position and the last writer
+  wins. The EA refuses it unless `includeManual` is on as well (both at OnInit and on every write,
+  returning that in `EA_CONFIG`'s `notes`), so the widest scope can never be reached by flipping one
+  switch, and the app puts a typed confirmation in front of it.
+
+  **Out of scope whatever this is set to**, each for its own reason:
+  - the **equity kill-switch** -- it fires autonomously on a drawdown trip, and flattening
+    hand-placed trades without anyone asking needs its own deliberate decision;
+  - the **Chandelier trail** and the **Grid Breakeven Lock** -- continuous writers keyed by our own
+    magic bands, which under this scope would re-stop a hand-placed trade every few seconds forever;
+  - `MODIFY_SL_TP`'s **`orderId` scope** -- a hand-opened position has no `orderId` to match.
+
+  Applies **live**, and narrowing is as safe as widening: a stop this EA already wrote to a
+  hand-opened position stays exactly where it is, back under the trader's own management.
+  `BASKET_STATUS` reports the active scope as `basketScope` (`"EA"` / `"EA_MANUAL"` / `"ALL"`) so
+  the app can name the trades a command will hit instead of promising "every position".
+- **Global Basket Breakeven threshold** (`globalBreakeven.thresholdMoney` on `SET_EA_CONFIG`,
+  `InpGlobalBEThresholdMoney`, clamped to `[0.01, 1000000]`) -- the total in-scope basket floating
+  profit at which `GlobalBreakevenManager` locks every winning position to its own fee-inclusive
+  breakeven. The on/off switch stays on `SET_GLOBAL_BREAKEVEN`; only the threshold lives here.
+
+  Before it was settable there was no way to see or change the number the feature was waiting for,
+  so an enabled lock that never fired was indistinguishable from a broken one. `BASKET_STATUS`
+  carries it as `breakevenThresholdMoney` for the same reason. A write re-arms the lock, since the
+  latch was decided against the old number. Must be `> 0`: a threshold of 0 would arm the sweep
+  permanently, including on a basket sitting at a loss.
 - **Grid Breakeven Lock** (`gridBreakeven` on `SET_EA_CONFIG`, `GridBreakevenUpdate` in
   `StrategyXGrid.mqh`) -- moves a **grid leg's** stop to **that leg's own** fee-inclusive breakeven
   (`ComputeFeeInclusiveBreakeven`: entry + spread + commission + swap + `InpFIBL_BufferPips`) once

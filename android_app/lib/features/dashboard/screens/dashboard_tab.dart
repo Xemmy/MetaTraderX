@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/account_snapshot.dart';
+import '../../../core/models/basket_status.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
@@ -649,7 +650,18 @@ class _AutomationCard extends ConsumerWidget {
     );
     final breakevenEnabled = ref.watch(dashboardProvider.select((s) => s.globalBreakevenEnabled));
     final breakevenLocked = ref.watch(dashboardProvider.select((s) => s.basketStatus?.breakevenLocked ?? false));
-    final basketPnl = ref.watch(dashboardProvider.select((s) => s.basketStatus?.totalFloatingPnl));
+    // The SCOPE-AWARE figure, not totalFloatingPnl: this row is about Global
+    // Basket Breakeven, and that feature arms on the profit across the
+    // positions its sweep can actually reach. Showing the narrower number here
+    // is what made an enabled-but-never-firing lock unexplainable -- the P/L on
+    // screen was not the P/L being compared to the threshold.
+    final basketPnl =
+        ref.watch(dashboardProvider.select((s) => s.basketStatus?.effectiveBasketFloatingPnl));
+    final breakevenThreshold =
+        ref.watch(dashboardProvider.select((s) => s.basketStatus?.breakevenThresholdMoney));
+    final basketScope = ref.watch(
+      dashboardProvider.select((s) => s.basketStatus?.basketScope ?? BasketCommandScope.eaOnly),
+    );
     final autoStrategy = ref.watch(dashboardProvider.select((s) => s.autoStrategyActive));
     final notifier = ref.read(dashboardProvider.notifier);
 
@@ -665,9 +677,16 @@ class _AutomationCard extends ConsumerWidget {
               example: _breakevenExample,
             ),
             status: breakevenEnabled ? (breakevenLocked ? 'Locked' : 'Armed') : 'Off',
+            // Names the threshold and the scope, not just the running total. An
+            // "Armed" row showing a P/L with nothing to compare it against left
+            // the trader unable to tell a feature that is waiting from one that
+            // is ignoring their trades.
             detail: basketPnl == null
                 ? 'Locks every winning leg at fee-inclusive breakeven once total profit crosses your threshold.'
-                : 'Basket floating P/L: ${basketPnl.toStringAsFixed(2)}',
+                : breakevenThreshold == null
+                    ? 'Basket floating P/L: ${basketPnl.toStringAsFixed(2)}'
+                    : 'Arms at \$${breakevenThreshold.toStringAsFixed(2)} across positions '
+                        '${basketScope.describeTargets} — now ${basketPnl.toStringAsFixed(2)}',
             enabled: breakevenEnabled,
             onChanged: connected ? notifier.setGlobalBreakeven : null,
           ),

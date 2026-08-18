@@ -73,6 +73,8 @@ Map<String, dynamic> frame({
     };
 
 void main() {
+  basketScopeConfigTests();
+
   group('EaConfigPayload.fromJson', () {
     test('parses a full frame', () {
       final config = EaConfigPayload.fromJson(frame())!;
@@ -478,6 +480,154 @@ void main() {
       expect(field.label.toLowerCase(), contains('last resort'));
       expect(field.helper, contains('ATR'));
       expect(field.helper, contains('percentage of'));
+    });
+  });
+}
+
+/// The `basketScope` and `globalBreakeven` groups of an EA_CONFIG frame, in
+/// the shape RescueHedge.mqh's SendEaConfig emits them.
+Map<String, dynamic> scopeFrame({
+  bool includeManual = false,
+  bool includeForeign = false,
+  bool seedIncludeManual = false,
+  bool seedIncludeForeign = false,
+  double thresholdMoney = 50,
+  double seedThresholdMoney = 50,
+  bool withBasketScope = true,
+  bool withGlobalBreakeven = true,
+}) =>
+    {
+      ...frame(),
+      if (withBasketScope)
+        'basketScope': {
+          'effective': {'includeManual': includeManual, 'includeForeign': includeForeign},
+          'seed': {'includeManual': seedIncludeManual, 'includeForeign': seedIncludeForeign},
+          'settable': ['includeManual', 'includeForeign'],
+          // Deliberately empty: both fields are bools, and a {min:0,max:1}
+          // would have the UI render a slider for a switch.
+          'bounds': <String, dynamic>{},
+        },
+      if (withGlobalBreakeven)
+        'globalBreakeven': {
+          'effective': {'thresholdMoney': thresholdMoney},
+          'seed': {'thresholdMoney': seedThresholdMoney},
+          'settable': ['thresholdMoney'],
+          'bounds': {
+            'thresholdMoney': {'min': 0.01, 'max': 1000000},
+          },
+        },
+    };
+
+void basketScopeConfigTests() {
+  group('EaConfigPayload basketScope', () {
+    test('parses effective, seed and settable', () {
+      final config = EaConfigPayload.fromJson(
+        scopeFrame(includeManual: true, includeForeign: true),
+      )!;
+      expect(config.basketScopeEffective!.includeManual, isTrue);
+      expect(config.basketScopeEffective!.includeForeign, isTrue);
+      expect(config.basketScopeSeed!.includeManual, isFalse);
+      expect(config.isBasketScopeSettable('includeManual'), isTrue);
+      expect(config.isBasketScopeSettable('includeForeign'), isTrue);
+    });
+
+    test('an EA build that omits the group reads as not reported, not as off', () {
+      // The UI shows the section as unavailable rather than offering switches
+      // such a build would silently ignore.
+      final config = EaConfigPayload.fromJson(scopeFrame(withBasketScope: false))!;
+      expect(config.basketScopeEffective, isNull);
+      expect(config.basketScopeSettable, isEmpty);
+    });
+
+    test('maps to the same three wire names BASKET_STATUS reports', () {
+      // One vocabulary for the scope across both messages, so the Settings
+      // summary and the command dialogs cannot describe it differently.
+      expect(
+        const EaBasketScopeConfigValues(includeManual: false, includeForeign: false).wireName,
+        'EA',
+      );
+      expect(
+        const EaBasketScopeConfigValues(includeManual: true, includeForeign: false).wireName,
+        'EA_MANUAL',
+      );
+      expect(
+        const EaBasketScopeConfigValues(includeManual: true, includeForeign: true).wireName,
+        'ALL',
+      );
+    });
+  });
+
+  group('EaConfigPayload globalBreakeven', () {
+    test('parses the threshold and its bounds', () {
+      final config = EaConfigPayload.fromJson(scopeFrame(thresholdMoney: 125.5))!;
+      expect(config.globalBreakevenEffective!.thresholdMoney, 125.5);
+      expect(config.isGlobalBreakevenSettable('thresholdMoney'), isTrue);
+      expect(config.globalBreakevenBounds['thresholdMoney']!.min, 0.01);
+    });
+
+    test('a non-positive threshold reads as not reported', () {
+      // 0 is not a meaningful "off" for this field -- it would arm the sweep
+      // permanently -- so the EA never sends one and a 0 means something is
+      // wrong, not that the feature is disabled.
+      final config = EaConfigPayload.fromJson(scopeFrame(thresholdMoney: 0))!;
+      expect(config.globalBreakevenEffective, isNull);
+    });
+
+    test('an older EA omitting the group leaves the threshold unreported', () {
+      final config = EaConfigPayload.fromJson(scopeFrame(withGlobalBreakeven: false))!;
+      expect(config.globalBreakevenEffective, isNull);
+    });
+  });
+
+  group('SetEaConfigPayload basketScope / globalBreakeven', () {
+    test('each group can be sent alone', () {
+      expect(
+        SetEaConfigPayload.basketScope(includeManual: true).toJson(),
+        {
+          'basketScope': {'includeManual': true},
+        },
+      );
+      expect(
+        SetEaConfigPayload.globalBreakeven(thresholdMoney: 25).toJson(),
+        {
+          'globalBreakeven': {'thresholdMoney': 25.0},
+        },
+      );
+    });
+
+    test('turning includeForeign ON sends includeManual true alongside it', () {
+      // The EA refuses foreign-without-manual and would drop the field,
+      // leaving the UI showing a state the EA never accepted.
+      final json = SetEaConfigPayload.basketScope(includeForeign: true).toJson();
+      expect(json['basketScope'], {'includeManual': true, 'includeForeign': true});
+    });
+
+    test('turning includeForeign OFF is sent exactly as asked -- narrowing needs no help', () {
+      final json = SetEaConfigPayload.basketScope(includeForeign: false).toJson();
+      expect(json['basketScope'], {'includeForeign': false});
+    });
+
+    test('a payload with neither group populated is empty', () {
+      // The schema puts minProperties: 1 on every group, so an all-null
+      // payload would be refused rather than treated as a no-op read.
+      expect(const SetEaConfigPayload().isEmpty, isTrue);
+      expect(SetEaConfigPayload.basketScope(includeManual: false).isEmpty, isFalse);
+      expect(SetEaConfigPayload.globalBreakeven(thresholdMoney: 1).isEmpty, isFalse);
+    });
+
+    test('both groups ride in one envelope under a single requestId', () {
+      final json = SetEaConfigPayload(
+        requestId: 'bscope-1',
+        basketScopeIncludeManual: true,
+        globalBreakevenThresholdMoney: 30,
+      ).toJson();
+      expect(json['requestId'], 'bscope-1');
+      expect(json['basketScope'], {'includeManual': true});
+      expect(json['globalBreakeven'], {'thresholdMoney': 30.0});
+      // And nothing else -- a scope edit must not smuggle rescue tuning along.
+      expect(json.containsKey('rescue'), isFalse);
+      expect(json.containsKey('killSwitch'), isFalse);
+      expect(json.containsKey('gridBreakeven'), isFalse);
     });
   });
 }
