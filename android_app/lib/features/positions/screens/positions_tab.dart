@@ -298,6 +298,24 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                   notifier.setSymbolBreakevenClose(symbol: symbol, enabled: armed),
               symbolBreakevenCloseStatus: (symbol) =>
                   state.basketStatus?.symbolBreakevenCloseFor(symbol),
+              symbolBreakevenIntent: state.symbolBreakevenIntent,
+              symbolBreakevenDefaults: state.eaConfig?.symbolBreakevenDefaults,
+              symbolInfoForSymbol: state.symbolInfoForSymbol,
+              // A PRICE distance, matching what the EA's own
+              // ComputeSymbolCloseBuffer reads from live bid/ask -- not the
+              // broker's integer SYMBOL_SPREAD, which some crypto/CFD symbols
+              // leave stuck at 0. Falls back to spreadPoints x point when no
+              // tick is cached, and to null when neither is available, which
+              // makes the preview show no figure rather than a wrong one.
+              spreadForSymbol: (symbol) {
+                final tick = state.tickForSymbol(symbol);
+                if (tick != null && tick.ask > 0 && tick.bid > 0) return tick.ask - tick.bid;
+                final info = state.symbolInfoForSymbol(symbol);
+                if (info != null && info.point > 0 && info.spreadPoints > 0) {
+                  return info.spreadPoints * info.point;
+                }
+                return null;
+              },
               onQuickAddAlert: flags.showAlerts
                   ? (side) => showAddAlertSheet(
                         context,

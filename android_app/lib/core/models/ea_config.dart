@@ -296,6 +296,53 @@ class EaGlobalBreakevenConfigValues {
   }
 }
 
+/// Mirrors the `symbolBreakevenDefaults` group of an EA_CONFIG broadcast: the
+/// three terms of Symbol Breakeven Auto-Close's trigger buffer
+/// (BasketManager.mqh's ComputeSymbolCloseBuffer, `max(flatFloor, spreadCost,
+/// pctCost)`).
+///
+/// These exist so the app can show what a symbol has to clear BEFORE it is
+/// armed. Until this group existed the figure appeared only after arming, as
+/// BASKET_STATUS's live buffer -- and [pctOfPrice] is the term that matters: at
+/// its 0.001 default the buffer is 0.10% of the symbol's notional, which on any
+/// sizeable basket dwarfs the [flatFloor] a trader would assume applies.
+///
+/// No effective/seed split, unlike every other group here: all three are
+/// compile/restart EA inputs with no SET_EA_CONFIG path, so there is no
+/// override for a seed to differ from.
+class EaSymbolBreakevenDefaults {
+  const EaSymbolBreakevenDefaults({
+    required this.flatFloor,
+    required this.spreadMult,
+    required this.pctOfPrice,
+  });
+
+  /// Account-currency floor the buffer never falls below.
+  final double flatFloor;
+
+  /// Multiplier on the live cost of crossing the spread across every leg.
+  final double spreadMult;
+
+  /// Fraction of each leg's own entry price -- 0.001 is 0.10%.
+  final double pctOfPrice;
+
+  static EaSymbolBreakevenDefaults? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final flatFloor = (json['flatFloor'] as num?)?.toDouble();
+    final spreadMult = (json['spreadMult'] as num?)?.toDouble();
+    final pctOfPrice = (json['pctOfPrice'] as num?)?.toDouble();
+    // All three are needed to reproduce the EA's max(); a partial group would
+    // let the app show a confidently wrong number, which is worse than showing
+    // none. Missing means "this EA build doesn't report them".
+    if (flatFloor == null || spreadMult == null || pctOfPrice == null) return null;
+    return EaSymbolBreakevenDefaults(
+      flatFloor: flatFloor,
+      spreadMult: spreadMult,
+      pctOfPrice: pctOfPrice,
+    );
+  }
+}
+
 class EaConfigPayload {
   const EaConfigPayload({
     required this.effective,
@@ -322,6 +369,7 @@ class EaConfigPayload {
     this.globalBreakevenSeed,
     this.globalBreakevenSettable = const [],
     this.globalBreakevenBounds = const {},
+    this.symbolBreakevenDefaults,
   });
 
   /// What the EA is running right now.
@@ -381,6 +429,12 @@ class EaConfigPayload {
   final Map<String, EaConfigBound> globalBreakevenBounds;
 
   bool isGlobalBreakevenSettable(String key) => globalBreakevenSettable.contains(key);
+
+  /// Symbol Breakeven Auto-Close's buffer terms. Null on an EA build that
+  /// predates the group, in which case the app must show no figure at all
+  /// rather than assume the compiled defaults -- see
+  /// [EaSymbolBreakevenDefaults].
+  final EaSymbolBreakevenDefaults? symbolBreakevenDefaults;
 
   /// How many rescues are running, so the UI can say what a change won't affect.
   final int activeRescues;
@@ -497,6 +551,15 @@ class EaConfigPayload {
       }
     }
 
+    final symbolBreakevenDefaultsGroup = json['symbolBreakevenDefaults'];
+    EaSymbolBreakevenDefaults? symbolBreakevenDefaults;
+    if (symbolBreakevenDefaultsGroup is Map) {
+      // `values`, not `effective`: nothing here is settable, so there is no
+      // seed to compare against. No bounds/settable parsed for the same reason
+      // -- the EA sends them empty on purpose.
+      symbolBreakevenDefaults = EaSymbolBreakevenDefaults.fromJson(symbolBreakevenDefaultsGroup['values']);
+    }
+
     return EaConfigPayload(
       effective: effective,
       seed: seed,
@@ -522,6 +585,7 @@ class EaConfigPayload {
       globalBreakevenSeed: globalBreakevenSeed,
       globalBreakevenSettable: globalBreakevenSettable,
       globalBreakevenBounds: globalBreakevenBounds,
+      symbolBreakevenDefaults: symbolBreakevenDefaults,
     );
   }
 }

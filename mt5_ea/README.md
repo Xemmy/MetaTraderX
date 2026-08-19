@@ -991,6 +991,30 @@ magic-number band.
   make one *impossible*. A gap in price large enough can still slip past it; nothing here promises
   otherwise, and the app's copy says so at the point of arming rather than only in this file.
 
+  **How big the buffer actually is.** At the default `InpSymbolBreakevenClosePctOfPrice = 0.001` the
+  third term is **0.10% of the symbol's notional**, and on any sizeable basket it is the term that
+  wins: 1.69 lots of BTCUSDm at 63,016.82, on a symbol where `moneyPerPrice = 1`, gives
+  `63,016.82 x 1.69 x 0.001 = $106.50`, not the `$2.00` `flatFloor` suggests. That is by design --
+  a scale-free floor has to scale -- but it means the trigger is nowhere near "a couple of dollars
+  above zero", and a basket showing `+$21.45` is not close to firing. The EA now reports all three
+  terms on `EA_CONFIG` as a read-only `symbolBreakevenDefaults` group so the app can show the real
+  figure *before* arming rather than only afterwards via `BASKET_STATUS`'s live `buffer`.
+
+  **This rule CLOSES; it never moves a stop loss.** `SymbolBreakevenCloseManager::Update` calls
+  `CloseAllPositionsForSymbol` and touches nothing else -- no `ModifySlTpAsync`, no stop rewrite of
+  any kind. In trading vernacular "breakeven" usually means "move the stop to entry", which this is
+  not; the features that do that are Global Basket Breakeven (`GlobalBreakevenManager`) and the Grid
+  Breakeven Lock (`GridBreakevenUpdate` in `StrategyXGrid.mqh`). The app's control is labelled
+  "Close at breakeven", verb first, for exactly this reason.
+
+  **Arming is not persisted.** `SymbolBreakevenCloseManager`'s slot array lives in RAM only -- there
+  is no `GlobalVariable`, file, or terminal-state write anywhere in `BasketManager.mqh`. A terminal
+  restart, an EA recompile or a reattach to the chart **silently disarms every symbol**, and the
+  100-symbol cap refuses a fresh arm with only an Experts-log line. Neither is broadcast. The app
+  compensates by recording what it asked for and comparing that against the EA's own reported arm
+  list, warning when the two disagree while positions on the symbol are still open (a normal
+  one-shot fire leaves none, which is what keeps the warning quiet in the ordinary case).
+
   **Invariant note.** The EA's standing rule is that a live tuning change may only ever *refuse* a
   future action, never *close* or *open* a position. `SET_SYMBOL_BREAKEVEN_CLOSE` closes -- but so
   does `SET_BASKET_TARGET`; both are explicitly-armed features, not tuning. What keeps the invariant

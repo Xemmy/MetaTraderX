@@ -192,6 +192,11 @@ class DashboardState {
   /// [AccountSnapshot.trailingOrderIds].
   Set<String> get trailingOrderIds => _selected.trailingOrderIds;
 
+  /// Symbols this app asked to arm Symbol Breakeven Auto-Close on -- what was
+  /// REQUESTED, not what the EA confirmed. See
+  /// [AccountSnapshot.symbolBreakevenIntent].
+  Set<String> get symbolBreakevenIntent => _selected.symbolBreakevenIntent;
+
   /// Dashboard Auto-Strategy toggle state for the currently selected
   /// account. See [AccountSnapshot.autoStrategyActive].
   bool get autoStrategyActive => _selected.autoStrategyActive;

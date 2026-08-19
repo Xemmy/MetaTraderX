@@ -1135,6 +1135,40 @@ export interface EaGlobalBreakevenConfigValues {
 }
 
 /**
+ * The account-level equity kill-switch's runtime state (BridgeEA.mq5's
+ * CheckEquityKillSwitch).
+ */
+export interface EaKillSwitchConfigValues {
+  /** Equity floor as a percent of peak equity. Clamped EA-side. */
+  maxDrawdownPercent: number;
+  /**
+   * Whether a trip freezes each owned position with an opposite-side hedge
+   * rather than closing it. Only honoured on a HEDGING-mode account.
+   */
+  preferHedgeOnTrip: boolean;
+}
+
+/**
+ * The three terms of Symbol Breakeven Auto-Close's trigger buffer
+ * (BasketManager.mqh's ComputeSymbolCloseBuffer, which returns
+ * `max(flatFloor, spreadCost, pctCost)`).
+ *
+ * Reported so the app can show what a symbol has to clear BEFORE it is armed.
+ * Until this group existed the figure appeared only after arming, via
+ * BASKET_STATUS's live buffer -- and `pctOfPrice` is the term that matters:
+ * at its 0.001 default the buffer is 0.1% of the symbol's notional, which on
+ * any sizeable basket dwarfs the `flatFloor` a trader would assume applies.
+ */
+export interface EaSymbolBreakevenDefaultsValues {
+  /** Account-currency floor the buffer never falls below. */
+  flatFloor: number;
+  /** Multiplier on the live cost of crossing the spread across every leg. */
+  spreadMult: number;
+  /** Fraction of each leg's own entry price, e.g. 0.001 for 0.10%. */
+  pctOfPrice: number;
+}
+
+/**
  * EA->bridge->app only (RescueHedge.mqh's SendEaConfig), not app-originated
  * -- not part of MessageType/payloadValidators, same as RescueStatusPayload.
  *
@@ -1157,6 +1191,16 @@ export interface EaConfigPayload {
      * Per-field clamp bounds, so the app validates against the EA's real
      * limits rather than a hardcoded copy that can drift out of step.
      */
+    bounds: Record<string, EaConfigBound>;
+  };
+  /**
+   * The account-level equity kill-switch, same effective/seed/settable/bounds
+   * shape as `rescue`. Optional for the same reason the groups below it are.
+   */
+  killSwitch?: {
+    effective: EaKillSwitchConfigValues;
+    seed: EaKillSwitchConfigValues;
+    settable: string[];
     bounds: Record<string, EaConfigBound>;
   };
   /**
@@ -1192,6 +1236,19 @@ export interface EaConfigPayload {
   globalBreakeven?: {
     effective: EaGlobalBreakevenConfigValues;
     seed: EaGlobalBreakevenConfigValues;
+    settable: string[];
+    bounds: Record<string, EaConfigBound>;
+  };
+  /**
+   * Symbol Breakeven Auto-Close's buffer terms. Deliberately NOT the
+   * effective/seed shape the groups above use: all three are compile/restart
+   * inputs with no SET_EA_CONFIG path, so there is no override for a seed to
+   * differ from. `settable` is always empty and `bounds` always {}, said
+   * explicitly rather than omitted so the app reads "reported, not settable"
+   * instead of having to infer it.
+   */
+  symbolBreakevenDefaults?: {
+    values: EaSymbolBreakevenDefaultsValues;
     settable: string[];
     bounds: Record<string, EaConfigBound>;
   };

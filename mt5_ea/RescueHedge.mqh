@@ -2134,18 +2134,37 @@ void SendEaConfig(const string requestId, const string notes)
       DoubleToString(g_globalBEThresholdMoneySeed, 2),
       globalBESettable, globalBEBounds);
 
+   // The three terms of Symbol Breakeven Auto-Close's trigger buffer
+   // (ComputeSymbolCloseBuffer in BasketManager.mqh). Reported so the app can
+   // show what a symbol would have to clear BEFORE it is armed, rather than
+   // only afterwards via BASKET_STATUS's live buffer -- pctOfPrice especially,
+   // since at its 0.001 default the buffer is 0.1% of the symbol's notional
+   // and dwarfs the flatFloor a trader would otherwise assume applies.
+   //
+   // Read-only and no `effective`/`seed` split: all three are compile/restart
+   // inputs with no SET_EA_CONFIG path, so there is nothing for a seed to
+   // differ from. An empty `settable` says exactly that to the app.
+   string symbolBEDefaultsJson = StringFormat(
+      "{\"values\":{\"flatFloor\":%s,\"spreadMult\":%s,\"pctOfPrice\":%s},"
+      "\"settable\":[],\"bounds\":{}}",
+      DoubleToString(InpSymbolBreakevenCloseFlatFloor, 2),
+      DoubleToString(InpSymbolBreakevenCloseSpreadMult, 2),
+      DoubleToString(InpSymbolBreakevenClosePctOfPrice, 6));
+
    string payload = StringFormat(
       "{\"rescue\":{\"effective\":%s,\"seed\":%s,\"settable\":%s,\"bounds\":%s},"
       "\"killSwitch\":%s,"
       "\"gridBreakeven\":%s,"
       "\"basketScope\":%s,"
       "\"globalBreakeven\":%s,"
+      "\"symbolBreakevenDefaults\":%s,"
       "\"activeRescues\":%d,\"persisted\":false%s%s,\"timestamp\":%d}",
       BuildEaRescueConfigJson(false), BuildEaRescueConfigJson(true), settable, bounds,
       killSwitchJson,
       gridBreakevenJson,
       basketScopeJson,
       globalBreakevenJson,
+      symbolBEDefaultsJson,
       CountActiveRescues(), requestIdField, notesField, EpochMillis());
 
    SendLine(BuildEnvelope("EA_CONFIG", payload));

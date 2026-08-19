@@ -45,6 +45,7 @@ import '../../../core/network/connection_status.dart';
 import '../../../core/network/websocket_service.dart';
 import '../../../core/security/nonce_generator.dart';
 import '../../../core/utils/assistant_context.dart';
+import '../../../core/utils/symbol_breakeven_calculator.dart';
 import '../../../core/utils/wire_labels.dart';
 import '../../assistant/state/assistant_turn.dart';
 import 'dashboard_state.dart';
@@ -417,25 +418,47 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// Reading the EA's own broadcast instead means the display can never go
   /// stale that way, at the cost of a brief lag (one BASKET_STATUS interval,
   /// well under a second) before the UI reflects a fresh arm/disarm.
+  ///
+  /// What IS recorded locally is the request itself, in
+  /// [AccountSnapshot.symbolBreakevenIntent]. That does not make the switch
+  /// optimistic -- it still reads the EA's broadcast -- it only preserves what
+  /// was asked for, so the UI can name a DISAGREEMENT between the two. The EA
+  /// keeps its arm list in RAM alone, so an EA restart disarms every symbol
+  /// with nothing but an absence to show for it; without this set that is
+  /// indistinguishable from never having armed.
   bool setSymbolBreakevenClose({
     required String symbol,
     required bool enabled,
     double? flatFloor,
     double? spreadMult,
     double? pctOfPrice,
-  }) =>
-      _sendOrReportDisconnected(
-        () => _webSocketService.sendSetSymbolBreakevenClose(
-          SetSymbolBreakevenClosePayload(
-            symbol: symbol,
-            enabled: enabled,
-            flatFloor: flatFloor,
-            spreadMult: spreadMult,
-            pctOfPrice: pctOfPrice,
-          ).toJson(),
-          accountId: state.selectedAccountId,
-        ),
-      );
+  }) {
+    final accountId = state.selectedAccountId;
+    final sent = _sendOrReportDisconnected(
+      () => _webSocketService.sendSetSymbolBreakevenClose(
+        SetSymbolBreakevenClosePayload(
+          symbol: symbol,
+          enabled: enabled,
+          flatFloor: flatFloor,
+          spreadMult: spreadMult,
+          pctOfPrice: pctOfPrice,
+        ).toJson(),
+        accountId: accountId,
+      ),
+    );
+    if (sent && accountId != null) {
+      _updateAccount(accountId, (s) {
+        final intent = Set<String>.of(s.symbolBreakevenIntent);
+        if (enabled) {
+          intent.add(symbol);
+        } else {
+          intent.remove(symbol);
+        }
+        return s.copyWith(symbolBreakevenIntent: intent);
+      });
+    }
+    return sent;
+  }
 
   /// One-shot: partially closes [percent] of every open position's volume.
   bool scaleOut(double percent) => _sendOrReportDisconnected(
@@ -1244,9 +1267,24 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.basketStatus:
         final basketStatus = BasketStatusPayload.fromJson(payload);
         final basketAccountId = _resolveAccountId(accountId);
+        // A symbol drops out of the intent set once the EA is not arming it
+        // AND it has nothing open -- the one-shot rule having fired (or the
+        // trader having closed the symbol by hand). Left in, a stale entry
+        // would greet the NEXT trade on that symbol with a warning about an
+        // arm from a basket that is already finished.
+        final armedSymbols = {for (final s in basketStatus.symbolBreakevenClose) s.symbol};
+        final symbolsWithPositions = {for (final p in basketStatus.positions) p.symbol};
         _updateAccount(
           basketAccountId,
-          (s) => s.copyWith(basketStatus: basketStatus, globalBreakevenEnabled: basketStatus.breakevenEnabled),
+          (s) => s.copyWith(
+            basketStatus: basketStatus,
+            globalBreakevenEnabled: basketStatus.breakevenEnabled,
+            symbolBreakevenIntent: pruneSymbolBreakevenIntent(
+              intent: s.symbolBreakevenIntent,
+              eaArmedSymbols: armedSymbols,
+              symbolsWithPositions: symbolsWithPositions,
+            ),
+          ),
         );
         // An EA has spoken, so this value is confirmed rather than assumed.
         _automationRevert = null;

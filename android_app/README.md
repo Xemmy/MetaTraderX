@@ -608,15 +608,45 @@ release key instead -- out of scope while distributing via GitHub Releases.
   The tune icon on each side opens the shared SL/TP sheet scoped to that side, sending
   `MODIFY_SL_TP` with `applyToAll` plus the new `direction` field. Hand-opened positions get no such
   control — every EA write path refuses them, so offering it would promise a refusal.
-- **Symbol Breakeven Auto-Close** (`SET_SYMBOL_BREAKEVEN_CLOSE`, see `mt5_ea/README.md` for the
+- **"Close at breakeven"** (`SET_SYMBOL_BREAKEVEN_CLOSE`, see `mt5_ea/README.md` for the
   buffer's shape) sits below both sides of a symbol in the same "Average entry per pair" card, since
   that is where the average and its distance already are. A switch arms the EA's
   `SymbolBreakevenCloseManager` for that symbol only; when armed, it closes every position on that
-  symbol the moment their combined floating profit clears a buffer above zero, not the instant it
+  symbol the moment their combined profit clears a buffer above zero, not the instant it
   crosses zero. The info icon spells out why the buffer exists (price moves between checks, closing
   fills one leg at a time, closing-side commission is not always fully accrued) and says plainly that
   this makes a loss on the close **unlikely and bounded, not guaranteed**. v1 arms with the EA's own
   configured buffer settings only — there is no per-arm override field here yet.
+
+  It was called "Breakeven auto-close" until a trader read that as "move my stop to entry", watched a
+  basket sit in profit, and reported the feature broken. It never moved a stop and never will:
+  `SymbolBreakevenCloseManager::Update` calls `CloseAllPositionsForSymbol` and nothing else. Three
+  things changed as a result, all of them about saying what it does rather than changing what it does:
+
+  - **The label leads with the verb** — "Close at breakeven" — and the info text opens with "This
+    CLOSES every {symbol} position — it does not move your stop loss", then points at the two features
+    that *do* move stops: Global Basket Breakeven (Positions → Basket Control) and, for grid legs,
+    Settings → EA Tuning → Grid Breakeven Lock.
+  - **The trigger figure is shown before arming**, not only after. The line under the switch reads
+    `Not armed — would close at ≈ 106.50 · net 21.45`, computed by `symbolCloseBufferPreview` in
+    `core/utils/symbol_breakeven_calculator.dart` from the legs' own entry/volume, the symbol's
+    tick meta, the live `ask - bid`, and the EA's three buffer terms — reported read-only on
+    `EA_CONFIG` as `symbolBreakevenDefaults`. At the EA's default the buffer is 0.1% of notional,
+    which on a real position is two orders of magnitude above the `$2.00` flat floor the old copy
+    implied. If the EA build doesn't report those terms, or the symbol's tick meta hasn't streamed,
+    **no figure is shown** — a qualitative note takes its place. The preview deliberately does not
+    fall back to `symbolCloseBuffer`'s own flatFloor default, because printing the smallest of the
+    three terms as "the threshold" is the exact misreading it exists to correct.
+  - **An arm the EA isn't running is named.** The EA keeps its arm table in RAM with no persistence,
+    so a restart disarms every symbol and a full table refuses new arms — both leaving nothing behind
+    but an absence. `AccountSnapshot.symbolBreakevenIntent` records what the app *asked for* (this
+    does **not** make the switch optimistic; it still reads the EA's broadcast) so the disagreement
+    can be reported: intent armed, EA not armed, and positions still open ⇒ an amber notice with a
+    one-tap Re-arm. That third clause is the discriminator — a normal one-shot fire closes the
+    symbol's positions, so nothing is left to warn about, and the intent entry is pruned on the next
+    `BASKET_STATUS`. It deliberately does **not** auto-re-arm: this rule closes positions, and
+    silently resuming it after a restart while nobody is watching is the destructive assumption
+    `CLAUDE.md` warns against.
 
   Unlike the Basket Target/Trail/Time Exit switches below, this one is **not optimistic**: it does not
   mirror "armed" into local state on send. Because this is a one-shot rule that can fire on its own,

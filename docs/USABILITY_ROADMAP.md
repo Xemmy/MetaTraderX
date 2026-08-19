@@ -28,6 +28,7 @@
 > | 20 — Total SL/TP exposure per position group (open vs. open+pending) | **done** | see below |
 > | 21 — Grid Breakeven Lock + a real trailing-stop off switch | **done** | see below |
 > | 22 — Raise grid-levels ceiling to 500 (widen magic-number encoding) | **done** | see below |
+> | 23 — Make "Breakeven auto-close" honest: name, threshold, arm state | **done** | see below |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **884 Flutter tests, 481 bridge tests**, `flutter analyze` clean,
@@ -1160,6 +1161,72 @@ path that produced the rejection; manual entry already accepts up to the new cei
 
 **EA change: needs a recompile and redeploy to the live VPS before it takes effect.** Until then the
 terminal keeps rejecting anything above 10 levels.
+
+---
+
+## Phase 23 — Make "Breakeven auto-close" honest: name, threshold, arm state (EA + bridge + app) — **done**
+
+Trader report: *"Breakeven auto-close, seems it didn't work because my trade was in profit and it
+didn't move the sl or anything."* Investigated against source. The feature was not broken; three
+defects made that outcome inevitable, and all three were about what the app SAYS, not what the EA
+does. No trading logic changed.
+
+1. **The name said the opposite of what it does.** `SymbolBreakevenCloseManager::Update`
+   (`BasketManager.mqh:778-795`) calls `CloseAllPositionsForSymbol` and never touches a stop loss —
+   but in trading vernacular "breakeven" overwhelmingly means *move the stop to entry*. The (i) help
+   text was already correct; the label a trader reads without opening it was not. Renamed to
+   **"Close at breakeven"** (verb first) and the help text now opens with "This CLOSES every {symbol}
+   position — it does not move your stop loss", then points at the two features that do move stops:
+   Global Basket Breakeven and the Grid Breakeven Lock. Neither was discoverable from here before.
+
+2. **The trigger was invisible until after arming, and far larger than "a buffer above zero"
+   implies.** `ComputeSymbolCloseBuffer` returns `max(flatFloor, spreadCost, pctCost)` where
+   `pctCost` is **0.1% of notional** at the `pctOfPrice = 0.001` default. For this trader's basket
+   (1.69 lots @ 63,016.82, `moneyPerPrice = 1`) that is **$106.50**, not the `$2.00` `flatFloor`
+   suggests. They were ~$85 short with no way to know. Now shown BEFORE arming:
+   `Not armed — would close at ≈ 106.50 · net 21.45`, via a new `symbolCloseBufferPreview` wrapper
+   around the existing `symbolCloseBuffer` mirror (unchanged — its doc comment already anticipated
+   this use). The three buffer terms are the EA's own inputs, so the EA now reports them read-only on
+   `EA_CONFIG` as `symbolBreakevenDefaults` (`{values, settable: [], bounds: {}}` — no
+   effective/seed split, since they are compile/restart-only and have no override to differ from).
+   **The preview returns null, showing no figure, whenever any input is missing** — deliberately
+   unlike `symbolCloseBuffer` itself, whose flatFloor fallback is right inside the EA but here would
+   print the smallest of the three terms as the threshold, which is the precise misreading this
+   exists to correct.
+
+3. **"It didn't arm" was silent.** The switch reads `status != null` from the EA's own broadcast —
+   authoritative and correctly non-optimistic — but nothing explained a *disagreement*. Arming is
+   in-memory only (no persistence anywhere in `BasketManager.mqh`), so any EA restart silently
+   disarms every symbol, and the 100-symbol cap rejects with only an Experts-log line. Added
+   `AccountSnapshot.symbolBreakevenIntent`, recording what was ASKED FOR — this does **not** make the
+   switch optimistic — so the two can be compared. Warns when **intent armed AND EA not armed AND the
+   symbol still has open positions**; that third clause is the discriminator that keeps the normal
+   one-shot path quiet, since a fired rule leaves nothing open. Stale entries are pruned on the next
+   `BASKET_STATUS`. One-tap re-arm, **deliberately not auto-re-arming**: this rule closes positions,
+   and silently resuming it after a restart while nobody is watching is exactly the destructive
+   assumption `CLAUDE.md` warns against.
+
+**Confirmed and load-bearing:** the app sends only `{symbol, enabled}` (no overrides passed from the
+UI), so every *validation* rejection branch in `HandleSetSymbolBreakevenClose` is unreachable from
+the app — the only reachable failures are the symbol cap and a restart. That is why (3) needed **no
+new wire message**; comparing intent against EA-reported state covers both, and a test pins the
+payload shape so it stays true.
+
+`deskcheck.py`'s three known false positives only (baseline-compared against `HEAD`, byte-identical);
+`flutter analyze` clean; **505 bridge tests**; **+38 Flutter tests** across a widget-free
+`symbol_breakeven_intent_test.dart` (notifier layer), an extended
+`symbol_breakeven_calculator_test.dart` (including the trader's real numbers), and the reworked
+`pair_averages_section_test.dart`. Local full-suite failures were baseline-compared against `HEAD`
+and are identical — the 8 files affected by the Flutter 3.47 vs CI 3.35.5 `ListTile` assertion, none
+of them touched here.
+
+Also fixed in passing: `vps_bridge/src/schemas/types.ts`'s `EaConfigPayload` was missing the
+`killSwitch` group entirely, though the EA emits it and the app parses it — the same inert-but-
+misleading drift already fixed once on `SetEaConfigPayload`.
+
+**EA change (the `EA_CONFIG` defaults report): needs a recompile and redeploy.** Everything else is
+app-only. Until the EA is updated the preview degrades to its qualitative note, so nothing shows a
+wrong number in the meantime.
 
 ---
 

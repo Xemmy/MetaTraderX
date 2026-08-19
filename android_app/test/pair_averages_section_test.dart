@@ -1,5 +1,7 @@
 import 'package:android_app/core/models/basket_status.dart';
+import 'package:android_app/core/models/ea_config.dart';
 import 'package:android_app/core/models/execute_order.dart';
+import 'package:android_app/core/models/symbol_info.dart';
 import 'package:android_app/features/positions/widgets/pair_averages_section.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,6 +39,10 @@ void main() {
     void Function(String, OrderSide)? onModifySide,
     void Function(String, bool)? onSetSymbolBreakevenClose,
     SymbolBreakevenCloseStatus? Function(String)? symbolBreakevenCloseStatus,
+    Set<String> symbolBreakevenIntent = const {},
+    EaSymbolBreakevenDefaults? symbolBreakevenDefaults,
+    SymbolInfo? Function(String)? symbolInfoForSymbol,
+    double? Function(String)? spreadForSymbol,
   }) async {
     await tester.binding.setSurfaceSize(const Size(900, 1600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -49,12 +55,31 @@ void main() {
             onModifySide: onModifySide,
             onSetSymbolBreakevenClose: onSetSymbolBreakevenClose,
             symbolBreakevenCloseStatus: symbolBreakevenCloseStatus,
+            symbolBreakevenIntent: symbolBreakevenIntent,
+            symbolBreakevenDefaults: symbolBreakevenDefaults,
+            symbolInfoForSymbol: symbolInfoForSymbol,
+            spreadForSymbol: spreadForSymbol,
           ),
         ),
       ),
     ));
     await tester.pumpAndSettle();
   }
+
+  /// tickValue/tickSize = 1 money per price unit, matching the BTCUSDm case
+  /// the arm-time preview was built for.
+  SymbolInfo unitTickSymbol(String name) => SymbolInfo(
+        name: name,
+        digits: 2,
+        point: 0.01,
+        tickValue: 0.01,
+        tickSize: 0.01,
+        volumeMin: 0.01,
+        volumeMax: 100,
+        volumeStep: 0.01,
+        spreadPoints: 1200,
+        contractSize: 1,
+      );
 
   testWidgets('shows the lot-weighted average, not the plain mean', (tester) async {
     await pump(tester, [
@@ -180,12 +205,12 @@ void main() {
     expect(find.byType(Card), findsNothing);
   });
 
-  group('symbol breakeven auto-close control', () {
+  group('close-at-breakeven control', () {
     testWidgets('hidden when no handler is given', (tester) async {
       await pump(tester, [
         leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0),
       ]);
-      expect(find.text('Breakeven auto-close'), findsNothing);
+      expect(find.text('Close at breakeven'), findsNothing);
     });
 
     testWidgets('shown once per symbol, not once per side', (tester) async {
@@ -197,7 +222,7 @@ void main() {
         ],
         onSetSymbolBreakevenClose: (_, __) {},
       );
-      expect(find.text('Breakeven auto-close'), findsOneWidget);
+      expect(find.text('Close at breakeven'), findsOneWidget);
     });
 
     testWidgets('reports not armed and toggling it on names the symbol', (tester) async {
@@ -208,12 +233,111 @@ void main() {
         onSetSymbolBreakevenClose: (symbol, enabled) => armed.add((symbol, enabled)),
       );
 
-      expect(find.text('Not armed'), findsOneWidget);
+      expect(find.textContaining('Not armed'), findsOneWidget);
 
       await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
 
       expect(armed, [('XAUUSD', true)]);
+    });
+
+    testWidgets('shows the trigger figure BEFORE arming, from the EA-reported defaults', (tester) async {
+      // The trader's real basket: 1.69 lots at 63,016.82 on a unit-tick
+      // symbol. pctCost = 63016.82*1.69*0.001 = 106.4984 -- two orders of
+      // magnitude above the $2.00 flatFloor the old copy implied.
+      await pump(
+        tester,
+        [leg(symbol: 'BTCUSDm', direction: 'BUY', volume: 1.69, openPrice: 63016.82, floatingPnl: 21.45)],
+        onSetSymbolBreakevenClose: (_, __) {},
+        symbolBreakevenDefaults: const EaSymbolBreakevenDefaults(
+          flatFloor: 2.0,
+          spreadMult: 3.0,
+          pctOfPrice: 0.001,
+        ),
+        symbolInfoForSymbol: unitTickSymbol,
+        spreadForSymbol: (_) => 12.0,
+      );
+
+      expect(find.textContaining('would close at ≈ 106.50'), findsOneWidget);
+      expect(find.textContaining('net 21.45'), findsOneWidget);
+    });
+
+    testWidgets('shows NO figure when the EA build does not report its buffer settings', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'BTCUSDm', direction: 'BUY', volume: 1.69, openPrice: 63016.82, floatingPnl: 21.45)],
+        onSetSymbolBreakevenClose: (_, __) {},
+        symbolInfoForSymbol: unitTickSymbol,
+        spreadForSymbol: (_) => 12.0,
+      );
+
+      expect(find.textContaining('would close at'), findsNothing);
+      expect(find.textContaining('scales with position size'), findsOneWidget);
+    });
+
+    testWidgets('shows NO figure when the symbol tick meta has not streamed', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'BTCUSDm', direction: 'BUY', volume: 1.69, openPrice: 63016.82)],
+        onSetSymbolBreakevenClose: (_, __) {},
+        symbolBreakevenDefaults: const EaSymbolBreakevenDefaults(
+          flatFloor: 2.0,
+          spreadMult: 3.0,
+          pctOfPrice: 0.001,
+        ),
+        spreadForSymbol: (_) => 12.0,
+      );
+
+      expect(find.textContaining('would close at'), findsNothing);
+      expect(find.textContaining('scales with position size'), findsOneWidget);
+    });
+
+    testWidgets('warns when the app armed it but the EA is not running it', (tester) async {
+      final armed = <(String, bool)>[];
+      await pump(
+        tester,
+        [leg(symbol: 'BTCUSDm', direction: 'BUY', volume: 1.69, openPrice: 63016.82)],
+        onSetSymbolBreakevenClose: (symbol, enabled) => armed.add((symbol, enabled)),
+        symbolBreakevenIntent: const {'BTCUSDm'},
+      );
+
+      expect(find.textContaining('the EA is not running it'), findsOneWidget);
+
+      // One tap re-arms -- deliberately manual, since this rule CLOSES
+      // positions and a silent auto-re-arm after a restart would act while
+      // nobody is watching.
+      await tester.tap(find.text('Re-arm'));
+      await tester.pumpAndSettle();
+      expect(armed, [('BTCUSDm', true)]);
+    });
+
+    testWidgets('does not warn while the EA is running the arm', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'BTCUSDm', direction: 'BUY', volume: 1.69, openPrice: 63016.82)],
+        onSetSymbolBreakevenClose: (_, __) {},
+        symbolBreakevenIntent: const {'BTCUSDm'},
+        symbolBreakevenCloseStatus: (symbol) => const SymbolBreakevenCloseStatus(
+          symbol: 'BTCUSDm',
+          flatFloor: 2.0,
+          spreadMult: 3.0,
+          pctOfPrice: 0.001,
+          net: 21.45,
+          buffer: 106.50,
+        ),
+      );
+
+      expect(find.textContaining('the EA is not running it'), findsNothing);
+    });
+
+    testWidgets('does not warn for a symbol nothing was asked for', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'BTCUSDm', direction: 'BUY', volume: 1.69, openPrice: 63016.82)],
+        onSetSymbolBreakevenClose: (_, __) {},
+      );
+
+      expect(find.textContaining('the EA is not running it'), findsNothing);
     });
 
     testWidgets('reads armed status, net and distance live rather than from the toggle', (tester) async {
@@ -235,7 +359,8 @@ void main() {
 
       final switchWidget = tester.widget<Switch>(find.byType(Switch));
       expect(switchWidget.value, isTrue);
-      expect(find.textContaining('Net 3.50'), findsOneWidget);
+      expect(find.textContaining('Closes at 5.00'), findsOneWidget);
+      expect(find.textContaining('net 3.50'), findsOneWidget);
       expect(find.textContaining('1.50 to go'), findsOneWidget);
     });
   });

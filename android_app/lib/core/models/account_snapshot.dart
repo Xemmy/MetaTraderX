@@ -53,6 +53,7 @@ class AccountSnapshot {
     this.runnerIsolationOrderIds = const {},
     this.letItRunOrderIds = const {},
     this.trailingOrderIds = const {},
+    this.symbolBreakevenIntent = const {},
     this.emergencyHalt,
     this.pendingDeploys = const {},
     this.blockedActions = const [],
@@ -231,6 +232,22 @@ class AccountSnapshot {
   /// could not turn the trail off at all.
   final Set<String> trailingOrderIds;
 
+  /// Symbols this app last asked to arm Symbol Breakeven Auto-Close on.
+  ///
+  /// NOT a mirror of the armed state -- that is read live from the EA's own
+  /// BASKET_STATUS and stays the only thing the switch reflects. This set
+  /// records only what was ASKED FOR, so the two can be COMPARED: the EA holds
+  /// its arm list in RAM with no persistence, so a restart silently disarms
+  /// every symbol, and a full arm table rejects with only an Experts-log line.
+  /// Without a record of the request, both look identical to never having
+  /// armed at all.
+  ///
+  /// A disagreement is only worth reporting while the symbol still has open
+  /// positions: the rule is one-shot, so a normal fire leaves the symbol flat
+  /// and the EA rightly stops reporting it. See the Positions tab's
+  /// "you armed this, the EA is not running it" warning.
+  final Set<String> symbolBreakevenIntent;
+
   /// Phase RISK Safety Lockout: set once the EA's local hard equity
   /// kill-switch has fired for this account, and cleared only by the EA's
   /// SAFETY_LOCKOUT_CLEARED confirmation (see
@@ -350,6 +367,7 @@ class AccountSnapshot {
     Set<String>? runnerIsolationOrderIds,
     Set<String>? letItRunOrderIds,
     Set<String>? trailingOrderIds,
+    Set<String>? symbolBreakevenIntent,
     Object? emergencyHalt = _unset,
     Map<String, PendingDeploy>? pendingDeploys,
     List<BlockedAction>? blockedActions,
@@ -396,6 +414,7 @@ class AccountSnapshot {
       runnerIsolationOrderIds: runnerIsolationOrderIds ?? this.runnerIsolationOrderIds,
       letItRunOrderIds: letItRunOrderIds ?? this.letItRunOrderIds,
       trailingOrderIds: trailingOrderIds ?? this.trailingOrderIds,
+      symbolBreakevenIntent: symbolBreakevenIntent ?? this.symbolBreakevenIntent,
       emergencyHalt: identical(emergencyHalt, _unset) ? this.emergencyHalt : emergencyHalt as EmergencyHaltStatus?,
       pendingDeploys: pendingDeploys ?? this.pendingDeploys,
       blockedActions: blockedActions ?? this.blockedActions,
