@@ -143,6 +143,30 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 /**
+ * Pulls `killSwitch.effective.maxDrawdownPercent` out of a cached EA_CONFIG
+ * payload (`WsServer.lastEaConfigByAccount`'s raw, `unknown`-typed value,
+ * shaped like `EaConfigPayload` from `../schemas/types`) -- the EA's own
+ * LIVE equity kill-switch ceiling for one account.
+ *
+ * A standalone module-level function rather than a class method so it can
+ * be unit-tested directly against a plain JSON fixture, without
+ * constructing a real `WsServer` (this codebase deliberately never does
+ * that in tests -- see tcpBridge.mockMt5.test.ts's fake harness).
+ *
+ * Returns undefined on anything missing or non-numeric: no EA_CONFIG cached
+ * yet for this account, an EA build old enough to omit the `killSwitch`
+ * group, or a malformed cache entry. The caller falls back to the static
+ * `config.risk.maxAccountDrawdownPercent` default in that case, exactly as
+ * it did before `maxAccountDrawdownPercentOverride` existed.
+ */
+export function extractLiveMaxDrawdownPercent(cachedEaConfig: unknown): number | undefined {
+  const killSwitch = asRecord(asRecord(cachedEaConfig)?.killSwitch);
+  const effective = asRecord(killSwitch?.effective);
+  const value = effective?.maxDrawdownPercent;
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/**
  * Trader-readable detail for an INVALID_ENVELOPE/INVALID_PAYLOAD rejection.
  * `errors` are ajv's own instancePath-keyed messages (e.g. "/payload/volume
  * must be >= 0.01") -- genuinely useful for tracking down which field is
@@ -1413,6 +1437,9 @@ export class WsRelayServer {
       accountBalance: resolvedAccountId ? this.lastBalanceByAccount.get(resolvedAccountId) : accountBalance,
       floatingPnl: resolvedAccountId ? this.lastFloatingPnlByAccount.get(resolvedAccountId) : undefined,
       realizedLossLast24h: resolvedAccountId ? this.dailyLossTracker.getRealizedLossLast24h(resolvedAccountId) : 0,
+      maxAccountDrawdownPercentOverride: resolvedAccountId
+        ? extractLiveMaxDrawdownPercent(this.lastEaConfigByAccount.get(resolvedAccountId))
+        : undefined,
     });
 
     if (socket.readyState === WebSocket.OPEN) {

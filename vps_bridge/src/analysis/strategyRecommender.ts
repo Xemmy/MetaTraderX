@@ -12,6 +12,20 @@ export interface StrategyRecommendationInput {
   floatingPnl?: number;
   /** Trailing-24h realized loss for the account as a positive number, 0 if none (DailyRealizedLossTracker). */
   realizedLossLast24h?: number;
+  /**
+   * The EA's own LIVE equity kill-switch ceiling for this account, if known --
+   * wsServer.ts's lastEaConfigByAccount, i.e. the most recent EA_CONFIG's
+   * `killSwitch.effective.maxDrawdownPercent`. This is the number that
+   * actually trips the kill-switch, and can differ from
+   * `config.risk.maxAccountDrawdownPercent` the instant a trader changes it
+   * via Settings -> EA Tuning -> Kill Switch (SET_EA_CONFIG), since that
+   * write only ever reaches the EA -- nothing on the bridge used to consult
+   * it. When present and sane, this OVERRIDES the static config default so
+   * the advisory risk budget stays in step with what will actually trip;
+   * undefined (no EA_CONFIG cached yet for this account) falls back to the
+   * config default exactly as before.
+   */
+  maxAccountDrawdownPercentOverride?: number;
   /** Injectable clock, for deterministic staleness assertions in tests. */
   nowMs?: number;
 }
@@ -57,9 +71,15 @@ export function recommendStrategy({
   accountBalance,
   floatingPnl,
   realizedLossLast24h,
+  maxAccountDrawdownPercentOverride,
   nowMs = Date.now(),
 }: StrategyRecommendationInput): RegimeSnapshotPayload {
-  const risk = computeRiskBudget({ accountBalance, floatingPnl, realizedLossLast24h });
+  const risk = computeRiskBudget({
+    accountBalance,
+    floatingPnl,
+    realizedLossLast24h,
+    maxAccountDrawdownPercentOverride,
+  });
 
   // The EA only ever reports on its own attached chart symbol, so a request
   // for anything else legitimately has no data -- treat it exactly like
@@ -171,13 +191,29 @@ function buildMessage({
  * risk/gridRiskGuard.ts takes): the suggestion falls back to the smaller of
  * the two configured ceilings rather than blocking the trader on missing
  * ACCOUNT_INFO.
+ *
+ * The ceiling itself prefers `maxAccountDrawdownPercentOverride` -- the EA's
+ * own live kill-switch value -- over the static `config.risk` default when
+ * the caller has one (see StrategyRecommendationInput's doc comment on that
+ * field for why). Anything not a sane positive number is ignored and falls
+ * back to the config default, the same fail-open stance as the rest of this
+ * function.
  */
 function computeRiskBudget({
   accountBalance,
   floatingPnl,
   realizedLossLast24h,
-}: Pick<StrategyRecommendationInput, "accountBalance" | "floatingPnl" | "realizedLossLast24h">): RegimeSnapshotRiskBudget {
-  const maxAccountDrawdownPercent = config.risk.maxAccountDrawdownPercent;
+  maxAccountDrawdownPercentOverride,
+}: Pick<
+  StrategyRecommendationInput,
+  "accountBalance" | "floatingPnl" | "realizedLossLast24h" | "maxAccountDrawdownPercentOverride"
+>): RegimeSnapshotRiskBudget {
+  const maxAccountDrawdownPercent =
+    maxAccountDrawdownPercentOverride !== undefined &&
+    Number.isFinite(maxAccountDrawdownPercentOverride) &&
+    maxAccountDrawdownPercentOverride > 0
+      ? maxAccountDrawdownPercentOverride
+      : config.risk.maxAccountDrawdownPercent;
   const gridCap = config.risk.maxGridRiskPercent;
 
   if (accountBalance === undefined || !Number.isFinite(accountBalance) || accountBalance <= 0) {

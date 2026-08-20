@@ -29,6 +29,7 @@
 > | 21 — Grid Breakeven Lock + a real trailing-stop off switch | **done** | see below |
 > | 22 — Raise grid-levels ceiling to 500 (widen magic-number encoding) | **done** | see below |
 > | 23 — Make "Breakeven auto-close" honest: name, threshold, arm state | **done** | see below |
+> | 24 — Track the EA's live drawdown ceiling on the risk budget, not a static setting | **done** | see below |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **884 Flutter tests, 481 bridge tests**, `flutter analyze` clean,
@@ -1227,6 +1228,73 @@ misleading drift already fixed once on `SetEaConfigPayload`.
 **EA change (the `EA_CONFIG` defaults report): needs a recompile and redeploy.** Everything else is
 app-only. Until the EA is updated the preview degrades to its qualitative note, so nothing shows a
 wrong number in the meantime.
+
+---
+
+## Phase 24 — Track the EA's live drawdown ceiling on the risk budget, not a static setting (bridge only) — **done**
+
+Trader report: *"Drawdown in dashboard and other places is still 10% and not up to date."* They
+had changed the account's max-drawdown ceiling from Settings → EA Tuning → Kill Switch, and the
+chart screen's "SAFETY: n% MAX DRAWDOWN" badge updated correctly — but the Dashboard drawdown ring,
+its "used x% of y%" nudge, the Execution tab's "Drawdown Left" badge, the recommendation card's
+drawdown chip, and the AI Assistant's own risk numbers all kept showing the old value.
+
+Not a caching bug — two genuinely independent numbers this codebase had never wired together:
+
+1. **The EA's own live ceiling** — `g_maxDrawdownPercent` (`mt5_ea/BridgeEA.mq5`), settable at
+   runtime via `SET_EA_CONFIG`'s `killSwitch.maxDrawdownPercent` (`KillSwitchTuningSection`,
+   `android_app/lib/features/settings/widgets/ea_tuning_section.dart`), reported back on every
+   `EA_CONFIG` as `killSwitch.effective.maxDrawdownPercent`. The number that actually trips the
+   kill-switch.
+2. **The bridge's own static config** — `config.risk.maxAccountDrawdownPercent`
+   (`vps_bridge/src/config.ts`, env var `MAX_ACCOUNT_DRAWDOWN_PERCENT`, default 20), read once at
+   process start and never touched again. `strategyRecommender.ts`'s `computeRiskBudget()` used
+   only this to build the `risk` block riding on every `REGIME_SNAPSHOT`.
+
+Only `smart_analysis_panel.dart`'s SAFETY badge read source (1) (it goes straight off
+`eaConfig.killSwitchEffective`, never through `REGIME_SNAPSHOT`). Every other drawdown-percent
+display in the app read `strategyRecommendation.risk`, i.e. source (2) — confirmed there was **no
+code path at all** letting a `SET_EA_CONFIG` reach `computeRiskBudget()`.
+`vps_bridge/.env.example`'s own comment already named this a manual "keep it in step by hand"
+burden; this phase makes the syncing automatic instead.
+
+**Fix, bridge-side only, single point of truth.** The bridge already caches every account's latest
+`EA_CONFIG` for replay (`wsServer.ts`'s `lastEaConfigByAccount`). A new standalone function,
+`extractLiveMaxDrawdownPercent(cachedEaConfig: unknown)`, pulls
+`killSwitch.effective.maxDrawdownPercent` out of that cache defensively (missing/non-numeric ->
+`undefined`) — module-level rather than a class method specifically so it's unit-testable against
+plain JSON fixtures without constructing a real `WsServer`, matching this codebase's existing
+stance that a full `WsServer` is never spun up in tests. `sendRegimeSnapshot` passes the result
+into `recommendStrategy` as a new `maxAccountDrawdownPercentOverride`, which `computeRiskBudget`
+prefers over the static config default when present and a sane positive number (fail-open
+otherwise, same stance every other guard in that file already takes). No Flutter/Dart change was
+needed anywhere — every consuming widget already read the correct `strategyRecommendation.risk`
+field; they get the right number automatically once the bridge computes it, avoiding the
+client-side-recompute class of bug this roadmap already recorded once (the Assistant briefly
+showing negative drawdown headroom from redoing `max - used` locally instead of trusting the
+bridge's already-clamped `remainingDrawdownPercent`).
+
+Deliberately untouched: `EmergencyHaltStatus.maxDrawdownPercent` (the frozen snapshot
+`safety_lockout_banner.dart`/`_TradingHaltedOverlay` show on an actual trip) already comes straight
+from the EA at trip time and was never part of this drift. No new wire message —
+`REGIME_SNAPSHOT`'s existing `risk` block is reused as-is, only the number the bridge puts in it
+changes.
+
+Also fixed in passing: `vps_bridge/README.md` still said "the 10% hard account ceiling" — stale
+prose left over from before a past commit raised the real default to 20%.
+
+`tsc --noEmit` clean; **526 bridge tests** (was 505: `strategyRecommender.test.ts` gained an
+override describe block — sane override wins, undefined/non-finite/`<=0` fall back to config
+default; a new `extractLiveMaxDrawdownPercent.test.ts` covers the extraction directly, including a
+live-adjusted `.effective` differing from the compiled `.seed`, and ten shapes of malformed input
+returning `undefined` rather than throwing). No app-side test changes needed:
+`dashboard_tab_test.dart`'s `emitRegimeSnapshot`-driven ring tests construct the `REGIME_SNAPSHOT`
+payload directly, so they exercise `dashboard_tab.dart`'s reading of it either way, unaffected by
+which number the bridge itself computes; `execution_tab_test.dart`'s one relevant test only checks
+the no-connection default state.
+
+**Bridge-only change: needs a redeploy of `vps_bridge` before it takes effect.** No EA recompile,
+no APK rebuild.
 
 ---
 

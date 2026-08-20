@@ -235,6 +235,55 @@ describe("recommendStrategy risk budget (10% hard account drawdown)", () => {
     expect(result.risk.remainingDrawdownPercent).toBeNull();
     expect(result.risk.suggestedMaxRiskPercent).toBe(10);
   });
+});
+
+describe("recommendStrategy risk budget -- maxAccountDrawdownPercentOverride (the EA's live kill-switch ceiling)", () => {
+  it("uses the override in place of the static config default when the trader has changed the EA's live ceiling", () => {
+    // config.risk.maxAccountDrawdownPercent is pinned to 10 for this whole
+    // file; a trader who armed a tighter 5% ceiling from Settings -> EA
+    // Tuning -> Kill Switch should see THAT number everywhere, not the
+    // bridge's static config.
+    const result = recommendStrategy({
+      requestedSymbol: "EURUSD",
+      regime: reading(),
+      accountBalance: 10_000,
+      floatingPnl: -300,
+      maxAccountDrawdownPercentOverride: 5,
+      nowMs: NOW,
+    });
+
+    expect(result.risk.maxAccountDrawdownPercent).toBe(5);
+    expect(result.risk.usedDrawdownPercent).toBeCloseTo(3, 6);
+    expect(result.risk.remainingDrawdownPercent).toBeCloseTo(2, 6);
+    expect(result.message).toContain("2.0% of the 5% account limit remains");
+  });
+
+  it("falls back to the config default when no EA_CONFIG has been cached for this account yet", () => {
+    const result = recommendStrategy({
+      requestedSymbol: "EURUSD",
+      regime: reading(),
+      accountBalance: 10_000,
+      maxAccountDrawdownPercentOverride: undefined,
+      nowMs: NOW,
+    });
+
+    expect(result.risk.maxAccountDrawdownPercent).toBe(10);
+  });
+
+  it.each([0, -5, NaN, Infinity, -Infinity])(
+    "ignores a non-sane override (%s) and falls back to the config default, same fail-open stance as the rest of this file",
+    (bad) => {
+      const result = recommendStrategy({
+        requestedSymbol: "EURUSD",
+        regime: reading(),
+        accountBalance: 10_000,
+        maxAccountDrawdownPercentOverride: bad,
+        nowMs: NOW,
+      });
+
+      expect(result.risk.maxAccountDrawdownPercent).toBe(10);
+    }
+  );
 
   it("still reports a budget when there is no reading to recommend from", () => {
     const result = recommendStrategy({

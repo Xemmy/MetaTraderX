@@ -439,7 +439,15 @@ export interface RegimeSnapshotPayload {
  * trader build a deploy that would only be refused at submit time.
  */
 export interface RegimeSnapshotRiskBudget {
-  /** config.risk.maxAccountDrawdownPercent -- the hard account ceiling (20% by default). */
+  /**
+   * The hard account ceiling. Prefers the EA's own LIVE kill-switch value
+   * (`killSwitch.effective.maxDrawdownPercent` off that account's cached
+   * EA_CONFIG, extracted by wsServer.ts's `extractLiveMaxDrawdownPercent`
+   * and passed in as `maxAccountDrawdownPercentOverride`) so this stays in
+   * step with a runtime SET_EA_CONFIG change; falls back to the static
+   * `config.risk.maxAccountDrawdownPercent` (20% by default) only when no
+   * EA_CONFIG has been cached yet for the account.
+   */
   maxAccountDrawdownPercent: number;
   /** How much of that ceiling is already spent (floating + trailing-24h realized loss, as a percent of balance); null when balance is unknown. */
   usedDrawdownPercent: number | null;

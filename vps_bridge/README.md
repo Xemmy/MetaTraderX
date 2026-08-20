@@ -589,13 +589,27 @@ top of ADX, so the two can disagree in both directions — and only one directio
 Calling a market "ideal for Grid" while `checkMarketRegimeForGrid` is about to reject that very
 deploy would be worse than a redundant warning, so the grid is recommended only when both agree.
 
-Every reply also carries a **risk budget** measured against `MAX_ACCOUNT_DRAWDOWN_PERCENT` (the
-10% hard account ceiling the EA's equity kill-switch enforces): how much of it the account's
-floating plus trailing-24h realized losses have already spent, what's left, and the
-`totalRiskPercent` a new deploy should therefore stay under (`min(MAX_GRID_RISK_PERCENT,
-remaining headroom)`). Advisory only — it lets the app pre-empt a rejection instead of letting the
-trader build a deploy the guards would refuse at submit time. Readings older than
-`REGIME_STALE_AFTER_MS` are still returned, flagged `stale`.
+Every reply also carries a **risk budget** measured against the EA's own equity kill-switch
+ceiling: how much of it the account's floating plus trailing-24h realized losses have already
+spent, what's left, and the `totalRiskPercent` a new deploy should therefore stay under
+(`min(MAX_GRID_RISK_PERCENT, remaining headroom)`). Advisory only — it lets the app pre-empt a
+rejection instead of letting the trader build a deploy the guards would refuse at submit time.
+Readings older than `REGIME_STALE_AFTER_MS` are still returned, flagged `stale`.
+
+**The ceiling itself tracks the EA live, not a static setting.** `sendRegimeSnapshot`
+(`src/ws/wsServer.ts`) pulls `killSwitch.effective.maxDrawdownPercent` out of that account's
+cached `EA_CONFIG` (`extractLiveMaxDrawdownPercent`) and passes it into
+`recommendStrategy`/`computeRiskBudget` as `maxAccountDrawdownPercentOverride` — the same number
+the Settings tab's Kill Switch control writes at runtime via `SET_EA_CONFIG`, and the same number
+`killSwitchEffective.maxDrawdownPercent` drives the chart screen's "SAFETY: n% MAX DRAWDOWN"
+badge from. Before this existed, only that one badge read the EA's live value; the Dashboard ring,
+the Execution tab's drawdown badge, and everything else built on `REGIME_SNAPSHOT`'s `risk` block
+were stuck on `MAX_ACCOUNT_DRAWDOWN_PERCENT` — the bridge's own static env-var default, read once
+at process start and never updated again — so a trader who changed the ceiling from Settings saw
+exactly one badge move and every other drawdown display keep showing the old number. Falls back to
+`MAX_ACCOUNT_DRAWDOWN_PERCENT` only when no `EA_CONFIG` has been cached yet for that account (a
+fresh connection, before the EA's first handshake) or the EA build predates the `killSwitch`
+group.
 
 **Phase 4 addition:** `MarketRegimePayload` (`src/schemas/types.ts`) now carries an optional
 `direction: "UP"|"DOWN"|"FLAT"` field, the EA's signed SMA slope sign. `MARKET_REGIME` stays
