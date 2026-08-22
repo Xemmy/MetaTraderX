@@ -180,11 +180,17 @@ describe("EXECUTE_ORDER schema boundaries", () => {
     expect(validatePayloadForType("EXECUTE_ORDER", { ...basePayload, stopLoss: -1 }).valid).toBe(false);
   });
 
-  it("rejects volume above the 100-lot schema ceiling", () => {
-    expect(validatePayloadForType("EXECUTE_ORDER", { ...basePayload, volume: 100.01 }).valid).toBe(false);
+  it("rejects volume above the 1000-lot schema ceiling", () => {
+    // Raised from 100 alongside mt5_ea's InpMaxLotCap gaining a 0 =
+    // unlimited state and EA-side splitting against the broker's own max
+    // (docs/DRAWDOWN_AND_LOTCAP_PLAN.md) -- still a real sanity ceiling
+    // against a stray extra digit, just no longer one that makes "unlimited"
+    // unreachable from the app.
+    expect(validatePayloadForType("EXECUTE_ORDER", { ...basePayload, volume: 1000.01 }).valid).toBe(false);
   });
 
-  it("accepts volume exactly at the 100-lot ceiling", () => {
+  it("accepts volume exactly at the 1000-lot ceiling, well above the old 100-lot one", () => {
+    expect(validatePayloadForType("EXECUTE_ORDER", { ...basePayload, volume: 1000 }).valid).toBe(true);
     expect(validatePayloadForType("EXECUTE_ORDER", { ...basePayload, volume: 100 }).valid).toBe(true);
   });
 

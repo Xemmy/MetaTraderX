@@ -26,7 +26,8 @@
 //                 (periodic floating P&L snapshot while positions are open),
 //                 PONG (reply to the bridge's heartbeat PING, see below),
 //                 EMERGENCY_HALT (Phase RISK/13: fired once, the instant the
-//                 local hard 10% equity kill-switch trips -- see
+//                 local hard equity kill-switch trips (configurable ceiling,
+//                 InpMaxAccountDrawdownPercent, 0 = disabled) -- see
 //                 CheckEquityKillSwitch), MARKET_REGIME (Phase 13: Ranging/
 //                 Trending classification + ADX/ATR/SMA-slope, broadcast on
 //                 each new M1 candle and at least once every
@@ -173,7 +174,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "1.01"
+#property version   "2.00"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
@@ -215,7 +216,15 @@ input group "=== Risk & Position Sizing ==="
 // defaulted to false, because a per-terminal input whose saved value can
 // silently drift from what the wire protocol actually means is exactly
 // the hazard that produced the bug; there is no longer anything to drift.
-input double InpMaxLotCap           = 5.0;           // hard position-size cap enforced locally (CLAUDE.md)
+// Hard position-size cap enforced locally (CLAUDE.md). Raised from 5.0 to
+// 30.0 and given a 0 = unlimited escape hatch at the account owner's
+// explicit direction (docs/DRAWDOWN_AND_LOTCAP_PLAN.md), same "0 = ignore"
+// convention InpMaxAccountDrawdownPercent now uses. With this at 0 and the
+// drawdown ceiling also disabled, OpenTrancheGroup's own split logic
+// (SplitVolumeForBroker) is the only remaining backstop against a single
+// broker order exceeding SYMBOL_VOLUME_MAX -- it no longer silently
+// truncates the excess away, it submits it as further orders instead.
+input double InpMaxLotCap           = 30.0;          // hard position-size cap enforced locally, 0 = unlimited
 input double InpSlippagePips        = 2.0;           // OrderSendAsync deviation tolerance, broker-normalized (see PipsToPoints)
 
 // Phase 13 Hard Risk Guard -- the equity kill-switch ceiling, enforced every
@@ -226,16 +235,26 @@ input double InpSlippagePips        = 2.0;           // OrderSendAsync deviation
 // input at the trader's explicit request, but the safety intent is kept by
 // a *hard compile-time bound*: whatever is typed here is clamped into
 // [kMinDrawdownPercent, kMaxDrawdownPercentCeiling] at OnInit, so a
-// mistyped 500 becomes 25, not an account with no kill-switch at all. The
+// mistyped 500 becomes 99, not an account with no kill-switch at all. The
 // bound itself is deliberately still not an input -- that is the part that
 // must stay non-negotiable.
+//
+// Widened from [1, 25] to [1, 99] at the account owner's explicit direction
+// (docs/DRAWDOWN_AND_LOTCAP_PLAN.md), with 0 carved out as a distinct
+// DISABLED state rather than folded into the continuous range: 0 passes
+// through OnInit's clamp untouched (see below) instead of being raised to
+// kMinDrawdownPercent like every other sub-minimum value, and
+// CheckEquityKillSwitch early-returns before doing any peak/floor math
+// while disabled. At 99 the kill-switch only fires after equity reaches 1%
+// of peak; at 0 there is no autonomous drawdown protection at all. Both are
+// reachable from the app (SET_EA_CONFIG), by design.
 //
 // Read g_maxDrawdownPercent, never InpMaxAccountDrawdownPercent, everywhere
 // below: the input is raw trader entry, the global is the clamped value
 // actually enforced.
 const double kMinDrawdownPercent       = 1.0;
-const double kMaxDrawdownPercentCeiling = 25.0;
-input double InpMaxAccountDrawdownPercent = 20.0;   // equity kill-switch ceiling %, clamped to 1-25
+const double kMaxDrawdownPercentCeiling = 99.0;
+input double InpMaxAccountDrawdownPercent = 80.0;   // equity kill-switch ceiling %, 0 = off, else 1-99
 // When the kill-switch trips, freeze exposure with an opposite-side hedge on
 // each owned position instead of closing it outright -- closing crystallizes
 // the loss at the worst possible instant (the moment the account is already
@@ -503,13 +522,13 @@ bool   g_emergencyHalt  = false; // latched true once tripped; cleared only by a
 uint   g_lastHaltSweepTick = 0;
 const int kHaltSweepIntervalMs = 5000;
 // The enforced kill-switch ceiling: InpMaxAccountDrawdownPercent clamped into
-// [kMinDrawdownPercent, kMaxDrawdownPercentCeiling] by OnInit. Always read
-// this, never the raw input.
-double g_maxDrawdownPercent = 20.0;
+// 0 (disabled) or [kMinDrawdownPercent, kMaxDrawdownPercentCeiling] by
+// OnInit. Always read this, never the raw input.
+double g_maxDrawdownPercent = 80.0;
 // Seed values (the OnInit-clamped inputs), kept so EA_CONFIG can report
 // `seed` alongside `effective` the same way the Rescue tuning does -- this is
 // what tells the app a field is overridden and what "revert" restores.
-double g_maxDrawdownPercentSeed = 20.0;
+double g_maxDrawdownPercentSeed = 80.0;
 bool   g_killSwitchPreferHedge     = true;
 bool   g_killSwitchPreferHedgeSeed = true;
 
@@ -840,14 +859,24 @@ int OnInit()
    // Clamp the trader-supplied ceiling into its hard bounds. Loudly, because
    // silently enforcing a different number than the one in the Inputs dialog
    // is exactly the kind of mismatch that costs money.
+   //
+   // 0 is a special-cased DISABLED state, not the bottom of the [1, 99]
+   // range: it passes through untouched instead of being raised to
+   // kMinDrawdownPercent like every other sub-minimum value (0.5, -10, ...
+   // those are typos and still clamp up to 1, same as before).
    g_maxDrawdownPercent = InpMaxAccountDrawdownPercent;
-   if(g_maxDrawdownPercent < kMinDrawdownPercent)
-      g_maxDrawdownPercent = kMinDrawdownPercent;
-   if(g_maxDrawdownPercent > kMaxDrawdownPercentCeiling)
-      g_maxDrawdownPercent = kMaxDrawdownPercentCeiling;
+   if(g_maxDrawdownPercent != 0.0)
+   {
+      if(g_maxDrawdownPercent < kMinDrawdownPercent)
+         g_maxDrawdownPercent = kMinDrawdownPercent;
+      if(g_maxDrawdownPercent > kMaxDrawdownPercentCeiling)
+         g_maxDrawdownPercent = kMaxDrawdownPercentCeiling;
+   }
    if(g_maxDrawdownPercent != InpMaxAccountDrawdownPercent)
-      PrintFormat("BridgeEA: WARNING - drawdown ceiling %.2f%% is outside the allowed %.0f-%.0f%% range; enforcing %.2f%% instead.",
+      PrintFormat("BridgeEA: WARNING - drawdown ceiling %.2f%% is outside the allowed 0-or-%.0f-%.0f%% range; enforcing %.2f%% instead.",
                   InpMaxAccountDrawdownPercent, kMinDrawdownPercent, kMaxDrawdownPercentCeiling, g_maxDrawdownPercent);
+   else if(g_maxDrawdownPercent == 0.0)
+      PrintFormat("BridgeEA: equity kill-switch DISABLED (ceiling set to 0) -- no autonomous drawdown protection is active.");
    else
       PrintFormat("BridgeEA: equity kill-switch ceiling set to %.2f%% of peak equity.", g_maxDrawdownPercent);
    g_maxDrawdownPercentSeed = g_maxDrawdownPercent;
@@ -1451,6 +1480,13 @@ void CheckEquityKillSwitch()
       SweepResidualHaltExposure();
       return;
    }
+
+   // Disabled (ceiling == 0): no autonomous drawdown protection while set
+   // this way. g_peakEquity above still ratchets regardless, so re-enabling
+   // mid-session has a meaningful baseline rather than restarting from
+   // whatever equity happens to be current at that moment.
+   if(g_maxDrawdownPercent <= 0.0)
+      return;
 
    if(g_peakEquity <= 0)
       return;
@@ -2470,14 +2506,23 @@ void OpenTrancheGroup(string orderId, string symbolName, string side, double ris
    // risk-percent sizing (the tester synthesizer, TesterDriverOnTick) now
    // does that same resolution at its own point of origin instead of asking
    // this function to guess which meaning "volume" carries.
-   double totalLots = MathMin(riskInput, InpMaxLotCap); // hard position-size cap (CLAUDE.md)
+   // 0 = unlimited (docs/DRAWDOWN_AND_LOTCAP_PLAN.md), same convention
+   // InpMaxAccountDrawdownPercent now uses -- skip the cap entirely rather
+   // than MathMin-ing against a literal 0, which would floor every order.
+   double totalLots = (InpMaxLotCap <= 0.0) ? riskInput : MathMin(riskInput, InpMaxLotCap);
 
-   double minVol = SymbolInfoDouble(symbolName, SYMBOL_VOLUME_MIN);
-   double lotsA = NormalizeVolume(symbolName, totalLots * g_pctA / 100.0);
-   double lotsB = NormalizeVolume(symbolName, totalLots * g_pctB / 100.0);
-   double lotsC = NormalizeVolume(symbolName, totalLots * g_pctC / 100.0);
+   // Each tranche's share may still exceed the broker's own per-order
+   // maximum -- SplitVolumeForBroker fans it into further same-magic orders
+   // instead of NormalizeVolume's silent truncation (which used to drop the
+   // excess on the floor with no report). See that function's header for
+   // why this is a dedicated helper rather than a change to NormalizeVolume
+   // itself, which ~15 other call sites across every strategy module share.
+   double volA[], volB[], volC[];
+   int nA = SplitVolumeForBroker(symbolName, totalLots * g_pctA / 100.0, volA);
+   int nB = SplitVolumeForBroker(symbolName, totalLots * g_pctB / 100.0, volB);
+   int nC = SplitVolumeForBroker(symbolName, totalLots * g_pctC / 100.0, volC);
 
-   if(lotsA < minVol && lotsB < minVol && lotsC < minVol)
+   if(nA == 0 && nB == 0 && nC == 0)
    {
       Print("BridgeEA: rejecting ", orderId, " - computed lot size below broker minimum for ", symbolName);
       SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
@@ -2492,16 +2537,21 @@ void OpenTrancheGroup(string orderId, string symbolName, string side, double ris
                    ? entryPrice + slDistance * InpTrancheB_RMultiple
                    : entryPrice - slDistance * InpTrancheB_RMultiple;
 
-   // Fired back-to-back via OrderSendAsync (non-blocking) so all tranches reach
-   // the trade server as close to simultaneously as the API allows.
-   if(lotsA >= minVol)
-      SendTrancheAsync(groupId, 0, symbolName, orderType, lotsA, stopLoss, tp1, "A-Scalp", comment, orderId,
+   // Fired back-to-back via OrderSendAsync (non-blocking) so all tranches (and
+   // every same-magic split piece within one tranche) reach the trade server
+   // as close to simultaneously as the API allows. Multiple tickets sharing
+   // one magic is already how OnTradeTransaction's dispatch, ArmFIBL and the
+   // pending-submit/execution-trace tracking work -- all key off the ticket
+   // (position id), not a one-ticket-per-magic assumption -- so a split
+   // tranche needs no further bookkeeping here.
+   for(int i = 0; i < nA; i++)
+      SendTrancheAsync(groupId, 0, symbolName, orderType, volA[i], stopLoss, tp1, "A-Scalp", comment, orderId,
                         tMobileSentMs, tVpsReceivedMs, tEaReceivedMs);
-   if(lotsB >= minVol)
-      SendTrancheAsync(groupId, 1, symbolName, orderType, lotsB, stopLoss, tp2, "B-Structure", comment, orderId,
+   for(int i = 0; i < nB; i++)
+      SendTrancheAsync(groupId, 1, symbolName, orderType, volB[i], stopLoss, tp2, "B-Structure", comment, orderId,
                         tMobileSentMs, tVpsReceivedMs, tEaReceivedMs);
-   if(lotsC >= minVol)
-      SendTrancheAsync(groupId, 2, symbolName, orderType, lotsC, stopLoss, 0.0, "C-Runner", comment, orderId,
+   for(int i = 0; i < nC; i++)
+      SendTrancheAsync(groupId, 2, symbolName, orderType, volC[i], stopLoss, 0.0, "C-Runner", comment, orderId,
                         tMobileSentMs, tVpsReceivedMs, tEaReceivedMs);
 }
 
@@ -2982,6 +3032,88 @@ double NormalizeVolume(string symbol, double vol)
    if(normalized > maxV)
       normalized = maxV;
    return normalized;
+}
+
+//+------------------------------------------------------------------+
+//| Splits a volume that may exceed the broker's own SYMBOL_VOLUME_MAX |
+//| into however many step/min/max-normalized pieces it takes to      |
+//| submit the full amount, instead of NormalizeVolume's silent       |
+//| truncation to one order at the broker max (a 200-lot request on a  |
+//| 100-max broker used to become 100, with the other 100 vanishing    |
+//| and no report). ceil(vol / maxV) pieces, each <= maxV, remainder   |
+//| last -- e.g. 250 lots at a 100 max becomes [100, 100, 50].         |
+//|                                                                    |
+//| A remainder below SYMBOL_VOLUME_MIN is dropped as unfillable dust  |
+//| rather than folded into the previous piece, which would push that  |
+//| piece back over maxV and defeat the point. Same "can't be filled,  |
+//| skip it" stance NormalizeVolume itself takes on an under-minimum   |
+//| request.                                                           |
+//|                                                                    |
+//| Deliberately its own function rather than a change to              |
+//| NormalizeVolume: that one is shared by ~15 call sites across every  |
+//| strategy module (position closes, Rescue Hedge, Strategy X Grid,   |
+//| Z-VWAP, Envelopes, Trend, Profit Cycle) that this plan does not     |
+//| touch and whose single-order truncation behaviour is unchanged.    |
+//| This is scoped to OpenTrancheGroup's EXECUTE_ORDER tranche legs     |
+//| only -- the one path InpMaxLotCap's 5.0 -> 30.0/unlimited change    |
+//| puts at real risk of a single tranche exceeding a broker's max.     |
+//|                                                                    |
+//| Multiple resulting tickets sharing one magic (MagicForTranche) is  |
+//| already tolerated: g_tranches[]/g_pendingEntrySubmits[]/            |
+//| g_pendingExecutionTraces[] are all arrays keyed by linear scan, not |
+//| single-slot maps, and OnTradeTransaction/ArmFIBL dispatch off the   |
+//| ticket (position id) rather than assuming one ticket per magic.     |
+//|                                                                    |
+//| Returns the number of pieces written into outVolumes (0 if the     |
+//| whole request was below the broker minimum).                       |
+//+------------------------------------------------------------------+
+// Sane ceiling on how many orders one tranche leg may fan out into. Without
+// it, InpMaxLotCap=0 (unlimited) against a symbol with a very small
+// SYMBOL_VOLUME_MAX could otherwise queue hundreds of orders from a single
+// EXECUTE_ORDER -- a broker/margin/position-count problem in its own right,
+// independent of anything this function's arithmetic gets right. Loosely in
+// line with this file's other hard position-count ceilings (e.g.
+// InpRescueMaxHedgesCeiling's default 12, capped at 50).
+const int kMaxSplitPieces = 20;
+
+int SplitVolumeForBroker(string symbol, double vol, double &outVolumes[])
+{
+   ArrayResize(outVolumes, 0);
+   double step = SymbolInfoDouble(symbol, SYMBOL_VOLUME_STEP);
+   double minV  = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+   double maxV  = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MAX);
+   if(step <= 0)
+      step = 0.01;
+   if(maxV <= 0)
+      maxV = vol; // broker reports no maximum -- nothing to split against
+
+   double remaining = NormalizeDouble(MathFloor(vol / step + 1e-8) * step, CountDecimals(step));
+   if(remaining < minV)
+      return 0;
+
+   // `remaining > 1e-8`, not just `>= minV`, guards termination on a symbol
+   // that reports SYMBOL_VOLUME_MIN <= 0 -- without it, a zero-lot leftover
+   // would keep satisfying `>= minV` and loop forever.
+   while(remaining > 1e-8 && remaining >= minV)
+   {
+      double piece = MathMin(remaining, maxV);
+      // Re-floor to the step in case maxV itself isn't a clean multiple of it.
+      piece = NormalizeDouble(MathFloor(piece / step + 1e-8) * step, CountDecimals(step));
+      if(piece < minV || piece <= 0)
+         break; // what's left is dust below the broker minimum -- dropped, not sent
+
+      int n = ArraySize(outVolumes);
+      if(n >= kMaxSplitPieces)
+      {
+         PrintFormat("BridgeEA: WARNING - %s split into %d broker order(s) already, %.2f lots remaining dropped (kMaxSplitPieces reached).",
+                     symbol, n, remaining);
+         break;
+      }
+      ArrayResize(outVolumes, n + 1);
+      outVolumes[n] = piece;
+      remaining = NormalizeDouble(remaining - piece, CountDecimals(step));
+   }
+   return ArraySize(outVolumes);
 }
 
 double NormalizePrice(string symbol, double price)

@@ -1,8 +1,17 @@
 # EA risk settings review + configurable drawdown ceiling and lot cap
 
-> **Status: PLANNED, NOT IMPLEMENTED.** Nothing here has been executed.
-> Written to be picked up in a fresh session. Line references were accurate when written —
-> re-confirm before relying on any one of them.
+> **Status: IMPLEMENTED.** Bridge, app and EA all landed (vps_bridge 0.3.1,
+> android_app 1.1.0+3, mt5_ea BridgeEA.mq5 2.00). The EA-side magic-number/
+> position-count investigation this doc flagged as the riskiest item
+> concluded the existing tranche/pending-submit/execution-trace tracking
+> already tolerates multiple tickets per magic (array-keyed, not single-slot
+> maps) and `ArmFIBL` is idempotent per leg -- splitting needed no bookkeeping
+> changes beyond `SplitVolumeForBroker`, a new function scoped to
+> `OpenTrancheGroup` alone (`NormalizeVolume` itself, shared by ~15 other call
+> sites, is unchanged). **Not yet compiled or demo-tested** -- MetaEditor
+> compile and the three demo checks below are still outstanding; do those
+> before relying on this in a live/demo account. Line references below were
+> accurate when written -- re-confirm before relying on any one of them.
 
 ## Context
 

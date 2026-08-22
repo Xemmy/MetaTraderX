@@ -208,10 +208,12 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   defaulted off: a per-terminal input whose saved value can silently drift from what the wire
   protocol means is the hazard, not just its default.) Strategy deploys that genuinely want
   risk-percent sizing (`DEPLOY_STRATEGY_X`/`ENVELOPES`/`TREND`/Grid) carry their own explicit
-  `riskPercent`/`totalRiskPercent` field instead — unaffected by this. `InpMaxLotCap` (default 5.0)
-  remains the hard position-size ceiling. `stopLoss` is required — the EA independently rejects any
-  order missing it, on top of the bridge already enforcing that at the schema level (CLAUDE.md
-  safety rule).
+  `riskPercent`/`totalRiskPercent` field instead — unaffected by this. `InpMaxLotCap` (default 30.0,
+  0 = unlimited) remains the hard position-size ceiling; a tranche leg whose share of it exceeds the
+  broker's own `SYMBOL_VOLUME_MAX` is split into further same-magic orders (`SplitVolumeForBroker`)
+  rather than silently truncated. `stopLoss` is required — the EA independently rejects any order
+  missing it, on top of the bridge already enforcing that at the schema level (CLAUDE.md safety
+  rule).
 - `CLOSE_POSITION` — `{ ticket, reason? }`. Force-closes any position within the **Basket Command
   Scope** (see below) via `OrderSendAsync`, regardless of tranche -- the wire command isn't
   tranche-restricted, but the reference Android UI only ever sends it for Runner (tranche C)

@@ -2083,6 +2083,10 @@ void SendEaConfig(const string requestId, const string notes)
    if(StringLen(notes) > 0)
       notesField = StringFormat(",\"notes\":[\"%s\"]", JsonEscape(notes));
 
+   // Deliberately the CONTINUOUS [1, 99] range only -- 0 (disabled) is a
+   // separate explicit state, not the bottom of this range, so a naive
+   // slider bound to {min,max} never offers 0 by accident. The app surfaces
+   // disabling as its own toggle (docs/DRAWDOWN_AND_LOTCAP_PLAN.md).
    string killSwitchBounds = StringFormat(
       "{\"maxDrawdownPercent\":{\"min\":%s,\"max\":%s}}",
       DoubleToString(kMinDrawdownPercent, 2), DoubleToString(kMaxDrawdownPercentCeiling, 2));
@@ -2211,9 +2215,16 @@ void HandleSetEaConfig(const string &payloadJson)
       double kv = 0;
       if(JsonExtractNumber(killSwitchJson, "maxDrawdownPercent", kv))
       {
+         // Same 0-special-case as OnInit's clamp (BridgeEA.mq5): 0 disables
+         // the kill-switch and passes through untouched rather than being
+         // raised to kMinDrawdownPercent -- anything else sub-minimum is
+         // still a typo, not a disable request, and clamps up to 1 as before.
          double c = kv;
-         if(c < kMinDrawdownPercent) c = kMinDrawdownPercent;
-         if(c > kMaxDrawdownPercentCeiling) c = kMaxDrawdownPercentCeiling;
+         if(c != 0.0)
+         {
+            if(c < kMinDrawdownPercent) c = kMinDrawdownPercent;
+            if(c > kMaxDrawdownPercentCeiling) c = kMaxDrawdownPercentCeiling;
+         }
          if(c != kv)
             notes += StringFormat("killSwitch.maxDrawdownPercent %.2f clamped to %.2f; ", kv, c);
          g_maxDrawdownPercent = c;
