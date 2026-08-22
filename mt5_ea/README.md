@@ -1322,8 +1322,22 @@ magic-number band.
   switch, and the app puts a typed confirmation in front of it.
 
   **Out of scope whatever this is set to**, each for its own reason:
-  - the **equity kill-switch** -- it fires autonomously on a drawdown trip, and flattening
-    hand-placed trades without anyone asking needs its own deliberate decision;
+  - the **equity kill-switch's position sweep** -- it fires autonomously on a drawdown trip, and
+    flattening hand-placed trades without anyone asking needs its own deliberate decision. That
+    decision is its own input, `InpKillSwitchIncludesManual` (default `false`): off, the trip
+    sweeps only `IsOurMagic` positions exactly as it always has; on, it flattens (or freezes, per
+    `InpKillSwitchPreferHedge`) **every** position on the account and cancels **every** resting
+    order, with no magic filter. Live Rescue tickets stay excluded either way — a second,
+    uncoordinated hedge against a host Rescue is already covering would breach Rescue's own G1
+    anti-reversal ceiling, which is not a scope question. It is an input rather than a
+    `SET_EA_CONFIG` field on purpose: widening what an autonomous guard flattens should require
+    touching the EA, not an app toggle.
+
+    Note the asymmetry this leaves in place: the trip's **pending-order** cancel goes through
+    `CancelAllPendingOrders`, which *does* follow the Basket Command Scope. With `includeManual`
+    on, a drawdown trip therefore cancels hand-placed resting orders while leaving hand-opened
+    positions running. `InpKillSwitchIncludesManual` closes that gap when enabled (both halves
+    sweep everything); with it off, both halves keep their historical behaviour;
   - the **Chandelier trail** and the **Grid Breakeven Lock** -- continuous writers keyed by our own
     magic bands, which under this scope would re-stop a hand-placed trade every few seconds forever;
   - `MODIFY_SL_TP`'s **`orderId` scope** -- a hand-opened position has no `orderId` to match.

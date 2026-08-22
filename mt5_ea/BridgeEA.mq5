@@ -254,6 +254,26 @@ input bool   InpKillSwitchPreferHedge     = true;
 // goes between two existing ones (or, like this one, becomes the new top),
 // never silently inside an existing open-ended range.
 input int    InpKillSwitchHedgeMagicOffset = 1900000;
+// Widens the equity kill-switch from "everything this EA owns" to "everything
+// on the account", positions and resting orders alike -- including trades the
+// trader opened by hand and any other EA's.
+//
+// OFF (default) is the historical behaviour and changes nothing: the trip
+// sweeps IsOurMagic positions, and pending orders keep following the Basket
+// Command Scope exactly as they always have (CancelAllPendingOrders in
+// BasketManager.mqh). The kill-switch deliberately does NOT inherit that scope
+// for positions -- see HedgeOrCloseAllOwnedPositions -- because a drawdown trip
+// flattening hand-placed trades is a decision that has to be made on its own
+// terms. This input IS that decision, kept separate exactly as that comment
+// asked for.
+//
+// ON means an equity trip flattens (or freezes, per InpKillSwitchPreferHedge)
+// EVERY position and cancels EVERY resting order on the account, with no magic
+// filter at all. Live Rescue tickets stay excluded either way -- opening a
+// second, uncoordinated hedge against a host Rescue is already covering would
+// breach Rescue's own G1 anti-reversal ceiling, and that is not a scope
+// question.
+input bool   InpKillSwitchIncludesManual  = false;
 
 input group "=== Multi-Tranche Split ==="
 input double InpTrancheA_Pct        = 40.0;          // Scalp / TP1
@@ -1307,10 +1327,18 @@ void HedgeOrCloseAllOwnedPositions(int &positionsHedged, int &positionsClosed)
       // guard that fires without anyone asking, and having a drawdown trip
       // flatten trades the trader placed by hand is a decision that needs to be
       // made on its own terms, not inherited from a setting whose stated
-      // purpose is which positions a COMMAND may touch. Widen this only with a
-      // switch of its own.
-      if(!IsOurMagic(magic))
+      // purpose is which positions a COMMAND may touch.
+      //
+      // InpKillSwitchIncludesManual is that own-terms switch: ON sweeps every
+      // position on the account regardless of magic, OFF (default) keeps the
+      // historical EA-owned-only behaviour.
+      if(!InpKillSwitchIncludesManual && !IsOurMagic(magic))
          continue;
+      // Unconditional, and NOT governed by the switch above: this is not a
+      // scope question. A second hedge against a host Rescue is already
+      // covering would breach Rescue's own G1 anti-reversal ceiling the moment
+      // the two disagree about how much of the host is covered, and
+      // RescueCheckAbort already reacts to g_emergencyHalt on its own terms.
       if(IsRescueMagic(magic) || IsRescueAdoptedTicket(ticket))
          continue;
       int n = ArraySize(tickets);
@@ -1362,13 +1390,18 @@ void SweepResidualHaltExposure()
 
    PruneKillSwitchFrozenHosts();
 
+   // Both detectors below use the SAME scope the trip itself swept with
+   // (InpKillSwitchIncludesManual), or they would never converge: counting
+   // only EA-owned leftovers while the trip flattened the whole account would
+   // report "nothing residual" and silently stop retrying the very tickets a
+   // broker refusal had left open.
    int residualPendings = 0;
    for(int i = OrdersTotal() - 1; i >= 0; i--)
    {
       ulong ticket = OrderGetTicket(i);
       if(ticket == 0)
          continue;
-      if(IsOurMagic((long)OrderGetInteger(ORDER_MAGIC)))
+      if(InpKillSwitchIncludesManual || IsOurMagic((long)OrderGetInteger(ORDER_MAGIC)))
          residualPendings++;
    }
 
@@ -1379,7 +1412,7 @@ void SweepResidualHaltExposure()
       if(ticket == 0)
          continue;
       long magic = (long)PositionGetInteger(POSITION_MAGIC);
-      if(!IsOurMagic(magic))
+      if(!InpKillSwitchIncludesManual && !IsOurMagic(magic))
          continue;
       if(IsKillSwitchHedgeMagic(magic) || IsKillSwitchFrozenHost(ticket))
          continue;
@@ -1392,7 +1425,7 @@ void SweepResidualHaltExposure()
    PrintFormat("BridgeEA: EMERGENCY HALT still exposed - retrying flatten of %d pending order(s) and %d position(s)",
                residualPendings, residualPositions);
    if(residualPendings > 0)
-      CancelAllPendingOrders();
+      CancelAllPendingOrders(InpKillSwitchIncludesManual);
    if(residualPositions > 0)
    {
       int hedged = 0, closed = 0;
@@ -1428,7 +1461,7 @@ void CheckEquityKillSwitch()
 
    g_emergencyHalt = true;
    double drawdownPercent = (1.0 - equity / g_peakEquity) * 100.0;
-   int pendingsCancelled = CancelAllPendingOrders();
+   int pendingsCancelled = CancelAllPendingOrders(InpKillSwitchIncludesManual);
    int positionsHedged = 0;
    int positionsClosed  = 0;
    HedgeOrCloseAllOwnedPositions(positionsHedged, positionsClosed);

@@ -220,7 +220,13 @@ double ComputeSymbolFloatingProfit(string symbol)
 //+------------------------------------------------------------------+
 //| One-shot actions                                                  |
 //+------------------------------------------------------------------+
-int CancelAllPendingOrders()
+// [sweepAllMagics] is the equity kill-switch's opt-in widening
+// (InpKillSwitchIncludesManual -- see BridgeEA.mq5). It defaults to false, so
+// every command path -- NUKE_ALL, CANCEL_PENDINGS, the bridge watchdog --
+// keeps following the Basket Command Scope exactly as before and is unaffected
+// by this parameter existing. Only the kill-switch trip and its residual-halt
+// retry ever pass true, and then only when the trader has enabled that input.
+int CancelAllPendingOrders(bool sweepAllMagics = false)
 {
    int cancelled = 0;
    int total = OrdersTotal();
@@ -232,7 +238,7 @@ int CancelAllPendingOrders()
       // Resting orders follow the same scope as positions: a NUKE_ALL that
       // closed a hand-opened position but left its hand-placed pending order
       // resting would re-open the exposure it had just flattened.
-      if(!IsCommandableMagic((long)OrderGetInteger(ORDER_MAGIC)))
+      if(!sweepAllMagics && !IsCommandableMagic((long)OrderGetInteger(ORDER_MAGIC)))
          continue;
 
       MqlTradeRequest req;
