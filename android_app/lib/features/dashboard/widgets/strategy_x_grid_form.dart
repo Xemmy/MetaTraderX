@@ -3,15 +3,19 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/models/broker_symbol.dart';
 import '../../../core/models/execute_order.dart';
+import '../../../core/models/symbol_category.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/settings/grid_preset_repository.dart';
 import '../../../core/utils/grid_calculator.dart';
 import '../../../core/utils/price_points_converter.dart';
 import '../../../widgets/symbol_selector_widget.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
 import 'feature_info_icon.dart';
+import 'grid_preset_editor_sheet.dart';
 import 'market_preview.dart';
 import 'quick_offset_chips.dart';
 
@@ -23,22 +27,6 @@ import 'quick_offset_chips.dart';
 const _rangeWidthPresets = [50.0, 100.0, 200.0, 500.0];
 const _outerSlOffsetPresets = [20.0, 50.0, 100.0];
 const _riskRewardRatios = [1.0, 2.0, 3.0];
-
-/// Scalp Grid preset shape. A tighter step than the general Auto-Grid
-/// Suggestion's 1.5x ATR -- a scalp ladder wants levels close enough together
-/// that ordinary noise fills several of them -- and a stop a full 2x ATR
-/// beyond the far edge so the shared outer SL isn't the thing that ends a
-/// cycle. Defaults only: every field the preset fills stays editable.
-const _scalpStepAtrMultiplier = 0.5;
-const _scalpSlAtrMultiplier = 2.0;
-const _scalpGridLevels = 5;
-
-/// Scalp Grid defaults for the Profit Cycle section, applied when the preset
-/// button is tapped. Small on purpose: the point of the mode is banking many
-/// small cycles, not holding out for one large one.
-const _scalpTpPercent = 0.25;
-const _scalpTrailArmPercent = 0.15;
-const _scalpTrailGiveBackPercent = 40.0;
 
 /// Strategy X Grid tab: deploys a price-range grid (Direction, Range Start,
 /// Range End, Grid Levels, Outer SL, Total Risk %) via DEPLOY_STRATEGY_X.
@@ -210,22 +198,48 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   /// The EA's latest broadcast ATR for the typed symbol, or null when no
   /// reading applies yet.
   ///
-  /// Symbol-matched on purpose: the EA only ever reports on its own attached
-  /// chart symbol (MarketRegimeAnalyzer.mqh), so a cached reading for
-  /// something else says nothing about this one and must not silently size a
-  /// ladder for it -- the same stance strategyRecommender.ts takes when it
-  /// answers UNKNOWN rather than reusing another symbol's ADX.
+  /// Multi-Symbol Price Streaming: the EA broadcasts a MARKET_REGIME (with
+  /// its own ATR) for its attached chart symbol AND every SUBSCRIBE_SYMBOLS
+  /// watchlist entry -- [_syncSymbolSubscription] is what puts the typed
+  /// symbol on that watchlist -- so this reads the per-symbol
+  /// [AccountSnapshot.regimeForSymbol] rather than the single chart-only
+  /// [AccountSnapshot.marketRegime] slot, which a different watched symbol's
+  /// broadcast can overwrite at any moment. A cached reading for a symbol
+  /// that was never subscribed says nothing about this one and must not
+  /// silently size a ladder for it -- the same stance strategyRecommender.ts
+  /// takes when it answers UNKNOWN rather than reusing another symbol's ADX.
   double? _liveAtr() {
-    final regime = ref.read(dashboardProvider).marketRegime;
     final typed = _symbol.trim();
-    if (regime == null || typed.isEmpty || regime.atr <= 0) return null;
-    if (regime.symbol.toUpperCase() != typed.toUpperCase()) return null;
+    if (typed.isEmpty) return null;
+    final regime = ref.read(dashboardProvider).regimeForSymbol(typed);
+    if (regime == null || regime.atr <= 0) return null;
     return regime.atr;
+  }
+
+  /// Which [SymbolCategory] the typed symbol falls into, resolving its
+  /// broker spelling against the synced [SymbolCatalog] first so a suffixed
+  /// name like `BTCUSD.m` categorizes off its canonical id (`BTCUSD`) rather
+  /// than its literal broker spelling. Falls back to treating the typed text
+  /// as its own canonical id when the catalog hasn't resolved it yet (e.g.
+  /// the picker's free-text "use it anyway" escape hatch) -- categorize()
+  /// still returns null for an unrecognized shape either way.
+  SymbolCategory? _presetCategory() {
+    final typed = _symbol.trim();
+    if (typed.isEmpty) return null;
+    final catalog = ref.read(dashboardProvider).symbolCatalog;
+    final resolved = catalog.resolve(typed) ?? BrokerSymbol(broker: typed, canonical: typed);
+    return categorize(resolved);
   }
 
   /// Scalp Grid one-tap preset: fills Range Start/End, Grid Levels, Outer SL
   /// and the whole Profit Cycle section from the live ATR reading, replacing
   /// the nine fields this form otherwise asks for by hand.
+  ///
+  /// The shape itself (step/SL ATR multipliers, grid levels, Profit Cycle
+  /// percentages) comes from [gridPresetSettingsProvider], keyed by the typed
+  /// symbol's [SymbolCategory] -- see [ScalpGridPresetConfig]'s header
+  /// comment for why one fixed shape doesn't fit every instrument (BTC's
+  /// per-lot dollar volatility vs. gold's, for instance).
   ///
   /// Everything it writes stays an ordinary editable field -- the preset is a
   /// starting point, same stance as [_applyRiskRewardTps]. It deliberately
@@ -234,14 +248,15 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     double atr,
     ({double bid, double ask, double pipSize, int digits}) market,
   ) {
+    final config = ref.read(gridPresetSettingsProvider).book.forCategory(_presetCategory());
     final preset = buildScalpGridPreset(
       atr: atr,
       bid: market.bid,
       ask: market.ask,
       direction: _direction,
-      gridLevels: _scalpGridLevels,
-      stepAtrMultiplier: _scalpStepAtrMultiplier,
-      slAtrMultiplier: _scalpSlAtrMultiplier,
+      gridLevels: config.gridLevels,
+      stepAtrMultiplier: config.stepAtrMultiplier,
+      slAtrMultiplier: config.slAtrMultiplier,
     );
     _rangeStartController.text = preset.rangeStart.toStringAsFixed(market.digits);
     _rangeEndController.text = preset.rangeEnd.toStringAsFixed(market.digits);
@@ -253,9 +268,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     _tp1Controller.clear();
     _tp2Controller.clear();
     _tp3Controller.clear();
-    _gridTpPercentController.text = _scalpTpPercent.toString();
-    _gridTrailArmPercentController.text = _scalpTrailArmPercent.toString();
-    _gridTrailGiveBackPercentController.text = _scalpTrailGiveBackPercent.toStringAsFixed(0);
+    _gridTpPercentController.text = config.tpPercent.toString();
+    _gridTrailArmPercentController.text = config.trailArmPercent.toString();
+    _gridTrailGiveBackPercentController.text = config.trailGiveBackPercent.toStringAsFixed(0);
     // The controllers' listeners rebuild for their own fields; these two are
     // plain state, so they need the explicit setState.
     setState(() {
@@ -440,6 +455,8 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               atr: atr,
               hasMarket: market != null,
               onPressed: (atr != null && market != null) ? () => _applyScalpPreset(atr, market) : null,
+              onEditPreset: () =>
+                  showGridPresetEditor(context, initialCategory: _presetCategory() ?? SymbolCategory.all),
             ),
             const SizedBox(height: 16),
             Row(
@@ -1096,11 +1113,22 @@ class _GridSummaryCard extends StatelessWidget {
 /// the button says which one is missing -- a greyed-out control with no
 /// reason is the thing that makes a feature look broken.
 class _ScalpPresetButton extends StatelessWidget {
-  const _ScalpPresetButton({required this.atr, required this.hasMarket, required this.onPressed});
+  const _ScalpPresetButton({
+    required this.atr,
+    required this.hasMarket,
+    required this.onPressed,
+    required this.onEditPreset,
+  });
 
   final double? atr;
   final bool hasMarket;
   final VoidCallback? onPressed;
+
+  /// Opens the per-[SymbolCategory] preset editor (see
+  /// grid_preset_editor_sheet.dart) -- always enabled, independent of
+  /// [onPressed]'s ATR/price gating, since editing the saved shape doesn't
+  /// need a live reading.
+  final VoidCallback onEditPreset;
 
   @override
   Widget build(BuildContext context) {
@@ -1135,10 +1163,16 @@ class _ScalpPresetButton extends StatelessWidget {
                   'combined profit and re-arms itself. Every field it writes stays editable -- it is '
                   'a starting point, not a lock. It clears the TP ladder, because a scalp cycle exits '
                   'on what the grid is worth as a whole rather than on each leg\'s own price, and it '
-                  'leaves Total Risk % alone.',
+                  'leaves Total Risk % alone. The shape itself (step/SL width, grid levels, cycle '
+                  'percentages) is configurable per symbol category -- tap the gear to edit it.',
               example: 'ATR 0.00120 on a BUY grid with the ask at 1.10000: 5 levels spaced 0.00060 '
                   'apart running from 1.10000 down to 1.09760, outer SL at 1.09520, target 0.25% of '
                   'balance, 3 cycles.',
+            ),
+            IconButton(
+              onPressed: onEditPreset,
+              icon: const Icon(Icons.tune),
+              tooltip: 'Edit preset for this symbol\'s category',
             ),
           ],
         ),

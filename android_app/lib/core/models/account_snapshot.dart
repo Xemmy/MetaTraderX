@@ -58,6 +58,7 @@ class AccountSnapshot {
     this.pendingDeploys = const {},
     this.blockedActions = const [],
     this.marketRegime,
+    this.regimeBySymbol = const {},
     this.regimeHistory = RegimeHistory.empty,
     this.strategyRecommendation,
     this.mtfStructure,
@@ -277,6 +278,28 @@ class AccountSnapshot {
   /// candle close. See [MarketRegimeStatus].
   final MarketRegimeStatus? marketRegime;
 
+  /// Multi-Symbol Price Streaming: every symbol's latest MARKET_REGIME
+  /// reading this account's terminal has reported, keyed by
+  /// [MarketRegimeStatus.symbol] -- [marketRegime]'s own value (the chart
+  /// symbol's latest reading) plus one entry per symbol the EA broadcasts a
+  /// regime for (its own attached chart symbol, and every SUBSCRIBE_SYMBOLS
+  /// watchlist entry up to the EA's REGIME_WATCHLIST_MAX). Unlike
+  /// [marketRegime], which several widgets read assuming it always describes
+  /// the chart symbol, this map is additive and never touches that field --
+  /// same relationship [symbolInfoBySymbol] has to [symbolInfo]. Use
+  /// [regimeForSymbol] to look a symbol up.
+  final Map<String, MarketRegimeStatus> regimeBySymbol;
+
+  /// Case-insensitive lookup into [regimeBySymbol], same tolerance as
+  /// [symbolInfoForSymbol].
+  MarketRegimeStatus? regimeForSymbol(String symbol) {
+    final wanted = symbol.trim().toUpperCase();
+    for (final entry in regimeBySymbol.entries) {
+      if (entry.key.toUpperCase() == wanted) return entry.value;
+    }
+    return null;
+  }
+
   /// Phase 13b Analytics: [marketRegime] retained over the session, one
   /// symbol at a time. See [RegimeHistory] for why it is single-symbol and
   /// not persisted.
@@ -372,6 +395,7 @@ class AccountSnapshot {
     Map<String, PendingDeploy>? pendingDeploys,
     List<BlockedAction>? blockedActions,
     MarketRegimeStatus? marketRegime,
+    Map<String, MarketRegimeStatus>? regimeBySymbol,
     RegimeHistory? regimeHistory,
     StrategyRecommendation? strategyRecommendation,
     MtfStructureMap? mtfStructure,
@@ -419,6 +443,7 @@ class AccountSnapshot {
       pendingDeploys: pendingDeploys ?? this.pendingDeploys,
       blockedActions: blockedActions ?? this.blockedActions,
       marketRegime: marketRegime ?? this.marketRegime,
+      regimeBySymbol: regimeBySymbol ?? this.regimeBySymbol,
       regimeHistory: regimeHistory ?? this.regimeHistory,
       strategyRecommendation: strategyRecommendation ?? this.strategyRecommendation,
       mtfStructure: mtfStructure ?? this.mtfStructure,

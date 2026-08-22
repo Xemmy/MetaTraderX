@@ -250,6 +250,9 @@ class DashboardState {
   /// selected account. See [AccountSnapshot.marketRegime].
   MarketRegimeStatus? get marketRegime => _selected.marketRegime;
 
+  /// Multi-Symbol Price Streaming: see [AccountSnapshot.regimeForSymbol].
+  MarketRegimeStatus? regimeForSymbol(String symbol) => _selected.regimeForSymbol(symbol);
+
   /// Phase 13b Analytics: [marketRegime] retained over the session for the
   /// currently selected account. See [AccountSnapshot.regimeHistory].
   RegimeHistory get regimeHistory => _selected.regimeHistory;

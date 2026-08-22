@@ -1376,10 +1376,23 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         });
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.marketRegime:
         final regime = MarketRegimeStatus.fromJson(payload);
-        _updateAccount(
-          _resolveAccountId(accountId),
-          (s) => s.copyWith(marketRegime: regime, regimeHistory: s.regimeHistory.append(regime)),
-        );
+        _updateAccount(_resolveAccountId(accountId), (s) {
+          // Multi-Symbol Price Streaming: the EA broadcasts a distinct
+          // MARKET_REGIME per watched symbol (its own attached chart symbol
+          // plus every SUBSCRIBE_SYMBOLS entry), so this merges additively
+          // into regimeBySymbol the same way the TICK/SYMBOL_INFO cases
+          // build ticksBySymbol/symbolInfoBySymbol -- without it, a symbol
+          // other than whichever most recently broadcast would never keep
+          // its own ATR reading, since marketRegime/regimeHistory are a
+          // single chart-symbol-only slot.
+          final regimeBySymbol = Map<String, MarketRegimeStatus>.from(s.regimeBySymbol);
+          regimeBySymbol[regime.symbol] = regime;
+          return s.copyWith(
+            marketRegime: regime,
+            regimeBySymbol: regimeBySymbol,
+            regimeHistory: s.regimeHistory.append(regime),
+          );
+        });
         _alertEvaluation?.onMarketRegime(regime);
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.mtfStructure:
         // Multi-Timeframe Structure & POI Engine. Covers both the EA's

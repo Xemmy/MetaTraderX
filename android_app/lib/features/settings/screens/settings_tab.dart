@@ -281,6 +281,13 @@ const _crossLinks = <_CrossLink>[
     icon: Icons.star_outline,
     tabIndex: kActivityTabIndex,
   ),
+  _CrossLink(
+    title: 'Scalp Grid preset',
+    subtitle: 'Per-category grid shape and Profit Cycle percentages (Crypto, Metals, FX...). '
+        'Tap the gear next to the preset button in the Grid tab, on the Execution tab.',
+    icon: Icons.tune,
+    tabIndex: kExecutionTabIndex,
+  ),
 ];
 
 class _CrossLinkTile extends ConsumerWidget {

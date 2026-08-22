@@ -158,6 +158,11 @@ void main() {
       expect(categorize(sym('DAX', 'GER40')), SymbolCategory.indices);
     });
 
+    test('crypto CFDs group together regardless of broker suffix', () {
+      expect(categorize(sym('BTCUSD.m', 'BTCUSD')), SymbolCategory.crypto);
+      expect(categorize(sym('ETHUSDm', 'ETHUSD')), SymbolCategory.crypto);
+    });
+
     test('anything unbucketed is null, and so only shows under All', () {
       final tesla = sym('TSLA', 'TSLA');
       expect(categorize(tesla), isNull);

@@ -12,9 +12,10 @@ import '../features/dashboard/providers/dashboard_providers.dart';
 /// app: MQL5's `SymbolSelect` is literal and case-sensitive, so `XAUUSD` on
 /// an Exness account (`XAUUSDm`) is simply rejected by the EA, and the
 /// trader only finds out after submitting. This picker instead lists what
-/// the connected terminal actually carries -- pushed by the EA as
-/// MARKET_WATCH_SYMBOLS on connect, refreshed on demand via
-/// GET_AVAILABLE_SYMBOLS -- and sends the broker's own spelling verbatim.
+/// the connected broker actually offers -- its full instrument catalogue,
+/// pushed by the EA as MARKET_WATCH_SYMBOLS on connect, refreshed on demand
+/// via GET_AVAILABLE_SYMBOLS -- and sends the broker's own spelling
+/// verbatim.
 ///
 /// [selected] and the values handed back through [onSelectionChanged] are
 /// always broker spellings, never canonical ids: they go straight onto the

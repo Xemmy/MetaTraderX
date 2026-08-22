@@ -535,9 +535,11 @@ rejection back to the payload that caused it instead of guessing "the last thing
 `src/utils/symbolMapper.ts` makes the app's symbol picker show what the *connected* broker actually
 sells, and makes a symbol the trader picked land on that broker's own spelling.
 
-The EA exports its Market Watch as `MARKET_WATCH_SYMBOLS` (`{ symbols, count, total, truncated,
-timestamp }`) on every fresh connect, and on demand when this bridge sends it a no-payload
-`GET_MARKET_WATCH_SYMBOLS`. The bridge caches each export per `accountId` (`symbolCatalog`), pairs
+The EA exports its full instrument catalogue (not just Market Watch -- a symbol never manually
+added to Market Watch or opened on a chart must still be discoverable) as `MARKET_WATCH_SYMBOLS`
+(`{ symbols, count, total, truncated, timestamp }`) on every fresh connect, and on demand when this
+bridge sends it a no-payload `GET_MARKET_WATCH_SYMBOLS`. The bridge caches each export per
+`accountId` (`symbolCatalog`), pairs
 every broker name with a canonical id, and replays the enriched form to newly connecting clients
 the same way it does `ACCOUNT_INFO`. `GET_AVAILABLE_SYMBOLS` is answered point-to-point with a
 single `AVAILABLE_SYMBOLS` frame — never relayed to the EA, and answered *instead of* the usual

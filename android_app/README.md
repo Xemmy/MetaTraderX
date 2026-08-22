@@ -54,14 +54,16 @@ account..." until then.
 Symbols are picked, not typed (`widgets/symbol_selector_widget.dart`). MQL5's
 `SymbolSelect` is literal and case-sensitive, so a typed `XAUUSD` on a broker
 that calls it `XAUUSDm` was simply rejected by the EA -- and the trader only
-found out after submitting. The picker instead lists the connected terminal's
-actual Market Watch, pushed by the EA as `MARKET_WATCH_SYMBOLS` on connect and
-refreshed on demand via `GET_AVAILABLE_SYMBOLS` (see `vps_bridge/README.md`'s
-Dynamic Symbol Synchronization), and sends the broker's own spelling verbatim.
+found out after submitting. The picker instead lists the connected broker's
+full instrument catalogue, pushed by the EA as `MARKET_WATCH_SYMBOLS` on
+connect and refreshed on demand via `GET_AVAILABLE_SYMBOLS` (see
+`vps_bridge/README.md`'s Dynamic Symbol Synchronization), and sends the
+broker's own spelling verbatim.
 
 It offers a search field, the `All / FX Majors / FX Minors / Metals & Energy /
-Indices` preset chips (a filter over `core/models/symbol_category.dart`'s
-canonical-id buckets -- these carry no trading meaning), single- or
+Indices / Crypto` preset chips (a filter over
+`core/models/symbol_category.dart`'s canonical-id buckets -- these carry no
+trading meaning), single- or
 multi-select, and dismissible chips for what's chosen. A chosen symbol carries
 a green tick once the terminal has confirmed it carries that instrument, and a
 warning badge when it hasn't -- including symbols reached through the sheet's

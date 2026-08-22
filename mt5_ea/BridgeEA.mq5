@@ -41,9 +41,9 @@
 //                 DISABLE_AUTO_STRATEGY this EA processes -- see
 //                 HandleSetAutoStrategy/SendAutoStrategyStatus),
 //                 MARKET_WATCH_SYMBOLS (Dynamic Symbol Synchronization: the
-//                 names of every symbol currently in this terminal's Market
-//                 Watch, sent on each fresh connect and on demand -- see
-//                 SendMarketWatchSymbols), SYMBOL_INFO (Multi-Symbol Price
+//                 names of every symbol this broker offers, sent on each
+//                 fresh connect and on demand -- see SendMarketWatchSymbols),
+//                 SYMBOL_INFO (Multi-Symbol Price
 //                 Streaming: point/digits/tickValue/tickSize/volumeMin/
 //                 volumeMax/volumeStep/spreadPoints/contractSize for one
 //                 symbol -- sent immediately for each symbol a SUBSCRIBE_
@@ -73,8 +73,8 @@
 //                 now, bypassing GlobalBreakevenManager's threshold arming) --
 //                 all forwarded here from Android by the bridge.
 //                 GET_MARKET_WATCH_SYMBOLS is bridge-originated (not from the
-//                 app): a no-payload request for a fresh Market Watch export,
-//                 answered with MARKET_WATCH_SYMBOLS. SUBSCRIBE_SYMBOLS
+//                 app): a no-payload request for a fresh symbol catalogue
+//                 export, answered with MARKET_WATCH_SYMBOLS. SUBSCRIBE_SYMBOLS
 //                 (Multi-Symbol Price Streaming: {"symbols":[...]}, broker-
 //                 native spellings) replaces this EA's extra watch-list
 //                 wholesale -- each named symbol is SymbolSelect'ed into
@@ -3372,21 +3372,24 @@ void SendAccountInfo()
    SendLine(BuildEnvelope("ACCOUNT_INFO", BuildAccountInfoJson()));
 }
 
-// Hard cap on how many Market Watch entries one MARKET_WATCH_SYMBOLS message
-// carries. A Market Watch list is user-curated and realistically holds a few
-// dozen symbols, but a terminal with "Show All" toggled on can hold well over
-// a thousand -- building that into a single JSON line would be a multi-hundred
-// kilobyte string concatenation on the timer thread. Truncating is the safe
-// failure mode: the app's symbol picker shows the first N and flags the list
-// as truncated rather than the EA stalling.
-#define MARKET_WATCH_SYMBOL_LIMIT 512
+// Hard cap on how many symbols one MARKET_WATCH_SYMBOLS message carries. A
+// broker's full instrument catalogue can run to a couple thousand entries --
+// building that into a single JSON line would be a sizeable string
+// concatenation on the timer thread. Truncating is the safe failure mode: the
+// app's symbol picker shows the first N and flags the list as truncated
+// rather than the EA stalling.
+#define MARKET_WATCH_SYMBOL_LIMIT 2000
 
-// Dynamic Symbol Synchronization: exports every symbol currently in this
-// terminal's Market Watch so the Android app's symbol picker can offer the
-// broker's *actual* instrument names (Exness "XAUUSDm", ICMarkets "XAUUSD.a",
-// "GOLD", ...) instead of making the trader type one and hope SymbolSelect
-// resolves it. Sent on every fresh connect (OnInit/TryReconnect, right after
-// ACCOUNT_INFO) and on demand whenever the bridge asks with
+// Dynamic Symbol Synchronization: exports every symbol this broker offers so
+// the Android app's symbol picker can offer the broker's *actual* instrument
+// names (Exness "XAUUSDm", ICMarkets "XAUUSD.a", "GOLD", ...) instead of
+// making the trader type one and hope SymbolSelect resolves it. Deliberately
+// the full catalogue, not just what's currently sitting in this terminal's
+// Market Watch window: a symbol the trader never manually added to Market
+// Watch or opened a chart for (e.g. BTCUSD.m on an account whose Market Watch
+// only shows majors) must still be discoverable in the picker, not require
+// that manual step first. Sent on every fresh connect (OnInit/TryReconnect,
+// right after ACCOUNT_INFO) and on demand whenever the bridge asks with
 // GET_MARKET_WATCH_SYMBOLS -- see vps_bridge/src/utils/symbolMapper.ts for the
 // normalization this list feeds.
 //
@@ -3395,7 +3398,7 @@ void SendAccountInfo()
 // tick budget) -- only from the connect path and the bridge's explicit request.
 void SendMarketWatchSymbols()
 {
-   int  total     = SymbolsTotal(true); // true = Market Watch only, not the full broker catalogue
+   int  total     = SymbolsTotal(false); // false = the broker's full catalogue, not just Market Watch
    int  sent      = 0;
    bool truncated = false;
    string symbolList = "";
@@ -3409,7 +3412,7 @@ void SendMarketWatchSymbols()
          truncated = true;
          break;
       }
-      string sym = SymbolName(i, true);
+      string sym = SymbolName(i, false);
       if(StringLen(sym) == 0)
          continue;
       if(sent > 0)
@@ -3429,7 +3432,7 @@ void SendMarketWatchSymbols()
       return;
 
    if(truncated)
-      PrintFormat("BridgeEA: MARKET_WATCH_SYMBOLS sent %d of %d symbol(s) - Market Watch exceeds the %d cap",
+      PrintFormat("BridgeEA: MARKET_WATCH_SYMBOLS sent %d of %d symbol(s) - broker catalogue exceeds the %d cap",
                   sent, total, MARKET_WATCH_SYMBOL_LIMIT);
    else
       PrintFormat("BridgeEA: MARKET_WATCH_SYMBOLS sent %d symbol(s)", sent);

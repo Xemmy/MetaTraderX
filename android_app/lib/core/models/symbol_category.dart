@@ -8,7 +8,8 @@ enum SymbolCategory {
   fxMajors('FX Majors'),
   fxMinors('FX Minors'),
   metalsEnergy('Metals & Energy'),
-  indices('Indices');
+  indices('Indices'),
+  crypto('Crypto');
 
   const SymbolCategory(this.label);
 
@@ -56,8 +57,23 @@ const _indices = {
   'US2000',
 };
 
+/// Crypto CFDs, keyed on canonical id -- mirrors the crypto root list in
+/// vps_bridge/src/utils/symbolMapper.ts's INSTRUMENT_ROOTS, which is what
+/// computes [BrokerSymbol.canonical] in the first place.
+const _crypto = {
+  'ADAUSD',
+  'BCHUSD',
+  'BTCUSD',
+  'DOGEUSD',
+  'DOTUSD',
+  'ETHUSD',
+  'LTCUSD',
+  'SOLUSD',
+  'XRPUSD',
+};
+
 /// Which bucket [symbol] falls in, or null when it fits none of them
-/// (equities, crypto, an unrecognized broker-specific instrument). Unbucketed
+/// (equities, an unrecognized broker-specific instrument). Unbucketed
 /// symbols are still fully selectable -- they just only show under `All`,
 /// which is why `All` is the default chip.
 SymbolCategory? categorize(BrokerSymbol symbol) {
@@ -65,6 +81,7 @@ SymbolCategory? categorize(BrokerSymbol symbol) {
 
   if (_metalsEnergy.contains(id)) return SymbolCategory.metalsEnergy;
   if (_indices.contains(id)) return SymbolCategory.indices;
+  if (_crypto.contains(id)) return SymbolCategory.crypto;
 
   if (id.length == 6) {
     final base = id.substring(0, 3);
