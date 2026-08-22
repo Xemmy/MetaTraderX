@@ -214,8 +214,13 @@ export const setEaConfigSchema = {
       additionalProperties: false,
       minProperties: 1,
       properties: {
-        /** Equity floor as percent of peak equity, clamped EA-side to [1, 25]. Default 20. */
-        maxDrawdownPercent: { type: "number", minimum: 1, maximum: 25 },
+        /**
+         * Equity floor as percent of peak equity, clamped EA-side to
+         * 0 or [1, 99]. Default 80. 0 disables the kill-switch entirely --
+         * an explicit affordance, not a slider value, since 0 is not part
+         * of the continuous [1, 99] range.
+         */
+        maxDrawdownPercent: { type: "number", minimum: 0, maximum: 99 },
         /**
          * Whether a trip freezes each owned position with an opposite-side
          * hedge instead of closing it outright. Requires a HEDGING-mode

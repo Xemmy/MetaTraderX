@@ -42,7 +42,7 @@ if (assistantApiKey && assistantProviderRaw !== "anthropic" && assistantProvider
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "0.2.0";
+export const BRIDGE_VERSION = "0.3.0";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
@@ -110,8 +110,10 @@ export const config = {
     maxSlippagePips: Number(process.env.MAX_SLIPPAGE_PIPS ?? 10),
     // Max-drawdown guard (risk/drawdownGuard.ts): hard-blocks new
     // EXECUTE_ORDER/DEPLOY_STRATEGY_X commands once an account's floating
-    // loss exceeds this percent of its balance.
-    maxDrawdownPercent: Number(process.env.MAX_DRAWDOWN_PERCENT ?? 5),
+    // loss exceeds this percent of its balance. <=0 disables the guard
+    // entirely, mirroring maxDailyLossMoney below -- kept aligned with the
+    // EA's own equity kill-switch ceiling (see maxAccountDrawdownPercent).
+    maxDrawdownPercent: Number(process.env.MAX_DRAWDOWN_PERCENT ?? 80),
     // Free Margin Ratio guard (risk/gridRiskGuard.ts's
     // checkGridMarginRequirement): rejects a DEPLOY_STRATEGY_X whose
     // estimated total margin requirement across every proposed grid level
@@ -133,8 +135,12 @@ export const config = {
     // enforce this one itself -- the EA's local kill-switch does, latched
     // and independent of any network hop -- it's read here only so the
     // Smart Strategy Recommendation Engine can size the risk budget it
-    // suggests against the same number the trader already sees.
-    maxAccountDrawdownPercent: Number(process.env.MAX_ACCOUNT_DRAWDOWN_PERCENT ?? 20),
+    // suggests against the same number the trader already sees. This is the
+    // advisory fallback used only when no EA_CONFIG has been cached yet for
+    // the account; the EA's live value (which can be 0 = disabled) always
+    // takes precedence once seen -- see strategyRecommender.ts's
+    // computeRiskBudget.
+    maxAccountDrawdownPercent: Number(process.env.MAX_ACCOUNT_DRAWDOWN_PERCENT ?? 80),
     // High-Frequency Risk Guard (risk/zVwapRiskGuard.ts): blocks further
     // DEPLOY_STRATEGY_Z_VWAP deploys for an account once this many
     // consecutive realized losses on that strategy land on the same server

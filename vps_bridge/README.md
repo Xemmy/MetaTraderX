@@ -613,6 +613,15 @@ exactly one badge move and every other drawdown display keep showing the old num
 fresh connection, before the EA's first handshake) or the EA build predates the `killSwitch`
 group.
 
+**A live ceiling of `0` means the trader has disabled the kill-switch**, not "unset" — the EA's
+own `0 or [1, 99]` convention. `computeRiskBudget` honours it as a real value: `risk.
+drawdownGuardDisabled` is `true`, `usedDrawdownPercent`/`remainingDrawdownPercent` are `null`
+rather than `0`, and `suggestedMaxRiskPercent` falls back to the bare `MAX_GRID_RISK_PERCENT` cap.
+Before this, a `0` override was discarded and silently replaced with the config default, so the
+app would display "N% max drawdown" while the EA enforced nothing — the same landmine
+`checkDrawdown` (`src/risk/drawdownGuard.ts`) avoids by treating `MAX_DRAWDOWN_PERCENT <= 0` as
+"guard disabled" rather than "guard blocks everything".
+
 **Phase 4 addition:** `MarketRegimePayload` (`src/schemas/types.ts`) now carries an optional
 `direction: "UP"|"DOWN"|"FLAT"` field, the EA's signed SMA slope sign. `MARKET_REGIME` stays
 EA-originated-only and pass-through (not in `MessageType`/`payloadValidators`), so this is a type

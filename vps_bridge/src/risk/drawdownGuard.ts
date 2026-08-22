@@ -20,8 +20,16 @@ export interface DrawdownCheckResult {
  * floating *losses*; a positive or unknown floatingPnl/accountBalance
  * always passes (fails open on missing data, same stance gridRiskGuard and
  * slippageGuard take).
+ *
+ * `config.risk.maxDrawdownPercent <= 0` disables the guard entirely (same
+ * "0 = ignore" convention as maxDailyLossMoney), aligning this with the EA's
+ * own equity kill-switch. Deliberately not exposed via overridableGuards.ts
+ * -- disabling this guard is a config-level decision, not a per-request one.
  */
 export function checkDrawdown({ floatingPnl, accountBalance }: DrawdownCheckInput): DrawdownCheckResult {
+  if (config.risk.maxDrawdownPercent <= 0) {
+    return { allowed: true };
+  }
   if (floatingPnl === undefined || accountBalance === undefined || accountBalance <= 0 || floatingPnl >= 0) {
     return { allowed: true };
   }

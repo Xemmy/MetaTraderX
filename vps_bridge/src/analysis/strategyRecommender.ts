@@ -20,10 +20,13 @@ export interface StrategyRecommendationInput {
    * `config.risk.maxAccountDrawdownPercent` the instant a trader changes it
    * via Settings -> EA Tuning -> Kill Switch (SET_EA_CONFIG), since that
    * write only ever reaches the EA -- nothing on the bridge used to consult
-   * it. When present and sane, this OVERRIDES the static config default so
-   * the advisory risk budget stays in step with what will actually trip;
-   * undefined (no EA_CONFIG cached yet for this account) falls back to the
-   * config default exactly as before.
+   * it. When present and sane (a finite number >= 0), this OVERRIDES the
+   * static config default so the advisory risk budget stays in step with
+   * what will actually trip; undefined (no EA_CONFIG cached yet for this
+   * account) falls back to the config default exactly as before. `0` is a
+   * real value here, not "unset" -- it means the trader has disabled the
+   * kill-switch, and computeRiskBudget reports that explicitly rather than
+   * substituting the config default.
    */
   maxAccountDrawdownPercentOverride?: number;
   /** Injectable clock, for deterministic staleness assertions in tests. */
@@ -195,9 +198,16 @@ function buildMessage({
  * The ceiling itself prefers `maxAccountDrawdownPercentOverride` -- the EA's
  * own live kill-switch value -- over the static `config.risk` default when
  * the caller has one (see StrategyRecommendationInput's doc comment on that
- * field for why). Anything not a sane positive number is ignored and falls
- * back to the config default, the same fail-open stance as the rest of this
- * function.
+ * field for why). Anything not a sane non-negative number is ignored and
+ * falls back to the config default, the same fail-open stance as the rest of
+ * this function.
+ *
+ * A `0` override is honoured as a *real* value meaning "kill-switch
+ * disabled", never discarded in favour of the config default -- doing so
+ * used to make the app report a ceiling the EA was not enforcing. Disabled
+ * is represented as `drawdownGuardDisabled: true` plus a null
+ * `remainingDrawdownPercent`/`usedDrawdownPercent`, never as a `0` ceiling
+ * that would otherwise floor every suggested size to 0.
  */
 function computeRiskBudget({
   accountBalance,
@@ -208,13 +218,24 @@ function computeRiskBudget({
   StrategyRecommendationInput,
   "accountBalance" | "floatingPnl" | "realizedLossLast24h" | "maxAccountDrawdownPercentOverride"
 >): RegimeSnapshotRiskBudget {
-  const maxAccountDrawdownPercent =
-    maxAccountDrawdownPercentOverride !== undefined &&
-    Number.isFinite(maxAccountDrawdownPercentOverride) &&
-    maxAccountDrawdownPercentOverride > 0
+  const rawOverride =
+    maxAccountDrawdownPercentOverride !== undefined && Number.isFinite(maxAccountDrawdownPercentOverride)
       ? maxAccountDrawdownPercentOverride
-      : config.risk.maxAccountDrawdownPercent;
+      : undefined;
+  const drawdownGuardDisabled = rawOverride === 0;
+  const maxAccountDrawdownPercent =
+    rawOverride !== undefined && rawOverride >= 0 ? rawOverride : config.risk.maxAccountDrawdownPercent;
   const gridCap = config.risk.maxGridRiskPercent;
+
+  if (drawdownGuardDisabled) {
+    return {
+      maxAccountDrawdownPercent,
+      usedDrawdownPercent: null,
+      remainingDrawdownPercent: null,
+      suggestedMaxRiskPercent: gridCap,
+      drawdownGuardDisabled: true,
+    };
+  }
 
   if (accountBalance === undefined || !Number.isFinite(accountBalance) || accountBalance <= 0) {
     return {
@@ -222,6 +243,7 @@ function computeRiskBudget({
       usedDrawdownPercent: null,
       remainingDrawdownPercent: null,
       suggestedMaxRiskPercent: Math.min(gridCap, maxAccountDrawdownPercent),
+      drawdownGuardDisabled: false,
     };
   }
 
@@ -235,6 +257,7 @@ function computeRiskBudget({
     usedDrawdownPercent,
     remainingDrawdownPercent,
     suggestedMaxRiskPercent: Math.min(gridCap, remainingDrawdownPercent),
+    drawdownGuardDisabled: false,
   };
 }
 

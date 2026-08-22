@@ -445,16 +445,21 @@ export interface RegimeSnapshotRiskBudget {
    * EA_CONFIG, extracted by wsServer.ts's `extractLiveMaxDrawdownPercent`
    * and passed in as `maxAccountDrawdownPercentOverride`) so this stays in
    * step with a runtime SET_EA_CONFIG change; falls back to the static
-   * `config.risk.maxAccountDrawdownPercent` (20% by default) only when no
-   * EA_CONFIG has been cached yet for the account.
+   * `config.risk.maxAccountDrawdownPercent` (80% by default) only when no
+   * EA_CONFIG has been cached yet for the account. A live value of exactly
+   * 0 means the trader has disabled the kill-switch -- see
+   * `drawdownGuardDisabled` below, which is how that state is reported
+   * rather than as a bare `0`.
    */
   maxAccountDrawdownPercent: number;
-  /** How much of that ceiling is already spent (floating + trailing-24h realized loss, as a percent of balance); null when balance is unknown. */
+  /** How much of that ceiling is already spent (floating + trailing-24h realized loss, as a percent of balance); null when balance is unknown or the guard is disabled. */
   usedDrawdownPercent: number | null;
-  /** What's left of the ceiling; null when balance is unknown. */
+  /** What's left of the ceiling; null when balance is unknown or the guard is disabled. */
   remainingDrawdownPercent: number | null;
-  /** The totalRiskPercent a new deploy should stay at or under: the smaller of the bridge's grid-risk cap and the remaining drawdown headroom. */
+  /** The totalRiskPercent a new deploy should stay at or under: the smaller of the bridge's grid-risk cap and the remaining drawdown headroom (just the grid-risk cap when the guard is disabled). */
   suggestedMaxRiskPercent: number;
+  /** True when the EA's live kill-switch ceiling is 0 -- disabled by the trader. `maxAccountDrawdownPercent` is 0 in this case; the app must render an explicit "disabled" state rather than "0% max drawdown". */
+  drawdownGuardDisabled: boolean;
 }
 
 /**

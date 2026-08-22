@@ -201,12 +201,26 @@ describe("SET_EA_CONFIG killSwitch", () => {
     expect(killSwitchOk({})).toBe(false);
   });
 
-  it("bounds maxDrawdownPercent to [1, 25], matching the EA's kMinDrawdownPercent/kMaxDrawdownPercentCeiling", () => {
+  it("bounds maxDrawdownPercent to [0, 99], matching the EA's kMinDrawdownPercent/kMaxDrawdownPercentCeiling", () => {
     expect(killSwitchOk({ maxDrawdownPercent: 1 })).toBe(true);
-    expect(killSwitchOk({ maxDrawdownPercent: 20 })).toBe(true);
-    expect(killSwitchOk({ maxDrawdownPercent: 25 })).toBe(true);
-    expect(killSwitchOk({ maxDrawdownPercent: 0.5 })).toBe(false);
-    expect(killSwitchOk({ maxDrawdownPercent: 26 })).toBe(false);
+    expect(killSwitchOk({ maxDrawdownPercent: 80 })).toBe(true);
+    expect(killSwitchOk({ maxDrawdownPercent: 99 })).toBe(true);
+    expect(killSwitchOk({ maxDrawdownPercent: -0.5 })).toBe(false);
+    expect(killSwitchOk({ maxDrawdownPercent: 100 })).toBe(false);
+  });
+
+  it("accepts 0, meaning the kill-switch is disabled", () => {
+    // The "0 = ignore" convention this plan follows -- see
+    // drawdownGuard.ts/strategyRecommender.ts for how 0 is honoured as a
+    // real disabled state rather than discarded.
+    expect(killSwitchOk({ maxDrawdownPercent: 0 })).toBe(true);
+  });
+
+  it("does not itself reject the (0, 1) gap -- the EA's own clamp special-cases exactly 0 as disabled and rounds anything else in that gap up to 1", () => {
+    // schemas/setEaConfig.schema.ts's own comment: "a schema is advice to a
+    // well-behaved client, not a safety boundary" -- the EA remains the
+    // final authority on the true "0 or 1-99" domain.
+    expect(killSwitchOk({ maxDrawdownPercent: 0.5 })).toBe(true);
   });
 
   it("accepts preferHedgeOnTrip as a boolean and rejects a non-boolean", () => {

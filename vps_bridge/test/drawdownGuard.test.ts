@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkDrawdown } from "../src/risk/drawdownGuard";
 import { config } from "../src/config";
 
@@ -60,6 +60,28 @@ describe("checkDrawdown", () => {
   it("a zero floating P&L is treated as no drawdown, not division-by-zero territory", () => {
     const result = checkDrawdown({ floatingPnl: 0, accountBalance: 1000 });
     expect(result.allowed).toBe(true);
+  });
+});
+
+/**
+ * `config.risk.maxDrawdownPercent` is pinned to 5 for the whole test run
+ * (vitest.config.ts), so exercising the `<= 0` disabled branch needs a
+ * fresh module graph with the env var overridden -- same "0 = ignore"
+ * convention checkDailyLossLimit already follows in gridRiskGuard.ts.
+ */
+describe("checkDrawdown with the guard disabled (MAX_DRAWDOWN_PERCENT=0)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it("allows an otherwise-blocking floating loss straight through", async () => {
+    vi.stubEnv("MAX_DRAWDOWN_PERCENT", "0");
+    vi.resetModules();
+    const { checkDrawdown: checkDrawdownDisabled } = await import("../src/risk/drawdownGuard");
+
+    const result = checkDrawdownDisabled({ floatingPnl: -900, accountBalance: 1000 });
+    expect(result).toEqual({ allowed: true });
   });
 });
 

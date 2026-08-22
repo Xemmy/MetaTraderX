@@ -270,7 +270,7 @@ describe("recommendStrategy risk budget -- maxAccountDrawdownPercentOverride (th
     expect(result.risk.maxAccountDrawdownPercent).toBe(10);
   });
 
-  it.each([0, -5, NaN, Infinity, -Infinity])(
+  it.each([-5, NaN, Infinity, -Infinity])(
     "ignores a non-sane override (%s) and falls back to the config default, same fail-open stance as the rest of this file",
     (bad) => {
       const result = recommendStrategy({
@@ -282,8 +282,32 @@ describe("recommendStrategy risk budget -- maxAccountDrawdownPercentOverride (th
       });
 
       expect(result.risk.maxAccountDrawdownPercent).toBe(10);
+      expect(result.risk.drawdownGuardDisabled).toBe(false);
     }
   );
+
+  it("honours a 0 override as a REAL disabled state, never discarding it for the config default", () => {
+    // The "0 = ignore" landmine: 0 used to be treated as "not sane" and
+    // silently replaced with the config default, so the app would display
+    // "10% max drawdown" while the EA enforced nothing. 0 must now be
+    // reported honestly as disabled.
+    const result = recommendStrategy({
+      requestedSymbol: "EURUSD",
+      regime: reading(),
+      accountBalance: 10_000,
+      floatingPnl: -300,
+      realizedLossLast24h: 200,
+      maxAccountDrawdownPercentOverride: 0,
+      nowMs: NOW,
+    });
+
+    expect(result.risk.maxAccountDrawdownPercent).toBe(0);
+    expect(result.risk.drawdownGuardDisabled).toBe(true);
+    expect(result.risk.usedDrawdownPercent).toBeNull();
+    expect(result.risk.remainingDrawdownPercent).toBeNull();
+    // Uncapped by drawdown, still floored by the bridge's own grid-risk cap.
+    expect(result.risk.suggestedMaxRiskPercent).toBe(config.risk.maxGridRiskPercent);
+  });
 
   it("still reports a budget when there is no reading to recommend from", () => {
     const result = recommendStrategy({
