@@ -126,7 +126,14 @@ enum MessageType {
   /// immediately after every BASKET_STATUS relay (vps_bridge's
   /// SymbolExposurePayload). Backs [CumulativeRiskPreview] on the Command
   /// Bar Execution screen and the Positions screen's Scale-In modal.
-  symbolExposure('SYMBOL_EXPOSURE');
+  symbolExposure('SYMBOL_EXPOSURE'),
+
+  /// Bridge's point-to-point reply to a PARSE_TRADE_TEXT (Text-to-Trades):
+  /// the model's extracted intent -- symbols, sides, and a risk expression,
+  /// never a price/lot/stop -- for this app's own TradeTextNotifier to
+  /// resolve and size. Not an EA broadcast, same status as
+  /// [assistantResponse]/[regimeSnapshot].
+  tradeIntent('TRADE_INTENT');
 
   const MessageType(this.wireValue);
 

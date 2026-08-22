@@ -5,6 +5,7 @@ import '../../../core/settings/feature_flags_providers.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/strategy_x_grid_form.dart';
 import '../../dashboard/widgets/strategy_z_vwap_form.dart';
+import '../widgets/trade_text_form.dart';
 import 'command_bar_screen.dart';
 
 /// How the trader is opening this position. The **first** decision on the
@@ -25,10 +26,17 @@ import 'command_bar_screen.dart';
 /// [vwapFade] was labelled "Scalping" until it collided with the "Scalp Grid
 /// preset" button inside [grid]'s own form -- two unrelated features sharing
 /// one word. It is named for what it does instead.
+///
+/// [text] (Text-to-Trades, docs/TEXT_TO_TRADES_PLAN.md) types one sentence
+/// into a reviewable batch of [grid] deploys -- it produces the exact same
+/// DEPLOY_STRATEGY_X payloads [grid] does, just N of them from one sentence
+/// instead of one from a form, so it is gated behind the same
+/// `showStrategyXMode` flag rather than a flag of its own.
 enum DeployMode {
   manual('Manual'),
   grid('Grid'),
-  vwapFade('VWAP Fade');
+  vwapFade('VWAP Fade'),
+  text('Text');
 
   const DeployMode(this.label);
 
@@ -105,6 +113,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
       DeployMode.manual,
       if (showStrategyX) DeployMode.grid,
       if (showStrategyZVwap) DeployMode.vwapFade,
+      if (showStrategyX) DeployMode.text,
     ];
 
     // A flag turned off while its mode was selected would otherwise strand
@@ -136,6 +145,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
             DeployMode.manual => const CommandBarScreen(),
             DeployMode.grid => const StrategyXGridForm(),
             DeployMode.vwapFade => const StrategyZVwapForm(),
+            DeployMode.text => const TradeTextForm(),
           },
         ),
       ],

@@ -75,6 +75,8 @@ const Map<String, String> _guardLabels = {
   'INVALID_PAYLOAD': 'Message was rejected',
   'ASSISTANT_UNAVAILABLE': 'Assistant is unavailable',
   'ASSISTANT_PROVIDER_ERROR': 'Assistant could not answer',
+  'TRADE_TEXT_UNAVAILABLE': 'Text-to-Trades is unavailable',
+  'TRADE_TEXT_PROVIDER_ERROR': 'Could not parse that sentence',
 };
 
 /// `SOME_WIRE_TOKEN` -> `Some wire token`. Used only as the deny-list

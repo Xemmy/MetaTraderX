@@ -1627,7 +1627,16 @@ export class WsRelayServer {
    * first parse as JSON and validate against TRADE_INTENT_MODEL_OUTPUT
    * (intentParser.ts). Any failure there -- malformed JSON, a missing
    * field, an invented field like a price -- becomes a clean
-   * ASSISTANT_PROVIDER_ERROR, never a partial or malformed TRADE_INTENT.
+   * TRADE_TEXT_PROVIDER_ERROR, never a partial or malformed TRADE_INTENT.
+   *
+   * Deliberately its own error codes (TRADE_TEXT_UNAVAILABLE/
+   * TRADE_TEXT_PROVIDER_ERROR), not ASSISTANT_UNAVAILABLE/
+   * ASSISTANT_PROVIDER_ERROR even though this reuses the Assistant's
+   * provider: the app's DashboardNotifier resolves any pending AssistantTurn
+   * on an ASSISTANT_* code (see dashboard_notifier.dart's
+   * `code.startsWith('ASSISTANT_')` arm), and a trader can have an Assistant
+   * question and a trade-text parse in flight at the same time -- sharing
+   * the code would let this reply resolve the wrong one.
    */
   private async handleTradeTextQuery(
     socket: WebSocket,
@@ -1636,14 +1645,14 @@ export class WsRelayServer {
     accountId: string | undefined
   ): Promise<void> {
     if (!this.assistantProvider) {
-      this.sendError(socket, "ASSISTANT_UNAVAILABLE", "The AI Assistant is not configured on this bridge.");
+      this.sendError(socket, "TRADE_TEXT_UNAVAILABLE", "The AI Assistant is not configured on this bridge.");
       return;
     }
 
     if (!this.checkTradeTextRateLimit(clientId)) {
       this.sendError(
         socket,
-        "ASSISTANT_UNAVAILABLE",
+        "TRADE_TEXT_UNAVAILABLE",
         `Too many requests -- wait a moment before trying again (max ${config.tradeText.maxRequestsPerMinutePerConnection}/minute).`
       );
       return;
@@ -1656,14 +1665,14 @@ export class WsRelayServer {
       answer = await this.assistantProvider.complete(system, userMessage);
     } catch (error) {
       const detail = error instanceof LlmProviderError ? error.message : "The assistant could not parse that.";
-      this.sendError(socket, "ASSISTANT_PROVIDER_ERROR", detail);
+      this.sendError(socket, "TRADE_TEXT_PROVIDER_ERROR", detail);
       logger.warn("PARSE_TRADE_TEXT provider call failed", { clientId, accountId, error });
       return;
     }
 
     const parseResult = parseTradeIntent(answer);
     if (!parseResult.ok) {
-      this.sendError(socket, "ASSISTANT_PROVIDER_ERROR", parseResult.error);
+      this.sendError(socket, "TRADE_TEXT_PROVIDER_ERROR", parseResult.error);
       logger.warn("PARSE_TRADE_TEXT response failed to parse", { clientId, accountId, error: parseResult.error });
       return;
     }

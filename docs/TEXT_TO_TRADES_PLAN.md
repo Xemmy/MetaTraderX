@@ -1,14 +1,16 @@
 # Text-to-Trades — natural language → multi-symbol grid deploys
 
-> **Status: PLANNED, NOT IMPLEMENTED.** No code for this feature exists yet. This document is
-> the agreed design, written up front to be executed later.
+> **Status: IMPLEMENTED.** Bridge (vps_bridge 0.4.1) and app (android_app 1.2.0+4) both landed:
+> `PARSE_TRADE_TEXT`/`TRADE_INTENT` schemas + `src/tradeText/` module on the bridge; the NL
+> symbol-alias layer, the pure `buildTradeTextPlanBatch` resolution/sizing planner,
+> `TradeTextNotifier`, and the "Text" mode on the Execution tab (confirmation card + `formatMoney`)
+> on the app. **Not run against a live bridge/LLM provider or a Flutter SDK** — this dev
+> container has neither, so `flutter analyze`/`flutter test` have not actually executed; CI
+> (`flutter-ci.yml`) is the first real compile/test pass. Do that, and the end-to-end demo-account
+> check below, before relying on this in a live/demo account. No `mt5_ea` change — the EA is
+> untouched, as designed.
 >
-> Written to be executed in a **fresh session with no memory of the conversation that produced it.**
-> Everything needed is either stated here or cited by `file:line`.
->
-> Line references were accurate when written. Re-confirm them before relying on any one of
-> them — the surrounding code moves. The "What already exists — reuse, do not rewrite" section
-> is the part most worth re-verifying first, since the whole plan assumes those pieces are present.
+> Line references below were accurate when written; re-confirm before relying on any one of them.
 
 ## Context
 

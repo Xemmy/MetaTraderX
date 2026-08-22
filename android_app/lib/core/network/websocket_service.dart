@@ -308,6 +308,22 @@ class WebSocketService {
     return _sendSigned('Q_ASSISTANT', {'question': question, 'context': context}, accountId: accountId);
   }
 
+  /// Signs and sends a PARSE_TRADE_TEXT envelope (Text-to-Trades): asks the
+  /// bridge to extract trade intent -- symbols, sides, a risk expression --
+  /// from [text], which may be written in any language. Read-only and
+  /// answered by the bridge itself, from the same server-side LLM call
+  /// Q_ASSISTANT uses, never relayed to MT5 -- same "answered directly"
+  /// stance as [sendAssistantQuestion]. The reply arrives asynchronously as a
+  /// TRADE_INTENT message on [messages], or an ERROR
+  /// (`TRADE_TEXT_UNAVAILABLE`/`TRADE_TEXT_PROVIDER_ERROR`) if the bridge has
+  /// no provider configured, the call fails, or the model's answer didn't
+  /// parse. This never places anything on its own -- see
+  /// TradeTextNotifier.confirmBatch for the normal signed DEPLOY_STRATEGY_X
+  /// sends a trader's confirmation triggers.
+  bool sendParseTradeText(String text, Map<String, dynamic> context, {String? accountId}) {
+    return _sendSigned('PARSE_TRADE_TEXT', {'text': text, 'context': context}, accountId: accountId);
+  }
+
   /// Signs and sends a REQUEST_STRUCTURE_ANALYSIS envelope: re-runs the
   /// structural read on a different timeframe preset.
   ///
