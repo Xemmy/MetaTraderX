@@ -29,10 +29,12 @@ import type {
   MarketWatchSymbolsPayload,
   MessageType,
   ModifyGridPayload,
+  ParseTradeTextPayload,
   QAssistantPayload,
   SymbolExposurePayload,
   SymbolInfoPayload,
   TickPayload,
+  TradeIntentPayload,
   TradeUpdatePayload,
 } from "../schemas/types";
 import { symbolCatalog, withResolvedSymbol } from "../utils/symbolMapper";
@@ -41,6 +43,8 @@ import { buildStructureSnapshot } from "../analysis/structureSnapshot";
 import { createAssistantProvider } from "../assistant/providerFactory";
 import { buildAssistantPrompt } from "../assistant/promptBuilder";
 import { LlmProviderError } from "../assistant/llmProvider";
+import { buildTradeTextPrompt } from "../tradeText/intentPromptBuilder";
+import { parseTradeIntent } from "../tradeText/intentParser";
 import {
   computeSymbolExposure,
   type ExposurePendingOrder,
@@ -352,6 +356,13 @@ export class WsRelayServer {
    * out every other paired device.
    */
   private readonly assistantRequestTimestampsByClient = new Map<string, number[]>();
+
+  /**
+   * Per-connection PARSE_TRADE_TEXT timestamps, same sliding-60s-window
+   * shape as assistantRequestTimestampsByClient but counted separately --
+   * see config.tradeText.maxRequestsPerMinutePerConnection.
+   */
+  private readonly tradeTextRequestTimestampsByClient = new Map<string, number[]>();
 
   /**
    * Latest MARKET_WATCH_SYMBOLS per account_id (Dynamic Symbol
@@ -938,6 +949,7 @@ export class WsRelayServer {
       // entry is never revisited after disconnect -- clear it rather than
       // let the map grow for the life of the process across reconnects.
       this.assistantRequestTimestampsByClient.delete(id);
+      this.tradeTextRequestTimestampsByClient.delete(id);
       logger.info("Client disconnected", { clientId: id });
     });
 
@@ -1097,6 +1109,17 @@ export class WsRelayServer {
     // rather than making the whole dispatcher async.
     if (type === "Q_ASSISTANT") {
       void this.handleAssistantQuery(socket, clientId, envelope.payload as QAssistantPayload, accountId);
+      return;
+    }
+
+    // Text-to-Trades (docs/TEXT_TO_TRADES_PLAN.md): same stance as
+    // Q_ASSISTANT immediately above -- answered directly, before the risk
+    // guards below, because this places nothing on its own. It only ever
+    // returns TRADE_INTENT (symbols/sides/risk), which the app turns into
+    // normal signed DEPLOY_STRATEGY_X messages that go through every guard
+    // below in their own right when they arrive.
+    if (type === "PARSE_TRADE_TEXT") {
+      void this.handleTradeTextQuery(socket, clientId, envelope.payload as ParseTradeTextPayload, accountId);
       return;
     }
 
@@ -1587,6 +1610,90 @@ export class WsRelayServer {
 
     recent.push(now);
     this.assistantRequestTimestampsByClient.set(clientId, recent);
+    return true;
+  }
+
+  /**
+   * Answers a PARSE_TRADE_TEXT. Always sends exactly one reply --
+   * TRADE_INTENT on success, or an ERROR (never a thrown/unhandled
+   * rejection, since handleMessage calls this without awaiting it). Mirrors
+   * handleAssistantQuery in every respect but the prompt and the parse step:
+   * this reuses the same configured LlmProvider instance (same provider/
+   * key/model as Q_ASSISTANT -- see config.assistant), since both are a
+   * single-turn text completion and standing up a second provider config
+   * for the same underlying LLM would be pure duplication.
+   *
+   * The model's raw text answer is never sent to the app as-is: it must
+   * first parse as JSON and validate against TRADE_INTENT_MODEL_OUTPUT
+   * (intentParser.ts). Any failure there -- malformed JSON, a missing
+   * field, an invented field like a price -- becomes a clean
+   * ASSISTANT_PROVIDER_ERROR, never a partial or malformed TRADE_INTENT.
+   */
+  private async handleTradeTextQuery(
+    socket: WebSocket,
+    clientId: string,
+    payload: ParseTradeTextPayload,
+    accountId: string | undefined
+  ): Promise<void> {
+    if (!this.assistantProvider) {
+      this.sendError(socket, "ASSISTANT_UNAVAILABLE", "The AI Assistant is not configured on this bridge.");
+      return;
+    }
+
+    if (!this.checkTradeTextRateLimit(clientId)) {
+      this.sendError(
+        socket,
+        "ASSISTANT_UNAVAILABLE",
+        `Too many requests -- wait a moment before trying again (max ${config.tradeText.maxRequestsPerMinutePerConnection}/minute).`
+      );
+      return;
+    }
+
+    const { system, userMessage } = buildTradeTextPrompt(payload.text, payload.context);
+
+    let answer: string;
+    try {
+      answer = await this.assistantProvider.complete(system, userMessage);
+    } catch (error) {
+      const detail = error instanceof LlmProviderError ? error.message : "The assistant could not parse that.";
+      this.sendError(socket, "ASSISTANT_PROVIDER_ERROR", detail);
+      logger.warn("PARSE_TRADE_TEXT provider call failed", { clientId, accountId, error });
+      return;
+    }
+
+    const parseResult = parseTradeIntent(answer);
+    if (!parseResult.ok) {
+      this.sendError(socket, "ASSISTANT_PROVIDER_ERROR", parseResult.error);
+      logger.warn("PARSE_TRADE_TEXT response failed to parse", { clientId, accountId, error: parseResult.error });
+      return;
+    }
+
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(
+        JSON.stringify({
+          type: "TRADE_INTENT",
+          accountId,
+          payload: parseResult.intent satisfies TradeIntentPayload,
+          timestamp: Date.now(),
+        })
+      );
+    }
+    logger.debug("Answered PARSE_TRADE_TEXT", { clientId, accountId, textLength: payload.text.length });
+  }
+
+  /** Same sliding-60s-window shape as checkAssistantRateLimit, counted separately. */
+  private checkTradeTextRateLimit(clientId: string): boolean {
+    const now = Date.now();
+    const windowStart = now - 60_000;
+    const recent = (this.tradeTextRequestTimestampsByClient.get(clientId) ?? []).filter((ts) => ts > windowStart);
+
+    if (recent.length >= config.tradeText.maxRequestsPerMinutePerConnection) {
+      this.tradeTextRequestTimestampsByClient.set(clientId, recent);
+      return false;
+    }
+
+    recent.push(now);
+    this.tradeTextRequestTimestampsByClient.set(clientId, recent);
     return true;
   }
 

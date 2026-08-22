@@ -47,6 +47,7 @@ export const envelopeSchema = {
         "ENABLE_AUTO_STRATEGY",
         "DISABLE_AUTO_STRATEGY",
         "Q_ASSISTANT",
+        "PARSE_TRADE_TEXT",
         "PING",
       ],
     },

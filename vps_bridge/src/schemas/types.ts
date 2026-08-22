@@ -38,6 +38,7 @@ export type MessageType =
   | "START_PROFIT_CYCLE"
   | "STOP_PROFIT_CYCLE"
   | "Q_ASSISTANT"
+  | "PARSE_TRADE_TEXT"
   | "PING";
 
 /**
@@ -1640,4 +1641,53 @@ export interface QAssistantPayload {
  */
 export interface AssistantResponsePayload {
   answer: string;
+}
+
+/**
+ * App->bridge, answered directly by the bridge with TRADE_INTENT -- never
+ * forwarded to the EA (relay.ts's forwardedToEa deliberately omits it),
+ * same stance as QAssistantPayload. `text` is the trader's free-text
+ * sentence, in any language; `context.availableSymbols` is this account's
+ * real symbol list so the model picks from what exists rather than
+ * inventing one. See docs/TEXT_TO_TRADES_PLAN.md.
+ */
+export interface ParseTradeTextPayload {
+  text: string;
+  context: {
+    balance: number | null;
+    currency: string | null;
+    availableSymbols: string[];
+  };
+}
+
+/**
+ * One symbol/side pair extracted from a trade-text sentence. `symbolText` is
+ * what the trader actually typed, kept verbatim so an unresolved entry can
+ * still be shown honestly; `symbolGuess` is the model's canonical guess and
+ * is advisory only -- the app resolves the real broker symbol itself via
+ * SymbolCatalog, never trusting this field directly (docs/
+ * TEXT_TO_TRADES_PLAN.md's "safety invariants").
+ */
+export interface TradeIntentTrade {
+  symbolText: string;
+  symbolGuess: string;
+  side: "BUY" | "SELL";
+}
+
+/**
+ * Bridge->app reply to PARSE_TRADE_TEXT. Sent point-to-point to the
+ * requesting socket only, never broadcast. Carries intent only -- symbols,
+ * sides, and the risk expression -- and deliberately no price, lot size, or
+ * stop: every number that reaches the wire as a DEPLOY_STRATEGY_X is
+ * computed by existing, tested Dart code from this intent, never by the
+ * model. `unresolved` lists phrases the model could not map to a symbol or
+ * side; the app must show these, never guess them away.
+ */
+export interface TradeIntentPayload {
+  trades: TradeIntentTrade[];
+  risk: { kind: "percent" | "money"; value: number };
+  riskScope: "perTrade" | "total";
+  currency?: string;
+  unresolved?: string[];
+  notes?: string;
 }

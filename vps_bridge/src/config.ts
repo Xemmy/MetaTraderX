@@ -42,7 +42,7 @@ if (assistantApiKey && assistantProviderRaw !== "anthropic" && assistantProvider
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "0.3.1";
+export const BRIDGE_VERSION = "0.4.0";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
@@ -196,5 +196,12 @@ export const config = {
     // (a fixed window count, not a token bucket): this only needs to stop a
     // runaway client loop, not shape traffic precisely.
     maxRequestsPerMinutePerConnection: Number(process.env.ASSISTANT_MAX_REQUESTS_PER_MINUTE ?? 6),
+  },
+  tradeText: {
+    // Text-to-Trades (docs/TEXT_TO_TRADES_PLAN.md) reuses the assistant's
+    // configured LlmProvider (same provider/key/model), but gets its own
+    // per-connection rate-limit counter so a burst of PARSE_TRADE_TEXT
+    // calls can't starve the Q_ASSISTANT budget or vice versa.
+    maxRequestsPerMinutePerConnection: Number(process.env.TRADE_TEXT_MAX_REQUESTS_PER_MINUTE ?? 6),
   },
 } as const;
