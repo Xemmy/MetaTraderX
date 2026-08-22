@@ -22,9 +22,10 @@ import '../state/chart_order_draft_notifier.dart';
 /// red Trending, mt5_ea/MarketRegimeAnalyzer.mqh's classification), the
 /// Auto-Grid Suggestion chip (only shown while the Grid strategy is active
 /// and a live ATR reading exists), and a persistent "SAFETY: n% MAX
-/// DRAWDOWN" badge, showing whatever ceiling the EA actually reports (20%
-/// by default) rather than a hardcoded figure -- which becomes a
-/// full-screen "TRADING HALTED" lockout
+/// DRAWDOWN" badge, showing whatever ceiling the EA actually reports (80%
+/// by default, or an explicit "KILL-SWITCH DISABLED" state at 0) rather
+/// than a hardcoded figure -- which becomes a full-screen "TRADING HALTED"
+/// lockout
 /// overlay the instant the EA's hard equity kill-switch fires (see
 /// safetyLockoutActiveProvider).
 class SmartAnalysisPanel extends ConsumerWidget {
@@ -99,17 +100,25 @@ class _DrawdownGuardBadge extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    // Reads the EA's own reported ceiling so the badge tracks a trader's
-    // SET_EA_CONFIG change instead of a value baked in at build time. Falls
-    // back to 20 (the shipped default) until the EA's first EA_CONFIG lands.
-    final percent = ref.watch(
-      dashboardProvider.select((s) => s.eaConfig?.killSwitchEffective?.maxDrawdownPercent),
-    );
+    // Reads the EA's own reported killSwitch group so the badge tracks a
+    // trader's SET_EA_CONFIG change instead of a value baked in at build
+    // time. Falls back to 80 (the shipped default) until the EA's first
+    // EA_CONFIG lands -- but a REPORTED 0 is a real "disabled" value, never
+    // treated as unset (the "0 = ignore" landmine this plan fixes).
+    final killSwitch = ref.watch(dashboardProvider.select((s) => s.eaConfig?.killSwitchEffective));
+    if (killSwitch != null && killSwitch.disabled) {
+      return _Badge(
+        color: theme.colorScheme.errorContainer,
+        foreground: theme.colorScheme.onErrorContainer,
+        icon: Icons.shield_outlined,
+        label: 'SAFETY: KILL-SWITCH DISABLED',
+      );
+    }
     return _Badge(
       color: theme.colorScheme.error,
       foreground: theme.colorScheme.onError,
       icon: Icons.shield,
-      label: 'SAFETY: ${(percent ?? 20).toStringAsFixed(0)}% MAX DRAWDOWN',
+      label: 'SAFETY: ${(killSwitch?.maxDrawdownPercent ?? 80).toStringAsFixed(0)}% MAX DRAWDOWN',
     );
   }
 }

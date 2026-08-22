@@ -73,4 +73,36 @@ void main() {
     expect(find.textContaining('9000.00'), findsOneWidget);
     expect(find.textContaining('7650.00'), findsOneWidget);
   });
+
+  // A real trip can never carry a 0 maxDrawdownPercent -- the EA's own
+  // CheckEquityKillSwitch early-returns before firing while disabled -- so a
+  // 0 here can only be EmergencyHaltStatus.fromJson's `?? 0` fallback for a
+  // field an older EA build omitted. Regression coverage for the "floor
+  // equals equity, re-arms instantly" landmine docs/DRAWDOWN_AND_LOTCAP_PLAN.md
+  // flagged at this exact line.
+  const unknownLimitStatus = EmergencyHaltStatus(
+    reason: 'MAX_DRAWDOWN',
+    equity: 8500,
+    peakEquity: 10000,
+    drawdownPercent: 15.3,
+    maxDrawdownPercent: 0,
+    timestamp: 1700000000000,
+  );
+
+  testWidgets('omits a fabricated "limit 0.0%" when the ceiling that fired was not reported', (tester) async {
+    await tester.pumpWidget(pumpable(const SafetyLockoutBanner(status: unknownLimitStatus)));
+
+    expect(find.textContaining('15.3% drawdown'), findsOneWidget);
+    expect(find.textContaining('limit'), findsNothing);
+  });
+
+  testWidgets('does not promise a "new floor" equal to current equity when the ceiling is unknown', (tester) async {
+    await tester.pumpWidget(pumpable(SafetyLockoutBanner(status: unknownLimitStatus, onReset: () {})));
+
+    await tester.tap(find.widgetWithText(TextButton, 'Reset'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('New floor'), findsNothing);
+    expect(find.textContaining('did not report the ceiling'), findsOneWidget);
+  });
 }

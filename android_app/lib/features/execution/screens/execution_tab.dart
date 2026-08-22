@@ -143,9 +143,11 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
   }
 }
 
-/// `[ Drawdown Left: 7.3% of 20% ]` -- the only thing left of the old
-/// "Analyzing market conditions" card. Its own [Consumer] so a fresh
-/// REGIME_SNAPSHOT reply only repaints this one row, not the whole screen.
+/// `[ Drawdown Left: 7.3% of 80% ]`, or a warning-styled `[ Kill-switch OFF
+/// -- sizing uncapped ]` when the trader has disabled the EA's kill-switch
+/// -- the only thing left of the old "Analyzing market conditions" card.
+/// Its own [Consumer] so a fresh REGIME_SNAPSHOT reply only repaints this
+/// one row, not the whole screen.
 class _DrawdownBadgeRow extends ConsumerWidget {
   const _DrawdownBadgeRow();
 
@@ -162,8 +164,9 @@ class _DrawdownBadgeRow extends ConsumerWidget {
         symbol != null &&
         symbol.trim().isNotEmpty &&
         recommendation.symbol.trim().toUpperCase() == symbol.trim().toUpperCase();
+    final disabled = applies && recommendation.risk.drawdownGuardDisabled;
     final remaining = applies ? recommendation.risk.remainingDrawdownPercent : null;
-    final maxDrawdown = applies ? recommendation.risk.maxAccountDrawdownPercent : 20.0;
+    final maxDrawdown = applies ? recommendation.risk.maxAccountDrawdownPercent : null;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
@@ -173,14 +176,19 @@ class _DrawdownBadgeRow extends ConsumerWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest,
+              color: disabled ? theme.colorScheme.errorContainer : theme.colorScheme.surfaceContainerHighest,
               borderRadius: BorderRadius.circular(20),
             ),
             child: Text(
-              remaining == null
-                  ? 'Drawdown Left: -- %'
-                  : 'Drawdown Left: ${remaining.toStringAsFixed(1)}% of ${maxDrawdown.toStringAsFixed(0)}%',
-              style: theme.textTheme.labelMedium,
+              disabled
+                  ? 'Kill-switch OFF -- sizing uncapped'
+                  : remaining == null || maxDrawdown == null
+                      ? 'Drawdown Left: -- %'
+                      : 'Drawdown Left: ${remaining.toStringAsFixed(1)}% of ${maxDrawdown.toStringAsFixed(0)}%',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: disabled ? theme.colorScheme.onErrorContainer : null,
+                fontWeight: disabled ? FontWeight.bold : null,
+              ),
             ),
           ),
           IconButton(

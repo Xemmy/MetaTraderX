@@ -153,11 +153,18 @@ class _MetricsRow extends StatelessWidget {
       children: [
         if (data.adxValue != null) _Chip(label: 'ADX ${data.adxValue!.toStringAsFixed(1)}'),
         if (data.atr != null && data.atr! > 0) _Chip(label: 'ATR ${data.atr!.toStringAsFixed(5)}'),
-        _Chip(
-          label: remaining == null
-              ? 'Max risk ${data.risk.suggestedMaxRiskPercent.toStringAsFixed(1)}%'
-              : 'Drawdown left ${remaining.toStringAsFixed(1)}% of ${data.risk.maxAccountDrawdownPercent.toStringAsFixed(0)}%',
-        ),
+        if (data.risk.drawdownGuardDisabled)
+          _Chip(
+            label: 'Kill-switch OFF -- sizing uncapped',
+            color: theme.colorScheme.errorContainer,
+            foreground: theme.colorScheme.onErrorContainer,
+          )
+        else
+          _Chip(
+            label: remaining == null
+                ? 'Max risk ${data.risk.suggestedMaxRiskPercent.toStringAsFixed(1)}%'
+                : 'Drawdown left ${remaining.toStringAsFixed(1)}% of ${data.risk.maxAccountDrawdownPercent.toStringAsFixed(0)}%',
+          ),
         if (data.stale)
           _Chip(
             label: 'Stale reading',

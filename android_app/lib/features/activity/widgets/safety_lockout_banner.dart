@@ -27,6 +27,16 @@ class SafetyLockoutBanner extends StatelessWidget {
   /// is the number that actually matters.
   final double? liveEquity;
 
+  /// True when [EmergencyHaltStatus.maxDrawdownPercent] is 0 -- an EA build
+  /// old enough to omit the field (fromJson's `?? 0` fallback), never a
+  /// genuine trip: `CheckEquityKillSwitch` early-returns before it can fire
+  /// while the ceiling is disabled, so a real trip always carries the
+  /// positive percent that caused it. Guards the reset dialog's floor math
+  /// from the same "0 means no drawdown budget left" landmine documented in
+  /// docs/DRAWDOWN_AND_LOTCAP_PLAN.md, rather than promising a floor equal
+  /// to current equity (which would re-trip on the very next tick).
+  bool get _limitUnknown => status.maxDrawdownPercent <= 0;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -40,8 +50,11 @@ class SafetyLockoutBanner extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'SAFETY LOCKOUT ACTIVE -- ${status.reason} (${status.drawdownPercent.toStringAsFixed(1)}% drawdown, limit '
-                '${status.maxDrawdownPercent.toStringAsFixed(1)}%). All positions closed; new orders are blocked.',
+                _limitUnknown
+                    ? 'SAFETY LOCKOUT ACTIVE -- ${status.reason} (${status.drawdownPercent.toStringAsFixed(1)}% drawdown). '
+                        'All positions closed; new orders are blocked.'
+                    : 'SAFETY LOCKOUT ACTIVE -- ${status.reason} (${status.drawdownPercent.toStringAsFixed(1)}% drawdown, limit '
+                        '${status.maxDrawdownPercent.toStringAsFixed(1)}%). All positions closed; new orders are blocked.',
                 style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onError, fontWeight: FontWeight.bold),
               ),
             ),
@@ -65,7 +78,8 @@ class SafetyLockoutBanner extends StatelessWidget {
 
   Future<void> _confirmReset(BuildContext context) async {
     final equity = liveEquity ?? status.equity;
-    final newFloor = equity * (1 - status.maxDrawdownPercent / 100);
+    final limitUnknown = _limitUnknown;
+    final newFloor = limitUnknown ? null : equity * (1 - status.maxDrawdownPercent / 100);
     final dangerColor = context.tokens.negative;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -76,19 +90,26 @@ class SafetyLockoutBanner extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'The kill-switch fired at ${status.drawdownPercent.toStringAsFixed(1)}% drawdown '
-              '(limit ${status.maxDrawdownPercent.toStringAsFixed(1)}%).',
+              limitUnknown
+                  ? 'The kill-switch fired at ${status.drawdownPercent.toStringAsFixed(1)}% drawdown.'
+                  : 'The kill-switch fired at ${status.drawdownPercent.toStringAsFixed(1)}% drawdown '
+                      '(limit ${status.maxDrawdownPercent.toStringAsFixed(1)}%).',
             ),
             const SizedBox(height: 12),
             _DialogRow(label: 'Equity now', value: equity.toStringAsFixed(2)),
-            _DialogRow(
-              label: 'New floor',
-              value: '${newFloor.toStringAsFixed(2)}  (-${status.maxDrawdownPercent.toStringAsFixed(1)}%)',
-            ),
+            if (newFloor != null)
+              _DialogRow(
+                label: 'New floor',
+                value: '${newFloor.toStringAsFixed(2)}  (-${status.maxDrawdownPercent.toStringAsFixed(1)}%)',
+              ),
             const SizedBox(height: 12),
-            const Text(
-              'The guard re-arms from your current equity, not the old peak -- so the next '
-              'drawdown limit is measured from this lower balance. Trading resumes immediately.',
+            Text(
+              limitUnknown
+                  ? 'This EA build did not report the ceiling that fired, so no equity floor can be '
+                      'shown here -- check Settings -> EA Tuning -> Kill Switch for the value actually '
+                      'running before resetting. Trading resumes immediately.'
+                  : 'The guard re-arms from your current equity, not the old peak -- so the next '
+                      'drawdown limit is measured from this lower balance. Trading resumes immediately.',
             ),
           ],
         ),

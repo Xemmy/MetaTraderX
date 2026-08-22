@@ -810,8 +810,14 @@ class _KillSwitchTuningSectionState extends ConsumerState<KillSwitchTuningSectio
     final percentSettable = config.isKillSwitchSettable('maxDrawdownPercent');
     final hedgeSettable = config.isKillSwitchSettable('preferHedgeOnTrip');
     final bound = config.killSwitchBounds['maxDrawdownPercent'];
+    // The EA reports this bound as the CONTINUOUS [1, 99] range only -- 0
+    // (disabled) is a separate explicit state, not part of a slider a
+    // naive control would offer 0-99 across. See ea_tuning_section's
+    // _KillSwitchDisableSwitchRow for that affordance.
     final minPercent = bound?.min ?? 1;
-    final maxPercent = bound?.max ?? 25;
+    final maxPercent = bound?.max ?? 99;
+    final shownPercent = _draftMaxDrawdownPercent ?? effective.maxDrawdownPercent;
+    final disabled = shownPercent <= 0;
     final overriddenPercent = seed != null && seed.maxDrawdownPercent != effective.maxDrawdownPercent;
     final overriddenHedge = seed != null && seed.preferHedgeOnTrip != effective.preferHedgeOnTrip;
     final draftCount =
@@ -858,12 +864,22 @@ class _KillSwitchTuningSectionState extends ConsumerState<KillSwitchTuningSectio
           ],
         ),
         const SizedBox(height: 4),
+        _KillSwitchDisableSwitchRow(
+          disabled: disabled,
+          enabled: fieldsEnabled && percentSettable,
+          // The switch's own value IS "disabled" -- true means the trader
+          // wants the kill-switch OFF, false means back ON.
+          onChanged: (wantsDisabled) => wantsDisabled
+              ? _disableKillSwitch(effective.maxDrawdownPercent)
+              : _reEnableKillSwitch(minPercent, maxPercent, effective.maxDrawdownPercent),
+        ),
         _KillSwitchPercentRow(
           effective: effective.maxDrawdownPercent,
           seed: seed?.maxDrawdownPercent,
           overridden: overriddenPercent,
           draftValue: _draftMaxDrawdownPercent,
-          enabled: fieldsEnabled && percentSettable,
+          enabled: fieldsEnabled && percentSettable && !disabled,
+          disabled: disabled,
           minPercent: minPercent,
           maxPercent: maxPercent,
           onEdit: () => _editPercent(minPercent, maxPercent, effective.maxDrawdownPercent),
@@ -942,8 +958,85 @@ class _KillSwitchTuningSectionState extends ConsumerState<KillSwitchTuningSectio
     );
   }
 
+  /// Widening onto "no autonomous drawdown protection at all" gets a typed
+  /// confirmation, same weight as the Basket Command Scope's foreign-trades
+  /// switch: at 80% (this build's default) the kill-switch already only
+  /// fires after equity reaches a fifth of peak, so turning it off entirely
+  /// removes the last EA-side backstop on this account.
+  Future<void> _disableKillSwitch(double liveValue) async {
+    final confirmed = await _confirmDisableKillSwitch();
+    if (!confirmed || !mounted) return;
+    setState(() {
+      _draftMaxDrawdownPercent = liveValue <= 0 ? null : 0;
+    });
+  }
+
+  /// Re-enabling needs a real percent, not just "not disabled" -- there is
+  /// no remembered pre-disable value to snap back to once the EA has
+  /// reported 0, so this opens the same numeric dialog the percent row
+  /// uses, seeded off [minPercent] rather than the live 0.
+  Future<void> _reEnableKillSwitch(double minPercent, double maxPercent, double liveValue) {
+    return _editPercent(minPercent, maxPercent, liveValue);
+  }
+
+  Future<bool> _confirmDisableKillSwitch() async {
+    final controller = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        var typed = '';
+        return StatefulBuilder(
+          builder: (builderContext, setDialogState) => AlertDialog(
+            title: const Text('Disable the equity kill-switch?'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'This removes the EA\'s only autonomous drawdown protection. No pending orders '
+                  'get cancelled, no position gets hedged or closed, and trading is never locked '
+                  'out no matter how far equity falls -- until you re-enable this from here or in '
+                  'MT5\'s Inputs dialog.\n\n'
+                  'Position sizing also stops being capped by remaining drawdown headroom; only '
+                  'the grid risk cap and the Max Lot Cap still apply.\n\n'
+                  'Only turn this off if you are managing risk some other way.',
+                  style: Theme.of(builderContext).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(
+                    labelText: 'Type DISABLE to confirm',
+                  ),
+                  onChanged: (value) => setDialogState(() => typed = value.trim().toUpperCase()),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: builderContext.tokens.negative),
+                onPressed: typed == 'DISABLE' ? () => Navigator.of(dialogContext).pop(true) : null,
+                child: const Text('Disable'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    return confirmed == true;
+  }
+
   Future<void> _editPercent(double minPercent, double maxPercent, double liveValue) async {
-    final current = _draftMaxDrawdownPercent ?? liveValue;
+    // liveValue can legitimately be 0 here (re-enabling from a disabled
+    // state) -- start the field from minPercent instead of prefilling a
+    // value the [minPercent, maxPercent] bound itself would reject.
+    final current = _draftMaxDrawdownPercent ?? (liveValue > 0 ? liveValue : minPercent);
     final controller = TextEditingController(text: current.toStringAsFixed(1));
 
     final result = await showDialog<double>(
@@ -1064,6 +1157,7 @@ class _KillSwitchPercentRow extends StatelessWidget {
     required this.overridden,
     required this.draftValue,
     required this.enabled,
+    required this.disabled,
     required this.minPercent,
     required this.maxPercent,
     required this.onEdit,
@@ -1074,6 +1168,12 @@ class _KillSwitchPercentRow extends StatelessWidget {
   final bool overridden;
   final double? draftValue;
   final bool enabled;
+
+  /// True when the kill-switch itself is off (a 0 effective-or-draft
+  /// ceiling). The row still shows for context, but greyed out and reading
+  /// "Disabled" rather than "0.0%" -- editing the percent is unavailable
+  /// until _KillSwitchDisableSwitchRow re-enables it.
+  final bool disabled;
   final double minPercent;
   final double maxPercent;
   final VoidCallback onEdit;
@@ -1082,6 +1182,27 @@ class _KillSwitchPercentRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final pending = draftValue != null;
+
+    if (disabled) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Max Account Drawdown %',
+                style: theme.textTheme.bodyLarge?.copyWith(color: theme.colorScheme.outline),
+              ),
+            ),
+            Text(
+              'Disabled',
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(fontWeight: FontWeight.w600, color: theme.colorScheme.error),
+            ),
+          ],
+        ),
+      );
+    }
 
     return InkWell(
       onTap: enabled ? onEdit : null,
@@ -1140,6 +1261,49 @@ class _KillSwitchPercentRow extends StatelessWidget {
             if (enabled) const Icon(Icons.chevron_right, size: 18),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A separate explicit affordance for "0 = disabled", deliberately not just
+/// the low end of the percent slider above -- the EA_CONFIG bounds it reads
+/// only ever describe the continuous [1, 99] range, so a slider alone could
+/// never reach 0 (see docs/DRAWDOWN_AND_LOTCAP_PLAN.md's note on keeping the
+/// numeric range honest). [onChanged] receives the NEW desired disabled
+/// state: true to turn the kill-switch off, false to re-enable it.
+class _KillSwitchDisableSwitchRow extends StatelessWidget {
+  const _KillSwitchDisableSwitchRow({
+    required this.disabled,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final bool disabled;
+  final bool enabled;
+  final void Function(bool wantsDisabled) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Disable kill-switch entirely',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: disabled ? theme.colorScheme.error : null,
+                fontWeight: disabled ? FontWeight.w600 : null,
+              ),
+            ),
+          ),
+          Switch(
+            value: disabled,
+            onChanged: enabled ? onChanged : null,
+          ),
+        ],
       ),
     );
   }

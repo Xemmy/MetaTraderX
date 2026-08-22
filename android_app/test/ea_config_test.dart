@@ -172,6 +172,33 @@ void main() {
     });
   });
 
+  group('EaKillSwitchConfigValues', () {
+    test('parses a real ceiling as not disabled', () {
+      final values = EaKillSwitchConfigValues.fromJson({'maxDrawdownPercent': 80.0, 'preferHedgeOnTrip': true})!;
+      expect(values.maxDrawdownPercent, 80.0);
+      expect(values.disabled, isFalse);
+    });
+
+    test('treats a live 0 as a real disabled state, not a missing/unset value', () {
+      // The exact "0 = ignore" landmine docs/DRAWDOWN_AND_LOTCAP_PLAN.md
+      // fixes: 0 is a value the EA reports on purpose once the trader turns
+      // the kill-switch off, and must read as disabled everywhere the app
+      // shows it -- not as "0% max drawdown".
+      final values = EaKillSwitchConfigValues.fromJson({'maxDrawdownPercent': 0, 'preferHedgeOnTrip': false})!;
+      expect(values.maxDrawdownPercent, 0);
+      expect(values.disabled, isTrue);
+    });
+
+    test('fromJson returns null (not a disabled 0) when the field is missing entirely', () {
+      // Distinct from a reported 0 -- this is "EA build predates the
+      // killSwitch group", which EaConfigPayload treats as "not reported"
+      // and degrades the whole section to unavailable, same stance every
+      // other group in this file takes.
+      expect(EaKillSwitchConfigValues.fromJson({'preferHedgeOnTrip': true}), isNull);
+      expect(EaKillSwitchConfigValues.fromJson('not a map'), isNull);
+    });
+  });
+
   group('EaConfigPayload gridBreakeven', () {
     test('parses effective, seed, settable and bounds', () {
       final config = EaConfigPayload.fromJson(frame())!;

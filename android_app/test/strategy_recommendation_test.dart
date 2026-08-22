@@ -112,8 +112,29 @@ void main() {
       final json = snapshotJson()..remove('risk');
       final result = StrategyRecommendation.fromJson(json);
 
-      expect(result.risk.maxAccountDrawdownPercent, 20);
+      // Never a made-up ceiling like the old hardcoded 20 -- that was
+      // exactly the "0 = ignore" landmine this parsing was fixed to avoid.
+      expect(result.risk.maxAccountDrawdownPercent, 0);
       expect(result.risk.suggestedMaxRiskPercent, 0);
+      expect(result.risk.drawdownGuardDisabled, isFalse);
+    });
+
+    test('parses drawdownGuardDisabled: true as a real disabled state, not a 0% ceiling', () {
+      final result = StrategyRecommendation.fromJson(
+        snapshotJson(
+          risk: {
+            'maxAccountDrawdownPercent': 0,
+            'usedDrawdownPercent': null,
+            'remainingDrawdownPercent': null,
+            'suggestedMaxRiskPercent': 15,
+            'drawdownGuardDisabled': true,
+          },
+        ),
+      );
+
+      expect(result.risk.drawdownGuardDisabled, isTrue);
+      expect(result.risk.remainingDrawdownPercent, isNull);
+      expect(result.risk.suggestedMaxRiskPercent, 15);
     });
   });
 
@@ -204,6 +225,26 @@ void main() {
       // against XAUUSD.
       expect(find.text('Analyzing market conditions'), findsOneWidget);
       expect(find.text('Ranging market -- Grid recommended'), findsNothing);
+    });
+
+    testWidgets('shows a warning chip instead of a 0% drawdown figure when the kill-switch is disabled', (tester) async {
+      await tester.pumpWidget(wrap(card(
+        recommendation: StrategyRecommendation.fromJson(
+          snapshotJson(
+            risk: {
+              'maxAccountDrawdownPercent': 0,
+              'usedDrawdownPercent': null,
+              'remainingDrawdownPercent': null,
+              'suggestedMaxRiskPercent': 15,
+              'drawdownGuardDisabled': true,
+            },
+          ),
+        ),
+      )));
+
+      expect(find.text('Kill-switch OFF -- sizing uncapped'), findsOneWidget);
+      expect(find.textContaining('Drawdown left'), findsNothing);
+      expect(find.textContaining('Max risk'), findsNothing);
     });
 
     testWidgets('re-analyze button asks for a fresh reading', (tester) async {

@@ -51,32 +51,46 @@ class RecommendationRiskBudget {
     required this.usedDrawdownPercent,
     required this.remainingDrawdownPercent,
     required this.suggestedMaxRiskPercent,
+    required this.drawdownGuardDisabled,
   });
 
   factory RecommendationRiskBudget.fromJson(Map<String, dynamic> json) {
+    final disabled = json['drawdownGuardDisabled'] as bool? ?? false;
     return RecommendationRiskBudget(
-      maxAccountDrawdownPercent: (json['maxAccountDrawdownPercent'] as num?)?.toDouble() ?? 20,
+      // Never defaulted to a made-up ceiling: the wire always sends this
+      // field, and substituting 20 here is exactly the "0 = ignore" landmine
+      // strategyRecommender.ts's computeRiskBudget was fixed to stop
+      // causing -- see docs/DRAWDOWN_AND_LOTCAP_PLAN.md.
+      maxAccountDrawdownPercent: (json['maxAccountDrawdownPercent'] as num?)?.toDouble() ?? 0,
       usedDrawdownPercent: (json['usedDrawdownPercent'] as num?)?.toDouble(),
       remainingDrawdownPercent: (json['remainingDrawdownPercent'] as num?)?.toDouble(),
       suggestedMaxRiskPercent: (json['suggestedMaxRiskPercent'] as num?)?.toDouble() ?? 0,
+      drawdownGuardDisabled: disabled,
     );
   }
 
-  /// The hard account ceiling the whole ecosystem is built around (20% by
+  /// The hard account ceiling the whole ecosystem is built around (80% by
   /// default; the bridge's MAX_ACCOUNT_DRAWDOWN_PERCENT sets it, and the EA
-  /// clamps its own kill-switch into 1-25%). Read it, never hardcode it.
+  /// clamps its own kill-switch into 0 or 1-99%). Read it, never hardcode
+  /// it. Meaningless when [drawdownGuardDisabled] is true -- it's 0 in that
+  /// case, not a real ceiling.
   final double maxAccountDrawdownPercent;
 
   /// How much of that ceiling is already spent. Null when the bridge had no
-  /// balance cached to measure against.
+  /// balance cached to measure against, or when the guard is disabled.
   final double? usedDrawdownPercent;
 
-  /// What's left of it. Null under the same condition as
+  /// What's left of it. Null under the same conditions as
   /// [usedDrawdownPercent].
   final double? remainingDrawdownPercent;
 
   /// The total risk percent a new deploy should stay at or under.
   final double suggestedMaxRiskPercent;
+
+  /// True when the trader has disabled the EA's equity kill-switch (a live
+  /// ceiling of exactly 0). Screens must render an explicit "disabled"
+  /// warning state here, never "0% max drawdown" or a blocked ticket.
+  final bool drawdownGuardDisabled;
 }
 
 /// Reply to a GET_REGIME_SNAPSHOT request: the bridge's pre-trade read of

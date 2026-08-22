@@ -157,8 +157,14 @@ class EaKillSwitchConfigValues {
     required this.preferHedgeOnTrip,
   });
 
-  /// Equity floor as percent of peak equity. Clamped EA-side to [1, 25].
+  /// Equity floor as percent of peak equity. Clamped EA-side to 0 (disabled)
+  /// or [1, 99].
   final double maxDrawdownPercent;
+
+  /// True when the trader has disabled the kill-switch entirely. Screens
+  /// must render an explicit "disabled" warning here rather than treating
+  /// 0 as a real, enforced ceiling.
+  bool get disabled => maxDrawdownPercent <= 0;
 
   /// Whether a trip freezes each owned position with an opposite-side hedge
   /// instead of closing it outright. Only takes effect on a HEDGING-mode

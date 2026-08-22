@@ -35,6 +35,7 @@ void main() {
         usedDrawdownPercent: used,
         remainingDrawdownPercent: used == null ? null : (max - used < 0 ? 0.0 : max - used),
         suggestedMaxRiskPercent: 1,
+        drawdownGuardDisabled: false,
       ),
     );
   }
