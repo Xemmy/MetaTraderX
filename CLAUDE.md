@@ -39,3 +39,7 @@ This repository contains a tripartite trading ecosystem. When modifying features
     4.  Implement the parsing and execution logic in `mt5_ea/BridgeEA.mq5`.
 *   **Testing:** Always write or update corresponding tests in `android_app/test/` when modifying Dart logic.
 *   **Security:** Respect the HMAC signing (`hmac_signer.dart` / `canonicalJson.ts`). Do not bypass authentication protocols.
+*   **Versioning:** Each component carries its own static version constant. **Bump the constant(s) for every component you change** in the same commit as the change — patch for a fix, minor for a new feature/schema field, major for a breaking wire-protocol change:
+    *   `vps_bridge/package.json` (`"version"`) — keep `vps_bridge/src/config.ts`'s `BRIDGE_VERSION` in sync with it (logged at startup in `src/index.ts`).
+    *   `mt5_ea/BridgeEA.mq5` (`#property version "x.xx"`, MQL5-native two-digit form).
+    *   `android_app/pubspec.yaml` (`version: x.y.z+build`) — bump the build number (after the `+`) on every release too.

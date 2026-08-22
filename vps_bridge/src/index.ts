@@ -1,5 +1,5 @@
 import * as Sentry from "@sentry/node";
-import { config } from "./config";
+import { config, BRIDGE_VERSION } from "./config";
 import { createLogger } from "./logger";
 import { WsRelayServer } from "./ws/wsServer";
 import { TcpBridgeServer } from "./tcp/tcpBridge";
@@ -61,7 +61,11 @@ function main(): void {
     void shutdown("unhandledRejection", 1);
   });
 
-  logger.info("vps_bridge started", { wssPort: config.wss.port, tcpPort: config.tcp.port });
+  logger.info("vps_bridge started", {
+    version: BRIDGE_VERSION,
+    wssPort: config.wss.port,
+    tcpPort: config.tcp.port,
+  });
 }
 
 main();
