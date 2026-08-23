@@ -12,7 +12,7 @@ Android app  <--WSS/TLS + HMAC-SHA256-->  vps_bridge  <--TCP (loopback, newline-
 
 | Path | What it is | Docs |
 |---|---|---|
-| `mt5_ea/` | MQL5 Expert Advisor — lot splitting, FIBL, Chandelier trail, risk-based sizing | [mt5_ea/README.md](mt5_ea/README.md) |
+| `mt5_ea/` | MQL5 Expert Advisor — lot splitting, FIBL, Chandelier trail, risk-based sizing. No compiler in CI, so `.github/workflows/mt5-ea-ci.yml` gates every change with a static desk-check instead (brace/paren balance, format-string arity, and four trading-safety invariants) | [mt5_ea/README.md](mt5_ea/README.md#desk-check-ci) |
 | `vps_bridge/` | Node.js/TypeScript relay: WSS ↔ TCP, HMAC verification, heartbeats | [vps_bridge/README.md](vps_bridge/README.md) |
 | `android_app/` | Flutter dashboard: account setup, risk presets, tranche preview | [android_app/README.md](android_app/README.md) |
 | `docs/` | Strategy playbook: what each strategy's evidence base is, how to deploy and backtest it, and what to expect | [docs/STRATEGY_PLAYBOOK.md](docs/STRATEGY_PLAYBOOK.md) |

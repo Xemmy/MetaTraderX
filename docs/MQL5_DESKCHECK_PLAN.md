@@ -1,10 +1,20 @@
 # An enforced MQL5 safety net in CI
 
-> **Status: PLANNED, NOT IMPLEMENTED.** Nothing here has been executed. `deskcheck.py` is
-> unchanged, there is no `mt5-ea-ci.yml`, and the desk-check still fails on this tree. The
-> investigation below *was* run — every claim about current behaviour was reproduced, and every
-> proposed check was prototyped against the full EA source. Line references were accurate when
-> written; re-confirm before relying on any one of them.
+> **Status: IMPLEMENTED.** All six plan items landed: the `strip_comments()` parser fix, located
+> brace/paren balance errors, the four new invariant checks, `test_deskcheck.py` (27 stdlib
+> `unittest` cases), `.github/workflows/mt5-ea-ci.yml` (gating, no `continue-on-error`), and the
+> doc corrections (this file, `docs/USABILITY_ROADMAP.md`'s review section, `mt5_ea/README.md`,
+> root `README.md`). `deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` now prints `DESK-CHECK CLEAN`, exit
+> 0 — it printed `DESK-CHECK FAILED`, exit 1, before this change. No `.mq5`/`.mqh` source changes
+> and no `#property version` bump, exactly as this plan predicted: the EA had no violations to
+> fix, and nothing under `mt5_ea/scripts/` or `.github/` ships to a terminal.
+>
+> **Not yet confirmed by a real GitHub Actions run.** Everything below "Verification" was run and
+> passed in this container. Item 7 — confirming the new workflow actually executes on GitHub, not
+> just that its YAML is well-formed — can only be checked after this lands on the remote branch.
+> The original investigation below *was* run — every claim about current behaviour was reproduced,
+> and every proposed check was prototyped against the full EA source. Line references were
+> accurate when written; re-confirm before relying on any one of them.
 
 ## Context
 

@@ -45,6 +45,35 @@ fails with a wall of "undeclared identifier" errors for every helper (`SendTrade
    net position and breaks per-tranche SL/TP tracking. The EA logs a warning on `OnInit` if the
    account is in netting mode.
 
+## Desk-check (CI)
+
+There is no MQL5 compiler or test harness in CI, so `mt5_ea/**` changes are gated by a static
+lint instead: `.github/workflows/mt5-ea-ci.yml` runs `mt5_ea/scripts/deskcheck.py` on every
+`.mq5`/`.mqh` file on `pull_request` and `push` (to `main` and
+`claude/trade-manager-ecosystem-ydk7np`), non-optional -- a red run blocks the change.
+
+It is a **lint, not a build**: it cannot tell you the EA compiles, only that it doesn't have the
+faults below. It checks:
+
+- Brace/paren balance (comments, strings and char literals stripped first), with the line of the
+  unmatched opener reported.
+- `StringFormat`/`PrintFormat` argument count vs. specifier count.
+- Every local `MqlTradeRequest`/`MqlTradeResult` is `ZeroMemory`'d before use.
+- `OrderSendAsync`/`OrderSend`/`OrderCheck`'s return value is consumed (an `if`, an assignment, a
+  `return`, or a boolean operator).
+- Series/indicator `Copy*` calls' return value is consumed.
+- An indicator handle (`iATR`, `iADX`, `iMA`, ...) is checked against `INVALID_HANDLE` nearby.
+
+Run it yourself before pushing:
+
+```bash
+python3 mt5_ea/scripts/test_deskcheck.py                       # tests the checker itself
+python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5   # checks the EA sources
+```
+
+See `deskcheck.py`'s module docstring and `docs/MQL5_DESKCHECK_PLAN.md` for the full design and
+the parser bug that kept this tool from ever gating anything until now.
+
 ## Strategy Tester (forward/backtesting without a live vps_bridge)
 
 `BridgeEA` detects `MQLInfoInteger(MQL_TESTER)` and skips the live bridge connection entirely

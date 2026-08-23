@@ -30,13 +30,15 @@
 > | 22 — Raise grid-levels ceiling to 500 (widen magic-number encoding) | **done** | see below |
 > | 23 — Make "Breakeven auto-close" honest: name, threshold, arm state | **done** | see below |
 > | 24 — Track the EA's live drawdown ceiling on the risk budget, not a static setting | **done** | see below |
+> | 25 — Enforced MQL5 desk-check in CI (see `docs/MQL5_DESKCHECK_PLAN.md`) | **done** | see below |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **884 Flutter tests, 481 bridge tests**, `flutter analyze` clean,
 > `tsc --noEmit` clean. `flutter` is not on PATH — use
 > `/root/flutter-sdk/flutter/bin`. MQL5 has no compiler here; run
-> `python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` instead and
-> read that script's "KNOWN LIMITATION" note before believing a failure.
+> `python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` instead — it
+> now runs clean (see Phase 25) and gates CI on `mt5_ea/**` changes via
+> `.github/workflows/mt5-ea-ci.yml`.
 >
 > **The review pass, and what it found.** A read of every phase against a
 > green suite (854 Flutter / 444 bridge at the time) turned up seven defects
@@ -80,12 +82,16 @@
 > 7. `RegimeTimelineBar`'s Semantics label interpolated a nullable symbol
 >    unguarded, where the visible label two lines down guarded it.
 >
-> **The desk-check's own note was stale and is now corrected.** It reports
-> three `StringFormat` arity failures; all three are false positives (the arg
-> splitter counts each `? :` ternary twice), but the note named a different
-> three than the ones that actually fire, which would have let a genuine new
-> mismatch hide behind "known". All three current hits were counted by hand —
-> 18/18, 16/16, 11/11 — and are listed by name in the script.
+> **The desk-check's "three known false positives" note (repeated at several
+> points below) was itself wrong, and Phase 25 corrected it.** The real cause
+> was never `? :` ternaries: the format-arity scan ran over raw source, so a
+> comma sitting inside a `//` comment between two `StringFormat` arguments was
+> parsed as an argument separator. `deskcheck.py` now scans comment-stripped
+> source for that check, the tree desk-checks clean, and the tool gates CI
+> (`docs/MQL5_DESKCHECK_PLAN.md`, `mt5_ea/scripts/test_deskcheck.py`). The
+> historical "N known false positives" notes further down this document are
+> left as-is — they are dated snapshots of what the tool reported at the time,
+> not a claim that still holds.
 >
 > **Verified sound while reviewing, worth not re-auditing:**
 > `symbol_breakeven_calculator.dart` matches `BasketManager.mqh:569`'s
@@ -1295,6 +1301,52 @@ the no-connection default state.
 
 **Bridge-only change: needs a redeploy of `vps_bridge` before it takes effect.** No EA recompile,
 no APK rebuild.
+
+---
+
+### Phase 25 — Enforced MQL5 desk-check in CI
+
+Full plan and investigation: `docs/MQL5_DESKCHECK_PLAN.md`. `mt5_ea/` is the only component that
+touches real money and the only one with zero CI. `deskcheck.py` existed to gate it and never had,
+because it failed on this repo's own tree — three `StringFormat` arity mismatches that this
+document's own review notes (above, and at several points below) misdiagnosed as `? :` ternaries
+being double-counted.
+
+**The real bug:** the format-arity scan ran over raw source, so a `//` comment sitting between two
+`StringFormat` arguments had its own commas parsed as argument separators. `BuildAccountInfoJson`
+(`BridgeEA.mq5`) lost a real argument into a comment fragment in the process — the checker was not
+just over-counting, it was mis-parsing, which cuts the other way too: a comment carrying exactly
+one comma can mask a genuinely missing argument.
+
+**Fix:** `strip_comments()` strips `//`/`/* */` comments while preserving string/char literals
+(unlike the existing `strip()`, which needs literals gone for brace/paren balance) and preserves
+newlines inside block comments so line numbers stay accurate. The arity scan now runs over
+`strip_comments(src)`. The tree goes from 3 reported failures to 0.
+
+**Also landed in this phase:**
+- Brace/paren balance now tracks the line of each unmatched opener and reports it, instead of a
+  bare count mismatch.
+- Four new low-false-positive invariant checks, all scanning comment-stripped source: `ZeroMemory`
+  called on every local `MqlTradeRequest`/`MqlTradeResult`; `OrderSendAsync`/`OrderSend`/
+  `OrderCheck`'s return value consumed; series/indicator `Copy*` return value consumed; an
+  indicator handle checked against `INVALID_HANDLE`. All four come back clean against the current
+  tree — they fix no existing bug, they are regression guards introduced while the baseline is
+  clean.
+- `deskcheck.py` refactored so each check is an importable function; `test_deskcheck.py` (stdlib
+  `unittest`, 27 cases) tests the checker itself, including a regression fixture for the
+  comment-comma bug and a test that reproduces the pre-fix failure by running the same fixture
+  through the raw-source path.
+- `.github/workflows/mt5-ea-ci.yml`: runs `test_deskcheck.py` then `deskcheck.py` on
+  `mt5_ea/**` changes, gating (no `continue-on-error`) — it is a lint, not a build, and says so in
+  its own `name:`.
+
+**No `.mq5`/`.mqh` source changes** — the EA had no violations to fix. No `#property version` bump:
+nothing under `mt5_ea/scripts/` or `.github/` ships to a terminal, so the deployed EA is
+byte-identical.
+
+`python3 mt5_ea/scripts/test_deskcheck.py` — 27 passing. `python3 mt5_ea/scripts/deskcheck.py
+mt5_ea/*.mqh mt5_ea/*.mq5` → `DESK-CHECK CLEAN`, exit 0 (was `DESK-CHECK FAILED`, exit 1, before
+this phase). `vps_bridge` and `android_app` untouched; bridge test count unaffected.
 
 ---
 
