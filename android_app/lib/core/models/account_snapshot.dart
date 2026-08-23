@@ -6,11 +6,15 @@ import 'ea_config.dart';
 import 'emergency_halt.dart';
 import 'equity_history.dart';
 import 'grid_cycle.dart';
+import 'grid_zone_status.dart';
 import 'market_regime.dart';
 import 'mtf_structure.dart';
 import 'profit_cycle.dart';
+import 'profit_cycle_ended.dart';
 import 'regime_history.dart';
+import 'rescue_ended.dart';
 import 'rescue_status.dart';
+import 'reset_zone.dart';
 import 'strategy_recommendation.dart';
 import 'symbol_exposure.dart';
 import 'symbol_info.dart';
@@ -71,8 +75,12 @@ class AccountSnapshot {
     this.rescues = const [],
     this.eaConfig,
     this.lastRescueRejection,
+    this.lastRescueEnded,
     this.profitCycles = const [],
     this.lastProfitCycleRejection,
+    this.lastProfitCycleEnded,
+    this.gridZoneStatus = const {},
+    this.lastResetZoneResult,
   });
 
   static const int maxRecentTradeUpdates = 50;
@@ -112,11 +120,32 @@ class AccountSnapshot {
   /// rather than leaving a button that appeared to do nothing.
   final RescueRejectedPayload? lastRescueRejection;
 
+  /// The most recent rescue that ENDED on this account (RESCUE_ENDED), with
+  /// its outcome. A finished rescue leaves [rescues] by absence -- this is
+  /// what lets the card say TARGET_REACHED and LOSS_LIMIT apart instead of
+  /// just reverting to buttons with no explanation.
+  final RescueEndedPayload? lastRescueEnded;
+
   /// Every Profit Cycle currently running on this account.
   final List<ProfitCycleEntry> profitCycles;
 
   /// The most recent Profit Cycle the EA refused, with its reason.
   final ProfitCycleRejectedPayload? lastProfitCycleRejection;
+
+  /// The most recent Profit Cycle that ENDED on this account
+  /// (PROFIT_CYCLE_ENDED), with its outcome. Same reasoning as
+  /// [lastRescueEnded].
+  final ProfitCycleEndedPayload? lastProfitCycleEnded;
+
+  /// Zone Exhaustion Guard state per grid, keyed by deployId
+  /// (GRID_ZONE_STATUS). Replaced wholesale each broadcast, same contract as
+  /// [symbolInfoBySymbol].
+  final Map<String, GridZoneDeployStatus> gridZoneStatus;
+
+  /// What the most recent RESET_ZONE actually did on this account
+  /// (RESET_ZONE_RESULT) -- the ACK fires the same way whether or not
+  /// anything was exhausted, so this is the real outcome.
+  final ResetZoneResultPayload? lastResetZoneResult;
 
   /// The running rescue on this position, or null if it has none.
   RescueEntry? rescueForTicket(int ticket) {
@@ -133,6 +162,10 @@ class AccountSnapshot {
     }
     return null;
   }
+
+  /// This grid's Zone Exhaustion Guard state, or null before the first
+  /// GRID_ZONE_STATUS naming it has arrived.
+  GridZoneDeployStatus? gridZoneForDeploy(String deployId) => gridZoneStatus[deployId];
 
   final double? balance;
   final double? equity;
@@ -366,8 +399,12 @@ class AccountSnapshot {
     List<RescueEntry>? rescues,
     EaConfigPayload? eaConfig,
     RescueRejectedPayload? lastRescueRejection,
+    RescueEndedPayload? lastRescueEnded,
     List<ProfitCycleEntry>? profitCycles,
     ProfitCycleRejectedPayload? lastProfitCycleRejection,
+    ProfitCycleEndedPayload? lastProfitCycleEnded,
+    Map<String, GridZoneDeployStatus>? gridZoneStatus,
+    ResetZoneResultPayload? lastResetZoneResult,
     double? balance,
     double? equity,
     double? spread,
@@ -412,8 +449,12 @@ class AccountSnapshot {
       rescues: rescues ?? this.rescues,
       eaConfig: eaConfig ?? this.eaConfig,
       lastRescueRejection: lastRescueRejection ?? this.lastRescueRejection,
+      lastRescueEnded: lastRescueEnded ?? this.lastRescueEnded,
       profitCycles: profitCycles ?? this.profitCycles,
       lastProfitCycleRejection: lastProfitCycleRejection ?? this.lastProfitCycleRejection,
+      lastProfitCycleEnded: lastProfitCycleEnded ?? this.lastProfitCycleEnded,
+      gridZoneStatus: gridZoneStatus ?? this.gridZoneStatus,
+      lastResetZoneResult: lastResetZoneResult ?? this.lastResetZoneResult,
       balance: balance ?? this.balance,
       equity: equity ?? this.equity,
       spread: spread ?? this.spread,

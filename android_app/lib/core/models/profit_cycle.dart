@@ -60,11 +60,13 @@ class ProfitCycleEntry {
     required this.openScalps,
     required this.reinvestmentRatio,
     required this.maxScalpLossMoney,
+    this.stallReason,
   });
 
   factory ProfitCycleEntry.fromJson(Map<String, dynamic> json) {
     double num_(String key) => (json[key] as num?)?.toDouble() ?? 0;
     int int_(String key) => (json[key] as num?)?.toInt() ?? 0;
+    final rawStallReason = json['stallReason'] as String? ?? '';
     return ProfitCycleEntry(
       cycleId: json['cycleId'] as String? ?? '',
       targetTicket: int_('targetTicket'),
@@ -85,6 +87,7 @@ class ProfitCycleEntry {
       openScalps: int_('openScalps'),
       reinvestmentRatio: num_('reinvestmentRatio'),
       maxScalpLossMoney: num_('maxScalpLossMoney'),
+      stallReason: rawStallReason.isEmpty ? null : rawStallReason,
     );
   }
 
@@ -135,6 +138,15 @@ class ProfitCycleEntry {
   /// 0 means no automatic abort, and the UI has to say so rather than
   /// implying one exists.
   final double maxScalpLossMoney;
+
+  /// Why no scalp is opening right now -- ADX blocking entry, the
+  /// kill-switch, M5 history/ATR not loaded yet, or the broker minimum
+  /// volume. Null when nothing is blocking entry. Free text, same as the
+  /// rejection payloads: display only, never branch on it.
+  ///
+  /// Without this a stalled cycle read as `RUNNING · 0 scalps open · Net so
+  /// far 0.00` indefinitely, with the real reason going only to the VPS log.
+  final String? stallReason;
 
   bool get hasAutomaticAbort => maxScalpLossMoney > 0;
 

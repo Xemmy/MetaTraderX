@@ -107,6 +107,7 @@ class _FakeWebSocketService extends WebSocketService {
     double maxScalpLossMoney = 50.0,
     int scalpsWon = 3,
     int scalpsLost = 1,
+    String stallReason = '',
   }) {
     _msgs.add(
       BridgeBroadcastMessage(
@@ -135,6 +136,7 @@ class _FakeWebSocketService extends WebSocketService {
               'openScalps': 2,
               'reinvestmentRatio': 0.8,
               'maxScalpLossMoney': maxScalpLossMoney,
+              'stallReason': stallReason,
             },
           ],
         },
@@ -152,6 +154,32 @@ class _FakeWebSocketService extends WebSocketService {
           'cycleId': 'pc-rejected',
           'ticket': ticket,
           'reason': reason,
+          'timestamp': 1735689600000,
+        },
+        accountId: 'acct-1',
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
+  void emitProfitCycleEnded({
+    required int targetTicket,
+    String state = 'DONE',
+    String endReason = 'TARGET_CLEARED',
+  }) {
+    _msgs.add(
+      BridgeBroadcastMessage(
+        type: MessageType.profitCycleEnded,
+        payload: {
+          'cycleId': 'pc-0-1735689600000',
+          'targetTicket': targetTicket,
+          'state': state,
+          'endReason': endReason,
+          'shavedVolume': 1.0,
+          'netCashEffect': 12.0,
+          'scalpsOpened': 4,
+          'scalpsWon': 3,
+          'scalpsLost': 1,
           'timestamp': 1735689600000,
         },
         accountId: 'acct-1',
@@ -362,6 +390,24 @@ void main() {
       await pump(tester, withCycleRunning: true, maxScalpLossMoney: 0);
       expect(find.textContaining('you are the only stop'), findsOneWidget);
     });
+
+    testWidgets('hides the stall line while nothing is blocking entry', (tester) async {
+      await pump(tester, withCycleRunning: true);
+      expect(find.textContaining('Waiting:'), findsNothing);
+    });
+
+    testWidgets('explains why nothing is happening when a scalp is stalled', (tester) async {
+      // Previously this reason was computed and thrown away -- the panel
+      // just read RUNNING / 0 scalps open indefinitely with no explanation,
+      // the reason going only to the VPS log.
+      await pump(tester);
+      fakeService.emitCycleRunning(
+        stallReason: 'ADX(M5,14) is 32.1, above the 25.0 ceiling - this is a trend, not a range',
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Waiting: ADX(M5,14) is 32.1'), findsOneWidget);
+    });
   });
 
   group('stopping a cycle', () {
@@ -416,6 +462,40 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('stale refusal'), findsNothing);
+    });
+  });
+
+  group('profit cycle endings', () {
+    // PROFIT_CYCLE_ENDED exists because the cycle already left the live
+    // `cycles` list by absence: without it, DONE and ABORTED were
+    // indistinguishable unreachable states on the wire (ProfitCycleFinish
+    // sets active=false before the status frame that would have carried
+    // them is built).
+    testWidgets('says the cycle completed once the target is fully shaved', (tester) async {
+      await pump(tester);
+      fakeService.emitProfitCycleEnded(targetTicket: 7001, state: 'DONE', endReason: 'TARGET_CLEARED');
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Profit cycle completed'), findsOneWidget);
+      expect(find.textContaining('fully shaved off'), findsOneWidget);
+    });
+
+    testWidgets('says the cycle stopped, not completed, on an abort', (tester) async {
+      await pump(tester);
+      fakeService.emitProfitCycleEnded(targetTicket: 7001, state: 'ABORTED', endReason: 'SCALP_LOSS_LIMIT');
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Profit cycle ended'), findsOneWidget);
+      expect(find.textContaining('scalp loss limit was reached'), findsOneWidget);
+    });
+
+    testWidgets('does not show once a NEW cycle is running on that ticket', (tester) async {
+      await pump(tester);
+      fakeService.emitProfitCycleEnded(targetTicket: 7001, state: 'DONE', endReason: 'TARGET_CLEARED');
+      fakeService.emitCycleRunning();
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Profit cycle completed'), findsNothing);
     });
   });
 }

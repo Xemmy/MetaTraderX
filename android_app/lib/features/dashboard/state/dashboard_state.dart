@@ -6,11 +6,15 @@ import '../../../core/models/ea_config.dart';
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/equity_history.dart';
 import '../../../core/models/grid_cycle.dart';
+import '../../../core/models/grid_zone_status.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/models/mtf_structure.dart';
 import '../../../core/models/profit_cycle.dart';
+import '../../../core/models/profit_cycle_ended.dart';
 import '../../../core/models/regime_history.dart';
+import '../../../core/models/rescue_ended.dart';
 import '../../../core/models/rescue_status.dart';
+import '../../../core/models/reset_zone.dart';
 import '../../../core/models/strategy_recommendation.dart';
 import '../../../core/models/symbol_exposure.dart';
 import '../../../core/models/symbol_info.dart';
@@ -139,11 +143,19 @@ class DashboardState {
   /// The most recent rescue the EA refused, with its reason.
   RescueRejectedPayload? get lastRescueRejection => _selected.lastRescueRejection;
 
+  /// The most recent rescue that ENDED on the selected account, with its
+  /// outcome -- a finished rescue leaves [rescues] by absence.
+  RescueEndedPayload? get lastRescueEnded => _selected.lastRescueEnded;
+
   /// Every Profit Cycle currently running on the selected account.
   List<ProfitCycleEntry> get profitCycles => _selected.profitCycles;
 
   /// The most recent Profit Cycle the EA refused, with its reason.
   ProfitCycleRejectedPayload? get lastProfitCycleRejection => _selected.lastProfitCycleRejection;
+
+  /// The most recent Profit Cycle that ENDED on the selected account, with
+  /// its outcome -- same reasoning as [lastRescueEnded].
+  ProfitCycleEndedPayload? get lastProfitCycleEnded => _selected.lastProfitCycleEnded;
 
   /// The EA's Rescue Hedge tuning as it is actually running, or null until
   /// the EA has reported it. Null means "not known yet", never "defaults".
@@ -154,6 +166,13 @@ class DashboardState {
 
   /// The running Profit Cycle on this position, or null if it has none.
   ProfitCycleEntry? profitCycleForTicket(int ticket) => _selected.profitCycleForTicket(ticket);
+
+  /// This grid's Zone Exhaustion Guard state, or null before the first
+  /// GRID_ZONE_STATUS naming it has arrived.
+  GridZoneDeployStatus? gridZoneForDeploy(String deployId) => _selected.gridZoneForDeploy(deployId);
+
+  /// What the most recent RESET_ZONE on the selected account actually did.
+  ResetZoneResultPayload? get lastResetZoneResult => _selected.lastResetZoneResult;
 
   double? get balance => _selected.balance;
   double? get equity => _selected.equity;

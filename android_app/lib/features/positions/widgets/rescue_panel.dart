@@ -252,3 +252,39 @@ class RejectionBanner extends StatelessWidget {
     );
   }
 }
+
+/// A rescue or Profit Cycle that just ENDED, shown where its panel used to
+/// be before it left RESCUE_STATUS/PROFIT_CYCLE_STATUS by absence -- without
+/// this the card just reverts to buttons, and e.g. TARGET_REACHED ("it
+/// worked") and LOSS_LIMIT ("it gave up") are indistinguishable. Shared by
+/// [UnmanagedPositionCard] and [TranchePositionRow], same as
+/// [RejectionBanner].
+class EndedBanner extends StatelessWidget {
+  const EndedBanner({super.key, required this.message, required this.succeeded});
+
+  final String message;
+  final bool succeeded;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = succeeded ? context.tokens.positive : theme.colorScheme.onSurfaceVariant;
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(succeeded ? Icons.check_circle_outline : Icons.flag_outlined, size: 18, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(message, style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
+          ),
+        ],
+      ),
+    );
+  }
+}

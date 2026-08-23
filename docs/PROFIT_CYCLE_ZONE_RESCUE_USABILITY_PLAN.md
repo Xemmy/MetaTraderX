@@ -2,13 +2,43 @@
 
 > **Status: Commit 1 IMPLEMENTED (Parts 1, 2, 4a, 4b) — app-only.** Rename, the new panel lines,
 > rejection surfacing, and the confirm-dialog fixes are in `android_app/lib` and
-> `android_app/test`, with `pubspec.yaml` bumped to `1.3.0+5`. Not yet run through
-> `flutter analyze`/`flutter test` — there is no Flutter SDK in this container, so CI is the first
-> real compile; verify there before trusting it further.
+> `android_app/test`, with `pubspec.yaml` bumped to `1.3.0+5`.
 >
-> **Commit 2 (Parts 3, 4c, 4d, 4e) is still PLANNED, NOT IMPLEMENTED** — it needs `mt5_ea/` changes
-> and a demo-account verification pass this container cannot do. Line references below for Commit 2
-> were accurate when written — re-confirm before relying on any one of them.
+> **Commit 2 IMPLEMENTED (Parts 3, 4c, 4d, 4e) — EA, wire and app.**
+>
+> - **Part 3:** `StrategyXGrid.mqh` gained `SendGridZoneStatus()` (new `GRID_ZONE_STATUS` broadcast,
+>   sent on the same cadence as `RESCUE_STATUS`/`PROFIT_CYCLE_STATUS`), carrying each grid level's
+>   `rearmCount`/`maxRearms`/`isExhausted`. The grid card now shows "N of M levels exhausted" and
+>   disables-and-relabels "Reset Zone" (to "Reset N/A", with a tooltip) when nothing is exhausted,
+>   following the same pattern the Rescue button already used on a netting account. Per-level detail
+>   renders as chips inside the existing "Grid Controls" expand.
+> - **Part 4c:** `HandleResetZone` now also sends a one-shot `RESET_ZONE_RESULT` (`deployId`, `level`,
+>   `resetCount`), and the app shows the real outcome ("Reset 2 exhausted levels" / "No levels were
+>   exhausted -- nothing to reset") instead of the unconditional "Zone guard reset" ack text.
+> - **Part 4d:** `RescueFinish`/`ProfitCycleFinish` now additionally send a one-shot terminal frame
+>   (`RESCUE_ENDED` / `PROFIT_CYCLE_ENDED`) carrying `state` + `endReason`, sent *after*
+>   `SendRescueStatus()`/`SendProfitCycleStatus()` in the same call so the existing "ended by
+>   absence" behavior for un-updated EAs is untouched. The card shows a brief "Rescue completed:
+>   target reached" / "Profit cycle ended: the scalp loss limit was reached" banner where the panel
+>   used to just revert to buttons. `PC_STOPPING` stays intentionally unassigned -- see Open risks.
+> - **Part 4e:** `ProfitCycleEvaluate`/`PcSubmitScalp` now set a `stallReason` field (cleared and
+>   possibly re-set every tick) whenever ADX blocks entry, the kill-switch halts trading, M5
+>   history/ATR isn't loaded, or the broker minimum blocks the scalp volume. Carried on
+>   `PROFIT_CYCLE_STATUS` and rendered as a "Waiting: ..." line on the panel, hidden while empty.
+>
+> Versions bumped: `BridgeEA.mq5` `2.00` -> `2.01`; `vps_bridge` `0.4.1` -> `0.5.0` (`package.json`
+> and `config.ts`'s `BRIDGE_VERSION` kept in sync); `android_app` `1.3.0+5` -> `1.4.0+6`.
+>
+> **Not yet verified by a real compiler.** This container has no MetaEditor and no Flutter SDK (same
+> constraint Commit 1 hit) -- `vps_bridge`'s `npm run typecheck` and `npm test` (564 passing) both ran
+> clean, since that half is pure TypeScript with no compiler gap. The EA and app halves are untested
+> beyond careful manual review:
+> - **EA half:** needs a MetaEditor compile, then a demo-account run that forces a rejection,
+>   exhausts a zone level, and drives a rescue to both `TARGET_REACHED` and `LOSS_LIMIT` -- confirming
+>   those two now read differently on the phone (Verification section below).
+> - **App half:** needs `flutter analyze`/`flutter test` in CI. New/extended suites:
+>   `grid_zone_status_test.dart` (new), `reset_zone_test.dart`, `rescue_control_test.dart`,
+>   `profit_cycle_control_test.dart`.
 
 ## Context
 

@@ -225,6 +225,30 @@ class _FakeWebSocketService extends WebSocketService {
     );
   }
 
+  void emitRescueEnded({
+    int hostTicket = 7001,
+    String state = 'DONE',
+    String endReason = 'TARGET_REACHED',
+  }) {
+    _msgs.add(
+      BridgeBroadcastMessage(
+        type: MessageType.rescueEnded,
+        payload: {
+          'rescueId': 'rescue-$hostTicket',
+          'hostTicket': hostTicket,
+          'state': state,
+          'endReason': endReason,
+          'realizedPnl': 42.0,
+          'cycles': 2,
+          'hedgesOpened': 3,
+          'timestamp': 1735689600000,
+        },
+        accountId: 'acct-1',
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
   /// Only the fields the abort-limit / hedges-ceiling copy actually reads --
   /// every other EaRescueConfigValues field defaults to 0/false, which is
   /// fine since nothing here renders them.
@@ -851,6 +875,40 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('stale refusal'), findsNothing);
+    });
+  });
+
+  group('rescue endings', () {
+    // RESCUE_ENDED exists because RescueFinish sets active=false before the
+    // RESCUE_STATUS frame that would have carried the finished rescue's
+    // outcome -- it just vanishes from `rescues`. Without this,
+    // TARGET_REACHED ("it worked") and LOSS_LIMIT ("it gave up") were
+    // indistinguishable on the phone.
+    testWidgets('says the rescue completed on TARGET_REACHED', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitRescueEnded(state: 'DONE', endReason: 'TARGET_REACHED');
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Rescue completed'), findsOneWidget);
+      expect(find.textContaining('target reached'), findsOneWidget);
+    });
+
+    testWidgets('says the rescue ended, not completed, on a loss-limit abort', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitRescueEnded(state: 'ABORTED', endReason: 'LOSS_LIMIT');
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Rescue ended'), findsOneWidget);
+      expect(find.textContaining('loss limit reached'), findsOneWidget);
+    });
+
+    testWidgets('does not show once a NEW rescue is running on that ticket', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitRescueEnded(state: 'DONE', endReason: 'TARGET_REACHED');
+      fakeService.emitRescueRunning();
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Rescue completed'), findsNothing);
     });
   });
 }

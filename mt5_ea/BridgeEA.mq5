@@ -174,7 +174,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "2.00"
+#property version   "2.01"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
@@ -1177,6 +1177,7 @@ void OnTimer()
       SendBasketStatus();
       SendRescueStatus();
       SendProfitCycleStatus();
+      SendGridZoneStatus();
    }
 
    // Real-time telemetry fix: ACCOUNT_INFO used to go out only once on

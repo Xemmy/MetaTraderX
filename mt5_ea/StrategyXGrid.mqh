@@ -2065,6 +2065,15 @@ void HandleResetZone(const string &payloadJson)
    else
       PrintFormat("BridgeEA: RESET_ZONE - reset and re-armed %d exhausted level(s) for grid %d (%s)%s",
                   resetCount, gridId, orderId, hasLevel ? StringFormat(" [level %d only]", targetLevel) : " [all levels]");
+
+   // The generic ACK the app shows on send ("Zone guard reset") only means
+   // the command reached this terminal -- it fires whether or not anything
+   // was actually exhausted. This is the real outcome, so the app stops
+   // showing the same cheerful toast for a no-op reset.
+   string resultPayload = StringFormat(
+      "{\"deployId\":\"%s\",\"gridId\":%d,\"level\":%d,\"resetCount\":%d,\"timestamp\":%d}",
+      JsonEscape(orderId), gridId, targetLevel, resetCount, EpochMillis());
+   SendLine(BuildEnvelope("RESET_ZONE_RESULT", resultPayload));
 }
 
 int FindGridDeployByOrderId(const string &deployId)
@@ -3152,6 +3161,53 @@ void SendGridCycle(int gi)
    EALog(StringFormat("BridgeEA: grid %d (%s) cycle %d/%d closed on %s - profit %.2f (peak %.2f), %d cycle(s) remaining",
                g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId, g_gridDeploys[gi].cyclesDone, cyclesTotal,
                reason, g_gridDeploys[gi].closeProfit, g_gridDeploys[gi].closePeak, g_gridDeploys[gi].cyclesRemaining));
+}
+
+//+------------------------------------------------------------------+
+//| GRID_ZONE_STATUS broadcast -- the Zone Exhaustion Guard's per-level |
+//| rearm_count/max_rearms/is_exhausted, wire-cased. BuildGridLevelJson |
+//| (above) computes the same fields for the disk snapshot only; this  |
+//| walks the same g_gridLevels[] but never reaches the phone otherwise |
+//| -- "Reset Zone" was a blind button before this existed. Same        |
+//| best-effort cadence as SendRescueStatus/SendProfitCycleStatus.      |
+//+------------------------------------------------------------------+
+string BuildGridLevelStatusJson(int idx)
+{
+   return StringFormat(
+      "{\"levelId\":%d,\"rearmCount\":%d,\"maxRearms\":%d,\"isExhausted\":%s}",
+      g_gridLevels[idx].level_id,
+      g_gridLevels[idx].rearm_count,
+      g_gridLevels[idx].max_rearms,
+      g_gridLevels[idx].is_exhausted ? "true" : "false");
+}
+
+string BuildGridZoneDeployJson(int gi)
+{
+   int gridId = g_gridDeploys[gi].gridId;
+   string levelsJson = "";
+   for(int i = 0; i < ArraySize(g_gridLevels); i++)
+   {
+      if(!g_gridLevels[i].active || g_gridLevels[i].gridId != gridId)
+         continue;
+      if(StringLen(levelsJson) > 0)
+         levelsJson += ",";
+      levelsJson += BuildGridLevelStatusJson(i);
+   }
+   return StringFormat("{\"deployId\":\"%s\",\"gridId\":%d,\"levels\":[%s]}",
+      JsonEscape(g_gridDeploys[gi].deployId), gridId, levelsJson);
+}
+
+void SendGridZoneStatus()
+{
+   string deploysJson = "";
+   for(int gi = 0; gi < ArraySize(g_gridDeploys); gi++)
+   {
+      if(StringLen(deploysJson) > 0)
+         deploysJson += ",";
+      deploysJson += BuildGridZoneDeployJson(gi);
+   }
+   string payload = StringFormat("{\"deploys\":[%s],\"timestamp\":%d}", deploysJson, EpochMillis());
+   SendLine(BuildEnvelope("GRID_ZONE_STATUS", payload));
 }
 
 //+------------------------------------------------------------------+

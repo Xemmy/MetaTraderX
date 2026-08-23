@@ -83,6 +83,34 @@ enum MessageType {
   /// running, and so on.
   profitCycleRejected('PROFIT_CYCLE_REJECTED'),
 
+  /// A one-shot terminal frame for a rescue that just ended
+  /// (RescueHedge.mqh's SendRescueEnded, from RescueFinish). RESCUE_STATUS
+  /// alone cannot carry this: the rescue is already `!active` by the time it
+  /// fires, so a finished rescue otherwise just vanishes from the list.
+  /// Carries the same TARGET_REACHED/LOSS_LIMIT/etc reason the Experts log
+  /// already got, so the phone can finally tell those apart too.
+  rescueEnded('RESCUE_ENDED'),
+
+  /// A one-shot terminal frame for a Profit Cycle that just ended
+  /// (ProfitCycle.mqh's SendProfitCycleEnded, from ProfitCycleFinish). Same
+  /// reasoning as [rescueEnded]: ProfitCycleFinish sets `active = false`
+  /// before broadcasting PROFIT_CYCLE_STATUS, whose builder skips inactive
+  /// slots, so DONE/ABORTED were otherwise unreachable states on the wire.
+  profitCycleEnded('PROFIT_CYCLE_ENDED'),
+
+  /// Zone Exhaustion Guard state per grid level -- rearm count, cap, and
+  /// whether it is exhausted (StrategyXGrid.mqh's SendGridZoneStatus), on
+  /// the same cadence as RESCUE_STATUS/PROFIT_CYCLE_STATUS. Before this
+  /// existed, "Reset Zone" was a blind button: no way to see which levels
+  /// were exhausted, how many, or how close any level was to its cap.
+  gridZoneStatus('GRID_ZONE_STATUS'),
+
+  /// What a RESET_ZONE actually did (StrategyXGrid.mqh's HandleResetZone).
+  /// The command's ACK ("Zone guard reset") only means it reached the
+  /// terminal -- it fires the same way whether or not anything was
+  /// exhausted. This is the real outcome.
+  resetZoneResult('RESET_ZONE_RESULT'),
+
   /// The EA's Rescue Hedge tuning as it is actually running
   /// (RescueHedge.mqh's SendEaConfig), sent on the connect handshake and
   /// after every accepted SET_EA_CONFIG. Carries `effective` beside `seed`

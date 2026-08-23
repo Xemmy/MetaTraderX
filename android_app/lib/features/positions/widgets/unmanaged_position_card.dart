@@ -5,6 +5,8 @@ import '../../../core/models/ea_config.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/profit_cycle.dart';
+import '../../../core/models/profit_cycle_ended.dart';
+import '../../../core/models/rescue_ended.dart';
 import '../../../core/models/rescue_hedge.dart';
 import '../../../core/models/rescue_status.dart';
 import '../../../core/theme/theme_context.dart';
@@ -248,7 +250,9 @@ class UnmanagedPositionCard extends StatelessWidget {
     this.onModify,
     this.eaRescueConfig,
     this.lastRescueRejection,
+    this.lastRescueEnded,
     this.lastProfitCycleRejection,
+    this.lastProfitCycleEnded,
   });
 
   final BasketPosition position;
@@ -293,6 +297,13 @@ class UnmanagedPositionCard extends StatelessWidget {
   final RescueRejectedPayload? lastRescueRejection;
   final ProfitCycleRejectedPayload? lastProfitCycleRejection;
 
+  /// The most recent rescue/Profit Cycle that ENDED on this account, shown
+  /// only once its ticket matches AND no active rescue/cycle is running here
+  /// -- the entity already left [rescue]/[profitCycle] by absence, so this
+  /// is the only way the card explains why it reverted to buttons.
+  final RescueEndedPayload? lastRescueEnded;
+  final ProfitCycleEndedPayload? lastProfitCycleEnded;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -309,6 +320,13 @@ class UnmanagedPositionCard extends StatelessWidget {
         lastRescueRejection?.ticket == position.ticket ? lastRescueRejection!.reason : null;
     final profitCycleRejectionReason =
         lastProfitCycleRejection?.ticket == position.ticket ? lastProfitCycleRejection!.reason : null;
+    // Only shown once no rescue/cycle is actually running here (below) --
+    // otherwise a rescue ARMED again right after would show its live panel
+    // AND a stale "ended" banner for the one before it.
+    final rescueEnded =
+        lastRescueEnded?.hostTicket == position.ticket ? lastRescueEnded : null;
+    final profitCycleEnded =
+        lastProfitCycleEnded?.targetTicket == position.ticket ? lastProfitCycleEnded : null;
 
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 4),
@@ -397,6 +415,19 @@ class UnmanagedPositionCard extends StatelessWidget {
                 // EA authors already wrote for traders.
                 if (rescueRejectionReason != null || profitCycleRejectionReason != null) ...[
                   RejectionBanner(reason: rescueRejectionReason ?? profitCycleRejectionReason!),
+                  const SizedBox(height: 8),
+                ] else if (rescueEnded != null || profitCycleEnded != null) ...[
+                  if (rescueEnded != null)
+                    EndedBanner(
+                      message: 'Rescue ${rescueEnded.succeeded ? 'completed' : 'ended'}: ${rescueEnded.endReason.label}',
+                      succeeded: rescueEnded.succeeded,
+                    )
+                  else
+                    EndedBanner(
+                      message:
+                          'Profit cycle ${profitCycleEnded!.succeeded ? 'completed' : 'ended'}: ${profitCycleEnded.endReason.label}',
+                      succeeded: profitCycleEnded.succeeded,
+                    ),
                   const SizedBox(height: 8),
                 ],
                 Wrap(

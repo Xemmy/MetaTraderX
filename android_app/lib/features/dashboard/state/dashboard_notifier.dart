@@ -12,6 +12,7 @@ import '../../../core/models/basket_status.dart';
 import '../../../core/models/blocked_action.dart';
 import '../../../core/models/grid_cycle.dart';
 import '../../../core/models/grid_warning.dart';
+import '../../../core/models/grid_zone_status.dart';
 import '../../../core/models/bridge_inbound_message.dart';
 import '../../../core/models/broker_profile.dart';
 import '../../../core/models/broker_symbol.dart';
@@ -25,10 +26,12 @@ import '../../../core/notifications/alert_notifier.dart';
 import '../../../core/models/message_type.dart';
 import '../../../core/models/modify_grid.dart';
 import '../../../core/models/profit_cycle.dart';
+import '../../../core/models/profit_cycle_ended.dart';
 import '../../../core/models/start_profit_cycle.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/mtf_structure.dart';
 import '../../../core/models/ea_config.dart';
+import '../../../core/models/rescue_ended.dart';
 import '../../../core/models/rescue_hedge.dart';
 import '../../../core/models/set_ea_config.dart';
 import '../../../core/models/rescue_status.dart';
@@ -1361,6 +1364,34 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
           when type == MessageType.profitCycleRejected:
         final rejection = ProfitCycleRejectedPayload.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(lastProfitCycleRejection: rejection));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.rescueEnded:
+        // The rescue itself already left `rescues` by absence in the same
+        // RESCUE_STATUS frame this fires alongside -- this is the one place
+        // TARGET_REACHED and LOSS_LIMIT stop looking identical.
+        final ended = RescueEndedPayload.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(lastRescueEnded: ended));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId)
+          when type == MessageType.profitCycleEnded:
+        final ended = ProfitCycleEndedPayload.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(lastProfitCycleEnded: ended));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId)
+          when type == MessageType.gridZoneStatus:
+        // Replaces wholesale, same reasoning as rescueStatus/profitCycleStatus:
+        // every grid's full level set is in each frame.
+        final byDeploy = <String, GridZoneDeployStatus>{};
+        for (final raw in (payload['deploys'] as List<dynamic>? ?? const [])) {
+          final status = GridZoneDeployStatus.fromJson(raw as Map<String, dynamic>);
+          byDeploy[status.deployId] = status;
+        }
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(gridZoneStatus: byDeploy));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId)
+          when type == MessageType.resetZoneResult:
+        // The ACK ("Zone guard reset") already fired and fires the same way
+        // whether or not anything was exhausted -- this is the real outcome,
+        // and it supersedes that toast with what actually happened.
+        final result = ResetZoneResultPayload.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(lastResetZoneResult: result));
+        state = state.copyWith(lastOrderFeedback: OrderFeedback(success: true, message: result.summary));
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.gridWarning:
         // Price reached a parked grid's range but the trend re-check still
         // blocked activation -- attach the reason to the pending entry so

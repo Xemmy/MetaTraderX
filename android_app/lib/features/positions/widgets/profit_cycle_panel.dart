@@ -44,6 +44,28 @@ class ProfitCyclePanel extends StatelessWidget {
               ),
           ],
         ),
+        // Hidden until it has something to say, same discipline as every
+        // other conditional line in this panel and in RescuePanel. Without
+        // this, a stalled cycle read as RUNNING / 0 scalps open indefinitely
+        // with no way to tell "nothing to do right now" apart from
+        // "something is blocking this" -- the reason went only to the VPS
+        // log.
+        if (cycle.stallReason case final reason? when reason.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.pause_circle_outline, size: 14, color: theme.colorScheme.outline),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Waiting: $reason',
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+                ),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 10),
 
         // The headline number.

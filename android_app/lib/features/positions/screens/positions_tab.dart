@@ -430,6 +430,8 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 onEndRescue: (ticket, mode) => notifier.endRescue(ticket: ticket, mode: mode),
                 eaRescueConfig: state.eaConfig?.effective,
                 lastRescueRejection: state.lastRescueRejection,
+                lastRescueEnded: state.lastRescueEnded,
+                gridZoneStatus: state.gridZoneForDeploy(key),
               ),
           if (filteredUnmanagedPositions.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -480,7 +482,9 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 onStopProfitCycle: (ticket) => notifier.stopProfitCycle(ticket: ticket),
                 eaRescueConfig: state.eaConfig?.effective,
                 lastRescueRejection: state.lastRescueRejection,
+                lastRescueEnded: state.lastRescueEnded,
                 lastProfitCycleRejection: state.lastProfitCycleRejection,
+                lastProfitCycleEnded: state.lastProfitCycleEnded,
               ),
           ],
         ],

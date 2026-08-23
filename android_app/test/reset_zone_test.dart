@@ -24,4 +24,51 @@ void main() {
       );
     });
   });
+
+  group('ResetZoneResultPayload', () {
+    // The ACK ("Zone guard reset") fires the same way whether or not
+    // anything was exhausted -- this is the real outcome, and its summary
+    // is what the app shows instead of that unconditional toast.
+    test('says how many levels were reset when the grid was targeted whole', () {
+      final result = ResetZoneResultPayload.fromJson(const {
+        'deployId': 'grid-1',
+        'level': -1,
+        'resetCount': 2,
+        'timestamp': 1735689600000,
+      });
+      expect(result.level, isNull);
+      expect(result.summary, 'Reset 2 exhausted levels');
+    });
+
+    test('says nothing was exhausted when resetCount is 0 and no level was named', () {
+      final result = ResetZoneResultPayload.fromJson(const {
+        'deployId': 'grid-1',
+        'level': -1,
+        'resetCount': 0,
+        'timestamp': 1735689600000,
+      });
+      expect(result.summary, 'No levels were exhausted -- nothing to reset');
+    });
+
+    test('names the level when resetCount is 0 and one level was targeted', () {
+      final result = ResetZoneResultPayload.fromJson(const {
+        'deployId': 'grid-1',
+        'level': 3,
+        'resetCount': 0,
+        'timestamp': 1735689600000,
+      });
+      expect(result.level, 3);
+      expect(result.summary, 'Level 3 was not exhausted -- nothing to reset');
+    });
+
+    test('singular phrasing for exactly one level reset', () {
+      final result = ResetZoneResultPayload.fromJson(const {
+        'deployId': 'grid-1',
+        'level': 3,
+        'resetCount': 1,
+        'timestamp': 1735689600000,
+      });
+      expect(result.summary, 'Reset 1 exhausted level');
+    });
+  });
 }

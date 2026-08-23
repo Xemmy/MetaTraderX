@@ -1386,6 +1386,7 @@ void RescueFinish(int ri, ENUM_RESCUE_STATE finalState)
                g_rescues[ri].cyclesDone,
                g_rescues[ri].hedgesOpened);
    SendRescueStatus();
+   SendRescueEnded(ri);
 
    // The host may have been a tranche leg FIBL and GlobalBreakevenManager
    // skipped while this rescue was active (InpRescueAdoptOwnTranche). Give
@@ -1982,6 +1983,26 @@ void SendRescueStatus()
    string payload = StringFormat("{\"rescues\":[%s],\"hedgingSupported\":%s,\"timestamp\":%d}",
                                   entries, IsHedgingAccount() ? "true" : "false", EpochMillis());
    SendLine(BuildEnvelope("RESCUE_STATUS", payload));
+}
+
+//+------------------------------------------------------------------+
+//| RESCUE_ENDED -- a one-shot terminal frame, mirroring GRID_CYCLE's  |
+//| shape. RESCUE_STATUS alone cannot carry this: by the time RescueFinish|
+//| calls it above, `active` is already false, so the builder loop's   |
+//| `if(!g_rescues[i].active) continue;` skips the very entry that just|
+//| ended -- it just vanishes from the array. TARGET_REACHED and       |
+//| LOSS_LIMIT are indistinguishable from the phone without this.      |
+//+------------------------------------------------------------------+
+void SendRescueEnded(int ri)
+{
+   string payload = StringFormat(
+      "{\"rescueId\":\"%s\",\"hostTicket\":%I64u,\"state\":\"%s\",\"endReason\":\"%s\","
+      "\"realizedPnl\":%s,\"cycles\":%d,\"hedgesOpened\":%d,\"timestamp\":%d}",
+      JsonEscape(g_rescues[ri].rescueId), g_rescues[ri].hostTicket,
+      RescueStateName(g_rescues[ri].state), RescueEndReasonName(g_rescues[ri].endReason),
+      DoubleToString(g_rescues[ri].realizedHedgePnl, 2),
+      g_rescues[ri].cyclesDone, g_rescues[ri].hedgesOpened, EpochMillis());
+   SendLine(BuildEnvelope("RESCUE_ENDED", payload));
 }
 
 //+------------------------------------------------------------------+

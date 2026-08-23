@@ -782,6 +782,71 @@ export interface GridCyclePayload {
 }
 
 /**
+ * App->bridge->EA: manually clears the Zone Exhaustion Guard for one grid
+ * (see resetZone.schema.ts). `level` omitted resets every currently-exhausted
+ * level in the grid; given, resets just that one. Whether `orderId` names a
+ * live grid, and whether `level` (if given) exists on it, are EA-side checks.
+ */
+export interface ResetZonePayload {
+  /** The grid's deployId. */
+  orderId: string;
+  level?: number;
+}
+
+/**
+ * One Zone Exhaustion Guard level, as reported by GRID_ZONE_STATUS
+ * (mt5_ea/StrategyXGrid.mqh's SendGridZoneStatus). Wire-cased sibling of the
+ * EA's disk-only BuildGridLevelJson (rearm_count/max_rearms/is_exhausted) --
+ * that shape never reached the phone before this, which is what made "Reset
+ * Zone" a blind button: no way to see which levels were exhausted, how many,
+ * or how close any level was to its cap.
+ */
+export interface GridLevelZoneState {
+  levelId: number;
+  /** Total TP wins at this level so far, including the very first fill. */
+  rearmCount: number;
+  /** From InpMaxZoneRearms at registration time. */
+  maxRearms: number;
+  /** True once rearmCount reached maxRearms -- no further order is placed here until Reset Zone. */
+  isExhausted: boolean;
+}
+
+/** One grid's levels, as reported by GRID_ZONE_STATUS. */
+export interface GridZoneDeployStatus {
+  /** The grid's deployId, same orderId RESET_ZONE/SET_RUNNER_ISOLATION address it by. */
+  deployId: string;
+  gridId: number;
+  levels: GridLevelZoneState[];
+}
+
+/**
+ * EA->bridge->app only (StrategyXGrid.mqh's SendGridZoneStatus), not
+ * app-originated -- not part of MessageType/payloadValidators, same as
+ * RescueStatusPayload/ProfitCycleStatusPayload. Same cadence as those two:
+ * sent alongside SendBasketStatus/SendRescueStatus/SendProfitCycleStatus on
+ * every InpBasketStatusIntervalSec tick.
+ */
+export interface GridZoneStatusPayload {
+  deploys: GridZoneDeployStatus[];
+  timestamp: number;
+}
+
+/**
+ * EA->bridge->app only: what RESET_ZONE actually did (mt5_ea/StrategyXGrid.mqh's
+ * HandleResetZone). The command's ACK ("Zone guard reset") only means the
+ * command reached the terminal -- it fires the same way whether or not
+ * anything was exhausted. This is the real outcome.
+ */
+export interface ResetZoneResultPayload {
+  deployId: string;
+  /** Null when the request targeted every exhausted level in the grid rather than one. */
+  level: number | null;
+  /** How many levels were actually reset and re-armed; 0 means nothing was exhausted. */
+  resetCount: number;
+  timestamp: number;
+}
+
+/**
  * Standing XAUUSD VWAP-fade scalp deploy (see mt5_ea/StrategyZ_VWAP.mqh).
  * Unlike DeployStrategyXPayload this doesn't describe a fixed set of legs --
  * it arms a per-symbol watcher on the EA that keeps evaluating the entry
@@ -1010,6 +1075,38 @@ export interface RescueRejectedPayload {
 }
 
 /**
+ * EA->bridge->app only: a one-shot terminal frame for a rescue that just
+ * ended (mt5_ea/RescueHedge.mqh's SendRescueEnded, called from RescueFinish).
+ *
+ * RESCUE_STATUS cannot carry this itself: RescueFinish sets `active = false`
+ * before calling it, and its builder skips inactive slots, so the rescue
+ * that just ended simply vanishes from `rescues` rather than appearing once
+ * with its outcome. Without this frame, TARGET_REACHED ("it worked") and
+ * LOSS_LIMIT ("it gave up") are indistinguishable on the phone.
+ */
+export interface RescueEndedPayload {
+  rescueId: string;
+  hostTicket: number;
+  state: "DONE" | "ABORTED";
+  endReason:
+    | "TARGET_REACHED"
+    | "LOSS_LIMIT"
+    | "HOST_CLOSED"
+    | "HOST_CHANGED"
+    | "SUBMIT_FAILED"
+    | "CLOSE_TIMEOUT"
+    | "KILL_SWITCH"
+    | "USER"
+    | "BUDGET_SPENT"
+    | "NONE";
+  /** The hedge's realized P&L at the moment the rescue ended. */
+  realizedPnl: number;
+  cycles: number;
+  hedgesOpened: number;
+  timestamp: number;
+}
+
+/**
  * One running Profit Cycle, as reported by PROFIT_CYCLE_STATUS
  * (mt5_ea/ProfitCycle.mqh's SendProfitCycleStatus).
  *
@@ -1054,6 +1151,17 @@ export interface ProfitCycleEntry {
   reinvestmentRatio: number;
   /** 0 means no automatic abort, and the app must say so rather than imply one. */
   maxScalpLossMoney: number;
+  /**
+   * Why ProfitCycleEvaluate isn't opening a scalp right now -- ADX blocking
+   * entry, the kill-switch, M5 history/ATR not loaded yet, or the broker
+   * minimum volume. Null when nothing is blocking entry. Free text, same as
+   * the rejection payloads: no machine-readable code, display only.
+   *
+   * Without this, a stalled cycle reads as `RUNNING · 0 scalps open · Net
+   * so far 0.00` indefinitely, with the real reason going only to the VPS
+   * log.
+   */
+  stallReason: string | null;
 }
 
 /** EA->bridge->app only. Same cadence as RESCUE_STATUS, plus every state change. */
@@ -1069,6 +1177,27 @@ export interface ProfitCycleRejectedPayload {
   cycleId: string;
   ticket: number;
   reason: string;
+  timestamp: number;
+}
+
+/**
+ * EA->bridge->app only: a one-shot terminal frame for a Profit Cycle that
+ * just ended (mt5_ea/ProfitCycle.mqh's SendProfitCycleEnded, called from
+ * ProfitCycleFinish). Same reasoning as RescueEndedPayload: ProfitCycleFinish
+ * sets `active = false` before calling SendProfitCycleStatus(), whose
+ * builder skips inactive slots, so DONE/ABORTED are otherwise unreachable on
+ * the wire and a finished cycle just vanishes from `cycles`.
+ */
+export interface ProfitCycleEndedPayload {
+  cycleId: string;
+  targetTicket: number;
+  state: "DONE" | "ABORTED";
+  endReason: "TARGET_CLEARED" | "TARGET_VANISHED" | "SCALP_LOSS_LIMIT" | "USER" | "KILL_SWITCH" | "NONE";
+  shavedVolume: number;
+  netCashEffect: number;
+  scalpsOpened: number;
+  scalpsWon: number;
+  scalpsLost: number;
   timestamp: number;
 }
 

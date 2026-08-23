@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/ea_config.dart';
 import '../../../core/models/execute_order.dart';
+import '../../../core/models/grid_zone_status.dart';
 import '../../../core/models/modify_grid.dart';
 import '../../../core/models/modify_sl_tp.dart';
+import '../../../core/models/rescue_ended.dart';
 import '../../../core/models/rescue_hedge.dart';
 import '../../../core/models/rescue_status.dart';
 import '../../../core/models/symbol_info.dart';
@@ -107,6 +109,8 @@ class PositionGroupCard extends StatelessWidget {
     this.collapseSignal = 0,
     this.eaRescueConfig,
     this.lastRescueRejection,
+    this.lastRescueEnded,
+    this.gridZoneStatus,
   });
 
   final String groupKey;
@@ -173,6 +177,16 @@ class PositionGroupCard extends StatelessWidget {
   /// tranche leg its ticket matches -- see the plan's Part 4a.
   final RescueRejectedPayload? lastRescueRejection;
 
+  /// The most recent rescue on this account that ENDED, shown on whichever
+  /// tranche leg its ticket matches and has no rescue currently running.
+  final RescueEndedPayload? lastRescueEnded;
+
+  /// This grid's Zone Exhaustion Guard state (GRID_ZONE_STATUS), or null
+  /// before the first broadcast naming it has arrived. Drives the "N of M
+  /// levels exhausted" summary and gates the Reset Zone button -- see the
+  /// plan's Part 3.
+  final GridZoneDeployStatus? gridZoneStatus;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -203,6 +217,12 @@ class PositionGroupCard extends StatelessWidget {
         final byLevel = (a.level ?? 1 << 30).compareTo(b.level ?? 1 << 30);
         return byLevel != 0 ? byLevel : a.price.compareTo(b.price);
       });
+    // Empty until the first GRID_ZONE_STATUS naming this deploy arrives, and
+    // always empty for a tranche (non-grid) group -- Zone Exhaustion Guard is
+    // a Strategy X concept only.
+    final zoneLevels =
+        isGridGroup ? (gridZoneStatus?.levels ?? const <GridLevelZoneState>[]) : const <GridLevelZoneState>[];
+    final exhaustedCount = gridZoneStatus?.exhaustedCount ?? 0;
 
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 4),
@@ -464,12 +484,51 @@ class PositionGroupCard extends StatelessWidget {
                             ),
                           ],
                         ),
-                        subtitle: const Text('Clear this grid\'s exhausted levels and re-arm fresh orders at each'),
-                        trailing: OutlinedButton(
-                          onPressed: () => _confirmResetZone(context, rawOrderId, symbol),
-                          child: const Text('Reset'),
+                        subtitle: Text(
+                          zoneLevels.isEmpty
+                              ? 'Clear this grid\'s exhausted levels and re-arm fresh orders at each'
+                              : '$exhaustedCount of ${zoneLevels.length} level(s) exhausted',
                         ),
+                        // Disabled and RELABELLED rather than hidden when
+                        // nothing is exhausted, so the reason is visible
+                        // where the action would have been rather than
+                        // being silently absent -- same pattern
+                        // unmanaged_position_card.dart's Rescue button uses
+                        // on a netting/exchange account.
+                        trailing: exhaustedCount > 0
+                            ? OutlinedButton(
+                                onPressed: () => _confirmResetZone(context, rawOrderId, symbol),
+                                child: const Text('Reset'),
+                              )
+                            : Tooltip(
+                                message: zoneLevels.isEmpty
+                                    ? 'Waiting for the EA to report this grid\'s zone state'
+                                    : 'No levels are exhausted right now',
+                                child: const OutlinedButton(
+                                  onPressed: null,
+                                  child: Text('Reset N/A'),
+                                ),
+                              ),
                       ),
+                      if (zoneLevels.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final level in zoneLevels)
+                                Chip(
+                                  visualDensity: VisualDensity.compact,
+                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  label: Text('L${level.levelId}: ${level.rearmCount}/${level.maxRearms}'),
+                                  backgroundColor: level.isExhausted
+                                      ? theme.colorScheme.errorContainer.withValues(alpha: 0.4)
+                                      : null,
+                                ),
+                            ],
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -488,6 +547,7 @@ class PositionGroupCard extends StatelessWidget {
                 onEndRescue: onEndRescue,
                 eaRescueConfig: eaRescueConfig,
                 lastRescueRejection: lastRescueRejection,
+                lastRescueEnded: lastRescueEnded,
               ),
             if (restingLegs.isNotEmpty) ...[
               const Divider(height: 1),
@@ -811,6 +871,7 @@ class TranchePositionRow extends StatelessWidget {
     required this.onEndRescue,
     this.eaRescueConfig,
     this.lastRescueRejection,
+    this.lastRescueEnded,
   });
 
   final BasketPosition position;
@@ -831,11 +892,17 @@ class TranchePositionRow extends StatelessWidget {
   final EaRescueConfigValues? eaRescueConfig;
   final RescueRejectedPayload? lastRescueRejection;
 
+  /// The most recent rescue on this account that ENDED, rendered only once
+  /// its ticket matches AND [rescue] is null -- it already left that field
+  /// by absence, so this is the only way this row explains why.
+  final RescueEndedPayload? lastRescueEnded;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final pnlColor = context.tokens.pnl(position.floatingPnl);
     final digits = _priceDigits(position);
+    final rescueEnded = lastRescueEnded?.hostTicket == position.ticket ? lastRescueEnded : null;
 
     return Dismissible(
       key: ValueKey('position-${position.ticket}'),
@@ -901,6 +968,12 @@ class TranchePositionRow extends StatelessWidget {
               const SizedBox(height: 8),
               if (lastRescueRejection?.ticket == position.ticket) ...[
                 RejectionBanner(reason: lastRescueRejection!.reason),
+                const SizedBox(height: 8),
+              ] else if (rescueEnded != null) ...[
+                EndedBanner(
+                  message: 'Rescue ${rescueEnded.succeeded ? 'completed' : 'ended'}: ${rescueEnded.endReason.label}',
+                  succeeded: rescueEnded.succeeded,
+                ),
                 const SizedBox(height: 8),
               ],
               Align(

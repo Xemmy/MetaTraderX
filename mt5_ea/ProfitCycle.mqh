@@ -234,6 +234,13 @@ struct ProfitCycleSlot
    ENUM_PROFIT_CYCLE_STATE state;
    datetime startedAt;
    int      endReason;
+
+   // Why ProfitCycleEvaluate silently skipped opening a scalp this tick --
+   // ADX blocking, the kill-switch, M5 history/ATR not loaded yet, or the
+   // broker minimum. Recomputed (cleared, then possibly re-set) every
+   // evaluation, so it always reflects THIS tick rather than a stale one.
+   // "" means nothing is blocking entry.
+   string   stallReason;
 };
 ProfitCycleSlot g_profitCycles[];
 
@@ -646,8 +653,9 @@ bool PcSubmitScalp(int ci, bool isBuy, double gridStep)
    double volume = NormalizeVolume(symbol, g_profitCycles[ci].scalpVolume);
    if(volume <= 0)
    {
-      EALog(StringFormat("BridgeEA: profit cycle %s - scalp volume %.2f is below the broker minimum for %s",
-                         g_profitCycles[ci].cycleId, g_profitCycles[ci].scalpVolume, symbol));
+      g_profitCycles[ci].stallReason = StringFormat("scalp volume %.2f is below the broker minimum for %s",
+                                                     g_profitCycles[ci].scalpVolume, symbol);
+      EALog(StringFormat("BridgeEA: profit cycle %s - %s", g_profitCycles[ci].cycleId, g_profitCycles[ci].stallReason));
       return false;
    }
 
@@ -748,6 +756,7 @@ void ProfitCycleFinish(int ci, ENUM_PROFIT_CYCLE_STATE finalState, int reason)
 
    PcReleaseIndicatorHandles(symbol);
    SendProfitCycleStatus();
+   SendProfitCycleEnded(ci);
 }
 
 //+------------------------------------------------------------------+
@@ -777,24 +786,41 @@ void ProfitCycleEvaluate(int ci)
       return;
    }
 
+   // Recomputed fresh every tick: a gate below sets it if it blocks entry,
+   // and it stays cleared if none do (including if PcSubmitScalp itself
+   // succeeds). Previously these reasons were computed and thrown away --
+   // the panel just read RUNNING / 0 scalps open indefinitely with no way
+   // to tell "nothing to do right now" from "something is blocking this".
+   g_profitCycles[ci].stallReason = "";
+
    if(!PcCheckTradingAllowed(reason))
    {
       // Stop OPENING, but leave open scalps alone -- they carry stops, and
       // closing them here would be the kill-switch reaching through this
       // engine to flatten positions it does not own.
+      g_profitCycles[ci].stallReason = reason;
       return;
    }
 
    // Ceilings that can only refuse, read live per the invariant.
    if(PcCountOpenScalps(ci) >= g_pcMaxConcurrent)
+   {
+      g_profitCycles[ci].stallReason = StringFormat("already running the maximum of %d concurrent scalp(s)", g_pcMaxConcurrent);
       return;
+   }
 
    if(!PcCheckRegime(ci, reason))
+   {
+      g_profitCycles[ci].stallReason = reason;
       return;
+   }
 
    double atr;
    if(!PcReadAtr(g_profitCycles[ci].symbol, atr))
+   {
+      g_profitCycles[ci].stallReason = "no M5 history loaded yet for " + g_profitCycles[ci].symbol;
       return;
+   }
 
    double gridStep = atr * g_profitCycles[ci].atrGridMult;
    if(gridStep <= 0)
@@ -941,7 +967,7 @@ void SendProfitCycleStatus()
          "\"shavedVolume\":%s,\"lossRealized\":%s,\"scalpPnl\":%s,\"netCashEffect\":%s,"
          "\"creditBuffer\":%s,\"equityBuffer\":%s,"
          "\"scalpsOpened\":%d,\"scalpsWon\":%d,\"scalpsLost\":%d,\"openScalps\":%d,"
-         "\"reinvestmentRatio\":%s,\"maxScalpLossMoney\":%s}",
+         "\"reinvestmentRatio\":%s,\"maxScalpLossMoney\":%s,\"stallReason\":\"%s\"}",
          JsonEscape(g_profitCycles[i].cycleId), g_profitCycles[i].targetTicket,
          JsonEscape(g_profitCycles[i].symbol), PcStateName(g_profitCycles[i].state),
          g_profitCycles[i].targetIsBuy ? "true" : "false",
@@ -956,13 +982,36 @@ void SendProfitCycleStatus()
          g_profitCycles[i].scalpsOpened, g_profitCycles[i].scalpsWon, g_profitCycles[i].scalpsLost,
          PcCountOpenScalps(i),
          DoubleToString(g_profitCycles[i].reinvestmentRatio, 2),
-         DoubleToString(g_profitCycles[i].maxScalpLossMoney, 2));
+         DoubleToString(g_profitCycles[i].maxScalpLossMoney, 2),
+         JsonEscape(g_profitCycles[i].stallReason));
       written++;
    }
 
    string payload = StringFormat("{\"cycles\":[%s],\"hedgingSupported\":%s,\"timestamp\":%d}",
                                  entries, IsHedgingAccount() ? "true" : "false", EpochMillis());
    SendLine(BuildEnvelope("PROFIT_CYCLE_STATUS", payload));
+}
+
+//+------------------------------------------------------------------+
+//| PROFIT_CYCLE_ENDED -- a one-shot terminal frame, mirroring         |
+//| RESCUE_ENDED/GRID_CYCLE. ProfitCycleFinish sets active=false before|
+//| calling SendProfitCycleStatus() above, and that builder's          |
+//| `if(!active) continue` skips the very slot that just ended -- so   |
+//| DONE/ABORTED are otherwise unreachable states on the wire, and a   |
+//| finished cycle just vanishes from `cycles`.                        |
+//+------------------------------------------------------------------+
+void SendProfitCycleEnded(int ci)
+{
+   double netCashEffect = g_profitCycles[ci].scalpPnlCumulative - g_profitCycles[ci].totalLossRealized;
+   string payload = StringFormat(
+      "{\"cycleId\":\"%s\",\"targetTicket\":%I64u,\"state\":\"%s\",\"endReason\":\"%s\","
+      "\"shavedVolume\":%s,\"netCashEffect\":%s,\"scalpsOpened\":%d,\"scalpsWon\":%d,\"scalpsLost\":%d,\"timestamp\":%d}",
+      JsonEscape(g_profitCycles[ci].cycleId), g_profitCycles[ci].targetTicket,
+      PcStateName(g_profitCycles[ci].state), PcEndReasonName(g_profitCycles[ci].endReason),
+      DoubleToString(g_profitCycles[ci].totalShavedVolume, 2), DoubleToString(netCashEffect, 2),
+      g_profitCycles[ci].scalpsOpened, g_profitCycles[ci].scalpsWon, g_profitCycles[ci].scalpsLost,
+      EpochMillis());
+   SendLine(BuildEnvelope("PROFIT_CYCLE_ENDED", payload));
 }
 
 //+------------------------------------------------------------------+
@@ -1054,6 +1103,12 @@ void HandleStartProfitCycle(const string &payloadJson)
    g_profitCycles[ci].scalpsOpened        = 0;
    g_profitCycles[ci].scalpsWon           = 0;
    g_profitCycles[ci].scalpsLost          = 0;
+   // AppendProfitCycleSlot reuses a retired slot rather than always growing
+   // the array, so a stale reason from whatever cycle ran here last must be
+   // cleared explicitly -- otherwise it could briefly outlive the cycle it
+   // described, showing up in a status frame sent before this one first
+   // reaches ProfitCycleEvaluate.
+   g_profitCycles[ci].stallReason         = "";
 
    // Every economic parameter is SNAPSHOTTED here, per the governing
    // invariant: a later settings edit must never change what a running
