@@ -39,6 +39,7 @@ export type MessageType =
   | "STOP_PROFIT_CYCLE"
   | "Q_ASSISTANT"
   | "PARSE_TRADE_TEXT"
+  | "GET_NEWS"
   | "PING";
 
 /**
@@ -1819,4 +1820,68 @@ export interface TradeIntentPayload {
   currency?: string;
   unresolved?: string[];
   notes?: string;
+}
+
+/**
+ * News feed request (docs/NEWS_FEED_PLAN.md). App->bridge only, answered by
+ * the bridge itself out of its global news cache -- never forwarded to the
+ * EA (relay.ts's forwardedToEa omits it). No fields: news is identical for
+ * every account, so there is nothing to parametrize, same reasoning as
+ * GetAvailableSymbolsPayload immediately above.
+ */
+export interface GetNewsPayload {}
+
+/** Closed, bridge-normalised impact rating -- the app never has to interpret a vendor's own rating scheme. */
+export type NewsImpact = "high" | "medium" | "low";
+
+/**
+ * One scheduled economic-calendar entry, normalised by the bridge's news
+ * provider adapter (src/news/) from whatever shape the configured vendor
+ * actually returns. `actual`/`forecast`/`previous` are absent until the
+ * event has fired -- the app renders a countdown instead of blanks.
+ */
+export interface CalendarEventPayload {
+  at: number;
+  currency: string;
+  title: string;
+  impact: NewsImpact;
+  actual?: string;
+  forecast?: string;
+  previous?: string;
+}
+
+/**
+ * One unscheduled headline. `url` opens externally (docs/NEWS_FEED_PLAN.md:
+ * "Headlines link out; they are not reproduced in full") -- there is no
+ * full article body on this payload by design, only enough to identify and
+ * open the story.
+ */
+export interface HeadlinePayload {
+  at: number;
+  source: string;
+  title: string;
+  url: string;
+}
+
+/**
+ * Bridge->app reply to GET_NEWS. Sent point-to-point to the requesting
+ * socket only, from the one process-wide cache (news/newsCache.ts) --
+ * unlike every account-scoped reply above, this is the same payload for
+ * every client, so it is never broadcast either (broadcast() requires an
+ * accountId, and news has none -- see wsServer.ts's sendNewsFeed).
+ *
+ * `available: false` covers both "no provider configured" and "the last
+ * fetch attempt failed with nothing usable cached yet" -- the app shows one
+ * "News is not configured on this bridge" empty state for both rather than
+ * distinguishing a config problem from a transient one the trader can't act
+ * on either way. `stale: true` with `available: true` is the normal
+ * degraded case: a vendor outage after a successful fetch, still showing
+ * the last good read, flagged honestly rather than looking live.
+ */
+export interface NewsFeedPayload {
+  fetchedAt: number;
+  stale: boolean;
+  available: boolean;
+  events: CalendarEventPayload[];
+  headlines: HeadlinePayload[];
 }
