@@ -54,10 +54,18 @@
          https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
+    <!-- Required by url_launcher (News panel headlines, docs/NEWS_FEED_PLAN.md)
+         to open an https link in the device's own browser on Android 11+
+         package-visibility restrictions -- see
+         https://pub.dev/packages/url_launcher#configuration. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
         </intent>
     </queries>
 </manifest>

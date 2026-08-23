@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.4.0+6
+version: 1.5.0+7
 
 environment:
   sdk: ^3.9.2
@@ -67,6 +67,14 @@ dependencies:
   # from flutter_foreground_task's one persistent keep-alive notification --
   # see alert_notifier.dart.
   flutter_local_notifications: ^18.0.1
+
+  # Opens a News-panel headline in the device's own browser/app
+  # (docs/NEWS_FEED_PLAN.md's "Headlines link out; they are not reproduced
+  # in full"). First-party Flutter plugin. New in this change -- no
+  # Flutter SDK in this container to run `flutter pub get` and confirm this
+  # constraint resolves against the rest of this file; CI's `flutter pub
+  # get` is the first real check.
+  url_launcher: ^6.3.0
 
 dev_dependencies:
   flutter_test:

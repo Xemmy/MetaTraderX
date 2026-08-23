@@ -17,6 +17,7 @@ class FeatureFlags {
     this.showRescueHedge = false,
     this.showProfitCycle = false,
     this.showAlerts = true,
+    this.showNews = true,
   });
 
   /// Execution tab: the Price <-> Points calculator card.
@@ -86,6 +87,12 @@ class FeatureFlags {
   /// nothing here trades; a rule only ever posts a local notification.
   final bool showAlerts;
 
+  /// Activity tab: the News panel (economic calendar and headlines,
+  /// docs/NEWS_FEED_PLAN.md). Defaults ON, same reasoning as showAlerts --
+  /// purely informational, no risk guard reads it, and no order path
+  /// changes because of it.
+  final bool showNews;
+
   FeatureFlags copyWith({
     bool? showPricePointsCalc,
     bool? showStrategyXMode,
@@ -99,6 +106,7 @@ class FeatureFlags {
     bool? showRescueHedge,
     bool? showProfitCycle,
     bool? showAlerts,
+    bool? showNews,
   }) {
     return FeatureFlags(
       showPricePointsCalc: showPricePointsCalc ?? this.showPricePointsCalc,
@@ -113,6 +121,7 @@ class FeatureFlags {
       showRescueHedge: showRescueHedge ?? this.showRescueHedge,
       showProfitCycle: showProfitCycle ?? this.showProfitCycle,
       showAlerts: showAlerts ?? this.showAlerts,
+      showNews: showNews ?? this.showNews,
     );
   }
 }

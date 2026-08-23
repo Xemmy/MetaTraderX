@@ -38,6 +38,7 @@ class FeatureFlagsNotifier extends StateNotifier<FeatureFlags> {
 
   void setShowProfitCycle(bool value) => _update(state.copyWith(showProfitCycle: value));
   void setShowAlerts(bool value) => _update(state.copyWith(showAlerts: value));
+  void setShowNews(bool value) => _update(state.copyWith(showNews: value));
   void setEnableTradeCopierBroadcast(bool value) => _update(state.copyWith(enableTradeCopierBroadcast: value));
 
   /// Restores every flag to its shipped default, including the two that

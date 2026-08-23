@@ -217,6 +217,19 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
         'the app is running or inside the background keep-alive window -- an overnight level can '
         'be missed. Nothing here trades; a firing rule only posts a local notification.',
   ),
+  FeatureFlagDescriptor(
+    id: 'show_news',
+    title: 'News',
+    subtitle: 'Show the economic calendar and headlines on the Activity tab.',
+    section: SettingsSection.activity,
+    read: _readNews,
+    write: _writeNews,
+    infoExplanation:
+        'Purely informational -- nothing here trades, warns, or blocks an order. The bridge '
+        'fetches from a third-party source on its own schedule; if a refresh fails, the panel '
+        'keeps showing the last good reading, labelled with how old it is, rather than going '
+        'blank. Turn this off if you would rather the Activity tab stayed account-only.',
+  ),
 
   // ---- Dashboard ----
   FeatureFlagDescriptor(
@@ -287,6 +300,9 @@ bool _readStructureMap(FeatureFlags f) => f.showStructureMap;
 void _writeStructureMap(FeatureFlagsNotifier n, bool v) => n.setShowStructureMap(v);
 
 bool _readAlerts(FeatureFlags f) => f.showAlerts;
+
+bool _readNews(FeatureFlags f) => f.showNews;
+void _writeNews(FeatureFlagsNotifier n, bool v) => n.setShowNews(v);
 void _writeAlerts(FeatureFlagsNotifier n, bool v) => n.setShowAlerts(v);
 
 bool _readNetworkLatency(FeatureFlags f) => f.showNetworkLatency;

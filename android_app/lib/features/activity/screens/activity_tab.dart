@@ -21,6 +21,7 @@ import '../../dashboard/widgets/recent_activity_panel.dart';
 import '../providers/chart_trading_provider.dart';
 import '../widgets/alerts_panel.dart';
 import '../widgets/market_watch_panel.dart';
+import '../widgets/news_panel.dart';
 import '../widgets/structure_map_card.dart';
 
 /// Activity tab (CLAUDE.md Phase 1): the Market Watch favorites list
@@ -41,6 +42,7 @@ class ActivityTab extends ConsumerWidget {
     final showLatency = ref.watch(featureFlagsProvider.select((f) => f.showNetworkLatency));
     final showStructureMap = ref.watch(featureFlagsProvider.select((f) => f.showStructureMap));
     final showAlerts = ref.watch(featureFlagsProvider.select((f) => f.showAlerts));
+    final showNews = ref.watch(featureFlagsProvider.select((f) => f.showNews));
     final structure = ref.watch(mtfStructureProvider);
     final stats = SessionTradeStats.from(state.recentTradeUpdates);
 
@@ -60,6 +62,10 @@ class ActivityTab extends ConsumerWidget {
             Text('Structure Map', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
             StructureMapCard(structure: structure),
+          ],
+          if (showNews) ...[
+            const SizedBox(height: 24),
+            const NewsPanel(),
           ],
           const SizedBox(height: 24),
           _StatsGrid(stats: stats, showLatency: showLatency),
