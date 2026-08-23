@@ -3,11 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('formatMoney', () {
-    test('formats USD with the $ symbol and two decimals under 1000', () {
+    test('formats USD with the \$ symbol and two decimals under 1000', () {
       expect(formatMoney(412.5, 'USD'), r'$412.50');
     });
 
-    test('formats EUR with the euro symbol -- never defaults to $', () {
+    test('formats EUR with the euro symbol -- never defaults to \$', () {
       expect(formatMoney(412.0, 'EUR'), '€412.00');
     });
 
@@ -27,7 +27,7 @@ void main() {
       expect(formatMoney(10, 'ZAR'), '10.00 ZAR');
     });
 
-    test('falls back to a bare number for a null currency, never guessing $', () {
+    test('falls back to a bare number for a null currency, never guessing \$', () {
       expect(formatMoney(10, null), '10.00');
     });
 

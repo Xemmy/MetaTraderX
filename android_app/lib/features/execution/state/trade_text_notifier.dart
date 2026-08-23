@@ -154,7 +154,7 @@ class TradeTextNotifier extends StateNotifier<TradeTextState> {
       // silent no-op here -- it's handled by DashboardNotifier's own
       // generic order-feedback arm instead.
       case BridgeErrorMessage(:final code, :final detail, :final orderId) when orderId != null:
-        _applyDeployOutcome(orderId!, rejected: true, message: humanGuardMessage(code, detail));
+        _applyDeployOutcome(orderId, rejected: true, message: humanGuardMessage(code, detail));
       default:
         break;
     }
