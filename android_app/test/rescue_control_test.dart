@@ -830,7 +830,15 @@ void main() {
 
       // The old dialog hardcoded -$50 regardless of what the EA was
       // actually running -- this proves it now reads the live value.
-      expect(find.textContaining('-200.00'), findsOneWidget);
+      // findsWidgets, not findsOneWidget: this fixture's floating loss and
+      // the EA's abort limit are both -200 by construction (see the class
+      // doc comment above), so the figure legitimately appears more than
+      // once -- the position's own floating-P&L label, the dialog's abort
+      // figure, and (since the Profit Cycle/Zone/Rescue usability pass) the
+      // "the EA auto-aborts ... reaches -200.00" caption. The regression
+      // this guards against is the old hardcoded -$50 never appearing at
+      // all, not a specific occurrence count.
+      expect(find.textContaining('-200.00'), findsWidgets);
       expect(find.textContaining('-50'), findsNothing);
     });
 
