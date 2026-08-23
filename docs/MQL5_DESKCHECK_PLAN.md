@@ -9,12 +9,12 @@
 > and no `#property version` bump, exactly as this plan predicted: the EA had no violations to
 > fix, and nothing under `mt5_ea/scripts/` or `.github/` ships to a terminal.
 >
-> **Not yet confirmed by a real GitHub Actions run.** Everything below "Verification" was run and
-> passed in this container. Item 7 — confirming the new workflow actually executes on GitHub, not
-> just that its YAML is well-formed — can only be checked after this lands on the remote branch.
-> The original investigation below *was* run — every claim about current behaviour was reproduced,
-> and every proposed check was prototyped against the full EA source. Line references were
-> accurate when written; re-confirm before relying on any one of them.
+> **Confirmed by a real GitHub Actions run.** Item 7 is done: `mt5_ea desk-check` (workflow
+> `.github/workflows/mt5-ea-ci.yml`, run 1, `24eeb17`) executed on GitHub and reported `success` —
+> not just well-formed YAML, an actual gated run. Every later `mt5_ea/**` push on this branch has
+> kept it green. The original investigation below *was* run — every claim about current behaviour
+> was reproduced, and every proposed check was prototyped against the full EA source. Line
+> references were accurate when written; re-confirm before relying on any one of them.
 
 ## Context
 
