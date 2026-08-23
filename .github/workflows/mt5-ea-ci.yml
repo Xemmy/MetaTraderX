@@ -1,0 +1,38 @@
+name: mt5_ea desk-check
+
+# This is a lint, not a build: there is no MQL5 compiler in CI, so a red
+# run here means the desk-check found a violation, not that the EA failed
+# to compile. See mt5_ea/scripts/deskcheck.py's module docstring for what
+# it actually checks.
+
+on:
+  pull_request:
+    paths:
+      - "mt5_ea/**"
+      - ".github/workflows/mt5-ea-ci.yml"
+  push:
+    branches:
+      - main
+      - claude/trade-manager-ecosystem-ydk7np
+    paths:
+      - "mt5_ea/**"
+      - ".github/workflows/mt5-ea-ci.yml"
+  workflow_dispatch:
+
+jobs:
+  desk-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Test the checker before trusting it -- a broken checker must be
+      # distinguishable from a broken EA.
+      - name: Test the desk-check tool itself
+        run: python3 mt5_ea/scripts/test_deskcheck.py
+
+      - name: Desk-check mt5_ea sources
+        run: python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5
