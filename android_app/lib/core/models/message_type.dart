@@ -161,7 +161,14 @@ enum MessageType {
   /// never a price/lot/stop -- for this app's own TradeTextNotifier to
   /// resolve and size. Not an EA broadcast, same status as
   /// [assistantResponse]/[regimeSnapshot].
-  tradeIntent('TRADE_INTENT');
+  tradeIntent('TRADE_INTENT'),
+
+  /// Bridge's point-to-point reply to a GET_NEWS: the economic calendar and
+  /// headlines from the bridge's own process-wide cache -- identical for
+  /// every account, unlike every other reply type above. Not an EA
+  /// broadcast; the EA has no concept of news at all
+  /// (docs/NEWS_FEED_PLAN.md).
+  newsFeed('NEWS_FEED');
 
   const MessageType(this.wireValue);
 

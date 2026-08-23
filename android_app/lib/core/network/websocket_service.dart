@@ -347,6 +347,22 @@ class WebSocketService {
   bool sendGetAvailableSymbols({String? accountId}) =>
       _sendSigned('GET_AVAILABLE_SYMBOLS', const <String, Object?>{}, accountId: accountId);
 
+  /// Signs and sends a GET_NEWS envelope (docs/NEWS_FEED_PLAN.md): asks the
+  /// bridge for its cached economic calendar and headlines. No payload
+  /// fields -- news is identical for every account, unlike every other
+  /// `sendGetX` above, so the reply never varies by [accountId]. It is
+  /// still worth passing when known: a device scoped to specific accounts
+  /// (`checkAccountScope`, vps_bridge/src/ws/wsServer.ts) needs *some*
+  /// accountId on the envelope to prove it, or the bridge cannot tell which
+  /// of the device's authorized accounts is asking and rejects the request
+  /// -- purely a scope-check formality, since the answer is the same either
+  /// way. Read-only and answered by the bridge from its own process-wide
+  /// cache, never relayed to MT5. The reply arrives asynchronously as a
+  /// NEWS_FEED message on [messages], or an ERROR (`NEWS_UNAVAILABLE`) if
+  /// the bridge has no provider configured.
+  bool sendGetNews({String? accountId}) =>
+      _sendSigned('GET_NEWS', const <String, Object?>{}, accountId: accountId);
+
   /// Signs and sends a SUBSCRIBE_SYMBOLS envelope (Multi-Symbol Price
   /// Streaming): asks the EA to also stream TICK/SYMBOL_INFO for [symbols],
   /// beyond its own attached chart symbol, so the app can show live pricing

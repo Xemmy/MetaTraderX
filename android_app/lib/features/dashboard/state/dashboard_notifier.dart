@@ -170,6 +170,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     'GET_AVAILABLE_SYMBOLS',
     'GET_REGIME_SNAPSHOT',
     'GET_STRUCTURE_SNAPSHOT',
+    'GET_NEWS',
     // Unlike the reads above, this one is relayed to MT5 and so does get a
     // real ACK back. It still isn't order feedback -- it asks the EA to
     // re-measure structure, not to trade -- so it stays silent for exactly
