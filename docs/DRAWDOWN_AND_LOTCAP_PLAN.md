@@ -8,10 +8,24 @@
 > maps) and `ArmFIBL` is idempotent per leg -- splitting needed no bookkeeping
 > changes beyond `SplitVolumeForBroker`, a new function scoped to
 > `OpenTrancheGroup` alone (`NormalizeVolume` itself, shared by ~15 other call
-> sites, is unchanged). **Not yet compiled or demo-tested** -- MetaEditor
-> compile and the three demo checks below are still outstanding; do those
-> before relying on this in a live/demo account. Line references below were
-> accurate when written -- re-confirm before relying on any one of them.
+> sites, is unchanged).
+>
+> **App and bridge halves since verified by real CI**, not just container
+> review: `android-apk.yml` built the release APK and ran `flutter analyze`/
+> `flutter test` clean on the app commit (`80bff9b5`), and `vps-bridge-ci.yml`
+> passed on both. Current branch `HEAD` remains green end to end (see
+> `docs/NEWS_FEED_PLAN.md`'s status header for the fullest recent run: 1125/1125
+> Flutter tests, 619 bridge tests).
+>
+> **The EA half is still not compiled or demo-tested** -- MetaEditor is
+> unavailable in CI and this container, so `BridgeEA.mq5`'s `SplitVolumeForBroker`
+> and the widened drawdown/lot-cap bounds have never been built. Phase 25's
+> `deskcheck.py` (`docs/MQL5_DESKCHECK_PLAN.md`) now lints this file clean on
+> every push, but a desk-check is a source-text lint, not a compile, and cannot
+> substitute for one. MetaEditor compile and the three demo checks below are
+> still outstanding; do those before relying on this in a live/demo account.
+> Line references below were accurate when written -- re-confirm before relying
+> on any one of them.
 
 ## Context
 

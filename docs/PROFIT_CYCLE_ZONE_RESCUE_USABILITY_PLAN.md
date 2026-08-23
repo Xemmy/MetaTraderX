@@ -29,16 +29,30 @@
 > Versions bumped: `BridgeEA.mq5` `2.00` -> `2.01`; `vps_bridge` `0.4.1` -> `0.5.0` (`package.json`
 > and `config.ts`'s `BRIDGE_VERSION` kept in sync); `android_app` `1.3.0+5` -> `1.4.0+6`.
 >
-> **Not yet verified by a real compiler.** This container has no MetaEditor and no Flutter SDK (same
-> constraint Commit 1 hit) -- `vps_bridge`'s `npm run typecheck` and `npm test` (564 passing) both ran
-> clean, since that half is pure TypeScript with no compiler gap. The EA and app halves are untested
-> beyond careful manual review:
-> - **EA half:** needs a MetaEditor compile, then a demo-account run that forces a rejection,
->   exhausts a zone level, and drives a rescue to both `TARGET_REACHED` and `LOSS_LIMIT` -- confirming
->   those two now read differently on the phone (Verification section below).
-> - **App half:** needs `flutter analyze`/`flutter test` in CI. New/extended suites:
->   `grid_zone_status_test.dart` (new), `reset_zone_test.dart`, `rescue_control_test.dart`,
->   `profit_cycle_control_test.dart`.
+> **App half since verified green by real CI -- EA half still is not.** This container has no
+> MetaEditor and no Flutter SDK, so at the time these two commits landed neither had run against a
+> real compiler. `vps_bridge`'s `npm run typecheck` and `npm test` (564 passing) were the only real
+> compiler pass available then, since that half is pure TypeScript with no compiler gap.
+>
+> Both commits' own `android-apk.yml` runs in fact **failed** -- not from anything in this plan, but
+> from a pre-existing `format_money_test.dart` syntax error (a bare `$` in a non-raw Dart string,
+> read as a broken interpolation) that had crept in beforehand and broke `flutter analyze` for every
+> commit until it was fixed (`docs/NEWS_FEED_PLAN.md`'s status header has the full account). Once
+> that fix landed, `android-apk.yml` ran clean on this branch's `HEAD` -- **1125/1125 Flutter tests
+> passing**, `flutter analyze` clean, release APK + AAB built -- which is a real compile/test pass
+> over this plan's app-side code (`grid_zone_status`, `reset_zone`, `rescue_control`,
+> `profit_cycle_control` test files included), not container guesswork. One genuine regression this
+> uncovered and fixed along the way: `rescue_control_test.dart` asserted a fixed occurrence count for
+> `-200.00` that this plan's own new "auto-aborts ... reaches -200.00" caption pushed from 2 to 3
+> matches (`ac2c1f1`).
+>
+> **The EA half remains unverified by a real compiler.** No MetaEditor is available in CI or this
+> container -- `mt5_ea/scripts/deskcheck.py` (added later by Phase 25, `docs/MQL5_DESKCHECK_PLAN.md`)
+> now runs clean against this plan's `StrategyXGrid.mqh`/`BasketManager.mqh`/`BridgeEA.mq5` changes on
+> every push, but a desk-check is a lint over source text, not a compile, and cannot substitute for
+> one. A MetaEditor compile, then a demo-account run that forces a rejection, exhausts a zone level,
+> and drives a rescue to both `TARGET_REACHED` and `LOSS_LIMIT` (Verification section below) are still
+> outstanding before relying on this in a live/demo account.
 
 ## Context
 

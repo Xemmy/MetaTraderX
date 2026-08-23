@@ -4,11 +4,21 @@
 > `PARSE_TRADE_TEXT`/`TRADE_INTENT` schemas + `src/tradeText/` module on the bridge; the NL
 > symbol-alias layer, the pure `buildTradeTextPlanBatch` resolution/sizing planner,
 > `TradeTextNotifier`, and the "Text" mode on the Execution tab (confirmation card + `formatMoney`)
-> on the app. **Not run against a live bridge/LLM provider or a Flutter SDK** — this dev
-> container has neither, so `flutter analyze`/`flutter test` have not actually executed; CI
-> (`flutter-ci.yml`) is the first real compile/test pass. Do that, and the end-to-end demo-account
-> check below, before relying on this in a live/demo account. No `mt5_ea` change — the EA is
-> untouched, as designed.
+> on the app. No `mt5_ea` change — the EA is untouched, as designed.
+>
+> **CI has since run for real, and this commit's own `android-apk.yml` failed.** The new
+> `format_money_test.dart` this commit added had three test *descriptions* with a bare `$` in a
+> non-raw Dart string — read by the parser as a broken interpolation (`missing_identifier`) — which
+> failed `flutter analyze` and blocked every later commit's build until it was fixed three commits
+> after the news-feed work started (`8486b33`, escaping the `$`s; see `docs/NEWS_FEED_PLAN.md`'s
+> status header for the full chain). The actual `formatMoney` logic under test was never wrong —
+> only its own test descriptions were malformed — but the feature genuinely shipped with a broken CI
+> gate for a day, not the "container has no Flutter SDK" caveat this note originally implied. Branch
+> `HEAD` is now green end to end: `flutter analyze` clean, **1125/1125 Flutter tests passing**,
+> release APK + AAB built, `vps_bridge` 619 tests passing.
+>
+> **Still not run against a live bridge/LLM provider or a real demo account** — that gap is real and
+> CI cannot close it. Run the end-to-end demo-account check below before relying on this live.
 >
 > Line references below were accurate when written; re-confirm before relying on any one of them.
 
