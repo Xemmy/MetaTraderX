@@ -29,6 +29,7 @@ import type {
   MarketWatchSymbolsPayload,
   MessageType,
   ModifyGridPayload,
+  NewsFeedPayload,
   ParseTradeTextPayload,
   QAssistantPayload,
   SymbolExposurePayload,
@@ -45,6 +46,9 @@ import { buildAssistantPrompt } from "../assistant/promptBuilder";
 import { LlmProviderError } from "../assistant/llmProvider";
 import { buildTradeTextPrompt } from "../tradeText/intentPromptBuilder";
 import { parseTradeIntent } from "../tradeText/intentParser";
+import { createNewsProvider } from "../news/providerFactory";
+import { NewsPoller } from "../news/newsPoller";
+import { newsCache } from "../news/newsCache";
 import {
   computeSymbolExposure,
   type ExposurePendingOrder,
@@ -365,6 +369,23 @@ export class WsRelayServer {
   private readonly tradeTextRequestTimestampsByClient = new Map<string, number[]>();
 
   /**
+   * News feed (GET_NEWS). `null` when unconfigured (no NEWS_PROVIDER) --
+   * same posture as assistantProvider above. When non-null, `start()`/
+   * `stop()` below also drive a background NewsPoller that keeps
+   * news/newsCache.ts's single process-wide snapshot warm; GET_NEWS itself
+   * only ever reads that cache, never calls the provider directly.
+   */
+  private readonly newsProvider = createNewsProvider();
+  private readonly newsPoller = this.newsProvider ? new NewsPoller(this.newsProvider) : undefined;
+
+  /**
+   * Per-connection GET_NEWS timestamps, same sliding-60s-window shape as
+   * assistantRequestTimestampsByClient but counted separately -- see
+   * config.news.maxRequestsPerMinutePerConnection.
+   */
+  private readonly newsRequestTimestampsByClient = new Map<string, number[]>();
+
+  /**
    * Latest MARKET_WATCH_SYMBOLS per account_id (Dynamic Symbol
    * Synchronization). Replayed to newly connecting clients like
    * ACCOUNT_INFO so the app's symbol picker is populated the instant it
@@ -485,10 +506,14 @@ export class WsRelayServer {
       logger.info("WSS server listening", { port: config.wss.port });
     });
     this.startHeartbeat();
+    // Never starts at all when newsProvider is null (unconfigured) -- see
+    // news/newsPoller.ts's doc comment.
+    this.newsPoller?.start();
   }
 
   stop(): void {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.newsPoller?.stop();
     for (const socket of this.clients.keys()) socket.terminate();
     this.clients.clear();
     this.wss.close();
@@ -950,6 +975,7 @@ export class WsRelayServer {
       // let the map grow for the life of the process across reconnects.
       this.assistantRequestTimestampsByClient.delete(id);
       this.tradeTextRequestTimestampsByClient.delete(id);
+      this.newsRequestTimestampsByClient.delete(id);
       logger.info("Client disconnected", { clientId: id });
     });
 
@@ -1120,6 +1146,17 @@ export class WsRelayServer {
     // below in their own right when they arrive.
     if (type === "PARSE_TRADE_TEXT") {
       void this.handleTradeTextQuery(socket, clientId, envelope.payload as ParseTradeTextPayload, accountId);
+      return;
+    }
+
+    // News feed (docs/NEWS_FEED_PLAN.md): same stance as GET_AVAILABLE_SYMBOLS
+    // above -- answered directly from the bridge's own cache (here, the one
+    // process-wide news/newsCache.ts snapshot, not an account-keyed one),
+    // before the risk guards, because it places nothing. News is identical
+    // for every account, so unlike every other branch here there is no
+    // per-account resolution step at all.
+    if (type === "GET_NEWS") {
+      this.sendNewsFeed(socket, clientId);
       return;
     }
 
@@ -1814,6 +1851,65 @@ export class WsRelayServer {
     // EA's own on-connect export never made it. The reply above already
     // went out unsynced -- this doesn't block or amend it.
     if (!payload.synced) this.symbolRefreshRequester?.(resolvedAccountId);
+  }
+
+  /**
+   * Builds and sends the NEWS_FEED reply to a GET_NEWS. Point-to-point to
+   * the asking socket only, like AVAILABLE_SYMBOLS/REGIME_SNAPSHOT -- but
+   * unlike either, reads from the one process-wide news/newsCache.ts
+   * snapshot rather than anything account-scoped, since news is identical
+   * for every account.
+   *
+   * With no provider configured at all this sends NEWS_UNAVAILABLE instead
+   * of a NEWS_FEED payload, mirroring handleAssistantQuery's stance for
+   * Q_ASSISTANT -- a genuinely unconfigured feature is a different signal
+   * from "configured, but nothing has been fetched successfully yet",
+   * which is what NewsFeedPayload.available=false covers instead (see
+   * schemas/types.ts's NewsFeedPayload doc comment).
+   */
+  private sendNewsFeed(socket: WebSocket, clientId: string): void {
+    if (!this.newsProvider) {
+      this.sendError(socket, "NEWS_UNAVAILABLE", "The news feed is not configured on this bridge.");
+      return;
+    }
+
+    if (!this.checkNewsRateLimit(clientId)) {
+      this.sendError(
+        socket,
+        "NEWS_UNAVAILABLE",
+        `Too many refreshes -- wait a moment before trying again (max ${config.news.maxRequestsPerMinutePerConnection}/minute).`
+      );
+      return;
+    }
+
+    const payload: NewsFeedPayload = newsCache.get();
+
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "NEWS_FEED", payload, timestamp: Date.now() }));
+    }
+    logger.debug("Answered GET_NEWS", {
+      clientId,
+      available: payload.available,
+      stale: payload.stale,
+      events: payload.events.length,
+      headlines: payload.headlines.length,
+    });
+  }
+
+  /** Same sliding-60s-window shape as checkAssistantRateLimit, counted separately. */
+  private checkNewsRateLimit(clientId: string): boolean {
+    const now = Date.now();
+    const windowStart = now - 60_000;
+    const recent = (this.newsRequestTimestampsByClient.get(clientId) ?? []).filter((ts) => ts > windowStart);
+
+    if (recent.length >= config.news.maxRequestsPerMinutePerConnection) {
+      this.newsRequestTimestampsByClient.set(clientId, recent);
+      return false;
+    }
+
+    recent.push(now);
+    this.newsRequestTimestampsByClient.set(clientId, recent);
+    return true;
   }
 
   private sendAck(socket: WebSocket, type: MessageType): void {

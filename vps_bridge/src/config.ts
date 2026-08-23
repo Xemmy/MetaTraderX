@@ -39,10 +39,33 @@ if (assistantApiKey && assistantProviderRaw !== "anthropic" && assistantProvider
   );
 }
 
+// News feed (docs/NEWS_FEED_PLAN.md): tier-two optional feature, same
+// posture as the assistant above -- an unset/unrecognised NEWS_PROVIDER
+// never throws, in prod or otherwise, it just means GET_NEWS answers
+// NEWS_UNAVAILABLE instead of the bridge failing to start. Warn (not throw)
+// when NEWS_API_KEY is set but the provider name isn't recognised, so an
+// operator who typo'd it sees the exact symptom rather than silent
+// unavailability.
+const newsProviderRaw = process.env.NEWS_PROVIDER;
+const newsApiKey = process.env.NEWS_API_KEY;
+const KNOWN_NEWS_PROVIDERS = new Set(["gdelt"]);
+if (newsProviderRaw && !KNOWN_NEWS_PROVIDERS.has(newsProviderRaw)) {
+  // eslint-disable-next-line no-console
+  console.warn(
+    `[config] NEWS_PROVIDER is "${newsProviderRaw}", which this bridge does not recognise -- GET_NEWS will report NEWS_UNAVAILABLE until this is fixed. Known providers: ${[...KNOWN_NEWS_PROVIDERS].join(", ")}.`
+  );
+}
+if (newsApiKey && newsProviderRaw === "gdelt") {
+  // eslint-disable-next-line no-console
+  console.warn(
+    "[config] NEWS_API_KEY is set but NEWS_PROVIDER=gdelt, which is keyless and ignores it -- unset NEWS_API_KEY or double-check NEWS_PROVIDER."
+  );
+}
+
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "0.5.0";
+export const BRIDGE_VERSION = "0.6.0";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
@@ -203,5 +226,28 @@ export const config = {
     // per-connection rate-limit counter so a burst of PARSE_TRADE_TEXT
     // calls can't starve the Q_ASSISTANT budget or vice versa.
     maxRequestsPerMinutePerConnection: Number(process.env.TRADE_TEXT_MAX_REQUESTS_PER_MINUTE ?? 6),
+  },
+  news: {
+    // "gdelt" (keyless) | any other string (feature off) | undefined
+    // (feature off). See news/providerFactory.ts.
+    provider: newsProviderRaw,
+    apiKey: newsApiKey,
+    requestTimeoutMs: Number(process.env.NEWS_REQUEST_TIMEOUT_MS ?? 15_000),
+    // How often news/newsPoller.ts refetches both the calendar and
+    // headlines. 15 minutes: a calendar changes hourly at most and
+    // headlines are not a real-time ticker here (docs/NEWS_FEED_PLAN.md's
+    // "purely informational" stance) -- this only needs to stay ahead of
+    // how often a trader is likely to reopen the Analytics tab.
+    refreshIntervalMs: Number(process.env.NEWS_REFRESH_INTERVAL_MS ?? 15 * 60 * 1000),
+    // Same "flag, don't evict" stance as regimeStaleAfterMs: a cached
+    // reading older than this is still returned by GET_NEWS, flagged
+    // `stale`, rather than dropped. Comfortably above refreshIntervalMs so
+    // one missed refresh doesn't immediately read as stale.
+    staleAfterMs: Number(process.env.NEWS_STALE_AFTER_MS ?? 45 * 60 * 1000),
+    // Per-connection cap, not global -- same reasoning as
+    // assistant.maxRequestsPerMinutePerConnection, with its own counter
+    // (checkNewsRateLimit) so a burst of GET_NEWS calls can't starve the
+    // assistant's or trade-text's budget or vice versa.
+    maxRequestsPerMinutePerConnection: Number(process.env.NEWS_MAX_REQUESTS_PER_MINUTE ?? 12),
   },
 } as const;
