@@ -25,15 +25,22 @@
 > anything that doesn't match, so a wrong field name degrades to zero headlines rather than a
 > crash — but confirm this adapter against a live response before relying on it in production.
 >
-> **Not yet verified by a real compiler/analyzer.** This container has no Flutter SDK (same
-> constraint every other Dart-side plan in this repo has hit) — `flutter analyze`/`flutter test`
-> have not run here. `vps_bridge`'s half is fully verified: `npm run lint && npm run build &&
-> npm test` — 619 passing (was 564; 55 new). New Flutter suites, careful about import paths and
-> widget-tree shape by hand-review but unrun: `symbol_currency_test.dart`, `news_feed_model_test
-> .dart`, `news_flag_test.dart`, `news_panel_test.dart`, plus the bumped catalogue-count
-> assertion in `settings_tab_test.dart`. `url_launcher` (headline tap-to-open) is a new
-> `pubspec.yaml` dependency with no `flutter pub get` run against it here — CI's is the first
-> real resolution check.
+> **Verified green in CI**, not just by hand-review — this container has no Flutter SDK, so
+> `android-apk.yml` on GitHub Actions was the first real compile/analyze/test pass, and it caught
+> two real bugs neither container review nor `vps_bridge`'s own suite could: an invalid XML
+> comment in `AndroidManifest.xml` (a `--` inside the `<queries>` comment, which the XML 1.0 spec
+> forbids outside the `<!--`/`-->` delimiters themselves — Gradle's manifest merger failed
+> `processReleaseMainManifest` on it) and a brittle pre-existing widget-test assertion in
+> `rescue_control_test.dart` that a newly-visible caption line (from an earlier, unrelated commit)
+> pushed from 1 to 3 text matches. Both fixed; final run: `flutter analyze` clean, **1125/1125
+> Flutter tests passing**, release APK + AAB built successfully. `vps_bridge`'s half:
+> `npm run lint && npm run build && npm test` — 619 passing (was 564; 55 new).
+>
+> **Two pre-existing CI failures, unrelated to this feature, were also fixed** because they were
+> silently blocking `android-apk.yml` before this session (both commits immediately prior failed
+> at the `flutter analyze` step): three broken string interpolations in `format_money_test.dart`
+> and a redundant null-assertion lint in `trade_text_notifier.dart`. Worth knowing: this branch's
+> Android CI had not gone green since before the Profit Cycle/Zone/Rescue usability pass landed.
 >
 > Line references below were accurate when written; re-confirm before relying on any one of
 > them.
