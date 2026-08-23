@@ -547,4 +547,24 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
       payload: { symbol: "XAUUSD", preset: "SCALP", requestId: "sr-1" },
     });
   });
+
+  // News feed (docs/NEWS_FEED_PLAN.md): the EA has no concept of news at
+  // all, so unlike REQUEST_STRUCTURE_ANALYSIS above, GET_NEWS has no
+  // forwarded sibling -- it is answered entirely from the bridge's own
+  // global cache and must never reach MT5.
+  it("does not forward GET_NEWS to the EA (the bridge answers it from its own cache)", async () => {
+    const t = terminal({ accountId: "acct-news" });
+    await t.connect();
+    await waitFor(() => bridge.isConnected("acct-news"));
+
+    ws.emitFromApp("GET_NEWS", {}, {
+      clientId: "client-1",
+      timestamp: Date.now(),
+      broadcast: false,
+      vpsReceivedMs: Date.now(),
+    });
+
+    await sleep(150);
+    expect(t.received).toHaveLength(0);
+  });
 });
