@@ -1,8 +1,42 @@
 # News feed — economic calendar and headlines in the Analytics tab
 
-> **Status: PLANNED, NOT IMPLEMENTED.** Nothing here has been executed. No schema, no Dart
-> model, no bridge module, no EA change exists. Written to be picked up in a fresh session.
-> Line references were accurate when written — re-confirm before relying on any one of them.
+> **Status: IMPLEMENTED, with one deliberate deviation from the locked decisions below.**
+> Bridge (`vps_bridge` 0.5.0 -> 0.6.0) and app (`android_app` 1.4.0+6 -> 1.5.0+7) both landed:
+> `GET_NEWS`/`NEWS_FEED` schemas + `src/news/` module on the bridge (provider interface, cache,
+> poller, rate limit, config); the `NewsPanel`/`NewsScreen`, `newsFeedProvider`,
+> `currenciesForSymbol` exposure filter, and the `showNews` flag (through all four sites) on the
+> app. `mt5_ea/` is untouched, exactly as planned — the EA never sees `GET_NEWS`
+> (`relay.ts`'s `forwardedToEa` omits it, pinned by a test).
+>
+> **The deviation:** the "Content: Both" decision below is only half delivered. The one
+> concrete provider wired up (`GdeltProvider`, keyless GDELT DOC 2.0 API) is
+> **headlines-only** — `fetchCalendar()` always returns empty. No economic-calendar vendor is
+> wired up in this pass: every candidate this doc's own "Data source" section pointed at
+> (Finnhub, Trading Economics, FMP) needs an API key, and this session had no outbound network
+> access to verify any one of their response shapes against live documentation before writing a
+> parser for it — CLAUDE.md's "must never invent APIs... schemas" directive. The wire protocol,
+> cache, poller and app UI all fully support calendar events (`CalendarEventPayload`, the
+> `NewsPanel`'s "calendar pinned on top" layout, the currency filter) — wiring a real calendar
+> adapter is a follow-up that touches only `src/news/`, nothing else.
+>
+> **`GdeltProvider`'s own field-name assumptions are unverified.** Its doc comment says so
+> plainly: the GDELT query parameters and JSON field names are reconstructed from public
+> documentation, not confirmed against a live response in this session. `narrowHeadline` drops
+> anything that doesn't match, so a wrong field name degrades to zero headlines rather than a
+> crash — but confirm this adapter against a live response before relying on it in production.
+>
+> **Not yet verified by a real compiler/analyzer.** This container has no Flutter SDK (same
+> constraint every other Dart-side plan in this repo has hit) — `flutter analyze`/`flutter test`
+> have not run here. `vps_bridge`'s half is fully verified: `npm run lint && npm run build &&
+> npm test` — 619 passing (was 564; 55 new). New Flutter suites, careful about import paths and
+> widget-tree shape by hand-review but unrun: `symbol_currency_test.dart`, `news_feed_model_test
+> .dart`, `news_flag_test.dart`, `news_panel_test.dart`, plus the bumped catalogue-count
+> assertion in `settings_tab_test.dart`. `url_launcher` (headline tap-to-open) is a new
+> `pubspec.yaml` dependency with no `flutter pub get` run against it here — CI's is the first
+> real resolution check.
+>
+> Line references below were accurate when written; re-confirm before relying on any one of
+> them.
 
 ## Context
 
@@ -355,6 +389,15 @@ never has to interpret a vendor's rating scheme.
 
 ## Two open problems
 
+**Both resolved during implementation — see the status header at the top of this doc for the
+full picture.** #1 shipped as `android_app/lib/core/utils/symbol_currency.dart`'s
+`currenciesForSymbol`: it reads the leading run of A-Z letters (capped at 6) off the front of a
+symbol, splits into two 3-letter legs against a fixed fiat-currency set, drops a non-fiat leading
+leg (metals/crypto) in favour of the quote currency, and falls back to `{USD}` — never an empty
+set — for anything that doesn't decompose (indices included), exactly the fallback this section
+specifies. #2: device-local time, labelled explicitly in the panel's info sheet
+("times are shown in your device's local time zone") rather than silently assumed.
+
 ### 1. Currency extraction for the filter
 
 Filtering "to what the trader is exposed to" needs `EURUSD → {EUR, USD}`. That decomposition
@@ -383,6 +426,12 @@ it** — an unlabelled time on an event countdown is a trap.
 ---
 
 ## Data source — deliberately unresolved
+
+**Half-resolved during implementation.** Headlines: GDELT's DOC 2.0 API — keyless, free, no
+signup, satisfying the first bullet below about as well as a vendor can. Calendar: still
+unresolved — see the status header. This doc originally named no vendor at all; the reasoning
+below is preserved because it's still the right constraint list for whoever picks the calendar
+vendor next.
 
 This doc does **not** name a vendor. CLAUDE.md's first directive forbids inventing APIs, and any
 specific service's terms, rate limits and field names must be checked at implementation time
