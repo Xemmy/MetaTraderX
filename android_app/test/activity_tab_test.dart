@@ -117,6 +117,10 @@ void main() {
   });
 
   testWidgets('empty-state subtitles show before anything is expanded', (tester) async {
+    // WatchlistNotifier starts from WatchlistRepository.defaultSymbols (5
+    // starter pairs) whenever nothing is persisted, so this needs an
+    // explicit empty list to reach Market Watch's own empty-state subtitle.
+    SharedPreferences.setMockInitialValues(const {'market_watch_symbols': <String>[]});
     await pump(tester);
 
     expect(find.text('No pairs yet'), findsOneWidget);
@@ -156,9 +160,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(RecentActivityPanel), findsOneWidget);
 
-    // Remount from scratch, same as a fresh app launch -- discards the old
-    // widget tree (and every ExpansionTile's State with it) rather than
-    // rebuilding in place.
+    // Remount from scratch, same as a fresh app launch. A second pumpWidget
+    // with a structurally-identical tree would just update the existing
+    // Element/State (including every ExpansionTile's expanded flag) rather
+    // than rebuilding -- pumping an unrelated placeholder first forces a real
+    // unmount, so the next pump() below is a genuine fresh mount.
+    await tester.pumpWidget(const SizedBox.shrink());
     await pump(tester);
     expect(find.byType(RecentActivityPanel), findsNothing);
   });
