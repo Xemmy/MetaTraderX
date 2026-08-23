@@ -18,6 +18,11 @@ Future<void> showRescueArmDialog(
   required BasketPosition position,
   required void Function(int ticket, double netTargetMoney, double? hedgeSlDistance, bool deleverage)
       onArmRescue,
+  /// From `EaRescueConfig.maxLossMoney`, already live in app state. Null
+  /// means the EA hasn't reported its config yet; 0 means the trader
+  /// configured no automatic abort at all -- both are stated honestly
+  /// rather than falling back to a plausible-looking invented figure.
+  double? maxLossMoney,
 }) async {
   final loss = position.floatingPnl + position.swap + position.commission;
   final eaDistance = position.rescueSlDistance;
@@ -98,9 +103,21 @@ Future<void> showRescueArmDialog(
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'By default the EA auto-aborts and flattens this once the combined '
-                          'loss reaches -\$50 (InpRescueMaxLossMoney) -- adjustable in the '
-                          'EA\'s inputs. Either way, you can also stop it manually at any time.',
+                          maxLossMoney == null
+                              // This EA build hasn't reported its config yet
+                              // -- never invent a figure it hasn't confirmed.
+                              ? 'The EA can auto-abort and flatten this once the combined loss '
+                                  'reaches a limit set on the EA, but this build has not reported '
+                                  'that limit yet. You can also stop it manually at any time.'
+                              : maxLossMoney > 0
+                                  ? 'The EA auto-aborts and flattens this once the combined loss '
+                                      'reaches -${maxLossMoney.toStringAsFixed(2)}. Either way, you '
+                                      'can also stop it manually at any time.'
+                                  // 0 is a real, deliberate setting -- the
+                                  // entire safety story turns on saying so
+                                  // rather than leaving it implied.
+                                  : 'No automatic abort is configured on the EA — you are the only '
+                                      'stop on this rescue.',
                           style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
                         ),
                       ),

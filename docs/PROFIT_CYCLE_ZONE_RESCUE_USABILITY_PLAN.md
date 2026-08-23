@@ -1,8 +1,14 @@
 # Profit Cycle, Zone Exhaustion Guard and Rescue Hedge — a usability pass
 
-> **Status: PLANNED, NOT IMPLEMENTED.** Nothing here has been executed. No widget, model, schema
-> or EA file has changed. Written to be picked up in a fresh session. Line references were
-> accurate when written — re-confirm before relying on any one of them.
+> **Status: Commit 1 IMPLEMENTED (Parts 1, 2, 4a, 4b) — app-only.** Rename, the new panel lines,
+> rejection surfacing, and the confirm-dialog fixes are in `android_app/lib` and
+> `android_app/test`, with `pubspec.yaml` bumped to `1.3.0+5`. Not yet run through
+> `flutter analyze`/`flutter test` — there is no Flutter SDK in this container, so CI is the first
+> real compile; verify there before trusting it further.
+>
+> **Commit 2 (Parts 3, 4c, 4d, 4e) is still PLANNED, NOT IMPLEMENTED** — it needs `mt5_ea/` changes
+> and a demo-account verification pass this container cannot do. Line references below for Commit 2
+> were accurate when written — re-confirm before relying on any one of them.
 
 ## Context
 

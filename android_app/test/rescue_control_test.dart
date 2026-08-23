@@ -159,6 +159,14 @@ class _FakeWebSocketService extends WebSocketService {
     double lossRealized = 0,
     bool harvestArmed = false,
     double hedgePeak = 0,
+    int hedgeTicket = 8001,
+    double hostVolume = 0.5,
+    double hedgeVolume = 0.5,
+    double hostFloating = -200.0,
+    double hedgeFloating = 0.0,
+    double realizedHostPnl = 0,
+    double creditBuffer = 0,
+    int hedgesOpened = 3,
   }) {
     _msgs.add(
       BridgeBroadcastMessage(
@@ -170,21 +178,23 @@ class _FakeWebSocketService extends WebSocketService {
             {
               'rescueId': 'rescue-7001',
               'hostTicket': 7001,
-              'hedgeTicket': 8001,
+              'hedgeTicket': hedgeTicket,
               'symbol': 'XAUUSD',
               'state': 'FROZEN',
               'hostIsBuy': true,
-              'hostVolume': 0.5,
-              'hedgeVolume': 0.5,
+              'hostVolume': hostVolume,
+              'hedgeVolume': hedgeVolume,
               'bankedProfit': 80.0,
-              'hostFloating': -200.0,
-              'hedgeFloating': 0.0,
+              'hostFloating': hostFloating,
+              'hedgeFloating': hedgeFloating,
+              'realizedHostPnl': realizedHostPnl,
+              'creditBuffer': creditBuffer,
               'net': -120.0,
               'baselineNet': -200.0,
               'netTarget': 0.0,
               'cycles': 2,
               'maxCycles': 10,
-              'hedgesOpened': 3,
+              'hedgesOpened': hedgesOpened,
               'bankedCost': bankedCost,
               'shavedVolume': shavedVolume,
               'lossRealized': lossRealized,
@@ -192,6 +202,45 @@ class _FakeWebSocketService extends WebSocketService {
               'hedgePeak': hedgePeak,
             },
           ],
+        },
+        accountId: 'acct-1',
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
+  void emitRescueRejected({required int ticket, required String reason}) {
+    _msgs.add(
+      BridgeBroadcastMessage(
+        type: MessageType.rescueRejected,
+        payload: {
+          'rescueId': 'rescue-$ticket',
+          'ticket': ticket,
+          'reason': reason,
+          'timestamp': 1735689600000,
+        },
+        accountId: 'acct-1',
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
+  /// Only the fields the abort-limit / hedges-ceiling copy actually reads --
+  /// every other EaRescueConfigValues field defaults to 0/false, which is
+  /// fine since nothing here renders them.
+  void emitEaConfig({required double maxLossMoney, int maxHedgesCeiling = 12}) {
+    final values = {
+      'maxLossMoney': maxLossMoney,
+      'maxHedgesCeiling': maxHedgesCeiling,
+    };
+    _msgs.add(
+      BridgeBroadcastMessage(
+        type: MessageType.eaConfig,
+        payload: {
+          'timestamp': 1735689600000,
+          'activeRescues': 0,
+          'persisted': false,
+          'rescue': {'effective': values, 'seed': values, 'settable': <String>[], 'bounds': <String, Object?>{}},
         },
         accountId: 'acct-1',
         timestamp: 1735689600000,
@@ -333,7 +382,9 @@ void main() {
 
       expect(find.text('Start a rescue hedge?'), findsOneWidget);
       expect(find.textContaining('FREEZES'), findsOneWidget);
-      expect(find.textContaining('auto-aborts'), findsOneWidget);
+      // No EA_CONFIG has arrived in this test, so the abort-limit line must
+      // say so rather than inventing a figure.
+      expect(find.textContaining('has not reported that limit yet'), findsOneWidget);
       // Nothing reaches the EA before the trader confirms.
       expect(fakeService.rescueCalls, isEmpty);
     });
@@ -581,11 +632,31 @@ void main() {
 
     testWidgets('the shaved-volume/loss-realized line shows once shavedVolume is non-zero', (tester) async {
       await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
-      fakeService.emitRescueRunning(shavedVolume: 0.08, lossRealized: 8.0);
+      fakeService.emitRescueRunning(shavedVolume: 0.08, lossRealized: 8.0, hostVolume: 0.42, realizedHostPnl: -8.0);
       await tester.pumpAndSettle();
 
       expect(find.textContaining('0.08 lots retired for good'), findsOneWidget);
       expect(find.textContaining('8.00 of the loss taken'), findsOneWidget);
+      // Previously invisible: hostVolume shrinks as deleveraging shaves the
+      // host, and realizedHostPnl is what keeps the shave honest.
+      expect(find.textContaining('now holding 0.42 lots'), findsOneWidget);
+      expect(find.textContaining('-8.00 realized on the host'), findsOneWidget);
+    });
+
+    testWidgets('creditBuffer is hidden until it is non-zero', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitRescueRunning();
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('not yet enough for a lot step'), findsNothing);
+    });
+
+    testWidgets('creditBuffer shows once it is non-zero', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitRescueRunning(creditBuffer: 4.25);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('4.25 banked, not yet enough for a lot step'), findsOneWidget);
     });
 
     testWidgets('the hedge-peak line stays hidden until the ratchet is armed', (tester) async {
@@ -684,6 +755,102 @@ void main() {
 
       // Only ticket 7002 is still eligible.
       expect(outlinedButtonWith('Hedge All (1)'), findsOneWidget);
+    });
+  });
+
+  group('the hedge leg detail line', () {
+    testWidgets('shows which leg is where, and the hedge ticket, once frozen', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitRescueRunning(hedgeTicket: 8001, hedgeVolume: 0.5, hostFloating: -180.0, hedgeFloating: 15.0);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('hedge #8001 (0.50 lots)'), findsOneWidget);
+      expect(find.textContaining('host -180.00'), findsOneWidget);
+      expect(find.textContaining('hedge 15.00'), findsOneWidget);
+    });
+  });
+
+  group('the hedges-opened ceiling', () {
+    testWidgets('renders as a bare count before EA_CONFIG has arrived', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, withRescueRunning: true);
+
+      expect(find.textContaining('3 hedge(s) opened'), findsOneWidget);
+    });
+
+    testWidgets('renders as a fraction of maxHedgesCeiling once EA_CONFIG has arrived', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, withRescueRunning: true);
+      fakeService.emitEaConfig(maxLossMoney: 0, maxHedgesCeiling: 12);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('3/12 hedge(s) opened'), findsOneWidget);
+    });
+  });
+
+  group('the rescue abort limit shown before arming', () {
+    testWidgets('says the EA has not reported it yet when EA_CONFIG has not arrived', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+
+      await tester.tap(outlinedButtonWith('Rescue'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('has not reported that limit yet'), findsOneWidget);
+    });
+
+    testWidgets('reads the live figure from EA_CONFIG rather than a hardcoded one', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitEaConfig(maxLossMoney: 200);
+      await tester.pumpAndSettle();
+
+      await tester.tap(outlinedButtonWith('Rescue'));
+      await tester.pumpAndSettle();
+
+      // The old dialog hardcoded -$50 regardless of what the EA was
+      // actually running -- this proves it now reads the live value.
+      expect(find.textContaining('-200.00'), findsOneWidget);
+      expect(find.textContaining('-50'), findsNothing);
+    });
+
+    testWidgets('says there is no automatic stop when the limit is 0', (tester) async {
+      // 0 is a real, deliberate setting, not a missing one -- the entire
+      // safety story turns on saying so before the trader commits.
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitEaConfig(maxLossMoney: 0);
+      await tester.pumpAndSettle();
+
+      await tester.tap(outlinedButtonWith('Rescue'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('you are the only stop on this rescue'), findsOneWidget);
+    });
+  });
+
+  group('rescue rejections', () {
+    testWidgets('renders the EA\'s refusal verbatim on the ticket it refused', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitRescueRejected(
+        ticket: 7001,
+        reason: 'account margin mode is NETTING, not HEDGING',
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('account margin mode is NETTING, not HEDGING'), findsOneWidget);
+    });
+
+    testWidgets('stays silent on a position the rejection was not about', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true, twoLosers: true);
+      fakeService.emitRescueRejected(ticket: 9999, reason: 'some other refusal');
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('some other refusal'), findsNothing);
+    });
+
+    testWidgets('does not show once a rescue is actually running on that ticket', (tester) async {
+      await pump(tester, marginMode: 'HEDGING', hedgingSupported: true);
+      fakeService.emitRescueRejected(ticket: 7001, reason: 'stale refusal');
+      fakeService.emitRescueRunning();
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('stale refusal'), findsNothing);
     });
   });
 }

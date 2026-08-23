@@ -59,7 +59,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   final _tp2Controller = TextEditingController();
   final _tp3Controller = TextEditingController();
 
-  /// Profit Cycle fields. Blank means "off" for each of them independently,
+  /// Grid Cycle fields. Blank means "off" for each of them independently,
   /// which is why they're free-text controllers rather than sliders with a
   /// floor -- there has to be a way to express "don't arm this at all".
   final _gridTpPercentController = TextEditingController();
@@ -232,10 +232,10 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   }
 
   /// Scalp Grid one-tap preset: fills Range Start/End, Grid Levels, Outer SL
-  /// and the whole Profit Cycle section from the live ATR reading, replacing
+  /// and the whole Grid Cycle section from the live ATR reading, replacing
   /// the nine fields this form otherwise asks for by hand.
   ///
-  /// The shape itself (step/SL ATR multipliers, grid levels, Profit Cycle
+  /// The shape itself (step/SL ATR multipliers, grid levels, Grid Cycle
   /// percentages) comes from [gridPresetSettingsProvider], keyed by the typed
   /// symbol's [SymbolCategory] -- see [ScalpGridPresetConfig]'s header
   /// comment for why one fixed shape doesn't fit every instrument (BTC's
@@ -602,9 +602,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
             const SizedBox(height: 24),
             Row(
               children: [
-                Text('Profit Cycle (optional)', style: Theme.of(context).textTheme.titleMedium),
+                Text('Grid Cycle (optional)', style: Theme.of(context).textTheme.titleMedium),
                 const FeatureInfoIcon(
-                  title: 'Profit Cycle (Scalp Grid)',
+                  title: 'Grid Cycle',
                   explanation:
                       'Exits on what the grid is worth as a whole, rather than on each leg\'s own '
                       'take-profit price. Target % closes every leg of THIS grid once its combined '
@@ -792,7 +792,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     return null;
   }
 
-  /// Blank is valid for every Profit Cycle field -- that's how each of them is
+  /// Blank is valid for every Grid Cycle field -- that's how each of them is
   /// individually switched off. Bounds mirror deployStrategyX.schema.ts so a
   /// value that would be rejected at the bridge is caught here first.
   String? _validateOptionalPercent(String? value, String label, {required double max}) {
@@ -1159,7 +1159,7 @@ class _ScalpPresetButton extends StatelessWidget {
               explanation:
                   'Fills the whole form in one tap from the EA\'s live ATR reading: a tight ladder '
                   'anchored at the current price and running only in the direction you\'re trading, '
-                  'an outer SL clear of every level, and a Profit Cycle that banks the grid\'s '
+                  'an outer SL clear of every level, and a Grid Cycle that banks the grid\'s '
                   'combined profit and re-arms itself. Every field it writes stays editable -- it is '
                   'a starting point, not a lock. It clears the TP ladder, because a scalp cycle exits '
                   'on what the grid is worth as a whole rather than on each leg\'s own price, and it '

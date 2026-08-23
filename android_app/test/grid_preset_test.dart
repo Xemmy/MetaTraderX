@@ -37,7 +37,7 @@ void main() {
       expect(book.presetsByCategory.containsKey(SymbolCategory.all), isFalse);
     });
 
-    test('crypto seeds wider Profit Cycle percentages than the other categories', () {
+    test('crypto seeds wider Grid Cycle percentages than the other categories', () {
       final book = GridPresetBook.seeded();
       final crypto = book.forCategory(SymbolCategory.crypto);
       final metals = book.forCategory(SymbolCategory.metalsEnergy);

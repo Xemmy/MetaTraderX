@@ -39,13 +39,13 @@ class ScalpGridPresetConfig {
 
   final int gridLevels;
 
-  /// Profit Cycle Target, percent of account balance.
+  /// Grid Cycle Target, percent of account balance.
   final double tpPercent;
 
-  /// Profit Cycle Give-back arm threshold, percent of account balance.
+  /// Grid Cycle Give-back arm threshold, percent of account balance.
   final double trailArmPercent;
 
-  /// Profit Cycle Give-back allowance, percent of the cycle's peak profit.
+  /// Grid Cycle Give-back allowance, percent of the cycle's peak profit.
   final double trailGiveBackPercent;
 
   /// The app's historical fixed shape -- tuned by feel for calmer
@@ -62,7 +62,7 @@ class ScalpGridPresetConfig {
   );
 
   /// Crypto's per-lot dollar volatility runs far higher than gold's, so the
-  /// default shape widens the Profit Cycle percentages (a single filled leg
+  /// default shape widens the Grid Cycle percentages (a single filled leg
   /// shouldn't be able to bank a cycle in minutes) alongside the ATR
   /// multipliers. Still just a starting point -- fully editable like every
   /// other category's config.

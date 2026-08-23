@@ -7,11 +7,23 @@ import '../../dashboard/widgets/feature_info_icon.dart';
 
 /// Live state of a running rescue, plus the only stop it has.
 class RescuePanel extends StatelessWidget {
-  const RescuePanel({super.key, required this.rescue, required this.enabled, required this.onEnd});
+  const RescuePanel({
+    super.key,
+    required this.rescue,
+    required this.enabled,
+    required this.onEnd,
+    this.maxHedgesCeiling,
+  });
 
   final RescueEntry rescue;
   final bool enabled;
   final void Function(RescueMode mode) onEnd;
+
+  /// From `EaRescueConfig.maxHedgesCeiling` (default 12) -- the ceiling that
+  /// aborts a whipsawing rescue first. Null while the EA's config hasn't
+  /// reported yet, in which case [rescue.hedgesOpened] renders as a bare
+  /// count rather than a misleading `/null`.
+  final int? maxHedgesCeiling;
 
   @override
   Widget build(BuildContext context) {
@@ -51,9 +63,22 @@ class RescuePanel extends StatelessWidget {
         Text(
           'banked ${rescue.bankedProfit.toStringAsFixed(2)}  ·  '
           '${rescue.cycles}/${rescue.maxCycles} cycles  ·  '
-          '${rescue.hedgesOpened} hedge(s) opened',
+          '${rescue.hedgesOpened}${maxHedgesCeiling != null ? '/$maxHedgesCeiling' : ''} hedge(s) opened',
           style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
         ),
+        // Which leg is where -- the most-wanted number while a pair is
+        // frozen, and invisible before now: the panel only ever showed the
+        // combined net. Gated on isFrozen because hostFloating/hedgeFloating
+        // read as 0/0 before a hedge exists, which is not worth a line.
+        if (rescue.isFrozen) ...[
+          const SizedBox(height: 2),
+          Text(
+            'hedge #${rescue.hedgeTicket} (${rescue.hedgeVolume.toStringAsFixed(2)} lots)  ·  '
+            'host ${rescue.hostFloating.toStringAsFixed(2)}  ·  '
+            'hedge ${rescue.hedgeFloating.toStringAsFixed(2)}',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ],
         // The cost of staying frozen, shown beside the banked figure rather
         // than netted into it. This is what the harvests are racing, and it
         // keeps climbing every night both legs stay open.
@@ -73,6 +98,21 @@ class RescuePanel extends StatelessWidget {
             '${rescue.shavedVolume.toStringAsFixed(2)} lots retired for good  ·  '
             '${rescue.lossRealized.toStringAsFixed(2)} of the loss taken',
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.tertiary),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'now holding ${rescue.hostVolume.toStringAsFixed(2)} lots  ·  '
+            '${rescue.realizedHostPnl.toStringAsFixed(2)} realized on the host',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ],
+        // Cash banked from a harvest but not yet enough to buy a whole lot
+        // step -- money sitting in limbo that was previously invisible.
+        if (rescue.creditBuffer != 0) ...[
+          const SizedBox(height: 2),
+          Text(
+            '${rescue.creditBuffer.toStringAsFixed(2)} banked, not yet enough for a lot step',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
         ],
         if (rescue.harvestArmed && rescue.isFrozen) ...[
@@ -174,5 +214,41 @@ class RescuePanel extends StatelessWidget {
       ),
     );
     if (mode != null) onEnd(mode);
+  }
+}
+
+/// "The EA refused, here is what it said" -- a general display surface, not
+/// a switch. Rescue and Profit Cycle rejection payloads carry free-text
+/// only, no machine-readable code, so this can show the reason but never
+/// branch on it. Shared by [UnmanagedPositionCard] and [TranchePositionRow],
+/// the two places a rescue can be armed and refused.
+class RejectionBanner extends StatelessWidget {
+  const RejectionBanner({super.key, required this.reason});
+
+  final String reason;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.errorContainer.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.error_outline, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'The EA refused: $reason',
+              style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

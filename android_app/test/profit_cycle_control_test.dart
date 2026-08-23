@@ -144,6 +144,22 @@ class _FakeWebSocketService extends WebSocketService {
     );
   }
 
+  void emitProfitCycleRejected({required int ticket, required String reason}) {
+    _msgs.add(
+      BridgeBroadcastMessage(
+        type: MessageType.profitCycleRejected,
+        payload: {
+          'cycleId': 'pc-rejected',
+          'ticket': ticket,
+          'reason': reason,
+          'timestamp': 1735689600000,
+        },
+        accountId: 'acct-1',
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
   Future<void> disposeFake() async {
     await _status.close();
     await _msgs.close();
@@ -241,6 +257,20 @@ void main() {
       expect(fakeService.startCalls, isEmpty);
     });
 
+    testWidgets('says "the EA\'s default" rather than inventing a scalp-loss figure', (tester) async {
+      // This app never learns the EA's real InpProfitCycleMaxScalpLoss until
+      // a cycle has actually started and reported it -- printing a plausible
+      // number here (the old behaviour) can promise a stop that does not
+      // exist if the VPS operator changed it or set it to 0.
+      await pump(tester);
+
+      await tester.tap(outlinedButtonWith('Profit Cycle'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('the EA\'s default amount'), findsOneWidget);
+      expect(find.textContaining('50.00'), findsNothing);
+    });
+
     testWidgets('names the ranging requirement and the rescue conflict', (tester) async {
       await pump(tester);
 
@@ -314,6 +344,13 @@ void main() {
       expect(find.textContaining('Scalps 3W / 1L'), findsOneWidget);
     });
 
+    testWidgets('shows how many scalps have opened, as a pace indicator', (tester) async {
+      // scalpsOpened was on the wire and in the model but never rendered --
+      // 3 won + 1 lost from emitCycleRunning's defaults.
+      await pump(tester, withCycleRunning: true);
+      expect(find.textContaining('4 scalps opened'), findsOneWidget);
+    });
+
     testWidgets('names the automatic stop', (tester) async {
       await pump(tester, withCycleRunning: true);
       expect(find.textContaining('Stops itself if the scalps lose 50.00'), findsOneWidget);
@@ -354,6 +391,31 @@ void main() {
       expect(fakeService.stopCalls.single['targetTicket'], '7001');
       // Nothing that could close the remaining position.
       expect(fakeService.stopCalls.single.containsKey('closeTarget'), isFalse);
+    });
+  });
+
+  group('profit cycle rejections', () {
+    testWidgets('renders the EA\'s refusal verbatim on the ticket it refused', (tester) async {
+      await pump(tester);
+      fakeService.emitProfitCycleRejected(
+        ticket: 7001,
+        reason: 'that position is not losing, so there is nothing to amortize',
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('that position is not losing, so there is nothing to amortize'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('does not show once a cycle is actually running on that ticket', (tester) async {
+      await pump(tester);
+      fakeService.emitProfitCycleRejected(ticket: 7001, reason: 'stale refusal');
+      fakeService.emitCycleRunning();
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('stale refusal'), findsNothing);
     });
   });
 }

@@ -86,6 +86,7 @@ class ProfitCyclePanel extends StatelessWidget {
           spacing: 12,
           runSpacing: 4,
           children: [
+            InfoChip(label: '${cycle.scalpsOpened} scalp${cycle.scalpsOpened == 1 ? '' : 's'} opened'),
             InfoChip(label: 'Scalps ${cycle.scalpsWon}W / ${cycle.scalpsLost}L'),
             InfoChip(label: 'Scalp P&L ${cycle.scalpPnl.toStringAsFixed(2)}'),
             InfoChip(label: 'Kept ${cycle.equityBuffer.toStringAsFixed(2)}'),

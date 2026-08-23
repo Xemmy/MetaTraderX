@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/basket_status.dart';
+import '../../../core/models/ea_config.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/modify_grid.dart';
 import '../../../core/models/modify_sl_tp.dart';
@@ -104,6 +105,8 @@ class PositionGroupCard extends StatelessWidget {
     required this.onArmRescue,
     required this.onEndRescue,
     this.collapseSignal = 0,
+    this.eaRescueConfig,
+    this.lastRescueRejection,
   });
 
   final String groupKey;
@@ -159,6 +162,16 @@ class PositionGroupCard extends StatelessWidget {
   final void Function(int ticket, double netTargetMoney, double? hedgeSlDistance, bool deleverage)
       onArmRescue;
   final void Function(int ticket, RescueMode mode) onEndRescue;
+
+  /// The EA's live Rescue Hedge tuning, or null until it has reported one.
+  /// Feeds the hedges-opened ceiling shown on a running rescue and the
+  /// abort limit stated before arming one -- see
+  /// docs/PROFIT_CYCLE_ZONE_RESCUE_USABILITY_PLAN.md Part 4b.
+  final EaRescueConfigValues? eaRescueConfig;
+
+  /// The most recent rescue refusal on this account, shown on whichever
+  /// tranche leg its ticket matches -- see the plan's Part 4a.
+  final RescueRejectedPayload? lastRescueRejection;
 
   @override
   Widget build(BuildContext context) {
@@ -473,6 +486,8 @@ class PositionGroupCard extends StatelessWidget {
                 enabled: enabled,
                 onArmRescue: onArmRescue,
                 onEndRescue: onEndRescue,
+                eaRescueConfig: eaRescueConfig,
+                lastRescueRejection: lastRescueRejection,
               ),
             if (restingLegs.isNotEmpty) ...[
               const Divider(height: 1),
@@ -794,6 +809,8 @@ class TranchePositionRow extends StatelessWidget {
     required this.enabled,
     required this.onArmRescue,
     required this.onEndRescue,
+    this.eaRescueConfig,
+    this.lastRescueRejection,
   });
 
   final BasketPosition position;
@@ -811,6 +828,8 @@ class TranchePositionRow extends StatelessWidget {
   final void Function(int ticket, double netTargetMoney, double? hedgeSlDistance, bool deleverage)
       onArmRescue;
   final void Function(int ticket, RescueMode mode) onEndRescue;
+  final EaRescueConfigValues? eaRescueConfig;
+  final RescueRejectedPayload? lastRescueRejection;
 
   @override
   Widget build(BuildContext context) {
@@ -876,9 +895,14 @@ class TranchePositionRow extends StatelessWidget {
                 rescue: rescue!,
                 enabled: enabled,
                 onEnd: (mode) => onEndRescue(position.ticket, mode),
+                maxHedgesCeiling: eaRescueConfig?.maxHedgesCeiling,
               ),
             ] else if (showRescue && position.isHedgeable) ...[
               const SizedBox(height: 8),
+              if (lastRescueRejection?.ticket == position.ticket) ...[
+                RejectionBanner(reason: lastRescueRejection!.reason),
+                const SizedBox(height: 8),
+              ],
               Align(
                 alignment: Alignment.centerLeft,
                 child: canHedge
@@ -888,6 +912,7 @@ class TranchePositionRow extends StatelessWidget {
                                   context,
                                   position: position,
                                   onArmRescue: onArmRescue,
+                                  maxLossMoney: eaRescueConfig?.maxLossMoney,
                                 )
                             : null,
                         icon: const Icon(Icons.shield_outlined, size: 16),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/models/basket_status.dart';
+import '../../../core/models/ea_config.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/profit_cycle.dart';
@@ -245,6 +246,9 @@ class UnmanagedPositionCard extends StatelessWidget {
     this.showPipsFields = true,
     this.onClose,
     this.onModify,
+    this.eaRescueConfig,
+    this.lastRescueRejection,
+    this.lastProfitCycleRejection,
   });
 
   final BasketPosition position;
@@ -276,6 +280,19 @@ class UnmanagedPositionCard extends StatelessWidget {
   final void Function(int ticket, String symbol) onStartProfitCycle;
   final void Function(int ticket) onStopProfitCycle;
 
+  /// The EA's live Rescue Hedge tuning, or null until it has reported one.
+  /// Feeds the hedges-opened ceiling in [RescuePanel] and the abort limit
+  /// stated in [showRescueArmDialog] -- both must read the number the EA is
+  /// actually running rather than a value invented app-side.
+  final EaRescueConfigValues? eaRescueConfig;
+
+  /// The most recent rescue/profit-cycle refusal on THIS account, rendered
+  /// only when its ticket matches [position]. Both were previously parsed
+  /// into state and never read by any widget -- see
+  /// docs/PROFIT_CYCLE_ZONE_RESCUE_USABILITY_PLAN.md Part 4a.
+  final RescueRejectedPayload? lastRescueRejection;
+  final ProfitCycleRejectedPayload? lastProfitCycleRejection;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -285,6 +302,13 @@ class UnmanagedPositionCard extends StatelessWidget {
     final direction = position.direction;
     final directionColor =
         direction == null ? theme.colorScheme.outline : direction == OrderSide.buy ? tokens.positive : tokens.negative;
+    // Only ever the most recent refusal on the whole account, so it is only
+    // shown here once its ticket actually matches -- otherwise a rejection
+    // on some other position would appear to be about this one.
+    final rescueRejectionReason =
+        lastRescueRejection?.ticket == position.ticket ? lastRescueRejection!.reason : null;
+    final profitCycleRejectionReason =
+        lastProfitCycleRejection?.ticket == position.ticket ? lastProfitCycleRejection!.reason : null;
 
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 4),
@@ -356,6 +380,7 @@ class UnmanagedPositionCard extends StatelessWidget {
                   rescue: rescue!,
                   enabled: enabled,
                   onEnd: (mode) => onEndRescue(position.ticket, mode),
+                  maxHedgesCeiling: eaRescueConfig?.maxHedgesCeiling,
                 ),
               ] else if (profitCycle != null) ...[
                 const Divider(height: 20),
@@ -366,6 +391,14 @@ class UnmanagedPositionCard extends StatelessWidget {
                 ),
               ] else ...[
                 const SizedBox(height: 8),
+                // The highest-value fix in the usability pass: this data was
+                // parsed into state and thrown away by every widget until
+                // now. Rendered verbatim -- these are free-text reasons the
+                // EA authors already wrote for traders.
+                if (rescueRejectionReason != null || profitCycleRejectionReason != null) ...[
+                  RejectionBanner(reason: rescueRejectionReason ?? profitCycleRejectionReason!),
+                  const SizedBox(height: 8),
+                ],
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -399,6 +432,7 @@ class UnmanagedPositionCard extends StatelessWidget {
                                         context,
                                         position: position,
                                         onArmRescue: onArmRescue,
+                                        maxLossMoney: eaRescueConfig?.maxLossMoney,
                                       )
                                   : null,
                               icon: const Icon(Icons.shield_outlined, size: 16),
@@ -611,9 +645,14 @@ class UnmanagedPositionCard extends StatelessWidget {
                           'Scalps that LOSE subtract from this. If they do not earn, you have paid '
                           'spread to turn paper loss into booked loss. The card shows the net cash '
                           'effect beside the volume shaved — watch that one.\n\n'
-                          'The EA stops the cycle on its own once the scalps have lost '
-                          '${config.maxScalpLossMoney.toStringAsFixed(2)} overall, and you can stop '
-                          'it by hand at any time.',
+                          // Never a figure here: this app only learns the EA's
+                          // real scalp-loss abort limit after the cycle has
+                          // started and reports it, and a plausible-looking
+                          // number that turns out wrong is worse than none.
+                          'The EA stops the cycle on its own once the scalps have lost the EA\'s '
+                          'default amount overall — this app will not know that figure until the '
+                          'cycle has actually started and reports it. You can also stop it by hand '
+                          'at any time.',
                           style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
                         ),
                       ),

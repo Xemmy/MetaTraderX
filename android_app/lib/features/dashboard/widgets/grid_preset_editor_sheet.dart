@@ -9,7 +9,7 @@ import '../../../core/settings/grid_preset_repository.dart';
 /// (Crypto, Metals & Energy, FX Majors, ...) instead of the app carrying one
 /// fixed shape for every symbol -- see [ScalpGridPresetConfig]'s header
 /// comment for why that matters (BTC's per-lot dollar volatility can bank a
-/// gold-tuned Profit Cycle in minutes).
+/// gold-tuned Grid Cycle in minutes).
 ///
 /// Opened from the Grid form via [showGridPresetEditor]; [initialCategory]
 /// starts the sheet on whichever category the typed symbol falls into.

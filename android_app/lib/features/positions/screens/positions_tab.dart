@@ -428,6 +428,8 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                   deleverage: deleverage ? true : null,
                 ),
                 onEndRescue: (ticket, mode) => notifier.endRescue(ticket: ticket, mode: mode),
+                eaRescueConfig: state.eaConfig?.effective,
+                lastRescueRejection: state.lastRescueRejection,
               ),
           if (filteredUnmanagedPositions.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -476,6 +478,9 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 onStartProfitCycle: (ticket, symbol) =>
                     notifier.startProfitCycle(ticket: ticket, symbol: symbol),
                 onStopProfitCycle: (ticket) => notifier.stopProfitCycle(ticket: ticket),
+                eaRescueConfig: state.eaConfig?.effective,
+                lastRescueRejection: state.lastRescueRejection,
+                lastProfitCycleRejection: state.lastProfitCycleRejection,
               ),
           ],
         ],

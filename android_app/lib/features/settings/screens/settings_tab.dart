@@ -283,7 +283,7 @@ const _crossLinks = <_CrossLink>[
   ),
   _CrossLink(
     title: 'Scalp Grid preset',
-    subtitle: 'Per-category grid shape and Profit Cycle percentages (Crypto, Metals, FX...). '
+    subtitle: 'Per-category grid shape and Grid Cycle percentages (Crypto, Metals, FX...). '
         'Tap the gear next to the preset button in the Grid tab, on the Execution tab.',
     icon: Icons.tune,
     tabIndex: kExecutionTabIndex,
