@@ -1,14 +1,16 @@
 # Analytics tab — progressive disclosure
 
-> **Status: NOT IMPLEMENTED — planned only.** No code in `android_app/lib` has been
-> touched for this. The brief was explicitly "make a plan and write it down, but never
-> execute it now", so this document is the whole of the work delivered so far. Nothing
-> here has been compiled, analysed, or tested; the line references below are against
-> `a834373`.
+> **Status: IMPLEMENTED**, on the user's later explicit go-ahead ("Execute it"). The
+> line references below still point at `a834373`, the commit this plan was written
+> against, and are now historical rather than current. There is **no Flutter SDK in
+> this container**, so the change has not been compiled, `flutter analyze`'d, or
+> `flutter test`'d locally — the `android-apk.yml` CI run on
+> `claude/trade-manager-ecosystem-ydk7np` is the real verification; see this plan's
+> own Verification section for what to check there and on a device.
 >
 > Scope is **app-only**. No schema change, no payload field, no wire change, and
-> therefore no `vps_bridge` or `mt5_ea` version bump when this is eventually built —
-> only `android_app/pubspec.yaml`.
+> therefore no `vps_bridge` or `mt5_ea` version bump — only `android_app/pubspec.yaml`,
+> bumped to `1.6.0+8`.
 
 ## Context
 

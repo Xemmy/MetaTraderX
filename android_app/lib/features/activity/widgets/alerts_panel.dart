@@ -11,63 +11,90 @@ import '../../dashboard/widgets/feature_info_icon.dart';
 /// Alerts), sitting beside Market Watch -- the market-monitoring surface,
 /// where a trader is already looking at symbols and levels. Gated behind
 /// the `showAlerts` visibility flag by the caller.
+///
+/// [embedded] drops the panel's own [Card] and title text for use inside a
+/// [CollapsibleSectionCard] (docs/ANALYTICS_PROGRESSIVE_DISCLOSURE_PLAN.md),
+/// which already supplies the surrounding card and header; the info icon and
+/// add button move into a right-aligned control row instead.
 class AlertsPanel extends ConsumerWidget {
-  const AlertsPanel({super.key});
+  const AlertsPanel({super.key, this.embedded = false});
+
+  final bool embedded;
+
+  static const _infoIcon = FeatureInfoIcon(
+    title: 'Price and trend alerts',
+    explanation:
+        'These rules are evaluated on THIS DEVICE, off the same price and trend readings '
+        'the rest of the app already receives -- nothing is sent to the bridge or the EA, '
+        'and nothing here ever trades.\n\n'
+        'A rule only fires while the app is running, or within the background keep-alive '
+        'window after you leave it (10 minutes by default, in Settings). Overnight, or '
+        'past that window, a level can be crossed without you being told -- there is no '
+        'way around that without evaluating rules on the bridge instead, which this '
+        'version does not do.\n\n'
+        'A one-shot rule disarms itself after firing once. A repeating rule re-arms once '
+        'the condition clears, and then waits out its cooldown before it can fire again, '
+        'so a price sitting right on a level cannot fire a storm of notifications.',
+  );
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final rules = ref.watch(alertRulesProvider);
 
+    final header = embedded
+        ? Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              _infoIcon,
+              IconButton(
+                icon: const Icon(Icons.add),
+                tooltip: 'Add alert',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => showAddAlertSheet(context, ref),
+              ),
+            ],
+          )
+        : Row(
+            children: [
+              Icon(Icons.notifications_active_outlined, size: 16, color: theme.colorScheme.primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text('Alerts', style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700)),
+              ),
+              _infoIcon,
+              IconButton(
+                icon: const Icon(Icons.add),
+                tooltip: 'Add alert',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => showAddAlertSheet(context, ref),
+              ),
+            ],
+          );
+
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        header,
+        if (rules.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              'No alerts yet. Add one to be notified on a price level, a trend flip, a percent '
+              'move, or a pair\'s P&L.',
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+            ),
+          )
+        else
+          for (final rule in rules) _AlertRuleRow(rule: rule),
+      ],
+    );
+
+    if (embedded) return body;
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.notifications_active_outlined, size: 16, color: theme.colorScheme.primary),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text('Alerts', style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700)),
-                ),
-                const FeatureInfoIcon(
-                  title: 'Price and trend alerts',
-                  explanation:
-                      'These rules are evaluated on THIS DEVICE, off the same price and trend readings '
-                      'the rest of the app already receives -- nothing is sent to the bridge or the EA, '
-                      'and nothing here ever trades.\n\n'
-                      'A rule only fires while the app is running, or within the background keep-alive '
-                      'window after you leave it (10 minutes by default, in Settings). Overnight, or '
-                      'past that window, a level can be crossed without you being told -- there is no '
-                      'way around that without evaluating rules on the bridge instead, which this '
-                      'version does not do.\n\n'
-                      'A one-shot rule disarms itself after firing once. A repeating rule re-arms once '
-                      'the condition clears, and then waits out its cooldown before it can fire again, '
-                      'so a price sitting right on a level cannot fire a storm of notifications.',
-                ),
-                IconButton(
-                  icon: const Icon(Icons.add),
-                  tooltip: 'Add alert',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => showAddAlertSheet(context, ref),
-                ),
-              ],
-            ),
-            if (rules.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  'No alerts yet. Add one to be notified on a price level, a trend flip, a percent '
-                  'move, or a pair\'s P&L.',
-                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
-                ),
-              )
-            else
-              for (final rule in rules) _AlertRuleRow(rule: rule),
-          ],
-        ),
+        child: body,
       ),
     );
   }

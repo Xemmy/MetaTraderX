@@ -4,21 +4,29 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/equity_history.dart';
 import '../../../core/models/grid_cycle.dart';
+import '../../../core/models/mtf_structure.dart';
+import '../../../core/models/news_feed.dart';
 import '../../../core/models/regime_history.dart';
+import '../../../core/settings/alert_rules_repository.dart';
 import '../../../core/settings/feature_flags_providers.dart';
-import '../../../core/utils/session_trade_stats.dart';
+import '../../../core/settings/watchlist_repository.dart';
+import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../core/utils/session_trade_stats.dart';
 import '../../../widgets/charts/gradient_line_chart.dart';
 import '../../../widgets/charts/regime_timeline_bar.dart';
 import '../../../widgets/charts/ring_progress_chart.dart';
 import '../../../widgets/charts/segmented_bar_chart.dart';
+import '../../../widgets/collapsible_section_card.dart';
 import '../../../widgets/metric_tile.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/state/dashboard_state.dart';
 import '../../dashboard/widgets/recent_activity_panel.dart';
+import '../../main/state/selected_tab_provider.dart';
 import '../providers/chart_trading_provider.dart';
+import '../state/news_feed_provider.dart';
 import '../widgets/alerts_panel.dart';
 import '../widgets/market_watch_panel.dart';
 import '../widgets/news_panel.dart';
@@ -33,11 +41,26 @@ import '../widgets/structure_map_card.dart';
 /// Also hosts the entry point to the Structure Map screen (Multi-Timeframe
 /// Structure & POI Engine), gated behind the `showStructureMap` visibility
 /// flag.
-class ActivityTab extends ConsumerWidget {
+///
+/// docs/ANALYTICS_PROGRESSIVE_DISCLOSURE_PLAN.md: every surface below is a
+/// [CollapsibleSectionCard], all six collapsed on first build and reset to
+/// collapsed on every fresh launch -- no persisted expand state, matching
+/// `settings_tab.dart`. The tab-focus news fetch [NewsPanel] used to trigger
+/// from its own `build` lives here instead: `ExpansionTile` never builds a
+/// collapsed section's children, so a fetch triggered from inside News would
+/// silently stop firing whenever that section is closed.
+class ActivityTab extends ConsumerStatefulWidget {
   const ActivityTab({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ActivityTab> createState() => _ActivityTabState();
+}
+
+class _ActivityTabState extends ConsumerState<ActivityTab> {
+  bool _requestedNewsOnce = false;
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(dashboardProvider);
     final showLatency = ref.watch(featureFlagsProvider.select((f) => f.showNetworkLatency));
     final showStructureMap = ref.watch(featureFlagsProvider.select((f) => f.showStructureMap));
@@ -45,43 +68,117 @@ class ActivityTab extends ConsumerWidget {
     final showNews = ref.watch(featureFlagsProvider.select((f) => f.showNews));
     final structure = ref.watch(mtfStructureProvider);
     final stats = SessionTradeStats.from(state.recentTradeUpdates);
+    final symbols = ref.watch(watchlistProvider);
+    final alertRules = ref.watch(alertRulesProvider);
+    final newsFeed = ref.watch(newsFeedProvider);
+
+    // Fetch on tab focus, same trigger NewsPanel used to own directly: the
+    // PageView keeps every tab alive (main_screen.dart), so this widget is
+    // built once for the app's lifetime -- a plain initState fetch would
+    // only ever fire once, not "every time the trader opens Activity".
+    // Never a widget-owned Timer; periodic refresh is the bridge's job
+    // (news/newsPoller.ts).
+    ref.listen<int>(selectedTabProvider, (previous, next) {
+      if (next == kActivityTabIndex && showNews) _requestNews();
+    });
+    if (!_requestedNewsOnce && showNews) {
+      _requestedNewsOnce = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _requestNews());
+    }
 
     return SafeArea(
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Market Watch', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          const MarketWatchPanel(),
-          if (showAlerts) ...[
-            const SizedBox(height: 24),
-            const AlertsPanel(),
-          ],
-          if (showStructureMap) ...[
-            const SizedBox(height: 24),
-            Text('Structure Map', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            StructureMapCard(structure: structure),
-          ],
-          if (showNews) ...[
-            const SizedBox(height: 24),
-            const NewsPanel(),
-          ],
-          const SizedBox(height: 24),
-          _StatsGrid(stats: stats, showLatency: showLatency),
-          const SizedBox(height: 24),
-          Text('Performance', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          _PerformanceSection(state: state),
-          const SizedBox(height: 24),
-          Text('Execution Log', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          RecentActivityPanel(updates: state.recentTradeUpdates, gridCycles: state.recentGridCycles),
-          const SizedBox(height: 24),
+          CollapsibleSectionCard(
+            accent: context.tokens.brand,
+            icon: Icons.candlestick_chart_outlined,
+            title: 'Market Watch',
+            subtitle: symbols.isEmpty ? 'No pairs yet' : '${symbols.length} pairs',
+            children: const [MarketWatchPanel(embedded: true)],
+          ),
+          if (showAlerts)
+            CollapsibleSectionCard(
+              accent: AppColors.categoryPurple,
+              icon: Icons.notifications_active_outlined,
+              title: 'Alerts',
+              subtitle: alertRules.isEmpty ? 'No alerts set' : '${alertRules.length} rules armed',
+              children: const [AlertsPanel(embedded: true)],
+            ),
+          if (showStructureMap)
+            CollapsibleSectionCard(
+              accent: AppColors.categoryBlueGrey,
+              icon: Icons.account_tree_outlined,
+              title: 'Structure Map',
+              subtitle: _structureSummary(structure),
+              children: [StructureMapCard(structure: structure, embedded: true)],
+            ),
+          if (showNews)
+            CollapsibleSectionCard(
+              accent: AppColors.categoryIndigo,
+              icon: Icons.newspaper_outlined,
+              title: 'News',
+              subtitle: _newsSubtitle(newsFeed),
+              children: const [NewsPanel(embedded: true)],
+            ),
+          CollapsibleSectionCard(
+            accent: AppColors.categoryBlue,
+            icon: Icons.insights_outlined,
+            title: 'Performance',
+            subtitle: _performanceSubtitle(stats),
+            children: [
+              _StatsGrid(stats: stats, showLatency: showLatency),
+              const SizedBox(height: 12),
+              _PerformanceSection(state: state),
+            ],
+          ),
+          CollapsibleSectionCard(
+            accent: context.tokens.positive,
+            icon: Icons.receipt_long_outlined,
+            title: 'Execution Log',
+            subtitle: _executionLogSubtitle(state),
+            children: [
+              RecentActivityPanel(updates: state.recentTradeUpdates, gridCycles: state.recentGridCycles),
+            ],
+          ),
         ],
       ),
     );
   }
+
+  void _requestNews() {
+    final accountId = ref.read(dashboardProvider).selectedAccountId;
+    ref.read(newsFeedProvider.notifier).requestNews(accountId: accountId);
+  }
+}
+
+/// Mirrors the summary line `StructureMapCard` renders itself in its
+/// non-embedded form -- promoted here to the section header's subtitle since
+/// the embedded card drops it.
+String _structureSummary(MtfStructureMap? map) {
+  if (map == null) return 'Waiting for the first reading from the EA';
+  return '${map.macroTf} ${map.macroBias.label} · '
+      '${map.swingTf} ${map.swingBias.label} · '
+      '${map.entryTf} ${map.entryBias.label}'
+      '${map.isStale ? ' · stale' : ''}';
+}
+
+String _newsSubtitle(NewsFeed feed) {
+  if (!feed.available) return 'Not configured';
+  final count = feed.events.length + feed.headlines.length;
+  return count == 0 ? 'No news yet' : '$count events today';
+}
+
+String _performanceSubtitle(SessionTradeStats stats) {
+  if (!stats.hasClosedTrades) return 'No closed trades yet';
+  final sign = stats.realizedPnl >= 0 ? '+' : '';
+  final winRate = stats.winRatePercent == null ? '--' : '${stats.winRatePercent!.toStringAsFixed(0)}%';
+  return '$sign${stats.realizedPnl.toStringAsFixed(2)} realized · $winRate win rate';
+}
+
+String _executionLogSubtitle(DashboardState state) {
+  final count = state.recentTradeUpdates.length + state.recentGridCycles.length;
+  return count == 0 ? 'No trade activity yet' : '$count events';
 }
 
 class _StatsGrid extends StatelessWidget {

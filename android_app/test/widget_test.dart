@@ -119,11 +119,12 @@ void main() {
     await tester.tap(find.text('Analytics'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Analytics'), findsOneWidget);
-    // The Market Watch panel now sits above the stats/log sections, which
-    // can push 'Execution Log' beyond the tab ListView's lazy-build cache
-    // extent (same reason the Positions assertion above checks the panel
-    // title rather than below-the-fold text) -- assert the top section
-    // instead.
+    // docs/ANALYTICS_PROGRESSIVE_DISCLOSURE_PLAN.md: every section is a
+    // collapsed CollapsibleSectionCard on first build, so 'Market Watch' is
+    // now the top section's header text rather than a heading above an
+    // always-expanded panel -- still enough to confirm the tab rendered,
+    // same reason the Positions assertion above checks a panel title rather
+    // than below-the-fold text.
     expect(find.text('Market Watch', skipOffstage: false), findsOneWidget);
 
     // Settings left the bar for the Assistant, and opens as a pushed route
