@@ -292,12 +292,13 @@ void main() {
       expect(ids.toSet().length, ids.length);
     });
 
-    test('covers all twelve flags', () {
+    test('covers all thirteen flags', () {
       // A proxy for "added a flag but forgot the catalogue entry" -- Dart has
       // no compile-time reflection over FeatureFlags' fields, so this pins
-      // the count instead. Bumped from 11 when showAlerts (Phase 4) was
-      // added, which is exactly the failure it exists to force.
-      expect(kFeatureFlagCatalog, hasLength(12));
+      // the count instead. Bumped from 12 to 13 when showNews (News feed,
+      // docs/NEWS_FEED_PLAN.md) was added, which is exactly the failure it
+      // exists to force.
+      expect(kFeatureFlagCatalog, hasLength(13));
     });
 
     test('every descriptor is bound to a distinct flag', () {
