@@ -174,7 +174,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "2.01"
+#property version   "2.02"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
@@ -3001,6 +3001,20 @@ int GetOrCreateATRHandle(string symbol)
 // handles localized risk calculation based on each account's specific
 // balance") lands each account at the correct lot size for its own equity,
 // even though every terminal received the identical risk_percent payload.
+//+------------------------------------------------------------------+
+//| Money lost (account currency) if 1.0 lot is stopped out at        |
+//| slDistancePrice, given the symbol's tick value/size. Shared by    |
+//| CalculateLotSize (divides risk money by this to size one order)   |
+//| and PlaceGridLevels' running risk-budget cutoff (multiplies the   |
+//| lots actually placed by this to know a level's committed risk).   |
+//+------------------------------------------------------------------+
+double MoneyPerLotAtDistance(double slDistancePrice, double tickValue, double tickSize)
+{
+   if(tickValue <= 0 || tickSize <= 0)
+      return 0;
+   return (slDistancePrice / tickSize) * tickValue; // loss in account currency for 1.0 lot if SL is hit
+}
+
 double CalculateLotSize(string symbol, double riskPercent, double slDistancePrice)
 {
    double balance = AccountInfoDouble(ACCOUNT_BALANCE);
@@ -3011,7 +3025,7 @@ double CalculateLotSize(string symbol, double riskPercent, double slDistancePric
    if(tickValue <= 0 || tickSize <= 0)
       return 0;
 
-   double moneyPerLot = (slDistancePrice / tickSize) * tickValue; // loss in account currency for 1.0 lot if SL is hit
+   double moneyPerLot = MoneyPerLotAtDistance(slDistancePrice, tickValue, tickSize);
    if(moneyPerLot <= 0)
       return 0;
 

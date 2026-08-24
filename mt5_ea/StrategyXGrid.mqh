@@ -776,6 +776,16 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
    bool hasTpForLevel[3] = {hasTp1, hasTp2, hasTp3};
    int placed = 0;
 
+   // Hard risk-budget cutoff: InpLotMultiplier can inflate a level's lots
+   // above what CalculateLotSize sized it to for its equal riskPerLevel
+   // share, with no re-normalization elsewhere -- enforce totalRiskPercent
+   // locally against the ACTUAL lots about to be submitted.
+   double tickValue = SymbolInfoDouble(symbolName, SYMBOL_TRADE_TICK_VALUE);
+   double tickSize   = SymbolInfoDouble(symbolName, SYMBOL_TRADE_TICK_SIZE);
+   double riskBudgetMoney = AccountInfoDouble(ACCOUNT_BALANCE) * (totalRiskPercent / 100.0);
+   double committedRiskMoney = 0;
+   int riskCutoffSkips = 0;
+
    for(int level = 0; level < gridLevels; level++)
    {
       double levelPrice = NormalizePrice(symbolName, lo + step * level);
@@ -803,6 +813,22 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
       if(lots < minVol)
          continue; // risk split too thin for this level at the broker's min lot -- skip, don't round up and over-risk
 
+      // Uses the FINAL lots (post InpMaxLotCap clamp, post NormalizeVolume
+      // lot-step rounding -- which only ever rounds down) -- the actual
+      // size about to be submitted, so this can only be conservative, never
+      // under-count risk. No epsilon: money comparisons in this codebase
+      // (CheckEquityKillSwitch) compare directly; the 1e-8 epsilon pattern
+      // elsewhere is reserved for lot-step division, not money sums.
+      double levelRiskMoney = (tickValue > 0 && tickSize > 0)
+                               ? lots * MoneyPerLotAtDistance(slDistance, tickValue, tickSize)
+                               : 0;
+      if(committedRiskMoney + levelRiskMoney > riskBudgetMoney)
+      {
+         riskCutoffSkips++;
+         continue; // would breach totalRiskPercent's budget -- skip, keep scanning (per-level risk is not monotonic in loop order once InpLotMultiplier/InpMaxLotCap interact, so a later level can still fit)
+      }
+      committedRiskMoney += levelRiskMoney;
+
       int bucket = GridBucketForLevel(level, gridLevels);
       double legTp = hasTpForLevel[bucket] ? NormalizePrice(symbolName, tpForLevel[bucket]) : 0;
 
@@ -816,9 +842,16 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
       }
    }
 
+   if(riskCutoffSkips > 0 && placed > 0)
+      PrintFormat("BridgeEA: grid deploy %s risk-budget cutoff - placed %d of %d level(s), skipped %d that would have exceeded totalRiskPercent=%.2f%% (%.2f of account balance)",
+                  deployId, placed, gridLevels, riskCutoffSkips, totalRiskPercent, riskBudgetMoney);
+
    if(placed == 0)
    {
-      Print("BridgeEA: grid deploy ", deployId, " placed zero levels (all below broker minimum lot)");
+      if(riskCutoffSkips > 0)
+         Print("BridgeEA: grid deploy ", deployId, " placed zero levels (risk budget exhausted before any level fit)");
+      else
+         Print("BridgeEA: grid deploy ", deployId, " placed zero levels (all below broker minimum lot)");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
    }
 }
