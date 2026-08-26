@@ -2912,6 +2912,13 @@ void RunnerIsolationUpdate()
       // still in flight.
       if(g_gridDeploys[gi].closingCycle)
          continue;
+      // A dormant/pending grid (RecycleGrid's re-arm, or a fresh
+      // Distance-Aware Grid Deployment Guard park) legitimately has zero
+      // legs by design -- ActivateDormantGrid hasn't placed any yet. That is
+      // not "finished", so the flag must survive the wait; the count==0
+      // branch below is only for a grid that is done for good.
+      if(g_gridDeploys[gi].isDormant)
+         continue;
 
       ulong  tickets[];
       double pnlPerLot[];

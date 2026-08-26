@@ -324,7 +324,9 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   standing rule for the Strategy X grid whose deploy is `orderId` (required even for disarm — the
   rule is per grid; an `orderId` that doesn't name a known grid deploy is rejected). See the
   Strategy X Grid section below for what the rule actually does while armed. Auto-disarms itself
-  once the grid has no open legs left.
+  once the grid has no open legs left and isn't dormant/pending — a Scalp Grid cycle re-arming
+  through `RecycleGrid` (or a fresh Distance-Aware Grid Deployment Guard park) also has zero legs
+  but keeps the flag, so it resumes protecting runners the moment the next cycle's legs are placed.
   `applyToAll` batches the `ticket` scope across every position on that ticket's own symbol, and
   `direction` (`"BUY"`/`"SELL"`) narrows that batch to one **side**. A hedging account can hold
   both sides of a pair at once and they need opposite stops -- one absolute price cannot be valid
