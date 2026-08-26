@@ -174,7 +174,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "2.02"
+#property version   "2.03"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
@@ -505,6 +505,7 @@ uint   g_lastConnectAttemptTick = 0;
 uint   g_lastChandelierCheckTick = 0;
 uint   g_lastBasketStatusTick = 0;
 uint   g_lastAccountInfoTick = 0;
+bool   g_basketWasEmpty = false; // latched so SendBasketStatus sends exactly one empty frame per empty-to-empty run, not zero (see its own comment)
 
 //--- disconnect watchdog state (see CheckBridgeWatchdog) --------------------
 uint   g_lastBridgeRxTick = 0;     // GetTickCount() of the last inbound bridge message of ANY kind (incl. PING)
@@ -843,6 +844,7 @@ int OnInit()
    g_lastChandelierCheckTick = GetTickCount();
    g_lastBasketStatusTick = GetTickCount();
    g_lastAccountInfoTick = GetTickCount();
+   g_basketWasEmpty = false; // force one fresh BASKET_STATUS frame (even if empty) so the app resyncs on connect
    g_lastBid = 0.0;
    g_lastAsk = 0.0;
    g_lastBridgeRxTick = 0;
@@ -1820,6 +1822,7 @@ void TryReconnect()
    if(ConnectBridge())
    {
       g_reconnectDelayMs = InpReconnectBaseMs;
+      g_basketWasEmpty = false; // same reason as OnInit: force a fresh BASKET_STATUS frame post-reconnect
       SendInit();
       SendAccountInfo();
       SendMarketWatchSymbols(); // same fresh-connect handshake as OnInit
@@ -4095,12 +4098,34 @@ void SendBasketStatus()
       pendingCount++;
    }
 
-   // Nothing open AND nothing resting -- no need to spam the wire. The
-   // pending half of this test is what makes a fully-unfilled grid visible:
-   // before working orders were reported, such a grid had no positions, so
-   // this returned early and the app saw nothing at all.
+   // Nothing open AND nothing resting -- no need to spam the wire every
+   // frame. The pending half of this test is what makes a fully-unfilled
+   // grid visible: before working orders were reported, such a grid had no
+   // positions, so this returned early and the app saw nothing at all.
+   //
+   // But the FIRST time this happens after having something open/pending
+   // still needs exactly one frame out: this is the app's only source for
+   // its positions list (see android_app's positions_tab.dart, which renders
+   // basketStatus.positions directly), and TRADE_UPDATE -- which DOES fire
+   // immediately on every close, including a Breakeven Lock SL fill or a
+   // manual close in the terminal, via OnTradeTransaction -- is never wired
+   // to prune that list app-side. Without one empty frame here, closing the
+   // last open position leaves a stale entry on the app indefinitely: not
+   // just until the next tick, but until a new position/pending order
+   // reopens ourCount>0, because neither a client reconnect nor the bridge's
+   // own cache re-syncs positions on its own (BASKET_STATUS isn't replayed
+   // on connect). g_basketWasEmpty latches so only the transition sends,
+   // not every already-empty frame after it.
    if(ourCount == 0 && pendingCount == 0)
-      return;
+   {
+      if(g_basketWasEmpty)
+         return;
+      g_basketWasEmpty = true;
+   }
+   else
+   {
+      g_basketWasEmpty = false;
+   }
 
    // totalFloatingPnl DELIBERATELY stays IsOurMagic-narrow, which is why this
    // reads ComputeOwnedFloatingProfit and NOT the scope-aware
