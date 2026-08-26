@@ -315,6 +315,11 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   The `orderId` scope is the one branch that does **not** follow the Basket Command Scope: an
   `orderId` names a grid deploy or tranche group, and only a magic inside this EA's own bands
   carries one, so a hand-opened position has no `orderId` to match.
+
+  Every batch scope (`applyToAll`, `orderId`, and the account-wide "neither" scope) also re-stops
+  any matching **resting** order via `TRADE_ACTION_MODIFY`, not just already-open positions -- a
+  partially-filled grid or a mixed filled/pending group gets the new SL/TP on every leg. The plain
+  single-ticket form does not: it only ever addresses an already-open position.
 - `SET_RUNNER_ISOLATION` — `{ enabled, orderId }`. Arms/disarms the per-grid **Runner Isolation**
   standing rule for the Strategy X grid whose deploy is `orderId` (required even for disarm — the
   rule is per grid; an `orderId` that doesn't name a known grid deploy is rejected). See the

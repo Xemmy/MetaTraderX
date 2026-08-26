@@ -48,6 +48,13 @@
 //   - orderId: every leg of one grid deploy or tranche group.
 //   - neither: every position this EA owns, any symbol (applyToAll is
 //              implicit/redundant here, since this scope is already "all").
+// The plain single-ticket form (no applyToAll/orderId) only ever addresses an
+// already-open position -- PositionSelectByTicket, not OrderSelect. Every
+// batch scope (applyToAll, orderId, and the account-wide "neither" scope)
+// additionally sweeps OrdersTotal() and re-stops any matching RESTING order
+// via ModifyPendingOrderStops, so a partially-filled grid or a mixed
+// filled/pending group gets the new SL/TP on every leg, not just the ones
+// already open.
 //
 // Independently of scope, `mode` picks how sl/tp are interpreted:
 //   - "price" (default when sl/tp are given without slPips/tpPips): sl/tp
@@ -86,9 +93,10 @@
 // the actual problem this buffer solves -- not slippage insurance.
 //
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*, IsOurMagic,
-// ClosePositionAsync, ModifySlTpAsync, ResolveOrderIdForMagic, PipSize,
-// NormalizePrice, NormalizeVolume, GetFillingMode, GetPositionCommission,
-// RecordPendingCloseSubmit, InpSlippagePips, PipsToPoints, EALog
+// ClosePositionAsync, ModifySlTpAsync, ModifyPendingOrderStops,
+// ResolveOrderIdForMagic, PipSize, NormalizePrice, NormalizeVolume,
+// GetFillingMode, GetPositionCommission, RecordPendingCloseSubmit,
+// InpSlippagePips, PipsToPoints, EALog
 // (InpProductionMode-gated diagnostic logging -- MODIFY_SL_TP's confirmation
 // logs go through it since a mobile chart SL/TP drag can fire this command
 // rapidly and repeatedly while the user is actively dragging). MQL5 resolves
@@ -1155,6 +1163,36 @@ void ResolveModifyStopsForSelectedPosition(bool pipsMode, double slValue, bool h
       outTP = NormalizePrice(symbol, isBuy ? openPrice + tpValue * pip : openPrice - tpValue * pip);
 }
 
+// Same as ResolveModifyStopsForSelectedPosition, but for the CURRENTLY
+// SELECTED pending order (caller must have already done OrderGetTicket +
+// implicit select). Anchored to the order's own resting price
+// (ORDER_PRICE_OPEN) rather than an entry price, since it has no fill yet --
+// that resting price is what pips mode must offset from, and what the
+// broker's stops-level check in ModifyPendingOrderStops measures against.
+void ResolveModifyStopsForSelectedOrder(bool pipsMode, double slValue, bool hasSlValue, double tpValue, bool hasTpValue,
+                                         double &outSL, double &outTP)
+{
+   string symbol = OrderGetString(ORDER_SYMBOL);
+   outSL = 0;
+   outTP = 0;
+   if(!pipsMode)
+   {
+      if(hasSlValue)
+         outSL = NormalizePrice(symbol, slValue);
+      if(hasTpValue)
+         outTP = NormalizePrice(symbol, tpValue);
+      return;
+   }
+   ENUM_ORDER_TYPE type   = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+   bool   isBuy      = (type == ORDER_TYPE_BUY_LIMIT || type == ORDER_TYPE_BUY_STOP || type == ORDER_TYPE_BUY_STOP_LIMIT);
+   double openPrice = OrderGetDouble(ORDER_PRICE_OPEN);
+   double pip          = PipSize(symbol);
+   if(hasSlValue)
+      outSL = NormalizePrice(symbol, isBuy ? openPrice - slValue * pip : openPrice + slValue * pip);
+   if(hasTpValue)
+      outTP = NormalizePrice(symbol, isBuy ? openPrice + tpValue * pip : openPrice - tpValue * pip);
+}
+
 // Granular TP/SL modification -- see the wire-format comment at the top of
 // this file for the three mutually exclusive scopes (ticket / orderId /
 // account-wide) and how `mode`/`applyToAll` layer on top. Every branch
@@ -1306,9 +1344,35 @@ void HandleModifySlTp(const string &payloadJson)
          ModifySlTpAsync(t, outSL, hasSlValue, outTP, hasTpValue);
          matched++;
       }
-      EALog(StringFormat("BridgeEA: MODIFY_SL_TP applyToAll (symbol=%s, side=%s, %s, scope=%s) - submitted for %d position(s), %d skipped as out of scope",
+
+      // Resting legs on the same symbol+side matter here as much as filled
+      // ones -- a partially-filled grid (or a mixed filled/resting manual
+      // group) otherwise shows the new SL/TP on its open legs while every
+      // still-pending one silently keeps the old values.
+      int pendingMatched = 0;
+      int totalOrders = OrdersTotal();
+      for(int oi = 0; oi < totalOrders; oi++)
+      {
+         ulong ot = OrderGetTicket(oi);
+         if(ot == 0)
+            continue;
+         if(OrderGetString(ORDER_SYMBOL) != refSymbol)
+            continue;
+         if(!IsCommandableMagic((long)OrderGetInteger(ORDER_MAGIC)))
+            continue;
+         ENUM_ORDER_TYPE ot_type = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+         bool orderIsBuy = (ot_type == ORDER_TYPE_BUY_LIMIT || ot_type == ORDER_TYPE_BUY_STOP || ot_type == ORDER_TYPE_BUY_STOP_LIMIT);
+         if(hasDirection && orderIsBuy != wantBuy)
+            continue;
+         double outSL, outTP;
+         ResolveModifyStopsForSelectedOrder(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
+         if(ModifyPendingOrderStops(ot, outSL, hasSlValue, outTP, hasTpValue))
+            pendingMatched++;
+      }
+
+      EALog(StringFormat("BridgeEA: MODIFY_SL_TP applyToAll (symbol=%s, side=%s, %s, scope=%s) - submitted for %d position(s), %d pending order(s), %d skipped as out of scope",
                           refSymbol, hasDirection ? directionStr : "BOTH", pipsMode ? "pips" : "price",
-                          BasketScopeName(), matched, outOfScope));
+                          BasketScopeName(), matched, pendingMatched, outOfScope));
       return;
    }
 
@@ -1339,7 +1403,31 @@ void HandleModifySlTp(const string &payloadJson)
          ModifySlTpAsync(ticket, outSL, hasSlValue, outTP, hasTpValue);
          matched++;
       }
-      EALog(StringFormat("BridgeEA: MODIFY_SL_TP orderId=%s (%s) - submitted for %d leg(s)", orderId, pipsMode ? "pips" : "price", matched));
+
+      // A group is filled + resting legs together (a grid mid-fill is the
+      // common case) -- the resting ones share the same magic/orderId and
+      // need the same new stop, or they keep trading on the old one.
+      int pendingMatched = 0;
+      int totalOrders = OrdersTotal();
+      for(int oi = 0; oi < totalOrders; oi++)
+      {
+         ulong ot = OrderGetTicket(oi);
+         if(ot == 0)
+            continue;
+         long orderMagic = (long)OrderGetInteger(ORDER_MAGIC);
+         if(!IsOurMagic(orderMagic))
+            continue;
+         string orderLabel;
+         if(ResolveOrderIdForMagic(orderMagic, orderLabel) != orderId)
+            continue;
+         double outSL, outTP;
+         ResolveModifyStopsForSelectedOrder(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
+         if(ModifyPendingOrderStops(ot, outSL, hasSlValue, outTP, hasTpValue))
+            pendingMatched++;
+      }
+
+      EALog(StringFormat("BridgeEA: MODIFY_SL_TP orderId=%s (%s) - submitted for %d leg(s), %d pending order(s)",
+                          orderId, pipsMode ? "pips" : "price", matched, pendingMatched));
       return;
    }
 
@@ -1372,12 +1460,34 @@ void HandleModifySlTp(const string &payloadJson)
       ModifySlTpAsync(ticket, outSL, hasSlValue, outTP, hasTpValue);
       modified++;
    }
+
+   // Same reasoning as the applyToAll/orderId scopes above: every resting
+   // order within scope gets the new stop too, not just already-filled legs.
+   int pendingModified = 0;
+   int totalOrders = OrdersTotal();
+   for(int oi = 0; oi < totalOrders; oi++)
+   {
+      ulong ot = OrderGetTicket(oi);
+      if(ot == 0)
+         continue;
+      if(!IsCommandableMagic((long)OrderGetInteger(ORDER_MAGIC)))
+         continue;
+      ENUM_ORDER_TYPE ot_type = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+      bool orderIsBuy = (ot_type == ORDER_TYPE_BUY_LIMIT || ot_type == ORDER_TYPE_BUY_STOP || ot_type == ORDER_TYPE_BUY_STOP_LIMIT);
+      if(hasDirection && orderIsBuy != wantBuy)
+         continue;
+      double outSL, outTP;
+      ResolveModifyStopsForSelectedOrder(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
+      if(ModifyPendingOrderStops(ot, outSL, hasSlValue, outTP, hasTpValue))
+         pendingModified++;
+   }
+
    // The out-of-scope count is what makes "Apply to all positions" honest: a
    // bare "submitted for 0 position(s)" reads identically whether nothing was
    // open or every open trade was hand-placed and therefore skipped.
-   EALog(StringFormat("BridgeEA: MODIFY_SL_TP account-wide (side=%s, %s, scope=%s) - submitted for %d position(s), %d skipped as out of scope",
+   EALog(StringFormat("BridgeEA: MODIFY_SL_TP account-wide (side=%s, %s, scope=%s) - submitted for %d position(s), %d pending order(s), %d skipped as out of scope",
                       hasDirection ? directionStr : "BOTH", pipsMode ? "pips" : "price",
-                      BasketScopeName(), modified, outOfScope));
+                      BasketScopeName(), modified, pendingModified, outOfScope));
 }
 
 #endif // BASKET_MANAGER_MQH
