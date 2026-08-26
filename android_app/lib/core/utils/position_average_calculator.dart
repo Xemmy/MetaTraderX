@@ -22,6 +22,29 @@ library;
 import '../models/basket_status.dart';
 import '../models/execute_order.dart';
 
+/// How one stop field (SL or TP) looks across every leg on a side.
+///
+/// Hand-opened fills are never forced onto one shared stop the way a grid's
+/// legs are, so a side can easily be half-stopped or carry several different
+/// prices. Collapsing that into a single number would just be wrong; this
+/// says instead how many legs carry a value and, when they agree, what it is.
+class SideStopSummary {
+  const SideStopSummary({required this.legsSet, required this.legCount, this.uniformValue});
+
+  /// How many legs on this side carry a value for this stop.
+  final int legsSet;
+
+  /// Legs on this side, total -- including ones with no value for this stop.
+  final int legCount;
+
+  /// The shared price, when every leg that carries a value for this stop
+  /// carries the SAME one. Null when none is set, or when they disagree.
+  final double? uniformValue;
+
+  bool get noneSet => legsSet == 0;
+  bool get allSet => legsSet == legCount;
+}
+
 /// One side of one symbol: every BUY on XAUUSD, or every SELL on it.
 class PositionSideAverage {
   const PositionSideAverage({
@@ -34,6 +57,8 @@ class PositionSideAverage {
     required this.costs,
     required this.currentPrice,
     required this.excludedLegs,
+    required this.sl,
+    required this.tp,
   });
 
   final String symbol;
@@ -66,6 +91,11 @@ class PositionSideAverage {
   /// of the position, and the UI must say so rather than presenting a
   /// partial figure as the whole.
   final int excludedLegs;
+
+  /// Stop loss / take profit across every leg on this side. See
+  /// [SideStopSummary] for why this is not just one price.
+  final SideStopSummary sl;
+  final SideStopSummary tp;
 
   /// What the side is really worth right now, costs included. This is the
   /// number that reaching zero actually means "out flat".
@@ -135,6 +165,12 @@ List<PositionSideAverage> averagesBySymbolAndSide(Iterable<BasketPosition> posit
     var costs = 0.0;
     var excluded = 0;
     double? current;
+    var slSet = 0;
+    double? slUniform;
+    var slDisagrees = false;
+    var tpSet = 0;
+    double? tpUniform;
+    var tpDisagrees = false;
     for (final leg in legs) {
       gross += leg.floatingPnl;
       costs += leg.swap + leg.commission;
@@ -144,6 +180,22 @@ List<PositionSideAverage> averagesBySymbolAndSide(Iterable<BasketPosition> posit
         volume += leg.volume!;
       }
       current ??= leg.currentPrice;
+      if (leg.sl != null) {
+        slSet++;
+        if (slUniform == null) {
+          slUniform = leg.sl;
+        } else if (slUniform != leg.sl) {
+          slDisagrees = true;
+        }
+      }
+      if (leg.tp != null) {
+        tpSet++;
+        if (tpUniform == null) {
+          tpUniform = leg.tp;
+        } else if (tpUniform != leg.tp) {
+          tpDisagrees = true;
+        }
+      }
     }
 
     result.add(PositionSideAverage(
@@ -156,6 +208,16 @@ List<PositionSideAverage> averagesBySymbolAndSide(Iterable<BasketPosition> posit
       costs: costs,
       currentPrice: current,
       excludedLegs: excluded,
+      sl: SideStopSummary(
+        legsSet: slSet,
+        legCount: legs.length,
+        uniformValue: slDisagrees ? null : slUniform,
+      ),
+      tp: SideStopSummary(
+        legsSet: tpSet,
+        legCount: legs.length,
+        uniformValue: tpDisagrees ? null : tpUniform,
+      ),
     ));
   }
 

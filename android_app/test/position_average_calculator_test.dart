@@ -12,6 +12,8 @@ BasketPosition leg({
   double swap = 0,
   double commission = 0,
   double? currentPrice,
+  double? sl,
+  double? tp,
   int ticket = 1,
 }) {
   return BasketPosition.fromJson({
@@ -26,6 +28,8 @@ BasketPosition leg({
     if (volume != null) 'volume': volume,
     if (openPrice != null) 'openPrice': openPrice,
     if (currentPrice != null) 'currentPrice': currentPrice,
+    if (sl != null) 'sl': sl,
+    if (tp != null) 'tp': tp,
   });
 }
 
@@ -249,6 +253,60 @@ void main() {
       expect(side.grossPnl, closeTo(-10.0, 1e-9));
       expect(side.costs, closeTo(-7.5, 1e-9));
       expect(side.netPnl, closeTo(-17.5, 1e-9));
+    });
+  });
+
+  group('stop summaries (SL/TP)', () {
+    test('reports no legs set when nothing has a stop', () {
+      final side = averagesBySymbolAndSide([
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0, ticket: 1),
+      ]).single;
+      expect(side.sl.noneSet, isTrue);
+      expect(side.tp.noneSet, isTrue);
+      expect(side.sl.uniformValue, isNull);
+    });
+
+    test('a single leg with a stop reports it as uniform and complete', () {
+      final side = averagesBySymbolAndSide([
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0, sl: 1990.0, tp: 2020.0, ticket: 1),
+      ]).single;
+      expect(side.sl.legsSet, 1);
+      expect(side.sl.legCount, 1);
+      expect(side.sl.allSet, isTrue);
+      expect(side.sl.uniformValue, closeTo(1990.0, 1e-9));
+      expect(side.tp.uniformValue, closeTo(2020.0, 1e-9));
+    });
+
+    test('two legs sharing the same stop report a uniform value', () {
+      final side = averagesBySymbolAndSide([
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0, sl: 1990.0, ticket: 1),
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2010.0, sl: 1990.0, ticket: 2),
+      ]).single;
+      expect(side.sl.legsSet, 2);
+      expect(side.sl.allSet, isTrue);
+      expect(side.sl.uniformValue, closeTo(1990.0, 1e-9));
+    });
+
+    test('legs with different stops report no uniform value', () {
+      final side = averagesBySymbolAndSide([
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0, sl: 1990.0, ticket: 1),
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2010.0, sl: 1985.0, ticket: 2),
+      ]).single;
+      expect(side.sl.legsSet, 2);
+      expect(side.sl.allSet, isTrue);
+      expect(side.sl.uniformValue, isNull, reason: 'disagreeing prices must not collapse to one');
+    });
+
+    test('a stop set on only some legs is neither noneSet nor allSet', () {
+      final side = averagesBySymbolAndSide([
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0, tp: 2020.0, ticket: 1),
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2010.0, ticket: 2),
+      ]).single;
+      expect(side.tp.legsSet, 1);
+      expect(side.tp.legCount, 2);
+      expect(side.tp.noneSet, isFalse);
+      expect(side.tp.allSet, isFalse);
+      expect(side.tp.uniformValue, closeTo(2020.0, 1e-9), reason: 'the one leg that has it still agrees with itself');
     });
   });
 

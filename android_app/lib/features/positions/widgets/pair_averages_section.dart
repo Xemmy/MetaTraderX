@@ -36,6 +36,7 @@ class PairAveragesSection extends StatelessWidget {
     this.symbolInfoForSymbol,
     this.spreadForSymbol,
     this.onQuickAddAlert,
+    this.symbolCommandable,
   });
 
   final List<BasketPosition> positions;
@@ -46,16 +47,16 @@ class PairAveragesSection extends StatelessWidget {
   final String title;
 
   /// Opens the SL/TP editor scoped to this symbol AND side. Null hides the
-  /// control -- hand-opened positions are reported read-only, and every EA
-  /// write path refuses them.
+  /// control entirely. When non-null, whether it's actually enabled for a
+  /// given symbol also depends on [symbolCommandable] -- the EA still
+  /// refuses MODIFY_SL_TP on a leg outside its Basket Command Scope, even
+  /// for a symbol this callback is wired for.
   final void Function(String symbol, OrderSide side)? onModifySide;
 
   final bool enabled;
 
   /// Arms/disarms Symbol Breakeven Auto-Close for one symbol. Null hides the
-  /// control entirely -- same reasoning as [onModifySide]: hand-opened
-  /// positions get no EA write path, so the unmanaged section never passes
-  /// this.
+  /// control entirely -- same [symbolCommandable] caveat as [onModifySide].
   final void Function(String symbol, bool enabled)? onSetSymbolBreakevenClose;
 
   /// Live armed/net/buffer for one symbol, read straight from the EA's own
@@ -87,6 +88,19 @@ class PairAveragesSection extends StatelessWidget {
   /// P&L. Null hides the affordance -- callers gate this on the `showAlerts`
   /// visibility flag, same as every other optional control here.
   final void Function(PositionSideAverage side)? onQuickAddAlert;
+
+  /// Whether a basket command sent for this symbol will actually reach at
+  /// least one position here right now, per `BasketStatus.canCommand`. Null
+  /// means "always" -- the managed section never passes this, since an
+  /// EA-managed leg is by definition always in scope.
+  ///
+  /// When this returns false for a symbol that [onModifySide] or
+  /// [onSetSymbolBreakevenClose] is non-null for, the control still renders,
+  /// disabled, with the reason stated -- same convention as
+  /// UnmanagedPositionCard's "Rescue N/A": a button that would silently do
+  /// nothing is worse than no button, but hiding it entirely leaves the
+  /// trader wondering why it's missing.
+  final bool Function(String symbol)? symbolCommandable;
 
   @override
   Widget build(BuildContext context) {
@@ -133,47 +147,22 @@ class PairAveragesSection extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             for (final symbol in symbols) ...[
-              for (final side in bySymbol[symbol]!) ...[
-                _SideRow(
-                  side: side,
-                  enabled: enabled,
-                  onModify: onModifySide == null
-                      ? null
-                      : () => onModifySide!(side.symbol, side.direction),
-                  onQuickAddAlert: onQuickAddAlert == null ? null : () => onQuickAddAlert!(side),
-                ),
-                const SizedBox(height: 4),
-              ],
-              if (onSetSymbolBreakevenClose != null)
-                _SymbolBreakevenCloseControl(
-                  symbol: symbol,
-                  enabled: enabled,
-                  status: symbolBreakevenCloseStatus?.call(symbol),
-                  intendedArmed: symbolBreakevenIntent.contains(symbol),
-                  // Both sides pooled, matching the EA: its rule closes every
-                  // position on the symbol and sizes the buffer over all of
-                  // them, regardless of direction.
-                  netPnl: bySymbol[symbol]!.fold<double>(0, (sum, side) => sum + side.netPnl),
-                  previewBuffer: symbolCloseBufferPreview(
-                    spread: spreadForSymbol?.call(symbol),
-                    tickValue: symbolInfoForSymbol?.call(symbol)?.tickValue,
-                    tickSize: symbolInfoForSymbol?.call(symbol)?.tickSize,
-                    legs: [
-                      for (final position in positions)
-                        if (position.symbol == symbol &&
-                            position.openPrice != null &&
-                            position.volume != null)
-                          SymbolLegSnapshot(
-                            openPrice: position.openPrice!,
-                            volume: position.volume!,
-                          ),
-                    ],
-                    flatFloor: symbolBreakevenDefaults?.flatFloor,
-                    spreadMult: symbolBreakevenDefaults?.spreadMult,
-                    pctOfPrice: symbolBreakevenDefaults?.pctOfPrice,
-                  ),
-                  onSetArmed: (armed) => onSetSymbolBreakevenClose!(symbol, armed),
-                ),
+              _SymbolBlock(
+                symbol: symbol,
+                sides: bySymbol[symbol]!,
+                positions: positions,
+                enabled: enabled,
+                commandable: symbolCommandable?.call(symbol) ?? true,
+                onModifySide: onModifySide,
+                onSetSymbolBreakevenClose: onSetSymbolBreakevenClose,
+                symbolBreakevenCloseStatus: symbolBreakevenCloseStatus?.call(symbol),
+                symbolBreakevenIntent: symbolBreakevenIntent,
+                symbolBreakevenDefaults: symbolBreakevenDefaults,
+                spread: spreadForSymbol?.call(symbol),
+                tickValue: symbolInfoForSymbol?.call(symbol)?.tickValue,
+                tickSize: symbolInfoForSymbol?.call(symbol)?.tickSize,
+                onQuickAddAlert: onQuickAddAlert,
+              ),
               if (symbol != symbols.last) const Divider(height: 18),
             ],
             const SizedBox(height: 6),
@@ -184,12 +173,117 @@ class PairAveragesSection extends StatelessWidget {
   }
 }
 
+/// Everything under one symbol heading: each side's [_SideRow], then the
+/// breakeven-close control pooled over both. Split out from
+/// [PairAveragesSection.build] because the modify/breakeven controls both
+/// need [commandable], computed once per symbol rather than recomputed per
+/// widget.
+class _SymbolBlock extends StatelessWidget {
+  const _SymbolBlock({
+    required this.symbol,
+    required this.sides,
+    required this.positions,
+    required this.enabled,
+    required this.commandable,
+    this.onModifySide,
+    this.onSetSymbolBreakevenClose,
+    this.symbolBreakevenCloseStatus,
+    required this.symbolBreakevenIntent,
+    this.symbolBreakevenDefaults,
+    this.spread,
+    this.tickValue,
+    this.tickSize,
+    this.onQuickAddAlert,
+  });
+
+  final String symbol;
+  final List<PositionSideAverage> sides;
+
+  /// All positions passed to [PairAveragesSection], used only to rebuild
+  /// [SymbolLegSnapshot]s for the breakeven preview -- [sides] already
+  /// aggregates everything else this block needs.
+  final List<BasketPosition> positions;
+  final bool enabled;
+
+  /// Whether a basket command for [symbol] reaches at least one position
+  /// here right now. See [PairAveragesSection.symbolCommandable].
+  final bool commandable;
+  final void Function(String symbol, OrderSide side)? onModifySide;
+  final void Function(String symbol, bool enabled)? onSetSymbolBreakevenClose;
+  final SymbolBreakevenCloseStatus? symbolBreakevenCloseStatus;
+  final Set<String> symbolBreakevenIntent;
+  final EaSymbolBreakevenDefaults? symbolBreakevenDefaults;
+  final double? spread;
+  final double? tickValue;
+  final double? tickSize;
+  final void Function(PositionSideAverage side)? onQuickAddAlert;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final side in sides) ...[
+          _SideRow(
+            side: side,
+            enabled: enabled && commandable,
+            onModify: onModifySide == null ? null : () => onModifySide!(side.symbol, side.direction),
+            modifyDisabledReason: commandable
+                ? null
+                : 'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
+                    'Basket Command Scope to modify hand-opened trades.',
+            onQuickAddAlert: onQuickAddAlert == null ? null : () => onQuickAddAlert!(side),
+          ),
+          const SizedBox(height: 4),
+        ],
+        if (onSetSymbolBreakevenClose != null)
+          _SymbolBreakevenCloseControl(
+            symbol: symbol,
+            enabled: enabled && commandable,
+            outOfScope: !commandable,
+            status: symbolBreakevenCloseStatus,
+            intendedArmed: symbolBreakevenIntent.contains(symbol),
+            // Both sides pooled, matching the EA: its rule closes every
+            // position on the symbol and sizes the buffer over all of them,
+            // regardless of direction.
+            netPnl: sides.fold<double>(0, (sum, side) => sum + side.netPnl),
+            previewBuffer: symbolCloseBufferPreview(
+              spread: spread,
+              tickValue: tickValue,
+              tickSize: tickSize,
+              legs: [
+                for (final position in positions)
+                  if (position.symbol == symbol && position.openPrice != null && position.volume != null)
+                    SymbolLegSnapshot(openPrice: position.openPrice!, volume: position.volume!),
+              ],
+              flatFloor: symbolBreakevenDefaults?.flatFloor,
+              spreadMult: symbolBreakevenDefaults?.spreadMult,
+              pctOfPrice: symbolBreakevenDefaults?.pctOfPrice,
+            ),
+            onSetArmed: (armed) => onSetSymbolBreakevenClose!(symbol, armed),
+          ),
+      ],
+    );
+  }
+}
+
 class _SideRow extends StatelessWidget {
-  const _SideRow({required this.side, required this.enabled, this.onModify, this.onQuickAddAlert});
+  const _SideRow({
+    required this.side,
+    required this.enabled,
+    this.onModify,
+    this.modifyDisabledReason,
+    this.onQuickAddAlert,
+  });
 
   final PositionSideAverage side;
   final bool enabled;
   final VoidCallback? onModify;
+
+  /// Why the Modify button is disabled right now, shown as its tooltip
+  /// instead of the usual "Set SL/TP for..." -- null means either it's
+  /// enabled, or [onModify] is null and no button renders at all.
+  final String? modifyDisabledReason;
   final VoidCallback? onQuickAddAlert;
 
   @override
@@ -236,7 +330,7 @@ class _SideRow extends StatelessWidget {
               IconButton(
                 visualDensity: VisualDensity.compact,
                 iconSize: 18,
-                tooltip: 'Set SL/TP for these ${isBuy ? 'buys' : 'sells'}',
+                tooltip: modifyDisabledReason ?? 'Set SL/TP for these ${isBuy ? 'buys' : 'sells'}',
                 icon: const Icon(Icons.tune),
                 onPressed: enabled ? onModify : null,
               ),
@@ -246,6 +340,11 @@ class _SideRow extends StatelessWidget {
         Text(
           'Average entry ${formatQuoteDistance(side.weightedAverageEntry)}',
           style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          '${_stopSummaryLabel('SL', side.sl)}   ·   ${_stopSummaryLabel('TP', side.tp)}',
+          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
         ),
         if (distance != null) ...[
           const SizedBox(height: 2),
@@ -290,6 +389,18 @@ class _SideRow extends StatelessWidget {
   }
 }
 
+/// Renders one stop field's [SideStopSummary] for [_SideRow]. Unlike a grid
+/// leg, hand-opened fills are never forced onto one shared stop, so this can
+/// legitimately disagree across legs -- and says so rather than picking one.
+String _stopSummaryLabel(String label, SideStopSummary summary) {
+  if (summary.noneSet) return '$label not set';
+  if (summary.uniformValue != null) {
+    final price = formatQuoteDistance(summary.uniformValue!);
+    return summary.allSet ? '$label $price' : '$label $price (${summary.legsSet}/${summary.legCount} fills)';
+  }
+  return '$label varies across ${summary.legsSet}/${summary.legCount} fills';
+}
+
 /// Arm/disarm switch for Symbol Breakeven Auto-Close, sitting under both
 /// sides of one symbol -- where the average and distance to it already are.
 ///
@@ -309,6 +420,7 @@ class _SymbolBreakevenCloseControl extends StatelessWidget {
   const _SymbolBreakevenCloseControl({
     required this.symbol,
     required this.enabled,
+    this.outOfScope = false,
     required this.status,
     required this.intendedArmed,
     required this.netPnl,
@@ -318,6 +430,14 @@ class _SymbolBreakevenCloseControl extends StatelessWidget {
 
   final String symbol;
   final bool enabled;
+
+  /// True when the EA's Basket Command Scope does not currently cover this
+  /// symbol's positions -- SET_SYMBOL_BREAKEVEN_CLOSE would arm but
+  /// CloseAllPositionsForSymbol would then skip every one of them, per
+  /// IsCommandableMagic in BasketManager.mqh. The switch stays visible but
+  /// disabled, with this stated instead of the usual preview line, rather
+  /// than silently letting a trader arm a rule that will never fire.
+  final bool outOfScope;
   final SymbolBreakevenCloseStatus? status;
 
   /// Whether this app ASKED for the symbol to be armed. Compared against
@@ -395,7 +515,13 @@ class _SymbolBreakevenCloseControl extends StatelessWidget {
                         ),
                       ],
                     ),
-                    if (armed)
+                    if (outOfScope && !armed)
+                      Text(
+                        'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
+                        'Basket Command Scope, or these stay hand-managed.',
+                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
+                      )
+                    else if (armed)
                       Text(
                         status!.distanceToTrigger > 0
                             ? 'Closes at ${status!.buffer.toStringAsFixed(2)} · '

@@ -15,6 +15,8 @@ BasketPosition leg({
   double swap = 0,
   double commission = 0,
   double? currentPrice,
+  double? sl,
+  double? tp,
   int ticket = 1,
 }) {
   return BasketPosition.fromJson({
@@ -29,6 +31,8 @@ BasketPosition leg({
     if (volume != null) 'volume': volume,
     if (openPrice != null) 'openPrice': openPrice,
     if (currentPrice != null) 'currentPrice': currentPrice,
+    if (sl != null) 'sl': sl,
+    if (tp != null) 'tp': tp,
   });
 }
 
@@ -43,6 +47,7 @@ void main() {
     EaSymbolBreakevenDefaults? symbolBreakevenDefaults,
     SymbolInfo? Function(String)? symbolInfoForSymbol,
     double? Function(String)? spreadForSymbol,
+    bool Function(String)? symbolCommandable,
   }) async {
     await tester.binding.setSurfaceSize(const Size(900, 1600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -59,6 +64,7 @@ void main() {
             symbolBreakevenDefaults: symbolBreakevenDefaults,
             symbolInfoForSymbol: symbolInfoForSymbol,
             spreadForSymbol: spreadForSymbol,
+            symbolCommandable: symbolCommandable,
           ),
         ),
       ),
@@ -203,6 +209,78 @@ void main() {
   testWidgets('renders nothing at all when there is no usable data', (tester) async {
     await pump(tester, []);
     expect(find.byType(Card), findsNothing);
+  });
+
+  group('SL/TP summary', () {
+    testWidgets('says not set when no leg carries a stop', (tester) async {
+      await pump(tester, [
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0),
+      ]);
+      expect(find.textContaining('SL not set'), findsOneWidget);
+      expect(find.textContaining('TP not set'), findsOneWidget);
+    });
+
+    testWidgets('shows the shared price when every leg agrees', (tester) async {
+      await pump(tester, [
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, sl: 18.0, tp: 25.0, ticket: 1),
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 22.0, sl: 18.0, tp: 25.0, ticket: 2),
+      ]);
+      expect(find.textContaining('SL 18.000'), findsOneWidget);
+      expect(find.textContaining('TP 25.000'), findsOneWidget);
+    });
+
+    testWidgets('says it varies rather than picking one price when legs disagree', (tester) async {
+      await pump(tester, [
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, sl: 18.0, ticket: 1),
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 22.0, sl: 19.0, ticket: 2),
+      ]);
+      expect(find.textContaining('SL varies across 2/2 fills'), findsOneWidget);
+    });
+  });
+
+  group('symbolCommandable gating for hand-opened positions', () {
+    testWidgets('modify button is disabled with a scope reason when the symbol is out of scope', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
+        onModifySide: (_, __) {},
+        symbolCommandable: (_) => false,
+      );
+
+      final button = tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.tune));
+      expect(button.onPressed, isNull);
+      expect(find.byTooltip('Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
+          'Basket Command Scope to modify hand-opened trades.'), findsOneWidget);
+    });
+
+    testWidgets('modify button stays enabled when the symbol is commandable', (tester) async {
+      final tapped = <(String, OrderSide)>[];
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
+        onModifySide: (symbol, side) => tapped.add((symbol, side)),
+        symbolCommandable: (_) => true,
+      );
+
+      final button = tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.tune));
+      expect(button.onPressed, isNotNull);
+      await tester.tap(find.byIcon(Icons.tune));
+      await tester.pumpAndSettle();
+      expect(tapped, [('XAUUSD', OrderSide.buy)]);
+    });
+
+    testWidgets('breakeven switch is disabled and states the scope reason when out of scope', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
+        onSetSymbolBreakevenClose: (_, __) {},
+        symbolCommandable: (_) => false,
+      );
+
+      final switchWidget = tester.widget<Switch>(find.byType(Switch));
+      expect(switchWidget.onChanged, isNull);
+      expect(find.textContaining('Out of Basket Command Scope'), findsOneWidget);
+    });
   });
 
   group('close-at-breakeven control', () {

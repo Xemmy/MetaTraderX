@@ -328,13 +328,43 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
             const SizedBox(height: 10),
           ],
           if (unmanagedPositions.isNotEmpty) ...[
-            // Kept separate rather than pooled with the managed ones: every EA
-            // write path refuses these, so they get no SL/TP control, and
-            // totalFloatingPnl excludes them everywhere else too.
+            // Kept separate rather than pooled with the managed ones: their
+            // provenance is different information from whether a command can
+            // reach them (see the comment above `unmanagedPositions`), and
+            // totalFloatingPnl excludes them everywhere else too. SL/TP and
+            // breakeven-close controls DO appear here, same as on the
+            // per-ticket unmanaged cards below -- gated by symbolCommandable,
+            // not unconditionally omitted, since the EA's Basket Command
+            // Scope can be widened to cover hand-opened trades.
             PairAveragesSection(
               positions: unmanagedPositions,
               title: 'Average entry per pair — hand-opened',
               enabled: connected,
+              onModifySide: (symbol, side) =>
+                  _editSideSlTp(context, ref, unmanagedPositions, symbol, side),
+              onSetSymbolBreakevenClose: (symbol, armed) =>
+                  notifier.setSymbolBreakevenClose(symbol: symbol, enabled: armed),
+              symbolBreakevenCloseStatus: (symbol) =>
+                  state.basketStatus?.symbolBreakevenCloseFor(symbol),
+              symbolBreakevenIntent: state.symbolBreakevenIntent,
+              symbolBreakevenDefaults: state.eaConfig?.symbolBreakevenDefaults,
+              symbolInfoForSymbol: state.symbolInfoForSymbol,
+              spreadForSymbol: (symbol) {
+                final tick = state.tickForSymbol(symbol);
+                if (tick != null && tick.ask > 0 && tick.bid > 0) return tick.ask - tick.bid;
+                final info = state.symbolInfoForSymbol(symbol);
+                if (info != null && info.point > 0 && info.spreadPoints > 0) {
+                  return info.spreadPoints * info.point;
+                }
+                return null;
+              },
+              // At least one leg on the symbol must be commandable right now
+              // -- IsCommandableMagic in BasketManager.mqh -- or MODIFY_SL_TP
+              // and SET_SYMBOL_BREAKEVEN_CLOSE would arm/submit and then
+              // silently touch nothing.
+              symbolCommandable: (symbol) => unmanagedPositions.any(
+                (p) => p.symbol == symbol && (state.basketStatus?.canCommand(p) ?? false),
+              ),
               onQuickAddAlert: flags.showAlerts
                   ? (side) => showAddAlertSheet(
                         context,
