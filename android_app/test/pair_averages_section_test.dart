@@ -238,6 +238,52 @@ void main() {
     });
   });
 
+  group('risk/profit in dollars', () {
+    testWidgets('shows nothing extra when no symbolInfoForSymbol is given', (tester) async {
+      await pump(tester, [
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, sl: 18.0, tp: 25.0),
+      ]);
+      expect(find.textContaining('Risk \$'), findsNothing);
+      expect(find.textContaining('Profit \$'), findsNothing);
+    });
+
+    testWidgets('shows risk and profit in dollars once tick info is known', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, sl: 18.0, tp: 25.0)],
+        symbolInfoForSymbol: unitTickSymbol,
+      );
+      // unitTickSymbol has tickValue == tickSize, so $ == price distance * volume:
+      // |20-18| * 1.0 = 2.00 risk, |20-25| * 1.0 = 5.00 profit.
+      expect(find.textContaining('Risk \$2.00 to SL'), findsOneWidget);
+      expect(find.textContaining('Profit \$5.00 to TP'), findsOneWidget);
+    });
+
+    testWidgets('shows only the side that actually has a stop set', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, tp: 25.0)],
+        symbolInfoForSymbol: unitTickSymbol,
+      );
+      expect(find.textContaining('Risk \$'), findsNothing);
+      expect(find.textContaining('Profit \$5.00 to TP'), findsOneWidget);
+    });
+
+    testWidgets('sums per leg even when legs disagree on SL, not off the averaged price', (tester) async {
+      await pump(
+        tester,
+        [
+          leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, sl: 18.0, ticket: 1),
+          leg(symbol: 'XAUUSD', direction: 'BUY', volume: 2.0, openPrice: 22.0, sl: 19.0, ticket: 2),
+        ],
+        symbolInfoForSymbol: unitTickSymbol,
+      );
+      // Leg 1: |20-18| * 1.0 = 2.00. Leg 2: |22-19| * 2.0 = 6.00. Sum 8.00 --
+      // not derivable from the (null, "varies") uniform SL shown beside it.
+      expect(find.textContaining('Risk \$8.00 to SL'), findsOneWidget);
+    });
+  });
+
   group('symbolCommandable gating for hand-opened positions', () {
     testWidgets('modify button is disabled with a scope reason when the symbol is out of scope', (tester) async {
       await pump(

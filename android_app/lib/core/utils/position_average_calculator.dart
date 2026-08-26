@@ -59,6 +59,8 @@ class PositionSideAverage {
     required this.excludedLegs,
     required this.sl,
     required this.tp,
+    this.riskToSlUsd,
+    this.profitToTpUsd,
   });
 
   final String symbol;
@@ -96,6 +98,19 @@ class PositionSideAverage {
   /// [SideStopSummary] for why this is not just one price.
   final SideStopSummary sl;
   final SideStopSummary tp;
+
+  /// What every leg's own SL/TP is actually worth in account currency, summed
+  /// per leg -- `(|openPrice - stop| / tickSize) * tickValue * volume`, same
+  /// formula group_exposure_calculator.dart's `_legUsd` and
+  /// grid_modify_calculator.dart's `riskUsd` already use. Computed per LEG's
+  /// own entry and stop rather than off [weightedAverageEntry], so this stays
+  /// correct even when [sl]/[tp] disagree across fills -- unlike the summary
+  /// price, a dollar sum never needed the legs to share one stop.
+  ///
+  /// Null when no leg on this side carries that stop, or the symbol's tick
+  /// value/size hadn't streamed yet -- never a fabricated $0.
+  final double? riskToSlUsd;
+  final double? profitToTpUsd;
 
   /// What the side is really worth right now, costs included. This is the
   /// number that reaching zero actually means "out flat".
@@ -144,7 +159,16 @@ double? weightedAverageEntry(Iterable<BasketPosition> legs) {
 /// Sorted by symbol then side (buys before sells) so the panel's ordering is
 /// stable across rebuilds rather than following whatever order the EA
 /// happened to walk its position list in.
-List<PositionSideAverage> averagesBySymbolAndSide(Iterable<BasketPosition> positions) {
+///
+/// [tickInfoForSymbol] supplies each symbol's tick value/size for
+/// [PositionSideAverage.riskToSlUsd]/[profitToTpUsd]. Null (the default)
+/// leaves both unset for every side -- callers that don't have live tick
+/// meta yet (or don't want the $ figures at all) get exactly the prior
+/// behaviour.
+List<PositionSideAverage> averagesBySymbolAndSide(
+  Iterable<BasketPosition> positions, {
+  ({double tickValue, double tickSize})? Function(String symbol)? tickInfoForSymbol,
+}) {
   final buckets = <String, List<BasketPosition>>{};
   for (final position in positions) {
     // A leg with no side cannot be assigned to one; an older EA build simply
@@ -171,6 +195,12 @@ List<PositionSideAverage> averagesBySymbolAndSide(Iterable<BasketPosition> posit
     var tpSet = 0;
     double? tpUniform;
     var tpDisagrees = false;
+
+    final tickInfo = tickInfoForSymbol?.call(legs.first.symbol);
+    final hasTickInfo = tickInfo != null && tickInfo.tickValue > 0 && tickInfo.tickSize > 0;
+    var riskUsd = 0.0;
+    var profitUsd = 0.0;
+
     for (final leg in legs) {
       gross += leg.floatingPnl;
       costs += leg.swap + leg.commission;
@@ -196,6 +226,17 @@ List<PositionSideAverage> averagesBySymbolAndSide(Iterable<BasketPosition> posit
           tpDisagrees = true;
         }
       }
+      // Each leg's own entry/stop/volume, not the side's averaged/summed
+      // figures -- a $ risk sum stays correct leg by leg even when the SL/TP
+      // themselves disagree across fills.
+      if (hasTickInfo && leg.openPrice != null && leg.volume != null && leg.volume! > 0) {
+        if (leg.sl != null) {
+          riskUsd += (leg.openPrice! - leg.sl!).abs() / tickInfo.tickSize * tickInfo.tickValue * leg.volume!;
+        }
+        if (leg.tp != null) {
+          profitUsd += (leg.openPrice! - leg.tp!).abs() / tickInfo.tickSize * tickInfo.tickValue * leg.volume!;
+        }
+      }
     }
 
     result.add(PositionSideAverage(
@@ -218,6 +259,8 @@ List<PositionSideAverage> averagesBySymbolAndSide(Iterable<BasketPosition> posit
         legCount: legs.length,
         uniformValue: tpDisagrees ? null : tpUniform,
       ),
+      riskToSlUsd: hasTickInfo && slSet > 0 ? riskUsd : null,
+      profitToTpUsd: hasTickInfo && tpSet > 0 ? profitUsd : null,
     ));
   }
 

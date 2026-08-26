@@ -104,7 +104,16 @@ class PairAveragesSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final averages = averagesBySymbolAndSide(positions);
+    final averages = averagesBySymbolAndSide(
+      positions,
+      tickInfoForSymbol: symbolInfoForSymbol == null
+          ? null
+          : (symbol) {
+              final info = symbolInfoForSymbol!(symbol);
+              if (info == null) return null;
+              return (tickValue: info.tickValue, tickSize: info.tickSize);
+            },
+    );
     if (averages.isEmpty) return const SizedBox.shrink();
 
     final bySymbol = <String, List<PositionSideAverage>>{};
@@ -346,6 +355,16 @@ class _SideRow extends StatelessWidget {
           '${_stopSummaryLabel('SL', side.sl)}   ·   ${_stopSummaryLabel('TP', side.tp)}',
           style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
         ),
+        if (side.riskToSlUsd != null || side.profitToTpUsd != null) ...[
+          const SizedBox(height: 2),
+          Text(
+            [
+              if (side.riskToSlUsd != null) 'Risk \$${side.riskToSlUsd!.toStringAsFixed(2)} to SL',
+              if (side.profitToTpUsd != null) 'Profit \$${side.profitToTpUsd!.toStringAsFixed(2)} to TP',
+            ].join('   ·   '),
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ],
         if (distance != null) ...[
           const SizedBox(height: 2),
           Text(

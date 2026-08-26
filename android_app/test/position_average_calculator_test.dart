@@ -310,6 +310,65 @@ void main() {
     });
   });
 
+  group('riskToSlUsd / profitToTpUsd', () {
+    test('null for both when no tickInfoForSymbol is supplied', () {
+      // The default: callers with no live tick meta yet get exactly the
+      // prior behaviour rather than a fabricated $0.
+      final side = averagesBySymbolAndSide([
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0, sl: 1990.0, tp: 2020.0),
+      ]).single;
+      expect(side.riskToSlUsd, isNull);
+      expect(side.profitToTpUsd, isNull);
+    });
+
+    test('null when the symbol has no tick info yet, even with a lookup supplied', () {
+      final side = averagesBySymbolAndSide(
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0, sl: 1990.0)],
+        tickInfoForSymbol: (_) => null,
+      ).single;
+      expect(side.riskToSlUsd, isNull);
+    });
+
+    test('one leg: (|entry - stop| / tickSize) * tickValue * volume', () {
+      // 10 price units of risk, tickSize 0.01, tickValue 1 -> 1000 ticks * $1
+      // * 1.0 lot = $1000.
+      final side = averagesBySymbolAndSide(
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0, sl: 1990.0, tp: 2020.0)],
+        tickInfoForSymbol: (_) => (tickValue: 1.0, tickSize: 0.01),
+      ).single;
+      expect(side.riskToSlUsd, closeTo(1000.0, 1e-6));
+      expect(side.profitToTpUsd, closeTo(2000.0, 1e-6));
+    });
+
+    test('sums each leg off its OWN entry and stop, not the weighted average', () {
+      // Two legs with different entries and different stops -- summing at
+      // the side's average price/uniform stop would give the wrong figure;
+      // this must match summing the two legs independently.
+      final side = averagesBySymbolAndSide(
+        [
+          leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0, sl: 1990.0, ticket: 1),
+          leg(symbol: 'XAUUSD', direction: 'BUY', volume: 2.0, openPrice: 2010.0, sl: 1985.0, ticket: 2),
+        ],
+        tickInfoForSymbol: (_) => (tickValue: 1.0, tickSize: 0.01),
+      ).single;
+      // Leg 1: |2000-1990|/0.01 * 1 * 1.0 = 1000
+      // Leg 2: |2010-1985|/0.01 * 1 * 2.0 = 5000
+      expect(side.riskToSlUsd, closeTo(6000.0, 1e-6));
+    });
+
+    test('only sums legs that actually carry that stop', () {
+      final side = averagesBySymbolAndSide(
+        [
+          leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0, tp: 2020.0, ticket: 1),
+          leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2010.0, ticket: 2),
+        ],
+        tickInfoForSymbol: (_) => (tickValue: 1.0, tickSize: 0.01),
+      ).single;
+      expect(side.riskToSlUsd, isNull, reason: 'no leg on this side has an SL at all');
+      expect(side.profitToTpUsd, closeTo(2000.0, 1e-6));
+    });
+  });
+
   test('counts legs the EA under-reported so the UI can say the average is partial', () {
     // An older EA build sends no volume/openPrice. Those legs still carry
     // real P&L, so they are counted in the money but cannot enter the price
