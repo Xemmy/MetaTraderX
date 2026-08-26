@@ -75,6 +75,16 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   bool _autoRecenter = false;
   bool _trailingStop = false;
 
+  /// Off by default: the Scalp Grid preset otherwise armed Grid Cycle
+  /// silently as a side effect of a button whose label only promises the
+  /// ladder shape, which read to a trader who never asked for auto-close/
+  /// re-arm as "my grid closed itself for no reason". With this off, the
+  /// preset fills the ladder/SL exactly as before but explicitly clears the
+  /// Grid Cycle fields (never leaves a stale armed value behind from a
+  /// previous tap); switching it on is what makes the preset seed Target %/
+  /// Give-back arm %/Give-back %/Cycles from the category's saved shape.
+  bool _armGridCycleOnPreset = false;
+
   /// Broker spelling chosen in the symbol picker (Dynamic Symbol
   /// Synchronization). Seeded from the EA's own attached chart symbol, which
   /// is by definition a name this broker uses.
@@ -155,9 +165,20 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   double? get _tp1 => double.tryParse(_tp1Controller.text.trim());
   double? get _tp2 => double.tryParse(_tp2Controller.text.trim());
   double? get _tp3 => double.tryParse(_tp3Controller.text.trim());
-  double? get _gridTpPercent => double.tryParse(_gridTpPercentController.text.trim());
-  double? get _gridTrailArmPercent => double.tryParse(_gridTrailArmPercentController.text.trim());
-  double? get _gridTrailGiveBackPercent => double.tryParse(_gridTrailGiveBackPercentController.text.trim());
+  // 0 reads as "off" here, same as blank -- typing 0 to disarm a field one
+  // never meant to set is the natural move, and treating it as a validation
+  // error instead just blocked the whole deploy over what was already the
+  // trader's intent.
+  double? get _gridTpPercent => _offAsNull(double.tryParse(_gridTpPercentController.text.trim()));
+  double? get _gridTrailArmPercent => _offAsNull(double.tryParse(_gridTrailArmPercentController.text.trim()));
+  double? get _gridTrailGiveBackPercent => _offAsNull(double.tryParse(_gridTrailGiveBackPercentController.text.trim()));
+  double? _offAsNull(double? value) => (value == null || value == 0) ? null : value;
+
+  /// Whether Grid Cycle will actually be armed if deployed right now, from
+  /// whatever is currently in the fields -- typed by hand or seeded by the
+  /// preset. Drives both the "Grid Cycle (optional)" section's ARMED badge
+  /// and [_onDeployPressed]'s decision to send `cycles` at all.
+  bool get _hasCycleExit => _gridTpPercent != null || (_gridTrailArmPercent != null && _gridTrailGiveBackPercent != null);
 
   /// Live tick-value/tick-size/volume specs for the typed symbol.
   /// Multi-Symbol Price Streaming: reads [AccountSnapshot.symbolInfoForSymbol]
@@ -268,15 +289,37 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     _tp1Controller.clear();
     _tp2Controller.clear();
     _tp3Controller.clear();
-    _gridTpPercentController.text = config.tpPercent.toString();
-    _gridTrailArmPercentController.text = config.trailArmPercent.toString();
-    _gridTrailGiveBackPercentController.text = config.trailGiveBackPercent.toStringAsFixed(0);
-    // The controllers' listeners rebuild for their own fields; these two are
-    // plain state, so they need the explicit setState.
-    setState(() {
-      _gridCycles = 3;
-      _autoRecenter = true;
-    });
+    if (_armGridCycleOnPreset) {
+      _gridTpPercentController.text = config.tpPercent.toString();
+      _gridTrailArmPercentController.text = config.trailArmPercent.toString();
+      _gridTrailGiveBackPercentController.text = config.trailGiveBackPercent.toStringAsFixed(0);
+      setState(() => _gridCycles = 3);
+      final targetMoney = _targetMoneyEstimate(ref.read(dashboardProvider).balance);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Grid Cycle armed: target ${config.tpPercent}% of balance'
+              '${targetMoney != null ? ' (~\$${targetMoney.toStringAsFixed(2)})' : ''}, '
+              'give-back ${config.trailArmPercent}% / ${config.trailGiveBackPercent.toStringAsFixed(0)}%, '
+              '3 cycles. Clear the Grid Cycle fields below to turn it off.',
+            ),
+            duration: const Duration(seconds: 6),
+          ),
+        );
+    } else {
+      // Off by default: leave Grid Cycle exactly as it was (or, if a
+      // previous preset tap with the switch on left it armed, clear it back
+      // to off) rather than silently carrying a stale armed value forward.
+      _gridTpPercentController.clear();
+      _gridTrailArmPercentController.clear();
+      _gridTrailGiveBackPercentController.clear();
+      setState(() => _gridCycles = 1);
+    }
+    // The controllers' listeners rebuild for their own fields; this one is
+    // plain state, so it needs the explicit setState.
+    setState(() => _autoRecenter = true);
   }
 
   /// Sets Range Start/Range End from the current mid-price, extending
@@ -458,6 +501,30 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               onEditPreset: () =>
                   showGridPresetEditor(context, initialCategory: _presetCategory() ?? SymbolCategory.all),
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Row(
+                children: [
+                  const Flexible(child: Text('Arm Grid Cycle from preset')),
+                  const FeatureInfoIcon(
+                    title: 'Arm Grid Cycle from preset',
+                    explanation:
+                        'Off by default, so tapping the Scalp Grid preset only fills the ladder shape '
+                        '(range, levels, outer SL) and leaves Grid Cycle exactly as it was -- it never '
+                        'arms auto-close/re-arm on its own. Turn this on before tapping the preset to '
+                        'also seed Target %, Give-back arm %/%, and Cycles from the saved per-symbol '
+                        'shape (tap the gear to see or edit those numbers). You will still see a banner '
+                        'confirming exactly what got armed.',
+                    example: 'Switch off: preset fills the ladder only, Grid Cycle stays blank/off. '
+                        'Switch on: preset additionally sets Target 0.25%, Give-back 0.15%/40%, 3 cycles '
+                        'for a gold-category symbol.',
+                  ),
+                ],
+              ),
+              value: _armGridCycleOnPreset,
+              onChanged: (value) => setState(() => _armGridCycleOnPreset = value),
+            ),
             const SizedBox(height: 16),
             Row(
               children: [
@@ -603,6 +670,23 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
             Row(
               children: [
                 Text('Grid Cycle (optional)', style: Theme.of(context).textTheme.titleMedium),
+                if (_hasCycleExit) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.errorContainer,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      'ARMED',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: Theme.of(context).colorScheme.onErrorContainer,
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ),
+                ],
                 const FeatureInfoIcon(
                   title: 'Grid Cycle',
                   explanation:
@@ -792,13 +876,15 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     return null;
   }
 
-  /// Blank is valid for every Grid Cycle field -- that's how each of them is
-  /// individually switched off. Bounds mirror deployStrategyX.schema.ts so a
-  /// value that would be rejected at the bridge is caught here first.
+  /// Blank OR 0 is valid for every Grid Cycle field -- either is how each of
+  /// them is individually switched off (typing 0 to turn a field off is at
+  /// least as natural as clearing it, so it must not read as an error).
+  /// Bounds mirror deployStrategyX.schema.ts so a value that would be
+  /// rejected at the bridge is caught here first.
   String? _validateOptionalPercent(String? value, String label, {required double max}) {
     if (value == null || value.trim().isEmpty) return null;
     final parsed = double.tryParse(value.trim());
-    if (parsed == null || parsed <= 0) return '$label must be a positive number';
+    if (parsed == null || parsed < 0) return '$label must be a positive number';
     if (parsed > max) return 'Must be at most $max%';
     return null;
   }
@@ -814,7 +900,8 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       return hasArm ? 'Required when Give-back arm % is set' : null;
     }
     final parsed = double.tryParse(value.trim());
-    if (parsed == null || parsed <= 0) return 'Give-back % must be a positive number';
+    if (parsed == null || parsed < 0) return 'Give-back % must be a positive number';
+    if (parsed == 0) return hasArm ? 'Required when Give-back arm % is set' : null;
     if (parsed >= 100) return 'Must be under 100%';
     if (!hasArm) return 'Set Give-back arm % too, or this never fires';
     return null;
@@ -860,8 +947,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     // more than one cycle with neither exit set could never bank one, so it
     // would just sit there -- treat that as "one-shot" rather than sending a
     // count the EA can't act on.
-    final hasCycleExit = gridTpPercent != null || (gridTrailArmPercent != null && gridTrailGiveBackPercent != null);
-    final gridCycles = hasCycleExit && _gridCycles > 1 ? _gridCycles : null;
+    final gridCycles = _hasCycleExit && _gridCycles > 1 ? _gridCycles : null;
 
     final confirmed = await _showConfirmationDialog(
       context,
