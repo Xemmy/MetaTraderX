@@ -14,6 +14,35 @@ fail **silently** when you forget them.
 Your job is to land every touch point for the direction the message actually
 travels, then prove it with the repo's own checks.
 
+## Step 0: check whether the wire already carries it
+
+Do this before anything else. The most expensive outcome of a checklist is
+following it correctly for a change that never needed making — you end up with
+a second channel carrying data the first one already delivers, and now two
+places can disagree.
+
+```bash
+python3 .claude/skills/wire-command/scripts/check_wiring.py --carries spreadPoints
+```
+
+It reports which existing payloads already carry the field (and whether they
+are EA->app broadcasts), which files in the app already read it, and every
+envelope type the EA currently emits. Exit 0 means nothing carries it yet and
+you should continue; exit 1 means something already does, and you should stop.
+
+A real case this skill got wrong before the check existed: *"make the EA
+broadcast the live spread for each subscribed symbol."* It reads like a new
+broadcast, and the checklist below will happily build one. But
+`TickPayload.spreadPoints` (`types.ts`) already exists, `SendTickUpdate(symbol,
+bid, ask, spreadPoints)` already fires on the chart tick, on subscribe, and on
+every quote change, and `command_bar_screen.dart` already renders
+`Spread: ${tick.spreadPoints}`. The correct change was app-side only — nothing
+to add to the protocol at all.
+
+So: if the data already flows, stop here and work in the app. Only when nothing
+on the wire carries it do you continue to Step 1. Say in your summary which of
+the two it was, so the reader knows the question was asked.
+
 ## Step 1: classify the direction first
 
 Everything downstream depends on this, and getting it wrong produces code

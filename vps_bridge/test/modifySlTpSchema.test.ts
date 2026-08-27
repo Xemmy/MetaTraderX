@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { validateEnvelopeShape, validatePayloadForType } from "../src/schemas/validator";
+import { forwardedToEa } from "../src/relay";
 
 const ok = (payload: Record<string, unknown>) => validatePayloadForType("MODIFY_SL_TP", payload).valid;
 
@@ -14,6 +15,12 @@ describe("MODIFY_SL_TP", () => {
         payload: { ticket: 7001, sl: 1900 },
       }).valid,
     ).toBe(true);
+  });
+
+  it("is actually forwarded to the EA", () => {
+    // A MessageType can be added, validated, and still silently dropped if
+    // it never reaches forwardedToEa -- tsc cannot catch that.
+    expect(forwardedToEa).toContain("MODIFY_SL_TP");
   });
 
   it("requires at least one of sl/tp/slPips/tpPips", () => {

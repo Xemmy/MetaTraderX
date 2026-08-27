@@ -216,9 +216,64 @@ def audit_all() -> bool:
     return not problems
 
 
+def suggest_carriers(field: str) -> bool:
+    """Step 0: is this data already on the wire?
+
+    Adding a second channel for something an existing payload already carries
+    is worse than doing nothing -- two sources that can disagree. Returns True
+    when nothing already carries it (i.e. it is safe to add a new type).
+    """
+    text = read(TYPES_TS)
+    needle = re.compile(rf"\b{re.escape(field)}\b")
+
+    carriers: list[tuple[str, str]] = []
+    for m in re.finditer(r"export interface (\w+)\s*\{", text):
+        name = m.group(1)
+        body = block(text[m.start():], r"\{", "\n}")
+        if needle.search(body):
+            direction = ("EA->app broadcast" if "EA->bridge->app only" in text[max(0, m.start() - 700):m.start()]
+                         else "inbound/other")
+            carriers.append((name, direction))
+
+    senders = sorted(set(
+        s for p in list(EA_DIR.glob("*.mq5")) + list(EA_DIR.glob("*.mqh"))
+        for s in re.findall(r'BuildEnvelope\(\s*"([A-Z][A-Z0-9_]*)"', read(p))))
+
+    app_hits = []
+    app_lib = ROOT / "android_app/lib"
+    if app_lib.exists():
+        for p in app_lib.rglob("*.dart"):
+            if needle.search(read(p)):
+                app_hits.append(str(p.relative_to(ROOT)))
+
+    print(f"\nStep 0 -- is `{field}` already on the wire?\n")
+    if carriers:
+        print("  ALREADY CARRIED BY:")
+        for name, direction in carriers:
+            print(f"    types.ts  {name}  ({direction})")
+    else:
+        print("  No existing payload in types.ts carries this field.")
+
+    if app_hits:
+        print(f"\n  App already references it in {len(app_hits)} file(s):")
+        for h in app_hits[:6]:
+            print(f"    {h}")
+
+    print(f"\n  EA currently emits {len(senders)} envelope type(s): {', '.join(senders)}")
+
+    if carriers:
+        print("\n  => An existing payload already delivers this. Prefer an app-side change;\n"
+              "     adding a second channel creates two sources that can disagree.\n")
+        return False
+    print("\n  => Nothing carries it yet. Continue to Step 1 (classify the direction).\n")
+    return True
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("wire_type", nargs="?", help="e.g. SCALE_OUT")
+    ap.add_argument("--carries", metavar="FIELD",
+                    help="Step 0: report which existing payloads already carry FIELD")
     ap.add_argument("--kind", choices=("command", "broadcast", "request"), default="command",
                     help="direction of travel (default: command)")
     ap.add_argument("--all", action="store_true", help="audit every existing type for drift")
@@ -227,10 +282,12 @@ def main() -> int:
     if not TYPES_TS.exists():
         print(f"error: cannot find the repo at {ROOT} (looked for {TYPES_TS})", file=sys.stderr)
         return 2
+    if args.carries:
+        return 0 if suggest_carriers(args.carries) else 1
     if args.all:
         return 0 if audit_all() else 1
     if not args.wire_type:
-        ap.error("give a wire type, or --all")
+        ap.error("give a wire type, --carries FIELD, or --all")
     return 0 if report(args.wire_type.upper(), args.kind) else 1
 
 
