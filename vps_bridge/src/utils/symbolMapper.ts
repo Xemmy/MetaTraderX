@@ -355,6 +355,11 @@ export const SYMBOL_BEARING_TYPES = new Set([
   // "no data for XAUUSD yet".
   "GET_REGIME_SNAPSHOT",
   "GET_STRUCTURE_SNAPSHOT",
+  // Same reasoning as the two immediately above: the trade journal
+  // (persistence/tradeJournal.ts) stores entries under whatever symbol the
+  // EA itself reported in BASKET_STATUS -- the broker's own spelling -- so
+  // an unresolved canonical filter would silently match nothing.
+  "GET_TRADE_HISTORY",
 ]);
 
 /**

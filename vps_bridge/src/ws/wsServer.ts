@@ -22,6 +22,9 @@ import type {
   ExecuteOrderPayload,
   GetRegimeSnapshotPayload,
   GetStructureSnapshotPayload,
+  GetTradeHistoryPayload,
+  TradeHistoryEntryPayload,
+  TradeHistoryPayload,
   MtfPoi,
   MtfStructurePayload,
   MarketRegimePayload,
@@ -62,6 +65,7 @@ import {
   checkMarketRegimeForGrid,
   DailyRealizedLossTracker,
 } from "../risk/gridRiskGuard";
+import { TradeJournal, type TradeJournalEntry } from "../persistence/tradeJournal";
 import { checkMarketRegimeForTrend } from "../risk/trendRiskGuard";
 import { checkGridModifyRisk, type GridLeg } from "../risk/gridModifyRiskGuard";
 import { checkSlippage, pipSizeFromDigits } from "../risk/slippageGuard";
@@ -400,6 +404,9 @@ export class WsRelayServer {
   /** Rolling 24h realized-loss ledger backing the daily-loss cap guard (see checkDailyLossLimit). */
   private readonly dailyLossTracker = new DailyRealizedLossTracker();
 
+  /** vps_bridge's one durable log -- see persistence/tradeJournal.ts's header comment. */
+  private readonly tradeJournal = new TradeJournal();
+
   /** High-Frequency Risk Guard: per-account consecutive-loss tracker for STRATEGY_Z_VWAP (see risk/zVwapRiskGuard.ts). */
   private readonly zVwapLossGuard = new ZVwapConsecutiveLossGuard();
 
@@ -626,6 +633,32 @@ export class WsRelayServer {
         // High-Frequency Risk Guard: a no-op for any orderId that isn't a
         // registered STRATEGY_Z_VWAP deploy (see zVwapLossGuard.registerDeploy).
         if (update.orderId) this.zVwapLossGuard.recordTradeClosed(update.orderId, netProfit);
+      }
+      // Trade journal (persistence/tradeJournal.ts): records both halves of
+      // a round-trip, unlike the daily-loss tracker above which only cares
+      // about realized losses on CLOSED. TradeUpdatePayload carries no
+      // `symbol` -- resolved from the last cached BASKET_STATUS positions
+      // snapshot instead (same asRecord narrowing broadcastSymbolExposure
+      // already uses on that array).
+      if (update?.ticket !== undefined && (update.status === "FILLED" || update.status === "CLOSED")) {
+        const netRealizedPnl =
+          update.status === "CLOSED" ? (update.profit ?? 0) + (update.commission ?? 0) + (update.swap ?? 0) : undefined;
+        const entry: TradeJournalEntry = {
+          accountId,
+          ticket: update.ticket,
+          orderId: update.orderId ?? "",
+          symbol: this.resolveSymbolForTicket(accountId, update.ticket),
+          status: update.status,
+          price: update.price,
+          volume: update.volume,
+          profit: update.profit,
+          commission: update.commission,
+          swap: update.swap,
+          netRealizedPnl,
+          timestamp: update.timestamp ?? Date.now(),
+          tranche: update.tranche,
+        };
+        this.tradeJournal.record(accountId, entry);
       }
     } else if ((type as string) === "EMERGENCY_HALT") {
       // Phase RISK: the EA's local hard equity kill-switch tripped. Cached
@@ -924,6 +957,25 @@ export class WsRelayServer {
     this.sendToEntitledClients(accountId, message);
   }
 
+  /**
+   * TradeUpdatePayload carries no `symbol` field -- this is the only place
+   * one can be recovered, by matching `ticket` against the last cached
+   * BASKET_STATUS positions snapshot ([lastBasketPositionsByAccount]).
+   * Returns "UNKNOWN" (never guessed, never dropped) when the ticket wasn't
+   * seen in that snapshot -- e.g. a position opened and closed within the
+   * same InpBasketStatusIntervalSec window, or a bridge restart mid-position.
+   */
+  private resolveSymbolForTicket(accountId: string, ticket: number): string {
+    const positions = this.lastBasketPositionsByAccount.get(accountId) ?? [];
+    for (const raw of positions) {
+      const candidate = asRecord(raw);
+      if (candidate?.ticket === ticket && typeof candidate.symbol === "string") {
+        return candidate.symbol;
+      }
+    }
+    return "UNKNOWN";
+  }
+
   private handleConnection(socket: WebSocket, request: AuthenticatedRequest): void {
     const id = randomUUID();
     const deviceId = request.deviceId ?? "unknown";
@@ -1120,6 +1172,24 @@ export class WsRelayServer {
     // seen, so it falls through to relay.ts and reaches the EA.
     if (type === "GET_STRUCTURE_SNAPSHOT") {
       this.sendStructureSnapshot(socket, clientId, envelope.payload as GetStructureSnapshotPayload, accountId);
+      return;
+    }
+
+    // Trade journal (persistence/tradeJournal.ts): same stance as
+    // GET_REGIME_SNAPSHOT/GET_STRUCTURE_SNAPSHOT above -- answered directly
+    // out of that account's own journal file, before the risk guards below
+    // since it places nothing, reply-instead-of-ACK so it doesn't pop an
+    // order toast. Placed after the withResolvedSymbol call above (not
+    // alongside GET_AVAILABLE_SYMBOLS, which has no `symbol` field to
+    // resolve): its optional `symbol` filter is app-facing canonical
+    // (e.g. "XAUUSD"), while journal entries are stored under whatever the
+    // EA itself reported in BASKET_STATUS -- the broker's own spelling
+    // (e.g. "XAUUSDm" on Exness) -- so the filter must go through the same
+    // canonical-to-broker resolution every other symbol-bearing type does,
+    // or it would silently match nothing on a suffixed-symbol broker. See
+    // symbolMapper.ts's SYMBOL_BEARING_TYPES.
+    if (type === "GET_TRADE_HISTORY") {
+      this.sendTradeHistory(socket, clientId, accountId, envelope.payload as Partial<GetTradeHistoryPayload> | undefined);
       return;
     }
 
@@ -1851,6 +1921,47 @@ export class WsRelayServer {
     // EA's own on-connect export never made it. The reply above already
     // went out unsynced -- this doesn't block or amend it.
     if (!payload.synced) this.symbolRefreshRequester?.(resolvedAccountId);
+  }
+
+  /**
+   * Builds and sends the one-shot TRADE_HISTORY reply to a
+   * GET_TRADE_HISTORY, read straight from that account's own journal file
+   * (persistence/tradeJournal.ts). Point-to-point to the asking socket only,
+   * same reasoning as [sendAvailableSymbols]: a trade history is one
+   * account's own, not something to broadcast to every connected client.
+   *
+   * An omitted `accountId` resolves the same way every other guard/read in
+   * this file does ([resolveGuardAccountId]) -- the single connected
+   * terminal when there is exactly one, undefined (and therefore an empty
+   * history) otherwise. There is no "give me every account's history"
+   * mode -- same one-account-at-a-time shape as GET_REGIME_SNAPSHOT.
+   */
+  private sendTradeHistory(
+    socket: WebSocket,
+    clientId: string,
+    accountId: string | undefined,
+    filter: Partial<GetTradeHistoryPayload> | undefined
+  ): void {
+    const resolvedAccountId = this.resolveGuardAccountId(accountId);
+    const entries: TradeHistoryEntryPayload[] = resolvedAccountId
+      ? this.tradeJournal.read(resolvedAccountId, {
+          symbol: filter?.symbol,
+          since: filter?.since,
+          limit: filter?.limit,
+        })
+      : [];
+
+    const responsePayload: TradeHistoryPayload = {
+      accountId: resolvedAccountId ?? "",
+      entries,
+    };
+
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(
+        JSON.stringify({ type: "TRADE_HISTORY", accountId: resolvedAccountId, payload: responsePayload, timestamp: Date.now() })
+      );
+    }
+    logger.debug("Answered GET_TRADE_HISTORY", { clientId, accountId: resolvedAccountId, count: entries.length });
   }
 
   /**

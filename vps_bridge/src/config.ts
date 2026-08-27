@@ -65,7 +65,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "0.7.0";
+export const BRIDGE_VERSION = "0.8.0";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
@@ -249,5 +249,15 @@ export const config = {
     // (checkNewsRateLimit) so a burst of GET_NEWS calls can't starve the
     // assistant's or trade-text's budget or vice versa.
     maxRequestsPerMinutePerConnection: Number(process.env.NEWS_MAX_REQUESTS_PER_MINUTE ?? 12),
+  },
+  tradeJournal: {
+    // Deliberate, narrowly-scoped exception to this bridge otherwise being
+    // purely in-memory (see risk/gridRiskGuard.ts's DailyRealizedLossTracker
+    // doc comment) -- one durable append-only log of fills/closes, nothing
+    // else. Off switch included for anyone who doesn't want the disk writes;
+    // the bridge behaves exactly as it did before this feature existed when
+    // disabled.
+    enabled: (process.env.TRADE_JOURNAL_ENABLED ?? "true") !== "false",
+    dir: path.resolve(process.env.TRADE_JOURNAL_DIR ?? "./data"),
   },
 } as const;

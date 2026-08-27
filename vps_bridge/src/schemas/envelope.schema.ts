@@ -49,6 +49,7 @@ export const envelopeSchema = {
         "Q_ASSISTANT",
         "PARSE_TRADE_TEXT",
         "GET_NEWS",
+        "GET_TRADE_HISTORY",
         "PING",
       ],
     },

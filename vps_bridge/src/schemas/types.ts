@@ -40,6 +40,7 @@ export type MessageType =
   | "Q_ASSISTANT"
   | "PARSE_TRADE_TEXT"
   | "GET_NEWS"
+  | "GET_TRADE_HISTORY"
   | "PING";
 
 /**
@@ -1884,4 +1885,47 @@ export interface NewsFeedPayload {
   available: boolean;
   events: CalendarEventPayload[];
   headlines: HeadlinePayload[];
+}
+
+/**
+ * Trade journal request (persistence/tradeJournal.ts). App->bridge only,
+ * answered by the bridge itself out of its own append-only journal file for
+ * this account -- never forwarded to the EA (relay.ts's forwardedToEa omits
+ * it), same "bridge-native read" shape as GetAvailableSymbolsPayload/
+ * GetNewsPayload above. Unlike those two, this one IS account-scoped (each
+ * account's history lives in its own file), so all three fields are
+ * optional filters rather than genuinely empty.
+ */
+export interface GetTradeHistoryPayload {
+  symbol?: string;
+  since?: number;
+  limit?: number;
+}
+
+/** One journaled fill/close -- a direct superset of TradeUpdatePayload plus the `symbol` the bridge resolved for it (see wsServer.ts's resolveSymbolForTicket) and the `accountId` it belongs to. */
+export interface TradeHistoryEntryPayload {
+  accountId: string;
+  ticket: number;
+  orderId: string;
+  symbol: string;
+  status: "FILLED" | "CLOSED";
+  price?: number;
+  volume?: number;
+  profit?: number;
+  commission?: number;
+  swap?: number;
+  netRealizedPnl?: number;
+  timestamp: number;
+  tranche?: string;
+}
+
+/**
+ * Bridge->app reply to GET_TRADE_HISTORY. Sent point-to-point to the
+ * requesting socket only, same as AvailableSymbolsPayload/NewsFeedPayload --
+ * each client may be asking about a different account's history. Entries
+ * are newest-first (persistence/tradeJournal.ts's TradeJournal.read).
+ */
+export interface TradeHistoryPayload {
+  accountId: string;
+  entries: TradeHistoryEntryPayload[];
 }

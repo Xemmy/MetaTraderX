@@ -41,6 +41,7 @@ import { subscribeSymbolsSchema } from "./subscribeSymbols.schema";
 import { qAssistantSchema } from "./qAssistant.schema";
 import { parseTradeTextSchema } from "./parseTradeText.schema";
 import { getNewsSchema } from "./getNews.schema";
+import { getTradeHistorySchema } from "./getTradeHistory.schema";
 import { pingSchema } from "./ping.schema";
 import type { MessageType } from "./types";
 
@@ -97,6 +98,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   Q_ASSISTANT: ajv.compile(qAssistantSchema),
   PARSE_TRADE_TEXT: ajv.compile(parseTradeTextSchema),
   GET_NEWS: ajv.compile(getNewsSchema),
+  GET_TRADE_HISTORY: ajv.compile(getTradeHistorySchema),
   PING: ajv.compile(pingSchema),
 };
 

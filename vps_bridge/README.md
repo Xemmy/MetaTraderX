@@ -121,6 +121,27 @@ to override the default location):
 - **Status file** (supervisor → EA, read-back only): `{"state": "RUNNING" | "STOPPED" | "RESTARTING", "lastCommand": string | null, "asOf": number}`,
   which the panel polls to show the bridge's last-known state on-chart.
 
+## Trade Journal
+
+`vps_bridge` is otherwise fully in-memory (`risk/gridRiskGuard.ts`'s `DailyRealizedLossTracker`
+documents that as a deliberate stance — a restart resets its window on purpose). The trade journal
+(`src/persistence/tradeJournal.ts`) is one narrow, conscious exception: an append-only log of every
+`TRADE_UPDATE` fill/close, one line of JSON per event, per account, at
+`<TRADE_JOURNAL_DIR>/<accountId>.jsonl`. No database dependency — this project has none today and a
+Windows-only deploy script with no guaranteed native build toolchain, so a plain append-only file
+avoids risking `npm install` on a fresh box.
+
+`TradeUpdatePayload` carries no `symbol` field; the bridge resolves it itself from the last cached
+`BASKET_STATUS` positions snapshot before writing (`"UNKNOWN"`, never guessed, if the ticket wasn't
+seen there yet). Query it from the app with `GET_TRADE_HISTORY` (optional `symbol`/`since`/`limit`
+filters, answered directly by the bridge, never forwarded to the EA) — `symbol`, if given, is
+resolved from the app's canonical id to this account's broker-native spelling first, the same as
+`GET_REGIME_SNAPSHOT`/`GET_STRUCTURE_SNAPSHOT` (`utils/symbolMapper.ts`'s `SYMBOL_BEARING_TYPES`),
+since journal entries are stored under whatever the EA itself reported.
+
+Set `TRADE_JOURNAL_ENABLED=false` to disable entirely and get the original fully-in-memory bridge
+back. The journal file grows unbounded — no rotation yet; add one if it's ever actually needed.
+
 ## Testing
 
 ```bash
