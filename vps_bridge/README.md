@@ -142,6 +142,22 @@ since journal entries are stored under whatever the EA itself reported.
 Set `TRADE_JOURNAL_ENABLED=false` to disable entirely and get the original fully-in-memory bridge
 back. The journal file grows unbounded — no rotation yet; add one if it's ever actually needed.
 
+## Critical-Event Notifier
+
+`android_app`'s own alert rules (price/trend/P&L) only evaluate while the app is running or inside
+its background keep-alive window — an overnight event can be missed entirely.
+`notifications/criticalEventNotifier.ts` is a cheap, narrow, bridge-side partial mitigation: it pages
+the trader directly (Telegram and/or Discord) on the two events worth knowing about even with the
+phone off — `EMERGENCY_HALT` (the kill-switch actually tripping) and an MT5 terminal disconnecting.
+Deliberately **not** wired to every risk-guard rejection, which happens routinely during normal
+trading and would just be noise.
+
+Off by default — set `TELEGRAM_BOT_TOKEN`+`TELEGRAM_CHAT_ID` and/or `DISCORD_WEBHOOK_URL` to enable
+either or both channels. Each `(accountId, event kind)` pair is suppressed for
+`CRITICAL_EVENT_DEDUPE_WINDOW_MS` (default 60s) after firing, so a flapping connection can't spam the
+channel. A send failure is logged and swallowed — a notification channel being unreachable never
+affects trading logic.
+
 ## Testing
 
 ```bash

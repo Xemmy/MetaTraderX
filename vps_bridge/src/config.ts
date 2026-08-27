@@ -65,7 +65,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "0.8.0";
+export const BRIDGE_VERSION = "0.9.0";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
@@ -249,6 +249,22 @@ export const config = {
     // (checkNewsRateLimit) so a burst of GET_NEWS calls can't starve the
     // assistant's or trade-text's budget or vice versa.
     maxRequestsPerMinutePerConnection: Number(process.env.NEWS_MAX_REQUESTS_PER_MINUTE ?? 12),
+  },
+  criticalEventNotifier: {
+    // Off by default -- both unset means the notifier is a no-op, same
+    // "additive, nothing to configure to keep today's behavior" convention
+    // as the assistant/news sections above. Either channel works; both may
+    // be set to notify on both.
+    telegramBotToken: process.env.TELEGRAM_BOT_TOKEN,
+    telegramChatId: process.env.TELEGRAM_CHAT_ID,
+    discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL,
+    // How long one (accountId, kind) pair is suppressed after firing, so a
+    // flapping connection or a kill-switch that trips repeatedly in one
+    // session can't spam the channel -- the same alert-storm concern
+    // android_app's own alert rules already guard against with edge-
+    // triggering and cooldowns.
+    dedupeWindowMs: Number(process.env.CRITICAL_EVENT_DEDUPE_WINDOW_MS ?? 60_000),
+    requestTimeoutMs: Number(process.env.CRITICAL_EVENT_TIMEOUT_MS ?? 10_000),
   },
   tradeJournal: {
     // Deliberate, narrowly-scoped exception to this bridge otherwise being

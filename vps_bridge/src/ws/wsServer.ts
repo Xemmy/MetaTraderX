@@ -19,6 +19,7 @@ import type {
   DeployStrategyTrendPayload,
   DeployStrategyXPayload,
   DeployStrategyZVwapPayload,
+  EmergencyHaltPayload,
   ExecuteOrderPayload,
   GetRegimeSnapshotPayload,
   GetStructureSnapshotPayload,
@@ -66,6 +67,7 @@ import {
   DailyRealizedLossTracker,
 } from "../risk/gridRiskGuard";
 import { TradeJournal, type TradeJournalEntry } from "../persistence/tradeJournal";
+import { criticalEventNotifier, buildEmergencyHaltMessage } from "../notifications/criticalEventNotifier";
 import { checkMarketRegimeForTrend } from "../risk/trendRiskGuard";
 import { checkGridModifyRisk, type GridLeg } from "../risk/gridModifyRiskGuard";
 import { checkSlippage, pipSizeFromDigits } from "../risk/slippageGuard";
@@ -665,6 +667,18 @@ export class WsRelayServer {
       // and replayed to new clients same as ACCOUNT_INFO -- see
       // EmergencyHaltPayload's doc comment in schemas/types.ts.
       this.lastEmergencyHaltByAccount.set(accountId, payload);
+      // Critical-event notifier (notifications/criticalEventNotifier.ts):
+      // the one event worth paging the trader for even if the app is
+      // closed. Fire-and-forget -- a notification failure must never affect
+      // the halt itself, which has already happened on the EA side.
+      {
+        const halt = payload as Partial<EmergencyHaltPayload> | undefined;
+        void criticalEventNotifier.notify({
+          kind: "EMERGENCY_HALT",
+          accountId,
+          message: buildEmergencyHaltMessage(accountId, halt?.equity ?? 0, halt?.drawdownPercent ?? 0),
+        });
+      }
     } else if ((type as string) === "SAFETY_LOCKOUT_CLEARED") {
       // The EA confirming it unlatched its equity kill-switch, in response
       // to a RESET_SAFETY_LOCKOUT. Dropping the cached halt here is the

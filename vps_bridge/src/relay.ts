@@ -3,6 +3,7 @@ import type { TcpBridgeServer } from "./tcp/tcpBridge";
 import { createLogger } from "./logger";
 import type { MessageType } from "./schemas/types";
 import { symbolCatalog, withResolvedSymbol } from "./utils/symbolMapper";
+import { criticalEventNotifier, buildTerminalDisconnectedMessage } from "./notifications/criticalEventNotifier";
 
 const logger = createLogger("relay");
 
@@ -197,6 +198,14 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
     // process, so a terminal that comes back has reverted to its compiled
     // inputs and the cached frame would report overrides no longer in force.
     wsServer.clearEaConfig(accountId);
+    // Critical-event notifier (notifications/criticalEventNotifier.ts):
+    // worth paging for even if the app is closed. Fire-and-forget, same
+    // reasoning as the EMERGENCY_HALT notification in wsServer.ts.
+    void criticalEventNotifier.notify({
+      kind: "TERMINAL_DISCONNECTED",
+      accountId,
+      message: buildTerminalDisconnectedMessage(accountId),
+    });
   });
 }
 
