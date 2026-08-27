@@ -174,7 +174,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "2.05"
+#property version   "2.06"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
@@ -186,6 +186,7 @@
 #include "ProfitCycle.mqh"
 #include "MarketRegimeAnalyzer.mqh"
 #include "MtfStructureAnalyzer.mqh"
+#include "ControlPanel.mqh"
 
 //--- inputs -----------------------------------------------------------------
 input group "=== Bridge Connection ==="
@@ -987,11 +988,21 @@ int OnInit()
 
    EventSetMillisecondTimer(MathMax(InpSocketPollMs, 10));
 
+   // EA Control Panel (ControlPanel.mqh): on-chart buttons for a manual
+   // safety-lockout reset and bridge stop/restart. Skipped in Strategy
+   // Tester -- a MessageBox would block a backtest on a modal no one is
+   // present to click, and there is no live bridge process to control.
+   if(!IsTesterMode())
+      InitControlPanel();
+
    return(INIT_SUCCEEDED);
 }
 
 void OnDeinit(const int reason)
 {
+   if(!IsTesterMode())
+      DeinitControlPanel();
+
    // Captures the exact latest grid ladder/cycle state before this restart --
    // a clean shutdown (recompile/remove/terminal close) always fires this, so
    // this is the save that actually matters; the periodic OnTimer save below
@@ -1171,6 +1182,12 @@ void OnTimer()
       // entirely once no grids are deployed.
       if(!IsTesterMode() && ArraySize(g_gridDeploys) > 0)
          PersistGridState();
+
+      // EA Control Panel (ControlPanel.mqh): refresh the on-chart bridge
+      // status readout from the supervisor's status file. A display poll,
+      // not a trading input -- this cadence is plenty.
+      if(!IsTesterMode())
+         UpdateControlPanelStatus();
    }
 
    if(now - g_lastBasketStatusTick >= (uint)(InpBasketStatusIntervalSec * 1000))
@@ -1192,6 +1209,16 @@ void OnTimer()
       g_lastAccountInfoTick = now;
       SendAccountInfo();
    }
+}
+
+//+------------------------------------------------------------------+
+//| EA Control Panel button clicks (ControlPanel.mqh). Not reached in |
+//| Strategy Tester -- the panel is never created there.               |
+//+------------------------------------------------------------------+
+void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
+{
+   if(id == CHARTEVENT_OBJECT_CLICK)
+      HandleControlPanelClick(sparam);
 }
 
 //+------------------------------------------------------------------+

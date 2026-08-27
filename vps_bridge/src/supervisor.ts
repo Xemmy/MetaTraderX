@@ -1,0 +1,198 @@
+import { spawn, ChildProcess } from "child_process";
+import * as fs from "fs";
+import * as path from "path";
+import { createLogger } from "./logger";
+
+const logger = createLogger("supervisor");
+
+const POLL_INTERVAL_MS = 2000;
+const KILL_GRACE_MS = 3000;
+
+export type BridgeControlCommand = "RESTART" | "STOP" | "START";
+
+export interface ControlFilePayload {
+  command: BridgeControlCommand;
+  requestId: string;
+  requestedAt: number;
+}
+
+export type BridgeState = "RUNNING" | "STOPPED" | "RESTARTING";
+
+/**
+ * Thin process supervisor for vps_bridge, driven by mt5_ea's on-chart
+ * Control Panel (see mt5_ea/ControlPanel.mqh).
+ *
+ * mt5_ea and vps_bridge run as two separate OS processes on the same VPS
+ * (the EA talks to the bridge over 127.0.0.1:5555). MQL5 has no supported
+ * way to control another process directly -- that would require DLL
+ * imports, which this codebase deliberately has none of -- so the Control
+ * Panel instead writes a small JSON command file to MetaTrader's shared
+ * Common\Files folder, and this supervisor, which owns spawning/killing the
+ * actual bridge process (dist/index.js), polls that file and acts on it.
+ *
+ * This is deliberately the process registered as the long-running service/
+ * Scheduled Task now (see scripts/setup-windows.ps1's -RegisterStartupTask);
+ * `npm start` (running dist/index.js directly, no remote control) still
+ * works standalone for anyone who doesn't want this.
+ *
+ * Control file (EA -> supervisor):
+ *   {"command": "RESTART" | "STOP" | "START", "requestId": string, "requestedAt": number}
+ * Status file (supervisor -> EA, read-back only):
+ *   {"state": "RUNNING" | "STOPPED" | "RESTARTING", "lastCommand": string | null, "asOf": number}
+ *
+ * The EA never deletes the control file (a single FileWrite per click is
+ * simpler on the MQL5 side than a write-then-delete round trip), so every
+ * poll would otherwise re-read the same command forever. Dedup is by
+ * `requestId`, kept in memory only -- a supervisor restart naturally
+ * re-reads whatever command is sitting there, which is the same "replay the
+ * last known instruction" behavior a fresh boot already has, not a new edge
+ * case to guard against.
+ */
+
+/**
+ * Parses and validates one control-file read. Returns null on anything
+ * malformed rather than throwing -- a half-written file caught mid-FileWrite
+ * on the EA side is an expected steady-state occurrence, not an error, same
+ * fail-open stance this codebase already takes on other EA-originated data
+ * (see wsServer.ts's `asRecord`).
+ */
+export function parseControlFile(raw: string): ControlFilePayload | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const candidate = parsed as Record<string, unknown>;
+  const command = candidate.command;
+  const requestId = candidate.requestId;
+  const requestedAt = candidate.requestedAt;
+  if (
+    (command === "RESTART" || command === "STOP" || command === "START") &&
+    typeof requestId === "string" &&
+    requestId.length > 0 &&
+    typeof requestedAt === "number"
+  ) {
+    return { command, requestId, requestedAt };
+  }
+  return null;
+}
+
+/**
+ * MetaTrader's shared Common\Files folder -- the one location every
+ * terminal instance (and this supervisor) can agree on without needing to
+ * know which specific terminal/data-folder is running. Falls back to a
+ * local directory when APPDATA isn't set (non-Windows dev/test), the same
+ * way vps_bridge's other file-backed features fall back to `./data`.
+ */
+export function defaultCommonFilesDir(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.APPDATA) {
+    // Always a Windows path regardless of which OS this happens to run/test
+    // on -- path.win32.join (not the host-dependent `path.join`) is what
+    // keeps this deterministic when tested on POSIX.
+    return path.win32.join(env.APPDATA, "MetaQuotes", "Terminal", "Common", "Files");
+  }
+  return path.join(process.cwd(), "data", "bridge-control");
+}
+
+export interface BridgeSupervisorOptions {
+  controlFilePath?: string;
+  statusFilePath?: string;
+  bridgeEntry?: string;
+  pollIntervalMs?: number;
+}
+
+export class BridgeSupervisor {
+  private readonly controlFilePath: string;
+  private readonly statusFilePath: string;
+  private readonly bridgeEntry: string;
+  private readonly pollIntervalMs: number;
+  private child: ChildProcess | null = null;
+  private lastRequestId: string | null = null;
+  private pollTimer?: NodeJS.Timeout;
+
+  constructor(options: BridgeSupervisorOptions = {}) {
+    const dir = defaultCommonFilesDir();
+    this.controlFilePath = options.controlFilePath ?? process.env.BRIDGE_CONTROL_FILE ?? path.join(dir, "MTX_BridgeControl.json");
+    this.statusFilePath = options.statusFilePath ?? process.env.BRIDGE_STATUS_FILE ?? path.join(dir, "MTX_BridgeStatus.json");
+    this.bridgeEntry = options.bridgeEntry ?? path.join(__dirname, "index.js");
+    this.pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
+  }
+
+  start(): void {
+    this.spawnBridge();
+    this.pollTimer = setInterval(() => this.pollControlFile(), this.pollIntervalMs);
+    process.on("SIGINT", () => void this.shutdown());
+    process.on("SIGTERM", () => void this.shutdown());
+  }
+
+  private spawnBridge(): void {
+    if (this.child) return;
+    logger.info("Starting vps_bridge", { entry: this.bridgeEntry });
+    const child = spawn(process.execPath, [this.bridgeEntry], { stdio: "inherit" });
+    this.child = child;
+    child.on("exit", (code) => {
+      logger.warn("vps_bridge exited", { code });
+      if (this.child === child) {
+        this.child = null;
+        this.writeStatus("STOPPED");
+      }
+    });
+    this.writeStatus("RUNNING");
+  }
+
+  private stopBridge(): Promise<void> {
+    return new Promise((resolve) => {
+      const child = this.child;
+      if (!child) return resolve();
+      child.once("exit", () => resolve());
+      child.kill("SIGTERM");
+      setTimeout(() => {
+        if (this.child === child) child.kill("SIGKILL");
+      }, KILL_GRACE_MS);
+    });
+  }
+
+  private async pollControlFile(): Promise<void> {
+    let raw: string;
+    try {
+      raw = fs.readFileSync(this.controlFilePath, "utf8");
+    } catch {
+      return; // no command file yet -- the normal steady state
+    }
+    const payload = parseControlFile(raw);
+    if (!payload || payload.requestId === this.lastRequestId) return;
+    this.lastRequestId = payload.requestId;
+    logger.info("Acting on bridge control command", payload as unknown as Record<string, unknown>);
+    if (payload.command === "STOP") {
+      this.writeStatus("STOPPED", payload.command);
+      await this.stopBridge();
+    } else if (payload.command === "START") {
+      this.spawnBridge();
+    } else if (payload.command === "RESTART") {
+      this.writeStatus("RESTARTING", payload.command);
+      await this.stopBridge();
+      this.spawnBridge();
+    }
+  }
+
+  private writeStatus(state: BridgeState, lastCommand: string | null = null): void {
+    try {
+      fs.mkdirSync(path.dirname(this.statusFilePath), { recursive: true });
+      fs.writeFileSync(this.statusFilePath, JSON.stringify({ state, lastCommand, asOf: Date.now() }));
+    } catch (err) {
+      logger.warn("Could not write bridge status file", { err: String(err) });
+    }
+  }
+
+  private async shutdown(): Promise<void> {
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    await this.stopBridge();
+    process.exit(0);
+  }
+}
+
+if (require.main === module) {
+  new BridgeSupervisor().start();
+}

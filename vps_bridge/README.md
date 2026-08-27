@@ -80,6 +80,9 @@ If you ever see that error, this is the first thing to check.
 - `npm run dev` — run with ts-node-dev (auto-restart on change)
 - `npm run build` — compile TypeScript to `dist/`
 - `npm start` — run the compiled build
+- `npm run supervise` — run the compiled build wrapped in the Bridge Control Panel supervisor (see
+  below) instead of running it directly. Use this in place of `npm start` if you want mt5_ea's
+  on-chart panel to be able to stop/restart the bridge.
 - `npm run typecheck` — type-check without emitting
 - `npm run lint` — ESLint over `src/`, `test/`, `scripts/`
 - `npm test` — run the Vitest suite once (`npm run test:watch` to re-run on change)
@@ -93,6 +96,30 @@ If you ever see that error, this is the first thing to check.
   person's device connects to the same bridge: broadcasts are tagged with an `accountId` for the
   client to filter on, so without a scope every paired device receives every account's balance,
   positions and P&L.
+
+## Bridge Control Panel
+
+`vps_bridge` and `mt5_ea` are two separate OS processes on the same VPS (the EA talks to the bridge
+over `127.0.0.1:5555`). MQL5 has no supported way to control another process directly — that would
+require DLL imports, which this codebase deliberately has none of — so mt5_ea's on-chart Control
+Panel (`mt5_ea/ControlPanel.mqh`) instead writes a small JSON command file to MetaTrader's shared
+`Common\Files` folder, and `src/supervisor.ts` — a thin process supervisor that owns spawning/killing
+the actual bridge (`dist/index.js`) as its child process — polls that file and acts on it.
+
+This is **opt-in**: run `npm run supervise` (or register it as the Scheduled Task action via
+`setup-windows.ps1 -RegisterStartupTask -EnableBridgeControlPanel`) instead of `npm start` to enable
+it. `npm start` never reads the control file at all. Stopping the bridge disconnects every account
+currently routed through it, not just the terminal that clicked Stop — the EA panel confirms before
+sending either command for exactly that reason.
+
+Protocol (both files live in the same directory, `BRIDGE_CONTROL_FILE`/`BRIDGE_STATUS_FILE` env vars
+to override the default location):
+
+- **Control file** (EA → supervisor): `{"command": "RESTART" | "STOP" | "START", "requestId": string, "requestedAt": number}`.
+  The EA never deletes this file after writing it; the supervisor dedups by `requestId` in memory so
+  the same click is never re-applied.
+- **Status file** (supervisor → EA, read-back only): `{"state": "RUNNING" | "STOPPED" | "RESTARTING", "lastCommand": string | null, "asOf": number}`,
+  which the panel polls to show the bridge's last-known state on-chart.
 
 ## Testing
 

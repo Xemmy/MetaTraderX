@@ -16,9 +16,11 @@ vps_bridge  <--TCP (127.0.0.1:5555, loopback, newline-JSON)-->  BridgeEA.mq5  <-
 ```
 
 Auto-detects your MetaTrader 5 terminal's data folder (asks you to pick if more than one is
-installed) and copies `BridgeEA.mq5` plus its four `#include`d headers -- `StrategyXGrid.mqh`,
-`StrategyZ_VWAP.mqh`, `BasketManager.mqh` and `MarketRegimeAnalyzer.mqh` (the compile fails
-without all four sitting alongside `BridgeEA.mq5`) -- into its `MQL5/Experts/` folder. Pass
+installed) and copies `BridgeEA.mq5` plus every `.mqh` header it `#include`s -- `StrategyXGrid.mqh`,
+`StrategyZ_VWAP.mqh`, `StrategyEnvelopes.mqh`, `StrategyTrend.mqh`, `BasketManager.mqh`,
+`RescueHedge.mqh`, `ProfitCycle.mqh`, `MarketRegimeAnalyzer.mqh`, `MtfStructureAnalyzer.mqh` and
+`ControlPanel.mqh` (the compile fails without every one of them sitting alongside `BridgeEA.mq5`) --
+into its `MQL5/Experts/` folder. Pass
 `-MetaEditorPath` to also have
 it compile the EA for you via
 MetaEditor's command line; otherwise open MetaEditor and press F7 yourself -- **on `BridgeEA.mq5`,
@@ -30,9 +32,11 @@ fails with a wall of "undeclared identifier" errors for every helper (`SendTrade
 
 ### Manual steps (or what the script above automates)
 
-1. Copy `BridgeEA.mq5`, `StrategyXGrid.mqh`, `StrategyZ_VWAP.mqh`, `BasketManager.mqh`, and
-   `MarketRegimeAnalyzer.mqh` into `MQL5/Experts/` in your terminal's data folder, then compile **`BridgeEA.mq5`** in
-   MetaEditor (not any `.mqh` file -- see above).
+1. Copy `BridgeEA.mq5` and every `.mqh` file in this directory (`StrategyXGrid.mqh`,
+   `StrategyZ_VWAP.mqh`, `StrategyEnvelopes.mqh`, `StrategyTrend.mqh`, `BasketManager.mqh`,
+   `RescueHedge.mqh`, `ProfitCycle.mqh`, `MarketRegimeAnalyzer.mqh`, `MtfStructureAnalyzer.mqh`,
+   `ControlPanel.mqh`) into `MQL5/Experts/` in your terminal's data folder, then compile
+   **`BridgeEA.mq5`** in MetaEditor (not any `.mqh` file -- see above).
 2. In the terminal: **Tools > Options > Expert Advisors**
    - Enable "Allow Algo Trading".
    - Enable "Allow WebRequest for listed URL" and add `127.0.0.1` — the native `Socket*`
@@ -651,6 +655,28 @@ broker-side SL/TP but stays unaddressable until redeployed (see the "no snapshot
 cases above). `g_gridSeq` is restored to `max(persisted gridSeq, max(reconciled gridId) + 1)`, so a
 freshly registered grid after a restart can never collide with a still-live persisted grid's
 magic-number band.
+
+## EA Control Panel
+
+On-chart buttons (`ControlPanel.mqh`) for two things the trader previously needed the Android app or
+a remote-desktop session onto the VPS for: resetting the safety lockout, and stopping/restarting
+`vps_bridge` itself. Skipped entirely in Strategy Tester -- there is no live bridge process to
+control in a backtest, and a `MessageBox` would block on a modal no one is present to click.
+
+- **Reset Safety Lockout** calls the existing `HandleResetSafetyLockout()` directly (the same
+  handler `RESET_SAFETY_LOCKOUT` already drives from the app) -- it works even if the bridge
+  connection itself is down, since it never touches the socket.
+- **Restart Bridge** / **Stop Bridge** write a small command file to the terminal's shared
+  `Common\Files` folder (`FILE_COMMON`) rather than controlling the `vps_bridge` Node process
+  directly -- MQL5 has no supported way to do that without DLL imports, which this codebase
+  deliberately has none of. `vps_bridge/src/supervisor.ts` (opt-in via `npm run supervise` -- see
+  `vps_bridge/README.md`'s Bridge Control Panel section) polls that file and owns the actual
+  spawn/kill of the bridge process. The panel also reads a status file the supervisor writes back,
+  so the on-chart label shows the bridge's last-known state.
+- Every button confirms via a native `MessageBox` first: a lockout reset re-enables trading after a
+  kill-switch trip, and stopping the bridge disconnects every account currently routed through it,
+  not just this terminal's -- both are exactly the kind of consequential, hard-to-reverse action
+  CLAUDE.md's "no destructive assumptions" rule exists for.
 
 ## Trading model
 

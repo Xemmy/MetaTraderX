@@ -22,15 +22,27 @@
   `npm start` at user logon, so the bridge survives reboots without a
   separate service manager. Off by default.
 
+.PARAMETER EnableBridgeControlPanel
+  Only meaningful together with -RegisterStartupTask. Registers `npm run
+  supervise` instead of `npm start` -- a thin process supervisor that lets
+  mt5_ea's on-chart Control Panel (see mt5_ea/ControlPanel.mqh) stop/restart
+  the bridge remotely. Off by default: stopping the bridge disconnects every
+  account routed through it, so this is an explicit opt-in, not the default
+  startup path.
+
 .EXAMPLE
   .\setup-windows.ps1
 
 .EXAMPLE
   .\setup-windows.ps1 -RegisterStartupTask
+
+.EXAMPLE
+  .\setup-windows.ps1 -RegisterStartupTask -EnableBridgeControlPanel
 #>
 [CmdletBinding()]
 param(
-    [switch]$RegisterStartupTask
+    [switch]$RegisterStartupTask,
+    [switch]$EnableBridgeControlPanel
 )
 
 $ErrorActionPreference = 'Stop'
@@ -137,21 +149,26 @@ npm run build
 if ($LASTEXITCODE -ne 0) { throw "npm run build failed (exit code $LASTEXITCODE)" }
 
 if ($RegisterStartupTask) {
-    Write-Step "Registering a Scheduled Task to start the bridge at logon"
+    $startupArg = if ($EnableBridgeControlPanel) { "run supervise" } else { "start" }
+    Write-Step "Registering a Scheduled Task to start the bridge at logon (npm $startupArg)"
     $npmCmd = Get-Command npm -ErrorAction Stop
-    $action = New-ScheduledTaskAction -Execute $npmCmd.Source -Argument "start" -WorkingDirectory $bridgeRoot
+    $action = New-ScheduledTaskAction -Execute $npmCmd.Source -Argument $startupArg -WorkingDirectory $bridgeRoot
     $trigger = New-ScheduledTaskTrigger -AtLogOn
     $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive
     Register-ScheduledTask -TaskName "MetaTraderX-vps_bridge" -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
     Write-Host "Registered scheduled task 'MetaTraderX-vps_bridge' -- it starts at your next login."
     Write-Host "Run it right now instead of waiting: Start-ScheduledTask -TaskName 'MetaTraderX-vps_bridge'"
+    if ($EnableBridgeControlPanel) {
+        Write-Host "Bridge Control Panel enabled: mt5_ea's on-chart panel can now stop/restart this bridge (see mt5_ea/ControlPanel.mqh and vps_bridge/src/supervisor.ts)."
+    }
 }
 
 Write-Step "Done"
 Write-Host "Next steps:"
 Write-Host "  1. Start it:  npm start   (from $bridgeRoot)"
+Write-Host "     ...or npm run supervise to also enable mt5_ea's on-chart Bridge Control Panel (stop/restart from the EA)."
 if (-not $RegisterStartupTask) {
-    Write-Host "     ...or re-run this script with -RegisterStartupTask to auto-start it at logon."
+    Write-Host "     ...or re-run this script with -RegisterStartupTask (add -EnableBridgeControlPanel for the panel) to auto-start it at logon."
 }
 Write-Host "  2. Set up the EA on this same machine: mt5_ea/scripts/install-ea.ps1"
 Write-Host "  3. In the Android app's setup screen, enter this bridge's wss:// URL and the HMAC_SECRET printed above."
