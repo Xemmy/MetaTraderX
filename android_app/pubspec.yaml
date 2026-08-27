@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.9.0+11
+version: 1.10.0+12
 
 environment:
   sdk: ^3.9.2
@@ -75,6 +75,12 @@ dependencies:
   # constraint resolves against the rest of this file; CI's `flutter pub
   # get` is the first real check.
   url_launcher: ^6.3.0
+
+  # Biometric authentication for the App Lock feature (Settings tab) -- the
+  # app previously had no local re-authentication at all beyond the stored
+  # HMAC secret gating the WSS connection, so anyone holding an unlocked
+  # phone could fire NUKE_ALL/RESCUE_HEDGE with nothing stopping them.
+  local_auth: ^2.3.0
 
 dev_dependencies:
   flutter_test:

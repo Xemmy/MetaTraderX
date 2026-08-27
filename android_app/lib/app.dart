@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/settings/app_lock_providers.dart';
 import 'core/settings/settings_providers.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_mode_providers.dart';
+import 'features/lock/screens/lock_screen.dart';
 import 'features/main/screens/main_screen.dart';
 import 'features/onboarding/screens/setup_screen.dart';
 
@@ -30,13 +32,51 @@ class MetaTraderXApp extends ConsumerWidget {
   }
 }
 
-/// Routes between loading, first-run setup (no bridge settings saved yet),
-/// and the dashboard, based on [settingsProvider].
-class _AppRoot extends ConsumerWidget {
+/// Routes between loading, the App Lock gate, first-run setup (no bridge
+/// settings saved yet), and the dashboard.
+///
+/// A [ConsumerStatefulWidget] (not stateless, unlike before App Lock
+/// existed) so it can register a [WidgetsBindingObserver] -- the same idiom
+/// `main_screen.dart`'s own observer already uses for the background
+/// keep-alive service, kept here rather than there because App Lock has to
+/// gate [SetupScreen] and the loading state too, not just [MainScreen].
+class _AppRoot extends ConsumerStatefulWidget {
   const _AppRoot();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_AppRoot> createState() => _AppRootState();
+}
+
+class _AppRootState extends ConsumerState<_AppRoot> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // `paused` only, matching main_screen.dart's own observer -- not
+    // `inactive`, which fires on transient interruptions (the app switcher
+    // preview, an incoming call, a system dialog) and would make the lock
+    // feel trigger-happy for something the trader didn't actually leave.
+    if (state == AppLifecycleState.paused) {
+      ref.read(appLockProvider.notifier).lock();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lockState = ref.watch(appLockProvider);
+    if (!lockState.loaded) return const _LoadingScreen();
+    if (lockState.enabled && lockState.locked) return const LockScreen();
+
     final settingsAsync = ref.watch(settingsProvider);
     return settingsAsync.when(
       loading: () => const _LoadingScreen(),

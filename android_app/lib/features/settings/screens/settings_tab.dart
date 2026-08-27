@@ -12,6 +12,7 @@ import '../../../core/utils/ea_config_clamps.dart';
 import '../../../widgets/collapsible_section_card.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 import '../../main/state/selected_tab_provider.dart';
+import '../widgets/app_lock_section.dart';
 import '../widgets/ea_tuning_section.dart';
 import '../../onboarding/screens/setup_screen.dart';
 
@@ -59,8 +60,11 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     final grouped = groupedFlags(query: _query);
     final links = _crossLinks.where((l) => l.matches(_query)).toList();
     final searching = _query.isNotEmpty;
-    final nothingMatched =
-        grouped.isEmpty && links.isEmpty && !_eaTuningMatches(_query) && !_appearanceMatches(_query);
+    final nothingMatched = grouped.isEmpty &&
+        links.isEmpty &&
+        !_eaTuningMatches(_query) &&
+        !_appearanceMatches(_query) &&
+        !_appLockMatches(_query);
 
     return SafeArea(
       child: Column(
@@ -138,6 +142,15 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                           forceExpanded: searching,
                           children: const [_ThemeModeTile()],
                         ),
+                      if (_appLockMatches(_query))
+                        CollapsibleSectionCard(
+                          accent: context.tokens.brand,
+                          icon: Icons.lock_outline,
+                          title: 'App Lock',
+                          subtitle: 'PIN or biometrics before the app is usable',
+                          forceExpanded: searching,
+                          children: const [AppLockSection()],
+                        ),
                       if (_eaTuningMatches(_query))
                         CollapsibleSectionCard(
                           accent: context.tokens.brand,
@@ -192,6 +205,11 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   bool _appearanceMatches(String query) {
     if (query.isEmpty) return true;
     return 'appearance theme light dark system colour color display'.contains(query.toLowerCase());
+  }
+
+  bool _appLockMatches(String query) {
+    if (query.isEmpty) return true;
+    return 'app lock pin biometric biometrics fingerprint face security password'.contains(query.toLowerCase());
   }
 
   bool _eaTuningMatches(String query) {
