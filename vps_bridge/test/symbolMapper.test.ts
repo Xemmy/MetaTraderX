@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { normalizeSymbolId, SymbolCatalog, withResolvedSymbol } from "../src/utils/symbolMapper";
+import {
+  normalizeSymbolId,
+  SymbolCatalog,
+  symbolCatalog,
+  SYMBOL_BEARING_TYPES,
+  withResolvedSymbol,
+} from "../src/utils/symbolMapper";
+import { typesWithTopLevelSymbol } from "../src/schemas/validator";
 
 /**
  * Dynamic Symbol Synchronization (see src/utils/symbolMapper.ts). The rule
@@ -173,5 +180,43 @@ describe("withResolvedSymbol", () => {
     // so resolution is a no-op -- and a no-op must not clone the payload.
     const payload = { symbol: "EURUSD", volume: 1 };
     expect(withResolvedSymbol("EXECUTE_ORDER", payload, "no-such-account")).toBe(payload);
+  });
+
+  it("resolves every type whose schema declares a top-level symbol", () => {
+    // The failure this guards is silent and expensive: a symbol-bearing type
+    // missing from SYMBOL_BEARING_TYPES still validates, still ACKs
+    // `delivered: true`, and on a suffixed-symbol broker (Exness "XAUUSDm")
+    // reaches the EA naming an instrument that does not exist there -- so a
+    // breakeven rule arms on nothing, or an analysis request answers "no data
+    // for XAUUSD yet" forever. tsc cannot see any of that.
+    //
+    // SUBSCRIBE_SYMBOLS is not a counterexample: its field is `symbols`, not
+    // `symbol`, and its values are already broker-native (see
+    // SubscribeSymbolsPayload's doc comment for why it stays unresolved).
+    const declared = typesWithTopLevelSymbol();
+    expect(declared.length).toBeGreaterThan(0);
+    expect([...declared].sort()).toEqual([...SYMBOL_BEARING_TYPES].sort());
+  });
+
+  it("maps the canonical id onto the broker spelling for the types that used to be skipped", () => {
+    // Regression for the six that were forwarded to the EA (or answered from
+    // a symbol-keyed cache) while absent from SYMBOL_BEARING_TYPES. Uses the
+    // process-wide catalog because that is the one withResolvedSymbol reads.
+    symbolCatalog.setSymbols("suffixed-broker", ["XAUUSDm", "EURUSDm"]);
+    try {
+      for (const type of [
+        "DEPLOY_STRATEGY_TREND",
+        "SET_SYMBOL_BREAKEVEN_CLOSE",
+        "REQUEST_STRUCTURE_ANALYSIS",
+        "START_PROFIT_CYCLE",
+        "GET_REGIME_SNAPSHOT",
+        "GET_STRUCTURE_SNAPSHOT",
+      ]) {
+        const resolved = withResolvedSymbol(type, { symbol: "XAUUSD" }, "suffixed-broker");
+        expect(resolved, `${type} left its symbol unresolved`).toEqual({ symbol: "XAUUSDm" });
+      }
+    } finally {
+      symbolCatalog.clear("suffixed-broker");
+    }
   });
 });

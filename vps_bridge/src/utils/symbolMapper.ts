@@ -315,12 +315,46 @@ export class SymbolCatalog {
  */
 export const symbolCatalog = new SymbolCatalog();
 
-/** Payload fields carrying a symbol that should be broker-resolved before delivery. */
-const SYMBOL_BEARING_TYPES = new Set([
+/**
+ * Payload types with a TOP-LEVEL `symbol` that should be broker-resolved
+ * before delivery. This must stay in step with the schemas: every inbound
+ * schema in ../schemas declaring a top-level `symbol` property belongs here
+ * unless there is a stated reason otherwise (SUBSCRIBE_SYMBOLS is the one
+ * such exception, and says why in its types.ts doc comment -- its `symbols`
+ * are already broker-native, so there is no canonical id to resolve).
+ * `test/symbolMapper.test.ts` asserts that correspondence, because a type
+ * omitted here fails in the worst possible way: the command validates, the
+ * bridge ACKs `delivered: true`, and the EA matches nothing.
+ *
+ * Q_ASSISTANT is deliberately absent: its symbols live inside
+ * `context.positions[]`/`context.exposure[]`, not at the top level, so
+ * [withResolvedSymbol] would not reach them anyway. They are the app's own
+ * broker-native readings being quoted back for an LLM prompt, not an
+ * instruction to address.
+ */
+export const SYMBOL_BEARING_TYPES = new Set([
+  // Forwarded to the EA -- an unresolved symbol here matches no instrument
+  // on a suffixed-symbol broker while still ACKing green.
   "EXECUTE_ORDER",
   "DEPLOY_STRATEGY_X",
   "DEPLOY_STRATEGY_Z_VWAP",
   "DEPLOY_STRATEGY_ENVELOPES",
+  "DEPLOY_STRATEGY_TREND",
+  "SET_SYMBOL_BREAKEVEN_CLOSE",
+  "REQUEST_STRUCTURE_ANALYSIS",
+  // Forwarded, but its `symbol` is informational only (ProfitCycle.mqh reads
+  // the real one off the target position). Resolved anyway so the value the
+  // EA echoes back on PROFIT_CYCLE_STATUS is the terminal's own spelling
+  // rather than the app's canonical id.
+  "START_PROFIT_CYCLE",
+  // Answered by the bridge from its own caches rather than forwarded. Those
+  // caches are keyed by whatever the EA reported, and the comparison in
+  // analysis/strategyRecommender.ts's symbolsMatch is an exact (if
+  // case-insensitive) one -- so without resolution a canonical "XAUUSD"
+  // never matches a cached "XAUUSDm" and the reply is a permanent
+  // "no data for XAUUSD yet".
+  "GET_REGIME_SNAPSHOT",
+  "GET_STRUCTURE_SNAPSHOT",
 ]);
 
 /**

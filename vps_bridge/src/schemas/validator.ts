@@ -100,6 +100,26 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   PING: ajv.compile(pingSchema),
 };
 
+/**
+ * Every message type that declares a top-level `symbol` in its payload
+ * schema, read back off the compiled validators rather than maintained by
+ * hand -- so a schema added with a `symbol` shows up here the moment it is
+ * registered, with nothing to remember to update.
+ *
+ * Exists for utils/symbolMapper.ts's SYMBOL_BEARING_TYPES, whose omissions
+ * are otherwise invisible: the command validates, the bridge ACKs
+ * `delivered: true`, and on a suffixed-symbol broker the EA matches nothing.
+ * test/symbolMapper.test.ts asserts the two agree.
+ */
+export function typesWithTopLevelSymbol(): MessageType[] {
+  return (Object.keys(payloadValidators) as MessageType[]).filter((type) => {
+    const schema = payloadValidators[type].schema;
+    if (typeof schema !== "object" || schema === null) return false;
+    const properties = (schema as { properties?: Record<string, unknown> }).properties;
+    return typeof properties === "object" && properties !== null && "symbol" in properties;
+  });
+}
+
 export interface ValidationResult {
   valid: boolean;
   errors?: string[];
