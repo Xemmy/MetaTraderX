@@ -5,6 +5,8 @@ import '../../../core/models/ea_config.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/symbol_info.dart';
 import '../../../core/models/tp_ladder.dart';
+import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/position_average_calculator.dart';
 import '../../../core/utils/price_format.dart';
@@ -66,7 +68,8 @@ class PairAveragesSection extends StatelessWidget {
   /// BASKET_STATUS broadcast rather than mirrored client state -- see
   /// [SymbolBreakevenCloseStatus]'s own doc comment for why. Returns null
   /// when the symbol isn't currently armed.
-  final SymbolBreakevenCloseStatus? Function(String symbol)? symbolBreakevenCloseStatus;
+  final SymbolBreakevenCloseStatus? Function(String symbol)?
+  symbolBreakevenCloseStatus;
 
   /// Symbols this app ASKED to arm, from [AccountSnapshot.symbolBreakevenIntent].
   /// Compared against [symbolBreakevenCloseStatus] so a request the EA is not
@@ -115,7 +118,8 @@ class PairAveragesSection extends StatelessWidget {
   /// "bind to what the EA actually has armed" rule
   /// [symbolBreakevenCloseStatus] already follows. Null/absent means no
   /// ladder is currently armed on that side.
-  final TpLadderStatus? Function(String symbol, OrderSide direction)? tpLadderStatusFor;
+  final TpLadderStatus? Function(String symbol, OrderSide direction)?
+  tpLadderStatusFor;
 
   @override
   Widget build(BuildContext context) {
@@ -138,6 +142,7 @@ class PairAveragesSection extends StatelessWidget {
     final symbols = bySymbol.keys.toList();
 
     final theme = Theme.of(context);
+    final tokens = context.tokens;
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
@@ -146,10 +151,22 @@ class PairAveragesSection extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.functions, size: 16, color: theme.colorScheme.primary),
-                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: tokens.fillOf(tokens.brand),
+                    borderRadius: BorderRadius.circular(AppRadius.sm - 4),
+                  ),
+                  child: Icon(Icons.functions, size: 14, color: tokens.brand),
+                ),
+                const SizedBox(width: AppSpacing.sm),
                 Expanded(
-                  child: Text(title, style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700)),
+                  child: Text(
+                    title,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
                 const FeatureInfoIcon(
                   title: 'Average entry per pair',
@@ -163,13 +180,14 @@ class PairAveragesSection extends StatelessWidget {
                       'reach the average. Reaching it clears the PRICE difference only — swap and '
                       'commission are charged on top, so the cost line beside it is what still has to be '
                       'earned before you are genuinely flat.',
-                  example: 'Bought 1.00 lot at 20 and 2.00 lots at 10:\n'
+                  example:
+                      'Bought 1.00 lot at 20 and 2.00 lots at 10:\n'
                       '  (20 x 1 + 10 x 2) / 3 = 13.333\n'
                       'Not 15 — the 10 carries twice the size.',
                 ),
               ],
             ),
-            const SizedBox(height: 4),
+            AppSpacing.gapSm,
             for (final symbol in symbols) ...[
               _SymbolBlock(
                 symbol: symbol,
@@ -179,7 +197,9 @@ class PairAveragesSection extends StatelessWidget {
                 commandable: symbolCommandable?.call(symbol) ?? true,
                 onModifySide: onModifySide,
                 onSetSymbolBreakevenClose: onSetSymbolBreakevenClose,
-                symbolBreakevenCloseStatus: symbolBreakevenCloseStatus?.call(symbol),
+                symbolBreakevenCloseStatus: symbolBreakevenCloseStatus?.call(
+                  symbol,
+                ),
                 symbolBreakevenIntent: symbolBreakevenIntent,
                 symbolBreakevenDefaults: symbolBreakevenDefaults,
                 spread: spreadForSymbol?.call(symbol),
@@ -190,9 +210,9 @@ class PairAveragesSection extends StatelessWidget {
                 onModifyTpLadder: onModifyTpLadder,
                 tpLadderStatusFor: tpLadderStatusFor,
               ),
-              if (symbol != symbols.last) const Divider(height: 18),
+              if (symbol != symbols.last) AppSpacing.gapMd,
             ],
-            const SizedBox(height: 6),
+            AppSpacing.gapXs,
           ],
         ),
       ),
@@ -257,57 +277,80 @@ class _SymbolBlock extends StatelessWidget {
   final bool tickInfoSourceProvided;
   final void Function(PositionSideAverage side)? onQuickAddAlert;
   final void Function(String symbol, OrderSide direction)? onModifyTpLadder;
-  final TpLadderStatus? Function(String symbol, OrderSide direction)? tpLadderStatusFor;
+  final TpLadderStatus? Function(String symbol, OrderSide direction)?
+  tpLadderStatusFor;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final side in sides) ...[
-          _SideRow(
-            side: side,
-            enabled: enabled && commandable,
-            onModify: onModifySide == null ? null : () => onModifySide!(side.symbol, side.direction),
-            onModifyTpLadder:
-                onModifyTpLadder == null ? null : () => onModifyTpLadder!(side.symbol, side.direction),
-            tpLadderStatus: tpLadderStatusFor?.call(side.symbol, side.direction),
-            modifyDisabledReason: commandable
-                ? null
-                : 'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
-                    'Basket Command Scope to modify hand-opened trades.',
-            tickInfoSourceProvided: tickInfoSourceProvided,
-            onQuickAddAlert: onQuickAddAlert == null ? null : () => onQuickAddAlert!(side),
-          ),
-          const SizedBox(height: 4),
-        ],
-        if (onSetSymbolBreakevenClose != null)
-          _SymbolBreakevenCloseControl(
-            symbol: symbol,
-            enabled: enabled && commandable,
-            outOfScope: !commandable,
-            status: symbolBreakevenCloseStatus,
-            intendedArmed: symbolBreakevenIntent.contains(symbol),
-            // Both sides pooled, matching the EA: its rule closes every
-            // position on the symbol and sizes the buffer over all of them,
-            // regardless of direction.
-            netPnl: sides.fold<double>(0, (sum, side) => sum + side.netPnl),
-            previewBuffer: symbolCloseBufferPreview(
-              spread: spread,
-              tickValue: tickValue,
-              tickSize: tickSize,
-              legs: [
-                for (final position in positions)
-                  if (position.symbol == symbol && position.openPrice != null && position.volume != null)
-                    SymbolLegSnapshot(openPrice: position.openPrice!, volume: position.volume!),
-              ],
-              flatFloor: symbolBreakevenDefaults?.flatFloor,
-              spreadMult: symbolBreakevenDefaults?.spreadMult,
-              pctOfPrice: symbolBreakevenDefaults?.pctOfPrice,
+    final tokens = context.tokens;
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: tokens.border, width: AppStroke.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final side in sides) ...[
+            _SideRow(
+              side: side,
+              enabled: enabled && commandable,
+              onModify: onModifySide == null
+                  ? null
+                  : () => onModifySide!(side.symbol, side.direction),
+              onModifyTpLadder: onModifyTpLadder == null
+                  ? null
+                  : () => onModifyTpLadder!(side.symbol, side.direction),
+              tpLadderStatus: tpLadderStatusFor?.call(
+                side.symbol,
+                side.direction,
+              ),
+              modifyDisabledReason: commandable
+                  ? null
+                  : 'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
+                        'Basket Command Scope to modify hand-opened trades.',
+              tickInfoSourceProvided: tickInfoSourceProvided,
+              onQuickAddAlert: onQuickAddAlert == null
+                  ? null
+                  : () => onQuickAddAlert!(side),
             ),
-            onSetArmed: (armed) => onSetSymbolBreakevenClose!(symbol, armed),
-          ),
-      ],
+            AppSpacing.gapSm,
+          ],
+          if (onSetSymbolBreakevenClose != null)
+            _SymbolBreakevenCloseControl(
+              symbol: symbol,
+              enabled: enabled && commandable,
+              outOfScope: !commandable,
+              status: symbolBreakevenCloseStatus,
+              intendedArmed: symbolBreakevenIntent.contains(symbol),
+              // Both sides pooled, matching the EA: its rule closes every
+              // position on the symbol and sizes the buffer over all of them,
+              // regardless of direction.
+              netPnl: sides.fold<double>(0, (sum, side) => sum + side.netPnl),
+              previewBuffer: symbolCloseBufferPreview(
+                spread: spread,
+                tickValue: tickValue,
+                tickSize: tickSize,
+                legs: [
+                  for (final position in positions)
+                    if (position.symbol == symbol &&
+                        position.openPrice != null &&
+                        position.volume != null)
+                      SymbolLegSnapshot(
+                        openPrice: position.openPrice!,
+                        volume: position.volume!,
+                      ),
+                ],
+                flatFloor: symbolBreakevenDefaults?.flatFloor,
+                spreadMult: symbolBreakevenDefaults?.spreadMult,
+                pctOfPrice: symbolBreakevenDefaults?.pctOfPrice,
+              ),
+              onSetArmed: (armed) => onSetSymbolBreakevenClose!(symbol, armed),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -352,146 +395,376 @@ class _SideRow extends StatelessWidget {
     final isBuy = side.direction == OrderSide.buy;
     final sideColor = isBuy ? tokens.positive : tokens.negative;
     final distance = side.distanceToBreakeven;
+    final showRiskRow = side.riskToSlUsd != null || side.profitToTpUsd != null;
+    final pnlColor = side.isNetPositive
+        ? tokens.positive
+        : theme.colorScheme.error;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: sideColor.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(6),
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: tokens.fillOf(sideColor),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        border: Border(left: BorderSide(color: sideColor, width: 3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: tokens.fillOf(sideColor),
+                  borderRadius: AppRadius.pillShape,
+                  border: Border.all(
+                    color: tokens.strokeOf(sideColor),
+                    width: AppStroke.hairline,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isBuy ? Icons.arrow_upward : Icons.arrow_downward,
+                      size: 10,
+                      color: sideColor,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      isBuy ? 'BUY' : 'SELL',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: sideColor,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              child: Text(
-                isBuy ? 'BUY' : 'SELL',
-                style: theme.textTheme.labelSmall?.copyWith(color: sideColor, fontWeight: FontWeight.w700),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  '${side.symbol}  ·  ${side.totalVolume.toStringAsFixed(2)} lots'
+                  '${side.legCount > 1 ? ' over ${side.legCount} fills' : ''}',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (onQuickAddAlert != null)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 18,
+                  color: tokens.textSecondary,
+                  tooltip: 'Add a P&L alert for this side',
+                  icon: const Icon(Icons.add_alert_outlined),
+                  onPressed: onQuickAddAlert,
+                ),
+              if (onModify != null)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 18,
+                  color: tokens.textSecondary,
+                  tooltip:
+                      modifyDisabledReason ??
+                      'Set SL/TP for these ${isBuy ? 'buys' : 'sells'}',
+                  icon: const Icon(Icons.tune),
+                  onPressed: enabled ? onModify : null,
+                ),
+              if (onModifyTpLadder != null)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 18,
+                  color: tokens.textSecondary,
+                  tooltip:
+                      modifyDisabledReason ??
+                      'Set a Take-Profit Ladder for these ${isBuy ? 'buys' : 'sells'}',
+                  icon: const Icon(Icons.stacked_line_chart),
+                  onPressed: enabled ? onModifyTpLadder : null,
+                ),
+            ],
+          ),
+          AppSpacing.gapSm,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 3,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'AVERAGE ENTRY',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        letterSpacing: 0.6,
+                        color: tokens.textSecondary,
+                      ),
+                    ),
+                    Text(
+                      formatQuoteDistance(side.weightedAverageEntry),
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontFeatures: AppTypography.numericFeatures,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Flexible(
+                flex: 2,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.fillOf(pnlColor),
+                    borderRadius: AppRadius.pillShape,
+                    border: Border.all(
+                      color: tokens.strokeOf(pnlColor),
+                      width: AppStroke.hairline,
+                    ),
+                  ),
+                  // The cost line. Reaching the average entry clears the PRICE
+                  // difference only -- MT5's POSITION_PROFIT excludes swap and
+                  // commission, so a side sitting exactly on its average is
+                  // still down by these. Shown beside the figure rather than
+                  // folded into it, the same way bankedCost sits beside a
+                  // rescue's banked profit.
+                  child: Text(
+                    side.costs != 0
+                        ? 'P/L ${side.grossPnl.toStringAsFixed(2)} on price, '
+                              '${side.costs.toStringAsFixed(2)} in swap and commission '
+                              '→ ${side.netPnl.toStringAsFixed(2)} net'
+                        : 'P/L ${side.netPnl.toStringAsFixed(2)}',
+                    textAlign: TextAlign.right,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: pnlColor,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          AppSpacing.gapSm,
+          Container(
+            decoration: BoxDecoration(
+              color: tokens.surface,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+              border: Border.all(
+                color: tokens.border,
+                width: AppStroke.hairline,
               ),
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                '${side.symbol}  ·  ${side.totalVolume.toStringAsFixed(2)} lots'
-                '${side.legCount > 1 ? ' over ${side.legCount} fills' : ''}',
-                style: theme.textTheme.bodyMedium,
+            child: Column(
+              children: [
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: _StatCell(
+                          icon: Icons.shield_outlined,
+                          text: _stopSummaryLabel('SL', side.sl),
+                        ),
+                      ),
+                      VerticalDivider(
+                        width: 1,
+                        thickness: AppStroke.hairline,
+                        color: tokens.border,
+                      ),
+                      Expanded(
+                        child: _StatCell(
+                          icon: Icons.flag_outlined,
+                          text: _stopSummaryLabel('TP', side.tp),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (showRiskRow) ...[
+                  Divider(
+                    height: 1,
+                    thickness: AppStroke.hairline,
+                    color: tokens.border,
+                  ),
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: side.riskToSlUsd == null
+                              ? const SizedBox.shrink()
+                              : _StatCell(
+                                  icon: Icons.arrow_downward,
+                                  text:
+                                      'Risk \$${side.riskToSlUsd!.toStringAsFixed(2)} to SL',
+                                  valueColor: tokens.negative,
+                                ),
+                        ),
+                        VerticalDivider(
+                          width: 1,
+                          thickness: AppStroke.hairline,
+                          color: tokens.border,
+                        ),
+                        Expanded(
+                          child: side.profitToTpUsd == null
+                              ? const SizedBox.shrink()
+                              : _StatCell(
+                                  icon: Icons.arrow_upward,
+                                  text:
+                                      'Profit \$${side.profitToTpUsd!.toStringAsFixed(2)} to TP',
+                                  valueColor: tokens.positive,
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (!showRiskRow &&
+              tickInfoSourceProvided &&
+              (!side.sl.noneSet || !side.tp.noneSet)) ...[
+            // A stop IS set and the caller wants $ figures (it supplied
+            // symbolInfoForSymbol), but this symbol's SYMBOL_INFO hasn't been
+            // cached yet -- typically a few seconds right after a hand-opened
+            // position first appears, before SUBSCRIBE_SYMBOLS's resend
+            // round-trip completes. Say so rather than omitting the line
+            // outright, which read as "this feature doesn't exist" instead of
+            // "not yet". A caller that never supplied symbolInfoForSymbol is
+            // opting out on purpose (see averagesBySymbolAndSide's doc
+            // comment) and gets exactly the old silent-omission behaviour.
+            AppSpacing.gapXs,
+            Text(
+              'Risk/profit unavailable — waiting for price data',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontStyle: FontStyle.italic,
               ),
             ),
-            if (onQuickAddAlert != null)
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                iconSize: 18,
-                tooltip: 'Add a P&L alert for this side',
-                icon: const Icon(Icons.add_alert_outlined),
-                onPressed: onQuickAddAlert,
-              ),
-            if (onModify != null)
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                iconSize: 18,
-                tooltip: modifyDisabledReason ?? 'Set SL/TP for these ${isBuy ? 'buys' : 'sells'}',
-                icon: const Icon(Icons.tune),
-                onPressed: enabled ? onModify : null,
-              ),
-            if (onModifyTpLadder != null)
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                iconSize: 18,
-                tooltip: modifyDisabledReason ?? 'Set a Take-Profit Ladder for these ${isBuy ? 'buys' : 'sells'}',
-                icon: const Icon(Icons.stacked_line_chart),
-                onPressed: enabled ? onModifyTpLadder : null,
-              ),
           ],
-        ),
-        const SizedBox(height: 2),
-        Text(
-          'Average entry ${formatQuoteDistance(side.weightedAverageEntry)}',
-          style: theme.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          '${_stopSummaryLabel('SL', side.sl)}   ·   ${_stopSummaryLabel('TP', side.tp)}',
-          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-        ),
-        if (side.riskToSlUsd != null || side.profitToTpUsd != null) ...[
-          const SizedBox(height: 2),
-          Text(
-            [
-              if (side.riskToSlUsd != null) 'Risk \$${side.riskToSlUsd!.toStringAsFixed(2)} to SL',
-              if (side.profitToTpUsd != null) 'Profit \$${side.profitToTpUsd!.toStringAsFixed(2)} to TP',
-            ].join('   ·   '),
-            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          if (distance != null) ...[
+            AppSpacing.gapSm,
+            Text(
+              distance > 0
+                  ? '${formatQuoteDistance(distance)} still to go — price must '
+                        '${isBuy ? 'rise' : 'fall'} that far to reach it'
+                  : 'Past it by ${formatQuoteDistance(distance.abs())}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: distance > 0
+                    ? theme.colorScheme.onSurfaceVariant
+                    : tokens.positive,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 3),
+            // Decorative fill weight only, not a derived "% there" statistic --
+            // fills happen at arbitrary prices with no fixed starting point, so
+            // there is no honest total range to compute a real percentage
+            // against. Nearer the average (small relative to its own price)
+            // fills more of the bar; past it always reads full.
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: Stack(
+                children: [
+                  Container(height: 4, color: tokens.border),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FractionallySizedBox(
+                      widthFactor: _distanceBarFraction(
+                        distance,
+                        side.weightedAverageEntry,
+                      ),
+                      child: Container(
+                        height: 4,
+                        color: distance > 0 ? sideColor : tokens.positive,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (tpLadderStatus != null && tpLadderStatus!.levels.isNotEmpty) ...[
+            AppSpacing.gapSm,
+            Text(
+              [
+                for (var i = 0; i < tpLadderStatus!.levels.length; i++)
+                  'TP${i + 1} ${formatQuoteDistance(tpLadderStatus!.levels[i].price)} '
+                      '(${tpLadderStatus!.levels[i].percent.toStringAsFixed(0)}%'
+                      '${tpLadderStatus!.levels[i].fired ? ' · hit' : ''})',
+              ].join('   ·   '),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          if (side.excludedLegs > 0) ...[
+            AppSpacing.gapXs,
+            // Never present a partial average as the whole one.
+            Text(
+              'Average covers ${side.legCount - side.excludedLegs} of ${side.legCount} fills — '
+              'this EA build does not report an entry price for the ${side.excludedLegs == 1 ? 'other' : 'others'}.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.outline,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Decorative-only fill weight for [_SideRow]'s distance-to-average bar. See
+/// the call site's comment for why this is not a real "percent there" figure.
+double _distanceBarFraction(double distance, double referencePrice) {
+  if (distance <= 0) return 1;
+  if (referencePrice == 0) return 0.5;
+  final relative = distance.abs() / referencePrice;
+  return (1 / (1 + relative * 200)).clamp(0.06, 0.92);
+}
+
+/// One cell of the SL/TP/Risk/Profit stat grid in [_SideRow]: a small muted
+/// icon beside the same value text the old prose line used, just given a
+/// fixed-height table cell instead of being run into a sentence.
+class _StatCell extends StatelessWidget {
+  const _StatCell({required this.icon, required this.text, this.valueColor});
+
+  final IconData icon;
+  final String text;
+  final Color? valueColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppSpacing.xs,
+      ),
+      child: Row(
+        children: [
+          Icon(
+            icon,
+            size: 13,
+            color: valueColor ?? theme.colorScheme.onSurfaceVariant,
           ),
-        ] else if (tickInfoSourceProvided && (!side.sl.noneSet || !side.tp.noneSet)) ...[
-          // A stop IS set and the caller wants $ figures (it supplied
-          // symbolInfoForSymbol), but this symbol's SYMBOL_INFO hasn't been
-          // cached yet -- typically a few seconds right after a hand-opened
-          // position first appears, before SUBSCRIBE_SYMBOLS's resend
-          // round-trip completes. Say so rather than omitting the line
-          // outright, which read as "this feature doesn't exist" instead of
-          // "not yet". A caller that never supplied symbolInfoForSymbol is
-          // opting out on purpose (see averagesBySymbolAndSide's doc
-          // comment) and gets exactly the old silent-omission behaviour.
-          const SizedBox(height: 2),
-          Text(
-            'Risk/profit unavailable — waiting for price data',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-              fontStyle: FontStyle.italic,
+          const SizedBox(width: AppSpacing.xs),
+          Expanded(
+            child: Text(
+              text,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: valueColor ?? theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
-        if (distance != null) ...[
-          const SizedBox(height: 2),
-          Text(
-            distance > 0
-                ? '${formatQuoteDistance(distance)} still to go — price must '
-                    '${isBuy ? 'rise' : 'fall'} that far to reach it'
-                : 'Past it by ${formatQuoteDistance(distance.abs())}',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: distance > 0 ? theme.colorScheme.onSurfaceVariant : tokens.positive,
-            ),
-          ),
-        ],
-        if (tpLadderStatus != null && tpLadderStatus!.levels.isNotEmpty) ...[
-          const SizedBox(height: 2),
-          Text(
-            [
-              for (var i = 0; i < tpLadderStatus!.levels.length; i++)
-                'TP${i + 1} ${formatQuoteDistance(tpLadderStatus!.levels[i].price)} '
-                    '(${tpLadderStatus!.levels[i].percent.toStringAsFixed(0)}%'
-                    '${tpLadderStatus!.levels[i].fired ? ' · hit' : ''})',
-            ].join('   ·   '),
-            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-          ),
-        ],
-        const SizedBox(height: 2),
-        // The cost line. Reaching the average entry clears the PRICE
-        // difference only -- MT5's POSITION_PROFIT excludes swap and
-        // commission, so a side sitting exactly on its average is still down
-        // by these. Shown beside the figure rather than folded into it, the
-        // same way bankedCost sits beside a rescue's banked profit.
-        Text(
-          side.costs != 0
-              ? 'P/L ${side.grossPnl.toStringAsFixed(2)} on price, '
-                  '${side.costs.toStringAsFixed(2)} in swap and commission '
-                  '→ ${side.netPnl.toStringAsFixed(2)} net'
-              : 'P/L ${side.netPnl.toStringAsFixed(2)}',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: side.isNetPositive ? tokens.positive : theme.colorScheme.error,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        if (side.excludedLegs > 0) ...[
-          const SizedBox(height: 2),
-          // Never present a partial average as the whole one.
-          Text(
-            'Average covers ${side.legCount - side.excludedLegs} of ${side.legCount} fills — '
-            'this EA build does not report an entry price for the ${side.excludedLegs == 1 ? 'other' : 'others'}.',
-            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
-          ),
-        ],
-      ],
+      ),
     );
   }
 }
@@ -503,7 +776,9 @@ String _stopSummaryLabel(String label, SideStopSummary summary) {
   if (summary.noneSet) return '$label not set';
   if (summary.uniformValue != null) {
     final price = formatQuoteDistance(summary.uniformValue!);
-    return summary.allSet ? '$label $price' : '$label $price (${summary.legsSet}/${summary.legCount} fills)';
+    return summary.allSet
+        ? '$label $price'
+        : '$label $price (${summary.legsSet}/${summary.legCount} fills)';
   }
   return '$label varies across ${summary.legsSet}/${summary.legCount} fills';
 }
@@ -565,6 +840,7 @@ class _SymbolBreakevenCloseControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
     final armed = status != null;
     // The arm was asked for, the EA is not running it, and the symbol still
     // has positions -- so this is not the one-shot rule having fired.
@@ -575,97 +851,127 @@ class _SymbolBreakevenCloseControl extends StatelessWidget {
     );
 
     return Padding(
-      padding: const EdgeInsets.only(top: 2, bottom: 2),
+      padding: const EdgeInsets.only(top: AppSpacing.xs),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          'Close at breakeven',
-                          style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(width: 4),
-                        FeatureInfoIcon(
-                          title: 'Close $symbol at breakeven',
-                          explanation:
-                              'This CLOSES every $symbol position — it does not move your stop '
-                              'loss. Nothing about your stops changes when you arm it.\n\n'
-                              'It fires the moment the symbol\'s combined profit (price, swap and '
-                              'commission together) clears a buffer above zero — not the instant it '
-                              'crosses zero. That buffer is not a couple of dollars: it is the '
-                              'LARGEST of a flat floor, the real cost of crossing the spread on '
-                              'every leg, and a percentage of what the position is worth. On a '
-                              'large position the last of those wins, and the trigger is far above '
-                              'zero. The line under this switch shows the figure for this symbol '
-                              'when the EA reports its settings.\n\n'
-                              'The buffer exists because a basket reading exactly \$0.00 can still '
-                              'settle below zero: price moves between checks, closing orders fill '
-                              'one at a time, and closing-side commission is not always fully '
-                              'accrued yet. It makes a loss on the close unlikely and bounded — it '
-                              'does not guarantee one is impossible. A large enough gap in price '
-                              'can still slip past it.\n\n'
-                              'To MOVE stops to breakeven instead, use Global Basket Breakeven '
-                              '(Positions → Basket Control) for the whole basket, or Settings → '
-                              'EA Tuning → Grid Breakeven Lock for Strategy X grid legs.\n\n'
-                              'Arming lives in the EA\'s memory only. If the EA restarts, is '
-                              'recompiled or is reattached to the chart, this switches itself off '
-                              'and you will need to arm it again.\n\n'
-                              'v1 arms with this EA\'s own configured buffer settings; there is no '
-                              'per-arm override here yet.',
-                        ),
-                      ],
-                    ),
-                    if (outOfScope && !armed)
-                      Text(
-                        'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
-                        'Basket Command Scope, or these stay hand-managed.',
-                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
-                      )
-                    else if (armed)
-                      Text(
-                        status!.distanceToTrigger > 0
-                            ? 'Closes at ${status!.buffer.toStringAsFixed(2)} · '
-                                'net ${status!.net.toStringAsFixed(2)} · '
-                                '${status!.distanceToTrigger.toStringAsFixed(2)} to go'
-                            : 'Net ${status!.net.toStringAsFixed(2)} · buffer cleared, closing shortly',
-                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                      )
-                    else if (previewBuffer != null)
-                      // Said BEFORE arming, which is the whole point: the live
-                      // buffer only ever appeared once the rule was already
-                      // running, so the size of the threshold was a surprise.
-                      Text(
-                        'Not armed — would close at ≈ ${previewBuffer!.toStringAsFixed(2)} · '
-                        'net ${netPnl.toStringAsFixed(2)}',
-                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                      )
-                    else
-                      // No figure rather than a guessed one: either this EA
-                      // build doesn't report its buffer settings or the
-                      // symbol's tick meta hasn't streamed yet.
-                      Text(
-                        'Not armed — the trigger scales with position size, not a few dollars. '
-                        'Arm to see the exact figure.',
-                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
-                      ),
-                  ],
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
+            ),
+            decoration: BoxDecoration(
+              color: tokens.surfaceRaised,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+              border: Border.all(
+                color: tokens.border,
+                width: AppStroke.hairline,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.shield_outlined,
+                  size: 16,
+                  color: armed ? tokens.positive : tokens.textSecondary,
                 ),
-              ),
-              Switch(
-                value: armed,
-                onChanged: enabled ? (value) => onSetArmed(value) : null,
-              ),
-            ],
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            'Close at breakeven',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          FeatureInfoIcon(
+                            title: 'Close $symbol at breakeven',
+                            explanation:
+                                'This CLOSES every $symbol position — it does not move your stop '
+                                'loss. Nothing about your stops changes when you arm it.\n\n'
+                                'It fires the moment the symbol\'s combined profit (price, swap and '
+                                'commission together) clears a buffer above zero — not the instant it '
+                                'crosses zero. That buffer is not a couple of dollars: it is the '
+                                'LARGEST of a flat floor, the real cost of crossing the spread on '
+                                'every leg, and a percentage of what the position is worth. On a '
+                                'large position the last of those wins, and the trigger is far above '
+                                'zero. The line under this switch shows the figure for this symbol '
+                                'when the EA reports its settings.\n\n'
+                                'The buffer exists because a basket reading exactly \$0.00 can still '
+                                'settle below zero: price moves between checks, closing orders fill '
+                                'one at a time, and closing-side commission is not always fully '
+                                'accrued yet. It makes a loss on the close unlikely and bounded — it '
+                                'does not guarantee one is impossible. A large enough gap in price '
+                                'can still slip past it.\n\n'
+                                'To MOVE stops to breakeven instead, use Global Basket Breakeven '
+                                '(Positions → Basket Control) for the whole basket, or Settings → '
+                                'EA Tuning → Grid Breakeven Lock for Strategy X grid legs.\n\n'
+                                'Arming lives in the EA\'s memory only. If the EA restarts, is '
+                                'recompiled or is reattached to the chart, this switches itself off '
+                                'and you will need to arm it again.\n\n'
+                                'v1 arms with this EA\'s own configured buffer settings; there is no '
+                                'per-arm override here yet.',
+                          ),
+                        ],
+                      ),
+                      if (outOfScope && !armed)
+                        Text(
+                          'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
+                          'Basket Command Scope, or these stay hand-managed.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.error,
+                          ),
+                        )
+                      else if (armed)
+                        Text(
+                          status!.distanceToTrigger > 0
+                              ? 'Closes at ${status!.buffer.toStringAsFixed(2)} · '
+                                    'net ${status!.net.toStringAsFixed(2)} · '
+                                    '${status!.distanceToTrigger.toStringAsFixed(2)} to go'
+                              : 'Net ${status!.net.toStringAsFixed(2)} · buffer cleared, closing shortly',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        )
+                      else if (previewBuffer != null)
+                        // Said BEFORE arming, which is the whole point: the live
+                        // buffer only ever appeared once the rule was already
+                        // running, so the size of the threshold was a surprise.
+                        Text(
+                          'Not armed — would close at ≈ ${previewBuffer!.toStringAsFixed(2)} · '
+                          'net ${netPnl.toStringAsFixed(2)}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        )
+                      else
+                        // No figure rather than a guessed one: either this EA
+                        // build doesn't report its buffer settings or the
+                        // symbol's tick meta hasn't streamed yet.
+                        Text(
+                          'Not armed — the trigger scales with position size, not a few dollars. '
+                          'Arm to see the exact figure.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.outline,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: armed,
+                  onChanged: enabled ? (value) => onSetArmed(value) : null,
+                ),
+              ],
+            ),
           ),
           if (armLost) ...[
-            const SizedBox(height: 4),
+            AppSpacing.gapXs,
             _ArmLostNotice(
               symbol: symbol,
               enabled: enabled,
@@ -685,7 +991,11 @@ class _SymbolBreakevenCloseControl extends StatelessWidget {
 /// watching and the market has moved on, is exactly the destructive assumption
 /// CLAUDE.md warns against. State it, offer one tap, let them decide.
 class _ArmLostNotice extends StatelessWidget {
-  const _ArmLostNotice({required this.symbol, required this.enabled, required this.onRearm});
+  const _ArmLostNotice({
+    required this.symbol,
+    required this.enabled,
+    required this.onRearm,
+  });
 
   final String symbol;
   final bool enabled;
@@ -713,7 +1023,10 @@ class _ArmLostNotice extends StatelessWidget {
             child: Text(
               'You armed this for $symbol, but the EA is not running it — most likely it '
               'restarted. Nothing is watching this symbol right now.',
-              style: theme.textTheme.bodySmall?.copyWith(color: accent, fontWeight: FontWeight.w600),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: accent,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
           TextButton(
