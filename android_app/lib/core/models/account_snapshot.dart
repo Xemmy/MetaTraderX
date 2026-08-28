@@ -58,6 +58,7 @@ class AccountSnapshot {
     this.letItRunOrderIds = const {},
     this.trailingOrderIds = const {},
     this.symbolBreakevenIntent = const {},
+    this.symbolBreakevenLockIntent = const {},
     this.emergencyHalt,
     this.pendingDeploys = const {},
     this.blockedActions = const [],
@@ -282,6 +283,15 @@ class AccountSnapshot {
   /// "you armed this, the EA is not running it" warning.
   final Set<String> symbolBreakevenIntent;
 
+  /// Symbols this app ASKED to arm Symbol Breakeven SL-Lock on -- the same
+  /// "record the request, compare against the EA's own broadcast" pattern
+  /// as [symbolBreakevenIntent], kept in its OWN set because the two rules
+  /// are independent (arming one must not affect the other's disagreement
+  /// detection). Unlike Auto-Close, SL-Lock does not vanish once fired --
+  /// see [SymbolBreakevenLockStatus.locked] -- so a symbol stays worth
+  /// comparing for as long as it has open positions, fired or not.
+  final Set<String> symbolBreakevenLockIntent;
+
   /// Phase RISK Safety Lockout: set once the EA's local hard equity
   /// kill-switch has fired for this account, and cleared only by the EA's
   /// SAFETY_LOCKOUT_CLEARED confirmation (see
@@ -428,6 +438,7 @@ class AccountSnapshot {
     Set<String>? letItRunOrderIds,
     Set<String>? trailingOrderIds,
     Set<String>? symbolBreakevenIntent,
+    Set<String>? symbolBreakevenLockIntent,
     Object? emergencyHalt = _unset,
     Map<String, PendingDeploy>? pendingDeploys,
     List<BlockedAction>? blockedActions,
@@ -480,6 +491,7 @@ class AccountSnapshot {
       letItRunOrderIds: letItRunOrderIds ?? this.letItRunOrderIds,
       trailingOrderIds: trailingOrderIds ?? this.trailingOrderIds,
       symbolBreakevenIntent: symbolBreakevenIntent ?? this.symbolBreakevenIntent,
+      symbolBreakevenLockIntent: symbolBreakevenLockIntent ?? this.symbolBreakevenLockIntent,
       emergencyHalt: identical(emergencyHalt, _unset) ? this.emergencyHalt : emergencyHalt as EmergencyHaltStatus?,
       pendingDeploys: pendingDeploys ?? this.pendingDeploys,
       blockedActions: blockedActions ?? this.blockedActions,

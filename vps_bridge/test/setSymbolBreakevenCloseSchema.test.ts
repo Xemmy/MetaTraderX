@@ -72,4 +72,13 @@ describe("SET_SYMBOL_BREAKEVEN_CLOSE", () => {
   it("rejects unknown properties", () => {
     expect(ok({ symbol: "XAUUSD", enabled: true, targetMoney: 100 })).toBe(false);
   });
+
+  it("accepts targetProfitMoney, including 0 as an explicit buffer-only sentinel", () => {
+    expect(ok({ symbol: "XAUUSD", enabled: true, targetProfitMoney: 100 })).toBe(true);
+    expect(ok({ symbol: "XAUUSD", enabled: true, targetProfitMoney: 0 })).toBe(true);
+  });
+
+  it("rejects a negative targetProfitMoney", () => {
+    expect(ok({ symbol: "XAUUSD", enabled: true, targetProfitMoney: -1 })).toBe(false);
+  });
 });

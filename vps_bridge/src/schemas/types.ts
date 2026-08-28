@@ -16,6 +16,7 @@ export type MessageType =
   | "SET_BASKET_TARGET"
   | "SET_BASKET_EQUITY_TRAIL"
   | "SET_SYMBOL_BREAKEVEN_CLOSE"
+  | "SET_SYMBOL_BREAKEVEN_LOCK"
   | "SCALE_OUT"
   | "REDUCE_POSITION"
   | "RESCUE_HEDGE"
@@ -962,6 +963,15 @@ export interface SetSymbolBreakevenClosePayload {
   flatFloor?: number;
   spreadMult?: number;
   pctOfPrice?: number;
+  /** User's own $ profit target for this symbol; effective trigger is max(this, the buffer). 0/absent = buffer-only. */
+  targetProfitMoney?: number;
+}
+
+/** Arms/disarms Symbol Breakeven SL-Lock for one symbol -- see setSymbolBreakevenLock.schema.ts. */
+export interface SetSymbolBreakevenLockPayload {
+  symbol: string;
+  enabled: boolean;
+  thresholdMoney?: number;
 }
 
 export interface ScaleOutPayload {

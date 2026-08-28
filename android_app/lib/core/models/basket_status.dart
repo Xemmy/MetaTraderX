@@ -264,6 +264,7 @@ class SymbolBreakevenCloseStatus {
     required this.pctOfPrice,
     required this.net,
     required this.buffer,
+    this.targetProfitMoney,
   });
 
   factory SymbolBreakevenCloseStatus.fromJson(Map<String, dynamic> json) {
@@ -274,6 +275,10 @@ class SymbolBreakevenCloseStatus {
       pctOfPrice: (json['pctOfPrice'] as num).toDouble(),
       net: (json['net'] as num).toDouble(),
       buffer: (json['buffer'] as num).toDouble(),
+      // Absent against an EA build older than this field, or when the
+      // trader never set a target -- null reads the same as "buffer-only",
+      // exactly what effectiveThreshold falls back to below.
+      targetProfitMoney: (json['targetProfitMoney'] as num?)?.toDouble(),
     );
   }
 
@@ -288,14 +293,66 @@ class SymbolBreakevenCloseStatus {
   /// This EA's live floating profit on [symbol] (price + swap + commission).
   final double net;
 
-  /// The live, slippage-buffered threshold [net] must reach to trigger.
+  /// The live, slippage-buffered threshold -- a FLOOR, not necessarily what
+  /// actually governs the close. See [effectiveThreshold].
   final double buffer;
 
+  /// The trader's own $ profit target for this symbol, as armed. Null means
+  /// none was set (buffer-only).
+  final double? targetProfitMoney;
+
+  /// The threshold [net] must actually reach to trigger a close:
+  /// max([targetProfitMoney], [buffer]). Equal to [buffer] whenever no
+  /// target was set, or the target sits below the safety floor.
+  double get effectiveThreshold {
+    final target = targetProfitMoney;
+    return (target != null && target > buffer) ? target : buffer;
+  }
+
   /// How much further [net] has to climb before this fires. Not clamped to
-  /// zero: once net >= buffer the EA has already closed and this symbol
-  /// drops out of the next frame, so a caller should never actually observe
-  /// a non-positive value here in practice.
-  double get distanceToTrigger => buffer - net;
+  /// zero: once net >= effectiveThreshold the EA has already closed and this
+  /// symbol drops out of the next frame, so a caller should never actually
+  /// observe a non-positive value here in practice.
+  double get distanceToTrigger => effectiveThreshold - net;
+}
+
+/// Which symbols currently carry an armed Symbol Breakeven SL-Lock -- see
+/// mt5_ea/README.md's section of the same name. A DIFFERENT mechanism from
+/// [SymbolBreakevenCloseStatus]: this one only moves a stop loss, it never
+/// closes a position, and its entry does NOT disappear once fired -- unlike
+/// Auto-Close, the position stays open afterward, so [locked] tracks
+/// whether THIS arming has already fired rather than the slot vanishing.
+class SymbolBreakevenLockStatus {
+  const SymbolBreakevenLockStatus({
+    required this.symbol,
+    required this.thresholdMoney,
+    required this.net,
+    required this.locked,
+  });
+
+  factory SymbolBreakevenLockStatus.fromJson(Map<String, dynamic> json) {
+    return SymbolBreakevenLockStatus(
+      symbol: json['symbol'] as String,
+      thresholdMoney: (json['thresholdMoney'] as num).toDouble(),
+      net: (json['net'] as num).toDouble(),
+      locked: json['locked'] as bool,
+    );
+  }
+
+  final String symbol;
+
+  /// The $ threshold this symbol was armed with.
+  final double thresholdMoney;
+
+  /// This EA's live floating profit on [symbol] (price + swap + commission).
+  final double net;
+
+  /// True once this arming's SL-lock has already fired for this symbol.
+  final bool locked;
+
+  /// How much further [net] has to climb before the lock fires. Not
+  /// meaningful once [locked] is true.
+  double get distanceToTrigger => thresholdMoney - net;
 }
 
 /// Which positions a basket COMMAND may write to, as reported by the EA's
@@ -365,6 +422,7 @@ class BasketStatusPayload {
     this.unmanagedFloatingPnl,
     this.unmanagedTruncated = false,
     this.symbolBreakevenClose = const [],
+    this.symbolBreakevenLock = const [],
     this.tpLadders = const [],
     this.basketScope = BasketCommandScope.eaOnly,
     this.basketScopeFloatingPnl,
@@ -375,6 +433,7 @@ class BasketStatusPayload {
     final positionsJson = json['positions'];
     final pendingJson = json['pendingOrders'];
     final symBECloseJson = json['symbolBreakevenClose'];
+    final symBELockJson = json['symbolBreakevenLock'];
     final tpLaddersJson = json['tpLadders'];
     return BasketStatusPayload(
       totalFloatingPnl: (json['totalFloatingPnl'] as num).toDouble(),
@@ -402,6 +461,13 @@ class BasketStatusPayload {
       symbolBreakevenClose: symBECloseJson is List
           ? symBECloseJson
               .map((s) => SymbolBreakevenCloseStatus.fromJson((s as Map).cast<String, dynamic>()))
+              .toList()
+          : const [],
+      // Absent entirely against an EA build older than Symbol Breakeven
+      // SL-Lock -- an empty list, exactly what "nothing armed" looks like.
+      symbolBreakevenLock: symBELockJson is List
+          ? symBELockJson
+              .map((s) => SymbolBreakevenLockStatus.fromJson((s as Map).cast<String, dynamic>()))
               .toList()
           : const [],
       // Absent entirely against an EA build older than SET_TP_LADDER -- an
@@ -446,6 +512,20 @@ class BasketStatusPayload {
   /// not currently armed.
   SymbolBreakevenCloseStatus? symbolBreakevenCloseFor(String symbol) {
     for (final status in symbolBreakevenClose) {
+      if (status.symbol == symbol) return status;
+    }
+    return null;
+  }
+
+  /// Symbols currently armed for Symbol Breakeven SL-Lock. See
+  /// [SymbolBreakevenLockStatus] -- always empty against an EA build older
+  /// than the feature, or when nothing is armed.
+  final List<SymbolBreakevenLockStatus> symbolBreakevenLock;
+
+  /// Looks up [symbolBreakevenLock] by symbol, or null if that symbol is not
+  /// currently armed.
+  SymbolBreakevenLockStatus? symbolBreakevenLockFor(String symbol) {
+    for (final status in symbolBreakevenLock) {
       if (status.symbol == symbol) return status;
     }
     return null;

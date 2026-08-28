@@ -364,12 +364,25 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                     state.basketStatus?.tpLadderFor(symbol, side),
                   ),
               tpLadderStatusFor: (symbol, side) => state.basketStatus?.tpLadderFor(symbol, side),
-              onSetSymbolBreakevenClose: (symbol, armed) =>
-                  notifier.setSymbolBreakevenClose(symbol: symbol, enabled: armed),
+              onSetSymbolBreakevenClose: (symbol, armed, {targetProfitMoney}) =>
+                  notifier.setSymbolBreakevenClose(
+                    symbol: symbol,
+                    enabled: armed,
+                    targetProfitMoney: targetProfitMoney,
+                  ),
               symbolBreakevenCloseStatus: (symbol) =>
                   state.basketStatus?.symbolBreakevenCloseFor(symbol),
               symbolBreakevenIntent: state.symbolBreakevenIntent,
               symbolBreakevenDefaults: state.eaConfig?.symbolBreakevenDefaults,
+              onSetSymbolBreakevenLock: (symbol, armed, {thresholdMoney}) =>
+                  notifier.setSymbolBreakevenLock(
+                    symbol: symbol,
+                    enabled: armed,
+                    thresholdMoney: thresholdMoney,
+                  ),
+              symbolBreakevenLockStatus: (symbol) =>
+                  state.basketStatus?.symbolBreakevenLockFor(symbol),
+              symbolBreakevenLockIntent: state.symbolBreakevenLockIntent,
               symbolInfoForSymbol: state.symbolInfoForSymbol,
               // A PRICE distance, matching what the EA's own
               // ComputeSymbolCloseBuffer reads from live bid/ask -- not the
@@ -421,12 +434,25 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                     state.basketStatus?.tpLadderFor(symbol, side),
                   ),
               tpLadderStatusFor: (symbol, side) => state.basketStatus?.tpLadderFor(symbol, side),
-              onSetSymbolBreakevenClose: (symbol, armed) =>
-                  notifier.setSymbolBreakevenClose(symbol: symbol, enabled: armed),
+              onSetSymbolBreakevenClose: (symbol, armed, {targetProfitMoney}) =>
+                  notifier.setSymbolBreakevenClose(
+                    symbol: symbol,
+                    enabled: armed,
+                    targetProfitMoney: targetProfitMoney,
+                  ),
               symbolBreakevenCloseStatus: (symbol) =>
                   state.basketStatus?.symbolBreakevenCloseFor(symbol),
               symbolBreakevenIntent: state.symbolBreakevenIntent,
               symbolBreakevenDefaults: state.eaConfig?.symbolBreakevenDefaults,
+              onSetSymbolBreakevenLock: (symbol, armed, {thresholdMoney}) =>
+                  notifier.setSymbolBreakevenLock(
+                    symbol: symbol,
+                    enabled: armed,
+                    thresholdMoney: thresholdMoney,
+                  ),
+              symbolBreakevenLockStatus: (symbol) =>
+                  state.basketStatus?.symbolBreakevenLockFor(symbol),
+              symbolBreakevenLockIntent: state.symbolBreakevenLockIntent,
               symbolInfoForSymbol: state.symbolInfoForSymbol,
               spreadForSymbol: (symbol) {
                 final tick = state.tickForSymbol(symbol);

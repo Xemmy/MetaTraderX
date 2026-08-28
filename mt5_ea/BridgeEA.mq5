@@ -174,7 +174,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "2.07"
+#property version   "2.08"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
@@ -1171,6 +1171,7 @@ void OnTimer()
       g_basketEquityTrail.Update();
       g_timeExit.Update();
       g_symBEClose.Update();
+      g_symBELock.Update();
       g_tpLadder.Update();
       RunnerIsolationUpdate();      // per-grid Runner Isolation standing rule (StrategyXGrid.mqh)
       GridBreakevenUpdate();        // per-leg Grid Breakeven Lock, after the trail above so its ratchet sees the trail's stop (StrategyXGrid.mqh)
@@ -2116,6 +2117,16 @@ void HandleIncomingMessage(const string &line)
       }
       HandleSetSymbolBreakevenClose(payload);
    }
+   else if(type == "SET_SYMBOL_BREAKEVEN_LOCK")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK missing payload object: ", line);
+         return;
+      }
+      HandleSetSymbolBreakevenLock(payload);
+   }
    else if(type == "SCALE_OUT")
    {
       string payload;
@@ -2708,7 +2719,12 @@ double ComputeFeeInclusiveBreakeven(ulong ticket)
 // and it is safe in the same way it is for an EA-owned leg: the price test
 // below runs first, so a stop is only ever written where it would not fire
 // immediately.
-int LockAllWinningLegsToBreakeven(int &outOfScope)
+//
+// `symbolFilter`, when non-empty, restricts the sweep to that ONE symbol --
+// used by SymbolBreakevenLockManager (BasketManager.mqh) to lock just one
+// pair's legs instead of the whole basket. GlobalBreakevenManager and
+// PANIC_BREAKEVEN keep calling with the default "" (every symbol), unchanged.
+int LockAllWinningLegsToBreakeven(int &outOfScope, string symbolFilter = "")
 {
    int locked = 0;
    outOfScope = 0;
@@ -2723,6 +2739,8 @@ int LockAllWinningLegsToBreakeven(int &outOfScope)
          outOfScope++;
          continue;
       }
+      if(symbolFilter != "" && PositionGetString(POSITION_SYMBOL) != symbolFilter)
+         continue;
       if(IsRescueAdoptedTicket(ticket))
          // A live rescue is managing this ticket's stop loss
          // (InpRescueAdoptOwnTranche) -- don't fight it, whether this sweep
@@ -4208,14 +4226,39 @@ void SendBasketStatus()
       double sbFlatFloor  = g_symBEClose.FlatFloorAt(sbi);
       double sbSpreadMult = g_symBEClose.SpreadMultAt(sbi);
       double sbPctOfPrice = g_symBEClose.PctOfPriceAt(sbi);
+      double sbTarget = g_symBEClose.TargetProfitMoneyAt(sbi);
       double sbNet    = ComputeSymbolFloatingProfit(sbSymbol);
       double sbBuffer = ComputeSymbolCloseBuffer(sbSymbol, sbFlatFloor, sbSpreadMult, sbPctOfPrice);
+      double sbEffective = MathMax(sbTarget, sbBuffer);
       if(StringLen(symBECloseJson) > 0)
          symBECloseJson += ",";
       symBECloseJson += StringFormat(
-         "{\"symbol\":\"%s\",\"flatFloor\":%s,\"spreadMult\":%s,\"pctOfPrice\":%s,\"net\":%s,\"buffer\":%s}",
+         "{\"symbol\":\"%s\",\"flatFloor\":%s,\"spreadMult\":%s,\"pctOfPrice\":%s,\"targetProfitMoney\":%s,\"net\":%s,\"buffer\":%s,\"effectiveThreshold\":%s}",
          JsonEscape(sbSymbol), DoubleToString(sbFlatFloor, 2), DoubleToString(sbSpreadMult, 2),
-         DoubleToString(sbPctOfPrice, 4), DoubleToString(sbNet, 2), DoubleToString(sbBuffer, 2));
+         DoubleToString(sbPctOfPrice, 4), DoubleToString(sbTarget, 2), DoubleToString(sbNet, 2),
+         DoubleToString(sbBuffer, 2), DoubleToString(sbEffective, 2));
+   }
+
+   // Symbol Breakeven SL-Lock: only the CURRENTLY ARMED symbols, same
+   // "only what's live now" convention symbolBreakevenClose above follows --
+   // but unlike Auto-Close, a symbol whose lock already FIRED stays in this
+   // list (locked:true) rather than dropping out, since the position is
+   // still open and the lock state is worth showing.
+   string symBELockJson = "";
+   int symBELockCount = g_symBELock.Count();
+   for(int lki = 0; lki < symBELockCount; lki++)
+   {
+      if(!g_symBELock.IsActiveAt(lki))
+         continue;
+      string lkSymbol = g_symBELock.SymbolAt(lki);
+      double lkThreshold = g_symBELock.ThresholdMoneyAt(lki);
+      double lkNet = ComputeSymbolFloatingProfit(lkSymbol);
+      if(StringLen(symBELockJson) > 0)
+         symBELockJson += ",";
+      symBELockJson += StringFormat(
+         "{\"symbol\":\"%s\",\"thresholdMoney\":%s,\"net\":%s,\"locked\":%s}",
+         JsonEscape(lkSymbol), DoubleToString(lkThreshold, 2), DoubleToString(lkNet, 2),
+         g_symBELock.IsLockedAt(lki) ? "true" : "false");
    }
 
    // Take-Profit Ladder: only the CURRENTLY ARMED (symbol, direction) sides,
@@ -4254,7 +4297,7 @@ void SendBasketStatus()
    }
 
    string payload = StringFormat(
-      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"basketScope\":\"%s\",\"basketScopeFloatingPnl\":%s,\"breakevenThresholdMoney\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"tpLadders\":[%s],\"timestamp\":%d}",
+      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"basketScope\":\"%s\",\"basketScopeFloatingPnl\":%s,\"breakevenThresholdMoney\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"symbolBreakevenLock\":[%s],\"tpLadders\":[%s],\"timestamp\":%d}",
       DoubleToString(ourFloating, 2),
       DoubleToString(unmanagedPnl, 2),
       DoubleToString(ourFloating + unmanagedPnl, 2),
@@ -4269,6 +4312,7 @@ void SendBasketStatus()
       pendingJson,
       pendingTruncated ? "true" : "false",
       symBECloseJson,
+      symBELockJson,
       tpLaddersJson,
       EpochMillis());
 

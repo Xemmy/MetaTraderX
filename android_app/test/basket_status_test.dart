@@ -127,6 +127,138 @@ void main() {
       expect(payload.symbolBreakevenClose, isEmpty);
       expect(payload.symbolBreakevenCloseFor('EURUSD'), isNull);
     });
+
+    test('effectiveThreshold is the buffer alone when no target was set', () {
+      final payload = BasketStatusPayload.fromJson({
+        'totalFloatingPnl': 0.0,
+        'breakevenEnabled': false,
+        'breakevenLocked': false,
+        'symbolBreakevenClose': [
+          {
+            'symbol': 'EURUSD',
+            'flatFloor': 2.0,
+            'spreadMult': 3.0,
+            'pctOfPrice': 0.001,
+            'net': 1.0,
+            'buffer': 4.0,
+          },
+        ],
+        'timestamp': 1700000000000,
+      });
+
+      final status = payload.symbolBreakevenCloseFor('EURUSD')!;
+      expect(status.targetProfitMoney, isNull);
+      expect(status.effectiveThreshold, 4.0);
+      expect(status.distanceToTrigger, 3.0);
+    });
+
+    test('effectiveThreshold is the target when it exceeds the buffer', () {
+      final payload = BasketStatusPayload.fromJson({
+        'totalFloatingPnl': 0.0,
+        'breakevenEnabled': false,
+        'breakevenLocked': false,
+        'symbolBreakevenClose': [
+          {
+            'symbol': 'EURUSD',
+            'flatFloor': 2.0,
+            'spreadMult': 3.0,
+            'pctOfPrice': 0.001,
+            'targetProfitMoney': 20.0,
+            'net': 1.0,
+            'buffer': 4.0,
+          },
+        ],
+        'timestamp': 1700000000000,
+      });
+
+      final status = payload.symbolBreakevenCloseFor('EURUSD')!;
+      expect(status.targetProfitMoney, 20.0);
+      expect(status.effectiveThreshold, 20.0);
+    });
+
+    test('effectiveThreshold stays the buffer when the target sits below it', () {
+      // The buffer is a FLOOR: a target the trader set too low must never
+      // lower the trigger below what the EA computed as safe.
+      final payload = BasketStatusPayload.fromJson({
+        'totalFloatingPnl': 0.0,
+        'breakevenEnabled': false,
+        'breakevenLocked': false,
+        'symbolBreakevenClose': [
+          {
+            'symbol': 'EURUSD',
+            'flatFloor': 2.0,
+            'spreadMult': 3.0,
+            'pctOfPrice': 0.001,
+            'targetProfitMoney': 1.0,
+            'net': 1.0,
+            'buffer': 4.0,
+          },
+        ],
+        'timestamp': 1700000000000,
+      });
+
+      expect(payload.symbolBreakevenCloseFor('EURUSD')!.effectiveThreshold, 4.0);
+    });
+  });
+
+  group('BasketStatusPayload.symbolBreakevenLock', () {
+    test('parses the array from BASKET_STATUS and looks it up by symbol', () {
+      final payload = BasketStatusPayload.fromJson({
+        'totalFloatingPnl': 0.0,
+        'breakevenEnabled': false,
+        'breakevenLocked': false,
+        'symbolBreakevenLock': [
+          {
+            'symbol': 'EURUSD',
+            'thresholdMoney': 20.0,
+            'net': 5.0,
+            'locked': false,
+          },
+        ],
+        'timestamp': 1700000000000,
+      });
+
+      expect(payload.symbolBreakevenLock, hasLength(1));
+      final status = payload.symbolBreakevenLockFor('EURUSD')!;
+      expect(status.thresholdMoney, 20.0);
+      expect(status.net, 5.0);
+      expect(status.locked, isFalse);
+      expect(status.distanceToTrigger, 15.0);
+      expect(payload.symbolBreakevenLockFor('XAUUSD'), isNull);
+    });
+
+    test('reports locked:true once the SL-lock has fired, without vanishing', () {
+      // Unlike symbolBreakevenClose (one-shot, drops off the next frame),
+      // this rule stays reported after firing -- the position is still open.
+      final payload = BasketStatusPayload.fromJson({
+        'totalFloatingPnl': 0.0,
+        'breakevenEnabled': false,
+        'breakevenLocked': false,
+        'symbolBreakevenLock': [
+          {
+            'symbol': 'EURUSD',
+            'thresholdMoney': 20.0,
+            'net': 22.0,
+            'locked': true,
+          },
+        ],
+        'timestamp': 1700000000000,
+      });
+
+      expect(payload.symbolBreakevenLockFor('EURUSD')?.locked, isTrue);
+    });
+
+    test('defaults to empty when absent, for older EA builds', () {
+      final payload = BasketStatusPayload.fromJson({
+        'totalFloatingPnl': 0.0,
+        'breakevenEnabled': false,
+        'breakevenLocked': false,
+        'timestamp': 1700000000000,
+      });
+
+      expect(payload.symbolBreakevenLock, isEmpty);
+      expect(payload.symbolBreakevenLockFor('EURUSD'), isNull);
+    });
   });
 
   _basketScopeTests();

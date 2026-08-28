@@ -36,6 +36,9 @@ class PairAveragesSection extends StatelessWidget {
     this.symbolBreakevenCloseStatus,
     this.symbolBreakevenIntent = const {},
     this.symbolBreakevenDefaults,
+    this.onSetSymbolBreakevenLock,
+    this.symbolBreakevenLockStatus,
+    this.symbolBreakevenLockIntent = const {},
     this.symbolInfoForSymbol,
     this.spreadForSymbol,
     this.onQuickAddAlert,
@@ -60,9 +63,12 @@ class PairAveragesSection extends StatelessWidget {
 
   final bool enabled;
 
-  /// Arms/disarms Symbol Breakeven Auto-Close for one symbol. Null hides the
+  /// Arms/disarms Symbol Breakeven Auto-Close for one symbol, with an
+  /// optional user $ profit target (see
+  /// [SetSymbolBreakevenClosePayload.targetProfitMoney]). Null hides the
   /// control entirely -- same [symbolCommandable] caveat as [onModifySide].
-  final void Function(String symbol, bool enabled)? onSetSymbolBreakevenClose;
+  final void Function(String symbol, bool enabled, {double? targetProfitMoney})?
+  onSetSymbolBreakevenClose;
 
   /// Live armed/net/buffer for one symbol, read straight from the EA's own
   /// BASKET_STATUS broadcast rather than mirrored client state -- see
@@ -81,6 +87,26 @@ class PairAveragesSection extends StatelessWidget {
   /// EA build that does not report them, in which case no figure is shown --
   /// never one assumed from the compiled defaults.
   final EaSymbolBreakevenDefaults? symbolBreakevenDefaults;
+
+  /// Arms/disarms Symbol Breakeven SL-Lock for one symbol -- a DIFFERENT
+  /// mechanism from [onSetSymbolBreakevenClose]: this one only moves a stop
+  /// loss, scoped to this symbol, at the trader's own $ threshold (there is
+  /// no buffer to fall back on, so [thresholdMoney] is required to arm).
+  /// Null hides the control entirely -- same [symbolCommandable] caveat as
+  /// [onModifySide].
+  final void Function(String symbol, bool enabled, {double? thresholdMoney})?
+  onSetSymbolBreakevenLock;
+
+  /// Live armed/net/locked for one symbol's SL-Lock, read straight from the
+  /// EA's own BASKET_STATUS broadcast. Returns null when the symbol isn't
+  /// currently armed.
+  final SymbolBreakevenLockStatus? Function(String symbol)?
+  symbolBreakevenLockStatus;
+
+  /// Symbols this app ASKED to arm SL-Lock on, from
+  /// [AccountSnapshot.symbolBreakevenLockIntent] -- kept separate from
+  /// [symbolBreakevenIntent] since the two rules arm/disarm independently.
+  final Set<String> symbolBreakevenLockIntent;
 
   /// Tick meta for the preview's money-per-price ratio. Null when the symbol's
   /// SYMBOL_INFO has not streamed yet; the preview then shows no figure.
@@ -202,6 +228,11 @@ class PairAveragesSection extends StatelessWidget {
                 ),
                 symbolBreakevenIntent: symbolBreakevenIntent,
                 symbolBreakevenDefaults: symbolBreakevenDefaults,
+                onSetSymbolBreakevenLock: onSetSymbolBreakevenLock,
+                symbolBreakevenLockStatus: symbolBreakevenLockStatus?.call(
+                  symbol,
+                ),
+                symbolBreakevenLockIntent: symbolBreakevenLockIntent,
                 spread: spreadForSymbol?.call(symbol),
                 tickValue: symbolInfoForSymbol?.call(symbol)?.tickValue,
                 tickSize: symbolInfoForSymbol?.call(symbol)?.tickSize,
@@ -237,6 +268,9 @@ class _SymbolBlock extends StatelessWidget {
     this.symbolBreakevenCloseStatus,
     required this.symbolBreakevenIntent,
     this.symbolBreakevenDefaults,
+    this.onSetSymbolBreakevenLock,
+    this.symbolBreakevenLockStatus,
+    required this.symbolBreakevenLockIntent,
     this.spread,
     this.tickValue,
     this.tickSize,
@@ -259,10 +293,15 @@ class _SymbolBlock extends StatelessWidget {
   /// here right now. See [PairAveragesSection.symbolCommandable].
   final bool commandable;
   final void Function(String symbol, OrderSide side)? onModifySide;
-  final void Function(String symbol, bool enabled)? onSetSymbolBreakevenClose;
+  final void Function(String symbol, bool enabled, {double? targetProfitMoney})?
+  onSetSymbolBreakevenClose;
   final SymbolBreakevenCloseStatus? symbolBreakevenCloseStatus;
   final Set<String> symbolBreakevenIntent;
   final EaSymbolBreakevenDefaults? symbolBreakevenDefaults;
+  final void Function(String symbol, bool enabled, {double? thresholdMoney})?
+  onSetSymbolBreakevenLock;
+  final SymbolBreakevenLockStatus? symbolBreakevenLockStatus;
+  final Set<String> symbolBreakevenLockIntent;
   final double? spread;
   final double? tickValue;
   final double? tickSize;
@@ -347,7 +386,24 @@ class _SymbolBlock extends StatelessWidget {
                 spreadMult: symbolBreakevenDefaults?.spreadMult,
                 pctOfPrice: symbolBreakevenDefaults?.pctOfPrice,
               ),
-              onSetArmed: (armed) => onSetSymbolBreakevenClose!(symbol, armed),
+              onSetArmed: (armed, {targetProfitMoney}) => onSetSymbolBreakevenClose!(
+                symbol,
+                armed,
+                targetProfitMoney: targetProfitMoney,
+              ),
+            ),
+          if (onSetSymbolBreakevenLock != null)
+            _SymbolBreakevenLockControl(
+              symbol: symbol,
+              enabled: enabled && commandable,
+              outOfScope: !commandable,
+              status: symbolBreakevenLockStatus,
+              intendedArmed: symbolBreakevenLockIntent.contains(symbol),
+              onSetArmed: (armed, {thresholdMoney}) => onSetSymbolBreakevenLock!(
+                symbol,
+                armed,
+                thresholdMoney: thresholdMoney,
+              ),
             ),
         ],
       ),
@@ -786,19 +842,21 @@ String _stopSummaryLabel(String label, SideStopSummary summary) {
 /// Arm/disarm switch for Symbol Breakeven Auto-Close, sitting under both
 /// sides of one symbol -- where the average and distance to it already are.
 ///
-/// Named "Close at breakeven", verb first, because the old label
-/// "Breakeven auto-close" read to traders as the far more common meaning of
+/// Named "Close at profit", verb first, because the old label "Breakeven
+/// auto-close" read to traders as the far more common meaning of
 /// "breakeven" in trading -- MOVE THE STOP TO ENTRY. This rule does not touch
 /// a stop loss: `SymbolBreakevenCloseManager::Update` calls
-/// `CloseAllPositionsForSymbol` and nothing else. The two features that DO
-/// move stops are Global Basket Breakeven and the Grid Breakeven Lock, and the
-/// help text points at both.
+/// `CloseAllPositionsForSymbol` and nothing else. To MOVE a stop instead, see
+/// [_SymbolBreakevenLockControl] (this symbol only) or Global Basket
+/// Breakeven / Grid Breakeven Lock (whole basket / grid legs).
 ///
-/// v1 arms with the EA's own configured defaults only; no per-arm override
-/// fields are exposed here (see docs/USABILITY_ROADMAP.md's Phase 3
-/// deviations note). [status] is read live from BASKET_STATUS, never from
-/// local state -- see [PairAveragesSection.symbolBreakevenCloseStatus].
-class _SymbolBreakevenCloseControl extends StatelessWidget {
+/// The trigger is `max(the trader's own $ target, the EA's slippage buffer)`
+/// -- the buffer alone was the whole story before [targetProfitMoney]
+/// existed, and stays a FLOOR under the trader's own number so a target set
+/// too low can never cause a below-cost close. [status] is read live from
+/// BASKET_STATUS, never from local state -- see
+/// [PairAveragesSection.symbolBreakevenCloseStatus].
+class _SymbolBreakevenCloseControl extends StatefulWidget {
   const _SymbolBreakevenCloseControl({
     required this.symbol,
     required this.enabled,
@@ -831,21 +889,61 @@ class _SymbolBreakevenCloseControl extends StatelessWidget {
   /// like with like.
   final double netPnl;
 
-  /// What the trigger would be if armed right now, or null when the figure
-  /// cannot be computed honestly. See [symbolCloseBufferPreview].
+  /// What the buffer FLOOR would be if armed right now, or null when the
+  /// figure cannot be computed honestly. See [symbolCloseBufferPreview]. The
+  /// trader's own target (entered in this control) can only raise the
+  /// trigger above this, never below it.
   final double? previewBuffer;
 
-  final void Function(bool armed) onSetArmed;
+  final void Function(bool armed, {double? targetProfitMoney}) onSetArmed;
+
+  @override
+  State<_SymbolBreakevenCloseControl> createState() => _SymbolBreakevenCloseControlState();
+}
+
+class _SymbolBreakevenCloseControlState extends State<_SymbolBreakevenCloseControl> {
+  late final TextEditingController _targetController = TextEditingController(
+    text: widget.status?.targetProfitMoney?.toStringAsFixed(2) ?? '',
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _targetController.dispose();
+    super.dispose();
+  }
+
+  void _toggle(bool armed) {
+    if (!armed) {
+      setState(() => _error = null);
+      widget.onSetArmed(false);
+      return;
+    }
+    final text = _targetController.text.trim();
+    if (text.isEmpty) {
+      setState(() => _error = null);
+      widget.onSetArmed(true);
+      return;
+    }
+    final target = double.tryParse(text);
+    if (target == null || target < 0) {
+      setState(() => _error = 'Enter a positive amount, or leave blank for buffer-only');
+      return;
+    }
+    setState(() => _error = null);
+    widget.onSetArmed(true, targetProfitMoney: target);
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = context.tokens;
+    final status = widget.status;
     final armed = status != null;
     // The arm was asked for, the EA is not running it, and the symbol still
     // has positions -- so this is not the one-shot rule having fired.
     final armLost = symbolBreakevenArmLost(
-      intendedArmed: intendedArmed,
+      intendedArmed: widget.intendedArmed,
       eaReportsArmed: armed,
       hasOpenPositions: true,
     );
@@ -883,43 +981,44 @@ class _SymbolBreakevenCloseControl extends StatelessWidget {
                       Row(
                         children: [
                           Text(
-                            'Close at breakeven',
+                            'Close at profit',
                             style: theme.textTheme.labelMedium?.copyWith(
                               fontWeight: FontWeight.w600,
                             ),
                           ),
                           const SizedBox(width: 4),
                           FeatureInfoIcon(
-                            title: 'Close $symbol at breakeven',
+                            title: 'Close ${widget.symbol} at profit',
                             explanation:
-                                'This CLOSES every $symbol position — it does not move your stop '
-                                'loss. Nothing about your stops changes when you arm it.\n\n'
-                                'It fires the moment the symbol\'s combined profit (price, swap and '
-                                'commission together) clears a buffer above zero — not the instant it '
-                                'crosses zero. That buffer is not a couple of dollars: it is the '
-                                'LARGEST of a flat floor, the real cost of crossing the spread on '
-                                'every leg, and a percentage of what the position is worth. On a '
-                                'large position the last of those wins, and the trigger is far above '
-                                'zero. The line under this switch shows the figure for this symbol '
-                                'when the EA reports its settings.\n\n'
+                                'This CLOSES every ${widget.symbol} position — it does not move your '
+                                'stop loss. Nothing about your stops changes when you arm it.\n\n'
+                                'It fires once the symbol\'s combined profit (price, swap and commission '
+                                'together) reaches the LARGER of two numbers: the \$ target you type '
+                                'below, and the EA\'s own slippage buffer (the largest of a flat floor, '
+                                'the real cost of crossing the spread on every leg, and a percentage of '
+                                'what the position is worth). Your target can only raise the trigger '
+                                'above the buffer, never lower it below — a target set too low is '
+                                'quietly ignored in favour of the buffer, so a close can never happen '
+                                'below cost.\n\n'
+                                'Leave the target blank to arm buffer-only, same as before this field '
+                                'existed.\n\n'
                                 'The buffer exists because a basket reading exactly \$0.00 can still '
                                 'settle below zero: price moves between checks, closing orders fill '
                                 'one at a time, and closing-side commission is not always fully '
                                 'accrued yet. It makes a loss on the close unlikely and bounded — it '
                                 'does not guarantee one is impossible. A large enough gap in price '
                                 'can still slip past it.\n\n'
-                                'To MOVE stops to breakeven instead, use Global Basket Breakeven '
-                                '(Positions → Basket Control) for the whole basket, or Settings → '
-                                'EA Tuning → Grid Breakeven Lock for Strategy X grid legs.\n\n'
+                                'To MOVE stops to breakeven instead, use Move SL to breakeven below '
+                                '(this symbol only), Global Basket Breakeven (Positions → Basket '
+                                'Control) for the whole basket, or Settings → EA Tuning → Grid '
+                                'Breakeven Lock for Strategy X grid legs.\n\n'
                                 'Arming lives in the EA\'s memory only. If the EA restarts, is '
                                 'recompiled or is reattached to the chart, this switches itself off '
-                                'and you will need to arm it again.\n\n'
-                                'v1 arms with this EA\'s own configured buffer settings; there is no '
-                                'per-arm override here yet.',
+                                'and you will need to arm it again.',
                           ),
                         ],
                       ),
-                      if (outOfScope && !armed)
+                      if (widget.outOfScope && !armed)
                         Text(
                           'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
                           'Basket Command Scope, or these stay hand-managed.',
@@ -929,22 +1028,23 @@ class _SymbolBreakevenCloseControl extends StatelessWidget {
                         )
                       else if (armed)
                         Text(
-                          status!.distanceToTrigger > 0
-                              ? 'Closes at ${status!.buffer.toStringAsFixed(2)} · '
-                                    'net ${status!.net.toStringAsFixed(2)} · '
-                                    '${status!.distanceToTrigger.toStringAsFixed(2)} to go'
-                              : 'Net ${status!.net.toStringAsFixed(2)} · buffer cleared, closing shortly',
+                          status.distanceToTrigger > 0
+                              ? 'Closes at ${status.effectiveThreshold.toStringAsFixed(2)}'
+                                    '${status.targetProfitMoney != null && status.targetProfitMoney! > status.buffer ? ' (your target)' : ' (buffer)'}'
+                                    ' · net ${status.net.toStringAsFixed(2)} · '
+                                    '${status.distanceToTrigger.toStringAsFixed(2)} to go'
+                              : 'Net ${status.net.toStringAsFixed(2)} · trigger cleared, closing shortly',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                         )
-                      else if (previewBuffer != null)
+                      else if (widget.previewBuffer != null)
                         // Said BEFORE arming, which is the whole point: the live
                         // buffer only ever appeared once the rule was already
                         // running, so the size of the threshold was a surprise.
                         Text(
-                          'Not armed — would close at ≈ ${previewBuffer!.toStringAsFixed(2)} · '
-                          'net ${netPnl.toStringAsFixed(2)}',
+                          'Not armed — buffer floor ≈ ${widget.previewBuffer!.toStringAsFixed(2)} · '
+                          'net ${widget.netPnl.toStringAsFixed(2)}',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -954,8 +1054,8 @@ class _SymbolBreakevenCloseControl extends StatelessWidget {
                         // build doesn't report its buffer settings or the
                         // symbol's tick meta hasn't streamed yet.
                         Text(
-                          'Not armed — the trigger scales with position size, not a few dollars. '
-                          'Arm to see the exact figure.',
+                          'Not armed — the buffer floor scales with position size, not a few '
+                          'dollars. Arm to see the exact figure.',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.outline,
                           ),
@@ -965,17 +1065,246 @@ class _SymbolBreakevenCloseControl extends StatelessWidget {
                 ),
                 Switch(
                   value: armed,
-                  onChanged: enabled ? (value) => onSetArmed(value) : null,
+                  onChanged: widget.enabled ? _toggle : null,
                 ),
               ],
+            ),
+          ),
+          AppSpacing.gapXs,
+          SizedBox(
+            width: 160,
+            child: TextField(
+              controller: _targetController,
+              enabled: widget.enabled && !armed,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'Target (\$, optional)',
+                errorText: _error,
+                isDense: true,
+              ),
             ),
           ),
           if (armLost) ...[
             AppSpacing.gapXs,
             _ArmLostNotice(
-              symbol: symbol,
-              enabled: enabled,
-              onRearm: () => onSetArmed(true),
+              symbol: widget.symbol,
+              enabled: widget.enabled,
+              onRearm: () => _toggle(true),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Arm/disarm switch for Symbol Breakeven SL-Lock, sitting alongside
+/// [_SymbolBreakevenCloseControl] under one symbol's sides.
+///
+/// A DIFFERENT mechanism from Close at profit: this one only MOVES the stop
+/// loss of this symbol's winning legs to their own fee-inclusive breakeven
+/// price -- it never closes a position. Scoped to this ONE symbol, unlike
+/// Global Basket Breakeven (Positions → Basket Control), which sums every
+/// symbol's profit against one basket-wide threshold and only moves stops
+/// too. There is no slippage buffer here -- a pure SL move has no closing
+/// cost to guard against -- so [thresholdMoney] is required to arm.
+///
+/// Unlike Close at profit, arming does not vanish once it fires: the
+/// position is still open afterward, so [status]'s `locked` flag stays true
+/// and reported rather than the symbol dropping out of BASKET_STATUS.
+class _SymbolBreakevenLockControl extends StatefulWidget {
+  const _SymbolBreakevenLockControl({
+    required this.symbol,
+    required this.enabled,
+    this.outOfScope = false,
+    required this.status,
+    required this.intendedArmed,
+    required this.onSetArmed,
+  });
+
+  final String symbol;
+  final bool enabled;
+
+  /// Same meaning as [_SymbolBreakevenCloseControl.outOfScope] --
+  /// LockAllWinningLegsToBreakeven is gated by the same IsCommandableMagic
+  /// scope.
+  final bool outOfScope;
+  final SymbolBreakevenLockStatus? status;
+
+  /// Whether this app ASKED for the symbol to be armed. Compared against
+  /// [status] to detect an arm the EA is not running.
+  final bool intendedArmed;
+
+  final void Function(bool armed, {double? thresholdMoney}) onSetArmed;
+
+  @override
+  State<_SymbolBreakevenLockControl> createState() => _SymbolBreakevenLockControlState();
+}
+
+class _SymbolBreakevenLockControlState extends State<_SymbolBreakevenLockControl> {
+  late final TextEditingController _thresholdController = TextEditingController(
+    text: widget.status?.thresholdMoney.toStringAsFixed(2) ?? '',
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _thresholdController.dispose();
+    super.dispose();
+  }
+
+  void _toggle(bool armed) {
+    if (!armed) {
+      setState(() => _error = null);
+      widget.onSetArmed(false);
+      return;
+    }
+    final threshold = double.tryParse(_thresholdController.text.trim());
+    if (threshold == null || threshold <= 0) {
+      setState(() => _error = 'Enter a positive amount first');
+      return;
+    }
+    setState(() => _error = null);
+    widget.onSetArmed(true, thresholdMoney: threshold);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = context.tokens;
+    final status = widget.status;
+    final armed = status != null;
+    final armLost = symbolBreakevenArmLost(
+      intendedArmed: widget.intendedArmed,
+      eaReportsArmed: armed,
+      hasOpenPositions: true,
+    );
+
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.xs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
+            ),
+            decoration: BoxDecoration(
+              color: tokens.surfaceRaised,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+              border: Border.all(
+                color: tokens.border,
+                width: AppStroke.hairline,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.vertical_align_center,
+                  size: 16,
+                  color: armed ? tokens.positive : tokens.textSecondary,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            'Move SL to breakeven',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          FeatureInfoIcon(
+                            title: 'Move ${widget.symbol} SL to breakeven',
+                            explanation:
+                                'This MOVES the stop loss of every winning ${widget.symbol} leg to its '
+                                'own fee-inclusive breakeven price — it does not close anything. '
+                                'Nothing about your positions closes when this fires.\n\n'
+                                'It fires once ${widget.symbol}\'s combined profit (price, swap and '
+                                'commission together) reaches the \$ amount you set below. There is no '
+                                'slippage buffer here — unlike Close at profit, a stop-loss move has no '
+                                'closing cost to guard against, so the amount you enter is the exact '
+                                'trigger.\n\n'
+                                'Scoped to this symbol only. Global Basket Breakeven (Positions → '
+                                'Basket Control) is the equivalent whole-basket version, summing every '
+                                'symbol\'s profit against one shared threshold. Grid legs with Grid '
+                                'Breakeven Lock enabled (Settings → EA Tuning) are left alone by both.\n\n'
+                                'Unlike Close at profit, this does not disarm once it fires — the '
+                                'position is still open afterward, so it keeps showing as locked until '
+                                'you turn it off or the position closes.\n\n'
+                                'Arming lives in the EA\'s memory only. If the EA restarts, is '
+                                'recompiled or is reattached to the chart, this switches itself off '
+                                'and you will need to arm it again.',
+                          ),
+                        ],
+                      ),
+                      if (widget.outOfScope && !armed)
+                        Text(
+                          'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
+                          'Basket Command Scope, or these stay hand-managed.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.error,
+                          ),
+                        )
+                      else if (armed && status.locked)
+                        Text(
+                          'SL locked at ${status.thresholdMoney.toStringAsFixed(2)} · '
+                          'net ${status.net.toStringAsFixed(2)} — still watching',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: tokens.positive,
+                          ),
+                        )
+                      else if (armed)
+                        Text(
+                          'Locks SL at ${status.thresholdMoney.toStringAsFixed(2)} · '
+                          'net ${status.net.toStringAsFixed(2)} · '
+                          '${status.distanceToTrigger.toStringAsFixed(2)} to go',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        )
+                      else
+                        Text(
+                          'Not armed — enter a \$ amount to lock SL once this symbol reaches it.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.outline,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: armed,
+                  onChanged: widget.enabled ? _toggle : null,
+                ),
+              ],
+            ),
+          ),
+          AppSpacing.gapXs,
+          SizedBox(
+            width: 160,
+            child: TextField(
+              controller: _thresholdController,
+              enabled: widget.enabled && !armed,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'Lock SL at (\$)',
+                errorText: _error,
+                isDense: true,
+              ),
+            ),
+          ),
+          if (armLost) ...[
+            AppSpacing.gapXs,
+            _ArmLostNotice(
+              symbol: widget.symbol,
+              enabled: widget.enabled,
+              onRearm: () => _toggle(true),
             ),
           ],
         ],

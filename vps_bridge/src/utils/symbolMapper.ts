@@ -341,6 +341,7 @@ export const SYMBOL_BEARING_TYPES = new Set([
   "DEPLOY_STRATEGY_ENVELOPES",
   "DEPLOY_STRATEGY_TREND",
   "SET_SYMBOL_BREAKEVEN_CLOSE",
+  "SET_SYMBOL_BREAKEVEN_LOCK",
   "REQUEST_STRUCTURE_ANALYSIS",
   // Forwarded, but its `symbol` is informational only (ProfitCycle.mqh reads
   // the real one off the target position). Resolved anyway so the value the

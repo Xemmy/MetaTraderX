@@ -34,6 +34,7 @@ const Map<String, String> _ackLabels = {
   'SET_BASKET_TARGET': 'Basket target updated',
   'SET_BASKET_EQUITY_TRAIL': 'Equity trail updated',
   'SET_SYMBOL_BREAKEVEN_CLOSE': 'Breakeven auto-close updated',
+  'SET_SYMBOL_BREAKEVEN_LOCK': 'Breakeven SL-lock updated',
   'SCALE_OUT': 'Scaled out',
   'REDUCE_POSITION': 'Position reduced',
   'RESCUE_HEDGE': 'Rescue command sent',

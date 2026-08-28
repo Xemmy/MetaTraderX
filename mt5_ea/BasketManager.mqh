@@ -608,6 +608,12 @@ const int    kSymBECloseMaxSlots = 100;
 const double kSymBESpreadMultMax = 20.0;
 const double kSymBEPctOfPriceMax = 0.05; // 5%
 
+// Same reasoning as kSymBECloseMaxSlots, kept as its own named constant
+// (rather than reused) since SymbolBreakevenLockManager's slot array is
+// independent and could want a different cap later even though both start
+// at 100.
+const int kSymBELockMaxSlots = 100;
+
 // Same reasoning as kSymBECloseMaxSlots -- caps distinct (symbol, side)
 // ladders rather than the levels within one, which SET_TP_LADDER's own
 // schema already caps at 3 (kTpLadderMaxLevels mirrors that here purely for
@@ -712,6 +718,12 @@ struct SymbolBreakevenCloseSlot
    double flatFloor;
    double spreadMult;
    double pctOfPrice;
+   // Trader's own $ profit target for this symbol, snapshotted at arm time
+   // like the buffer parameters above. 0 means "none set" -- the effective
+   // trigger in Update() is max(targetProfitMoney, buffer), so 0 collapses
+   // to buffer-only, identical to this rule's behavior before this field
+   // existed.
+   double targetProfitMoney;
 };
 
 //+------------------------------------------------------------------+
@@ -744,7 +756,7 @@ public:
    // resolve against EA defaults and validate -- this just stores what it is
    // given. Returns false only when arming a NEW symbol would exceed
    // kSymBECloseMaxSlots.
-   bool SetArmed(string symbol, bool enabled, double flatFloor, double spreadMult, double pctOfPrice)
+   bool SetArmed(string symbol, bool enabled, double flatFloor, double spreadMult, double pctOfPrice, double targetProfitMoney = 0)
    {
       int idx = FindSlot(symbol);
       if(!enabled)
@@ -775,10 +787,11 @@ public:
          }
          m_slots[idx].symbol = symbol;
       }
-      m_slots[idx].active     = true;
-      m_slots[idx].flatFloor  = flatFloor;
-      m_slots[idx].spreadMult = spreadMult;
-      m_slots[idx].pctOfPrice = pctOfPrice;
+      m_slots[idx].active            = true;
+      m_slots[idx].flatFloor         = flatFloor;
+      m_slots[idx].spreadMult        = spreadMult;
+      m_slots[idx].pctOfPrice        = pctOfPrice;
+      m_slots[idx].targetProfitMoney = targetProfitMoney;
       return true;
    }
 
@@ -797,6 +810,7 @@ public:
    double FlatFloorAt(int i) const    { return m_slots[i].flatFloor; }
    double SpreadMultAt(int i) const   { return m_slots[i].spreadMult; }
    double PctOfPriceAt(int i) const   { return m_slots[i].pctOfPrice; }
+   double TargetProfitMoneyAt(int i) const { return m_slots[i].targetProfitMoney; }
 
    void Update()
    {
@@ -806,13 +820,134 @@ public:
             continue;
          string symbol = m_slots[i].symbol;
          double buffer = ComputeSymbolCloseBuffer(symbol, m_slots[i].flatFloor, m_slots[i].spreadMult, m_slots[i].pctOfPrice);
+         // The trader's own target can only RAISE the trigger above the
+         // buffer, never lower it below -- the buffer stays a floor so a
+         // target set too low can never cause a below-cost close.
+         double effective = MathMax(m_slots[i].targetProfitMoney, buffer);
          double net    = ComputeSymbolFloatingProfit(symbol);
-         if(net >= buffer)
+         if(net >= effective)
          {
             int closed = CloseAllPositionsForSymbol(symbol);
-            PrintFormat("BridgeEA: Symbol Breakeven Close %s hit (%.2f >= %.2f buffer) - closing %d position(s)",
-                        symbol, net, buffer, closed);
+            PrintFormat("BridgeEA: Symbol Breakeven Close %s hit (%.2f >= %.2f effective threshold, buffer %.2f) - closing %d position(s)",
+                        symbol, net, effective, buffer, closed);
             m_slots[i].active = false; // one-shot; re-armed via SET_SYMBOL_BREAKEVEN_CLOSE
+         }
+      }
+   }
+};
+
+//+------------------------------------------------------------------+
+//| One armed (or previously fired-and-still-armed) symbol for       |
+//| Symbol Breakeven SL-Lock. Unlike SymbolBreakevenCloseSlot's       |
+//| one-shot-and-disarm lifecycle, `locked` is a LATCH: the slot      |
+//| stays active after firing (the position is still open, so it's   |
+//| still worth reporting), and only re-arming (SET_SYMBOL_BREAKEVEN_ |
+//| LOCK with enabled=true) resets it back to false.                  |
+//+------------------------------------------------------------------+
+struct SymbolBreakevenLockSlot
+{
+   string symbol;
+   bool   active;
+   bool   locked;
+   double thresholdMoney;
+};
+
+//+------------------------------------------------------------------+
+//| Per-symbol standing rule: once a symbol's own floating profit      |
+//| (this EA's positions on it only -- ComputeSymbolFloatingProfit)    |
+//| clears thresholdMoney, move the stop loss of every winning leg     |
+//| this EA owns on THAT symbol to its own fee-inclusive breakeven     |
+//| price -- and only that symbol, never the whole basket, which is    |
+//| what sets this apart from GlobalBreakevenManager above. Never      |
+//| closes a position -- see SymbolBreakevenCloseManager for that.     |
+//|                                                                    |
+//| Deliberately NOT one-shot-and-vanish like SymbolBreakevenClose     |
+//| Manager: the position(s) are still open after the SL moves, so     |
+//| the slot stays reported (with `locked` latched true) rather than   |
+//| disappearing from BASKET_STATUS.                                    |
+//+------------------------------------------------------------------+
+class SymbolBreakevenLockManager
+{
+private:
+   SymbolBreakevenLockSlot m_slots[];
+
+   int FindSlot(string symbol) const
+   {
+      for(int i = 0; i < ArraySize(m_slots); i++)
+         if(m_slots[i].symbol == symbol)
+            return i;
+      return -1;
+   }
+
+public:
+   // Arms or disarms one symbol. Re-arming (enabled=true) always resets
+   // `locked` back to false, same reasoning as GlobalBreakevenManager::
+   // SetThreshold re-arming on a threshold change. Returns false only when
+   // arming a NEW symbol would exceed kSymBELockMaxSlots.
+   bool SetArmed(string symbol, bool enabled, double thresholdMoney)
+   {
+      int idx = FindSlot(symbol);
+      if(!enabled)
+      {
+         if(idx >= 0)
+            m_slots[idx].active = false;
+         return true;
+      }
+      if(idx < 0)
+      {
+         for(int i = 0; i < ArraySize(m_slots); i++)
+         {
+            if(!m_slots[i].active)
+            {
+               idx = i;
+               break;
+            }
+         }
+         if(idx < 0)
+         {
+            if(ArraySize(m_slots) >= kSymBELockMaxSlots)
+               return false;
+            idx = ArraySize(m_slots);
+            ArrayResize(m_slots, idx + 1);
+         }
+         m_slots[idx].symbol = symbol;
+      }
+      m_slots[idx].active         = true;
+      m_slots[idx].locked         = false;
+      m_slots[idx].thresholdMoney = thresholdMoney;
+      return true;
+   }
+
+   bool IsArmed(string symbol) const
+   {
+      int idx = FindSlot(symbol);
+      return idx >= 0 && m_slots[idx].active;
+   }
+
+   // Status-reporting accessors for SendBasketStatus's symbolBreakevenLock
+   // array. Deliberately no bounds checking -- callers are expected to loop
+   // i in [0, Count()).
+   int    Count() const                  { return ArraySize(m_slots); }
+   bool   IsActiveAt(int i) const        { return m_slots[i].active; }
+   string SymbolAt(int i) const          { return m_slots[i].symbol; }
+   double ThresholdMoneyAt(int i) const  { return m_slots[i].thresholdMoney; }
+   bool   IsLockedAt(int i) const        { return m_slots[i].locked; }
+
+   void Update()
+   {
+      for(int i = 0; i < ArraySize(m_slots); i++)
+      {
+         if(!m_slots[i].active || m_slots[i].locked)
+            continue;
+         string symbol = m_slots[i].symbol;
+         double net = ComputeSymbolFloatingProfit(symbol);
+         if(net >= m_slots[i].thresholdMoney)
+         {
+            int outOfScope = 0;
+            int locked = LockAllWinningLegsToBreakeven(outOfScope, symbol);
+            PrintFormat("BridgeEA: Symbol Breakeven Lock %s hit (%.2f >= %.2f) - locked %d leg(s)",
+                        symbol, net, m_slots[i].thresholdMoney, locked);
+            m_slots[i].locked = true; // latched, NOT disarmed -- re-arm via SET_SYMBOL_BREAKEVEN_LOCK
          }
       }
    }
@@ -1023,6 +1158,7 @@ BasketTargetManager        g_basketTarget;
 BasketEquityTrailManager   g_basketEquityTrail;
 TimeExitManager            g_timeExit;
 SymbolBreakevenCloseManager g_symBEClose;
+SymbolBreakevenLockManager  g_symBELock;
 TpLadderManager             g_tpLadder;
 
 //+------------------------------------------------------------------+
@@ -1318,6 +1454,11 @@ void HandleSetSymbolBreakevenClose(const string &payloadJson)
    JsonExtractNumber(payloadJson, "spreadMult", spreadMult);
    double pctOfPrice = InpSymbolBreakevenClosePctOfPrice;
    JsonExtractNumber(payloadJson, "pctOfPrice", pctOfPrice);
+   // 0 is the valid "no target, buffer-only" sentinel -- unlike flatFloor,
+   // which must be strictly positive, targetProfitMoney has no default to
+   // fall back to besides 0.
+   double targetProfitMoney = 0;
+   JsonExtractNumber(payloadJson, "targetProfitMoney", targetProfitMoney);
 
    if(flatFloor <= 0)
    {
@@ -1334,14 +1475,66 @@ void HandleSetSymbolBreakevenClose(const string &payloadJson)
       PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - pctOfPrice outside [0, %.3f]: %s", symbol, kSymBEPctOfPriceMax, payloadJson);
       return;
    }
+   if(targetProfitMoney < 0)
+   {
+      PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - targetProfitMoney must not be negative: %s", symbol, payloadJson);
+      return;
+   }
 
-   if(!g_symBEClose.SetArmed(symbol, true, flatFloor, spreadMult, pctOfPrice))
+   if(!g_symBEClose.SetArmed(symbol, true, flatFloor, spreadMult, pctOfPrice, targetProfitMoney))
    {
       PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - at the %d-symbol cap", symbol, kSymBECloseMaxSlots);
       return;
    }
-   PrintFormat("BridgeEA: Symbol Breakeven Close %s ENABLED (floor %.2f, spread x%.1f, %.3f%% of price)",
-               symbol, flatFloor, spreadMult, pctOfPrice * 100.0);
+   PrintFormat("BridgeEA: Symbol Breakeven Close %s ENABLED (floor %.2f, spread x%.1f, %.3f%% of price, target %.2f)",
+               symbol, flatFloor, spreadMult, pctOfPrice * 100.0, targetProfitMoney);
+}
+
+// Arms/disarms Symbol Breakeven SL-Lock for ONE symbol. See
+// SymbolBreakevenLockManager's header for the mechanism, and
+// setSymbolBreakevenLock.schema.ts for the wire format.
+//
+// Unlike SET_SYMBOL_BREAKEVEN_CLOSE, thresholdMoney has no EA-side default
+// to fall back on -- there is no slippage buffer for a pure SL move, so
+// enabling this rule with no threshold would be a silent no-op with nothing
+// to arm. It is therefore required (and validated positive) whenever
+// enabled=true.
+void HandleSetSymbolBreakevenLock(const string &payloadJson)
+{
+   string symbol;
+   if(!JsonExtractString(payloadJson, "symbol", symbol) || StringLen(symbol) == 0)
+   {
+      Print("BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK missing symbol: ", payloadJson);
+      return;
+   }
+   bool enabled;
+   if(!JsonExtractBool(payloadJson, "enabled", enabled))
+   {
+      Print("BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK missing enabled flag: ", payloadJson);
+      return;
+   }
+
+   if(!enabled)
+   {
+      g_symBELock.SetArmed(symbol, false, 0);
+      PrintFormat("BridgeEA: Symbol Breakeven Lock %s disabled", symbol);
+      return;
+   }
+
+   double thresholdMoney = 0;
+   bool hasThreshold = JsonExtractNumber(payloadJson, "thresholdMoney", thresholdMoney);
+   if(!hasThreshold || thresholdMoney <= 0)
+   {
+      PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK %s rejected - enabling requires a positive thresholdMoney: %s", symbol, payloadJson);
+      return;
+   }
+
+   if(!g_symBELock.SetArmed(symbol, true, thresholdMoney))
+   {
+      PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK %s rejected - at the %d-symbol cap", symbol, kSymBELockMaxSlots);
+      return;
+   }
+   PrintFormat("BridgeEA: Symbol Breakeven Lock %s ENABLED (threshold %.2f)", symbol, thresholdMoney);
 }
 
 // Resolves the sl/tp to submit for the CURRENTLY SELECTED position (caller

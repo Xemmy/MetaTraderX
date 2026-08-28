@@ -437,6 +437,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     double? flatFloor,
     double? spreadMult,
     double? pctOfPrice,
+    double? targetProfitMoney,
   }) {
     final accountId = state.selectedAccountId;
     final sent = _sendOrReportDisconnected(
@@ -447,6 +448,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
           flatFloor: flatFloor,
           spreadMult: spreadMult,
           pctOfPrice: pctOfPrice,
+          targetProfitMoney: targetProfitMoney,
         ).toJson(),
         accountId: accountId,
       ),
@@ -460,6 +462,43 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
           intent.remove(symbol);
         }
         return s.copyWith(symbolBreakevenIntent: intent);
+      });
+    }
+    return sent;
+  }
+
+  /// Arms/disarms Symbol Breakeven SL-Lock for one symbol.
+  ///
+  /// Same "not optimistic, record the intent" shape as
+  /// [setSymbolBreakevenClose] -- see that method's doc comment -- but
+  /// tracked in its OWN [AccountSnapshot.symbolBreakevenLockIntent] set so
+  /// arming/disarming one rule can never be misread as a disagreement on the
+  /// other.
+  bool setSymbolBreakevenLock({
+    required String symbol,
+    required bool enabled,
+    double? thresholdMoney,
+  }) {
+    final accountId = state.selectedAccountId;
+    final sent = _sendOrReportDisconnected(
+      () => _webSocketService.sendSetSymbolBreakevenLock(
+        SetSymbolBreakevenLockPayload(
+          symbol: symbol,
+          enabled: enabled,
+          thresholdMoney: thresholdMoney,
+        ).toJson(),
+        accountId: accountId,
+      ),
+    );
+    if (sent && accountId != null) {
+      _updateAccount(accountId, (s) {
+        final intent = Set<String>.of(s.symbolBreakevenLockIntent);
+        if (enabled) {
+          intent.add(symbol);
+        } else {
+          intent.remove(symbol);
+        }
+        return s.copyWith(symbolBreakevenLockIntent: intent);
       });
     }
     return sent;
@@ -1288,6 +1327,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // would greet the NEXT trade on that symbol with a warning about an
         // arm from a basket that is already finished.
         final armedSymbols = {for (final s in basketStatus.symbolBreakevenClose) s.symbol};
+        // Deliberately NOT gated on `!locked`: a locked-but-still-armed slot
+        // stays reported by the EA (see SymbolBreakevenLockStatus's own doc
+        // comment), so it must keep counting as "the EA agrees" here too --
+        // otherwise a lock that already fired would look like a lost arm.
+        final lockArmedSymbols = {for (final s in basketStatus.symbolBreakevenLock) s.symbol};
         final symbolsWithPositions = {for (final p in basketStatus.positions) p.symbol};
         _updateAccount(
           basketAccountId,
@@ -1297,6 +1341,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
             symbolBreakevenIntent: pruneSymbolBreakevenIntent(
               intent: s.symbolBreakevenIntent,
               eaArmedSymbols: armedSymbols,
+              symbolsWithPositions: symbolsWithPositions,
+            ),
+            symbolBreakevenLockIntent: pruneSymbolBreakevenIntent(
+              intent: s.symbolBreakevenLockIntent,
+              eaArmedSymbols: lockArmedSymbols,
               symbolsWithPositions: symbolsWithPositions,
             ),
           ),

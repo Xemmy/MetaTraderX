@@ -63,14 +63,18 @@ class ReducePositionPayload {
 
 /// Arms/disarms Symbol Breakeven Auto-Close for ONE symbol -- contrast
 /// [SetBasketTargetPayload], which is the whole basket. Once that symbol's
-/// own floating profit clears a slippage-buffered threshold, the EA closes
-/// every position it owns on that symbol and disarms (one-shot).
+/// own floating profit clears the effective threshold, the EA closes every
+/// position it owns on that symbol and disarms (one-shot).
 ///
-/// [flatFloor]/[spreadMult]/[pctOfPrice] are optional overrides of the EA's
-/// own compiled defaults, snapshotted into the arming the moment it lands --
-/// see mt5_ea/README.md's Symbol Breakeven Auto-Close section for the
-/// buffer's shape and its honest limit: it makes closing at a loss UNLIKELY
-/// AND BOUNDED under normal conditions, not guaranteed impossible.
+/// The effective threshold is max([targetProfitMoney], the buffer):
+/// [flatFloor]/[spreadMult]/[pctOfPrice] size the buffer -- optional
+/// overrides of the EA's own compiled defaults, snapshotted into the arming
+/// the moment it lands -- see mt5_ea/README.md's Symbol Breakeven
+/// Auto-Close section for the buffer's shape and its honest limit: it makes
+/// closing at a loss UNLIKELY AND BOUNDED under normal conditions, not
+/// guaranteed impossible. [targetProfitMoney] is the trader's own $ target
+/// for this symbol; it can only raise the trigger above the buffer, never
+/// lower it below -- 0/absent means buffer-only.
 class SetSymbolBreakevenClosePayload {
   const SetSymbolBreakevenClosePayload({
     required this.symbol,
@@ -78,6 +82,7 @@ class SetSymbolBreakevenClosePayload {
     this.flatFloor,
     this.spreadMult,
     this.pctOfPrice,
+    this.targetProfitMoney,
   });
 
   final String symbol;
@@ -85,6 +90,7 @@ class SetSymbolBreakevenClosePayload {
   final double? flatFloor;
   final double? spreadMult;
   final double? pctOfPrice;
+  final double? targetProfitMoney;
 
   Map<String, Object?> toJson() => {
         'symbol': symbol,
@@ -92,6 +98,41 @@ class SetSymbolBreakevenClosePayload {
         if (flatFloor != null) 'flatFloor': flatFloor,
         if (spreadMult != null) 'spreadMult': spreadMult,
         if (pctOfPrice != null) 'pctOfPrice': pctOfPrice,
+        if (targetProfitMoney != null) 'targetProfitMoney': targetProfitMoney,
+      };
+}
+
+/// Arms/disarms Symbol Breakeven SL-Lock for ONE symbol: once that symbol's
+/// own floating profit clears [thresholdMoney], the EA moves the stop loss
+/// of every winning leg it owns on that symbol to its own fee-inclusive
+/// breakeven price -- and only that symbol, never the whole basket.
+///
+/// This is a DIFFERENT mechanism from the account-wide Global Basket
+/// Breakeven setting (Settings screen, basket-wide threshold summed across
+/// every symbol): this one is scoped to a single symbol with its own
+/// threshold, set from that symbol's own card. Neither one ever closes a
+/// position -- see [SetSymbolBreakevenClosePayload.targetProfitMoney] for
+/// the control that actually closes.
+///
+/// Unlike Symbol Breakeven Auto-Close, this rule does not vanish once fired
+/// -- the position is still open after its SL moves, so BASKET_STATUS keeps
+/// reporting the armed symbol (with its lock latched) rather than dropping
+/// it. Re-send with `enabled: true` to re-arm.
+class SetSymbolBreakevenLockPayload {
+  const SetSymbolBreakevenLockPayload({
+    required this.symbol,
+    required this.enabled,
+    this.thresholdMoney,
+  });
+
+  final String symbol;
+  final bool enabled;
+  final double? thresholdMoney;
+
+  Map<String, Object?> toJson() => {
+        'symbol': symbol,
+        'enabled': enabled,
+        if (thresholdMoney != null) 'thresholdMoney': thresholdMoney,
       };
 }
 

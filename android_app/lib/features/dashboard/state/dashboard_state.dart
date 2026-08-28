@@ -216,6 +216,11 @@ class DashboardState {
   /// [AccountSnapshot.symbolBreakevenIntent].
   Set<String> get symbolBreakevenIntent => _selected.symbolBreakevenIntent;
 
+  /// Symbols this app asked to arm Symbol Breakeven SL-Lock on -- what was
+  /// REQUESTED, not what the EA confirmed. See
+  /// [AccountSnapshot.symbolBreakevenLockIntent].
+  Set<String> get symbolBreakevenLockIntent => _selected.symbolBreakevenLockIntent;
+
   /// Dashboard Auto-Strategy toggle state for the currently selected
   /// account. See [AccountSnapshot.autoStrategyActive].
   bool get autoStrategyActive => _selected.autoStrategyActive;

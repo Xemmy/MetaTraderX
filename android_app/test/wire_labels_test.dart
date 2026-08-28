@@ -35,6 +35,7 @@ void main() {
         'SET_BASKET_TARGET',
         'SET_BASKET_EQUITY_TRAIL',
         'SET_SYMBOL_BREAKEVEN_CLOSE',
+        'SET_SYMBOL_BREAKEVEN_LOCK',
         'SCALE_OUT',
         'REDUCE_POSITION',
         'RESCUE_HEDGE',
