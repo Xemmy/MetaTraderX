@@ -6,6 +6,7 @@ import '../../../core/models/basket_status.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/reset_zone.dart';
+import '../../../core/models/tp_ladder.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/theme/theme_context.dart';
@@ -20,6 +21,7 @@ import '../widgets/pair_averages_section.dart';
 import '../widgets/position_group_card.dart';
 import '../widgets/sheets/edit_sheet_row.dart';
 import '../widgets/sheets/modify_sl_tp_sheet.dart';
+import '../widgets/sheets/tp_ladder_sheet.dart';
 import '../widgets/unmanaged_position_card.dart';
 
 /// Positions tab (CLAUDE.md Phase 1): a red, collapsed-by-default
@@ -92,6 +94,65 @@ Future<void> _editSideSlTp(
           mode: result.mode,
           sl: result.sl,
           tp: result.tp,
+        ),
+      );
+}
+
+/// Opens the Take-Profit Ladder sheet for one SIDE of one symbol, and sends
+/// it scoped by `ticket` + `direction` -- same "one ticket names the
+/// symbol/side group" reading [_editSideSlTp] already uses, since
+/// SET_TP_LADDER always means that scope (see setTpLadder.schema.ts).
+///
+/// [currentStatus] pre-fills the sheet from whatever the EA currently
+/// reports armed for this side (only the unfired levels -- a fired level
+/// has nothing left to edit), so re-opening the sheet shows the live truth
+/// rather than a blank editor.
+Future<void> _editTpLadder(
+  BuildContext context,
+  WidgetRef ref,
+  List<BasketPosition> positions,
+  String symbol,
+  OrderSide side,
+  TpLadderStatus? currentStatus,
+) async {
+  final legs = positions.where((p) => p.symbol == symbol && p.direction == side).toList();
+  if (legs.isEmpty) return;
+  final sideLabel = side == OrderSide.buy ? 'BUY' : 'SELL';
+  final unfired = (currentStatus?.levels ?? const [])
+      .where((l) => !l.fired)
+      .map((l) => TpLadderLevel(price: l.price, percent: l.percent))
+      .toList();
+
+  final result = await showModalBottomSheet<TpLadderResult>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheetContext) => Consumer(
+      builder: (_, innerRef, __) => TpLadderSheet(
+        title: '$symbol · $sideLabel Take-Profit Ladder',
+        direction: side,
+        showPipsFields: innerRef.watch(featureFlagsProvider).showPipsFields,
+        initialLevels: unfired,
+        infoRows: [
+          EditSheetRow(
+            label: 'Average entry',
+            value: formatQuoteDistance(weightedAverageEntry(legs) ?? 0),
+          ),
+          EditSheetRow(
+            label: 'Total volume',
+            value: legs.fold<double>(0, (sum, p) => sum + (p.volume ?? 0)).toStringAsFixed(2),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (result == null) return;
+
+  ref.read(dashboardProvider.notifier).setTpLadder(
+        TpLadderPayload(
+          ticket: legs.first.ticket,
+          direction: side,
+          mode: result.mode,
+          levels: result.levels,
         ),
       );
 }
@@ -294,6 +355,15 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               enabled: connected,
               onModifySide: (symbol, side) =>
                   _editSideSlTp(context, ref, managedPositions, symbol, side),
+              onModifyTpLadder: (symbol, side) => _editTpLadder(
+                    context,
+                    ref,
+                    managedPositions,
+                    symbol,
+                    side,
+                    state.basketStatus?.tpLadderFor(symbol, side),
+                  ),
+              tpLadderStatusFor: (symbol, side) => state.basketStatus?.tpLadderFor(symbol, side),
               onSetSymbolBreakevenClose: (symbol, armed) =>
                   notifier.setSymbolBreakevenClose(symbol: symbol, enabled: armed),
               symbolBreakevenCloseStatus: (symbol) =>
@@ -342,6 +412,15 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               enabled: connected,
               onModifySide: (symbol, side) =>
                   _editSideSlTp(context, ref, unmanagedPositions, symbol, side),
+              onModifyTpLadder: (symbol, side) => _editTpLadder(
+                    context,
+                    ref,
+                    unmanagedPositions,
+                    symbol,
+                    side,
+                    state.basketStatus?.tpLadderFor(symbol, side),
+                  ),
+              tpLadderStatusFor: (symbol, side) => state.basketStatus?.tpLadderFor(symbol, side),
               onSetSymbolBreakevenClose: (symbol, armed) =>
                   notifier.setSymbolBreakevenClose(symbol: symbol, enabled: armed),
               symbolBreakevenCloseStatus: (symbol) =>

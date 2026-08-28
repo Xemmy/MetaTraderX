@@ -1,4 +1,5 @@
 import 'execute_order.dart';
+import 'tp_ladder.dart';
 
 /// One open position in the EA's basket, as reported by BASKET_STATUS.
 class BasketPosition {
@@ -364,6 +365,7 @@ class BasketStatusPayload {
     this.unmanagedFloatingPnl,
     this.unmanagedTruncated = false,
     this.symbolBreakevenClose = const [],
+    this.tpLadders = const [],
     this.basketScope = BasketCommandScope.eaOnly,
     this.basketScopeFloatingPnl,
     this.breakevenThresholdMoney,
@@ -373,6 +375,7 @@ class BasketStatusPayload {
     final positionsJson = json['positions'];
     final pendingJson = json['pendingOrders'];
     final symBECloseJson = json['symbolBreakevenClose'];
+    final tpLaddersJson = json['tpLadders'];
     return BasketStatusPayload(
       totalFloatingPnl: (json['totalFloatingPnl'] as num).toDouble(),
       breakevenEnabled: json['breakevenEnabled'] as bool,
@@ -400,6 +403,11 @@ class BasketStatusPayload {
           ? symBECloseJson
               .map((s) => SymbolBreakevenCloseStatus.fromJson((s as Map).cast<String, dynamic>()))
               .toList()
+          : const [],
+      // Absent entirely against an EA build older than SET_TP_LADDER -- an
+      // empty list, exactly what "nothing armed" looks like.
+      tpLadders: tpLaddersJson is List
+          ? tpLaddersJson.map((t) => TpLadderStatus.fromJson((t as Map).cast<String, dynamic>())).toList()
           : const [],
       timestamp: json['timestamp'] as int,
     );
@@ -439,6 +447,20 @@ class BasketStatusPayload {
   SymbolBreakevenCloseStatus? symbolBreakevenCloseFor(String symbol) {
     for (final status in symbolBreakevenClose) {
       if (status.symbol == symbol) return status;
+    }
+    return null;
+  }
+
+  /// Which (symbol, direction) sides currently carry an armed Take-Profit
+  /// Ladder. See [TpLadderStatus] -- always empty against an EA build older
+  /// than SET_TP_LADDER, or when nothing is armed.
+  final List<TpLadderStatus> tpLadders;
+
+  /// Looks up [tpLadders] by symbol and side, or null if that side has no
+  /// ladder currently armed.
+  TpLadderStatus? tpLadderFor(String symbol, OrderSide direction) {
+    for (final status in tpLadders) {
+      if (status.symbol == symbol && status.direction == direction) return status;
     }
     return null;
   }

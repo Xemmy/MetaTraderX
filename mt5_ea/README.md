@@ -188,6 +188,11 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   position exists on. An EA build older than this field simply omits the key, same "absent means
   none" convention as `pendingOrders` above.
 
+  `tpLadders` is one entry per (symbol, direction) side currently carrying an armed Take-Profit
+  Ladder (empty array when none are): `{symbol, direction, levels: [{price, percent, fired}]}`. A
+  cleared or fully-fired-through ladder simply drops out of the next frame rather than lingering.
+  Same "absent means none" convention against an EA build older than `SET_TP_LADDER`.
+
   `pendingOrders` is the EA's **working orders** — a grid's legs that haven't filled yet — as
   `{ticket, orderId, tranche, symbol, type, direction, volume, price, sl, tp, gridId?, level?,
   typeTime, expiry}`. `price` is where the order rests (`ORDER_PRICE_OPEN`), i.e. where it would
@@ -344,6 +349,39 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   every other command here, and — same as every command in this section — there is no "all connected
   accounts" scope; each MT5 terminal only ever sees commands routed to it specifically (see
   vps_bridge's `relay.ts`).
+- `SET_TP_LADDER` — `{ ticket, direction, mode?, levels }`, `levels` up to 3 entries of
+  `{ price? | pips?, percent }`. Arms (or, with `levels: []`, clears) a **Take-Profit Ladder** for
+  one hand-opened side: MT5 gives one position exactly one broker-enforced `POSITION_TP`, so this is
+  not a second broker order but an EA-side standing rule (`TpLadderManager`) that watches live price
+  and, as each unfired level is crossed, closes `percent` of that moment's remaining volume across
+  every commandable leg on the side via `ReducePositionByTicket` -- `REDUCE_POSITION`/`SCALE_OUT`'s
+  own primitive, just delayed and price-triggered instead of one-shot. Works on netting accounts too,
+  since it never needs a second ticket.
+
+  `ticket` identifies the symbol; every commandable leg on that symbol matching `direction` is what
+  the ladder covers — the same "one ticket names the symbol/side group" reading `MODIFY_SL_TP`'s
+  `applyToAll`+`direction` scope already uses (there is no separate `applyToAll` flag here because
+  this command always means that scope, and no `orderId` scope because a grid deploy already has its
+  own `tp1`/`tp2`/`tp3` ladder via `MODIFY_GRID`). Levels are resolved against the side's own
+  **volume-weighted average entry** — the same figure the app's Positions tab labels "Average entry"
+  — so `pips` mode and the correct-side-of-entry check both mean what they look like they mean even
+  though the matched legs can each have a different entry. Levels must be strictly monotonic away
+  from entry (TP1 nearest, TP3 furthest, each level beyond the last), the same "must clear the whole
+  range, in order" discipline `MODIFY_GRID`'s `tp1`/`tp2`/`tp3` buckets already require. `percent`
+  values are independent and need not sum to 100 -- volume remaining past the last level simply keeps
+  running with whatever SL/TP it already had. `levels` always replaces the WHOLE ladder for the
+  scope, never a delta.
+
+  **THE HONEST LIMIT**, same discipline as `SET_SYMBOL_BREAKEVEN_CLOSE`'s own buffer: this is
+  bounded but not broker-guaranteed. A price gap or fast market can jump through a level the way it
+  can jump through any EA-managed trigger. It does not replace `MODIFY_SL_TP`'s own `tp` field --
+  the two are independent, and a single TP set there still closes whatever volume the ladder has
+  left, in full, when reached.
+
+  Purely in-memory, same as Symbol Breakeven Auto-Close: an EA restart forgets every armed ladder.
+  `BASKET_STATUS`'s `tpLadders` array (only the currently-armed sides, each level's `fired` flag
+  included) is how the app tells "still armed" from "the arm was lost" and offers to re-arm, the
+  same reconciliation it already runs for `symbolBreakevenClose`.
 - `RESET_ZONE` — `{ orderId, level? }`. Manually clears the **Zone Exhaustion Guard**'s
   `is_exhausted`/`rearm_count` state for the Strategy X grid deploy `orderId` names — one specific
   `level` if given, every currently-exhausted level in that grid if omitted — and immediately

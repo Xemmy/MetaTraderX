@@ -29,6 +29,7 @@ import '../../../core/models/profit_cycle.dart';
 import '../../../core/models/profit_cycle_ended.dart';
 import '../../../core/models/start_profit_cycle.dart';
 import '../../../core/models/modify_sl_tp.dart';
+import '../../../core/models/tp_ladder.dart';
 import '../../../core/models/mtf_structure.dart';
 import '../../../core/models/ea_config.dart';
 import '../../../core/models/rescue_ended.dart';
@@ -624,6 +625,16 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// broadcast to every connected account.
   bool modifySlTp(ModifySlTpPayload payload) => _sendOrReportDisconnected(
         () => _webSocketService.sendModifySlTp(payload.toJson(), accountId: state.selectedAccountId),
+      );
+
+  /// Arms (or, with an empty [TpLadderPayload.levels], clears) a Take-Profit
+  /// Ladder for one hand-opened side. Always scoped to
+  /// [state.selectedAccountId], same stance as [modifySlTp]. Optimistic-state
+  /// caveat applies exactly as it does for [setRunnerIsolation]/
+  /// [setSymbolBreakevenClose] -- the armed truth is whatever the next
+  /// BASKET_STATUS's `tpLadders` reports, not this call succeeding.
+  bool setTpLadder(TpLadderPayload payload) => _sendOrReportDisconnected(
+        () => _webSocketService.sendSetTpLadder(payload.toJson(), accountId: state.selectedAccountId),
       );
 
   /// Arms/disarms the EA's Runner Isolation standing rule for one grid

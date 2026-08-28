@@ -33,6 +33,7 @@ export const envelopeSchema = {
         "STOP_PROFIT_CYCLE",
         "SET_TIME_EXIT_RULE",
         "MODIFY_SL_TP",
+        "SET_TP_LADDER",
         "MODIFY_GRID",
         "SET_RUNNER_ISOLATION",
         "SET_GRID_RUN_MODE",

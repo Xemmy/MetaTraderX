@@ -4,6 +4,7 @@ import '../../../core/models/basket_status.dart';
 import '../../../core/models/ea_config.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/symbol_info.dart';
+import '../../../core/models/tp_ladder.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/position_average_calculator.dart';
 import '../../../core/utils/price_format.dart';
@@ -37,6 +38,8 @@ class PairAveragesSection extends StatelessWidget {
     this.spreadForSymbol,
     this.onQuickAddAlert,
     this.symbolCommandable,
+    this.onModifyTpLadder,
+    this.tpLadderStatusFor,
   });
 
   final List<BasketPosition> positions;
@@ -101,6 +104,18 @@ class PairAveragesSection extends StatelessWidget {
   /// nothing is worse than no button, but hiding it entirely leaves the
   /// trader wondering why it's missing.
   final bool Function(String symbol)? symbolCommandable;
+
+  /// Opens the Take-Profit Ladder editor scoped to this symbol AND side.
+  /// Null hides the control entirely -- same [symbolCommandable] caveat as
+  /// [onModifySide].
+  final void Function(String symbol, OrderSide direction)? onModifyTpLadder;
+
+  /// Live armed Take-Profit Ladder for one (symbol, direction) side, read
+  /// straight from the EA's own BASKET_STATUS broadcast -- same
+  /// "bind to what the EA actually has armed" rule
+  /// [symbolBreakevenCloseStatus] already follows. Null/absent means no
+  /// ladder is currently armed on that side.
+  final TpLadderStatus? Function(String symbol, OrderSide direction)? tpLadderStatusFor;
 
   @override
   Widget build(BuildContext context) {
@@ -170,7 +185,10 @@ class PairAveragesSection extends StatelessWidget {
                 spread: spreadForSymbol?.call(symbol),
                 tickValue: symbolInfoForSymbol?.call(symbol)?.tickValue,
                 tickSize: symbolInfoForSymbol?.call(symbol)?.tickSize,
+                tickInfoSourceProvided: symbolInfoForSymbol != null,
                 onQuickAddAlert: onQuickAddAlert,
+                onModifyTpLadder: onModifyTpLadder,
+                tpLadderStatusFor: tpLadderStatusFor,
               ),
               if (symbol != symbols.last) const Divider(height: 18),
             ],
@@ -202,7 +220,10 @@ class _SymbolBlock extends StatelessWidget {
     this.spread,
     this.tickValue,
     this.tickSize,
+    required this.tickInfoSourceProvided,
     this.onQuickAddAlert,
+    this.onModifyTpLadder,
+    this.tpLadderStatusFor,
   });
 
   final String symbol;
@@ -225,7 +246,18 @@ class _SymbolBlock extends StatelessWidget {
   final double? spread;
   final double? tickValue;
   final double? tickSize;
+
+  /// Whether [PairAveragesSection.symbolInfoForSymbol] was given at all --
+  /// distinct from whether it actually resolved [tickValue]/[tickSize] for
+  /// this symbol. A caller that omits the callback entirely is opting out of
+  /// the $ risk/profit figures on purpose (see [averagesBySymbolAndSide]'s
+  /// doc comment); a caller that supplies it but hasn't cached this symbol's
+  /// SYMBOL_INFO yet is a transient "still waiting" state -- [_SideRow] shows
+  /// nothing for the first and a fallback line for the second.
+  final bool tickInfoSourceProvided;
   final void Function(PositionSideAverage side)? onQuickAddAlert;
+  final void Function(String symbol, OrderSide direction)? onModifyTpLadder;
+  final TpLadderStatus? Function(String symbol, OrderSide direction)? tpLadderStatusFor;
 
   @override
   Widget build(BuildContext context) {
@@ -237,10 +269,14 @@ class _SymbolBlock extends StatelessWidget {
             side: side,
             enabled: enabled && commandable,
             onModify: onModifySide == null ? null : () => onModifySide!(side.symbol, side.direction),
+            onModifyTpLadder:
+                onModifyTpLadder == null ? null : () => onModifyTpLadder!(side.symbol, side.direction),
+            tpLadderStatus: tpLadderStatusFor?.call(side.symbol, side.direction),
             modifyDisabledReason: commandable
                 ? null
                 : 'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
                     'Basket Command Scope to modify hand-opened trades.',
+            tickInfoSourceProvided: tickInfoSourceProvided,
             onQuickAddAlert: onQuickAddAlert == null ? null : () => onQuickAddAlert!(side),
           ),
           const SizedBox(height: 4),
@@ -281,7 +317,10 @@ class _SideRow extends StatelessWidget {
     required this.side,
     required this.enabled,
     this.onModify,
+    this.onModifyTpLadder,
+    this.tpLadderStatus,
     this.modifyDisabledReason,
+    required this.tickInfoSourceProvided,
     this.onQuickAddAlert,
   });
 
@@ -289,10 +328,21 @@ class _SideRow extends StatelessWidget {
   final bool enabled;
   final VoidCallback? onModify;
 
+  /// Opens the Take-Profit Ladder editor for this side. Null hides the
+  /// control entirely, same convention as [onModify].
+  final VoidCallback? onModifyTpLadder;
+
+  /// This side's currently-armed ladder, straight from BASKET_STATUS. Null
+  /// means nothing is armed.
+  final TpLadderStatus? tpLadderStatus;
+
   /// Why the Modify button is disabled right now, shown as its tooltip
   /// instead of the usual "Set SL/TP for..." -- null means either it's
   /// enabled, or [onModify] is null and no button renders at all.
   final String? modifyDisabledReason;
+
+  /// See [_SymbolBlock.tickInfoSourceProvided].
+  final bool tickInfoSourceProvided;
   final VoidCallback? onQuickAddAlert;
 
   @override
@@ -343,6 +393,14 @@ class _SideRow extends StatelessWidget {
                 icon: const Icon(Icons.tune),
                 onPressed: enabled ? onModify : null,
               ),
+            if (onModifyTpLadder != null)
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                iconSize: 18,
+                tooltip: modifyDisabledReason ?? 'Set a Take-Profit Ladder for these ${isBuy ? 'buys' : 'sells'}',
+                icon: const Icon(Icons.stacked_line_chart),
+                onPressed: enabled ? onModifyTpLadder : null,
+              ),
           ],
         ),
         const SizedBox(height: 2),
@@ -364,6 +422,24 @@ class _SideRow extends StatelessWidget {
             ].join('   ·   '),
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
+        ] else if (tickInfoSourceProvided && (!side.sl.noneSet || !side.tp.noneSet)) ...[
+          // A stop IS set and the caller wants $ figures (it supplied
+          // symbolInfoForSymbol), but this symbol's SYMBOL_INFO hasn't been
+          // cached yet -- typically a few seconds right after a hand-opened
+          // position first appears, before SUBSCRIBE_SYMBOLS's resend
+          // round-trip completes. Say so rather than omitting the line
+          // outright, which read as "this feature doesn't exist" instead of
+          // "not yet". A caller that never supplied symbolInfoForSymbol is
+          // opting out on purpose (see averagesBySymbolAndSide's doc
+          // comment) and gets exactly the old silent-omission behaviour.
+          const SizedBox(height: 2),
+          Text(
+            'Risk/profit unavailable — waiting for price data',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
         ],
         if (distance != null) ...[
           const SizedBox(height: 2),
@@ -375,6 +451,18 @@ class _SideRow extends StatelessWidget {
             style: theme.textTheme.bodySmall?.copyWith(
               color: distance > 0 ? theme.colorScheme.onSurfaceVariant : tokens.positive,
             ),
+          ),
+        ],
+        if (tpLadderStatus != null && tpLadderStatus!.levels.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            [
+              for (var i = 0; i < tpLadderStatus!.levels.length; i++)
+                'TP${i + 1} ${formatQuoteDistance(tpLadderStatus!.levels[i].price)} '
+                    '(${tpLadderStatus!.levels[i].percent.toStringAsFixed(0)}%'
+                    '${tpLadderStatus!.levels[i].fired ? ' · hit' : ''})',
+            ].join('   ·   '),
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
         ],
         const SizedBox(height: 2),

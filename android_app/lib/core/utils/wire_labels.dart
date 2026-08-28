@@ -39,6 +39,7 @@ const Map<String, String> _ackLabels = {
   'RESCUE_HEDGE': 'Rescue command sent',
   'SET_TIME_EXIT_RULE': 'Time exit rule updated',
   'MODIFY_SL_TP': 'Stop loss / take profit updated',
+  'SET_TP_LADDER': 'Take-profit ladder updated',
   'MODIFY_GRID': 'Grid updated',
   'SET_RUNNER_ISOLATION': 'Runner isolation updated',
   'SET_GRID_RUN_MODE': 'Grid run mode updated',

@@ -21,6 +21,7 @@ export type MessageType =
   | "RESCUE_HEDGE"
   | "SET_TIME_EXIT_RULE"
   | "MODIFY_SL_TP"
+  | "SET_TP_LADDER"
   | "MODIFY_GRID"
   | "SET_RUNNER_ISOLATION"
   | "SET_GRID_RUN_MODE"
@@ -1495,6 +1496,74 @@ export interface ModifySlTpPayload {
    * that protects a long is already breached for a short.
    */
   direction?: "BUY" | "SELL";
+}
+
+/**
+ * One rung of a [SetTpLadderPayload] ladder -- see that interface's own doc
+ * comment for the mechanism. Exactly one of `price`/`pips` is meaningful,
+ * chosen by the payload's own `mode`, same split ModifySlTpPayload's
+ * sl/slPips pair uses.
+ */
+export interface TpLadderLevel {
+  price?: number;
+  pips?: number;
+  /** Share of the remaining volume this level closes, independent of every other level -- they need not sum to 100. */
+  percent: number;
+}
+
+/**
+ * Arms (or, with an empty `levels`, clears) a Take-Profit Ladder for one
+ * hand-opened side. See setTpLadder.schema.ts for the full design rationale
+ * (why this is EA-side price-watching rather than a second broker order,
+ * why it works on netting accounts, and its honest not-broker-guaranteed
+ * limit).
+ *
+ * `ticket` identifies the symbol; every commandable leg on that symbol
+ * matching `direction` is swept -- the same "one ticket names the
+ * symbol/side group" convention ModifySlTpPayload's applyToAll+direction
+ * scope already uses. There is no separate applyToAll flag because this
+ * command always means that scope, and no orderId scope because a grid
+ * deploy already has its own tp1/tp2/tp3 ladder via MODIFY_GRID.
+ *
+ * `levels` is always the FULL desired ladder, never a delta -- sending it
+ * replaces whatever was armed before for this scope.
+ */
+export interface SetTpLadderPayload {
+  ticket: number;
+  direction: "BUY" | "SELL";
+  /** How each level's `price`/`pips` is read. Defaults to "price" when omitted and a level carries `price`. */
+  mode?: "pips" | "price";
+  levels: TpLadderLevel[];
+}
+
+/**
+ * One armed rung of a Take-Profit Ladder, as currently tracked by the EA --
+ * see [TpLadderStatus]. `fired` marks a level that has already triggered a
+ * partial close, kept in the list (not removed) so the app can still show
+ * it struck-through rather than have it silently vanish from the ladder.
+ */
+export interface TpLadderStatusLevel {
+  price: number;
+  percent: number;
+  fired: boolean;
+}
+
+/**
+ * One (symbol, direction) side's currently-armed Take-Profit Ladder, as
+ * reported live on BASKET_STATUS -- the same "bind the UI to what the EA
+ * actually has armed, never local optimistic state" rule
+ * SymbolBreakevenCloseStatus already follows, for the same reason: an EA
+ * restart forgets every standing rule armed before it, and the app must be
+ * able to tell "still armed" from "the arm was lost" rather than assume.
+ *
+ * NOT part of MessageType/payloadValidators/the envelope enum -- this is
+ * EA->bridge->app only, nested inside BasketStatusPayload's own untyped
+ * `positions`/broadcast shape the same way symbolBreakevenClose already is.
+ */
+export interface TpLadderStatus {
+  symbol: string;
+  direction: "BUY" | "SELL";
+  levels: TpLadderStatusLevel[];
 }
 
 /**

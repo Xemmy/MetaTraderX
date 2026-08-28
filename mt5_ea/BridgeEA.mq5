@@ -174,7 +174,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "2.06"
+#property version   "2.07"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
@@ -1171,6 +1171,7 @@ void OnTimer()
       g_basketEquityTrail.Update();
       g_timeExit.Update();
       g_symBEClose.Update();
+      g_tpLadder.Update();
       RunnerIsolationUpdate();      // per-grid Runner Isolation standing rule (StrategyXGrid.mqh)
       GridBreakevenUpdate();        // per-leg Grid Breakeven Lock, after the trail above so its ratchet sees the trail's stop (StrategyXGrid.mqh)
       GridProfitUpdate();           // per-grid Scalp Grid profit cycle: target, give-back lock, recycle (StrategyXGrid.mqh)
@@ -2184,6 +2185,16 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleModifySlTp(payload);
+   }
+   else if(type == "SET_TP_LADDER")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: SET_TP_LADDER missing payload object: ", line);
+         return;
+      }
+      HandleSetTpLadder(payload);
    }
    else if(type == "SET_RUNNER_ISOLATION")
    {
@@ -4207,8 +4218,43 @@ void SendBasketStatus()
          DoubleToString(sbPctOfPrice, 4), DoubleToString(sbNet, 2), DoubleToString(sbBuffer, 2));
    }
 
+   // Take-Profit Ladder: only the CURRENTLY ARMED (symbol, direction) sides,
+   // same "only what's live now" convention symbolBreakevenClose above
+   // follows -- a cleared or fully-fired-through ladder simply drops out of
+   // the next frame rather than lingering. This is what the app binds its
+   // ladder display to instead of local optimistic state (same reasoning as
+   // symbolBreakevenClose: an EA restart forgets every standing rule armed
+   // before it, and the app needs to be able to tell "still armed" from
+   // "the arm was lost").
+   string tpLaddersJson = "";
+   int tpLadderCount = g_tpLadder.Count();
+   for(int tli = 0; tli < tpLadderCount; tli++)
+   {
+      if(!g_tpLadder.IsActiveAt(tli))
+         continue;
+      string tlSymbol = g_tpLadder.SymbolAt(tli);
+      bool   tlIsBuy  = g_tpLadder.IsBuyAt(tli);
+      int    levelCount = g_tpLadder.LevelCountAt(tli);
+      string levelsJson = "";
+      for(int lj = 0; lj < levelCount; lj++)
+      {
+         if(StringLen(levelsJson) > 0)
+            levelsJson += ",";
+         levelsJson += StringFormat(
+            "{\"price\":%s,\"percent\":%s,\"fired\":%s}",
+            DoubleToString(g_tpLadder.LevelPriceAt(tli, lj), (int)SymbolInfoInteger(tlSymbol, SYMBOL_DIGITS)),
+            DoubleToString(g_tpLadder.LevelPercentAt(tli, lj), 1),
+            g_tpLadder.LevelFiredAt(tli, lj) ? "true" : "false");
+      }
+      if(StringLen(tpLaddersJson) > 0)
+         tpLaddersJson += ",";
+      tpLaddersJson += StringFormat(
+         "{\"symbol\":\"%s\",\"direction\":\"%s\",\"levels\":[%s]}",
+         JsonEscape(tlSymbol), tlIsBuy ? "BUY" : "SELL", levelsJson);
+   }
+
    string payload = StringFormat(
-      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"basketScope\":\"%s\",\"basketScopeFloatingPnl\":%s,\"breakevenThresholdMoney\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"timestamp\":%d}",
+      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"basketScope\":\"%s\",\"basketScopeFloatingPnl\":%s,\"breakevenThresholdMoney\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"tpLadders\":[%s],\"timestamp\":%d}",
       DoubleToString(ourFloating, 2),
       DoubleToString(unmanagedPnl, 2),
       DoubleToString(ourFloating + unmanagedPnl, 2),
@@ -4223,6 +4269,7 @@ void SendBasketStatus()
       pendingJson,
       pendingTruncated ? "true" : "false",
       symBECloseJson,
+      tpLaddersJson,
       EpochMillis());
 
    SendLine(BuildEnvelope("BASKET_STATUS", payload));

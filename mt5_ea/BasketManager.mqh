@@ -608,6 +608,15 @@ const int    kSymBECloseMaxSlots = 100;
 const double kSymBESpreadMultMax = 20.0;
 const double kSymBEPctOfPriceMax = 0.05; // 5%
 
+// Same reasoning as kSymBECloseMaxSlots -- caps distinct (symbol, side)
+// ladders rather than the levels within one, which SET_TP_LADDER's own
+// schema already caps at 3 (kTpLadderMaxLevels mirrors that here purely for
+// a defensive ArrayResize bound, since the schema is the bridge's job to
+// enforce and the EA re-validates independently, same split every other
+// command in this file follows).
+const int kTpLadderMaxSlots  = 100;
+const int kTpLadderMaxLevels = 3;
+
 //+------------------------------------------------------------------+
 //| Slippage-buffered trigger for Symbol Breakeven Auto-Close.        |
 //|                                                                    |
@@ -809,10 +818,212 @@ public:
    }
 };
 
+//+------------------------------------------------------------------+
+//| One rung of a Take-Profit Ladder -- see TpLadderManager below.    |
+//| `price` is already resolved to an absolute price at arm time      |
+//| (HandleSetTpLadder does the pips-mode conversion once, up front,  |
+//| off each matched leg's own entry -- the same "snapshot at arm     |
+//| time" discipline SymbolBreakevenCloseSlot uses for its buffer     |
+//| parameters), so Update() never needs to know which mode armed it. |
+//+------------------------------------------------------------------+
+struct TpLadderLevel
+{
+   double price;
+   double percent;
+   bool   fired;
+};
+
+//+------------------------------------------------------------------+
+//| One armed side's Take-Profit Ladder -- keyed by (symbol, isBuy)   |
+//| rather than by ticket, the same "one ticket names the symbol/side |
+//| group" reading MODIFY_SL_TP's applyToAll+direction scope already  |
+//| gives that pair: legs come and go (partial closes, new fills) but |
+//| the ladder describes the SIDE, not any one ticket.                |
+//+------------------------------------------------------------------+
+struct TpLadderSlot
+{
+   string        symbol;
+   bool          isBuy;
+   bool          active;
+   int           levelCount;
+   // Fixed at kTpLadderMaxLevels (3) rather than a dynamic array: this
+   // codebase has no existing precedent for a dynamic array nested inside
+   // a struct that is itself an array element, so this stays the safer,
+   // already-proven pattern every other slot struct here uses (fixed
+   // scalar/fixed-size fields only). Only indices [0, levelCount) are
+   // meaningful.
+   TpLadderLevel levels[3];
+};
+
+//+------------------------------------------------------------------+
+//| Per-side standing rule: a synthetic Take-Profit Ladder for a      |
+//| position that already exists, without MT5 ever needing more than  |
+//| the one broker-enforced POSITION_TP per ticket (see                |
+//| setTpLadder.schema.ts for why that constraint rules out a          |
+//| multi-ticket approach here). As live price crosses each armed,     |
+//| unfired level, closes `percent` of THAT MOMENT'S remaining volume  |
+//| across every commandable leg on the side via ReducePositionByTicket|
+//| -- REDUCE_POSITION/SCALE_OUT's own primitive, just delayed and     |
+//| price-triggered instead of one-shot. Works on netting accounts     |
+//| too, since it never needs a second ticket.                         |
+//|                                                                    |
+//| One-shot per level, same as every sibling standing rule in this    |
+//| file. Purely in-memory, same as SymbolBreakevenCloseManager above  |
+//| -- an EA restart forgets every armed ladder, and                   |
+//| SendBasketStatus's tpLadders array is how the app notices and      |
+//| offers to re-arm (the same "arm lost" reconciliation the app       |
+//| already runs for symbolBreakevenClose).                            |
+//|                                                                    |
+//| THE HONEST LIMIT, same discipline as SymbolBreakevenCloseManager's |
+//| own: bounded, not broker-guaranteed. A price gap or fast market    |
+//| can jump through a level the way it can jump through any           |
+//| EA-managed trigger.                                                 |
+//+------------------------------------------------------------------+
+class TpLadderManager
+{
+private:
+   TpLadderSlot m_slots[];
+
+   int FindSlot(string symbol, bool isBuy) const
+   {
+      for(int i = 0; i < ArraySize(m_slots); i++)
+         if(m_slots[i].symbol == symbol && m_slots[i].isBuy == isBuy)
+            return i;
+      return -1;
+   }
+
+public:
+   // Replaces the WHOLE ladder for (symbol, isBuy) -- never a delta, same
+   // "always the full desired state" contract SetTpLadderPayload's own doc
+   // comment states. count<=0 clears/disarms the slot outright. Returns
+   // false only when arming a genuinely NEW (symbol, side) slot would
+   // exceed kTpLadderMaxSlots.
+   bool SetLadder(string symbol, bool isBuy, const double &prices[], const double &percents[], int count)
+   {
+      int idx = FindSlot(symbol, isBuy);
+      if(count <= 0)
+      {
+         if(idx >= 0)
+         {
+            m_slots[idx].active     = false;
+            m_slots[idx].levelCount = 0;
+         }
+         return true;
+      }
+      if(idx < 0)
+      {
+         // Reuse a disarmed slot before growing the array, same discipline
+         // SymbolBreakevenCloseManager.SetArmed uses.
+         for(int i = 0; i < ArraySize(m_slots); i++)
+         {
+            if(!m_slots[i].active)
+            {
+               idx = i;
+               break;
+            }
+         }
+         if(idx < 0)
+         {
+            if(ArraySize(m_slots) >= kTpLadderMaxSlots)
+               return false;
+            idx = ArraySize(m_slots);
+            ArrayResize(m_slots, idx + 1);
+         }
+         m_slots[idx].symbol = symbol;
+         m_slots[idx].isBuy  = isBuy;
+      }
+      m_slots[idx].active = true;
+      int n = MathMin(count, kTpLadderMaxLevels);
+      m_slots[idx].levelCount = n;
+      for(int i = 0; i < n; i++)
+      {
+         m_slots[idx].levels[i].price   = prices[i];
+         m_slots[idx].levels[i].percent = percents[i];
+         m_slots[idx].levels[i].fired   = false;
+      }
+      return true;
+   }
+
+   bool IsArmed(string symbol, bool isBuy) const
+   {
+      int idx = FindSlot(symbol, isBuy);
+      return idx >= 0 && m_slots[idx].active;
+   }
+
+   // Status-reporting accessors for SendBasketStatus's tpLadders array.
+   // Deliberately no bounds checking -- callers loop i in [0, Count()) and
+   // j in [0, LevelCountAt(i)).
+   int    Count() const                      { return ArraySize(m_slots); }
+   bool   IsActiveAt(int i) const            { return m_slots[i].active; }
+   string SymbolAt(int i) const              { return m_slots[i].symbol; }
+   bool   IsBuyAt(int i) const               { return m_slots[i].isBuy; }
+   int    LevelCountAt(int i) const          { return m_slots[i].levelCount; }
+   double LevelPriceAt(int i, int j) const   { return m_slots[i].levels[j].price; }
+   double LevelPercentAt(int i, int j) const { return m_slots[i].levels[j].percent; }
+   bool   LevelFiredAt(int i, int j) const   { return m_slots[i].levels[j].fired; }
+
+   void Update()
+   {
+      for(int i = 0; i < ArraySize(m_slots); i++)
+      {
+         if(!m_slots[i].active)
+            continue;
+         string symbol = m_slots[i].symbol;
+         bool   isBuy  = m_slots[i].isBuy;
+
+         // A closing SELL (what flattens a BUY) fills at the bid; a closing
+         // BUY (what flattens a SELL) fills at the ask -- the same side each
+         // partial close itself will actually trade on.
+         double compare = isBuy ? SymbolInfoDouble(symbol, SYMBOL_BID) : SymbolInfoDouble(symbol, SYMBOL_ASK);
+         if(compare <= 0)
+            continue; // no quote yet (symbol not selected/streaming) -- try again next tick
+
+         int levelCount = m_slots[i].levelCount;
+         for(int j = 0; j < levelCount; j++)
+         {
+            if(m_slots[i].levels[j].fired)
+               continue;
+            double level = m_slots[i].levels[j].price;
+            bool crossed = isBuy ? (compare >= level) : (compare <= level);
+            if(!crossed)
+               continue;
+
+            double percent = m_slots[i].levels[j].percent;
+            int closed = 0;
+            int total = PositionsTotal();
+            for(int p = 0; p < total; p++)
+            {
+               ulong ticket = PositionGetTicket(p);
+               if(ticket == 0)
+                  continue;
+               if(PositionGetString(POSITION_SYMBOL) != symbol)
+                  continue;
+               if((PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) != isBuy)
+                  continue;
+               if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
+                  continue;
+               if(ReducePositionByTicket(ticket, percent, "SET_TP_LADDER"))
+                  closed++;
+            }
+            // One-shot regardless of whether any leg actually closed --
+            // matching SymbolBreakevenCloseManager.Update()'s own stance,
+            // re-crossing the same level every tick while zero legs remain
+            // commandable would just spam the log for nothing.
+            m_slots[i].levels[j].fired = true;
+            PrintFormat("BridgeEA: TP Ladder %s %s level %d hit at %s - closed %s%% across %d leg(s)",
+                        symbol, isBuy ? "BUY" : "SELL", j + 1,
+                        DoubleToString(level, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)),
+                        DoubleToString(percent, 1), closed);
+         }
+      }
+   }
+};
+
 BasketTargetManager        g_basketTarget;
 BasketEquityTrailManager   g_basketEquityTrail;
 TimeExitManager            g_timeExit;
 SymbolBreakevenCloseManager g_symBEClose;
+TpLadderManager             g_tpLadder;
 
 //+------------------------------------------------------------------+
 //| Inbound message handlers (dispatched from HandleIncomingMessage)  |
@@ -1488,6 +1699,172 @@ void HandleModifySlTp(const string &payloadJson)
    EALog(StringFormat("BridgeEA: MODIFY_SL_TP account-wide (side=%s, %s, scope=%s) - submitted for %d position(s), %d pending order(s), %d skipped as out of scope",
                       hasDirection ? directionStr : "BOTH", pipsMode ? "pips" : "price",
                       BasketScopeName(), modified, pendingModified, outOfScope));
+}
+
+// Arms (or, with an empty levels array, clears) a Take-Profit Ladder for one
+// hand-opened side. See setTpLadder.schema.ts and TpLadderManager's own
+// header comment for the full design (why this is EA-side price-watching
+// rather than a second broker order, and its honest not-broker-guaranteed
+// limit).
+//
+// `ticket` identifies the symbol; every commandable leg on that symbol
+// matching `direction` is what the ladder covers -- same "one ticket names
+// the symbol/side group" reading MODIFY_SL_TP's applyToAll+direction scope
+// already uses. Levels are given as a distance from the group's own
+// VOLUME-WEIGHTED AVERAGE ENTRY (in "price" mode, an absolute price; in
+// "pips" mode, resolved off that same average) -- the average is what the
+// app's Positions tab already shows the trader as "Average entry", so a
+// level typed against it means what it looks like it means, and it stays
+// meaningful even though the matched legs can each have a different entry.
+void HandleSetTpLadder(const string &payloadJson)
+{
+   double ticketField = 0;
+   string directionStr = "", modeStr = "";
+   if(!JsonExtractNumber(payloadJson, "ticket", ticketField) || ticketField <= 0)
+   {
+      Print("BridgeEA: SET_TP_LADDER rejected - missing/invalid ticket: ", payloadJson);
+      return;
+   }
+   if(!JsonExtractString(payloadJson, "direction", directionStr) ||
+      (directionStr != "BUY" && directionStr != "SELL"))
+   {
+      Print("BridgeEA: SET_TP_LADDER rejected - direction must be BUY or SELL: ", payloadJson);
+      return;
+   }
+   bool wantBuy = (directionStr == "BUY");
+   bool pipsMode = JsonExtractString(payloadJson, "mode", modeStr) && modeStr == "pips";
+
+   ulong ticket = (ulong)ticketField;
+   if(!PositionSelectByTicket(ticket))
+   {
+      Print("BridgeEA: SET_TP_LADDER rejected - ticket not found (already closed?): ", payloadJson);
+      return;
+   }
+   string symbol = PositionGetString(POSITION_SYMBOL);
+   if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
+   {
+      PrintFormat("BridgeEA: SET_TP_LADDER #%d refused - outside the %s basket command scope", ticket, BasketScopeName());
+      return;
+   }
+
+   string levelObjs[];
+   bool hasLevels = JsonExtractObjectArray(payloadJson, "levels", levelObjs);
+   int rawCount = hasLevels ? ArraySize(levelObjs) : 0;
+   if(!hasLevels)
+   {
+      Print("BridgeEA: SET_TP_LADDER rejected - missing levels array: ", payloadJson);
+      return;
+   }
+   if(rawCount > kTpLadderMaxLevels)
+   {
+      PrintFormat("BridgeEA: SET_TP_LADDER %s %s rejected - %d levels exceeds the %d-level cap",
+                  symbol, directionStr, rawCount, kTpLadderMaxLevels);
+      return;
+   }
+
+   if(rawCount == 0)
+   {
+      double emptyPrices[];
+      double emptyPercents[];
+      g_tpLadder.SetLadder(symbol, wantBuy, emptyPrices, emptyPercents, 0);
+      PrintFormat("BridgeEA: TP Ladder %s %s cleared", symbol, directionStr);
+      return;
+   }
+
+   // Volume-weighted average entry across every commandable leg on this
+   // (symbol, direction) -- the reference point pips-mode levels resolve
+   // against, and what "the correct side of entry" is validated against
+   // for BOTH modes (an absolute price in "price" mode can still be typed
+   // on the wrong side of it by mistake).
+   double sumPriceVol = 0, sumVol = 0;
+   int total = PositionsTotal();
+   for(int p = 0; p < total; p++)
+   {
+      ulong t = PositionGetTicket(p);
+      if(t == 0)
+         continue;
+      if(PositionGetString(POSITION_SYMBOL) != symbol)
+         continue;
+      if((PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) != wantBuy)
+         continue;
+      if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         continue;
+      double vol = PositionGetDouble(POSITION_VOLUME);
+      sumPriceVol += PositionGetDouble(POSITION_PRICE_OPEN) * vol;
+      sumVol      += vol;
+   }
+   if(sumVol <= 0)
+   {
+      PrintFormat("BridgeEA: SET_TP_LADDER %s %s rejected - no commandable open volume on this side", symbol, directionStr);
+      return;
+   }
+   double avgEntry = sumPriceVol / sumVol;
+   double pip = PipSize(symbol);
+
+   double prices[];
+   double percents[];
+   ArrayResize(prices, rawCount);
+   ArrayResize(percents, rawCount);
+   double prevLevel = avgEntry;
+   for(int i = 0; i < rawCount; i++)
+   {
+      double priceField = 0, pipsField = 0, percentField = 0;
+      bool hasPrice = JsonExtractNumber(levelObjs[i], "price", priceField);
+      bool hasPips  = JsonExtractNumber(levelObjs[i], "pips", pipsField);
+      bool hasPct   = JsonExtractNumber(levelObjs[i], "percent", percentField);
+      if(!hasPct || percentField <= 0 || percentField > 100)
+      {
+         PrintFormat("BridgeEA: SET_TP_LADDER %s %s rejected - level %d percent out of (0, 100]: %s",
+                     symbol, directionStr, i + 1, levelObjs[i]);
+         return;
+      }
+      double resolved;
+      if(pipsMode)
+      {
+         if(!hasPips || pipsField <= 0)
+         {
+            PrintFormat("BridgeEA: SET_TP_LADDER %s %s rejected - level %d missing a positive pips distance: %s",
+                        symbol, directionStr, i + 1, levelObjs[i]);
+            return;
+         }
+         resolved = wantBuy ? avgEntry + pipsField * pip : avgEntry - pipsField * pip;
+      }
+      else
+      {
+         if(!hasPrice || priceField <= 0)
+         {
+            PrintFormat("BridgeEA: SET_TP_LADDER %s %s rejected - level %d missing a positive price: %s",
+                        symbol, directionStr, i + 1, levelObjs[i]);
+            return;
+         }
+         resolved = priceField;
+      }
+      resolved = NormalizePrice(symbol, resolved);
+
+      // Must sit on the favourable side of entry, strictly beyond the
+      // previous level -- the same "must clear the whole range, in order"
+      // discipline modifyGrid.schema.ts's tp1/tp2/tp3 buckets already
+      // require, so TP1 is always the nearest rung and TP3 the furthest.
+      bool inOrder = wantBuy ? (resolved > prevLevel) : (resolved < prevLevel);
+      if(!inOrder)
+      {
+         PrintFormat("BridgeEA: SET_TP_LADDER %s %s rejected - level %d (%s) is not strictly beyond the previous level/entry (%s) on the %s side",
+                     symbol, directionStr, i + 1, DoubleToString(resolved, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)),
+                     DoubleToString(prevLevel, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)), directionStr);
+         return;
+      }
+      prices[i]   = resolved;
+      percents[i] = percentField;
+      prevLevel   = resolved;
+   }
+
+   if(!g_tpLadder.SetLadder(symbol, wantBuy, prices, percents, rawCount))
+   {
+      PrintFormat("BridgeEA: SET_TP_LADDER %s %s rejected - at the %d-ladder cap", symbol, directionStr, kTpLadderMaxSlots);
+      return;
+   }
+   PrintFormat("BridgeEA: TP Ladder %s %s ARMED with %d level(s), avg entry %s",
+               symbol, directionStr, rawCount, DoubleToString(avgEntry, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)));
 }
 
 #endif // BASKET_MANAGER_MQH

@@ -25,6 +25,7 @@ import { startProfitCycleSchema } from "./startProfitCycle.schema";
 import { stopProfitCycleSchema } from "./stopProfitCycle.schema";
 import { setTimeExitRuleSchema } from "./setTimeExitRule.schema";
 import { modifySlTpSchema } from "./modifySlTp.schema";
+import { setTpLadderSchema } from "./setTpLadder.schema";
 import { modifyGridSchema } from "./modifyGrid.schema";
 import { setRunnerIsolationSchema } from "./setRunnerIsolation.schema";
 import { setGridRunModeSchema } from "./setGridRunMode.schema";
@@ -82,6 +83,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   STOP_PROFIT_CYCLE: ajv.compile(stopProfitCycleSchema),
   SET_TIME_EXIT_RULE: ajv.compile(setTimeExitRuleSchema),
   MODIFY_SL_TP: ajv.compile(modifySlTpSchema),
+  SET_TP_LADDER: ajv.compile(setTpLadderSchema),
   MODIFY_GRID: ajv.compile(modifyGridSchema),
   SET_RUNNER_ISOLATION: ajv.compile(setRunnerIsolationSchema),
   SET_GRID_RUN_MODE: ajv.compile(setGridRunModeSchema),

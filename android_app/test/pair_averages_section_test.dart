@@ -2,6 +2,7 @@ import 'package:android_app/core/models/basket_status.dart';
 import 'package:android_app/core/models/ea_config.dart';
 import 'package:android_app/core/models/execute_order.dart';
 import 'package:android_app/core/models/symbol_info.dart';
+import 'package:android_app/core/models/tp_ladder.dart';
 import 'package:android_app/features/positions/widgets/pair_averages_section.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -48,6 +49,8 @@ void main() {
     SymbolInfo? Function(String)? symbolInfoForSymbol,
     double? Function(String)? spreadForSymbol,
     bool Function(String)? symbolCommandable,
+    void Function(String, OrderSide)? onModifyTpLadder,
+    TpLadderStatus? Function(String, OrderSide)? tpLadderStatusFor,
   }) async {
     await tester.binding.setSurfaceSize(const Size(900, 1600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -65,6 +68,8 @@ void main() {
             symbolInfoForSymbol: symbolInfoForSymbol,
             spreadForSymbol: spreadForSymbol,
             symbolCommandable: symbolCommandable,
+            onModifyTpLadder: onModifyTpLadder,
+            tpLadderStatusFor: tpLadderStatusFor,
           ),
         ),
       ),
@@ -267,6 +272,30 @@ void main() {
       );
       expect(find.textContaining('Risk \$'), findsNothing);
       expect(find.textContaining('Profit \$5.00 to TP'), findsOneWidget);
+    });
+
+    testWidgets('says price data is pending when a stop is set but tick info has not streamed yet', (tester) async {
+      // A source WAS given (the caller wants the $ figures) but it doesn't
+      // know this symbol yet -- the state right after a hand-opened position
+      // first appears, before SUBSCRIBE_SYMBOLS's resend round-trip
+      // completes. Must not read as "no such feature".
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, sl: 18.0, tp: 25.0)],
+        symbolInfoForSymbol: (_) => null,
+      );
+      expect(find.textContaining('Risk \$'), findsNothing);
+      expect(find.textContaining('Profit \$'), findsNothing);
+      expect(find.textContaining('waiting for price data'), findsOneWidget);
+    });
+
+    testWidgets('says nothing at all when a source is given but no stop is set', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
+        symbolInfoForSymbol: (_) => null,
+      );
+      expect(find.textContaining('waiting for price data'), findsNothing);
     });
 
     testWidgets('sums per leg even when legs disagree on SL, not off the averaged price', (tester) async {
@@ -486,6 +515,86 @@ void main() {
       expect(find.textContaining('Closes at 5.00'), findsOneWidget);
       expect(find.textContaining('net 3.50'), findsOneWidget);
       expect(find.textContaining('1.50 to go'), findsOneWidget);
+    });
+  });
+
+  group('Take-Profit Ladder control', () {
+    testWidgets('hidden when no handler is given', (tester) async {
+      await pump(tester, [
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0),
+      ]);
+      expect(find.byIcon(Icons.stacked_line_chart), findsNothing);
+    });
+
+    testWidgets('offers a per-side control that reports which side was tapped', (tester) async {
+      final tapped = <(String, OrderSide)>[];
+      await pump(
+        tester,
+        [
+          leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, ticket: 1),
+          leg(symbol: 'XAUUSD', direction: 'SELL', volume: 1.0, openPrice: 30.0, ticket: 2),
+        ],
+        onModifyTpLadder: (symbol, side) => tapped.add((symbol, side)),
+      );
+
+      await tester.tap(find.byTooltip('Set a Take-Profit Ladder for these sells'));
+      await tester.pumpAndSettle();
+
+      expect(tapped, [('XAUUSD', OrderSide.sell)]);
+    });
+
+    testWidgets('renders nothing extra when no ladder is armed', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
+        onModifyTpLadder: (_, __) {},
+        tpLadderStatusFor: (_, __) => null,
+      );
+      expect(find.textContaining('TP1'), findsNothing);
+    });
+
+    testWidgets('renders each armed level with its percent, and marks a fired one as hit', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
+        onModifyTpLadder: (_, __) {},
+        tpLadderStatusFor: (symbol, side) => symbol == 'XAUUSD' && side == OrderSide.buy
+            ? const TpLadderStatus(
+                symbol: 'XAUUSD',
+                direction: OrderSide.buy,
+                levels: [
+                  TpLadderStatusLevel(price: 21.0, percent: 50, fired: true),
+                  TpLadderStatusLevel(price: 22.0, percent: 50, fired: false),
+                ],
+              )
+            : null,
+      );
+
+      expect(find.textContaining('TP1 21.000 (50% · hit)'), findsOneWidget);
+      expect(find.textContaining('TP2 22.000 (50%)'), findsOneWidget);
+    });
+
+    testWidgets('a SELL ladder never renders on the BUY side of the same symbol', (tester) async {
+      await pump(
+        tester,
+        [
+          leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, ticket: 1),
+          leg(symbol: 'XAUUSD', direction: 'SELL', volume: 1.0, openPrice: 30.0, ticket: 2),
+        ],
+        onModifyTpLadder: (_, __) {},
+        tpLadderStatusFor: (symbol, side) => side == OrderSide.sell
+            ? const TpLadderStatus(
+                symbol: 'XAUUSD',
+                direction: OrderSide.sell,
+                levels: [TpLadderStatusLevel(price: 29.0, percent: 100, fired: false)],
+              )
+            : null,
+      );
+
+      // Exactly one ladder line rendered (the SELL row's) -- the BUY row on
+      // the same symbol must not also pick it up.
+      expect(find.textContaining('TP1 29.000'), findsOneWidget);
+      expect(find.textContaining('TP1'), findsOneWidget);
     });
   });
 }
