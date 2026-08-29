@@ -54,33 +54,38 @@ void main() {
     expect(find.text('EQUITY'), findsNothing);
   });
 
-  testWidgets('Positions tab shows the Emergency Actions and Basket Control panels at the top', (tester) async {
-    await tester.pumpWidget(appWithFakeSocket());
-    await tester.pumpAndSettle();
+  testWidgets(
+    'Positions tab shows the Emergency Actions and Basket Control panels at the top',
+    (tester) async {
+      await tester.pumpWidget(appWithFakeSocket());
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Positions'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('Positions'));
+      await tester.pumpAndSettle();
 
-    // Both panels are collapsed by default to prevent accidental triggers.
-    expect(find.text('Emergency Actions'), findsOneWidget);
-    expect(find.text('Basket Control'), findsOneWidget);
-    expect(find.text('Cancel Pendings'), findsNothing);
+      // Both panels are collapsed by default to prevent accidental triggers.
+      // Headers sit side-by-side now ("Emergency" / "Basket") -- see
+      // panel_toggle_header.dart -- each still opening its own full-width body.
+      expect(find.text('Emergency'), findsOneWidget);
+      expect(find.text('Basket'), findsOneWidget);
+      expect(find.text('Cancel Pendings'), findsNothing);
 
-    await tester.tap(find.text('Basket Control'));
-    await tester.pumpAndSettle();
-    expect(find.text('Cancel Pendings'), findsOneWidget);
+      await tester.tap(find.text('Basket'));
+      await tester.pumpAndSettle();
+      expect(find.text('Cancel Pendings'), findsOneWidget);
 
-    // The empty state is below the Emergency Actions/Basket Control panels.
-    // It covers pending orders as well as positions now that BASKET_STATUS
-    // reports working orders -- a grid with nothing filled yet still has
-    // rows to show, so "no positions" alone would be the wrong message.
-    await tester.dragUntilVisible(
-      find.text('No open positions or pending orders.'),
-      find.byType(ListView),
-      const Offset(0, -300),
-    );
-    expect(find.text('No open positions or pending orders.'), findsOneWidget);
-  });
+      // The empty state is below the Emergency Actions/Basket Control panels.
+      // It covers pending orders as well as positions now that BASKET_STATUS
+      // reports working orders -- a grid with nothing filled yet still has
+      // rows to show, so "no positions" alone would be the wrong message.
+      await tester.dragUntilVisible(
+        find.text('No open positions or pending orders.'),
+        find.byType(ListView),
+        const Offset(0, -300),
+      );
+      expect(find.text('No open positions or pending orders.'), findsOneWidget);
+    },
+  );
 
   testWidgets('Bottom navigation switches between all 5 tabs', (tester) async {
     await tester.pumpWidget(appWithFakeSocket());
@@ -108,12 +113,11 @@ void main() {
     await tester.tap(find.text('Positions'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Positions'), findsOneWidget);
-    // The empty state is below the (now taller, with the account-wide
-    // SL/TP section) Emergency Actions panel and outside the ListView's
-    // lazy-build cache extent -- checked in the dedicated Positions test
-    // below via dragUntilVisible instead. Here it's enough to confirm the
-    // tab itself rendered.
-    expect(find.text('Emergency Actions', skipOffstage: false), findsOneWidget);
+    // The empty state is below the Emergency/Basket header row and outside
+    // the ListView's lazy-build cache extent -- checked in the dedicated
+    // Positions test above via dragUntilVisible instead. Here it's enough to
+    // confirm the tab itself rendered.
+    expect(find.text('Emergency', skipOffstage: false), findsOneWidget);
 
     // Labelled "Analytics" in the bar; the AppBar title matches.
     await tester.tap(find.text('Analytics'));
@@ -141,12 +145,12 @@ void main() {
     expect(find.text('Search settings', skipOffstage: false), findsOneWidget);
   });
 
-  testWidgets('Shows the setup screen when no bridge settings are saved yet', (tester) async {
+  testWidgets('Shows the setup screen when no bridge settings are saved yet', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [
-          settingsProvider.overrideWith((ref) async => null),
-        ],
+        overrides: [settingsProvider.overrideWith((ref) async => null)],
         child: const MetaTraderXApp(),
       ),
     );

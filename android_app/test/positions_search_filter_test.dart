@@ -30,7 +30,10 @@ class _FakeWebSocketService extends WebSocketService {
   @override
   Stream<int> get latencyStream => _latency.stream;
 
-  void emitBasket({required List<Object> positions, required List<Object> pendingOrders}) {
+  void emitBasket({
+    required List<Object> positions,
+    required List<Object> pendingOrders,
+  }) {
     _msgs.add(
       BridgeBroadcastMessage(
         type: MessageType.basketStatus,
@@ -64,37 +67,41 @@ Map<String, Object?> _openPosition({
   bool isManaged = true,
   int? magic,
 }) => {
-      'ticket': ticket,
-      'orderId': orderId,
-      'tranche': orderId.isEmpty ? 'A-Scalp' : 'Grid-L0',
-      'symbol': symbol,
-      'floatingPnl': 0.0,
-      'swap': 0.0,
-      'commission': 0.0,
-      'direction': 'BUY',
-      'volume': 0.10,
-      'openPrice': 1.2000,
-      'sl': 1.1900,
-      'isManaged': isManaged,
-      if (magic != null) 'magic': magic,
-    };
+  'ticket': ticket,
+  'orderId': orderId,
+  'tranche': orderId.isEmpty ? 'A-Scalp' : 'Grid-L0',
+  'symbol': symbol,
+  'floatingPnl': 0.0,
+  'swap': 0.0,
+  'commission': 0.0,
+  'direction': 'BUY',
+  'volume': 0.10,
+  'openPrice': 1.2000,
+  'sl': 1.1900,
+  'isManaged': isManaged,
+  if (magic != null) 'magic': magic,
+};
 
-Map<String, Object?> _pendingLeg({required int ticket, required String orderId, required String symbol}) => {
-      'ticket': ticket,
-      'orderId': orderId,
-      'tranche': 'Grid-L0',
-      'symbol': symbol,
-      'type': 'BUY_LIMIT',
-      'direction': 'BUY',
-      'volume': 0.10,
-      'price': 1.1960,
-      'sl': 1.1900,
-      'tp': 0,
-      'gridId': 4,
-      'level': 0,
-      'typeTime': 'GTC',
-      'expiry': 0,
-    };
+Map<String, Object?> _pendingLeg({
+  required int ticket,
+  required String orderId,
+  required String symbol,
+}) => {
+  'ticket': ticket,
+  'orderId': orderId,
+  'tranche': 'Grid-L0',
+  'symbol': symbol,
+  'type': 'BUY_LIMIT',
+  'direction': 'BUY',
+  'volume': 0.10,
+  'price': 1.1960,
+  'sl': 1.1900,
+  'tp': 0,
+  'gridId': 4,
+  'level': 0,
+  'typeTime': 'GTC',
+  'expiry': 0,
+};
 
 void main() {
   late _FakeWebSocketService fakeService;
@@ -123,9 +130,17 @@ void main() {
       positions: [
         _openPosition(ticket: 1001, orderId: 'grid-eur', symbol: 'EURUSD'),
         _openPosition(ticket: 3003, orderId: '', symbol: 'GBPUSD'),
-        _openPosition(ticket: 5005, orderId: '', symbol: 'AUDUSD', isManaged: false, magic: 0),
+        _openPosition(
+          ticket: 5005,
+          orderId: '',
+          symbol: 'AUDUSD',
+          isManaged: false,
+          magic: 0,
+        ),
       ],
-      pendingOrders: [_pendingLeg(ticket: 4004, orderId: 'grid-jpy', symbol: 'USDJPY')],
+      pendingOrders: [
+        _pendingLeg(ticket: 4004, orderId: 'grid-jpy', symbol: 'USDJPY'),
+      ],
     );
     await tester.pumpAndSettle();
   }
@@ -135,11 +150,17 @@ void main() {
   // the cards also prints bare symbols (e.g. "GBPUSD  ·  0.10 lots"), which
   // a textContaining('GBPUSD') finder would double-count.
   final eurCard = find.text('EURUSD · grid-eur');
-  final gbpCard = find.text('GBPUSD · GBPUSD'); // ungrouped: key falls back to the symbol
+  final gbpCard = find.text(
+    'GBPUSD · GBPUSD',
+  ); // ungrouped: key falls back to the symbol
   final jpyCard = find.text('USDJPY · grid-jpy');
-  final audUnmanagedCard = find.text('AUDUSD'); // the unmanaged card's own header
+  final audUnmanagedCard = find.text(
+    'AUDUSD',
+  ); // the unmanaged card's own header
 
-  testWidgets('all four cards render with nothing searched or filtered', (tester) async {
+  testWidgets('all four cards render with nothing searched or filtered', (
+    tester,
+  ) async {
     await pump(tester);
 
     expect(eurCard, findsOneWidget);
@@ -151,7 +172,10 @@ void main() {
   testWidgets('search narrows by symbol', (tester) async {
     await pump(tester);
 
-    await tester.enterText(find.widgetWithText(TextField, 'Search symbol, ticket, or tranche'), 'EURUSD');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search symbol, ticket, or tranche'),
+      'EURUSD',
+    );
     await tester.pumpAndSettle();
 
     expect(eurCard, findsOneWidget);
@@ -163,14 +187,19 @@ void main() {
   testWidgets('search narrows by ticket number', (tester) async {
     await pump(tester);
 
-    await tester.enterText(find.widgetWithText(TextField, 'Search symbol, ticket, or tranche'), '3003');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search symbol, ticket, or tranche'),
+      '3003',
+    );
     await tester.pumpAndSettle();
 
     expect(gbpCard, findsOneWidget);
     expect(eurCard, findsNothing);
   });
 
-  testWidgets('the Open filter hides pending-only and unmanaged cards', (tester) async {
+  testWidgets('the Open filter hides pending-only and unmanaged cards', (
+    tester,
+  ) async {
     await pump(tester);
 
     await tester.tap(find.widgetWithText(ChoiceChip, 'Open'));
@@ -194,7 +223,9 @@ void main() {
     expect(audUnmanagedCard, findsNothing);
   });
 
-  testWidgets('the Unmanaged filter shows only the hand-opened position', (tester) async {
+  testWidgets('the Unmanaged filter shows only the hand-opened position', (
+    tester,
+  ) async {
     await pump(tester);
 
     await tester.tap(find.widgetWithText(ChoiceChip, 'Unmanaged'));
@@ -209,7 +240,10 @@ void main() {
   testWidgets('a search with no matches offers to clear it', (tester) async {
     await pump(tester);
 
-    await tester.enterText(find.widgetWithText(TextField, 'Search symbol, ticket, or tranche'), 'NOSUCHSYMBOL');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search symbol, ticket, or tranche'),
+      'NOSUCHSYMBOL',
+    );
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Nothing matches'), findsOneWidget);
@@ -233,5 +267,59 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('#1001'), findsNothing);
+  });
+
+  // Emergency Actions and Basket Control's headers sit side-by-side and
+  // collapse independently -- see positions_tab.dart's `PanelToggleHeader`
+  // row. Both start collapsed, and opening one must not disturb the other.
+  group('Emergency / Basket Control headers', () {
+    testWidgets('both start collapsed, with their bodies hidden', (
+      tester,
+    ) async {
+      await pump(tester);
+
+      expect(find.text('Emergency'), findsOneWidget);
+      expect(find.text('Basket'), findsOneWidget);
+      expect(find.text('Close All'), findsNothing);
+      expect(find.text('Cancel Pendings'), findsNothing);
+    });
+
+    testWidgets('tapping Emergency opens only its own body', (tester) async {
+      await pump(tester);
+
+      await tester.tap(find.text('Emergency'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Close All'), findsOneWidget);
+      expect(find.text('Cancel Pendings'), findsNothing);
+    });
+
+    testWidgets('tapping Basket opens only its own body', (tester) async {
+      await pump(tester);
+
+      await tester.tap(find.text('Basket'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Cancel Pendings'), findsOneWidget);
+      expect(find.text('Close All'), findsNothing);
+    });
+
+    testWidgets('both can be open at once, independently', (tester) async {
+      await pump(tester);
+
+      await tester.tap(find.text('Emergency'));
+      await tester.tap(find.text('Basket'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Close All'), findsOneWidget);
+      expect(find.text('Cancel Pendings'), findsOneWidget);
+
+      // Collapsing one leaves the other open.
+      await tester.tap(find.text('Emergency'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Close All'), findsNothing);
+      expect(find.text('Cancel Pendings'), findsOneWidget);
+    });
   });
 }

@@ -5,12 +5,18 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../widgets/confirm_destructive_action.dart';
 
-/// The RED danger zone, collapsed by default to prevent accidental
-/// triggers: Close All, Nuke All, Reverse All Positions, and Panic
-/// Break-Even. Kept separate from [EmergencyActionsPanel] (Cancel
+/// The RED danger zone body: Close All, Nuke All, Reverse All Positions, and
+/// Panic Break-Even. Kept separate from [EmergencyActionsPanel] (Cancel
 /// Pendings/Scale Out/Modify SL-TP/standing rules) so the most
 /// destructive, no-second-chance actions get their own unmistakable
 /// styling instead of blending in with routine basket controls.
+///
+/// Renders nothing while [expanded] is false, and renders no header of its
+/// own -- the caller (the Positions tab) shows this alongside Basket
+/// Control's body, both driven by a shared row of [PanelToggleHeader]s so
+/// the two headers can sit side-by-side while each body still gets full
+/// width. Collapsed by default at the call site, matching this panel's
+/// previous `ExpansionTile`-based behaviour.
 ///
 /// Every action here is scoped on the EA side by the Basket Command Scope
 /// (BridgeEA.mq5's `IsCommandableMagic`), which by default means it only ever
@@ -22,6 +28,7 @@ import '../../../widgets/confirm_destructive_action.dart';
 class EmergencyPanel extends StatelessWidget {
   const EmergencyPanel({
     super.key,
+    required this.expanded,
     required this.connected,
     this.lockoutActive = false,
     this.basketScope = BasketCommandScope.eaOnly,
@@ -31,6 +38,9 @@ class EmergencyPanel extends StatelessWidget {
     this.onPanicBreakeven,
     this.onResetSafetyLockout,
   });
+
+  /// Whether the body renders at all -- see the class doc.
+  final bool expanded;
 
   final bool connected;
 
@@ -56,13 +66,17 @@ class EmergencyPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!expanded) return const SizedBox.shrink();
+
     final theme = Theme.of(context);
     final tokens = context.tokens;
     final isDark = theme.brightness == Brightness.dark;
     final dangerColor = tokens.negative;
     // Dark mode gets a subtle dark-red tint card instead of the bright
     // pastel pink fill, which glares badly against a dark surface screen.
-    final panelFill = isDark ? tokens.surfaceRaised : tokens.fillOf(dangerColor);
+    final panelFill = isDark
+        ? tokens.surfaceRaised
+        : tokens.fillOf(dangerColor);
     final borderColor = tokens.strokeOf(dangerColor);
 
     return Theme(
@@ -74,106 +88,96 @@ class EmergencyPanel extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
         ),
         clipBehavior: Clip.antiAlias,
-        child: ExpansionTile(
-          initiallyExpanded: false,
-          leading: Icon(Icons.warning_amber_rounded, color: dangerColor),
-          iconColor: dangerColor,
-          collapsedIconColor: dangerColor,
-          title: Text(
-            'Emergency Actions',
-            style: theme.textTheme.titleMedium?.copyWith(color: dangerColor, fontWeight: FontWeight.bold),
-          ),
-          subtitle: Text(
-            'Close All · Nuke All · Reverse All · Panic Break-Even · Reset Lockout',
-            style: theme.textTheme.bodySmall?.copyWith(color: dangerColor),
-          ),
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(foregroundColor: dangerColor, side: BorderSide(color: dangerColor)),
-                    icon: const Icon(Icons.close),
-                    label: const Text('Close All'),
-                    onPressed: connected
-                        ? () => _confirm(
-                              context,
-                              'Close All',
-                              'Force-closes at market every open position ${basketScope.describeTargets}.',
-                              onCloseAll,
-                            )
-                        : null,
-                  ),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: dangerColor),
-                    icon: const Icon(Icons.dangerous),
-                    label: const Text('Nuke All'),
-                    onPressed: connected
-                        ? () => _confirm(
-                              context,
-                              'Nuke All',
-                              'Cancels every pending order and force-closes every open position '
-                                  '${basketScope.describeTargets}. This cannot be undone.',
-                              onNukeAll,
-                            )
-                        : null,
-                  ),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: dangerColor),
-                    icon: const Icon(Icons.swap_horiz),
-                    label: const Text('Reverse All Positions'),
-                    onPressed: connected
-                        ? () => _confirm(
-                              context,
-                              'Reverse All Positions',
-                              'Closes every open position ${basketScope.describeTargets} and immediately '
-                                  'reopens the same volume on the OPPOSITE side, mirroring each one\'s '
-                                  'stop-loss distance onto the new entry. A position with no stop loss to '
-                                  'mirror is closed but not reopened.',
-                              onReverseAll,
-                            )
-                        : null,
-                  ),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: dangerColor),
-                    icon: const Icon(Icons.shield),
-                    label: const Text('Panic Break-Even'),
-                    onPressed: connected
-                        ? () => _confirm(
-                              context,
-                              'Panic Break-Even',
-                              'Immediately moves the stop loss of every currently-winning position '
-                                  '${basketScope.describeTargets} to its own fee-inclusive breakeven '
-                                  '(entry + spread + commission + swap). Positions still underwater '
-                                  'relative to their own fees are left untouched.'
-                                  '${basketScope.includesManual ? ' A hand-opened trade with no stop loss '
-                                      'gets one for the first time.' : ''}',
-                              onPanicBreakeven,
-                            )
-                        : null,
-                  ),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(foregroundColor: dangerColor, side: BorderSide(color: dangerColor)),
-                    icon: const Icon(Icons.lock_open),
-                    label: const Text('Reset Safety Lockout'),
-                    onPressed: connected && lockoutActive
-                        ? () => _confirm(
-                              context,
-                              'Reset Safety Lockout',
-                              'Unlatches the EA\'s equity kill-switch so trading resumes. The guard re-arms '
-                                  'from your CURRENT equity, not the pre-drawdown peak -- so the next drawdown '
-                                  'limit is measured from this lower balance.',
-                              onResetSafetyLockout,
-                            )
-                        : null,
-                  ),
-                ],
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: dangerColor,
+                  side: BorderSide(color: dangerColor),
+                ),
+                icon: const Icon(Icons.close),
+                label: const Text('Close All'),
+                onPressed: connected
+                    ? () => _confirm(
+                        context,
+                        'Close All',
+                        'Force-closes at market every open position ${basketScope.describeTargets}.',
+                        onCloseAll,
+                      )
+                    : null,
               ),
-            ),
-          ],
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: dangerColor),
+                icon: const Icon(Icons.dangerous),
+                label: const Text('Nuke All'),
+                onPressed: connected
+                    ? () => _confirm(
+                        context,
+                        'Nuke All',
+                        'Cancels every pending order and force-closes every open position '
+                            '${basketScope.describeTargets}. This cannot be undone.',
+                        onNukeAll,
+                      )
+                    : null,
+              ),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: dangerColor),
+                icon: const Icon(Icons.swap_horiz),
+                label: const Text('Reverse All Positions'),
+                onPressed: connected
+                    ? () => _confirm(
+                        context,
+                        'Reverse All Positions',
+                        'Closes every open position ${basketScope.describeTargets} and immediately '
+                            'reopens the same volume on the OPPOSITE side, mirroring each one\'s '
+                            'stop-loss distance onto the new entry. A position with no stop loss to '
+                            'mirror is closed but not reopened.',
+                        onReverseAll,
+                      )
+                    : null,
+              ),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: dangerColor),
+                icon: const Icon(Icons.shield),
+                label: const Text('Panic Break-Even'),
+                onPressed: connected
+                    ? () => _confirm(
+                        context,
+                        'Panic Break-Even',
+                        'Immediately moves the stop loss of every currently-winning position '
+                            '${basketScope.describeTargets} to its own fee-inclusive breakeven '
+                            '(entry + spread + commission + swap). Positions still underwater '
+                            'relative to their own fees are left untouched.'
+                            '${basketScope.includesManual ? ' A hand-opened trade with no stop loss '
+                                      'gets one for the first time.' : ''}',
+                        onPanicBreakeven,
+                      )
+                    : null,
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: dangerColor,
+                  side: BorderSide(color: dangerColor),
+                ),
+                icon: const Icon(Icons.lock_open),
+                label: const Text('Reset Safety Lockout'),
+                onPressed: connected && lockoutActive
+                    ? () => _confirm(
+                        context,
+                        'Reset Safety Lockout',
+                        'Unlatches the EA\'s equity kill-switch so trading resumes. The guard re-arms '
+                            'from your CURRENT equity, not the pre-drawdown peak -- so the next drawdown '
+                            'limit is measured from this lower balance.',
+                        onResetSafetyLockout,
+                      )
+                    : null,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -183,7 +187,12 @@ class EmergencyPanel extends StatelessWidget {
   /// Basket Control panel and the AppBar's PANIC button all present the same
   /// dialog. Appearance here is unchanged -- `danger: true` is the default and
   /// reproduces the red confirm button this panel already used.
-  Future<void> _confirm(BuildContext context, String title, String body, VoidCallback? action) async {
+  Future<void> _confirm(
+    BuildContext context,
+    String title,
+    String body,
+    VoidCallback? action,
+  ) async {
     if (await confirmDestructiveAction(context, title: title, body: body)) {
       action?.call();
     }

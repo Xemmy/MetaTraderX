@@ -16,6 +16,7 @@ import '../../activity/widgets/alerts_panel.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/emergency_actions_panel.dart';
 import '../../dashboard/widgets/emergency_panel.dart';
+import '../../../widgets/panel_toggle_header.dart';
 import '../widgets/blocked_action_card.dart';
 import '../widgets/pair_averages_section.dart';
 import '../widgets/position_group_card.dart';
@@ -59,7 +60,9 @@ Future<void> _editSideSlTp(
   String symbol,
   OrderSide side,
 ) async {
-  final legs = positions.where((p) => p.symbol == symbol && p.direction == side).toList();
+  final legs = positions
+      .where((p) => p.symbol == symbol && p.direction == side)
+      .toList();
   if (legs.isEmpty) return;
   final sideLabel = side == OrderSide.buy ? 'BUY' : 'SELL';
 
@@ -68,8 +71,10 @@ Future<void> _editSideSlTp(
     isScrollControlled: true,
     builder: (sheetContext) => Consumer(
       builder: (_, innerRef, __) => ModifySlTpSheet(
-        title: '$symbol · $sideLabel · ${legs.length} position${legs.length == 1 ? '' : 's'}',
-        subtitle: 'Applies to every $sideLabel on $symbol, leaving the other side alone.',
+        title:
+            '$symbol · $sideLabel · ${legs.length} position${legs.length == 1 ? '' : 's'}',
+        subtitle:
+            'Applies to every $sideLabel on $symbol, leaving the other side alone.',
         showPipsFields: innerRef.watch(featureFlagsProvider).showPipsFields,
         infoRows: [
           EditSheetRow(
@@ -78,7 +83,9 @@ Future<void> _editSideSlTp(
           ),
           EditSheetRow(
             label: 'Total volume',
-            value: legs.fold<double>(0, (sum, p) => sum + (p.volume ?? 0)).toStringAsFixed(2),
+            value: legs
+                .fold<double>(0, (sum, p) => sum + (p.volume ?? 0))
+                .toStringAsFixed(2),
           ),
         ],
       ),
@@ -86,7 +93,9 @@ Future<void> _editSideSlTp(
   );
   if (result == null) return;
 
-  ref.read(dashboardProvider.notifier).modifySlTp(
+  ref
+      .read(dashboardProvider.notifier)
+      .modifySlTp(
         ModifySlTpPayload(
           ticket: legs.first.ticket,
           applyToAll: true,
@@ -115,7 +124,9 @@ Future<void> _editTpLadder(
   OrderSide side,
   TpLadderStatus? currentStatus,
 ) async {
-  final legs = positions.where((p) => p.symbol == symbol && p.direction == side).toList();
+  final legs = positions
+      .where((p) => p.symbol == symbol && p.direction == side)
+      .toList();
   if (legs.isEmpty) return;
   final sideLabel = side == OrderSide.buy ? 'BUY' : 'SELL';
   final unfired = (currentStatus?.levels ?? const [])
@@ -139,7 +150,9 @@ Future<void> _editTpLadder(
           ),
           EditSheetRow(
             label: 'Total volume',
-            value: legs.fold<double>(0, (sum, p) => sum + (p.volume ?? 0)).toStringAsFixed(2),
+            value: legs
+                .fold<double>(0, (sum, p) => sum + (p.volume ?? 0))
+                .toStringAsFixed(2),
           ),
         ],
       ),
@@ -147,7 +160,9 @@ Future<void> _editTpLadder(
   );
   if (result == null) return;
 
-  ref.read(dashboardProvider.notifier).setTpLadder(
+  ref
+      .read(dashboardProvider.notifier)
+      .setTpLadder(
         TpLadderPayload(
           ticket: legs.first.ticket,
           direction: side,
@@ -205,6 +220,13 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
   /// Bumped by "Collapse all" -- see [PositionGroupCard.collapseSignal].
   int _collapseGeneration = 0;
 
+  /// Independent expand state for the Emergency Actions / Basket Control
+  /// headers, which sit side-by-side (see [_buildEmergencyAndBasketRow])
+  /// while each body renders full width below. Both start collapsed,
+  /// matching the `ExpansionTile`-based behaviour these replaced.
+  bool _emergencyExpanded = false;
+  bool _basketExpanded = false;
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -217,13 +239,16 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
     final notifier = ref.read(dashboardProvider.notifier);
     final flags = ref.watch(featureFlagsProvider);
     final positions = state.basketStatus?.positions ?? const <BasketPosition>[];
-    final pendingOrders = state.basketStatus?.pendingOrders ?? const <PendingOrder>[];
-    final connected = state.connectionStatus == WebSocketConnectionStatus.connected;
+    final pendingOrders =
+        state.basketStatus?.pendingOrders ?? const <PendingOrder>[];
+    final connected =
+        state.connectionStatus == WebSocketConnectionStatus.connected;
 
     // What the EA will actually let a basket command touch right now. Every
     // confirmation dialog below is phrased from this, so none of them can
     // promise "every position" while the EA means something narrower.
-    final basketScope = state.basketStatus?.basketScope ?? BasketCommandScope.eaOnly;
+    final basketScope =
+        state.basketStatus?.basketScope ?? BasketCommandScope.eaOnly;
 
     // Positions and resting orders are grouped together under the same key,
     // so one grid is one card showing its complete state. That matters most
@@ -244,11 +269,21 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
 
     final grouped = <String, List<BasketPosition>>{};
     for (final position in managedPositions) {
-      grouped.putIfAbsent(position.orderId.isEmpty ? position.symbol : position.orderId, () => []).add(position);
+      grouped
+          .putIfAbsent(
+            position.orderId.isEmpty ? position.symbol : position.orderId,
+            () => [],
+          )
+          .add(position);
     }
     final pendingGrouped = <String, List<PendingOrder>>{};
     for (final order in pendingOrders) {
-      pendingGrouped.putIfAbsent(order.orderId.isEmpty ? order.symbol : order.orderId, () => []).add(order);
+      pendingGrouped
+          .putIfAbsent(
+            order.orderId.isEmpty ? order.symbol : order.orderId,
+            () => [],
+          )
+          .add(order);
     }
     // Position groups first, in their existing order, then any group that
     // exists purely as resting orders.
@@ -278,11 +313,19 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
         case _PositionsFilter.all:
           break;
       }
-      return _matchesSearch(query, positions: groupPositions, pendingOrders: groupPending, groupKey: key);
+      return _matchesSearch(
+        query,
+        positions: groupPositions,
+        pendingOrders: groupPending,
+        groupKey: key,
+      );
     }).toList();
-    final filteredUnmanagedPositions = _filter == _PositionsFilter.open || _filter == _PositionsFilter.pending
+    final filteredUnmanagedPositions =
+        _filter == _PositionsFilter.open || _filter == _PositionsFilter.pending
         ? const <BasketPosition>[]
-        : unmanagedPositions.where((p) => _matchesSearch(query, positions: [p])).toList();
+        : unmanagedPositions
+              .where((p) => _matchesSearch(query, positions: [p]))
+              .toList();
 
     return SafeArea(
       child: ListView(
@@ -296,52 +339,101 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
             BlockedActionCard.forPending(
               pending: pending,
               onDismiss: () => notifier.dismissPendingDeploy(pending.deployId),
-              onTradeAnyway: connected ? () => notifier.activateDormantGrid(pending.deployId) : null,
+              onTradeAnyway: connected
+                  ? () => notifier.activateDormantGrid(pending.deployId)
+                  : null,
             ),
           for (final blocked in state.blockedActions)
             BlockedActionCard.forBlocked(
               blocked: blocked,
               onDismiss: () => notifier.dismissBlockedAction(blocked),
-              onTradeAnyway: connected ? () => notifier.retryWithOverride(blocked) : null,
+              onTradeAnyway: connected
+                  ? () => notifier.retryWithOverride(blocked)
+                  : null,
             ),
           if (flags.showEmergencyNukeButtons) ...[
-            EmergencyPanel(
-              connected: connected,
-              lockoutActive: state.emergencyHalt != null,
-              basketScope: basketScope,
-              onCloseAll: notifier.closeAllPositions,
-              onNukeAll: notifier.nukeAll,
-              onReverseAll: notifier.reverseAllPositions,
-              onPanicBreakeven: notifier.panicBreakeven,
-              onResetSafetyLockout: notifier.resetSafetyLockout,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: PanelToggleHeader(
+                    accent: context.tokens.negative,
+                    icon: Icons.warning_amber_rounded,
+                    title: 'Emergency',
+                    collapsedHint: '5 actions',
+                    expanded: _emergencyExpanded,
+                    onTap: () => setState(
+                      () => _emergencyExpanded = !_emergencyExpanded,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: PanelToggleHeader(
+                    accent: context.tokens.brand,
+                    icon: Icons.tune,
+                    title: 'Basket',
+                    collapsedHint: state.basketTargetEnabled
+                        ? 'Target armed +${state.basketTargetMoney?.toStringAsFixed(0) ?? '?'}'
+                        : '3 controls',
+                    expanded: _basketExpanded,
+                    onTap: () =>
+                        setState(() => _basketExpanded = !_basketExpanded),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 10),
-            ColorAccentExpansionPanel(
-              accent: context.tokens.brand,
-              icon: Icons.tune,
-              title: 'Basket Control',
-              subtitle: 'Cancel Pendings · Scale Out · Modify SL/TP · standing rules',
-              child: EmergencyActionsPanel(
+            if (_emergencyExpanded) ...[
+              const SizedBox(height: 10),
+              EmergencyPanel(
+                expanded: true,
                 connected: connected,
+                lockoutActive: state.emergencyHalt != null,
                 basketScope: basketScope,
-                basketTargetEnabled: state.basketTargetEnabled,
-                basketTargetMoney: state.basketTargetMoney,
-                basketEquityTrailEnabled: state.basketEquityTrailEnabled,
-                basketEquityTrailMoney: state.basketEquityTrailMoney,
-                timeExitEnabled: state.timeExitEnabled,
-                timeExitMaxMinutes: state.timeExitMaxMinutes,
-                onCancelPendings: notifier.cancelPendings,
-                onScaleOut: notifier.scaleOut,
-                onSetBasketTarget: (enabled, targetMoney) =>
-                    notifier.setBasketTarget(enabled: enabled, targetMoney: targetMoney),
-                onSetBasketEquityTrail: (enabled, trailMoney) =>
-                    notifier.setBasketEquityTrail(enabled: enabled, trailMoney: trailMoney),
-                onSetTimeExitRule: (enabled, maxMinutesOpen) =>
-                    notifier.setTimeExitRule(enabled: enabled, maxMinutesOpen: maxMinutesOpen),
-                onModifyAccountSlTp: (mode, sl, tp) =>
-                    notifier.modifySlTp(ModifySlTpPayload(mode: mode, sl: sl, tp: tp)),
+                onCloseAll: notifier.closeAllPositions,
+                onNukeAll: notifier.nukeAll,
+                onReverseAll: notifier.reverseAllPositions,
+                onPanicBreakeven: notifier.panicBreakeven,
+                onResetSafetyLockout: notifier.resetSafetyLockout,
               ),
-            ),
+            ],
+            if (_basketExpanded) ...[
+              const SizedBox(height: 10),
+              _accentPanel(
+                context,
+                accent: context.tokens.brand,
+                child: EmergencyActionsPanel(
+                  connected: connected,
+                  basketScope: basketScope,
+                  basketTargetEnabled: state.basketTargetEnabled,
+                  basketTargetMoney: state.basketTargetMoney,
+                  basketEquityTrailEnabled: state.basketEquityTrailEnabled,
+                  basketEquityTrailMoney: state.basketEquityTrailMoney,
+                  timeExitEnabled: state.timeExitEnabled,
+                  timeExitMaxMinutes: state.timeExitMaxMinutes,
+                  onCancelPendings: notifier.cancelPendings,
+                  onScaleOut: notifier.scaleOut,
+                  onSetBasketTarget: (enabled, targetMoney) =>
+                      notifier.setBasketTarget(
+                        enabled: enabled,
+                        targetMoney: targetMoney,
+                      ),
+                  onSetBasketEquityTrail: (enabled, trailMoney) =>
+                      notifier.setBasketEquityTrail(
+                        enabled: enabled,
+                        trailMoney: trailMoney,
+                      ),
+                  onSetTimeExitRule: (enabled, maxMinutesOpen) =>
+                      notifier.setTimeExitRule(
+                        enabled: enabled,
+                        maxMinutesOpen: maxMinutesOpen,
+                      ),
+                  onModifyAccountSlTp: (mode, sl, tp) => notifier.modifySlTp(
+                    ModifySlTpPayload(mode: mode, sl: sl, tp: tp),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
           ],
           // What each pair actually cost, across every fill. Sits above the
@@ -356,14 +448,15 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               onModifySide: (symbol, side) =>
                   _editSideSlTp(context, ref, managedPositions, symbol, side),
               onModifyTpLadder: (symbol, side) => _editTpLadder(
-                    context,
-                    ref,
-                    managedPositions,
-                    symbol,
-                    side,
-                    state.basketStatus?.tpLadderFor(symbol, side),
-                  ),
-              tpLadderStatusFor: (symbol, side) => state.basketStatus?.tpLadderFor(symbol, side),
+                context,
+                ref,
+                managedPositions,
+                symbol,
+                side,
+                state.basketStatus?.tpLadderFor(symbol, side),
+              ),
+              tpLadderStatusFor: (symbol, side) =>
+                  state.basketStatus?.tpLadderFor(symbol, side),
               onSetSymbolBreakevenClose: (symbol, armed, {targetProfitMoney}) =>
                   notifier.setSymbolBreakevenClose(
                     symbol: symbol,
@@ -392,7 +485,8 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               // makes the preview show no figure rather than a wrong one.
               spreadForSymbol: (symbol) {
                 final tick = state.tickForSymbol(symbol);
-                if (tick != null && tick.ask > 0 && tick.bid > 0) return tick.ask - tick.bid;
+                if (tick != null && tick.ask > 0 && tick.bid > 0)
+                  return tick.ask - tick.bid;
                 final info = state.symbolInfoForSymbol(symbol);
                 if (info != null && info.point > 0 && info.spreadPoints > 0) {
                   return info.spreadPoints * info.point;
@@ -401,11 +495,11 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               },
               onQuickAddAlert: flags.showAlerts
                   ? (side) => showAddAlertSheet(
-                        context,
-                        ref,
-                        initialSymbol: side.symbol,
-                        initialKind: AlertRuleKind.pnlThreshold,
-                      )
+                      context,
+                      ref,
+                      initialSymbol: side.symbol,
+                      initialKind: AlertRuleKind.pnlThreshold,
+                    )
                   : null,
             ),
             const SizedBox(height: 10),
@@ -426,14 +520,15 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               onModifySide: (symbol, side) =>
                   _editSideSlTp(context, ref, unmanagedPositions, symbol, side),
               onModifyTpLadder: (symbol, side) => _editTpLadder(
-                    context,
-                    ref,
-                    unmanagedPositions,
-                    symbol,
-                    side,
-                    state.basketStatus?.tpLadderFor(symbol, side),
-                  ),
-              tpLadderStatusFor: (symbol, side) => state.basketStatus?.tpLadderFor(symbol, side),
+                context,
+                ref,
+                unmanagedPositions,
+                symbol,
+                side,
+                state.basketStatus?.tpLadderFor(symbol, side),
+              ),
+              tpLadderStatusFor: (symbol, side) =>
+                  state.basketStatus?.tpLadderFor(symbol, side),
               onSetSymbolBreakevenClose: (symbol, armed, {targetProfitMoney}) =>
                   notifier.setSymbolBreakevenClose(
                     symbol: symbol,
@@ -456,7 +551,8 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               symbolInfoForSymbol: state.symbolInfoForSymbol,
               spreadForSymbol: (symbol) {
                 final tick = state.tickForSymbol(symbol);
-                if (tick != null && tick.ask > 0 && tick.bid > 0) return tick.ask - tick.bid;
+                if (tick != null && tick.ask > 0 && tick.bid > 0)
+                  return tick.ask - tick.bid;
                 final info = state.symbolInfoForSymbol(symbol);
                 if (info != null && info.point > 0 && info.spreadPoints > 0) {
                   return info.spreadPoints * info.point;
@@ -468,15 +564,17 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               // and SET_SYMBOL_BREAKEVEN_CLOSE would arm/submit and then
               // silently touch nothing.
               symbolCommandable: (symbol) => unmanagedPositions.any(
-                (p) => p.symbol == symbol && (state.basketStatus?.canCommand(p) ?? false),
+                (p) =>
+                    p.symbol == symbol &&
+                    (state.basketStatus?.canCommand(p) ?? false),
               ),
               onQuickAddAlert: flags.showAlerts
                   ? (side) => showAddAlertSheet(
-                        context,
-                        ref,
-                        initialSymbol: side.symbol,
-                        initialKind: AlertRuleKind.pnlThreshold,
-                      )
+                      context,
+                      ref,
+                      initialSymbol: side.symbol,
+                      initialKind: AlertRuleKind.pnlThreshold,
+                    )
                   : null,
             ),
             const SizedBox(height: 10),
@@ -488,9 +586,12 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
           if (positions.isEmpty && pendingOrders.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(child: Text('No open positions or pending orders.')),
+              child: Center(
+                child: Text('No open positions or pending orders.'),
+              ),
             )
-          else if (filteredGroupKeys.isEmpty && filteredUnmanagedPositions.isEmpty)
+          else if (filteredGroupKeys.isEmpty &&
+              filteredUnmanagedPositions.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 24),
               child: Center(
@@ -504,7 +605,10 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 8),
-                    TextButton(onPressed: _clearFilters, child: const Text('Clear search & filter')),
+                    TextButton(
+                      onPressed: _clearFilters,
+                      child: const Text('Clear search & filter'),
+                    ),
                   ],
                 ),
               ),
@@ -516,14 +620,18 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 positions: grouped[key] ?? const [],
                 pendingOrders: pendingGrouped[key] ?? const [],
                 symbolInfo: state.symbolInfoForSymbol(
-                  (grouped[key]?.isNotEmpty ?? false) ? grouped[key]!.first.symbol : pendingGrouped[key]!.first.symbol,
+                  (grouped[key]?.isNotEmpty ?? false)
+                      ? grouped[key]!.first.symbol
+                      : pendingGrouped[key]!.first.symbol,
                 ),
                 collapseSignal: _collapseGeneration,
                 onClose: notifier.closePosition,
                 onModify: notifier.modifySlTp,
-                runnerIsolationArmed: state.runnerIsolationOrderIds.contains(key),
-                onSetRunnerIsolation: (orderId, enabled) =>
-                    notifier.setRunnerIsolation(orderId: orderId, enabled: enabled),
+                runnerIsolationArmed: state.runnerIsolationOrderIds.contains(
+                  key,
+                ),
+                onSetRunnerIsolation: (orderId, enabled) => notifier
+                    .setRunnerIsolation(orderId: orderId, enabled: enabled),
                 letItRunArmed: state.letItRunOrderIds.contains(key),
                 // SET_GRID_RUN_MODE always carries both flags, so each switch
                 // passes the OTHER one's current value through unchanged.
@@ -542,27 +650,33 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                   letItRun: state.letItRunOrderIds.contains(orderId),
                   trailingStop: enabled,
                 ),
-                onScaleIn: (symbol, side, volume, stopLoss) => notifier.submitOrder(
-                  symbol: symbol,
-                  side: side,
-                  volume: volume,
-                  stopLoss: stopLoss,
-                  comment: 'scale-in',
-                ),
-                onResetZone: (orderId) => notifier.resetZone(ResetZonePayload(orderId: orderId)),
+                onScaleIn: (symbol, side, volume, stopLoss) =>
+                    notifier.submitOrder(
+                      symbol: symbol,
+                      side: side,
+                      volume: volume,
+                      stopLoss: stopLoss,
+                      comment: 'scale-in',
+                    ),
+                onResetZone: (orderId) =>
+                    notifier.resetZone(ResetZonePayload(orderId: orderId)),
                 onModifyGrid: notifier.modifyGrid,
                 rescueForTicket: state.rescueForTicket,
                 canHedge: state.canHedge,
-                hedgeUnavailableReason: hedgeUnavailableReasonFor(state.marginMode),
+                hedgeUnavailableReason: hedgeUnavailableReasonFor(
+                  state.marginMode,
+                ),
                 showRescue: flags.showRescueHedge,
                 enabled: connected,
-                onArmRescue: (ticket, target, hedgeSl, deleverage) => notifier.armRescue(
-                  ticket: ticket,
-                  netTargetMoney: target,
-                  hedgeSlDistance: hedgeSl,
-                  deleverage: deleverage ? true : null,
-                ),
-                onEndRescue: (ticket, mode) => notifier.endRescue(ticket: ticket, mode: mode),
+                onArmRescue: (ticket, target, hedgeSl, deleverage) =>
+                    notifier.armRescue(
+                      ticket: ticket,
+                      netTargetMoney: target,
+                      hedgeSlDistance: hedgeSl,
+                      deleverage: deleverage ? true : null,
+                    ),
+                onEndRescue: (ticket, mode) =>
+                    notifier.endRescue(ticket: ticket, mode: mode),
                 eaRescueConfig: state.eaConfig?.effective,
                 lastRescueRejection: state.lastRescueRejection,
                 lastRescueEnded: state.lastRescueEnded,
@@ -577,10 +691,16 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               // "Hedge All" must never act on a position the filter is
               // currently hiding from view.
               eligiblePositions: filteredUnmanagedPositions
-                  .where((p) => p.isHandOpened && state.rescueForTicket(p.ticket) == null)
+                  .where(
+                    (p) =>
+                        p.isHandOpened &&
+                        state.rescueForTicket(p.ticket) == null,
+                  )
                   .toList(),
               canHedge: state.canHedge,
-              hedgeUnavailableReason: hedgeUnavailableReasonFor(state.marginMode),
+              hedgeUnavailableReason: hedgeUnavailableReasonFor(
+                state.marginMode,
+              ),
               showRescue: flags.showRescueHedge,
               enabled: connected,
               onHedgeAll: (tickets) => notifier.armAllRescues(tickets: tickets),
@@ -591,7 +711,9 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 rescue: state.rescueForTicket(position.ticket),
                 profitCycle: state.profitCycleForTicket(position.ticket),
                 canHedge: state.canHedge,
-                hedgeUnavailableReason: hedgeUnavailableReasonFor(state.marginMode),
+                hedgeUnavailableReason: hedgeUnavailableReasonFor(
+                  state.marginMode,
+                ),
                 showRescue: flags.showRescueHedge,
                 showProfitCycle: flags.showProfitCycle,
                 enabled: connected,
@@ -601,20 +723,24 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 showPipsFields: flags.showPipsFields,
                 onClose: notifier.closePosition,
                 onModify: notifier.modifySlTp,
-                onReduce: (ticket, percent) => notifier.reducePosition(ticket: ticket, percent: percent),
-                onArmRescue: (ticket, target, hedgeSl, deleverage) => notifier.armRescue(
-                  ticket: ticket,
-                  netTargetMoney: target,
-                  hedgeSlDistance: hedgeSl,
-                  // Only ever sent as an explicit true: leaving it null on
-                  // the "off" path means the EA applies its own configured
-                  // default, which is how every other omitted field behaves.
-                  deleverage: deleverage ? true : null,
-                ),
-                onEndRescue: (ticket, mode) => notifier.endRescue(ticket: ticket, mode: mode),
+                onReduce: (ticket, percent) =>
+                    notifier.reducePosition(ticket: ticket, percent: percent),
+                onArmRescue: (ticket, target, hedgeSl, deleverage) =>
+                    notifier.armRescue(
+                      ticket: ticket,
+                      netTargetMoney: target,
+                      hedgeSlDistance: hedgeSl,
+                      // Only ever sent as an explicit true: leaving it null on
+                      // the "off" path means the EA applies its own configured
+                      // default, which is how every other omitted field behaves.
+                      deleverage: deleverage ? true : null,
+                    ),
+                onEndRescue: (ticket, mode) =>
+                    notifier.endRescue(ticket: ticket, mode: mode),
                 onStartProfitCycle: (ticket, symbol) =>
                     notifier.startProfitCycle(ticket: ticket, symbol: symbol),
-                onStopProfitCycle: (ticket) => notifier.stopProfitCycle(ticket: ticket),
+                onStopProfitCycle: (ticket) =>
+                    notifier.stopProfitCycle(ticket: ticket),
                 eaRescueConfig: state.eaConfig?.effective,
                 lastRescueRejection: state.lastRescueRejection,
                 lastRescueEnded: state.lastRescueEnded,
@@ -624,6 +750,29 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
           ],
         ],
       ),
+    );
+  }
+
+  /// Same fill/border derivation `ColorAccentExpansionPanel` uses, so Basket
+  /// Control's body reads as the same family of card once expanded --
+  /// without pulling in `ExpansionTile`, whose header this replaced.
+  Widget _accentPanel(
+    BuildContext context, {
+    required Color accent,
+    required Widget child,
+  }) {
+    final theme = Theme.of(context);
+    final tokens = context.tokens;
+    final isDark = theme.brightness == Brightness.dark;
+    final panelFill = isDark ? tokens.surfaceRaised : tokens.fillOf(accent);
+    return Container(
+      decoration: BoxDecoration(
+        color: panelFill,
+        border: Border.all(color: tokens.strokeOf(accent)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      padding: const EdgeInsets.all(16),
+      child: child,
     );
   }
 
