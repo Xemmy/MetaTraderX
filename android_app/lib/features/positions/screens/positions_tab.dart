@@ -485,8 +485,9 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               // makes the preview show no figure rather than a wrong one.
               spreadForSymbol: (symbol) {
                 final tick = state.tickForSymbol(symbol);
-                if (tick != null && tick.ask > 0 && tick.bid > 0)
+                if (tick != null && tick.ask > 0 && tick.bid > 0) {
                   return tick.ask - tick.bid;
+                }
                 final info = state.symbolInfoForSymbol(symbol);
                 if (info != null && info.point > 0 && info.spreadPoints > 0) {
                   return info.spreadPoints * info.point;
@@ -551,8 +552,9 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               symbolInfoForSymbol: state.symbolInfoForSymbol,
               spreadForSymbol: (symbol) {
                 final tick = state.tickForSymbol(symbol);
-                if (tick != null && tick.ask > 0 && tick.bid > 0)
+                if (tick != null && tick.ask > 0 && tick.bid > 0) {
                   return tick.ask - tick.bid;
+                }
                 final info = state.symbolInfoForSymbol(symbol);
                 if (info != null && info.point > 0 && info.spreadPoints > 0) {
                   return info.spreadPoints * info.point;
