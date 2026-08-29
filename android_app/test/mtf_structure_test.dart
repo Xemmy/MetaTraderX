@@ -91,7 +91,9 @@ void main() {
       // correlation id an in-flight re-run could match against.
       expect(MtfStructureMap.fromJson(broadcast()).requestId, isNull);
       expect(
-        MtfStructureMap.fromJson(broadcast(overrides: {'requestId': 'sr-42', 'onDemand': true})).requestId,
+        MtfStructureMap.fromJson(
+          broadcast(overrides: {'requestId': 'sr-42', 'onDemand': true}),
+        ).requestId,
         'sr-42',
       );
     });
@@ -102,17 +104,31 @@ void main() {
     });
 
     test('returns an empty POI list when the value is not a list', () {
-      expect(MtfStructureMap.fromJson(broadcast(overrides: {'pois': 'nope'})).pois, isEmpty);
+      expect(
+        MtfStructureMap.fromJson(broadcast(overrides: {'pois': 'nope'})).pois,
+        isEmpty,
+      );
     });
 
     test('skips non-map entries inside the POI list', () {
-      final map = MtfStructureMap.fromJson(broadcast(overrides: {
-        'pois': [
-          'garbage',
-          42,
-          {'kind': 'HTF_SUPPORT_DEMAND', 'timeframe': 'D1', 'price': 4001.2, 'side': 'BELOW', 'distancePips': 1.0, 'near': false},
-        ],
-      }));
+      final map = MtfStructureMap.fromJson(
+        broadcast(
+          overrides: {
+            'pois': [
+              'garbage',
+              42,
+              {
+                'kind': 'HTF_SUPPORT_DEMAND',
+                'timeframe': 'D1',
+                'price': 4001.2,
+                'side': 'BELOW',
+                'distancePips': 1.0,
+                'near': false,
+              },
+            ],
+          },
+        ),
+      );
 
       expect(map.pois, hasLength(1));
       expect(map.pois.single.kind, PoiKind.htfSupportDemand);
@@ -122,21 +138,42 @@ void main() {
     // coerced into one of the five known kinds -- mislabelling a price is
     // worse than omitting it.
     test('drops a POI with an unknown kind rather than mislabelling it', () {
-      final map = MtfStructureMap.fromJson(broadcast(overrides: {
-        'pois': [
-          {'kind': 'SOME_FUTURE_LEVEL', 'timeframe': 'D1', 'price': 4100.0, 'side': 'ABOVE', 'distancePips': 1.0, 'near': true},
-        ],
-      }));
+      final map = MtfStructureMap.fromJson(
+        broadcast(
+          overrides: {
+            'pois': [
+              {
+                'kind': 'SOME_FUTURE_LEVEL',
+                'timeframe': 'D1',
+                'price': 4100.0,
+                'side': 'ABOVE',
+                'distancePips': 1.0,
+                'near': true,
+              },
+            ],
+          },
+        ),
+      );
 
       expect(map.pois, isEmpty);
     });
 
     test('drops a POI with no price', () {
-      final map = MtfStructureMap.fromJson(broadcast(overrides: {
-        'pois': [
-          {'kind': 'HTF_SUPPORT_DEMAND', 'timeframe': 'D1', 'side': 'BELOW', 'distancePips': 1.0, 'near': false},
-        ],
-      }));
+      final map = MtfStructureMap.fromJson(
+        broadcast(
+          overrides: {
+            'pois': [
+              {
+                'kind': 'HTF_SUPPORT_DEMAND',
+                'timeframe': 'D1',
+                'side': 'BELOW',
+                'distancePips': 1.0,
+                'near': false,
+              },
+            ],
+          },
+        ),
+      );
 
       expect(map.pois, isEmpty);
     });
@@ -144,23 +181,32 @@ void main() {
     // An EA on a newer build must render as "no reading", never as a
     // confident verdict this app happened to have a slot for.
     test('falls back to unknown for unrecognized bias values', () {
-      final map = MtfStructureMap.fromJson(broadcast(overrides: {
-        'macroBias': 'SOMETHING_NEW',
-        'swingBias': 'SOMETHING_NEW',
-        'entryBias': 'SOMETHING_NEW',
-      }));
+      final map = MtfStructureMap.fromJson(
+        broadcast(
+          overrides: {
+            'macroBias': 'SOMETHING_NEW',
+            'swingBias': 'SOMETHING_NEW',
+            'entryBias': 'SOMETHING_NEW',
+          },
+        ),
+      );
 
       expect(map.macroBias, StructureMacroBias.unknown);
       expect(map.swingBias, StructureSwingBias.unknown);
       expect(map.entryBias, StructureEntryBias.unknown);
     });
 
-    test('leaves preset null for an unrecognized preset, keeping the timeframes authoritative', () {
-      final map = MtfStructureMap.fromJson(broadcast(overrides: {'preset': 'POSITION', 'macroTf': 'W1'}));
+    test(
+      'leaves preset null for an unrecognized preset, keeping the timeframes authoritative',
+      () {
+        final map = MtfStructureMap.fromJson(
+          broadcast(overrides: {'preset': 'POSITION', 'macroTf': 'W1'}),
+        );
 
-      expect(map.preset, isNull);
-      expect(map.macroTf, 'W1');
-    });
+        expect(map.preset, isNull);
+        expect(map.macroTf, 'W1');
+      },
+    );
 
     test('nulls absent numeric fields instead of defaulting them to zero', () {
       final json = broadcast()
@@ -188,9 +234,13 @@ void main() {
     });
 
     test('flags a reading past the staleness window', () {
-      final old = DateTime.now().subtract(const Duration(minutes: 30)).millisecondsSinceEpoch;
+      final old = DateTime.now()
+          .subtract(const Duration(minutes: 30))
+          .millisecondsSinceEpoch;
       final fresh = MtfStructureMap.fromJson(broadcast());
-      final stale = MtfStructureMap.fromJson(broadcast(overrides: {'timestamp': old}));
+      final stale = MtfStructureMap.fromJson(
+        broadcast(overrides: {'timestamp': old}),
+      );
 
       expect(fresh.isStale, isFalse);
       expect(stale.isStale, isTrue);
@@ -198,10 +248,111 @@ void main() {
     });
 
     test('reports no age when the EA sent no timestamp', () {
-      final map = MtfStructureMap.fromJson(broadcast(overrides: {'timestamp': 0}));
+      final map = MtfStructureMap.fromJson(
+        broadcast(overrides: {'timestamp': 0}),
+      );
 
       expect(map.age, isNull);
       expect(map.isStale, isFalse);
+    });
+  });
+
+  group('MtfStructureMap.fromJson -- Indicator Confluence Layer', () {
+    test('defaults to unknown/null when the EA build predates this layer', () {
+      final map = MtfStructureMap.fromJson(broadcast());
+
+      expect(map.vwap, isNull);
+      expect(map.entryAtr, isNull);
+      expect(map.trendStatus, StructureTrendStatus.unknown);
+      expect(map.stochZone, StructureStochZone.unknown);
+      expect(map.directionalBias, StructureDirectionalBias.unknown);
+      expect(map.confidence, isNull);
+      expect(map.invalidationNote, isNull);
+      expect(map.hasConfluenceSetup, isFalse);
+    });
+
+    test('parses a full confluence reading', () {
+      final map = MtfStructureMap.fromJson(
+        broadcast(
+          overrides: {
+            'vwap': 4128.00,
+            'vwapUpperBand1': 4136.00,
+            'vwapLowerBand1': 4120.00,
+            'vwapUpperBand2': 4144.00,
+            'vwapLowerBand2': 4112.00,
+            'ema9': 4131.20,
+            'ema21': 4125.60,
+            'trendStatus': 'BULLISH_CROSSOVER',
+            'entryAtr': 6.40,
+            'stochK': 72.5,
+            'stochD': 68.1,
+            'stochZone': 'NEUTRAL',
+            'directionalBias': 'BULLISH',
+            'confidence': 'MEDIUM',
+            'entryZoneLow': 4126.40,
+            'entryZoneHigh': 4130.55,
+            'stopLoss': 4120.40,
+            'takeProfit1': 4149.20,
+            'takeProfit2': 4168.40,
+            'invalidationNote':
+                'Invalidated on a close back below VWAP (4128.00).',
+          },
+        ),
+      );
+
+      expect(map.vwap, 4128.00);
+      expect(map.vwapUpperBand1, 4136.00);
+      expect(map.ema9, 4131.20);
+      expect(map.trendStatus, StructureTrendStatus.bullishCrossover);
+      expect(map.entryAtr, 6.40);
+      expect(map.stochK, 72.5);
+      expect(map.stochZone, StructureStochZone.neutral);
+      expect(map.directionalBias, StructureDirectionalBias.bullish);
+      expect(map.confidence, StructureConfidence.medium);
+      expect(map.stopLoss, 4120.40);
+      expect(map.takeProfit1, 4149.20);
+      expect(map.takeProfit2, 4168.40);
+      expect(map.invalidationNote, contains('VWAP'));
+      expect(map.hasConfluenceSetup, isTrue);
+    });
+
+    test('a NEUTRAL directional bias has no confluence setup to render', () {
+      final map = MtfStructureMap.fromJson(
+        broadcast(
+          overrides: {
+            'directionalBias': 'NEUTRAL',
+            'confidence': 'LOW',
+            'stopLoss': 0.0,
+            'takeProfit1': 0.0,
+            'takeProfit2': 0.0,
+            'invalidationNote': '',
+          },
+        ),
+      );
+
+      expect(map.directionalBias, StructureDirectionalBias.neutral);
+      expect(map.hasConfluenceSetup, isFalse);
+    });
+
+    // An EA on a newer build emitting a bias/status/zone this app doesn't
+    // know about must render as "no reading", never a confident verdict --
+    // same rule the macro/swing/entry biases above already follow.
+    test('falls back to unknown for unrecognized confluence enum values', () {
+      final map = MtfStructureMap.fromJson(
+        broadcast(
+          overrides: {
+            'trendStatus': 'SOMETHING_NEW',
+            'stochZone': 'SOMETHING_NEW',
+            'directionalBias': 'SOMETHING_NEW',
+            'confidence': 'SOMETHING_NEW',
+          },
+        ),
+      );
+
+      expect(map.trendStatus, StructureTrendStatus.unknown);
+      expect(map.stochZone, StructureStochZone.unknown);
+      expect(map.directionalBias, StructureDirectionalBias.unknown);
+      expect(map.confidence, isNull);
     });
   });
 
@@ -223,7 +374,9 @@ void main() {
     });
 
     test('parses the map and maps asOfMs onto the map timestamp', () {
-      final asOf = DateTime.now().subtract(const Duration(minutes: 30)).millisecondsSinceEpoch;
+      final asOf = DateTime.now()
+          .subtract(const Duration(minutes: 30))
+          .millisecondsSinceEpoch;
       final snapshot = MtfStructureSnapshot.fromJson({
         ...broadcast(),
         'available': true,

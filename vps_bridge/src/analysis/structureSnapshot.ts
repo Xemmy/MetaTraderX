@@ -84,6 +84,30 @@ export function buildStructureSnapshot({
     serverGmtOffsetMinutes: structure.serverGmtOffsetMinutes,
     midPrice: structure.midPrice,
     pois: Array.isArray(structure.pois) ? structure.pois : [],
+    // Passed through as-is, undefined -> null: a cached reading from an EA
+    // build that predates this layer simply has none of these, same
+    // "older build predates it" stance every optional field on
+    // MtfStructurePayload already takes.
+    vwap: structure.vwap ?? null,
+    vwapUpperBand1: structure.vwapUpperBand1 ?? null,
+    vwapLowerBand1: structure.vwapLowerBand1 ?? null,
+    vwapUpperBand2: structure.vwapUpperBand2 ?? null,
+    vwapLowerBand2: structure.vwapLowerBand2 ?? null,
+    ema9: structure.ema9 ?? null,
+    ema21: structure.ema21 ?? null,
+    trendStatus: structure.trendStatus ?? "UNKNOWN",
+    entryAtr: structure.entryAtr ?? null,
+    stochK: structure.stochK ?? null,
+    stochD: structure.stochD ?? null,
+    stochZone: structure.stochZone ?? "UNKNOWN",
+    directionalBias: structure.directionalBias ?? "UNKNOWN",
+    confidence: structure.confidence ?? null,
+    entryZoneLow: structure.entryZoneLow ?? null,
+    entryZoneHigh: structure.entryZoneHigh ?? null,
+    stopLoss: structure.stopLoss ?? null,
+    takeProfit1: structure.takeProfit1 ?? null,
+    takeProfit2: structure.takeProfit2 ?? null,
+    invalidationNote: structure.invalidationNote ?? null,
     message: buildMessage({ structure, stale, ageMs }),
     asOfMs: structure.timestamp,
     ageMs,
@@ -126,6 +150,26 @@ function unavailable(requestedSymbol: string, structure?: MtfStructurePayload): 
     serverGmtOffsetMinutes: null,
     midPrice: null,
     pois: [],
+    vwap: null,
+    vwapUpperBand1: null,
+    vwapLowerBand1: null,
+    vwapUpperBand2: null,
+    vwapLowerBand2: null,
+    ema9: null,
+    ema21: null,
+    trendStatus: "UNKNOWN",
+    entryAtr: null,
+    stochK: null,
+    stochD: null,
+    stochZone: "UNKNOWN",
+    directionalBias: "UNKNOWN",
+    confidence: null,
+    entryZoneLow: null,
+    entryZoneHigh: null,
+    stopLoss: null,
+    takeProfit1: null,
+    takeProfit2: null,
+    invalidationNote: null,
     message: structure
       ? `No cached structural map for ${requestedSymbol} yet -- the EA's periodic reading is for ${structure.symbol}. ` +
         "Re-run the analysis for this symbol from the Structure Map screen to request a live one."
@@ -175,11 +219,28 @@ function buildMessage({
     parts.push(`${near.length} point${near.length === 1 ? "" : "s"} of interest within the watch band.`);
   }
 
+  // "UNKNOWN" means an EA build that predates the Indicator Confluence
+  // Layer -- omitted entirely rather than narrated, same as every other
+  // absent-reading case in this function.
+  if (structure.directionalBias && structure.directionalBias !== "UNKNOWN") {
+    parts.push(describeDirectional(structure.directionalBias, structure.confidence));
+  }
+
   if (stale) {
     parts.push(`Reading is ${formatAge(ageMs)} old -- check that MT5 is still connected before acting on it.`);
   }
 
   return parts.join(" ");
+}
+
+function describeDirectional(
+  bias: MtfStructurePayload["directionalBias"],
+  confidence?: MtfStructurePayload["confidence"]
+): string {
+  if (bias === "NEUTRAL") return "No confluence setup right now -- VWAP, EMA trend and StochRSI don't agree.";
+  const label = bias === "BULLISH" ? "Bullish" : "Bearish";
+  const conf = confidence ? ` (${confidence.toLowerCase()} confidence)` : "";
+  return `${label} confluence${conf} on the entry TF.`;
 }
 
 function describeMacro(bias: MtfStructurePayload["macroBias"]): string {

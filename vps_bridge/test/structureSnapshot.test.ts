@@ -195,4 +195,96 @@ describe("buildStructureSnapshot", () => {
     expect(snapshot.available).toBe(true);
     expect(snapshot.pois).toEqual([]);
   });
+
+  describe("Indicator Confluence Layer", () => {
+    it("passes the confluence fields through unchanged when the EA reports them", () => {
+      const snapshot = buildStructureSnapshot({
+        requestedSymbol: "XAUUSD",
+        structure: structure({
+          vwap: 4128,
+          vwapUpperBand1: 4136,
+          vwapLowerBand1: 4120,
+          vwapUpperBand2: 4144,
+          vwapLowerBand2: 4112,
+          ema9: 4131,
+          ema21: 4125,
+          trendStatus: "BULLISH_CROSSOVER",
+          entryAtr: 6.4,
+          stochK: 72.5,
+          stochD: 68.1,
+          stochZone: "NEUTRAL",
+          directionalBias: "BULLISH",
+          confidence: "MEDIUM",
+          entryZoneLow: 4126.4,
+          entryZoneHigh: 4130,
+          stopLoss: 4120.4,
+          takeProfit1: 4149.2,
+          takeProfit2: 4168.4,
+          invalidationNote: "Invalidated on a close back below VWAP (4128.00) or the 9 EMA crossing back below the 21 EMA.",
+        }),
+        nowMs: NOW,
+      });
+
+      expect(snapshot.vwap).toBe(4128);
+      expect(snapshot.vwapUpperBand1).toBe(4136);
+      expect(snapshot.ema9).toBe(4131);
+      expect(snapshot.ema21).toBe(4125);
+      expect(snapshot.trendStatus).toBe("BULLISH_CROSSOVER");
+      expect(snapshot.entryAtr).toBe(6.4);
+      expect(snapshot.stochK).toBe(72.5);
+      expect(snapshot.stochZone).toBe("NEUTRAL");
+      expect(snapshot.directionalBias).toBe("BULLISH");
+      expect(snapshot.confidence).toBe("MEDIUM");
+      expect(snapshot.stopLoss).toBe(4120.4);
+      expect(snapshot.takeProfit1).toBe(4149.2);
+      expect(snapshot.takeProfit2).toBe(4168.4);
+      expect(snapshot.invalidationNote).toContain("VWAP");
+      expect(snapshot.message).toMatch(/bullish confluence \(medium confidence\)/i);
+    });
+
+    // The real-data rule again: a reading from an EA build that predates
+    // this layer must surface as "no reading", never as zeros that look
+    // like a real (and, worse, NEUTRAL/flat) confluence read.
+    it("nulls the confluence layer when the cached reading predates it", () => {
+      const snapshot = buildStructureSnapshot({
+        requestedSymbol: "XAUUSD",
+        structure: structure(),
+        nowMs: NOW,
+      });
+
+      expect(snapshot.available).toBe(true);
+      expect(snapshot.vwap).toBeNull();
+      expect(snapshot.entryAtr).toBeNull();
+      expect(snapshot.stochK).toBeNull();
+      expect(snapshot.stopLoss).toBeNull();
+      expect(snapshot.trendStatus).toBe("UNKNOWN");
+      expect(snapshot.stochZone).toBe("UNKNOWN");
+      expect(snapshot.directionalBias).toBe("UNKNOWN");
+      expect(snapshot.confidence).toBeNull();
+      expect(snapshot.invalidationNote).toBeNull();
+      // No clause about a bias the reading never reported.
+      expect(snapshot.message).not.toMatch(/confluence/i);
+    });
+
+    it("narrates a bearish bias without a confidence label when confidence is missing", () => {
+      const snapshot = buildStructureSnapshot({
+        requestedSymbol: "XAUUSD",
+        structure: structure({ directionalBias: "BEARISH", confidence: undefined }),
+        nowMs: NOW,
+      });
+
+      expect(snapshot.message).toMatch(/bearish confluence on the entry tf/i);
+      expect(snapshot.message).not.toContain("confidence)");
+    });
+
+    it("narrates NEUTRAL as no confluence setup, distinct from no reading at all", () => {
+      const snapshot = buildStructureSnapshot({
+        requestedSymbol: "XAUUSD",
+        structure: structure({ directionalBias: "NEUTRAL" }),
+        nowMs: NOW,
+      });
+
+      expect(snapshot.message).toMatch(/no confluence setup right now/i);
+    });
+  });
 });

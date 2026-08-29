@@ -217,6 +217,14 @@ export type StructureMacroBias = "RANGE_COMPRESSION" | "EXPANSION" | "UNKNOWN";
 export type StructureSwingBias = "CONSOLIDATION" | "NEUTRAL" | "UNKNOWN";
 export type StructureEntryBias = "SWEEP_REVERT" | "NEUTRAL" | "UNKNOWN";
 
+/** Whether the entry-TF 9/21 EMA just crossed, are pinched together (ratio-tested against entry ATR, same idiom as macro/swing bias), or neither. */
+export type StructureTrendStatus = "BULLISH_CROSSOVER" | "BEARISH_CROSSOVER" | "COMPRESSION" | "NEUTRAL" | "UNKNOWN";
+export type StructureStochZone = "OVERBOUGHT" | "OVERSOLD" | "NEUTRAL" | "UNKNOWN";
+/** This IS a suggested trade direction -- see MtfStructurePayload's doc comment on why that's fine to broadcast (advisory, never executed) but not fine to hide behind vaguer wording. */
+export type StructureDirectionalBias = "BULLISH" | "BEARISH" | "NEUTRAL" | "UNKNOWN";
+/** HIGH: VWAP position, EMA trend and StochRSI all agree. MEDIUM: two of three. LOW: the NEUTRAL case. */
+export type StructureConfidence = "HIGH" | "MEDIUM" | "LOW";
+
 export type StructurePoiKind =
   | "SESSION_SWEEP_HIGH"
   | "SESSION_SWEEP_LOW"
@@ -259,6 +267,20 @@ export interface MtfPoi {
  * InpMtfDefaultPreset (`onDemand: false`), and a one-off answer to a
  * REQUEST_STRUCTURE_ANALYSIS (`onDemand: true`, `requestId` echoed). Only the
  * former is cached -- see wsServer.ts.
+ *
+ * `vwap` through `invalidationNote` are the Indicator Confluence Layer (entry
+ * TF only): session VWAP + bands, 9/21 EMA trend, Stochastic RSI(14,3,3), and
+ * a directional read (bias/confidence) with ATR-multiple entry/SL/TP levels.
+ * This genuinely IS a suggested trade idea, unlike the geometric POIs above --
+ * say so plainly rather than hiding it behind "advisory". What does NOT
+ * change: still a number for the trader's own judgment, not an order --
+ * nothing on the bridge reads these fields for a guard decision either, same
+ * as the rest of this payload. No true CVD/order-flow reading is included:
+ * MT5 exposes tick-volume (trade count) and close direction only, never real
+ * bid/ask aggressor volume.
+ *
+ * All optional: an EA build predating this layer sends the rest of the
+ * payload unchanged, and the app must keep parsing that older shape.
  */
 export interface MtfStructurePayload {
   symbol: string;
@@ -305,6 +327,36 @@ export interface MtfStructurePayload {
   midPrice: number;
   poiCount: number;
   pois: MtfPoi[];
+
+  // --- Indicator Confluence Layer (entry TF) -- see this interface's doc comment ---
+  vwap?: number;
+  vwapUpperBand1?: number;
+  vwapLowerBand1?: number;
+  vwapUpperBand2?: number;
+  vwapLowerBand2?: number;
+  ema9?: number;
+  ema21?: number;
+  trendStatus?: StructureTrendStatus;
+  /** ATR on the entry TF, distinct from `macroAtr`/`swingAtr` above -- what `stopLoss`/`takeProfit1`/`takeProfit2` are sized off. */
+  entryAtr?: number;
+  stochK?: number;
+  stochD?: number;
+  stochZone?: StructureStochZone;
+  directionalBias?: StructureDirectionalBias;
+  confidence?: StructureConfidence;
+  /**
+   * 0 on every field below means "no setup" (directionalBias is NEUTRAL) --
+   * same "0 means unset" convention PendingOrderPayload's sl/tp already use,
+   * not a real price at zero.
+   */
+  entryZoneLow?: number;
+  entryZoneHigh?: number;
+  stopLoss?: number;
+  takeProfit1?: number;
+  takeProfit2?: number;
+  /** Empty string when directionalBias is NEUTRAL -- no setup to invalidate. */
+  invalidationNote?: string;
+
   timestamp: number;
 }
 
@@ -380,6 +432,31 @@ export interface StructureSnapshotPayload {
   midPrice: number | null;
   /** Empty whenever `available` is false. */
   pois: MtfPoi[];
+
+  // --- Indicator Confluence Layer -- see MtfStructurePayload's doc comment.
+  // null whenever `available` is false, or the cached reading predates this
+  // layer (an EA build that hasn't upgraded yet).
+  vwap: number | null;
+  vwapUpperBand1: number | null;
+  vwapLowerBand1: number | null;
+  vwapUpperBand2: number | null;
+  vwapLowerBand2: number | null;
+  ema9: number | null;
+  ema21: number | null;
+  trendStatus: StructureTrendStatus;
+  entryAtr: number | null;
+  stochK: number | null;
+  stochD: number | null;
+  stochZone: StructureStochZone;
+  directionalBias: StructureDirectionalBias;
+  confidence: StructureConfidence | null;
+  entryZoneLow: number | null;
+  entryZoneHigh: number | null;
+  stopLoss: number | null;
+  takeProfit1: number | null;
+  takeProfit2: number | null;
+  invalidationNote: string | null;
+
   /** Human-readable rationale, rendered verbatim by the app. */
   message: string;
   /** Epoch ms the EA stamped on the reading; null when there is none. */

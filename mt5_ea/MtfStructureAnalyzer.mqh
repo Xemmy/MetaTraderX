@@ -32,6 +32,24 @@
 // turning a structural level into a trade gate would change this from an
 // advisory read into execution logic.
 //
+// INDICATOR CONFLUENCE LAYER (entry timeframe only). Alongside the
+// structural map, the engine also computes a session VWAP with standard
+// deviation bands, 9/21 EMA trend status, and Stochastic RSI(14,3,3) --
+// entirely on entryTf -- and combines the three into a directional read
+// (BULLISH/BEARISH/NEUTRAL + confidence) with ATR-multiple entry
+// zone/stop-loss/take-profit levels. This genuinely IS a suggested trade
+// idea, unlike the geometric POIs above -- say so plainly rather than
+// hiding it behind "advisory". What does NOT change: this is still a
+// number for the trader's own judgment, not an order. No OrderSend call
+// exists in this file, nothing here is consulted by a risk guard, and
+// SL/TP are broadcast VALUES, never a working order's price -- the trader
+// places any resulting trade by hand, the same as with every POI above.
+//
+// No true CVD/order-flow reading is included: MT5 exposes tick-volume
+// (trade count) and close direction only, never real bid/ask aggressor
+// volume, and an estimate dressed up as real order flow would be worse
+// than omitting it.
+//
 // Consumers:
 //   - vps_bridge/src/ws/wsServer.ts's lastMtfStructureByAccount (cache +
 //     replay to newly connecting clients)
@@ -58,6 +76,14 @@
 //     "midPrice":N,"poiCount":N,
 //     "pois":[{"kind":"...","timeframe":"M15","price":N,"side":"ABOVE",
 //              "distancePips":N,"near":true}],
+//     "vwap":N,"vwapUpperBand1":N,"vwapLowerBand1":N,
+//     "vwapUpperBand2":N,"vwapLowerBand2":N,
+//     "ema9":N,"ema21":N,"trendStatus":"BULLISH_CROSSOVER",
+//     "entryAtr":N,"stochK":N,"stochD":N,"stochZone":"NEUTRAL",
+//     "directionalBias":"BULLISH","confidence":"MEDIUM",
+//     "entryZoneLow":N,"entryZoneHigh":N,
+//     "stopLoss":N,"takeProfit1":N,"takeProfit2":N,
+//     "invalidationNote":"...",
 //     "timestamp":N}}
 //
 // TIMEFRAME PRESETS. Rather than three free-form timeframe fields, the
@@ -144,7 +170,22 @@ input int    InpMtfSweepLookbackBars         = 8;                 // closed entr
 input double InpMtfProximityPips             = 25.0;              // POI within this distance of mid price is flagged "near"
 input int    InpMtfBroadcastSeconds          = 300;               // max seconds between periodic MTF_STRUCTURE broadcasts
 input int    InpMtfMinManualIntervalSeconds  = 5;                 // minimum gap between on-demand re-runs (tick-budget guard)
-input int    InpMtfMaxSessionBars            = 600;               // cap on entry-TF bars read for the session window
+input int    InpMtfMaxSessionBars            = 600;               // cap on entry-TF bars read for the session window, also the VWAP day-session cap
+
+input group "=== Structure Map: Indicator Confluence (entry TF) ==="
+input int    InpMtfEmaFastPeriod             = 9;                 // fast EMA period
+input int    InpMtfEmaSlowPeriod             = 21;                // slow EMA period
+input double InpMtfEmaCompressionAtrMult     = 0.15;               // |EMA9-EMA21| <= this x entry ATR reads as COMPRESSION
+input double InpMtfVwapBandMult1             = 1.0;                // inner VWAP band, in session stdev
+input double InpMtfVwapBandMult2             = 2.0;                // outer VWAP band, in session stdev
+input int    InpMtfStochRsiPeriod            = 14;                // RSI period feeding the stochastic normalization
+input int    InpMtfStochKSmooth              = 3;                 // %K smoothing (SMA periods)
+input int    InpMtfStochDSmooth              = 3;                 // %D smoothing (SMA of %K, periods)
+input double InpMtfStochOverbought           = 80.0;               // %K/%D at or above this reads OVERBOUGHT
+input double InpMtfStochOversold             = 20.0;               // %K/%D at or below this reads OVERSOLD
+input double InpMtfSlAtrMult                 = 1.5;                // stop-loss distance, entry-TF ATR multiples
+input double InpMtfTpAtrMult                 = 3.0;                // first take-profit distance, entry-TF ATR multiples (second target is 2x this)
+input double InpMtfEntryZoneAtrMult          = 0.25;               // entry zone half-width, entry-TF ATR multiples
 
 enum ENUM_MTF_MACRO_BIAS { MTF_MACRO_UNKNOWN, MTF_MACRO_RANGE_COMPRESSION, MTF_MACRO_EXPANSION };
 enum ENUM_MTF_SWING_BIAS { MTF_SWING_UNKNOWN, MTF_SWING_CONSOLIDATION, MTF_SWING_NEUTRAL };
@@ -164,6 +205,31 @@ enum ENUM_MTF_POI_KIND
 // (EXECUTE_ORDER, DEPLOY_STRATEGY_X), and reusing that vocabulary for an
 // advisory level is the easiest way for it to be mistaken for a signal.
 enum ENUM_MTF_POI_SIDE { MTF_SIDE_ABOVE, MTF_SIDE_BELOW, MTF_SIDE_AT };
+
+// Whether EMA9/EMA21 just crossed, or are pinched together (COMPRESSION,
+// ratio-tested against entry ATR the same way macro/swing bias are), or
+// neither (NEUTRAL -- separated, no fresh cross this bar).
+enum ENUM_MTF_TREND_STATUS
+{
+   MTF_TREND_UNKNOWN,
+   MTF_TREND_BULLISH_CROSSOVER,
+   MTF_TREND_BEARISH_CROSSOVER,
+   MTF_TREND_COMPRESSION,
+   MTF_TREND_NEUTRAL
+};
+
+enum ENUM_MTF_STOCH_ZONE { MTF_STOCH_UNKNOWN, MTF_STOCH_OVERBOUGHT, MTF_STOCH_OVERSOLD, MTF_STOCH_NEUTRAL };
+
+// This IS a suggested trade direction, unlike every other bias in this file
+// -- see the header's "INDICATOR CONFLUENCE LAYER" note on why that is fine
+// to broadcast (advisory, never executed) but not fine to hide behind
+// vaguer wording.
+enum ENUM_MTF_DIRECTIONAL_BIAS { MTF_DIRECTION_UNKNOWN, MTF_DIRECTION_BULLISH, MTF_DIRECTION_BEARISH, MTF_DIRECTION_NEUTRAL };
+
+// HIGH: VWAP position, EMA trend and StochRSI all agree. MEDIUM: two of
+// three. LOW: the NEUTRAL case -- no working majority, or the layers
+// actively disagree.
+enum ENUM_MTF_CONFIDENCE { MTF_CONFIDENCE_LOW, MTF_CONFIDENCE_MEDIUM, MTF_CONFIDENCE_HIGH };
 
 // POD (no string members): MQL5 makes a struct with string fields non-POD,
 // which costs ArrayCopy/FileWriteStruct for no benefit here. The wire
@@ -212,6 +278,36 @@ struct MtfStructure
    double               midPrice;
    int                  poiCount;
    MtfPoi               pois[MTF_POI_MAX];
+
+   // --- Indicator Confluence Layer (entry TF) -- see header note ---------
+   double               vwap;
+   double               vwapUpperBand1;
+   double               vwapLowerBand1;
+   double               vwapUpperBand2;
+   double               vwapLowerBand2;
+
+   double               ema9;
+   double               ema21;
+   ENUM_MTF_TREND_STATUS trendStatus;
+
+   double               entryAtr;
+
+   double               stochK;
+   double               stochD;
+   ENUM_MTF_STOCH_ZONE  stochZone;
+
+   ENUM_MTF_DIRECTIONAL_BIAS directionalBias;
+   ENUM_MTF_CONFIDENCE       confidence;
+
+   // 0 on every field below means "no setup" (directionalBias is NEUTRAL) --
+   // same "0 means unset" convention pending orders' sl/tp already use, not
+   // a real price at zero.
+   double               entryZoneLow;
+   double               entryZoneHigh;
+   double               stopLoss;
+   double               takeProfit1;
+   double               takeProfit2;
+   string               invalidationNote;
 };
 
 //+------------------------------------------------------------------+
@@ -304,6 +400,38 @@ string MtfPoiSideToString(ENUM_MTF_POI_SIDE s)
    return "AT";
 }
 
+string MtfTrendStatusToString(ENUM_MTF_TREND_STATUS t)
+{
+   if(t == MTF_TREND_BULLISH_CROSSOVER) return "BULLISH_CROSSOVER";
+   if(t == MTF_TREND_BEARISH_CROSSOVER) return "BEARISH_CROSSOVER";
+   if(t == MTF_TREND_COMPRESSION)       return "COMPRESSION";
+   if(t == MTF_TREND_NEUTRAL)           return "NEUTRAL";
+   return "UNKNOWN";
+}
+
+string MtfStochZoneToString(ENUM_MTF_STOCH_ZONE z)
+{
+   if(z == MTF_STOCH_OVERBOUGHT) return "OVERBOUGHT";
+   if(z == MTF_STOCH_OVERSOLD)   return "OVERSOLD";
+   if(z == MTF_STOCH_NEUTRAL)    return "NEUTRAL";
+   return "UNKNOWN";
+}
+
+string MtfDirectionalBiasToString(ENUM_MTF_DIRECTIONAL_BIAS b)
+{
+   if(b == MTF_DIRECTION_BULLISH) return "BULLISH";
+   if(b == MTF_DIRECTION_BEARISH) return "BEARISH";
+   if(b == MTF_DIRECTION_NEUTRAL) return "NEUTRAL";
+   return "UNKNOWN";
+}
+
+string MtfConfidenceToString(ENUM_MTF_CONFIDENCE c)
+{
+   if(c == MTF_CONFIDENCE_HIGH)   return "HIGH";
+   if(c == MTF_CONFIDENCE_MEDIUM) return "MEDIUM";
+   return "LOW";
+}
+
 //+------------------------------------------------------------------+
 //| MtfStructureAnalyzer                                              |
 //+------------------------------------------------------------------+
@@ -328,6 +456,18 @@ private:
    ENUM_TIMEFRAMES m_atrTimeframes[];
    int             m_atrHandles[];
 
+   // Same lazy (symbol, timeframe, period) cache, one for iMA (shared by
+   // EMA9/EMA21 -- period is part of the key) and one for iRSI.
+   string          m_maSymbols[];
+   ENUM_TIMEFRAMES m_maTimeframes[];
+   int             m_maPeriods[];
+   int             m_maHandles[];
+
+   string          m_rsiSymbols[];
+   ENUM_TIMEFRAMES m_rsiTimeframes[];
+   int             m_rsiPeriods[];
+   int             m_rsiHandles[];
+
 public:
    MtfStructureAnalyzer()
    {
@@ -345,6 +485,14 @@ public:
       ArrayResize(m_atrSymbols, 0);
       ArrayResize(m_atrTimeframes, 0);
       ArrayResize(m_atrHandles, 0);
+      ArrayResize(m_maSymbols, 0);
+      ArrayResize(m_maTimeframes, 0);
+      ArrayResize(m_maPeriods, 0);
+      ArrayResize(m_maHandles, 0);
+      ArrayResize(m_rsiSymbols, 0);
+      ArrayResize(m_rsiTimeframes, 0);
+      ArrayResize(m_rsiPeriods, 0);
+      ArrayResize(m_rsiHandles, 0);
       m_lastBarTime   = 0;
       m_historyWarned = false;
       // Left at 0 so the very first tick after attach/reconnect broadcasts
@@ -371,6 +519,23 @@ public:
       ArrayResize(m_atrSymbols, 0);
       ArrayResize(m_atrTimeframes, 0);
       ArrayResize(m_atrHandles, 0);
+
+      for(int i = 0; i < ArraySize(m_maHandles); i++)
+         if(m_maHandles[i] != INVALID_HANDLE)
+            IndicatorRelease(m_maHandles[i]);
+      ArrayResize(m_maSymbols, 0);
+      ArrayResize(m_maTimeframes, 0);
+      ArrayResize(m_maPeriods, 0);
+      ArrayResize(m_maHandles, 0);
+
+      for(int i = 0; i < ArraySize(m_rsiHandles); i++)
+         if(m_rsiHandles[i] != INVALID_HANDLE)
+            IndicatorRelease(m_rsiHandles[i]);
+      ArrayResize(m_rsiSymbols, 0);
+      ArrayResize(m_rsiTimeframes, 0);
+      ArrayResize(m_rsiPeriods, 0);
+      ArrayResize(m_rsiHandles, 0);
+
       m_ready = false;
    }
 
@@ -545,6 +710,21 @@ public:
       out.midPrice = (bid + ask) / 2.0;
 
       BuildPois(out, pip, sweepBuffer);
+
+      // Indicator Confluence Layer -- entry TF only, see header note. Fails
+      // the whole reading closed on any missing input, the same stance
+      // every check above this line already takes: a partial/zero
+      // confluence read is worse than none.
+      if(!ReadAtr(symbol, out.entryTf, out.entryAtr) || out.entryAtr <= 0)
+         return false;
+      if(!ComputeVwap(symbol, out.entryTf, out))
+         return false;
+      if(!ComputeEma(symbol, out.entryTf, out))
+         return false;
+      if(!ComputeStochRsi(symbol, out.entryTf, out))
+         return false;
+      ComputeDirectionalBias(out, symbol);
+
       return true;
    }
 
@@ -646,6 +826,311 @@ private:
       }
       EALog(StringFormat("BridgeEA: MTF Structure waiting on %s %s history (copied %d, err=%d) -- will retry",
                          symbol, MtfTimeframeToString(tf), copied, GetLastError()));
+   }
+
+   //--- indicator confluence (entry TF) --------------------------------------
+
+   datetime ResolveSessionDayStart()
+   {
+      MqlDateTime dt;
+      TimeToStruct(TimeCurrent(), dt);
+      dt.hour = 0;
+      dt.min  = 0;
+      dt.sec  = 0;
+      return StructToTime(dt);
+   }
+
+   // Session VWAP: volume-weighted from the current server day's open
+   // through the still-forming bar (index 0) -- unlike the closed-bar
+   // corridor/EMA/RSI reads above, a live VWAP is defined as cumulative to
+   // NOW, so the forming bar's partial volume belongs in the sum.
+   // `tick_volume` (trade count), not `real_volume` -- most FX/CFD symbols
+   // report zero real volume, and tick count is the standard proxy every
+   // retail platform's VWAP already uses.
+   bool ComputeVwap(string symbol, ENUM_TIMEFRAMES tf, MtfStructure &out)
+   {
+      datetime dayStart = ResolveSessionDayStart();
+      int shift = iBarShift(symbol, tf, dayStart, false);
+      if(shift < 0)
+         return false;
+
+      int count = shift + 1;
+      if(count < 2)
+         return false;
+      if(count > InpMtfMaxSessionBars)
+         count = InpMtfMaxSessionBars;
+
+      MqlRates rates[];
+      ArraySetAsSeries(rates, true);
+      int copied = CopyRates(symbol, tf, 0, count, rates);
+      if(copied < 2)
+         return false;
+
+      double sumPV = 0.0;
+      double sumV  = 0.0;
+      for(int i = 0; i < copied; i++)
+      {
+         double typical = (rates[i].high + rates[i].low + rates[i].close) / 3.0;
+         double volume  = (double)rates[i].tick_volume;
+         sumPV += typical * volume;
+         sumV  += volume;
+      }
+      if(sumV <= 0)
+         return false;
+
+      double vwap = sumPV / sumV;
+
+      double sumVarPV = 0.0;
+      for(int i = 0; i < copied; i++)
+      {
+         double typical = (rates[i].high + rates[i].low + rates[i].close) / 3.0;
+         double volume  = (double)rates[i].tick_volume;
+         double diff    = typical - vwap;
+         sumVarPV += volume * diff * diff;
+      }
+      double stdev = MathSqrt(sumVarPV / sumV);
+
+      out.vwap           = vwap;
+      out.vwapUpperBand1 = vwap + InpMtfVwapBandMult1 * stdev;
+      out.vwapLowerBand1 = vwap - InpMtfVwapBandMult1 * stdev;
+      out.vwapUpperBand2 = vwap + InpMtfVwapBandMult2 * stdev;
+      out.vwapLowerBand2 = vwap - InpMtfVwapBandMult2 * stdev;
+      return true;
+   }
+
+   int GetOrCreateMaHandle(string symbol, ENUM_TIMEFRAMES tf, int period)
+   {
+      for(int i = 0; i < ArraySize(m_maTimeframes); i++)
+         if(m_maTimeframes[i] == tf && m_maPeriods[i] == period && m_maSymbols[i] == symbol)
+            return m_maHandles[i];
+
+      int handle = iMA(symbol, tf, period, 0, MODE_EMA, PRICE_CLOSE);
+      if(handle == INVALID_HANDLE)
+      {
+         PrintFormat("MtfStructureAnalyzer: iMA handle creation failed for %s %s period %d, err=%d",
+                     symbol, MtfTimeframeToString(tf), period, GetLastError());
+         return INVALID_HANDLE;
+      }
+
+      int n = ArraySize(m_maTimeframes);
+      ArrayResize(m_maSymbols, n + 1);
+      ArrayResize(m_maTimeframes, n + 1);
+      ArrayResize(m_maPeriods, n + 1);
+      ArrayResize(m_maHandles, n + 1);
+      m_maSymbols[n]    = symbol;
+      m_maTimeframes[n] = tf;
+      m_maPeriods[n]    = period;
+      m_maHandles[n]    = handle;
+      return handle;
+   }
+
+   // Closed-bar EMA9/EMA21 (shift 1, like CopyCorridor) -- a stable read for
+   // bias, not one that jitters on every tick of the forming bar. Reads the
+   // PREVIOUS closed bar's pair too, to detect a genuine crossover (the
+   // relationship flipped this bar) rather than just "9 is above 21".
+   bool ComputeEma(string symbol, ENUM_TIMEFRAMES tf, MtfStructure &out)
+   {
+      int fastHandle = GetOrCreateMaHandle(symbol, tf, InpMtfEmaFastPeriod);
+      int slowHandle = GetOrCreateMaHandle(symbol, tf, InpMtfEmaSlowPeriod);
+      if(fastHandle == INVALID_HANDLE || slowHandle == INVALID_HANDLE)
+         return false;
+
+      double fastBuf[], slowBuf[];
+      ArraySetAsSeries(fastBuf, true);
+      ArraySetAsSeries(slowBuf, true);
+      if(CopyBuffer(fastHandle, 0, 1, 2, fastBuf) < 2)
+         return false;
+      if(CopyBuffer(slowHandle, 0, 1, 2, slowBuf) < 2)
+         return false;
+
+      out.ema9  = fastBuf[0];
+      out.ema21 = slowBuf[0];
+
+      bool nowAbove = fastBuf[0] > slowBuf[0];
+      bool wasAbove = fastBuf[1] > slowBuf[1];
+      bool nowBelow = fastBuf[0] < slowBuf[0];
+      bool wasBelow = fastBuf[1] < slowBuf[1];
+
+      if(nowAbove && !wasAbove)
+         out.trendStatus = MTF_TREND_BULLISH_CROSSOVER;
+      else if(nowBelow && !wasBelow)
+         out.trendStatus = MTF_TREND_BEARISH_CROSSOVER;
+      else if(out.entryAtr > 0 && MathAbs(out.ema9 - out.ema21) <= InpMtfEmaCompressionAtrMult * out.entryAtr)
+         out.trendStatus = MTF_TREND_COMPRESSION;
+      else
+         out.trendStatus = MTF_TREND_NEUTRAL;
+
+      return true;
+   }
+
+   int GetOrCreateRsiHandle(string symbol, ENUM_TIMEFRAMES tf, int period)
+   {
+      for(int i = 0; i < ArraySize(m_rsiTimeframes); i++)
+         if(m_rsiTimeframes[i] == tf && m_rsiPeriods[i] == period && m_rsiSymbols[i] == symbol)
+            return m_rsiHandles[i];
+
+      int handle = iRSI(symbol, tf, period, PRICE_CLOSE);
+      if(handle == INVALID_HANDLE)
+      {
+         PrintFormat("MtfStructureAnalyzer: iRSI handle creation failed for %s %s period %d, err=%d",
+                     symbol, MtfTimeframeToString(tf), period, GetLastError());
+         return INVALID_HANDLE;
+      }
+
+      int n = ArraySize(m_rsiTimeframes);
+      ArrayResize(m_rsiSymbols, n + 1);
+      ArrayResize(m_rsiTimeframes, n + 1);
+      ArrayResize(m_rsiPeriods, n + 1);
+      ArrayResize(m_rsiHandles, n + 1);
+      m_rsiSymbols[n]    = symbol;
+      m_rsiTimeframes[n] = tf;
+      m_rsiPeriods[n]    = period;
+      m_rsiHandles[n]    = handle;
+      return handle;
+   }
+
+   // Stochastic RSI(period, kSmooth, dSmooth). MQL5 has no built-in StochRSI
+   // -- this runs RSI (iRSI) back through the same min/max normalization a
+   // price stochastic uses, then SMA-smooths twice (%K, then %D off %K), all
+   // on closed bars (shift 1), same reasoning as ComputeEma.
+   //
+   // Needs kSmooth+dSmooth-1 raw-stochastic values to produce today's %D,
+   // and each raw value needs `period` RSI values behind it -- so this reads
+   // period+kSmooth+dSmooth-1 closed RSI values in one CopyBuffer call.
+   bool ComputeStochRsi(string symbol, ENUM_TIMEFRAMES tf, MtfStructure &out)
+   {
+      int period  = (InpMtfStochRsiPeriod > 1) ? InpMtfStochRsiPeriod : 14;
+      int kSmooth = (InpMtfStochKSmooth   > 0) ? InpMtfStochKSmooth   : 3;
+      int dSmooth = (InpMtfStochDSmooth   > 0) ? InpMtfStochDSmooth   : 3;
+
+      int handle = GetOrCreateRsiHandle(symbol, tf, period);
+      if(handle == INVALID_HANDLE)
+         return false;
+
+      int rawCount = kSmooth + dSmooth - 1;
+      int rsiCount = period + rawCount - 1;
+
+      double rsiBuf[];
+      ArraySetAsSeries(rsiBuf, true);
+      if(CopyBuffer(handle, 0, 1, rsiCount, rsiBuf) < rsiCount)
+         return false;
+
+      double raw[];
+      ArrayResize(raw, rawCount);
+      for(int i = 0; i < rawCount; i++)
+      {
+         double hi = rsiBuf[i];
+         double lo = rsiBuf[i];
+         for(int j = i; j < i + period; j++)
+         {
+            if(rsiBuf[j] > hi) hi = rsiBuf[j];
+            if(rsiBuf[j] < lo) lo = rsiBuf[j];
+         }
+         raw[i] = (hi > lo) ? (rsiBuf[i] - lo) / (hi - lo) * 100.0 : 50.0;
+      }
+
+      double kVals[];
+      ArrayResize(kVals, dSmooth);
+      for(int i = 0; i < dSmooth; i++)
+      {
+         double sum = 0.0;
+         for(int j = i; j < i + kSmooth; j++)
+            sum += raw[j];
+         kVals[i] = sum / kSmooth;
+      }
+
+      double dSum = 0.0;
+      for(int i = 0; i < dSmooth; i++)
+         dSum += kVals[i];
+
+      out.stochK = kVals[0];
+      out.stochD = dSum / dSmooth;
+
+      if(out.stochK >= InpMtfStochOverbought || out.stochD >= InpMtfStochOverbought)
+         out.stochZone = MTF_STOCH_OVERBOUGHT;
+      else if(out.stochK <= InpMtfStochOversold || out.stochD <= InpMtfStochOversold)
+         out.stochZone = MTF_STOCH_OVERSOLD;
+      else
+         out.stochZone = MTF_STOCH_NEUTRAL;
+
+      return true;
+   }
+
+   // Combines VWAP position, EMA trend and StochRSI zone+momentum into a
+   // suggested direction, confidence, and ATR-sized levels -- display data
+   // only, see the header's "INDICATOR CONFLUENCE LAYER" note. Runs only
+   // after every input above already succeeded, so there is no UNKNOWN
+   // branch to reach here: each vote is a real reading, never absent.
+   void ComputeDirectionalBias(MtfStructure &out, string symbol)
+   {
+      int vwapVote = 0;
+      if(out.midPrice > out.vwap)      vwapVote = 1;
+      else if(out.midPrice < out.vwap) vwapVote = -1;
+
+      int emaVote = 0;
+      if(out.trendStatus == MTF_TREND_BULLISH_CROSSOVER) emaVote = 1;
+      else if(out.trendStatus == MTF_TREND_BEARISH_CROSSOVER) emaVote = -1;
+      else if(out.trendStatus == MTF_TREND_NEUTRAL)
+         emaVote = (out.ema9 > out.ema21) ? 1 : (out.ema9 < out.ema21 ? -1 : 0);
+      // COMPRESSION casts no vote -- the EMAs are pinched together, not
+      // pointing anywhere.
+
+      int stochVote = 0;
+      if(out.stochZone == MTF_STOCH_OVERSOLD && out.stochK > out.stochD)        stochVote = 1;
+      else if(out.stochZone == MTF_STOCH_OVERBOUGHT && out.stochK < out.stochD) stochVote = -1;
+
+      int bullish = (vwapVote > 0 ? 1 : 0) + (emaVote > 0 ? 1 : 0) + (stochVote > 0 ? 1 : 0);
+      int bearish = (vwapVote < 0 ? 1 : 0) + (emaVote < 0 ? 1 : 0) + (stochVote < 0 ? 1 : 0);
+
+      if(bullish >= 2 && bearish == 0)
+      {
+         out.directionalBias = MTF_DIRECTION_BULLISH;
+         out.confidence = (bullish == 3) ? MTF_CONFIDENCE_HIGH : MTF_CONFIDENCE_MEDIUM;
+      }
+      else if(bearish >= 2 && bullish == 0)
+      {
+         out.directionalBias = MTF_DIRECTION_BEARISH;
+         out.confidence = (bearish == 3) ? MTF_CONFIDENCE_HIGH : MTF_CONFIDENCE_MEDIUM;
+      }
+      else
+      {
+         out.directionalBias = MTF_DIRECTION_NEUTRAL;
+         out.confidence = MTF_CONFIDENCE_LOW;
+      }
+
+      int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+
+      if(out.directionalBias == MTF_DIRECTION_BULLISH)
+      {
+         out.entryZoneLow    = out.midPrice - InpMtfEntryZoneAtrMult * out.entryAtr;
+         out.entryZoneHigh   = out.midPrice;
+         out.stopLoss         = out.midPrice - InpMtfSlAtrMult * out.entryAtr;
+         out.takeProfit1      = out.midPrice + InpMtfTpAtrMult * out.entryAtr;
+         out.takeProfit2      = out.midPrice + InpMtfTpAtrMult * 2.0 * out.entryAtr;
+         out.invalidationNote = StringFormat(
+            "Invalidated on a close back below VWAP (%s) or the %d EMA crossing back below the %d EMA.",
+            DoubleToString(out.vwap, digits), InpMtfEmaFastPeriod, InpMtfEmaSlowPeriod);
+      }
+      else if(out.directionalBias == MTF_DIRECTION_BEARISH)
+      {
+         out.entryZoneLow    = out.midPrice;
+         out.entryZoneHigh   = out.midPrice + InpMtfEntryZoneAtrMult * out.entryAtr;
+         out.stopLoss         = out.midPrice + InpMtfSlAtrMult * out.entryAtr;
+         out.takeProfit1      = out.midPrice - InpMtfTpAtrMult * out.entryAtr;
+         out.takeProfit2      = out.midPrice - InpMtfTpAtrMult * 2.0 * out.entryAtr;
+         out.invalidationNote = StringFormat(
+            "Invalidated on a close back above VWAP (%s) or the %d EMA crossing back above the %d EMA.",
+            DoubleToString(out.vwap, digits), InpMtfEmaFastPeriod, InpMtfEmaSlowPeriod);
+      }
+      else
+      {
+         out.entryZoneLow    = 0.0;
+         out.entryZoneHigh   = 0.0;
+         out.stopLoss         = 0.0;
+         out.takeProfit1      = 0.0;
+         out.takeProfit2      = 0.0;
+         out.invalidationNote = "";
+      }
    }
 
    //--- session -------------------------------------------------------------
@@ -847,7 +1332,7 @@ private:
       }
       pois += "]";
 
-      string payload = StringFormat(
+      string core = StringFormat(
          "{\"symbol\":\"%s\",\"preset\":\"%s\",\"macroTf\":\"%s\",\"swingTf\":\"%s\",\"entryTf\":\"%s\","
          "\"requestId\":\"%s\",\"onDemand\":%s,"
          "\"macroBias\":\"%s\",\"swingBias\":\"%s\",\"entryBias\":\"%s\","
@@ -856,7 +1341,7 @@ private:
          "\"asianValid\":%s,\"asianComplete\":%s,"
          "\"asianHigh\":%s,\"asianLow\":%s,\"asianRangePips\":%s,\"asianBars\":%d,"
          "\"asianStartHourGmt\":%d,\"asianEndHourGmt\":%d,\"serverGmtOffsetMinutes\":%d,"
-         "\"midPrice\":%s,\"poiCount\":%d,\"pois\":%s,\"timestamp\":%d}",
+         "\"midPrice\":%s,\"poiCount\":%d,\"pois\":%s,",
          JsonEscape(symbol), MtfPresetToString(s.preset),
          MtfTimeframeToString(s.macroTf), MtfTimeframeToString(s.swingTf), MtfTimeframeToString(s.entryTf),
          JsonEscape(requestId), onDemand ? "true" : "false",
@@ -869,15 +1354,39 @@ private:
          DoubleToString(s.asianHigh, digits), DoubleToString(s.asianLow, digits),
          DoubleToString(s.asianRangePips, 1), s.asianBars,
          InpMtfAsianStartHourGmt, InpMtfAsianEndHourGmt, s.serverGmtOffsetMinutes,
-         DoubleToString(s.midPrice, digits), s.poiCount, pois, EpochMillis());
+         DoubleToString(s.midPrice, digits), s.poiCount, pois);
+
+      // Split from `core` to stay well clear of any practical StringFormat
+      // argument-count ceiling -- this alone is 19 fields.
+      string confluence = StringFormat(
+         "\"vwap\":%s,\"vwapUpperBand1\":%s,\"vwapLowerBand1\":%s,"
+         "\"vwapUpperBand2\":%s,\"vwapLowerBand2\":%s,"
+         "\"ema9\":%s,\"ema21\":%s,\"trendStatus\":\"%s\","
+         "\"entryAtr\":%s,\"stochK\":%s,\"stochD\":%s,\"stochZone\":\"%s\","
+         "\"directionalBias\":\"%s\",\"confidence\":\"%s\","
+         "\"entryZoneLow\":%s,\"entryZoneHigh\":%s,"
+         "\"stopLoss\":%s,\"takeProfit1\":%s,\"takeProfit2\":%s,"
+         "\"invalidationNote\":\"%s\"",
+         DoubleToString(s.vwap, digits), DoubleToString(s.vwapUpperBand1, digits), DoubleToString(s.vwapLowerBand1, digits),
+         DoubleToString(s.vwapUpperBand2, digits), DoubleToString(s.vwapLowerBand2, digits),
+         DoubleToString(s.ema9, digits), DoubleToString(s.ema21, digits), MtfTrendStatusToString(s.trendStatus),
+         DoubleToString(s.entryAtr, digits), DoubleToString(s.stochK, 1), DoubleToString(s.stochD, 1), MtfStochZoneToString(s.stochZone),
+         MtfDirectionalBiasToString(s.directionalBias), MtfConfidenceToString(s.confidence),
+         DoubleToString(s.entryZoneLow, digits), DoubleToString(s.entryZoneHigh, digits),
+         DoubleToString(s.stopLoss, digits), DoubleToString(s.takeProfit1, digits), DoubleToString(s.takeProfit2, digits),
+         JsonEscape(s.invalidationNote));
+
+      string payload = core + confluence + StringFormat(",\"timestamp\":%d}", EpochMillis());
 
       SendLine(BuildEnvelope("MTF_STRUCTURE", payload));
-      EALog(StringFormat("BridgeEA: MTF Structure %s [%s %s/%s/%s] -> %s / %s / %s, %d POI(s), Asian %s (%d bars), offset %+d min%s",
+      EALog(StringFormat("BridgeEA: MTF Structure %s [%s %s/%s/%s] -> %s / %s / %s, %d POI(s), Asian %s (%d bars), offset %+d min%s | %s conf %s, SL %s TP %s/%s",
                          symbol, MtfPresetToString(s.preset),
                          MtfTimeframeToString(s.macroTf), MtfTimeframeToString(s.swingTf), MtfTimeframeToString(s.entryTf),
                          MtfMacroBiasToString(s.macroBias), MtfSwingBiasToString(s.swingBias), MtfEntryBiasToString(s.entryBias),
                          s.poiCount, s.asianValid ? "valid" : "unavailable", s.asianBars,
-                         s.serverGmtOffsetMinutes, onDemand ? " (on demand)" : ""));
+                         s.serverGmtOffsetMinutes, onDemand ? " (on demand)" : "",
+                         MtfDirectionalBiasToString(s.directionalBias), MtfConfidenceToString(s.confidence),
+                         DoubleToString(s.stopLoss, digits), DoubleToString(s.takeProfit1, digits), DoubleToString(s.takeProfit2, digits)));
    }
 };
 

@@ -2,10 +2,20 @@
 /// computes (mt5_ea/MtfStructureAnalyzer.mqh) and broadcasts as
 /// MTF_STRUCTURE, plus the bridge's cached STRUCTURE_SNAPSHOT reply.
 ///
-/// Advisory only. Nothing here is a trade signal, and no code path from these
-/// models reaches an order: the Structure Map screen renders them read-only,
-/// and neither the bridge nor the EA consults them to allow or block a trade
-/// (unlike [MarketRegimeStatus], whose verdict does gate grid deploys).
+/// The macro/swing/entry biases and POIs are advisory-only structural
+/// levels, no code path from these models reaches an order, and neither the
+/// bridge nor the EA consults any of it to allow or block a trade (unlike
+/// [MarketRegimeStatus], whose verdict does gate grid deploys).
+///
+/// [MtfStructureMap.directionalBias] onward IS a suggested trade idea --
+/// session VWAP, 9/21 EMA trend and Stochastic RSI(14,3,3) combined into a
+/// direction, confidence, and ATR-multiple entry/stop/target levels. Say so
+/// plainly rather than hiding it behind "advisory": it genuinely is one.
+/// What does not change is the safety invariant -- still a number for the
+/// trader's own judgment, not an order; nothing here is consulted by a risk
+/// guard or an execution path either. There is no CVD/order-flow reading:
+/// MT5 exposes tick-volume (trade count) and close direction only, never
+/// real bid/ask aggressor volume.
 ///
 /// Every wire-value lookup here falls back to an `unknown` variant rather
 /// than a real state. An EA on a newer build emitting a bias this app doesn't
@@ -144,6 +154,95 @@ enum PoiKind {
   }
 }
 
+/// Whether the entry-TF 9/21 EMA just crossed, are pinched together
+/// (ratio-tested against entry ATR, same idiom as [StructureMacroBias]/
+/// [StructureSwingBias]), or neither.
+enum StructureTrendStatus {
+  bullishCrossover('BULLISH_CROSSOVER', 'Bullish Crossover'),
+  bearishCrossover('BEARISH_CROSSOVER', 'Bearish Crossover'),
+  compression('COMPRESSION', 'Compression'),
+  neutral('NEUTRAL', 'Neutral'),
+  unknown('UNKNOWN', 'No reading');
+
+  const StructureTrendStatus(this.wireValue, this.label);
+
+  final String wireValue;
+  final String label;
+
+  static StructureTrendStatus fromWireValue(String? value) {
+    for (final status in StructureTrendStatus.values) {
+      if (status.wireValue == value) return status;
+    }
+    return StructureTrendStatus.unknown;
+  }
+}
+
+enum StructureStochZone {
+  overbought('OVERBOUGHT', 'Overbought'),
+  oversold('OVERSOLD', 'Oversold'),
+  neutral('NEUTRAL', 'Neutral'),
+  unknown('UNKNOWN', 'No reading');
+
+  const StructureStochZone(this.wireValue, this.label);
+
+  final String wireValue;
+  final String label;
+
+  static StructureStochZone fromWireValue(String? value) {
+    for (final zone in StructureStochZone.values) {
+      if (zone.wireValue == value) return zone;
+    }
+    return StructureStochZone.unknown;
+  }
+}
+
+/// This IS a suggested trade direction, unlike [StructureMacroBias]/
+/// [StructureSwingBias]/[StructureEntryBias] -- see this library's doc
+/// comment on why that's fine to broadcast (advisory, never executed) but
+/// not fine to hide behind vaguer wording.
+enum StructureDirectionalBias {
+  bullish('BULLISH', 'Bullish'),
+  bearish('BEARISH', 'Bearish'),
+  neutral('NEUTRAL', 'Neutral'),
+  unknown('UNKNOWN', 'No reading');
+
+  const StructureDirectionalBias(this.wireValue, this.label);
+
+  final String wireValue;
+  final String label;
+
+  static StructureDirectionalBias fromWireValue(String? value) {
+    for (final bias in StructureDirectionalBias.values) {
+      if (bias.wireValue == value) return bias;
+    }
+    return StructureDirectionalBias.unknown;
+  }
+}
+
+/// HIGH: VWAP position, EMA trend and StochRSI all agree. MEDIUM: two of
+/// three. LOW: the NEUTRAL case -- no working majority, or the layers
+/// actively disagree. Unlike the other confluence enums this has no
+/// `unknown` wire value of its own -- the EA only ever sends one of the
+/// three when it sends this layer at all, so absence is modelled by the
+/// nullable field on [MtfStructureMap], not by a fourth member here.
+enum StructureConfidence {
+  high('HIGH', 'High'),
+  medium('MEDIUM', 'Medium'),
+  low('LOW', 'Low');
+
+  const StructureConfidence(this.wireValue, this.label);
+
+  final String wireValue;
+  final String label;
+
+  static StructureConfidence? fromWireValue(String? value) {
+    for (final confidence in StructureConfidence.values) {
+      if (confidence.wireValue == value) return confidence;
+    }
+    return null;
+  }
+}
+
 /// Where a level sits relative to current mid price. Geometric on purpose,
 /// never buy/sell -- see the EA's ENUM_MTF_POI_SIDE for the full reasoning.
 enum PoiSide {
@@ -234,6 +333,26 @@ class MtfStructureMap {
     required this.serverGmtOffsetMinutes,
     required this.midPrice,
     required this.pois,
+    this.vwap,
+    this.vwapUpperBand1,
+    this.vwapLowerBand1,
+    this.vwapUpperBand2,
+    this.vwapLowerBand2,
+    this.ema9,
+    this.ema21,
+    this.trendStatus = StructureTrendStatus.unknown,
+    this.entryAtr,
+    this.stochK,
+    this.stochD,
+    this.stochZone = StructureStochZone.unknown,
+    this.directionalBias = StructureDirectionalBias.unknown,
+    this.confidence,
+    this.entryZoneLow,
+    this.entryZoneHigh,
+    this.stopLoss,
+    this.takeProfit1,
+    this.takeProfit2,
+    this.invalidationNote,
     required this.timestamp,
   });
 
@@ -271,6 +390,39 @@ class MtfStructureMap {
       serverGmtOffsetMinutes: (json['serverGmtOffsetMinutes'] as num?)?.toInt(),
       midPrice: (json['midPrice'] as num?)?.toDouble(),
       pois: _parsePois(json['pois']),
+      // Indicator Confluence Layer -- all absent (null / unknown) on a
+      // reading from an EA build that predates it, same "older build
+      // predates it" stance every other optional field here takes.
+      vwap: (json['vwap'] as num?)?.toDouble(),
+      vwapUpperBand1: (json['vwapUpperBand1'] as num?)?.toDouble(),
+      vwapLowerBand1: (json['vwapLowerBand1'] as num?)?.toDouble(),
+      vwapUpperBand2: (json['vwapUpperBand2'] as num?)?.toDouble(),
+      vwapLowerBand2: (json['vwapLowerBand2'] as num?)?.toDouble(),
+      ema9: (json['ema9'] as num?)?.toDouble(),
+      ema21: (json['ema21'] as num?)?.toDouble(),
+      trendStatus: StructureTrendStatus.fromWireValue(
+        json['trendStatus'] as String?,
+      ),
+      entryAtr: (json['entryAtr'] as num?)?.toDouble(),
+      stochK: (json['stochK'] as num?)?.toDouble(),
+      stochD: (json['stochD'] as num?)?.toDouble(),
+      stochZone: StructureStochZone.fromWireValue(json['stochZone'] as String?),
+      directionalBias: StructureDirectionalBias.fromWireValue(
+        json['directionalBias'] as String?,
+      ),
+      confidence: StructureConfidence.fromWireValue(
+        json['confidence'] as String?,
+      ),
+      // 0 means "no setup" (directionalBias is NEUTRAL) -- same convention
+      // pending orders' sl/tp already use -- so these pass through the raw
+      // wire value rather than being normalized to null at 0; the app
+      // decides whether to render them off directionalBias instead.
+      entryZoneLow: (json['entryZoneLow'] as num?)?.toDouble(),
+      entryZoneHigh: (json['entryZoneHigh'] as num?)?.toDouble(),
+      stopLoss: (json['stopLoss'] as num?)?.toDouble(),
+      takeProfit1: (json['takeProfit1'] as num?)?.toDouble(),
+      takeProfit2: (json['takeProfit2'] as num?)?.toDouble(),
+      invalidationNote: json['invalidationNote'] as String?,
       timestamp: (json['timestamp'] as num?)?.toInt() ?? 0,
     );
   }
@@ -342,7 +494,53 @@ class MtfStructureMap {
 
   final double? midPrice;
   final List<PointOfInterest> pois;
+
+  // --- Indicator Confluence Layer (entry TF only) -- see library doc comment.
+  final double? vwap;
+  final double? vwapUpperBand1;
+  final double? vwapLowerBand1;
+  final double? vwapUpperBand2;
+  final double? vwapLowerBand2;
+
+  final double? ema9;
+  final double? ema21;
+  final StructureTrendStatus trendStatus;
+
+  /// ATR on the entry TF, distinct from [macroAtr]/[swingAtr] -- what
+  /// [stopLoss]/[takeProfit1]/[takeProfit2] are sized off.
+  final double? entryAtr;
+
+  final double? stochK;
+  final double? stochD;
+  final StructureStochZone stochZone;
+
+  final StructureDirectionalBias directionalBias;
+
+  /// Null whenever the EA build predates this layer. Not `unknown` --
+  /// [StructureConfidence] has no such member, see its doc comment.
+  final StructureConfidence? confidence;
+
+  /// 0 on every field below means "no setup" ([directionalBias] is
+  /// [StructureDirectionalBias.neutral]) -- same "0 means unset" convention
+  /// pending orders' sl/tp already use, not a real price at zero. Render
+  /// this section only when [directionalBias] is bullish or bearish.
+  final double? entryZoneLow;
+  final double? entryZoneHigh;
+  final double? stopLoss;
+  final double? takeProfit1;
+  final double? takeProfit2;
+
+  /// Empty string when [directionalBias] is neutral -- no setup to
+  /// invalidate. Null only when the EA build predates this layer.
+  final String? invalidationNote;
+
   final int timestamp;
+
+  /// Whether the confluence layer produced a real bullish/bearish reading
+  /// worth rendering an execution-plan section for.
+  bool get hasConfluenceSetup =>
+      directionalBias == StructureDirectionalBias.bullish ||
+      directionalBias == StructureDirectionalBias.bearish;
 
   PointOfInterest? poiFor(PoiKind kind) {
     for (final poi in pois) {
@@ -415,7 +613,10 @@ class MtfStructureSnapshot {
       // names the same quantity differently, and without this the resulting
       // map would report an age of null and never look stale.
       map: available
-          ? MtfStructureMap.fromJson({...json, 'timestamp': json['asOfMs'] ?? 0})
+          ? MtfStructureMap.fromJson({
+              ...json,
+              'timestamp': json['asOfMs'] ?? 0,
+            })
           : null,
     );
   }

@@ -20,13 +20,19 @@ void main() {
   // fail for reasons that have nothing to do with the screen's behaviour.
   // A tall surface renders the whole thing in one pass.
   setUpAll(() {
-    final view = TestWidgetsFlutterBinding.ensureInitialized().platformDispatcher.views.first;
+    final view = TestWidgetsFlutterBinding.ensureInitialized()
+        .platformDispatcher
+        .views
+        .first;
     view.physicalSize = const Size(1200, 4000);
     view.devicePixelRatio = 1.0;
   });
 
   tearDownAll(() {
-    final view = TestWidgetsFlutterBinding.ensureInitialized().platformDispatcher.views.first;
+    final view = TestWidgetsFlutterBinding.ensureInitialized()
+        .platformDispatcher
+        .views
+        .first;
     view.resetPhysicalSize();
     view.resetDevicePixelRatio();
   });
@@ -45,17 +51,24 @@ void main() {
     );
   }
 
-  testWidgets('shows an explicit waiting state, not a skeleton of zeros', (tester) async {
+  testWidgets('shows an explicit waiting state, not a skeleton of zeros', (
+    tester,
+  ) async {
     await tester.pumpWidget(screenWith());
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('Waiting for the first reading'), findsOneWidget);
+    expect(
+      find.textContaining('Waiting for the first reading'),
+      findsOneWidget,
+    );
     // The real-data rule: nothing that looks like a measured level.
     expect(find.textContaining('0.00'), findsNothing);
   });
 
   testWidgets('renders every section from the reading', (tester) async {
-    await tester.pumpWidget(screenWith(map: MtfStructureMap.fromJson(broadcast())));
+    await tester.pumpWidget(
+      screenWith(map: MtfStructureMap.fromJson(broadcast())),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('XAUUSD'), findsOneWidget);
@@ -66,18 +79,26 @@ void main() {
     expect(find.text('Range Compression'), findsOneWidget);
   });
 
-  testWidgets('labels sections from the reading, not the selected preset', (tester) async {
+  testWidgets('labels sections from the reading, not the selected preset', (
+    tester,
+  ) async {
     // A SCALP reading must read M15/M5/M1 even though the selector still
     // sits on its Swing default -- mislabelling a reading is the one thing
     // the screen must never do while a re-run is in flight.
-    await tester.pumpWidget(screenWith(
-      map: MtfStructureMap.fromJson(broadcast(overrides: {
-        'preset': 'SCALP',
-        'macroTf': 'M15',
-        'swingTf': 'M5',
-        'entryTf': 'M1',
-      })),
-    ));
+    await tester.pumpWidget(
+      screenWith(
+        map: MtfStructureMap.fromJson(
+          broadcast(
+            overrides: {
+              'preset': 'SCALP',
+              'macroTf': 'M15',
+              'swingTf': 'M5',
+              'entryTf': 'M1',
+            },
+          ),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('M15 — Macro Baseline'), findsOneWidget);
@@ -86,34 +107,151 @@ void main() {
   });
 
   testWidgets('surfaces the resolved broker clock offset', (tester) async {
-    await tester.pumpWidget(screenWith(map: MtfStructureMap.fromJson(broadcast())));
+    await tester.pumpWidget(
+      screenWith(map: MtfStructureMap.fromJson(broadcast())),
+    );
     await tester.pumpAndSettle();
 
     // The only place a misdetected offset is catchable by the trader.
     expect(find.textContaining('Broker clock: GMT+2'), findsOneWidget);
   });
 
-  testWidgets('reports the session as unavailable instead of showing zeroes', (tester) async {
-    await tester.pumpWidget(screenWith(
-      map: MtfStructureMap.fromJson(broadcast(overrides: {
-        'asianValid': false,
-        'entryBias': 'UNKNOWN',
-        'asianHigh': 0.0,
-        'asianLow': 0.0,
-        'pois': <dynamic>[],
-      })),
-    ));
+  testWidgets(
+    'shows the confluence layer as unavailable when the EA build predates it',
+    (tester) async {
+      await tester.pumpWidget(
+        screenWith(map: MtfStructureMap.fromJson(broadcast())),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('M15 — Indicator Confluence'), findsOneWidget);
+      expect(
+        find.textContaining('predates this indicator layer'),
+        findsOneWidget,
+      );
+      expect(find.text('VWAP'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'renders the confluence layer and its execution plan when the EA reports one',
+    (tester) async {
+      await tester.pumpWidget(
+        screenWith(
+          map: MtfStructureMap.fromJson(
+            broadcast(
+              overrides: {
+                'vwap': 4128.00,
+                'vwapUpperBand1': 4136.00,
+                'vwapLowerBand1': 4120.00,
+                'vwapUpperBand2': 4144.00,
+                'vwapLowerBand2': 4112.00,
+                'ema9': 4131.20,
+                'ema21': 4125.60,
+                'trendStatus': 'BULLISH_CROSSOVER',
+                'entryAtr': 6.40,
+                'stochK': 72.5,
+                'stochD': 68.1,
+                'stochZone': 'NEUTRAL',
+                'directionalBias': 'BULLISH',
+                'confidence': 'MEDIUM',
+                'entryZoneLow': 4126.40,
+                'entryZoneHigh': 4130.55,
+                'stopLoss': 4120.40,
+                'takeProfit1': 4149.20,
+                'takeProfit2': 4168.40,
+                'invalidationNote':
+                    'Invalidated on a close back below VWAP (4128.00).',
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('VWAP'), findsOneWidget);
+      expect(find.text('Bullish Crossover'), findsOneWidget);
+      // Appears twice by design: the card's collapsed subtitle and the
+      // StatusPill inside its expanded body, same pattern the other
+      // section cards use for their badge.
+      expect(find.text('Bullish'), findsNWidgets(2));
+      expect(find.text('Medium confidence'), findsOneWidget);
+      expect(find.text('Stop loss'), findsOneWidget);
+      expect(
+        find.textContaining('Invalidated on a close back below VWAP'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'omits the execution plan when the confluence layer reads NEUTRAL',
+    (tester) async {
+      await tester.pumpWidget(
+        screenWith(
+          map: MtfStructureMap.fromJson(
+            broadcast(
+              overrides: {
+                'vwap': 4128.00,
+                'ema9': 4126.00,
+                'ema21': 4127.00,
+                'trendStatus': 'COMPRESSION',
+                'stochK': 50.0,
+                'stochD': 50.0,
+                'stochZone': 'NEUTRAL',
+                'directionalBias': 'NEUTRAL',
+                'stopLoss': 0.0,
+                'takeProfit1': 0.0,
+                'takeProfit2': 0.0,
+                'invalidationNote': '',
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('VWAP'), findsOneWidget);
+      expect(find.text('Stop loss'), findsNothing);
+      expect(find.textContaining("don't agree"), findsOneWidget);
+    },
+  );
+
+  testWidgets('reports the session as unavailable instead of showing zeroes', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      screenWith(
+        map: MtfStructureMap.fromJson(
+          broadcast(
+            overrides: {
+              'asianValid': false,
+              'entryBias': 'UNKNOWN',
+              'asianHigh': 0.0,
+              'asianLow': 0.0,
+              'pois': <dynamic>[],
+            },
+          ),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Asian session not available'), findsOneWidget);
     expect(find.text('Session high'), findsNothing);
   });
 
-  testWidgets('orders the POI ladder high to low with a price marker', (tester) async {
-    await tester.pumpWidget(screenWith(map: MtfStructureMap.fromJson(broadcast())));
+  testWidgets('orders the POI ladder high to low with a price marker', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      screenWith(map: MtfStructureMap.fromJson(broadcast())),
+    );
     await tester.pumpAndSettle();
 
-    final resistance = tester.getTopLeft(find.text('HTF Resistance / Supply')).dy;
+    final resistance = tester
+        .getTopLeft(find.text('HTF Resistance / Supply'))
+        .dy;
     final sweep = tester.getTopLeft(find.text('Session Sweep High')).dy;
     final support = tester.getTopLeft(find.text('HTF Support / Demand')).dy;
 
@@ -122,25 +260,42 @@ void main() {
     expect(find.textContaining('price 4130.55'), findsOneWidget);
   });
 
-  testWidgets('offers all three timeframe presets with their triplets spelled out', (tester) async {
-    await tester.pumpWidget(screenWith(map: MtfStructureMap.fromJson(broadcast())));
-    await tester.pumpAndSettle();
+  testWidgets(
+    'offers all three timeframe presets with their triplets spelled out',
+    (tester) async {
+      await tester.pumpWidget(
+        screenWith(map: MtfStructureMap.fromJson(broadcast())),
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('Swing · D1/H4/M15'), findsOneWidget);
-    expect(find.text('Intraday · H4/M15/M5'), findsOneWidget);
-    expect(find.text('Scalp · M15/M5/M1'), findsOneWidget);
-    expect(find.text('Re-run analysis'), findsOneWidget);
-  });
+      expect(find.text('Swing · D1/H4/M15'), findsOneWidget);
+      expect(find.text('Intraday · H4/M15/M5'), findsOneWidget);
+      expect(find.text('Scalp · M15/M5/M1'), findsOneWidget);
+      expect(find.text('Re-run analysis'), findsOneWidget);
+    },
+  );
 
   testWidgets('carries the advisory caption', (tester) async {
-    await tester.pumpWidget(screenWith(map: MtfStructureMap.fromJson(broadcast())));
+    await tester.pumpWidget(
+      screenWith(map: MtfStructureMap.fromJson(broadcast())),
+    );
     await tester.pumpAndSettle();
 
-    expect(find.text('Reference levels — analysis only, not a trade signal.'), findsOneWidget);
+    expect(
+      find.text(
+        'Reference levels and a suggested read — for your own judgment, not an order. '
+        'Nothing here submits, blocks, or pre-fills a trade.',
+      ),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('switching to a different symbol hides the previous reading', (tester) async {
-    await tester.pumpWidget(screenWith(map: MtfStructureMap.fromJson(broadcast())));
+  testWidgets('switching to a different symbol hides the previous reading', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      screenWith(map: MtfStructureMap.fromJson(broadcast())),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('XAUUSD'), findsOneWidget);
@@ -148,7 +303,10 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('symbol-selector-field')));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('symbol-picker-search')), 'EURUSD');
+    await tester.enterText(
+      find.byKey(const ValueKey('symbol-picker-search')),
+      'EURUSD',
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('symbol-manual-entry')));
     await tester.pumpAndSettle();
@@ -170,8 +328,12 @@ void main() {
   /// becomes a tap away from a ticket it starts being read as a signal. If
   /// this test fails because a button was added, that is the conversation it
   /// exists to force -- not a line to delete.
-  testWidgets('exposes no control that could submit or pre-fill a trade', (tester) async {
-    await tester.pumpWidget(screenWith(map: MtfStructureMap.fromJson(broadcast())));
+  testWidgets('exposes no control that could submit or pre-fill a trade', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      screenWith(map: MtfStructureMap.fromJson(broadcast())),
+    );
     await tester.pumpAndSettle();
 
     // Order submission in this app is always a FilledButton or ElevatedButton

@@ -128,9 +128,14 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
     final symbol = _selectedSymbol;
     if (symbol == null) return;
 
-    final requestId = ref.read(dashboardProvider.notifier).requestStructureAnalysis(symbol, _selectedPreset);
+    final requestId = ref
+        .read(dashboardProvider.notifier)
+        .requestStructureAnalysis(symbol, _selectedPreset);
     if (requestId == null) {
-      setState(() => _rerunError = 'Could not send the request — not connected to the bridge.');
+      setState(
+        () => _rerunError =
+            'Could not send the request — not connected to the bridge.',
+      );
       return;
     }
 
@@ -147,7 +152,8 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
       if (!mounted) return;
       setState(() {
         _pendingRequestId = null;
-        _rerunError = 'No response from the EA — it may still be downloading '
+        _rerunError =
+            'No response from the EA — it may still be downloading '
             '${_selectedPreset.triplet.split('/').last} history. Try again in a moment.';
       });
     });
@@ -184,9 +190,16 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
     // from) must never be rendered as if it were about the selected pair --
     // that would be the exact fabrication this screen's "real data only"
     // rule exists to prevent.
-    final matchedMap = (map != null && selected != null && _symbolsMatch(map.symbol, selected)) ? map : null;
+    final matchedMap =
+        (map != null && selected != null && _symbolsMatch(map.symbol, selected))
+        ? map
+        : null;
     final matchedSnapshot =
-        (snapshot != null && selected != null && _symbolsMatch(snapshot.symbol, selected)) ? snapshot : null;
+        (snapshot != null &&
+            selected != null &&
+            _symbolsMatch(snapshot.symbol, selected))
+        ? snapshot
+        : null;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Structure Map')),
@@ -205,7 +218,8 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
               selected: _selectedPreset,
               busy: _pendingRequestId != null,
               error: _rerunError,
-              onPresetChanged: (preset) => setState(() => _selectedPreset = preset),
+              onPresetChanged: (preset) =>
+                  setState(() => _selectedPreset = preset),
               onRerun: _rerun,
             ),
             const SizedBox(height: 16),
@@ -257,6 +271,7 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
         notes: forSection(StructureSection.swing),
       ),
       _SessionCard(map: map, notes: forSection(StructureSection.entry)),
+      _ConfluenceCard(map: map),
       _PoiCard(map: map, notes: forSection(StructureSection.poi)),
       if (forSection(StructureSection.freshness).isNotEmpty)
         _NoteBanner(notes: forSection(StructureSection.freshness)),
@@ -272,16 +287,23 @@ String _price(MtfStructureMap map, double? value) {
   return value.toStringAsFixed(reference >= 20 ? 2 : 5);
 }
 
-String _pips(double? value) => value == null ? '—' : '${value.toStringAsFixed(1)} pips';
+String _pips(double? value) =>
+    value == null ? '—' : '${value.toStringAsFixed(1)} pips';
 
 /// Case-insensitive on purpose, matching vps_bridge/src/analysis/
 /// structureSnapshot.ts's helper of the same name: broker suffixes
 /// ("XAUUSDm") are case-sensitive on the wire, but comparing a symbol
 /// against itself for display purposes carries none of that risk.
-bool _symbolsMatch(String a, String b) => a.trim().toUpperCase() == b.trim().toUpperCase();
+bool _symbolsMatch(String a, String b) =>
+    a.trim().toUpperCase() == b.trim().toUpperCase();
 
 class _Header extends StatelessWidget {
-  const _Header({required this.selectedSymbol, required this.map, required this.snapshot, required this.onSymbolChanged});
+  const _Header({
+    required this.selectedSymbol,
+    required this.map,
+    required this.snapshot,
+    required this.onSymbolChanged,
+  });
 
   /// The symbol the trader picked. [map] and [snapshot], when non-null, are
   /// always readings *for this symbol* -- the screen filters out anything
@@ -307,7 +329,9 @@ class _Header extends StatelessWidget {
               children: [
                 Expanded(
                   child: SymbolSelectorWidget(
-                    selected: selectedSymbol == null ? const [] : [selectedSymbol!],
+                    selected: selectedSymbol == null
+                        ? const []
+                        : [selectedSymbol!],
                     onSelectionChanged: onSymbolChanged,
                     label: 'Symbol',
                   ),
@@ -331,7 +355,9 @@ class _Header extends StatelessWidget {
                   style: theme.textTheme.bodySmall,
                 ),
             ],
-            if (snapshot != null && !snapshot!.available && snapshot!.message.isNotEmpty) ...[
+            if (snapshot != null &&
+                !snapshot!.available &&
+                snapshot!.message.isNotEmpty) ...[
               const SizedBox(height: 6),
               Text(snapshot!.message, style: theme.textTheme.bodySmall),
             ],
@@ -347,7 +373,11 @@ class _Header extends StatelessWidget {
     final tfs = '${map.macroTf}/${map.swingTf}/${map.entryTf}';
     if (age == null) return '$preset · $tfs';
     final minutes = age.inMinutes;
-    final ago = minutes < 1 ? 'just now' : minutes < 60 ? '$minutes min ago' : '${age.inHours} h ago';
+    final ago = minutes < 1
+        ? 'just now'
+        : minutes < 60
+        ? '$minutes min ago'
+        : '${age.inHours} h ago';
     return '$preset · $tfs · updated $ago';
   }
 
@@ -356,7 +386,9 @@ class _Header extends StatelessWidget {
     final abs = minutes.abs();
     final hours = abs ~/ 60;
     final rem = abs % 60;
-    return rem == 0 ? '$sign$hours' : '$sign$hours:${rem.toString().padLeft(2, '0')}';
+    return rem == 0
+        ? '$sign$hours'
+        : '$sign$hours:${rem.toString().padLeft(2, '0')}';
   }
 }
 
@@ -401,7 +433,10 @@ class _TimeframeControl extends StatelessWidget {
                     selected: preset == selected,
                     // The triplet is in the label so the button says what it
                     // will actually do, rather than hiding it behind a name.
-                    label: Text('${preset.label} · ${preset.triplet}', style: const TextStyle(fontSize: 12)),
+                    label: Text(
+                      '${preset.label} · ${preset.triplet}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
                     onSelected: busy ? null : (_) => onPresetChanged(preset),
                   ),
               ],
@@ -412,7 +447,11 @@ class _TimeframeControl extends StatelessWidget {
                 OutlinedButton.icon(
                   onPressed: busy ? null : onRerun,
                   icon: busy
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
                       : const Icon(Icons.refresh, size: 18),
                   label: Text(busy ? 'Analysing…' : 'Re-run analysis'),
                 ),
@@ -420,7 +459,12 @@ class _TimeframeControl extends StatelessWidget {
             ),
             if (error != null) ...[
               const SizedBox(height: 8),
-              Text(error!, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
+              Text(
+                error!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
             ],
           ],
         ),
@@ -447,15 +491,18 @@ class _EmptyState extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Waiting for the first reading from the EA', style: theme.textTheme.titleSmall),
+            Text(
+              'Waiting for the first reading from the EA',
+              style: theme.textTheme.titleSmall,
+            ),
             const SizedBox(height: 8),
             Text(
               snapshot?.message.isNotEmpty == true
                   ? snapshot!.message
                   : selected == null
-                      ? 'The EA broadcasts a structural map on its own schedule. '
-                          'Nothing is shown until a real reading arrives.'
-                      : 'No cached reading for $selected yet.',
+                  ? 'The EA broadcasts a structural map on its own schedule. '
+                        'Nothing is shown until a real reading arrives.'
+                  : 'No cached reading for $selected yet.',
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
@@ -503,7 +550,8 @@ class _SectionCard extends StatelessWidget {
         subtitle: Text(badge),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         children: [
-          for (final row in rows) _KeyValueRow(label: row.label, value: row.value),
+          for (final row in rows)
+            _KeyValueRow(label: row.label, value: row.value),
           if (notes.isNotEmpty) ...[
             const SizedBox(height: 8),
             _NoteList(notes: notes),
@@ -530,7 +578,10 @@ class _SessionCard extends StatelessWidget {
     return Card(
       child: ExpansionTile(
         initiallyExpanded: true,
-        title: Text('${map.entryTf} — Intraday Session Setup', style: theme.textTheme.titleSmall),
+        title: Text(
+          '${map.entryTf} — Intraday Session Setup',
+          style: theme.textTheme.titleSmall,
+        ),
         subtitle: Text(map.entryBias.label),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         children: [
@@ -544,19 +595,150 @@ class _SessionCard extends StatelessWidget {
               ),
             )
           else ...[
-            _KeyValueRow(label: 'Session high', value: _price(map, map.asianHigh)),
-            _KeyValueRow(label: 'Session low', value: _price(map, map.asianLow)),
-            _KeyValueRow(label: 'Session range', value: _pips(map.asianRangePips)),
-            _KeyValueRow(label: 'Bars measured', value: map.asianBars?.toString() ?? '—'),
+            _KeyValueRow(
+              label: 'Session high',
+              value: _price(map, map.asianHigh),
+            ),
+            _KeyValueRow(
+              label: 'Session low',
+              value: _price(map, map.asianLow),
+            ),
+            _KeyValueRow(
+              label: 'Session range',
+              value: _pips(map.asianRangePips),
+            ),
+            _KeyValueRow(
+              label: 'Bars measured',
+              value: map.asianBars?.toString() ?? '—',
+            ),
             if (map.asianStartHourGmt != null && map.asianEndHourGmt != null)
               _KeyValueRow(
                 label: 'Window (GMT)',
-                value: '${map.asianStartHourGmt}:00 – ${map.asianEndHourGmt}:00'
+                value:
+                    '${map.asianStartHourGmt}:00 – ${map.asianEndHourGmt}:00'
                     '${map.asianComplete ? '' : ' (forming)'}',
               ),
             if (notes.isNotEmpty) ...[
               const SizedBox(height: 8),
               _NoteList(notes: notes),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Indicator Confluence Layer: session VWAP + bands, 9/21 EMA trend, and
+/// Stochastic RSI(14,3,3), combined into a directional read the EA already
+/// computed. This genuinely IS a suggested trade idea -- unlike every other
+/// card on this screen -- so it says so plainly rather than folding it into
+/// the same "reference level" language. What does NOT change: no button, no
+/// tap target, nothing that pre-fills or submits anything -- see this
+/// file's class doc comment and `structure_map_screen_test.dart`'s
+/// "exposes no control that could submit or pre-fill a trade".
+///
+/// Needs its own unavailable branch, same reasoning as [_SessionCard]: an EA
+/// build that predates this layer sends the rest of the reading with these
+/// fields simply absent, and showing zeroes there would be a fabrication.
+class _ConfluenceCard extends StatelessWidget {
+  const _ConfluenceCard({required this.map});
+
+  final MtfStructureMap map;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = context.tokens;
+    final hasReading = map.vwap != null;
+
+    return Card(
+      child: ExpansionTile(
+        initiallyExpanded: true,
+        title: Text(
+          '${map.entryTf} — Indicator Confluence',
+          style: theme.textTheme.titleSmall,
+        ),
+        subtitle: Text(hasReading ? map.directionalBias.label : 'No reading'),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        children: [
+          if (!hasReading)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Not available -- the connected EA build predates this indicator layer.',
+                style: theme.textTheme.bodySmall,
+              ),
+            )
+          else ...[
+            _KeyValueRow(label: 'VWAP', value: _price(map, map.vwap)),
+            _KeyValueRow(
+              label: 'VWAP bands (±1σ / ±2σ)',
+              value:
+                  '${_price(map, map.vwapLowerBand1)}–${_price(map, map.vwapUpperBand1)} / '
+                  '${_price(map, map.vwapLowerBand2)}–${_price(map, map.vwapUpperBand2)}',
+            ),
+            _KeyValueRow(label: '9 EMA', value: _price(map, map.ema9)),
+            _KeyValueRow(label: '21 EMA', value: _price(map, map.ema21)),
+            _KeyValueRow(label: 'EMA trend', value: map.trendStatus.label),
+            _KeyValueRow(
+              label: 'Stochastic RSI (14,3,3)',
+              value:
+                  '${map.stochK?.toStringAsFixed(1) ?? '—'} / ${map.stochD?.toStringAsFixed(1) ?? '—'}'
+                  ' · ${map.stochZone.label}',
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Text('Directional read', style: theme.textTheme.labelLarge),
+                const SizedBox(width: 8),
+                StatusPill(
+                  label: map.directionalBias.label,
+                  accent: switch (map.directionalBias) {
+                    StructureDirectionalBias.bullish => tokens.positive,
+                    StructureDirectionalBias.bearish => tokens.negative,
+                    StructureDirectionalBias.neutral ||
+                    StructureDirectionalBias.unknown => tokens.textSecondary,
+                  },
+                ),
+                if (map.confidence != null) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    '${map.confidence!.label} confidence',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ],
+            ),
+            if (map.hasConfluenceSetup) ...[
+              const SizedBox(height: 4),
+              _KeyValueRow(
+                label: 'Entry zone',
+                value:
+                    '${_price(map, map.entryZoneLow)}–${_price(map, map.entryZoneHigh)}',
+              ),
+              _KeyValueRow(
+                label: 'Stop loss',
+                value: _price(map, map.stopLoss),
+              ),
+              _KeyValueRow(
+                label: 'Take profit 1',
+                value: _price(map, map.takeProfit1),
+              ),
+              _KeyValueRow(
+                label: 'Take profit 2',
+                value: _price(map, map.takeProfit2),
+              ),
+              if (map.invalidationNote?.isNotEmpty == true) ...[
+                const SizedBox(height: 6),
+                Text(map.invalidationNote!, style: theme.textTheme.bodySmall),
+              ],
+            ] else ...[
+              const SizedBox(height: 4),
+              Text(
+                'No confluence setup right now -- VWAP, EMA trend and StochRSI don\'t agree.',
+                style: theme.textTheme.bodySmall,
+              ),
             ],
           ],
         ],
@@ -590,7 +772,10 @@ class _PoiCard extends StatelessWidget {
           if (pois.isEmpty)
             Align(
               alignment: Alignment.centerLeft,
-              child: Text('No levels in this reading.', style: theme.textTheme.bodySmall),
+              child: Text(
+                'No levels in this reading.',
+                style: theme.textTheme.bodySmall,
+              ),
             )
           else
             for (final entry in _withMidMarker(pois, mid))
@@ -650,7 +835,10 @@ class _MidPriceMarker extends StatelessWidget {
           Expanded(child: Divider(color: theme.colorScheme.outline)),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Text('price ${_price(map, price)}', style: theme.textTheme.bodySmall),
+            child: Text(
+              'price ${_price(map, price)}',
+              style: theme.textTheme.bodySmall,
+            ),
           ),
           Expanded(child: Divider(color: theme.colorScheme.outline)),
         ],
@@ -670,7 +858,11 @@ class _PoiRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final arrow = poi.side == PoiSide.above ? '↑' : poi.side == PoiSide.below ? '↓' : '·';
+    final arrow = poi.side == PoiSide.above
+        ? '↑'
+        : poi.side == PoiSide.below
+        ? '↓'
+        : '·';
 
     return Theme(
       // Strips the divider lines ExpansionTile draws by default, which read
@@ -693,7 +885,9 @@ class _PoiRow extends StatelessWidget {
         ),
         title: Row(
           children: [
-            Expanded(child: Text(poi.kind.label, style: theme.textTheme.bodyMedium)),
+            Expanded(
+              child: Text(poi.kind.label, style: theme.textTheme.bodyMedium),
+            ),
             Text(_price(map, poi.price), style: theme.textTheme.bodyMedium),
           ],
         ),
@@ -754,7 +948,9 @@ class _NoteList extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('• ', style: theme.textTheme.bodySmall),
-                Expanded(child: Text(note.text, style: theme.textTheme.bodySmall)),
+                Expanded(
+                  child: Text(note.text, style: theme.textTheme.bodySmall),
+                ),
               ],
             ),
           ),
@@ -785,7 +981,8 @@ class _AdvisoryCaption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Text(
-      'Reference levels — analysis only, not a trade signal.',
+      'Reference levels and a suggested read — for your own judgment, not an order. '
+      'Nothing here submits, blocks, or pre-fills a trade.',
       style: Theme.of(context).textTheme.bodySmall,
     );
   }
