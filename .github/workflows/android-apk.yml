@@ -14,6 +14,9 @@ permissions:
 
 env:
   FLUTTER_VERSION: "3.35.5"
+  # How long a prerelease APK/AAB build sticks around before the cleanup
+  # step below removes it.
+  APK_RELEASE_RETENTION_DAYS: "7"
 
 jobs:
   build:
@@ -87,3 +90,25 @@ jobs:
             --title "Android APK build #${{ github.run_number }}" \
             --notes "Automated release build from commit ${{ github.sha }} on \`${{ github.ref_name }}\`." \
             --prerelease
+
+      - name: Delete APK releases older than the retention window
+        # Every push here publishes a full APK + AAB as release assets, so
+        # this list only grows -- this prunes it back down on every build
+        # rather than letting it accumulate forever. Scoped to the
+        # `android-apk-<run number>` tags this workflow itself creates
+        # (never any other release in the repo), and only ever a release
+        # already past the window, so a rare slow build can't get pruned
+        # mid-flight by its own age.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cutoff=$(date -u -d "-${APK_RELEASE_RETENTION_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)
+          gh release list --repo "${{ github.repository }}" --json tagName,publishedAt --limit 1000 \
+            | jq -r --arg cutoff "$cutoff" '
+                .[] | select(.tagName | test("^android-apk-[0-9]+$"))
+                    | select(.publishedAt < $cutoff)
+                    | .tagName' \
+            | while IFS= read -r tag; do
+                echo "Deleting $tag (published before $cutoff)"
+                gh release delete "$tag" --repo "${{ github.repository }}" --yes --cleanup-tag
+              done
