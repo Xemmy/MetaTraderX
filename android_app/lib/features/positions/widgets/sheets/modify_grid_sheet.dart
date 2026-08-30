@@ -262,6 +262,7 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
                   activeRiskUsd: projection.currentRiskUsd,
                   newRiskUsd: projection.deltaUsd,
                   isDanger: projection.increasesRisk,
+                  currency: state.currency,
                 ),
               ],
               if (_error != null) ...[

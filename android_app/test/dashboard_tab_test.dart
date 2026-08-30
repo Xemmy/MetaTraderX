@@ -360,8 +360,12 @@ void main() {
 
       expect(find.text('EQUITY'), findsOneWidget);
       expect(find.text('BALANCE'), findsOneWidget);
-      expect(find.text('9800.00 USD'), findsOneWidget);
-      expect(find.text('10000.00'), findsOneWidget);
+      // Both now go through formatMoney, so they carry the account's own
+      // symbol and grouped thousands. Balance previously rendered as a bare
+      // "10000.00" with no currency on it at all, while equity next to it
+      // spelled out the code -- two figures, two conventions, one card.
+      expect(find.text(r'$9,800.00'), findsOneWidget);
+      expect(find.text(r'$10,000.00'), findsOneWidget);
 
       // The old LiveMetricsPanel's tiles, and the spread reading that belongs
       // on Execution with the ticket it affects.

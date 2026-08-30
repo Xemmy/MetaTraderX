@@ -442,6 +442,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
           // would otherwise never show one XAUUSD average.
           if (managedPositions.isNotEmpty) ...[
             PairAveragesSection(
+              currency: state.currency,
               positions: managedPositions,
               title: 'Average entry per pair',
               enabled: connected,
@@ -515,6 +516,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
             // not unconditionally omitted, since the EA's Basket Command
             // Scope can be widened to cover hand-opened trades.
             PairAveragesSection(
+              currency: state.currency,
               positions: unmanagedPositions,
               title: 'Average entry per pair — hand-opened',
               enabled: connected,
@@ -626,6 +628,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                       ? grouped[key]!.first.symbol
                       : pendingGrouped[key]!.first.symbol,
                 ),
+                currency: state.currency,
                 collapseSignal: _collapseGeneration,
                 onClose: notifier.closePosition,
                 onModify: notifier.modifySlTp,

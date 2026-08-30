@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../core/utils/format_money.dart';
+
 /// Cumulative Exposure & Risk Engine: renders a single-line
-/// `Exposure: [Open] + [New] = [Total] Lots | Max Risk: $[USD]` pill,
+/// `Exposure: [Open] + [New] = [Total] Lots | Max Risk: [money]` pill,
 /// combining vps_bridge's live SYMBOL_EXPOSURE snapshot for a symbol
 /// ([openLots]/[pendingLots]/[activeRiskUsd]) with whatever a trader
 /// currently has entered but hasn't submitted yet ([newLots]/[newRiskUsd]).
@@ -20,7 +22,13 @@ class CumulativeRiskPreview extends StatelessWidget {
     required this.newRiskUsd,
     this.lotDecimals = 2,
     this.isDanger = false,
+    this.currency,
   });
+
+  /// Account currency, threaded from each call site's own dashboard read --
+  /// this widget lives in `lib/widgets/` and has no provider access. Null
+  /// renders a bare number rather than assuming dollars.
+  final String? currency;
 
   /// Backend.open_lots -- already-open volume on this symbol.
   final double openLots;
@@ -100,7 +108,7 @@ class CumulativeRiskPreview extends StatelessWidget {
                   ),
                   const TextSpan(text: '  |  Max Risk: '),
                   TextSpan(
-                    text: '\$${_totalRiskUsd.toStringAsFixed(2)}',
+                    text: formatMoney(_totalRiskUsd, currency),
                     style: TextStyle(fontWeight: FontWeight.bold, color: isDanger ? riskColor : null),
                   ),
                 ],

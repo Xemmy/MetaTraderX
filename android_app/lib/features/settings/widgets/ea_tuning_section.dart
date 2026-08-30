@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/utils/format_money.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/ea_config.dart';
 import '../../../core/models/set_ea_config.dart';
@@ -2134,6 +2135,7 @@ class _BasketScopeTuningSectionState extends ConsumerState<BasketScopeTuningSect
           effective: breakeven?.thresholdMoney,
           seed: breakevenSeed?.thresholdMoney,
           draftValue: _draftThreshold,
+          currency: state.currency,
           enabled: fieldsEnabled && thresholdSettable && breakeven != null,
           onEdit: breakeven == null
               ? null
@@ -2493,11 +2495,15 @@ class _BasketScopeThresholdRow extends StatelessWidget {
     required this.draftValue,
     required this.enabled,
     required this.onEdit,
+    this.currency,
   });
 
   final double? effective;
   final double? seed;
   final double? draftValue;
+
+  /// Account currency, threaded from the section's own dashboard read.
+  final String? currency;
   final bool enabled;
   final VoidCallback? onEdit;
 
@@ -2533,7 +2539,7 @@ class _BasketScopeThresholdRow extends StatelessWidget {
               Text.rich(
                 TextSpan(children: [
                   TextSpan(
-                    text: '\$${effective!.toStringAsFixed(2)}',
+                    text: formatMoney(effective!, currency),
                     style: pending
                         ? theme.textTheme.bodyMedium?.copyWith(
                             decoration: TextDecoration.lineThrough,
@@ -2544,7 +2550,7 @@ class _BasketScopeThresholdRow extends StatelessWidget {
                   if (pending) ...[
                     const TextSpan(text: '  '),
                     TextSpan(
-                      text: '\$${draftValue!.toStringAsFixed(2)}',
+                      text: formatMoney(draftValue!, currency),
                       style: theme.textTheme.bodyMedium
                           ?.copyWith(fontWeight: FontWeight.w700, color: theme.colorScheme.primary),
                     ),
@@ -2552,7 +2558,7 @@ class _BasketScopeThresholdRow extends StatelessWidget {
                   if (overridden && !pending) ...[
                     const TextSpan(text: '  '),
                     TextSpan(
-                      text: 'default \$${seed!.toStringAsFixed(2)}',
+                      text: 'default ${formatMoney(seed!, currency)}',
                       style:
                           theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline),
                     ),

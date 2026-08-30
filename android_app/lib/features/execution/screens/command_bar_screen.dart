@@ -13,6 +13,7 @@ import '../../../core/settings/execution_preset_repository.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../core/utils/format_money.dart';
 import '../../../core/utils/order_validation.dart';
 import '../../../core/utils/risk_calculator.dart';
 import '../../../widgets/risk_preview_widget.dart';
@@ -544,6 +545,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
       slPips: slPips,
       symbolInfo: symbolInfo,
       accountValue: state.equity ?? state.balance,
+      currency: state.currency,
       remainingDrawdownPercent: state.remainingDrawdownPercentFor(symbol),
     );
     final lots = sizing.lots;
@@ -747,6 +749,7 @@ class _SpreadAndPnlLabel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
     final floatingPnl = ref.watch(dashboardProvider.select((s) => s.basketStatus?.totalFloatingPnl));
+    final currency = ref.watch(dashboardProvider.select((s) => s.currency));
     final theme = Theme.of(context);
     final pnlColor = floatingPnl == null ? null : context.tokens.pnl(floatingPnl);
 
@@ -759,7 +762,9 @@ class _SpreadAndPnlLabel extends ConsumerWidget {
         ),
         const SizedBox(width: 12),
         Text(
-          floatingPnl == null ? 'Floating PnL: --' : 'Floating PnL: ${floatingPnl >= 0 ? '+' : ''}\$${floatingPnl.toStringAsFixed(2)}',
+          floatingPnl == null
+              ? 'Floating PnL: --'
+              : 'Floating PnL: ${floatingPnl >= 0 ? '+' : ''}${formatMoney(floatingPnl, currency)}',
           style: theme.textTheme.bodySmall?.copyWith(color: pnlColor, fontWeight: FontWeight.w600),
         ),
       ],
@@ -1182,6 +1187,7 @@ _SizingResult _computeSizing({
   required double slPips,
   required SymbolInfo? symbolInfo,
   required double? accountValue,
+  String? currency,
   double? remainingDrawdownPercent,
 }) {
   if (sizeValue == null || sizeValue <= 0) return const _SizingResult();
@@ -1239,9 +1245,9 @@ _SizingResult _computeSizing({
     );
     if (capped.wasTrimmed) {
       warning = capped.lots <= 0
-          ? 'No size fits the \$${capped.budgetUsd.toStringAsFixed(2)} drawdown budget left'
+          ? 'No size fits the ${formatMoney(capped.budgetUsd, currency)} drawdown budget left'
           : 'Trimmed ${requested.toStringAsFixed(2)} -> ${capped.lots.toStringAsFixed(2)} lots to fit the '
-              '\$${capped.budgetUsd.toStringAsFixed(2)} drawdown budget left';
+              '${formatMoney(capped.budgetUsd, currency)} drawdown budget left';
       lots = capped.lots;
       riskUsd = capped.riskUsd;
     }
@@ -1305,6 +1311,7 @@ class _SizeRow extends StatelessWidget {
             builder: (context, ref, __) {
               final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
               final accountValue = ref.watch(dashboardProvider.select((s) => s.equity ?? s.balance));
+              final currency = ref.watch(dashboardProvider.select((s) => s.currency));
               final theme = Theme.of(context);
               final remainingDrawdown =
                   ref.watch(dashboardProvider.select((s) => s.remainingDrawdownPercentFor(symbol)));
@@ -1314,13 +1321,15 @@ class _SizeRow extends StatelessWidget {
                 slPips: double.tryParse(slPipsController.text.trim()) ?? 0,
                 symbolInfo: symbolInfo,
                 accountValue: accountValue,
+                currency: currency,
                 remainingDrawdownPercent: remainingDrawdown,
               );
               if (sizing.lots == null) {
                 final reason = mode == SizeMode.riskPercent ? 'set a SL and wait for a live price' : 'enter lots';
                 return Text('= -- ($reason)', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline));
               }
-              final riskText = sizing.riskUsd == null ? '' : ' (\$${sizing.riskUsd!.toStringAsFixed(2)} risk)';
+              final riskText =
+                  sizing.riskUsd == null ? '' : ' (${formatMoney(sizing.riskUsd!, currency)} risk)';
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1359,6 +1368,7 @@ class _RiskPreviewSection extends ConsumerWidget {
     final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
     final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
     final accountValue = ref.watch(dashboardProvider.select((s) => s.equity ?? s.balance));
+    final currency = ref.watch(dashboardProvider.select((s) => s.currency));
 
     final slPips = double.tryParse(slPipsController.text.trim()) ?? 0;
     final sizing = _computeSizing(
@@ -1367,6 +1377,7 @@ class _RiskPreviewSection extends ConsumerWidget {
       slPips: slPips,
       symbolInfo: symbolInfo,
       accountValue: accountValue,
+      currency: currency,
     );
 
     final warning = symbolInfo == null || tick == null
@@ -1380,6 +1391,7 @@ class _RiskPreviewSection extends ConsumerWidget {
       activeRiskUsd: exposure?.activeRiskUsd ?? 0,
       newRiskUsd: sizing.riskUsd ?? 0,
       isDanger: warning != null,
+      currency: currency,
     );
   }
 }

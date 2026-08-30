@@ -9,6 +9,7 @@ import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../core/utils/format_money.dart';
 import '../../../core/utils/session_trade_stats.dart';
 import '../../../widgets/app_card.dart';
 import '../../../widgets/app_section_card.dart';
@@ -267,7 +268,7 @@ class _EquityHero extends ConsumerWidget {
           Text('EQUITY', style: context.text.labelSmall),
           const SizedBox(height: 2),
           Text(
-            equity == null ? '--' : '${equity.toStringAsFixed(2)} ${currency ?? ''}'.trim(),
+            equity == null ? '--' : formatMoney(equity, currency),
             style: context.text.displaySmall,
           ),
           if (floating != null) ...[
@@ -276,6 +277,7 @@ class _EquityHero extends ConsumerWidget {
               children: [
                 PnlText(
                   floating,
+                  currency: currency,
                   style: context.text.titleSmall?.copyWith(fontFeatures: AppTypography.numericFeatures),
                 ),
                 const SizedBox(width: AppSpacing.sm),
@@ -289,7 +291,7 @@ class _EquityHero extends ConsumerWidget {
               Expanded(
                 child: _HeroFigure(
                   label: 'BALANCE',
-                  value: balance == null ? '--' : balance.toStringAsFixed(2),
+                  value: balance == null ? '--' : formatMoney(balance, currency),
                 ),
               ),
               Expanded(
@@ -297,7 +299,7 @@ class _EquityHero extends ConsumerWidget {
                   label: 'REALIZED (SESSION)',
                   // A window with nothing closed in it has no realized figure
                   // to state -- 0.00 would read as "you broke even today".
-                  value: stats.hasClosedTrades ? stats.realizedPnl.toStringAsFixed(2) : '--',
+                  value: stats.hasClosedTrades ? formatMoney(stats.realizedPnl, currency) : '--',
                   valueColor: stats.hasClosedTrades ? context.tokens.pnl(stats.realizedPnl) : null,
                   caption: stats.hasClosedTrades ? '${stats.closedCount} closed' : null,
                 ),
@@ -668,6 +670,7 @@ class _AutomationCard extends ConsumerWidget {
         ref.watch(dashboardProvider.select((s) => s.basketStatus?.effectiveBasketFloatingPnl));
     final breakevenThreshold =
         ref.watch(dashboardProvider.select((s) => s.basketStatus?.breakevenThresholdMoney));
+    final currency = ref.watch(dashboardProvider.select((s) => s.currency));
     final basketScope = ref.watch(
       dashboardProvider.select((s) => s.basketStatus?.basketScope ?? BasketCommandScope.eaOnly),
     );
@@ -693,9 +696,9 @@ class _AutomationCard extends ConsumerWidget {
             detail: basketPnl == null
                 ? 'Locks every winning leg at fee-inclusive breakeven once total profit crosses your threshold.'
                 : breakevenThreshold == null
-                    ? 'Basket floating P/L: ${basketPnl.toStringAsFixed(2)}'
-                    : 'Arms at \$${breakevenThreshold.toStringAsFixed(2)} across positions '
-                        '${basketScope.describeTargets} — now ${basketPnl.toStringAsFixed(2)}',
+                    ? 'Basket floating P/L: ${formatMoney(basketPnl, currency)}'
+                    : 'Arms at ${formatMoney(breakevenThreshold, currency)} across positions '
+                        '${basketScope.describeTargets} — now ${formatMoney(basketPnl, currency)}',
             enabled: breakevenEnabled,
             onChanged: connected ? notifier.setGlobalBreakeven : null,
           ),

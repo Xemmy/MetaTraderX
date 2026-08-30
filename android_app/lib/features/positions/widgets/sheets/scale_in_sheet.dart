@@ -123,6 +123,7 @@ class _ScaleInSheetState extends ConsumerState<ScaleInSheet> {
               newLots: volume,
               activeRiskUsd: exposure?.activeRiskUsd ?? 0,
               newRiskUsd: _newRiskUsd(state) ?? 0,
+              currency: state.currency,
             ),
             const SizedBox(height: 16),
             Row(

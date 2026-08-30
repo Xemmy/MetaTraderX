@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/utils/format_money.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
@@ -367,7 +368,11 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
             Text('${draft.side.wireValue} ${widget.symbol}'),
             Text('Stop loss: ${draft.stopLoss!.toStringAsFixed(market.digits)}'),
             Text('Take profit: ${draft.takeProfit == null ? '--' : draft.takeProfit!.toStringAsFixed(market.digits)}'),
-            if (breakdown != null) Text('Lot size: ${breakdown.lotSize.toStringAsFixed(2)} (~\$${breakdown.cashAtRisk.toStringAsFixed(2)} at risk)'),
+            if (breakdown != null)
+              Text(
+                'Lot size: ${breakdown.lotSize.toStringAsFixed(2)} '
+                '(~${formatMoney(breakdown.cashAtRisk, ref.read(dashboardProvider).currency)} at risk)',
+              ),
           ],
         ),
         actions: [

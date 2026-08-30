@@ -9,6 +9,7 @@ import '../../../core/models/symbol_category.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/settings/grid_preset_repository.dart';
+import '../../../core/utils/format_money.dart';
 import '../../../core/utils/grid_calculator.dart';
 import '../../../core/utils/price_points_converter.dart';
 import '../../../widgets/symbol_selector_widget.dart';
@@ -301,7 +302,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
           SnackBar(
             content: Text(
               'Grid Cycle armed: target ${config.tpPercent}% of balance'
-              '${targetMoney != null ? ' (~\$${targetMoney.toStringAsFixed(2)})' : ''}, '
+              '${targetMoney != null ? ' (~${formatMoney(targetMoney, ref.read(dashboardProvider).currency)})' : ''}, '
               'give-back ${config.trailArmPercent}% / ${config.trailGiveBackPercent.toStringAsFixed(0)}%, '
               '3 cycles. Clear the Grid Cycle fields below to turn it off.',
             ),
@@ -742,7 +743,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
             if (_targetMoneyEstimate(state.balance) != null) ...[
               const SizedBox(height: 8),
               Text(
-                'Target is about \$${_targetMoneyEstimate(state.balance)!.toStringAsFixed(2)} at the current '
+                'Target is about ${formatMoney(_targetMoneyEstimate(state.balance)!, state.currency)} at the current '
                 'balance -- an estimate; the EA re-reads your balance at the start of every cycle.',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
               ),
@@ -830,6 +831,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
             _GridSummaryCard(
               plan: plan,
               requestedLevels: _gridLevels,
+              currency: ref.watch(dashboardProvider.select((s) => s.currency)),
               showLevelDetail: ref.watch(featureFlagsProvider.select((f) => f.showDetailedTranchePreview)),
               tpProjections: _computeTpProjections(plan),
             ),
@@ -1087,10 +1089,21 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
 }
 
 class _GridSummaryCard extends StatelessWidget {
-  const _GridSummaryCard({required this.plan, required this.requestedLevels, this.showLevelDetail = true, this.tpProjections = const []});
+  const _GridSummaryCard({
+    required this.plan,
+    required this.requestedLevels,
+    this.currency,
+    this.showLevelDetail = true,
+    this.tpProjections = const [],
+  });
 
   final GridPlan? plan;
   final int? requestedLevels;
+
+  /// Account currency, threaded from the form's own dashboard read -- this
+  /// card is a plain StatelessWidget with no provider access of its own.
+  final String? currency;
+
   final bool showLevelDetail;
   final List<GridTpProjection> tpProjections;
 
@@ -1117,7 +1130,7 @@ class _GridSummaryCard extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text('Total Cash at Risk'),
-                  Text('\$${data.totalRiskMoney.toStringAsFixed(2)}', style: theme.textTheme.titleSmall),
+                  Text(formatMoney(data.totalRiskMoney, currency), style: theme.textTheme.titleSmall),
                 ],
               ),
               const SizedBox(height: 4),
@@ -1138,7 +1151,7 @@ class _GridSummaryCard extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text('TP${projection.bucket + 1} (${projection.lots.toStringAsFixed(2)} lots)'),
-                        Text('~\$${projection.estimatedProfit.toStringAsFixed(2)}', style: theme.textTheme.titleSmall),
+                        Text('~${formatMoney(projection.estimatedProfit, currency)}', style: theme.textTheme.titleSmall),
                       ],
                     ),
                   ),

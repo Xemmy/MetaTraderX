@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/utils/format_money.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/ea_config.dart';
 import '../../../core/models/execute_order.dart';
@@ -30,6 +31,7 @@ class PairAveragesSection extends StatelessWidget {
     super.key,
     required this.positions,
     required this.title,
+    this.currency,
     this.onModifySide,
     this.enabled = true,
     this.onSetSymbolBreakevenClose,
@@ -53,6 +55,10 @@ class PairAveragesSection extends StatelessWidget {
   /// separate sections rather than pooled, matching the split the rest of the
   /// app keeps (totalFloatingPnl deliberately excludes hand-opened trades).
   final String title;
+
+  /// Account currency, threaded down to the per-side risk figures. Null
+  /// renders bare numbers rather than assuming dollars.
+  final String? currency;
 
   /// Opens the SL/TP editor scoped to this symbol AND side. Null hides the
   /// control entirely. When non-null, whether it's actually enabled for a
@@ -216,6 +222,7 @@ class PairAveragesSection extends StatelessWidget {
             AppSpacing.gapSm,
             for (final symbol in symbols) ...[
               _SymbolBlock(
+                currency: currency,
                 symbol: symbol,
                 sides: bySymbol[symbol]!,
                 positions: positions,
@@ -258,6 +265,7 @@ class PairAveragesSection extends StatelessWidget {
 /// widget.
 class _SymbolBlock extends StatelessWidget {
   const _SymbolBlock({
+    this.currency,
     required this.symbol,
     required this.sides,
     required this.positions,
@@ -279,6 +287,9 @@ class _SymbolBlock extends StatelessWidget {
     this.onModifyTpLadder,
     this.tpLadderStatusFor,
   });
+
+  /// Account currency, passed straight down to the per-side risk figures.
+  final String? currency;
 
   final String symbol;
   final List<PositionSideAverage> sides;
@@ -334,6 +345,7 @@ class _SymbolBlock extends StatelessWidget {
         children: [
           for (final side in sides) ...[
             _SideRow(
+              currency: currency,
               side: side,
               enabled: enabled && commandable,
               onModify: onModifySide == null
@@ -413,6 +425,7 @@ class _SymbolBlock extends StatelessWidget {
 
 class _SideRow extends StatelessWidget {
   const _SideRow({
+    this.currency,
     required this.side,
     required this.enabled,
     this.onModify,
@@ -422,6 +435,9 @@ class _SideRow extends StatelessWidget {
     required this.tickInfoSourceProvided,
     this.onQuickAddAlert,
   });
+
+  /// Account currency for the risk/profit figures below.
+  final String? currency;
 
   final PositionSideAverage side;
   final bool enabled;
@@ -655,7 +671,7 @@ class _SideRow extends StatelessWidget {
                               : _StatCell(
                                   icon: Icons.arrow_downward,
                                   text:
-                                      'Risk \$${side.riskToSlUsd!.toStringAsFixed(2)} to SL',
+                                      'Risk ${formatMoney(side.riskToSlUsd!, currency)} to SL',
                                   valueColor: tokens.negative,
                                 ),
                         ),
@@ -670,7 +686,7 @@ class _SideRow extends StatelessWidget {
                               : _StatCell(
                                   icon: Icons.arrow_upward,
                                   text:
-                                      'Profit \$${side.profitToTpUsd!.toStringAsFixed(2)} to TP',
+                                      'Profit ${formatMoney(side.profitToTpUsd!, currency)} to TP',
                                   valueColor: tokens.positive,
                                 ),
                         ),

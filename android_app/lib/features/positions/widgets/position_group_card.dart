@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/utils/format_money.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/ea_config.dart';
 import '../../../core/models/execute_order.dart';
@@ -88,6 +89,7 @@ class PositionGroupCard extends StatelessWidget {
     required this.positions,
     required this.pendingOrders,
     required this.symbolInfo,
+    this.currency,
     required this.onClose,
     required this.onModify,
     required this.runnerIsolationArmed,
@@ -134,6 +136,10 @@ class PositionGroupCard extends StatelessWidget {
   /// distances into a money exposure total. Null when the symbol hasn't
   /// streamed yet -- the exposure line is simply omitted in that case.
   final SymbolInfo? symbolInfo;
+
+  /// Account currency, threaded from the Positions tab -- this card is a
+  /// StatelessWidget with no provider access of its own.
+  final String? currency;
 
   final ValueChanged<int> onClose;
   final bool Function(ModifySlTpPayload) onModify;
@@ -638,9 +644,12 @@ class PositionGroupCard extends StatelessWidget {
       );
     }
 
-    final buffer = StringBuffer('$label \$${(hasOpen ? openUsd : withPendingUsd).toStringAsFixed(2)}');
+    final buffer =
+        StringBuffer('$label ${formatMoney(hasOpen ? openUsd : withPendingUsd, currency)}');
     if (hasPending) {
-      buffer.write(hasOpen ? ' · +\$${(withPendingUsd - openUsd).toStringAsFixed(2)} pending' : ' pending');
+      buffer.write(
+        hasOpen ? ' · +${formatMoney(withPendingUsd - openUsd, currency)} pending' : ' pending',
+      );
     }
     return Text(buffer.toString(), style: baseStyle?.copyWith(color: activeColor));
   }
