@@ -75,10 +75,24 @@ Watch yet can't lock the trader out of placing an order entirely.
 The Activity tab carries an entry to the **Structure Map** screen
 (`features/activity/screens/structure_map_screen.dart`), the app's view of the
 Multi-Timeframe Structure & POI Engine: a macro corridor, a swing range, an
-intraday session window, and the points of interest between them, each section
-foldable and each carrying derived suggestion points.
+intraday session window, the points of interest between them, and an intraday
+**Indicator Confluence** card -- each section foldable and each carrying
+derived suggestion points.
 
-Two rules govern it, and both are enforced by tests rather than convention:
+The confluence card is the one part of this screen that states a direction
+rather than a level: session VWAP and its ±1σ/±2σ bands, the 9/21 EMA trend,
+Stochastic RSI(14,3,3), and -- when those three agree -- a bias with a
+confidence, an entry zone, a stop loss, two targets and the condition that
+would invalidate it. All of it is computed EA-side on the entry timeframe and
+arrives on the existing `MTF_STRUCTURE` payload; the app renders it and does
+nothing else with it. When the connected EA build predates the layer, or when
+the indicators disagree, the card says exactly that instead of showing a plan.
+
+Two rules govern the screen, and both are enforced by tests rather than
+convention. Note that the first is about *controls*, not about tone: the
+confluence card genuinely does suggest a trade, and the screen's caption says
+so plainly rather than pretending otherwise. What the rule guarantees is that
+acting on it stays a decision the trader makes elsewhere, by hand.
 
 - **Read-only.** The only messages it can send are the two analysis reads
   (`GET_STRUCTURE_SNAPSHOT` on open, `REQUEST_STRUCTURE_ANALYSIS` on Re-run).
@@ -91,7 +105,10 @@ Two rules govern it, and both are enforced by tests rather than convention:
   measure renders as unavailable, and a stale reading is labelled with its age.
   Every suggestion point cites a figure from the payload;
   `test/structure_notes_test.dart` asserts that each derived note contains a
-  digit.
+  digit. This rule is also why the confluence card carries no volume-delta/CVD
+  reading despite it being an obvious companion to the other three: MT5 exposes
+  no bid/ask aggressor volume, and a tick-volume proxy captioned "order flow"
+  would be a fabricated figure the trader would reasonably act on.
 
 The **Re-run** button re-runs the analysis on a different timeframe scale
 (`Swing · D1/H4/M15`, `Intraday · H4/M15/M5`, `Scalp · M15/M5/M1`). Picking a

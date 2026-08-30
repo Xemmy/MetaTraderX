@@ -741,10 +741,23 @@ window untrustworthy, so the app renders the absence rather than a level at zero
 five times slower than its regime cadence, and a 5-minute threshold would call healthy readings
 stale on most polls.
 
+The payload also carries the EA's **Indicator Confluence Layer** — the entry-TF `entryAtr`, session
+VWAP and its bands, the 9/21 EMA trend, Stochastic RSI(14,3,3), and the
+`directionalBias`/`confidence`/entry-zone/
+`stopLoss`/`takeProfit1`/`takeProfit2`/`invalidationNote` read derived from them (see
+`mt5_ea/README.md` for how each is computed). This side does no computing of its own: it passes
+the fields through, defaults them for the unavailable case, and adds one sentence describing the
+bias to the human-readable `message`. Every field is optional on the wire, so an EA build predating
+the layer still produces a valid snapshot with them absent — `structureSnapshot.ts` maps that to
+nulls and the app says so explicitly instead of rendering zeroes.
+
 **No guard reads this payload.** Unlike `MARKET_REGIME`, which `checkMarketRegimeForGrid` gates
-`DEPLOY_STRATEGY_X` on, nothing in `src/risk/` imports `MtfStructurePayload`. Keep it that way:
-turning a structural level into a trade gate would change this from an advisory read into
-execution logic.
+`DEPLOY_STRATEGY_X` on, nothing in `src/risk/` imports `MtfStructurePayload`. Keep it that way —
+and note that the confluence layer makes this rule *more* load-bearing, not less. That layer states
+a direction with a stop and targets, which makes it the most tempting thing in this codebase to
+wire into an automatic entry; the moment anything in `src/risk/` or a deploy path reads it, an
+advisory read the trader was free to ignore silently becomes execution logic they cannot. It is
+delivered to a screen, and nowhere else.
 
 ### AI Assistant
 

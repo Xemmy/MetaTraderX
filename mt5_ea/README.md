@@ -230,6 +230,32 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   per `REQUEST_STRUCTURE_ANALYSIS` answered. Read-only — nothing here selects, modifies or trades a
   symbol. See Multi-Timeframe Structure & POI Engine below.
 
+  It additionally carries the **Indicator Confluence Layer**, all measured on `entryTf`:
+  `entryAtr` (the entry-TF ATR, the same reading the macro/swing tiers already report for theirs,
+  and the unit every level below is sized in), `vwap`
+  plus `vwapUpperBand1`/`vwapLowerBand1`/`vwapUpperBand2`/`vwapLowerBand2` (session VWAP and its
+  ±1σ/±2σ bands), `ema9`/`ema21`/`trendStatus`
+  (`BULLISH_CROSSOVER`/`BEARISH_CROSSOVER`/`COMPRESSION`/`NEUTRAL`/`UNKNOWN`),
+  `stochK`/`stochD`/`stochZone`
+  (`OVERBOUGHT`/`OVERSOLD`/`NEUTRAL`/`UNKNOWN`) for Stochastic RSI(14,3,3), and the read derived
+  from them: `directionalBias` (`BULLISH`/`BEARISH`/`NEUTRAL`/`UNKNOWN`), `confidence`
+  (`LOW`/`MEDIUM`/`HIGH`), `entryZoneLow`/`entryZoneHigh`, `stopLoss`, `takeProfit1`/`takeProfit2`
+  (ATR multiples off `entryAtr`) and `invalidationNote`. Every one of these is **optional** — an EA
+  build predating this layer omits them and the app renders an explicit "not available" state
+  rather than zeroes. The five level fields (`entryZoneLow`/`entryZoneHigh`/`stopLoss`/
+  `takeProfit1`/`takeProfit2`) follow the repo's "0 means unset" convention: whenever
+  `directionalBias` is anything other than `BULLISH`/`BEARISH` — the indicators disagreed, or there
+  is no reading at all — no plan is offered, all five are sent as 0 and `invalidationNote` is
+  empty. Read the bias, not the levels, to decide whether a plan exists.
+
+  Unlike the rest of this payload, that layer **is** a suggested trade idea — direction, entry,
+  stop and targets — not merely a reference level, and the app labels it as such. What has not
+  changed is the enforcement boundary: it is still computed nowhere near `OrderSend`, still read by
+  no guard on either side of the bridge, and still reaches the trader only as text on a screen with
+  no control that can act on it. There is deliberately no volume-delta/CVD reading here: MT5
+  exposes no bid/ask aggressor volume, so any such figure would be a tick-volume proxy presented as
+  order flow.
+
 ### Inbound (bridge -> EA)
 
 - `PING` — `{}` (or no payload at all), sent every `config.heartbeat.intervalMs` (default 3s, see
@@ -611,11 +637,60 @@ hardcoded.
 | `InpMtfProximityPips` | `25.0` | POI within this distance of mid price is flagged `near` |
 | `InpMtfBroadcastSeconds` | `300` | cadence floor for the periodic broadcast |
 | `InpMtfMinManualIntervalSeconds` | `5` | minimum gap between on-demand re-runs |
-| `InpMtfMaxSessionBars` | `600` | cap on entry-TF bars read for the session window |
+| `InpMtfMaxSessionBars` | `600` | cap on entry-TF bars read for the session window, and the VWAP day cap |
 
 The bar counts and their multipliers are calibrated together: widening `InpMtfMacroBars` without
 raising `InpMtfMacroCompressionAtrMult` silently flips every symbol to `EXPANSION`, because a
 longer window spans more ATRs by construction.
+
+### Indicator Confluence Layer
+
+A second, separate reading on the **entry timeframe only**, added on top of the structural map
+above. Where the corridors and POIs describe *where price is*, this describes *what the intraday
+indicators currently agree on* — and, when they agree, states a direction with an entry, a stop and
+two targets.
+
+Be clear about what that means: this is the one part of the structure map that **is** a suggested
+trade idea rather than a reference level, and it is presented that way in the app instead of being
+dressed up as neutral information. The safety property that matters is unchanged and is a
+code-level fact, not a promise in prose — it is computed nowhere near `OrderSend`, **no guard on
+either side of the bridge reads it**, and `structure_map_screen_test.dart` mechanically asserts the
+screen showing it exposes no control that could submit or pre-fill an order. It informs the
+trader's decision; it never takes one.
+
+| Reading | How it is derived |
+|---|---|
+| `vwap` + four band fields | Session VWAP anchored to the broker day start, from `tick_volume` (`real_volume` is 0 on most FX/CFD feeds), with ±1σ/±2σ bands from the session's own volume-weighted deviation. Includes the still-forming bar — unlike the corridor/EMA/StochRSI reads, which use closed bars only, because a VWAP that ignores the current bar is stale by design. |
+| `ema9`/`ema21`/`trendStatus` | `iMA` on the entry TF. `BULLISH_CROSSOVER`/`BEARISH_CROSSOVER` by which EMA leads; `COMPRESSION` when their gap is within `InpMtfEmaCompressionAtrMult` × entry ATR, so a flat market doesn't read as a weak trend. |
+| `stochK`/`stochD`/`stochZone` | Stochastic RSI(14,3,3), computed by hand — MT5 has no built-in. `iRSI`, min/max-normalized over the period window, then SMA-smoothed twice (%K, then %D). |
+| `directionalBias` + `confidence` | A three-way vote: price vs. VWAP (value), EMA order (trend), StochRSI turning out of an extreme (momentum). A direction needs **at least two votes for it and zero against** — so one dissenting indicator is enough to veto, while an abstention is not. `HIGH` when all three agree, `MEDIUM` on two. `COMPRESSION` and a mid-range StochRSI abstain rather than vote, since neither points anywhere. Anything else is `NEUTRAL`/`LOW`. |
+| `entryZone*`/`stopLoss`/`takeProfit1`/`takeProfit2` | ATR multiples off `entryAtr`, so levels scale with the instrument instead of assuming a pip size. The zone sits on the pullback side of mid price (below it for a bullish read, above for a bearish one) rather than straddling it — the plan is to wait for price, not to chase it. Sent as 0 — the repo's "unset" convention — whenever the bias is `NEUTRAL`/`UNKNOWN`. |
+
+There is deliberately **no CVD / volume-delta reading**. It was specified and dropped on purpose:
+MT5 exposes no bid/ask aggressor volume, so the only way to produce one is to infer it from tick
+volume and bar direction. That is a proxy, and labelling a proxy "order flow" on a screen the
+trader makes decisions from is exactly the fabrication the real-data-only rule forbids. Omitting it
+is the honest outcome, not an unfinished one.
+
+| Input | Default | Purpose |
+|---|---|---|
+| `InpMtfEmaFastPeriod` | `9` | fast EMA period |
+| `InpMtfEmaSlowPeriod` | `21` | slow EMA period |
+| `InpMtfEmaCompressionAtrMult` | `0.15` | EMA gap ≤ this × entry ATR ⇒ `COMPRESSION` |
+| `InpMtfVwapBandMult1` | `1.0` | inner VWAP band, in session σ |
+| `InpMtfVwapBandMult2` | `2.0` | outer VWAP band, in session σ |
+| `InpMtfStochRsiPeriod` | `14` | RSI period feeding the stochastic normalization |
+| `InpMtfStochKSmooth` | `3` | %K smoothing, SMA periods |
+| `InpMtfStochDSmooth` | `3` | %D smoothing, SMA of %K |
+| `InpMtfStochOverbought` | `80.0` | %K/%D at or above this ⇒ `OVERBOUGHT` |
+| `InpMtfStochOversold` | `20.0` | %K/%D at or below this ⇒ `OVERSOLD` |
+| `InpMtfSlAtrMult` | `1.5` | stop distance, entry-TF ATR multiples |
+| `InpMtfTpAtrMult` | `3.0` | first target, entry-TF ATR multiples (second is 2×) |
+| `InpMtfEntryZoneAtrMult` | `0.25` | entry-zone half-width, entry-TF ATR multiples |
+
+The indicator handles are lazily created and cached per symbol+timeframe(+period), the same way
+the ATR handles above are, so a re-run on a new symbol costs one allocation rather than one per
+evaluation.
 
 `InpMtfMaxSessionBars` matters once M1 is the entry timeframe — a 7-hour window is ~28 M15 bars but
 ~420 M1 bars.
