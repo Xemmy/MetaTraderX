@@ -63,6 +63,10 @@ void main() {
           child: PairAveragesSection(
             positions: positions,
             title: 'Average entry per pair',
+            // The Positions tab always threads the account currency in, so
+            // the harness does too -- otherwise these assertions would pin
+            // the no-currency fallback rather than what a trader sees.
+            currency: 'USD',
             onModifySide: onModifySide,
             onSetSymbolBreakevenClose: onSetSymbolBreakevenClose,
             symbolBreakevenCloseStatus: symbolBreakevenCloseStatus,

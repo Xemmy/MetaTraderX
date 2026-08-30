@@ -13,6 +13,7 @@ void main() {
         newLots: 0.10,
         activeRiskUsd: 120.0,
         newRiskUsd: 100.0,
+        currency: 'USD',
       )),
     );
 
@@ -32,6 +33,7 @@ void main() {
         newLots: 0.05,
         activeRiskUsd: 0,
         newRiskUsd: 0,
+        currency: 'USD',
       )),
     );
 
@@ -50,6 +52,7 @@ void main() {
         newLots: 0.05,
         activeRiskUsd: 0,
         newRiskUsd: 0,
+        currency: 'USD',
       )),
     );
 
@@ -64,6 +67,7 @@ void main() {
         newLots: 0.10,
         activeRiskUsd: 0,
         newRiskUsd: 50.0,
+        currency: 'USD',
         isDanger: true,
       )),
     );
