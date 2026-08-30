@@ -39,7 +39,7 @@ class SessionReminderPref {
 /// Per-session reminder toggles and lead times, in SharedPreferences.
 ///
 /// Device-local UI preference, not sensitive -- same storage reasoning as
-/// [WatchlistRepository] and the feature flags. Deliberately its own
+/// `WatchlistRepository` and the feature flags. Deliberately its own
 /// repository rather than an entry in `feature_flag_catalog.dart`: that
 /// catalog's read/write pair is typed against `FeatureFlags`, so a
 /// per-session record with two fields does not fit it.
