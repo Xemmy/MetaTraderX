@@ -1,8 +1,10 @@
 import 'package:android_app/core/market/market_session.dart';
 import 'package:android_app/core/notifications/session_reminder_scheduler.dart';
 import 'package:android_app/core/settings/session_prefs_repository.dart';
+import 'package:android_app/core/theme/app_colors.dart';
 import 'package:android_app/features/market/screens/market_sessions_screen.dart';
 import 'package:android_app/features/market/widgets/session_timeline_bar.dart';
+import 'package:android_app/widgets/status_pill.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -90,6 +92,65 @@ void main() {
     expect(topOf('Sydney'), lessThan(topOf('Tokyo')));
     expect(topOf('Tokyo'), lessThan(topOf('London')));
     expect(topOf('London'), lessThan(topOf('New York')));
+  });
+
+  testWidgets('every session row carries a status pill and a labelled track', (tester) async {
+    await tester.pumpWidget(screen());
+    await tester.pump();
+
+    // One pill per session in the table, plus the overlap card's own.
+    final pills = tester.widgetList<StatusPill>(find.byType(StatusPill)).toList();
+    expect(pills.length, greaterThanOrEqualTo(kMarketSessions.length));
+
+    // Read the label off the widget rather than through find.bySemanticsLabel,
+    // which walks the semantics tree and would need tester.ensureSemantics().
+    final labels = tester
+        .widgetList<SessionTimelineBar>(find.byType(SessionTimelineBar))
+        .map((b) => b.semanticsLabel)
+        .toList();
+    expect(labels, isNotEmpty);
+    for (final session in kMarketSessions) {
+      expect(
+        labels.any((l) => l != null && l.startsWith('${session.name} ')),
+        isTrue,
+        reason: '${session.name} track has no screen-reader label',
+      );
+    }
+  });
+
+  // The old layout spread the axis with MainAxisAlignment.spaceBetween under
+  // a fixed left inset, so the labels only approximately matched the hours
+  // beneath them.
+  testWidgets('renders an hour axis once for the whole table', (tester) async {
+    await tester.pumpWidget(screen());
+    await tester.pump();
+
+    expect(find.byType(SessionHourAxis), findsOneWidget);
+    for (final label in ['00', '06', '12', '18', '24']) {
+      expect(find.text(label), findsWidgets, reason: 'axis label $label missing');
+    }
+  });
+
+  // Rule 7 in docs/DESIGN_SYSTEM.md: check both themes. The screen's cyan
+  // accent is ~2:1 on the light theme's white surface, so the largest figure
+  // must not be painted with it.
+  testWidgets('the hero countdown is not painted in the accent colour', (tester) async {
+    await tester.pumpWidget(screen());
+    await tester.pump();
+
+    final heroes = tester
+        .widgetList<Text>(find.byType(Text))
+        .where((t) => t.style?.fontSize != null && t.style!.fontSize! >= 28)
+        .toList();
+    // Without this the loop below can pass by finding nothing at all.
+    expect(heroes, isNotEmpty, reason: 'no hero-sized figure found to check');
+    for (final hero in heroes) {
+      expect(
+        hero.style?.color,
+        isNot(AppColors.categoryCyan),
+        reason: 'hero figure uses the low-contrast accent colour',
+      );
+    }
   });
 
   testWidgets('shows the device timezone in the header', (tester) async {

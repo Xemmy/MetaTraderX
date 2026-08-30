@@ -296,9 +296,12 @@ void main() {
       // A proxy for "added a flag but forgot the catalogue entry" -- Dart has
       // no compile-time reflection over FeatureFlags' fields, so this pins
       // the count instead. Bumped from 12 to 13 when showNews (News feed,
-      // docs/NEWS_FEED_PLAN.md) was added, which is exactly the failure it
-      // exists to force.
-      expect(kFeatureFlagCatalog, hasLength(13));
+      // docs/NEWS_FEED_PLAN.md) was added, and from 13 to 14 for
+      // showMarketSessions -- which the Market Sessions card shipped without,
+      // making it a Dynamic Visibility Engine regression of exactly the kind
+      // docs/DESIGN_SYSTEM.md's rule 3 names. Both bumps are the failure this
+      // test exists to force.
+      expect(kFeatureFlagCatalog, hasLength(14));
     });
 
     test('every descriptor is bound to a distinct flag', () {

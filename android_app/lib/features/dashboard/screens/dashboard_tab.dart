@@ -52,6 +52,7 @@ class DashboardTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final accountCount = ref.watch(dashboardProvider.select((s) => s.accounts.length));
     final showAlerts = ref.watch(featureFlagsProvider.select((f) => f.showAlerts));
+    final showMarketSessions = ref.watch(featureFlagsProvider.select((f) => f.showMarketSessions));
 
     return SafeArea(
       child: ListView(
@@ -82,11 +83,13 @@ class DashboardTab extends ConsumerWidget {
             const _WorkingSetCard(),
             AppSpacing.gapMd,
             const _ExposureCard(),
-            AppSpacing.gapMd,
             // Market context rather than account state, so it sits after
             // the position/exposure cards and before what the EA is armed
             // to do unattended.
-            const MarketSessionsCard(),
+            if (showMarketSessions) ...[
+              AppSpacing.gapMd,
+              const MarketSessionsCard(),
+            ],
             AppSpacing.gapLg,
             const _AutomationCard(),
           ],

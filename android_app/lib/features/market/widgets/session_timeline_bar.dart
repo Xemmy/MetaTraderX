@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
 
 /// Where a session's window and the current moment sit on a 0-24h day, as
@@ -19,6 +20,8 @@ class SessionBarGeometry {
   final double end;
 
   double get width => (end - start).clamp(0.0, 1.0);
+
+  bool get isEmpty => width <= 0;
 }
 
 /// Fraction of the device-local day at [instant], where the day starts at
@@ -39,32 +42,47 @@ SessionBarGeometry barGeometry({
   );
 }
 
-/// A 24-hour track with the session's window filled in and a marker at the
-/// current moment.
+/// A 24-hour track with the session's window filled in, an optional
+/// [overlap] band drawn over it, and a marker at the current moment.
 ///
-/// Built from a `Stack` of `FractionallySizedBox`es rather than a
-/// `CustomPainter`, matching `widgets/charts/regime_timeline_bar.dart` --
-/// there is no curve or path here, only rectangles, and a painter would
-/// have to be handed every token colour as a constructor argument.
+/// Built from a `Stack` of positioned boxes rather than a `CustomPainter`,
+/// matching `widgets/charts/regime_timeline_bar.dart` -- there is no curve
+/// or path here, only rectangles, and a painter would have to be handed
+/// every token colour as a constructor argument.
 class SessionTimelineBar extends StatelessWidget {
   const SessionTimelineBar({
     super.key,
     required this.geometry,
     required this.nowFraction,
     required this.accent,
+    this.overlap,
+    this.semanticsLabel,
     this.height = 10,
   });
 
   final SessionBarGeometry geometry;
   final double nowFraction;
   final Color accent;
+
+  /// The London/New York overlap, when this row is one of those two. Drawn
+  /// at full accent strength over the window fill so the highest-volume
+  /// part of the day is visible on the row itself, not only in the card
+  /// below the table.
+  final SessionBarGeometry? overlap;
+
+  /// Screen-reader text. The bar is otherwise pure colour, which reads as
+  /// nothing at all.
+  final String? semanticsLabel;
+
   final double height;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     const markerWidth = AppStroke.emphasis * 2;
-    return SizedBox(
+    final band = overlap;
+
+    final bar = SizedBox(
       height: height,
       child: ClipRRect(
         borderRadius: AppRadius.pillShape,
@@ -80,13 +98,21 @@ class SessionTimelineBar extends StatelessWidget {
             return Stack(
               children: [
                 Positioned.fill(child: ColoredBox(color: tokens.surfaceRaised)),
-                if (geometry.width > 0)
+                if (!geometry.isEmpty)
                   Positioned(
                     left: geometry.start * trackWidth,
                     width: geometry.width * trackWidth,
                     top: 0,
                     bottom: 0,
-                    child: ColoredBox(color: accent.withValues(alpha: 0.55)),
+                    child: ColoredBox(color: accent.withValues(alpha: 0.45)),
+                  ),
+                if (band != null && !band.isEmpty)
+                  Positioned(
+                    left: band.start * trackWidth,
+                    width: band.width * trackWidth,
+                    top: 0,
+                    bottom: 0,
+                    child: ColoredBox(color: accent),
                   ),
                 // "Now" marker, drawn last so it stays readable on top of a
                 // filled window.
@@ -101,6 +127,58 @@ class SessionTimelineBar extends StatelessWidget {
             );
           },
         ),
+      ),
+    );
+
+    return semanticsLabel == null
+        ? bar
+        : Semantics(label: semanticsLabel, child: bar);
+  }
+}
+
+/// The shared 00/06/12/18/24 hour axis under a column of
+/// [SessionTimelineBar]s.
+///
+/// Labels sit at their true fraction of the day rather than being spread by
+/// `MainAxisAlignment.spaceBetween`, which only lands correctly for evenly
+/// spaced labels and silently lies the moment the set changes. End labels
+/// are pulled inside the track so "00" and "24" are not half clipped.
+class SessionHourAxis extends StatelessWidget {
+  const SessionHourAxis({super.key, this.hours = const [0, 6, 12, 18, 24]});
+
+  final List<int> hours;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final style = context.text.labelSmall?.copyWith(
+      color: tokens.textSecondary,
+      fontFeatures: AppTypography.numericFeatures,
+    );
+
+    return SizedBox(
+      height: 14,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          const labelWidth = 20.0;
+          return Stack(
+            children: [
+              for (final hour in hours)
+                Positioned(
+                  left: ((hour / 24) * width - labelWidth / 2)
+                      .clamp(0.0, (width - labelWidth).clamp(0.0, double.infinity)),
+                  width: labelWidth,
+                  top: 0,
+                  child: Text(
+                    hour.toString().padLeft(2, '0'),
+                    textAlign: TextAlign.center,
+                    style: style,
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }

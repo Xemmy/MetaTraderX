@@ -240,6 +240,22 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
     read: _readNetworkLatency,
     write: _writeNetworkLatency,
   ),
+  FeatureFlagDescriptor(
+    id: 'show_market_sessions',
+    title: 'Market Sessions',
+    subtitle: 'Show the Market Sessions card on the Dashboard, with session open/close times in '
+        'your own timezone and the London-New York overlap.',
+    section: SettingsSection.dashboard,
+    read: _readMarketSessions,
+    write: _writeMarketSessions,
+    infoExplanation:
+        'Session hours are fixed in each market\'s own local time, and Sydney, London and New York '
+        'change daylight saving on different dates -- so the times shift against your clock several '
+        'times a year even though your own timezone has not moved.',
+    infoExample:
+        'The London-New York overlap is four hours for most of the year, but five for about three '
+        'weeks each March, when the US has moved to daylight saving and Europe has not.',
+  ),
 
   // ---- Everywhere ----
   FeatureFlagDescriptor(
@@ -304,6 +320,9 @@ bool _readAlerts(FeatureFlags f) => f.showAlerts;
 bool _readNews(FeatureFlags f) => f.showNews;
 void _writeNews(FeatureFlagsNotifier n, bool v) => n.setShowNews(v);
 void _writeAlerts(FeatureFlagsNotifier n, bool v) => n.setShowAlerts(v);
+
+bool _readMarketSessions(FeatureFlags f) => f.showMarketSessions;
+void _writeMarketSessions(FeatureFlagsNotifier n, bool v) => n.setShowMarketSessions(v);
 
 bool _readNetworkLatency(FeatureFlags f) => f.showNetworkLatency;
 void _writeNetworkLatency(FeatureFlagsNotifier n, bool v) => n.setShowNetworkLatency(v);

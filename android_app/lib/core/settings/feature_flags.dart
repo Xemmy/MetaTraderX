@@ -18,6 +18,7 @@ class FeatureFlags {
     this.showProfitCycle = false,
     this.showAlerts = true,
     this.showNews = true,
+    this.showMarketSessions = true,
   });
 
   /// Execution tab: the Price <-> Points calculator card.
@@ -53,6 +54,13 @@ class FeatureFlags {
   /// traders who work purely from the chart -- the EA keeps broadcasting
   /// either way, since the reading costs nothing to receive.
   final bool showStructureMap;
+
+  /// Dashboard: the Market Sessions card and its screen. Off hides the entry
+  /// point for traders who do not work session-to-session -- any reminders
+  /// already armed keep firing, because they are OS alarms owned by
+  /// SessionReminderService, not by this card being on screen. Turn the
+  /// individual reminders off on the screen itself to stop them.
+  final bool showMarketSessions;
 
   /// Whether SL/TP inputs offer a pips box alongside the exact-price one.
   ///
@@ -107,6 +115,7 @@ class FeatureFlags {
     bool? showProfitCycle,
     bool? showAlerts,
     bool? showNews,
+    bool? showMarketSessions,
   }) {
     return FeatureFlags(
       showPricePointsCalc: showPricePointsCalc ?? this.showPricePointsCalc,
@@ -122,6 +131,7 @@ class FeatureFlags {
       showProfitCycle: showProfitCycle ?? this.showProfitCycle,
       showAlerts: showAlerts ?? this.showAlerts,
       showNews: showNews ?? this.showNews,
+      showMarketSessions: showMarketSessions ?? this.showMarketSessions,
     );
   }
 }

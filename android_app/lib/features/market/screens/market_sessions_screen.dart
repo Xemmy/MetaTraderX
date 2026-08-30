@@ -134,7 +134,7 @@ class _MarketSessionsScreenState extends ConsumerState<MarketSessionsScreen> {
               style: context.text.labelMedium?.copyWith(color: context.tokens.textSecondary),
             ),
             AppSpacing.gapSm,
-            _SessionTable(nowUtc: nowUtc, windows: windows),
+            _SessionTable(nowUtc: nowUtc, windows: windows, overlap: overlap),
             if (overlap != null) ...[
               AppSpacing.gapMd,
               _OverlapCard(nowUtc: nowUtc, overlap: overlap),
@@ -235,13 +235,14 @@ class _HeroCard extends StatelessWidget {
             style: context.text.bodyMedium?.copyWith(color: tokens.textSecondary),
           ),
           AppSpacing.gapXs,
-          Text(
-            value,
-            style: context.text.displaySmall?.copyWith(
-              color: AppColors.categoryCyan,
-              fontFeatures: AppTypography.numericFeatures,
-            ),
-          ),
+          // Plain displaySmall, not the accent colour. displaySmall already
+          // carries textPrimary and tabular figures, and it is what
+          // _EquityHero uses for the Dashboard's headline figure. The cyan
+          // this screen uses as its accent is #00BCD4, which lands at about
+          // 2:1 against the light theme's white surface -- fine for a pill
+          // or an icon sitting on a tinted fill, unreadable as the largest
+          // text on the screen (docs/DESIGN_SYSTEM.md rule 7).
+          Text(value, style: context.text.displaySmall),
           AppSpacing.gapSm,
           Text(
             openNow.isEmpty ? 'No session open right now' : 'Open now: ${openNow.join(', ')}',
@@ -255,55 +256,57 @@ class _HeroCard extends StatelessWidget {
 }
 
 class _SessionTable extends StatelessWidget {
-  const _SessionTable({required this.nowUtc, required this.windows});
+  const _SessionTable({
+    required this.nowUtc,
+    required this.windows,
+    required this.overlap,
+  });
 
   final DateTime nowUtc;
   final List<SessionWindow> windows;
+  final InstantRange? overlap;
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
     final localNow = nowUtc.toLocal();
     final dayStart = DateTime(localNow.year, localNow.month, localNow.day);
     final nowFraction = dayFraction(localNow, dayStart);
 
+    final overlapGeometry = overlap == null
+        ? null
+        : barGeometry(
+            openLocal: overlap!.startUtc.toLocal(),
+            closeLocal: overlap!.endUtc.toLocal(),
+            dayStart: dayStart,
+          );
+
     return AppCard(
       child: Column(
         children: [
-          for (final window in windows) ...[
+          for (var i = 0; i < windows.length; i++) ...[
+            if (i > 0) AppSpacing.gapMd,
             _SessionRow(
-              window: window,
+              window: windows[i],
               nowUtc: nowUtc,
               dayStart: dayStart,
               nowFraction: nowFraction,
+              // Only the two sessions that actually make up the overlap get
+              // the band; drawing it on Sydney or Tokyo would imply their
+              // hours have something to do with it.
+              overlap: _isOverlapSession(windows[i]) ? overlapGeometry : null,
             ),
-            AppSpacing.gapSm,
           ],
-          // Hour axis, so the bars above are readable as times rather than
-          // as abstract proportions. Inset by exactly the two label columns
-          // so "00" sits under the left edge of the tracks.
-          Padding(
-            padding: const EdgeInsets.only(
-              left: _SessionRow.nameColumnWidth + _SessionRow.rangeColumnWidth,
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                for (final label in ['00', '06', '12', '18', '24'])
-                  Text(
-                    label,
-                    style: context.text.labelSmall?.copyWith(
-                      color: tokens.textSecondary,
-                      fontFeatures: AppTypography.numericFeatures,
-                    ),
-                  ),
-              ],
-            ),
-          ),
+          AppSpacing.gapSm,
+          // One axis for the whole column, full width because the tracks are
+          // now full width too.
+          const SessionHourAxis(),
         ],
       ),
     );
   }
+
+  static bool _isOverlapSession(SessionWindow w) =>
+      w.session.id == kOverlapFirstSessionId || w.session.id == kOverlapSecondSessionId;
 }
 
 class _SessionRow extends StatelessWidget {
@@ -312,70 +315,68 @@ class _SessionRow extends StatelessWidget {
     required this.nowUtc,
     required this.dayStart,
     required this.nowFraction,
+    this.overlap,
   });
 
   final SessionWindow window;
   final DateTime nowUtc;
   final DateTime dayStart;
   final double nowFraction;
-
-  /// Fixed label columns so every row's track starts at the same x and the
-  /// hour axis under them lines up. Referenced by [_SessionTable]'s axis
-  /// padding rather than duplicated as a literal there.
-  static const double nameColumnWidth = 76;
-  static const double rangeColumnWidth = 96;
+  final SessionBarGeometry? overlap;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final open = window.isOpenAt(nowUtc);
+    final accent = open ? tokens.positive : AppColors.categoryCyan;
+    final range = '${localHhmm(window.openUtc)}–${localHhmm(window.closeUtc)}';
     final geometry = barGeometry(
       openLocal: window.openUtc.toLocal(),
       closeLocal: window.closeUtc.toLocal(),
       dayStart: dayStart,
     );
 
-    return Row(
+    // While a session is open, the number the trader actually wants is how
+    // much of it is left -- not that it is open, which the pill colour
+    // already says.
+    final status = open
+        ? 'Closes in ${formatCountdown(window.closeUtc.difference(nowUtc))}'
+        : 'Closed';
+
+    // Two lines instead of three fixed-width columns. The old layout pinned
+    // the name and time columns at 76px and 96px, which clipped at large
+    // system text scales and left the track cramped on a narrow phone.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(
-          width: nameColumnWidth,
-          child: Row(
-            children: [
-              Container(
-                width: AppSpacing.sm,
-                height: AppSpacing.sm,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: open ? tokens.positive : tokens.textSecondary,
-                ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                window.session.name,
+                overflow: TextOverflow.ellipsis,
+                style: context.text.titleSmall,
               ),
-              const SizedBox(width: AppSpacing.xs),
-              Expanded(
-                child: Text(
-                  window.session.name,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.text.titleSmall,
-                ),
-              ),
-            ],
-          ),
-        ),
-        SizedBox(
-          width: rangeColumnWidth,
-          child: Text(
-            '${localHhmm(window.openUtc)}–${localHhmm(window.closeUtc)}',
-            style: context.text.bodySmall?.copyWith(
-              color: tokens.textSecondary,
-              fontFeatures: AppTypography.numericFeatures,
             ),
-          ),
+            const SizedBox(width: AppSpacing.sm),
+            Text(
+              range,
+              style: context.text.bodySmall?.copyWith(
+                color: tokens.textSecondary,
+                fontFeatures: AppTypography.numericFeatures,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            StatusPill(label: status, accent: accent),
+          ],
         ),
-        Expanded(
-          child: SessionTimelineBar(
-            geometry: geometry,
-            nowFraction: nowFraction,
-            accent: open ? tokens.positive : AppColors.categoryCyan,
-          ),
+        AppSpacing.gapXs,
+        SessionTimelineBar(
+          geometry: geometry,
+          nowFraction: nowFraction,
+          accent: accent,
+          overlap: overlap,
+          semanticsLabel: '${window.session.name} $range, $status',
         ),
       ],
     );
