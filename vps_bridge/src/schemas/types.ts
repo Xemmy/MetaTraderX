@@ -1488,9 +1488,11 @@ export interface EaConfigPayload {
   /** How many rescues are running, so the app can say what a change won't affect. */
   activeRescues: number;
   /**
-   * Always false today: overrides live in RAM and an EA restart or recompile
-   * reverts to the Inputs dialog. Carried explicitly so the app states the
-   * EA's fact rather than assuming it.
+   * True: overrides are persisted EA-side to a JSON file and restored
+   * automatically on an EA restart or recompile, rather than reverting to
+   * the Inputs dialog. Carried explicitly so the app states the EA's fact
+   * rather than assuming it -- an older EA build that predates persistence
+   * would still send false here.
    */
   persisted: boolean;
   /** Echoed only when answering a SET_EA_CONFIG, so the app can settle that specific write. */

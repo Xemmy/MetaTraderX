@@ -174,7 +174,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "2.10"
+#property version   "2.11"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
@@ -922,6 +922,14 @@ int OnInit()
 
    // And for the Grid Breakeven Lock (StrategyXGrid.mqh).
    GridBreakevenInitConfig();
+
+   // Restore any SET_EA_CONFIG overrides persisted before this restart
+   // (RescueHedge.mqh), overwriting the Inputs-seeded globals just set above.
+   // Deliberately before g_globalBE.Init() below, so a restored
+   // globalBreakeven.thresholdMoney takes effect immediately rather than
+   // waiting for the next SET_EA_CONFIG.
+   if(!IsTesterMode())
+      RestoreEaConfigState();
 
    // Restore any grid ladder/cycle state persisted before this restart
    // (StrategyXGrid.mqh), reconciled against whatever grid-magic

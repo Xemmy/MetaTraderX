@@ -1378,14 +1378,19 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   not. All are still *reported* by `EA_CONFIG`, so the app shows the complete effective config
   rather than only the parts it can change.
 
-  **Overrides are not persisted.** An EA restart or recompile reverts to the Inputs dialog. That
-  matches how `OnInit` already treats a restart as a deliberate reset of `g_emergencyHalt`/
-  `g_peakEquity`, and it keeps the Inputs dialog honest -- a `GlobalVariable` override would survive
-  a restart while being invisible in the terminal, so someone reading `15.0` in Inputs would be
-  running `40.0`. `EA_CONFIG` carries `persisted: false` so the app states this rather than assumes
-  it, and reports `seed` (the OnInit-clamped input) beside `effective` so an override is visible as
-  an override. It is sent on the connect handshake and after every accepted write, echoing the
-  write's `requestId` -- the app settles a change on that confirmation, never optimistically.
+  **Overrides are persisted** to a small JSON file per (account, magic base) --
+  `EaConfigStateFilename()` in `RescueHedge.mqh`, the same one-file-per-EA-instance scheme
+  `StrategyXGrid.mqh`'s grid-state snapshot uses. `PersistEaConfigState()` writes it after every
+  accepted write; `RestoreEaConfigState()` reads it back in `OnInit`, so an EA restart or recompile
+  comes back running what was last set rather than reverting to the Inputs dialog. This does mean
+  the Inputs dialog can disagree with what is actually running -- someone reading `15.0` there while
+  `40.0` executes. The mitigation is to never let that be silent: `RestoreEaConfigState()` diffs every
+  restored field against the Inputs-clamped seed and, wherever any differ, both `Print`s a WARNING
+  line per field and raises a standing chart `Comment()` banner naming the count. `EA_CONFIG` carries
+  `persisted: true` accordingly, and reports `seed` (the OnInit-clamped input) beside `effective` so
+  an override -- restored or freshly written -- is visible as one. It is sent on the connect handshake
+  and after every accepted write, echoing the write's `requestId` -- the app settles a change on that
+  confirmation, never optimistically.
 
   `SET_EA_CONFIG` carries five sibling groups: `rescue` (above), `killSwitch`
   (`maxDrawdownPercent`, `preferHedgeOnTrip`), `gridBreakeven`, `basketScope` and `globalBreakeven`

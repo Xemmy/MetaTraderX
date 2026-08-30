@@ -481,9 +481,12 @@ Defined as JSON Schema (draft-07) in `src/schemas/`, validated with Ajv:
     Hedge configuration, so a change no longer means MetaEditor and a recompile.
 
     It does not set an MQL5 `input` — those are read-only at runtime. The EA seeds a mutable global
-    from each input at startup and reads the global thereafter, so an override lasts until the EA
-    restarts or is recompiled, at which point MT5's Inputs dialog takes over again. The answering
-    `EA_CONFIG` reports `persisted: false` to say so, and `seed` beside `effective` so an override
+    from each input at startup and reads the global thereafter. An override is also persisted EA-side
+    to a small JSON file and restored automatically the next time the EA starts, so it survives a
+    restart or recompile instead of reverting to the Inputs dialog — which can leave that dialog
+    disagreeing with what is actually running, so the EA diffs the restored values against it at
+    startup and logs plus raises an on-chart warning for every field that disagrees. The answering
+    `EA_CONFIG` reports `persisted: true` to say so, and `seed` beside `effective` so an override
     is visible as an override rather than as the EA's own default.
 
     Note what the schema deliberately **cannot express**, same technique as `RESCUE_HEDGE` above:

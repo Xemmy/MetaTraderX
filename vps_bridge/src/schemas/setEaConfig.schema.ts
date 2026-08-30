@@ -5,10 +5,15 @@
  * input. The EA seeds a mutable global from each input in OnInit and reads
  * the global everywhere after that -- the same arrangement
  * `g_maxDrawdownPercent` already uses for the equity kill-switch ceiling
- * (BridgeEA.mq5). Overrides therefore last until the EA restarts or is
- * recompiled, at which point MT5's Inputs dialog takes over again. EA_CONFIG
- * reports `persisted: false` so the app states that as the EA's fact rather
- * than assuming it.
+ * (BridgeEA.mq5). Overrides are persisted EA-side to a small JSON file per
+ * (account, magic base) and restored automatically in OnInit, so they
+ * survive an EA restart or recompile instead of reverting to MT5's Inputs
+ * dialog. That can leave the Inputs dialog disagreeing with what is
+ * actually running; the EA never lets that be silent -- it diffs the
+ * restored values against the Inputs-clamped seed at startup and both logs
+ * and raises an on-chart warning naming every field that disagrees.
+ * EA_CONFIG reports `persisted: true` so the app states that as the EA's
+ * fact rather than assuming it.
  *
  * Every field is optional: a partial update is the normal case, and an
  * omitted field is left exactly as it was. Every value is RE-CLAMPED EA-side

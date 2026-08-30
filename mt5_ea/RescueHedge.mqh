@@ -247,13 +247,27 @@ input bool   InpRescueAdoptOwnTranche   = false;   // allow rescuing this EA's O
 //|    all: tightening an abort CLOSES BOTH LEGS, which must never be  |
 //|    a side effect of editing a settings field.                      |
 //|                                                                    |
-//| Overrides are NOT persisted. An EA restart or recompile reverts to |
-//| the Inputs dialog. That matches how OnInit already treats a        |
-//| restart as a deliberate reset of g_emergencyHalt/g_peakEquity, and |
-//| it keeps MT5's Inputs dialog honest: a GlobalVariable override      |
-//| would survive a restart while being invisible in the terminal, so  |
-//| someone reading 15.0 in Inputs would be running 40.0. EA_CONFIG    |
-//| reports persisted:false so the app states this rather than assumes.|
+//| Overrides ARE PERSISTED, to a small JSON file per (account, magic  |
+//| base) -- EaConfigStateFilename() below, the same one-file-per-EA-  |
+//| instance scheme StrategyXGrid.mqh's grid ladder/cycle snapshot     |
+//| already uses. PersistEaConfigState() writes it after every         |
+//| accepted SET_EA_CONFIG; RestoreEaConfigState() reads it back in    |
+//| OnInit, after the Inputs-seeded globals above are set and before   |
+//| the connect handshake, so a recompile or a VPS restart comes back  |
+//| running what the trader last set rather than silently reverting.  |
+//|                                                                    |
+//| This DOES mean MT5's Inputs dialog can disagree with what is       |
+//| actually running -- reading 15.0 there while 40.0 executes -- the  |
+//| exact mismatch persistence was originally withheld to avoid. The   |
+//| mitigation is to never let that be silent: RestoreEaConfigState()  |
+//| diffs every restored field against the Inputs-clamped seed and,    |
+//| whenever any differ, both Prints a WARNING line per field and      |
+//| raises a standing Comment() banner on the chart naming the count,  |
+//| so a trader looking at either the log or the chart sees it without |
+//| having to already suspect it. EA_CONFIG's `effective` vs `seed`     |
+//| split already exists for exactly this -- the app's "overridden"    |
+//| flag now also means "and it will still be overridden after the EA  |
+//| restarts". EA_CONFIG reports persisted:true accordingly.           |
 //+------------------------------------------------------------------+
 
 // Hard bounds. NOT inputs -- see above.
@@ -2183,7 +2197,7 @@ void SendEaConfig(const string requestId, const string notes)
       "\"basketScope\":%s,"
       "\"globalBreakeven\":%s,"
       "\"symbolBreakevenDefaults\":%s,"
-      "\"activeRescues\":%d,\"persisted\":false%s%s,\"timestamp\":%d}",
+      "\"activeRescues\":%d,\"persisted\":true%s%s,\"timestamp\":%d}",
       BuildEaRescueConfigJson(false), BuildEaRescueConfigJson(true), settable, bounds,
       killSwitchJson,
       gridBreakevenJson,
@@ -2346,6 +2360,8 @@ void HandleSetEaConfig(const string &payloadJson)
 
    if(!haveRescue)
    {
+      if(!IsTesterMode())
+         PersistEaConfigState();
       SendEaConfig(requestId, notes);
       return;
    }
@@ -2462,13 +2478,267 @@ void HandleSetEaConfig(const string &payloadJson)
    }
 
    PrintFormat("BridgeEA: SET_EA_CONFIG applied - concurrent %d, ratio %.2f, slFallback %.2f, harvest %.2f, "
-               "rehedge %.2f, cycles %d, hedges %d, abort %.2f (%d rescue(s) running, overrides revert on restart)%s",
+               "rehedge %.2f, cycles %d, hedges %d, abort %.2f (%d rescue(s) running, overrides persisted to disk)%s",
                g_rescueMaxConcurrent, g_rescueDefaultHedgeRatio, g_rescueDefaultHedgeSlDistance,
                g_rescueDefaultHarvest, g_rescueRehedgeUsd, g_rescueMaxCyclesCeiling,
                g_rescueMaxHedgesCeiling, g_rescueMaxLossMoney, CountActiveRescues(),
                StringLen(notes) > 0 ? StringFormat(" [%s]", notes) : "");
 
+   if(!IsTesterMode())
+      PersistEaConfigState();
    SendEaConfig(requestId, notes);
+}
+
+//+------------------------------------------------------------------+
+//| EA_CONFIG PERSISTENCE                                              |
+//|                                                                    |
+//| One small JSON file per (account, magic base) -- the same          |
+//| ownership boundary StrategyXGrid.mqh's GridStateFilename() uses,   |
+//| so multiple terminals/EAs on one machine never clobber each        |
+//| other's snapshot. PersistEaConfigState() writes it after every     |
+//| accepted SET_EA_CONFIG (both call sites above); RestoreEaConfigState|
+//| reads it back once in OnInit. See this file's header comment for   |
+//| the Inputs-dialog-honesty tradeoff this trades into, and how the   |
+//| diff-and-warn below answers it.                                    |
+//+------------------------------------------------------------------+
+const int kEaConfigStateSchemaVersion = 1;
+
+string EaConfigStateFilename()
+{
+   return StringFormat("MTX_EaConfig_%s_%d.json",
+                        IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN)),
+                        InpMagicBase);
+}
+
+string BuildEaConfigStateJson()
+{
+   return StringFormat(
+      "{\"schemaVersion\":%d,"
+      "\"rescue\":{\"maxConcurrent\":%d,\"defaultHedgeRatio\":%s,\"defaultHedgeSlDistance\":%s,"
+      "\"defaultHarvest\":%s,\"defaultHarvestGiveBackPct\":%s,\"defaultDeleverage\":%s,"
+      "\"defaultDeleverageReinvestPct\":%s,\"rehedgeUsd\":%s,\"maxCyclesCeiling\":%d,"
+      "\"maxHedgesCeiling\":%d,\"maxLossMoney\":%s},"
+      "\"killSwitch\":{\"maxDrawdownPercent\":%s,\"preferHedgeOnTrip\":%s},"
+      "\"gridBreakeven\":{\"enabled\":%s,\"triggerPoints\":%s,\"triggerMoney\":%s},"
+      "\"basketScope\":{\"includeManual\":%s,\"includeForeign\":%s},"
+      "\"globalBreakeven\":{\"thresholdMoney\":%s}}",
+      kEaConfigStateSchemaVersion,
+      g_rescueMaxConcurrent, DoubleToString(g_rescueDefaultHedgeRatio, 8),
+      DoubleToString(g_rescueDefaultHedgeSlDistance, 8),
+      DoubleToString(g_rescueDefaultHarvest, 8), DoubleToString(g_rescueHarvestGiveBackPct, 8),
+      g_rescueDeleverageDefault ? "true" : "false",
+      DoubleToString(g_rescueDeleverageReinvestPct, 8), DoubleToString(g_rescueRehedgeUsd, 8),
+      g_rescueMaxCyclesCeiling, g_rescueMaxHedgesCeiling, DoubleToString(g_rescueMaxLossMoney, 8),
+      DoubleToString(g_maxDrawdownPercent, 8), g_killSwitchPreferHedge ? "true" : "false",
+      g_gridBEEnabled ? "true" : "false", DoubleToString(g_gridBETriggerPoints, 8),
+      DoubleToString(g_gridBETriggerMoney, 8),
+      g_manageManualPositions ? "true" : "false", g_manageForeignPositions ? "true" : "false",
+      DoubleToString(g_globalBEThresholdMoney, 8));
+}
+
+// Called after every accepted SET_EA_CONFIG, so the file on disk always
+// matches whatever EA_CONFIG last confirmed to the app.
+void PersistEaConfigState()
+{
+   string filename = EaConfigStateFilename();
+   int handle = FileOpen(filename, FILE_WRITE | FILE_TXT | FILE_ANSI, 0, CP_UTF8);
+   if(handle == INVALID_HANDLE)
+   {
+      PrintFormat("BridgeEA: WARNING - could not open %s for writing EA_CONFIG state (error %d)", filename, GetLastError());
+      return;
+   }
+   FileWriteString(handle, BuildEaConfigStateJson());
+   FileClose(handle);
+}
+
+// Accumulates one "label effective (Inputs seed); " note per field that
+// disagrees, and bumps count -- the same shape HandleSetEaConfig's `notes`
+// clamp-reporting already uses, reused here for restore-vs-Inputs diffs.
+void EaConfigNoteDiffD(string &diffs, int &count, string label, double effective, double seed)
+{
+   if(effective == seed)
+      return;
+   diffs += StringFormat("%s %s (Inputs %s); ", label, DoubleToString(effective, 4), DoubleToString(seed, 4));
+   count++;
+}
+
+void EaConfigNoteDiffI(string &diffs, int &count, string label, int effective, int seed)
+{
+   if(effective == seed)
+      return;
+   diffs += StringFormat("%s %d (Inputs %d); ", label, effective, seed);
+   count++;
+}
+
+void EaConfigNoteDiffB(string &diffs, int &count, string label, bool effective, bool seed)
+{
+   if(effective == seed)
+      return;
+   diffs += StringFormat("%s %s (Inputs %s); ", label, effective ? "true" : "false", seed ? "true" : "false");
+   count++;
+}
+
+//+------------------------------------------------------------------+
+//| Called once from OnInit, AFTER RescueInitConfig()/                |
+//| GridBreakevenInitConfig() and the killSwitch/basketScope/          |
+//| globalBreakeven seeding in BridgeEA.mq5 have all run -- so every   |
+//| g_*Seed already holds the Inputs-clamped value this compares       |
+//| against, and BEFORE g_globalBE.Init() reads g_globalBEThresholdMoney|
+//| so a restored threshold takes effect immediately rather than on    |
+//| the next SET_EA_CONFIG.                                            |
+//|                                                                    |
+//| Applies the SAME clamps HandleSetEaConfig uses for every field,    |
+//| because a snapshot written by an older, less strict build (or      |
+//| hand-edited on disk) is exactly as untrusted as a value arriving   |
+//| fresh over the wire.                                               |
+//+------------------------------------------------------------------+
+void RestoreEaConfigState()
+{
+   string filename = EaConfigStateFilename();
+   if(!FileIsExist(filename))
+   {
+      Print("BridgeEA: no EA_CONFIG snapshot found - running with Inputs-seeded defaults");
+      return;
+   }
+
+   string json = ReadWholeFile(filename);
+   if(StringLen(json) == 0)
+   {
+      PrintFormat("BridgeEA: WARNING - EA_CONFIG snapshot %s is empty or unreadable; running with Inputs-seeded defaults", filename);
+      return;
+   }
+
+   string rescueJson = "", killSwitchJson = "", gridBreakevenJson = "", basketScopeJson = "", globalBreakevenJson = "";
+   bool haveRescue          = JsonExtractObject(json, "rescue", rescueJson);
+   bool haveKillSwitch      = JsonExtractObject(json, "killSwitch", killSwitchJson);
+   bool haveGridBreakeven   = JsonExtractObject(json, "gridBreakeven", gridBreakevenJson);
+   bool haveBasketScope     = JsonExtractObject(json, "basketScope", basketScopeJson);
+   bool haveGlobalBreakeven = JsonExtractObject(json, "globalBreakeven", globalBreakevenJson);
+   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven)
+   {
+      PrintFormat("BridgeEA: WARNING - EA_CONFIG snapshot %s has no readable group; running with Inputs-seeded defaults", filename);
+      return;
+   }
+
+   if(haveRescue)
+   {
+      double v = 0;
+      if(JsonExtractNumber(rescueJson, "maxConcurrent", v))
+         g_rescueMaxConcurrent = RescueClampI((int)MathRound(v), kRescueMinConcurrent, kRescueMaxConcurrentCap);
+      if(JsonExtractNumber(rescueJson, "defaultHedgeRatio", v))
+         g_rescueDefaultHedgeRatio = RescueClampD(v, kRescueMinHedgeRatio, kRescueMaxHedgeRatio);
+      if(JsonExtractNumber(rescueJson, "defaultHedgeSlDistance", v))
+         g_rescueDefaultHedgeSlDistance = RescueClampD(v, kRescueMinHedgeSlDistance, kRescueMaxHedgeSlDistance);
+      if(JsonExtractNumber(rescueJson, "defaultHarvest", v))
+         g_rescueDefaultHarvest = RescueClampD(v, kRescueMinHarvest, kRescueMaxHarvest);
+      if(JsonExtractNumber(rescueJson, "defaultHarvestGiveBackPct", v))
+         g_rescueHarvestGiveBackPct = RescueClampD(v, kRescueMinGiveBackPct, kRescueMaxGiveBackPct);
+      bool b = false;
+      if(JsonExtractBool(rescueJson, "defaultDeleverage", b))
+         g_rescueDeleverageDefault = b;
+      if(JsonExtractNumber(rescueJson, "defaultDeleverageReinvestPct", v))
+         g_rescueDeleverageReinvestPct = RescueClampD(v, kRescueMinReinvestPct, kRescueMaxReinvestPct);
+      if(JsonExtractNumber(rescueJson, "rehedgeUsd", v))
+         g_rescueRehedgeUsd = RescueClampD(v, kRescueMinRehedgeUsd, kRescueMaxRehedgeUsd);
+      if(JsonExtractNumber(rescueJson, "maxCyclesCeiling", v))
+         g_rescueMaxCyclesCeiling = RescueClampI((int)MathRound(v), kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap);
+      if(JsonExtractNumber(rescueJson, "maxHedgesCeiling", v))
+         g_rescueMaxHedgesCeiling = RescueClampI((int)MathRound(v), kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap);
+      if(JsonExtractNumber(rescueJson, "maxLossMoney", v))
+         g_rescueMaxLossMoney = RescueClampD(v, kRescueMinLossMoney, kRescueMaxLossMoney);
+   }
+
+   if(haveKillSwitch)
+   {
+      double v = 0;
+      // Same 0-special-case as OnInit/HandleSetEaConfig: 0 disables the
+      // kill-switch and passes through untouched.
+      if(JsonExtractNumber(killSwitchJson, "maxDrawdownPercent", v))
+      {
+         double c = v;
+         if(c != 0.0)
+         {
+            if(c < kMinDrawdownPercent) c = kMinDrawdownPercent;
+            if(c > kMaxDrawdownPercentCeiling) c = kMaxDrawdownPercentCeiling;
+         }
+         g_maxDrawdownPercent = c;
+      }
+      bool b = false;
+      if(JsonExtractBool(killSwitchJson, "preferHedgeOnTrip", b))
+         g_killSwitchPreferHedge = b;
+   }
+
+   if(haveGridBreakeven)
+   {
+      bool b = false;
+      if(JsonExtractBool(gridBreakevenJson, "enabled", b))
+         g_gridBEEnabled = b;
+      double v = 0;
+      if(JsonExtractNumber(gridBreakevenJson, "triggerPoints", v))
+         g_gridBETriggerPoints = GridBEClamp(v, kGridBEMinTrigger, kGridBEMaxTriggerPoints);
+      if(JsonExtractNumber(gridBreakevenJson, "triggerMoney", v))
+         g_gridBETriggerMoney = GridBEClamp(v, kGridBEMinTrigger, kGridBEMaxTriggerMoney);
+   }
+
+   if(haveBasketScope)
+   {
+      bool b = false;
+      if(JsonExtractBool(basketScopeJson, "includeManual", b))
+         g_manageManualPositions = b;
+      if(JsonExtractBool(basketScopeJson, "includeForeign", b))
+         g_manageForeignPositions = b;
+      // Same dependency OnInit and HandleSetEaConfig both enforce: the wider
+      // scope is never reachable without the narrower one also being on.
+      if(g_manageForeignPositions && !g_manageManualPositions)
+         g_manageForeignPositions = false;
+   }
+
+   if(haveGlobalBreakeven)
+   {
+      double v = 0;
+      if(JsonExtractNumber(globalBreakevenJson, "thresholdMoney", v))
+      {
+         double c = v;
+         if(c < kGlobalBEMinThreshold) c = kGlobalBEMinThreshold;
+         if(c > kGlobalBEMaxThreshold) c = kGlobalBEMaxThreshold;
+         g_globalBEThresholdMoney = c;
+      }
+   }
+
+   // Diff every restored field against the Inputs-clamped seed and say so
+   // loudly wherever they disagree -- see this file's header comment.
+   string diffs = "";
+   int overrideCount = 0;
+   EaConfigNoteDiffI(diffs, overrideCount, "rescue.maxConcurrent", g_rescueMaxConcurrent, g_rescueSeedMaxConcurrent);
+   EaConfigNoteDiffD(diffs, overrideCount, "rescue.defaultHedgeRatio", g_rescueDefaultHedgeRatio, g_rescueSeedDefaultHedgeRatio);
+   EaConfigNoteDiffD(diffs, overrideCount, "rescue.defaultHedgeSlDistance", g_rescueDefaultHedgeSlDistance, g_rescueSeedDefaultHedgeSlDistance);
+   EaConfigNoteDiffD(diffs, overrideCount, "rescue.defaultHarvest", g_rescueDefaultHarvest, g_rescueSeedDefaultHarvest);
+   EaConfigNoteDiffD(diffs, overrideCount, "rescue.defaultHarvestGiveBackPct", g_rescueHarvestGiveBackPct, g_rescueSeedHarvestGiveBackPct);
+   EaConfigNoteDiffB(diffs, overrideCount, "rescue.defaultDeleverage", g_rescueDeleverageDefault, g_rescueSeedDeleverageDefault);
+   EaConfigNoteDiffD(diffs, overrideCount, "rescue.defaultDeleverageReinvestPct", g_rescueDeleverageReinvestPct, g_rescueSeedDeleverageReinvestPct);
+   EaConfigNoteDiffD(diffs, overrideCount, "rescue.rehedgeUsd", g_rescueRehedgeUsd, g_rescueSeedRehedgeUsd);
+   EaConfigNoteDiffI(diffs, overrideCount, "rescue.maxCyclesCeiling", g_rescueMaxCyclesCeiling, g_rescueSeedMaxCyclesCeiling);
+   EaConfigNoteDiffI(diffs, overrideCount, "rescue.maxHedgesCeiling", g_rescueMaxHedgesCeiling, g_rescueSeedMaxHedgesCeiling);
+   EaConfigNoteDiffD(diffs, overrideCount, "rescue.maxLossMoney", g_rescueMaxLossMoney, g_rescueSeedMaxLossMoney);
+   EaConfigNoteDiffD(diffs, overrideCount, "killSwitch.maxDrawdownPercent", g_maxDrawdownPercent, g_maxDrawdownPercentSeed);
+   EaConfigNoteDiffB(diffs, overrideCount, "killSwitch.preferHedgeOnTrip", g_killSwitchPreferHedge, g_killSwitchPreferHedgeSeed);
+   EaConfigNoteDiffB(diffs, overrideCount, "gridBreakeven.enabled", g_gridBEEnabled, g_gridBESeedEnabled);
+   EaConfigNoteDiffD(diffs, overrideCount, "gridBreakeven.triggerPoints", g_gridBETriggerPoints, g_gridBESeedTriggerPoints);
+   EaConfigNoteDiffD(diffs, overrideCount, "gridBreakeven.triggerMoney", g_gridBETriggerMoney, g_gridBESeedTriggerMoney);
+   EaConfigNoteDiffB(diffs, overrideCount, "basketScope.includeManual", g_manageManualPositions, g_manageManualPositionsSeed);
+   EaConfigNoteDiffB(diffs, overrideCount, "basketScope.includeForeign", g_manageForeignPositions, g_manageForeignPositionsSeed);
+   EaConfigNoteDiffD(diffs, overrideCount, "globalBreakeven.thresholdMoney", g_globalBEThresholdMoney, g_globalBEThresholdMoneySeed);
+
+   if(overrideCount > 0)
+   {
+      PrintFormat("BridgeEA: WARNING - EA_CONFIG snapshot restored %d override(s) that MT5's Inputs dialog does NOT reflect: %s"
+                  "Use the app's EA Tuning screen (or delete %s) to change what is actually running.",
+                  overrideCount, diffs, filename);
+      Comment(StringFormat("EA_CONFIG restored %d override(s) from a previous session -- Inputs dialog does NOT reflect what is running. See Experts log.",
+                            overrideCount));
+   }
+   else
+      Print("BridgeEA: EA_CONFIG snapshot restored - matches Inputs-seeded defaults, nothing overridden");
 }
 
 void HandleRescueHedge(const string &payloadJson)

@@ -445,8 +445,10 @@ class EaConfigPayload {
   /// How many rescues are running, so the UI can say what a change won't affect.
   final int activeRescues;
 
-  /// False today: overrides live in the EA's RAM and a restart reverts to
-  /// the Inputs dialog. Carried explicitly so the UI states the EA's fact.
+  /// True: overrides are persisted EA-side to disk and restored
+  /// automatically on a restart or recompile, rather than reverting to the
+  /// Inputs dialog. Carried explicitly so the UI states the EA's fact --
+  /// an EA build older than persistence still reports false here.
   final bool persisted;
 
   /// Echoed only when answering a SET_EA_CONFIG, so a pending write settles
