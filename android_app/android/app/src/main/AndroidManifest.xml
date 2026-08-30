@@ -14,8 +14,13 @@
 
     <!-- Market session reminders (core/notifications/session_reminder_scheduler.dart).
          These back real AlarmManager alarms, which is what lets a session
-         reminder arrive with the app fully closed -- unlike the price/trend
+         reminder arrive with the app fully closed, unlike the price/trend
          alerts, which only evaluate while the app is running.
+
+         (Note for future edits: XML comments cannot contain a double
+         hyphen, so the prose dash this repo uses elsewhere must not appear
+         in this file. Getting it wrong fails the manifest merger with a
+         bare "Error parsing", which does not name the real cause.)
 
          SCHEDULE_EXACT_ALARM, not USE_EXACT_ALARM: the latter is reserved by
          Play policy for apps whose core purpose is alarms or calendars, which
