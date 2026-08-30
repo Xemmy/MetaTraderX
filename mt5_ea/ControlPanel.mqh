@@ -29,11 +29,13 @@
 // no live bridge process to control during a backtest anyway.
 //+------------------------------------------------------------------+
 
-#define CP_PREFIX          "MTX_CP_"
-#define CP_CONTROL_FILE    "MTX_BridgeControl.json"
-#define CP_STATUS_FILE     "MTX_BridgeStatus.json"
+#define CP_PREFIX             "MTX_CP_"
+#define CP_CONTROL_FILE       "MTX_BridgeControl.json"
+#define CP_STATUS_FILE        "MTX_BridgeStatus.json"
+#define CP_SUPERVISOR_GRACE_MS 15000 // how long to keep showing "unknown" before assuming the supervisor isn't running
 
 string g_cpLastStatusLabel = "";
+ulong  g_cpInitTick = 0;
 
 //--- one on-chart button --------------------------------------------
 void CpCreateButton(string name, int x, int y, int w, int h, string text, color bg)
@@ -82,6 +84,7 @@ void InitControlPanel()
    y += h + gap;
    CpCreateStatusLabel(x + 2, y + 4, w, 18);
    g_cpLastStatusLabel = "";
+   g_cpInitTick = GetTickCount64();
    ChartRedraw(0);
 }
 
@@ -141,7 +144,30 @@ void HandleControlPanelClick(const string sparam)
 void UpdateControlPanelStatus()
 {
    if(!FileIsExist(CP_STATUS_FILE, FILE_COMMON))
+   {
+      // No status file yet -- either the supervisor hasn't written one on this
+      // poll cycle yet (normal for the first few seconds after InitControlPanel),
+      // or the bridge is running via plain `npm start` instead of
+      // `npm run supervise`/-EnableBridgeControlPanel, which never writes this
+      // file at all (see vps_bridge/README.md's Bridge Control Panel section).
+      // Without this, the label sits on its "unknown" default forever with no
+      // indication that Restart/Stop clicks are being written to a file no one
+      // is reading -- say so explicitly once the grace period passes.
+      if(GetTickCount64() - g_cpInitTick < CP_SUPERVISOR_GRACE_MS)
+         return;
+
+      string label = "Bridge: supervisor not running";
+      if(label == g_cpLastStatusLabel)
+         return;
+      g_cpLastStatusLabel = label;
+      string obj = CP_PREFIX + "Status";
+      if(ObjectFind(0, obj) < 0)
+         return; // panel not initialized (tester mode, or before InitControlPanel ran)
+      ObjectSetString(0, obj, OBJPROP_TEXT, label);
+      ObjectSetInteger(0, obj, OBJPROP_COLOR, clrFireBrick);
+      ChartRedraw(0);
       return;
+   }
    int handle = FileOpen(CP_STATUS_FILE, FILE_READ | FILE_COMMON | FILE_TXT | FILE_ANSI, 0, CP_UTF8);
    if(handle == INVALID_HANDLE)
       return;

@@ -112,6 +112,12 @@ it. `npm start` never reads the control file at all. Stopping the bridge disconn
 currently routed through it, not just the terminal that clicked Stop — the EA panel confirms before
 sending either command for exactly that reason.
 
+If the bridge is running via plain `npm start`, the status file is never written, so the EA panel's
+"Bridge:" label shows `unknown` for the first 15s after the chart loads and then falls back to
+`supervisor not running` — that's the panel telling you Restart/Stop clicks are being written to a
+control file nothing is polling, not a bug in the panel itself. Switch to `npm run supervise` to make
+the buttons and status readout actually take effect.
+
 Protocol (both files live in the same directory, `BRIDGE_CONTROL_FILE`/`BRIDGE_STATUS_FILE` env vars
 to override the default location):
 
