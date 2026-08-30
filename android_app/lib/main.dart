@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
+import 'package:timezone/data/latest.dart' as tzdata;
 
 import 'app.dart';
 import 'core/config/app_config.dart';
@@ -11,6 +12,12 @@ Future<void> main() async {
   // whether the background keep-alive feature ends up being used this
   // session (see core/background/).
   FlutterForegroundTask.initCommunicationPort();
+
+  // Loads the IANA database the Market Sessions screen and its reminder
+  // scheduler resolve every session time through (core/market/). Must run
+  // before any `tz.getLocation` call; it is pure in-memory table loading,
+  // no I/O and no permissions, so it is safe to do unconditionally here.
+  tzdata.initializeTimeZones();
 
   void runMetaTraderXApp() => runApp(const ProviderScope(child: MetaTraderXApp()));
 

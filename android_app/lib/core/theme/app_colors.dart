@@ -88,4 +88,10 @@ abstract final class AppColors {
   static const categoryBlue = Color(0xFF2196F3);
   static const categoryPurple = Color(0xFF9C27B0);
   static const categoryBlueGrey = Color(0xFF607D8B);
+
+  /// Market Sessions. Cyan rather than reusing one of the four above so the
+  /// sessions screen reads as its own thing next to Structure Map
+  /// (blue-grey) and Alerts (purple) in the same list. Carries no
+  /// profit/loss meaning -- a session opening is neither good nor bad.
+  static const categoryCyan = Color(0xFF00BCD4);
 }

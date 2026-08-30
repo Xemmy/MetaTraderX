@@ -244,6 +244,67 @@ and "or after $X", whichever is met first. `0` turns a trigger off.
 - Never loosens a stop: a leg already carrying a tighter stop (from the trailing
   stop, say) keeps it.
 
+## Market Sessions
+
+A Dashboard card opens the **Market Sessions** screen
+(`features/market/screens/market_sessions_screen.dart`): when Sydney, Tokyo,
+London and New York open and close in your own timezone, a 24h track per
+session with a "now" marker, the London–New York overlap, and an optional
+reminder before each open.
+
+Purely local clock arithmetic — it sends nothing, needs no bridge
+connection, and works with the EA offline.
+
+**Daylight saving is the whole problem here.** A session's hours are fixed
+in its *own* market's local time, and three of the four markets change DST
+on different dates (Japan observes none, and Sydney is on the southern
+hemisphere's opposite schedule). So the windows genuinely move relative to
+each other several times a year, even though UAE — GMT+4, no DST — never
+moves. Nothing is stored as a UTC offset; every time is resolved through the
+IANA database (`core/market/session_clock.dart`) for the instant being asked
+about. Two consequences worth knowing:
+
+- **The London–New York overlap is not always four hours.** It stretches to
+  five for the ~3 weeks in March when the US has moved to DST and the EU has
+  not, and again for the week in late October when the EU falls back first.
+  The screen computes it rather than printing a constant.
+- **The forex week boundary moves too.** Sunday 17:00 → Friday 17:00 New York
+  is Mon 02:00 → Sat 02:00 in UAE during winter, but Mon 01:00 → Sat 01:00 in
+  summer.
+
+`test/session_clock_test.dart` pins both, plus the full session table in
+summer and winter, against values cross-checked independently of the
+implementation.
+
+### Reminders
+
+Each session has a toggle and a lead time (at open / 5 / 15 / 30 min before).
+Unlike the price and trend alerts below, these are **real scheduled alarms**
+and arrive with the app fully closed — they are wall-clock-deterministic, so
+they can be handed to the OS in advance rather than needing the app awake to
+evaluate them (`core/notifications/session_reminder_scheduler.dart`).
+
+Details that matter in practice:
+
+- Opens are scheduled individually across a rolling 14-day horizon, re-armed
+  whenever the screen is used. A daily repeat would be simpler and wrong: it
+  would fire on weekends, and drift by an hour at every DST change.
+- Weekend opens are skipped, and a session whose nominal open falls before
+  the interbank week reopens is clamped forward to the real reopen. This is
+  not hypothetical — in northern winter Sydney's nominal Monday 07:00 lands
+  two hours *before* the market opens.
+- Exact alarms are a separate, revocable Android grant. If it is refused the
+  reminder degrades to inexact delivery rather than silently arming nothing,
+  and the screen says so instead of implying precision it does not have.
+- Turning the first reminder on is what prompts for notification permission —
+  the app's only other request sits behind the background keep-alive path
+  below, so on a fresh install this may be the only prompt you see.
+
+Session hours follow the common retail convention and are indicative;
+brokers differ by an hour here and there. They are stated once, in
+`core/market/market_session.dart`, so a different convention is a one-line
+change.
+
 ## Background connection keep-alive
 
 Android tears down the socket almost immediately when the app is

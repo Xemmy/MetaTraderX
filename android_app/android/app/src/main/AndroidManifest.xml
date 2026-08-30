@@ -12,6 +12,24 @@
     <!-- App Lock's biometric unlock (local_auth), Settings tab. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
 
+    <!-- Market session reminders (core/notifications/session_reminder_scheduler.dart).
+         These back real AlarmManager alarms, which is what lets a session
+         reminder arrive with the app fully closed -- unlike the price/trend
+         alerts, which only evaluate while the app is running.
+
+         SCHEDULE_EXACT_ALARM, not USE_EXACT_ALARM: the latter is reserved by
+         Play policy for apps whose core purpose is alarms or calendars, which
+         this is not. SCHEDULE_EXACT_ALARM is user-revocable, so the scheduler
+         asks for it at runtime and falls back to inexact delivery when it is
+         refused rather than silently arming nothing.
+
+         RECEIVE_BOOT_COMPLETED lets flutter_local_notifications' own boot
+         receiver (declared in the plugin's manifest and merged in, so it is
+         deliberately not repeated here) restore pending alarms after a
+         reboot. Without it every armed reminder is lost on restart. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+
     <application
         android:label="MetaTraderX"
         android:name="${applicationName}"

@@ -20,6 +20,7 @@ import '../../../widgets/status_pill.dart';
 import '../providers/dashboard_providers.dart';
 import '../widgets/connection_status_badge.dart';
 import '../widgets/feature_info_icon.dart';
+import '../widgets/market_sessions_card.dart';
 
 /// Dashboard tab: the answer to "is my account okay right now?", read top to
 /// bottom -- how much money is there and which way it is moving, how much of
@@ -81,6 +82,11 @@ class DashboardTab extends ConsumerWidget {
             const _WorkingSetCard(),
             AppSpacing.gapMd,
             const _ExposureCard(),
+            AppSpacing.gapMd,
+            // Market context rather than account state, so it sits after
+            // the position/exposure cards and before what the EA is armed
+            // to do unattended.
+            const MarketSessionsCard(),
             AppSpacing.gapLg,
             const _AutomationCard(),
           ],

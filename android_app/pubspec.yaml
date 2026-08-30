@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.14.1+18
+version: 1.15.0+19
 
 environment:
   sdk: ^3.9.2
@@ -81,6 +81,18 @@ dependencies:
   # HMAC secret gating the WSS connection, so anyone holding an unlocked
   # phone could fire NUKE_ALL/RESCUE_HEDGE with nothing stopping them.
   local_auth: ^2.3.0
+
+  # IANA timezone database, for the Market Sessions screen
+  # (core/market/session_clock.dart). Already present transitively via
+  # flutter_local_notifications, but promoted to a direct dependency because
+  # we import it directly and depending on a transitive package is a lint
+  # failure waiting to happen when the parent drops it.
+  #
+  # Load-bearing, not a convenience: Sydney, London and New York observe
+  # daylight saving on different dates, so a session's offset from UTC is a
+  # function of the instant, not a constant. A stored offset would be
+  # correct for part of the year and silently an hour wrong for the rest.
+  timezone: ^0.10.0
 
 dev_dependencies:
   flutter_test:
