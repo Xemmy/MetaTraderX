@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/mtf_structure.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../widgets/status_pill.dart';
 import '../../../widgets/symbol_selector_widget.dart';
@@ -247,6 +248,11 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
       // labelling a SWING reading "M15" because the selector moved would be
       // a lie the trader has no way to catch.
       _SectionCard(
+        icon: Icons.public_outlined,
+        accent: _structuralAccent(
+          context,
+          map.macroBias != StructureMacroBias.unknown,
+        ),
         title: '${map.macroTf} — Macro Baseline',
         badge: map.macroBias.label,
         initiallyExpanded: true,
@@ -259,6 +265,11 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
         notes: forSection(StructureSection.macro),
       ),
       _SectionCard(
+        icon: Icons.show_chart,
+        accent: _structuralAccent(
+          context,
+          map.swingBias != StructureSwingBias.unknown,
+        ),
         title: '${map.swingTf} — Swing Structure & Liquidity',
         badge: map.swingBias.label,
         initiallyExpanded: true,
@@ -296,6 +307,80 @@ String _pips(double? value) =>
 /// against itself for display purposes carries none of that risk.
 bool _symbolsMatch(String a, String b) =>
     a.trim().toUpperCase() == b.trim().toUpperCase();
+
+// Timeframes first, preset name last -- deliberately the reverse of the
+// "$label · $triplet" order the preset ChoiceChips use, so a reading that
+// matches its own preset (the common case) never renders the exact same
+// string in two places on screen at once.
+String _presetLine(MtfStructureMap map) =>
+    '${map.macroTf}/${map.swingTf}/${map.entryTf} · ${map.preset?.label ?? 'Custom'}';
+
+/// Null when [MtfStructureMap.age] can't be computed -- the caller omits the
+/// chip entirely rather than showing a meaningless "updated" label.
+String? _agoLabel(MtfStructureMap map) {
+  final age = map.age;
+  if (age == null) return null;
+  final minutes = age.inMinutes;
+  final ago = minutes < 1
+      ? 'just now'
+      : minutes < 60
+      ? '$minutes min ago'
+      : '${age.inHours} h ago';
+  return 'Updated $ago';
+}
+
+/// Muted "the EA has a reading here" indicator for the macro/swing/session
+/// badges -- deliberately not the confluence layer's bullish/bearish
+/// palette below, since none of these three biases carry a direction, only
+/// whether the structure produced a read at all.
+Color _structuralAccent(BuildContext context, bool hasReading) =>
+    hasReading ? AppColors.categoryBlueGrey : context.tokens.textSecondary;
+
+/// The confluence layer's directional colour, shared by its collapsed badge
+/// and its expanded "Directional read" pill so the two never disagree.
+Color _directionalAccent(BuildContext context, StructureDirectionalBias bias) {
+  final tokens = context.tokens;
+  switch (bias) {
+    case StructureDirectionalBias.bullish:
+      return tokens.positive;
+    case StructureDirectionalBias.bearish:
+      return tokens.negative;
+    case StructureDirectionalBias.neutral:
+    case StructureDirectionalBias.unknown:
+      return tokens.textSecondary;
+  }
+}
+
+/// A small icon+label tag for the header's meta row -- preset/timeframes,
+/// freshness, broker clock -- replacing what used to be a stack of plain
+/// text lines with something scannable at a glance.
+class _MetaChip extends StatelessWidget {
+  const _MetaChip({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 4),
+      decoration: BoxDecoration(
+        color: tokens.surfaceRaised,
+        border: Border.all(color: tokens.border),
+        borderRadius: AppRadius.chipShape,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: tokens.textSecondary),
+          const SizedBox(width: 4),
+          Text(label, style: context.text.bodySmall?.copyWith(color: tokens.textSecondary)),
+        ],
+      ),
+    );
+  }
+}
 
 class _Header extends StatelessWidget {
   const _Header({
@@ -343,17 +428,26 @@ class _Header extends StatelessWidget {
               ],
             ),
             if (current != null) ...[
-              const SizedBox(height: 4),
-              Text(_freshnessLine(current), style: theme.textTheme.bodySmall),
-              // Surfaced rather than buried in a log: if the broker's GMT
-              // offset was misdetected, every session level below is shifted
-              // by hours, and this line is the only place the trader can
-              // catch it.
-              if (current.serverGmtOffsetMinutes != null)
-                Text(
-                  'Broker clock: GMT${_signedHours(current.serverGmtOffsetMinutes!)}',
-                  style: theme.textTheme.bodySmall,
-                ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  _MetaChip(icon: Icons.tune, label: _presetLine(current)),
+                  if (_agoLabel(current) case final ago?)
+                    _MetaChip(icon: Icons.access_time, label: ago),
+                  // Surfaced rather than buried in a log: if the broker's GMT
+                  // offset was misdetected, every session level below is
+                  // shifted by hours, and this chip is the only place the
+                  // trader can catch it.
+                  if (current.serverGmtOffsetMinutes != null)
+                    _MetaChip(
+                      icon: Icons.public,
+                      label:
+                          'Broker clock: GMT${_signedHours(current.serverGmtOffsetMinutes!)}',
+                    ),
+                ],
+              ),
             ],
             if (snapshot != null &&
                 !snapshot!.available &&
@@ -365,20 +459,6 @@ class _Header extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  String _freshnessLine(MtfStructureMap map) {
-    final age = map.age;
-    final preset = map.preset?.label ?? 'Custom';
-    final tfs = '${map.macroTf}/${map.swingTf}/${map.entryTf}';
-    if (age == null) return '$preset · $tfs';
-    final minutes = age.inMinutes;
-    final ago = minutes < 1
-        ? 'just now'
-        : minutes < 60
-        ? '$minutes min ago'
-        : '${age.inHours} h ago';
-    return '$preset · $tfs · updated $ago';
   }
 
   String _signedHours(int minutes) {
@@ -415,6 +495,7 @@ class _TimeframeControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
 
     return Card(
       child: Padding(
@@ -422,7 +503,13 @@ class _TimeframeControl extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Timeframe scale', style: theme.textTheme.labelLarge),
+            Row(
+              children: [
+                Icon(Icons.timeline, size: 16, color: AppColors.categoryBlueGrey),
+                const SizedBox(width: 6),
+                Text('Timeframe scale', style: theme.textTheme.labelLarge),
+              ],
+            ),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -431,11 +518,21 @@ class _TimeframeControl extends StatelessWidget {
                 for (final preset in StructurePreset.values)
                   ChoiceChip(
                     selected: preset == selected,
+                    selectedColor: tokens.fillOf(AppColors.categoryBlueGrey),
+                    side: BorderSide(
+                      color: preset == selected
+                          ? tokens.strokeOf(AppColors.categoryBlueGrey)
+                          : tokens.border,
+                    ),
                     // The triplet is in the label so the button says what it
                     // will actually do, rather than hiding it behind a name.
                     label: Text(
                       '${preset.label} · ${preset.triplet}',
-                      style: const TextStyle(fontSize: 12),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: preset == selected ? AppColors.categoryBlueGrey : null,
+                        fontWeight: preset == selected ? FontWeight.w600 : null,
+                      ),
                     ),
                     onSelected: busy ? null : (_) => onPresetChanged(preset),
                   ),
@@ -445,6 +542,12 @@ class _TimeframeControl extends StatelessWidget {
             Row(
               children: [
                 OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.categoryBlueGrey,
+                    side: BorderSide(
+                      color: tokens.strokeOf(AppColors.categoryBlueGrey),
+                    ),
+                  ),
                   onPressed: busy ? null : onRerun,
                   icon: busy
                       ? const SizedBox(
@@ -484,6 +587,7 @@ class _EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tokens = context.tokens;
     final selected = symbol;
     return Card(
       child: Padding(
@@ -491,6 +595,8 @@ class _EmptyState extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Icon(Icons.satellite_alt_outlined, size: 28, color: tokens.textSecondary),
+            const SizedBox(height: 8),
             Text(
               'Waiting for the first reading from the EA',
               style: theme.textTheme.titleSmall,
@@ -528,6 +634,8 @@ class _Row {
 
 class _SectionCard extends StatelessWidget {
   const _SectionCard({
+    required this.icon,
+    required this.accent,
     required this.title,
     required this.badge,
     required this.rows,
@@ -535,6 +643,8 @@ class _SectionCard extends StatelessWidget {
     this.initiallyExpanded = false,
   });
 
+  final IconData icon;
+  final Color accent;
   final String title;
   final String badge;
   final List<_Row> rows;
@@ -546,8 +656,17 @@ class _SectionCard extends StatelessWidget {
     return Card(
       child: ExpansionTile(
         initiallyExpanded: initiallyExpanded,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        leading: Icon(icon, color: accent),
         title: Text(title, style: Theme.of(context).textTheme.titleSmall),
-        subtitle: Text(badge),
+        subtitle: Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: StatusPill(label: badge, accent: accent),
+          ),
+        ),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         children: [
           for (final row in rows)
@@ -574,15 +693,28 @@ class _SessionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final accent = _structuralAccent(
+      context,
+      map.entryBias != StructureEntryBias.unknown,
+    );
 
     return Card(
       child: ExpansionTile(
         initiallyExpanded: true,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        leading: Icon(Icons.schedule_outlined, color: accent),
         title: Text(
           '${map.entryTf} — Intraday Session Setup',
           style: theme.textTheme.titleSmall,
         ),
-        subtitle: Text(map.entryBias.label),
+        subtitle: Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: StatusPill(label: map.entryBias.label, accent: accent),
+          ),
+        ),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         children: [
           if (!map.asianValid)
@@ -655,11 +787,30 @@ class _ConfluenceCard extends StatelessWidget {
     return Card(
       child: ExpansionTile(
         initiallyExpanded: true,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        leading: Icon(Icons.insights_outlined, color: AppColors.categoryBlueGrey),
         title: Text(
           '${map.entryTf} — Indicator Confluence',
           style: theme.textTheme.titleSmall,
         ),
-        subtitle: Text(hasReading ? map.directionalBias.label : 'No reading'),
+        subtitle: Align(
+          alignment: Alignment.centerLeft,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: hasReading
+                ? StatusPill(
+                    label: map.directionalBias.label,
+                    accent: _directionalAccent(context, map.directionalBias),
+                  )
+                : Text(
+                    'No reading',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: tokens.textSecondary,
+                    ),
+                  ),
+          ),
+        ),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         children: [
           if (!hasReading)
@@ -694,12 +845,7 @@ class _ConfluenceCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 StatusPill(
                   label: map.directionalBias.label,
-                  accent: switch (map.directionalBias) {
-                    StructureDirectionalBias.bullish => tokens.positive,
-                    StructureDirectionalBias.bearish => tokens.negative,
-                    StructureDirectionalBias.neutral ||
-                    StructureDirectionalBias.unknown => tokens.textSecondary,
-                  },
+                  accent: _directionalAccent(context, map.directionalBias),
                 ),
                 if (map.confidence != null) ...[
                   const SizedBox(width: 6),
@@ -765,6 +911,9 @@ class _PoiCard extends StatelessWidget {
     return Card(
       child: ExpansionTile(
         initiallyExpanded: true,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        leading: Icon(Icons.place_outlined, color: AppColors.categoryBlueGrey),
         title: Text('POI Map', style: theme.textTheme.titleSmall),
         subtitle: Text('${pois.length} level${pois.length == 1 ? '' : 's'}'),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -777,11 +926,13 @@ class _PoiCard extends StatelessWidget {
                 style: theme.textTheme.bodySmall,
               ),
             )
-          else
+          else ...[
+            _PoiRangeGauge(map: map, pois: pois),
             for (final entry in _withMidMarker(pois, mid))
               entry.poi == null
                   ? _MidPriceMarker(price: entry.midPrice!, map: map)
                   : _PoiRow(poi: entry.poi!, map: map),
+          ],
           if (notes.isNotEmpty) ...[
             const SizedBox(height: 8),
             _NoteList(notes: notes),
@@ -808,6 +959,89 @@ class _PoiCard extends StatelessWidget {
     }
     if (!inserted) entries.add(_LadderEntry.mid(mid));
     return entries;
+  }
+}
+
+/// A compact visual rail above the ladder: every level as a tick along the
+/// map's own price span, with the current price marked. Purely a picture of
+/// the rows below it -- no price or label text of its own, so it can never
+/// drift out of sync with (or duplicate) what the ladder already states in
+/// words.
+class _PoiRangeGauge extends StatelessWidget {
+  const _PoiRangeGauge({required this.map, required this.pois});
+
+  final MtfStructureMap map;
+  final List<PointOfInterest> pois;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final mid = map.midPrice;
+    final prices = [for (final poi in pois) poi.price, if (mid != null) mid];
+    if (prices.length < 2) return const SizedBox.shrink();
+
+    final highest = prices.reduce((a, b) => a > b ? a : b);
+    final lowest = prices.reduce((a, b) => a < b ? a : b);
+    final span = highest - lowest;
+    if (span <= 0) return const SizedBox.shrink();
+
+    double fractionOf(double price) => ((price - lowest) / span).clamp(0.0, 1.0);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+      child: SizedBox(
+        height: 32,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            return Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned(
+                  top: 14,
+                  left: 0,
+                  right: 0,
+                  child: Container(
+                    height: 3,
+                    decoration: BoxDecoration(
+                      color: tokens.surfaceRaised,
+                      border: Border.all(color: tokens.border),
+                      borderRadius: AppRadius.pillShape,
+                    ),
+                  ),
+                ),
+                for (final poi in pois)
+                  Positioned(
+                    left: (fractionOf(poi.price) * width - 1)
+                        .clamp(0.0, width - 2),
+                    top: poi.near ? 6 : 10,
+                    child: Container(
+                      width: 2,
+                      height: poi.near ? 20 : 12,
+                      decoration: BoxDecoration(
+                        color: AppColors.categoryBlueGrey.withValues(
+                          alpha: poi.near ? 0.9 : 0.45,
+                        ),
+                        borderRadius: BorderRadius.circular(1),
+                      ),
+                    ),
+                  ),
+                if (mid != null)
+                  Positioned(
+                    left: (fractionOf(mid) * width - 6).clamp(0.0, width - 12),
+                    top: 0,
+                    child: Icon(
+                      Icons.arrow_drop_down,
+                      size: 22,
+                      color: tokens.brand,
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
   }
 }
 
@@ -879,7 +1113,7 @@ class _PoiRow extends StatelessWidget {
           width: 4,
           height: 28,
           decoration: BoxDecoration(
-            color: poi.near ? theme.colorScheme.outline : AppColors.transparent,
+            color: poi.near ? AppColors.categoryBlueGrey : AppColors.transparent,
             borderRadius: BorderRadius.circular(2),
           ),
         ),
