@@ -151,6 +151,22 @@ class WebSocketService {
     return _sendSigned('DEPLOY_STRATEGY_TREND', payloadJson, accountId: accountId, broadcast: broadcast);
   }
 
+  /// Signs and sends a DEPLOY_STRATEGY_MARTINGALE envelope (bounded
+  /// Martingale averaging ladder deploy). `broadcast: true` fans this deploy
+  /// out to every connected terminal (Trade Copier mode), same as
+  /// [sendExecuteOrder].
+  bool sendDeployStrategyMartingale(Map<String, Object?> payloadJson, {String? accountId, bool broadcast = false}) {
+    return _sendSigned('DEPLOY_STRATEGY_MARTINGALE', payloadJson, accountId: accountId, broadcast: broadcast);
+  }
+
+  /// Signs and sends a DEPLOY_STRATEGY_DCA envelope (flat-step
+  /// Dollar-Cost-Averaging ladder deploy). `broadcast: true` fans this
+  /// deploy out to every connected terminal (Trade Copier mode), same as
+  /// [sendExecuteOrder].
+  bool sendDeployStrategyDca(Map<String, Object?> payloadJson, {String? accountId, bool broadcast = false}) {
+    return _sendSigned('DEPLOY_STRATEGY_DCA', payloadJson, accountId: accountId, broadcast: broadcast);
+  }
+
   /// Signs and sends a CANCEL_PENDINGS envelope (no fields).
   bool sendCancelPendings({String? accountId}) =>
       _sendSigned('CANCEL_PENDINGS', const <String, Object?>{}, accountId: accountId);

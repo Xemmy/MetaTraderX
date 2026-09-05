@@ -174,13 +174,14 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "2.11"
+#property version   "2.12"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
 #include "StrategyZ_VWAP.mqh"
 #include "StrategyEnvelopes.mqh"
 #include "StrategyTrend.mqh"
+#include "StrategyAveragingLadder.mqh"
 #include "BasketManager.mqh"
 #include "RescueHedge.mqh"
 #include "ProfitCycle.mqh"
@@ -1137,6 +1138,11 @@ void OnTick()
    // reasoning: a loss limit noticed a timer tick late is a loss limit
    // that let one more scalp through.
    ProfitCycleFastUpdate();
+   // Averaging Ladder (Martingale/DCA) average-price take-profit check, same
+   // tick-rate reasoning: a one-shot manual deploy needs its exit checked as
+   // promptly as an autonomous one. Settlement/retry stays in OnTimer
+   // (LadderCloseSweepUpdate), same split as GridProfitFastUpdate/GridProfitUpdate.
+   LadderFastUpdate();
 
    if(IsTesterMode())
       return; // no live bridge to push a quote to -- see this file's header comment
@@ -1186,6 +1192,7 @@ void OnTimer()
       GridProfitUpdate();           // per-grid Scalp Grid profit cycle: target, give-back lock, recycle (StrategyXGrid.mqh)
       RescueHedgeUpdate();          // Rescue Hedge settlement: fill timeouts, flatten retries, terminal resync (RescueHedge.mqh)
       ProfitCycleUpdate();          // Profit Cycle: notices a target that vanished on a symbol OnTick never fires for (ProfitCycle.mqh)
+      LadderCloseSweepUpdate();     // Averaging Ladder (Martingale/DCA) closing-phase retry-until-empty + timeout (StrategyAveragingLadder.mqh)
 
       // Periodic grid-state snapshot (StrategyXGrid.mqh) -- safety net for an
       // unclean crash between now and the next OnDeinit save; skipped
@@ -1667,6 +1674,18 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
       return;
    }
 
+   if(IsDcaMagic(magic))
+   {
+      HandleLadderDealTransaction(magic, trans.deal, false);
+      return;
+   }
+
+   if(IsMartingaleMagic(magic))
+   {
+      HandleLadderDealTransaction(magic, trans.deal, true);
+      return;
+   }
+
    if(IsGridMagic(magic))
    {
       HandleGridDealTransaction(magic, trans.deal);
@@ -2074,6 +2093,26 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleDeployStrategyTrend(payload);
+   }
+   else if(type == "DEPLOY_STRATEGY_MARTINGALE")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: DEPLOY_STRATEGY_MARTINGALE missing payload object: ", line);
+         return;
+      }
+      HandleDeployStrategyMartingale(payload);
+   }
+   else if(type == "DEPLOY_STRATEGY_DCA")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: DEPLOY_STRATEGY_DCA missing payload object: ", line);
+         return;
+      }
+      HandleDeployStrategyDca(payload);
    }
    else if(type == "CANCEL_PENDINGS")
    {
@@ -3487,6 +3526,22 @@ string ResolveOrderIdForMagic(long magic, string &label)
       int gi = FindGridDeploy(gridId);
       label = StringFormat("Grid-L%d", level);
       return (gi >= 0) ? g_gridDeploys[gi].deployId : "";
+   }
+   if(IsMartingaleMagic(magic))
+   {
+      int ladderId, level;
+      ParseLadderMagic(magic, true, ladderId, level);
+      int li = FindLadderDeployById(ladderId, true);
+      label = StringFormat("Martingale-L%d", level);
+      return (li >= 0) ? g_ladderDeploys[li].deployId : "";
+   }
+   if(IsDcaMagic(magic))
+   {
+      int ladderId, level;
+      ParseLadderMagic(magic, false, ladderId, level);
+      int li = FindLadderDeployById(ladderId, false);
+      label = StringFormat("DCA-L%d", level);
+      return (li >= 0) ? g_ladderDeploys[li].deployId : "";
    }
    int groupId, trancheIdx;
    ParseMagic(magic, groupId, trancheIdx);

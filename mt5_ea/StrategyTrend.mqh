@@ -162,17 +162,20 @@
 // per deploy -- every unit of a pyramid shares it, exactly as every
 // Envelopes position shares one). The band sits BETWEEN Envelopes and
 // ProfitCycle, per StrategyEnvelopes.mqh's rule that a new band goes
-// between two existing ones and only the highest (rescue) may be
-// open-ended. IsEnvelopesMagic's upper bound moved from
+// between two existing ones and only the highest (kill-switch hedge) may
+// be open-ended. IsEnvelopesMagic's upper bound moved from
 // InpProfitCycleMagicOffset to InpTrendMagicOffset when this band was
 // inserted. The full ordering, all relative to InpMagicBase:
-//   [0, InpGridMagicOffset)            tranche groups
-//   [InpGridMagicOffset, InpZVwap...)  Strategy X Grid legs
-//   [InpZVwapMagicOffset, InpEnv...)   Strategy Z VWAP
-//   [InpEnvelopesMagicOffset, InpTre.) Strategy Envelopes
-//   [InpTrendMagicOffset, InpProfit..) Strategy Trend            <-- this
-//   [InpProfitCycleMagicOffset, InpR.) Profit Cycle scalp legs
-//   [InpRescueMagicOffset, inf)        Rescue Hedge legs
+//   [0, InpGridMagicOffset)                tranche groups
+//   [InpGridMagicOffset, InpMartingale..)  Strategy X Grid legs
+//   [InpMartingaleMagicOffset, InpDca..)   Martingale ladder legs (StrategyAveragingLadder.mqh)
+//   [InpDcaMagicOffset, InpZVwapMagicOff.) DCA ladder legs (StrategyAveragingLadder.mqh)
+//   [InpZVwapMagicOffset, InpEnv...)       Strategy Z VWAP
+//   [InpEnvelopesMagicOffset, InpTre.)     Strategy Envelopes
+//   [InpTrendMagicOffset, InpProfit..)     Strategy Trend            <-- this
+//   [InpProfitCycleMagicOffset, InpR.)     Profit Cycle scalp legs
+//   [InpRescueMagicOffset, InpKillSwi..)   Rescue Hedge legs
+//   [InpKillSwitchHedgeMagicOffset, inf)   Kill-Switch Hedge legs
 //
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*,
 // SendTradeUpdate, CalculateLotSize, NormalizeVolume, NormalizePrice,

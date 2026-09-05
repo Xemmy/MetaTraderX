@@ -8,6 +8,8 @@ export type MessageType =
   | "DEPLOY_STRATEGY_Z_VWAP"
   | "DEPLOY_STRATEGY_ENVELOPES"
   | "DEPLOY_STRATEGY_TREND"
+  | "DEPLOY_STRATEGY_MARTINGALE"
+  | "DEPLOY_STRATEGY_DCA"
   | "CANCEL_PENDINGS"
   | "CLOSE_ALL"
   | "NUKE_ALL"
@@ -1014,6 +1016,71 @@ export interface DeployStrategyTrendPayload {
    * else: with no take-profit, the trail is the mechanism that realizes a
    * large open profit without capping the run that produced it.
    */
+  trailingStop?: boolean;
+}
+
+/**
+ * Bounded Martingale averaging ladder deploy (see
+ * mt5_ea/StrategyAveragingLadder.mqh, IsMartingaleMagic band). A one-shot
+ * manual deploy like DeployStrategyXPayload -- NOT a standing watcher like
+ * DeployStrategyTrendPayload/ZVwapPayload/EnvelopesPayload.
+ *
+ * Deliberately NOT classic uncapped doubling: `lotMultiplier` is hard-capped
+ * well under 2.0x, `maxSteps` hard-caps leg count, and `totalRiskPercent`
+ * hard-caps total basket exposure via the same risk-budget cutoff Strategy X
+ * Grid already uses. `slDistancePips` must be <= `stepDistancePips` so a
+ * leg's own stop fires before the next, larger leg ever goes live --
+ * enforced by the EA, not just documented. See
+ * mt5_ea/StrategyAveragingLadder.mqh's header for how this reconciles with
+ * docs/STRATEGY_PLAYBOOK.md's "grid is not martingale" stance and
+ * RescueHedge.mqh's "never averages down" invariant.
+ */
+export interface DeployStrategyMartingalePayload {
+  deployId: string;
+  symbol: string;
+  direction: "BUY" | "SELL";
+  entryPrice: number;
+  /** TOTAL risk across every leg -- half of Strategy X Grid's ceiling given multiplied sizing. */
+  totalRiskPercent: number;
+  /** Per-leg lot multiplier applied after each losing leg; capped well under classic doubling. */
+  lotMultiplier: number;
+  /** Total legs including the initial entry. */
+  maxSteps: number;
+  /** Price distance, in pips, between consecutive legs. */
+  stepDistancePips: number;
+  /** Every leg's own SL distance in pips; must be <= stepDistancePips. */
+  slDistancePips: number;
+  /** Distance, in pips, beyond the ladder's volume-weighted average open price that closes the whole ladder. */
+  takeProfitPips: number;
+  trailingStop?: boolean;
+}
+
+/**
+ * Flat-step Dollar-Cost-Averaging ladder deploy (see
+ * mt5_ea/StrategyAveragingLadder.mqh, IsDcaMagic band). A one-shot manual
+ * deploy like DeployStrategyXPayload.
+ *
+ * Deliberately has NO lotMultiplier-equivalent field -- every leg is the
+ * same size by construction; adding a multiplier would make this
+ * DeployStrategyMartingalePayload instead. Unlike Martingale, there is no
+ * constraint tying slDistancePips to stepDistancePips: multiple legs are
+ * meant to be open simultaneously, averaging the position's entry down.
+ */
+export interface DeployStrategyDcaPayload {
+  deployId: string;
+  symbol: string;
+  direction: "BUY" | "SELL";
+  entryPrice: number;
+  /** TOTAL risk across every leg, divided evenly across maxAdds. */
+  totalRiskPercent: number;
+  /** Total legs including the initial entry. */
+  maxAdds: number;
+  /** Price distance, in pips, between consecutive legs. */
+  stepDistancePips: number;
+  /** Every leg's own SL distance in pips. */
+  slDistancePips: number;
+  /** Distance, in pips, beyond the ladder's volume-weighted average open price that closes the whole ladder. */
+  takeProfitPips: number;
   trailingStop?: boolean;
 }
 

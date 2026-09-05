@@ -1095,15 +1095,18 @@ void ClearStaggeredQueues()
 //| wrong TP1 harvest, wrong cancel, wrong close. This was previously  |
 //| base-100 (level capped at 99 by InpMaxGridLevels=10); widening to  |
 //| base-1000 trades away gridId headroom for level headroom -- the    |
-//| [InpGridMagicOffset, InpZVwapMagicOffset) band is 400000 wide, so  |
-//| base-1000 supports ~400 fresh grid deploys (++g_gridSeq) before    |
-//| gridId itself would overflow into ZVwap's band, down from ~4000 at |
-//| base-100. RecycleGrid reuses its gridId across cycles rather than  |
-//| incrementing, so this is deploy count, not cycle count. g_gridSeq  |
-//| is restored (not reset) across an EA restart by RestoreGridState,  |
-//| so this ceiling is now cumulative across the EA's whole persisted  |
-//| lifetime rather than per-session -- still not a realistic ceiling  |
-//| for normal use.                                                    |
+//| [InpGridMagicOffset, InpMartingaleMagicOffset) band is 100000 wide |
+//| (narrowed from 400000 when the Martingale/DCA averaging-ladder     |
+//| bands were inserted directly above Grid -- see                    |
+//| StrategyAveragingLadder.mqh's header band table), so base-1000     |
+//| supports ~100 fresh grid deploys (++g_gridSeq) before gridId       |
+//| itself would overflow into Martingale's band, down from ~400 at    |
+//| the previous 400000-wide band and ~4000 at base-100. RecycleGrid   |
+//| reuses its gridId across cycles rather than incrementing, so this  |
+//| is deploy count, not cycle count. g_gridSeq is restored (not       |
+//| reset) across an EA restart by RestoreGridState, so this ceiling   |
+//| is now cumulative across the EA's whole persisted lifetime rather  |
+//| than per-session -- still not a realistic ceiling for normal use.  |
 //+------------------------------------------------------------------+
 long MagicForGridLevel(int gridId, int level)
 {
@@ -1118,7 +1121,7 @@ long MagicForGridLevel(int gridId, int level)
 bool IsGridMagic(long magic)
 {
    long rel = magic - InpMagicBase;
-   return IsOurMagic(magic) && rel >= InpGridMagicOffset && rel < InpZVwapMagicOffset;
+   return IsOurMagic(magic) && rel >= InpGridMagicOffset && rel < InpMartingaleMagicOffset;
 }
 
 void ParseGridMagic(long magic, int &gridId, int &level)

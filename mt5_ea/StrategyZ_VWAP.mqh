@@ -53,8 +53,8 @@
 // Magic numbers: InpMagicBase + InpZVwapMagicOffset + deployIdx (one magic
 // per deploy, no per-level suffix needed since only one position is ever
 // open per deploy). InpZVwapMagicOffset must stay numerically above
-// InpGridMagicOffset -- StrategyXGrid.mqh's IsGridMagic is bounded to
-// [InpGridMagicOffset, InpZVwapMagicOffset) specifically so the two
+// InpDcaMagicOffset -- StrategyAveragingLadder.mqh's IsDcaMagic is bounded to
+// [InpDcaMagicOffset, InpZVwapMagicOffset) specifically so the two
 // sub-schemes can't misclassify each other's magics in shared sweeps
 // (RunnerIsolationUpdate, OnTradeTransaction dispatch, ResolveOrderIdForMagic).
 //

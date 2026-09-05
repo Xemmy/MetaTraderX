@@ -15,7 +15,9 @@ import type {
   AutoStrategyStatusPayload,
   AvailableSymbolsPayload,
   BasketStatusPayload,
+  DeployStrategyDcaPayload,
   DeployStrategyEnvelopesPayload,
+  DeployStrategyMartingalePayload,
   DeployStrategyTrendPayload,
   DeployStrategyXPayload,
   DeployStrategyZVwapPayload,
@@ -1254,7 +1256,9 @@ export class WsRelayServer {
       type === "DEPLOY_STRATEGY_X" ||
       type === "DEPLOY_STRATEGY_Z_VWAP" ||
       type === "DEPLOY_STRATEGY_ENVELOPES" ||
-      type === "DEPLOY_STRATEGY_TREND"
+      type === "DEPLOY_STRATEGY_TREND" ||
+      type === "DEPLOY_STRATEGY_MARTINGALE" ||
+      type === "DEPLOY_STRATEGY_DCA"
     ) {
       const drawdownCheck = checkDrawdown({
         floatingPnl: guardAccountId ? this.lastFloatingPnlByAccount.get(guardAccountId) : undefined,
@@ -1481,6 +1485,43 @@ export class WsRelayServer {
       if (!riskCheck.allowed) {
         this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
         logger.warn("Rejected DEPLOY_STRATEGY_TREND: risk guard tripped", { clientId, reason: riskCheck.reason });
+        return;
+      }
+    }
+
+    if (type === "DEPLOY_STRATEGY_MARTINGALE") {
+      const martingalePayload = envelope.payload as DeployStrategyMartingalePayload;
+
+      // Deliberately no regime gate here, unlike Grid/Trend -- this is a
+      // one-shot manual deploy the trader arms explicitly (see
+      // deployStrategyMartingale.schema.ts's header).
+      //
+      // Same account-risk ceiling every other deploy type enforces
+      // (checkGridRisk is generic over totalRiskPercent/accountBalance, not
+      // grid-specific). The schema's own totalRiskPercent ceiling (10%,
+      // half of Grid's) is the primary defense against multiplied sizing;
+      // this is the same independent second layer every other strategy gets.
+      const riskCheck = checkGridRisk({ totalRiskPercent: martingalePayload.totalRiskPercent, accountBalance });
+      if (!riskCheck.allowed) {
+        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
+        logger.warn("Rejected DEPLOY_STRATEGY_MARTINGALE: risk guard tripped", { clientId, reason: riskCheck.reason });
+        return;
+      }
+    }
+
+    if (type === "DEPLOY_STRATEGY_DCA") {
+      const dcaPayload = envelope.payload as DeployStrategyDcaPayload;
+
+      // Deliberately no regime gate here, same reasoning as
+      // DEPLOY_STRATEGY_MARTINGALE above.
+      //
+      // Same account-risk ceiling every other deploy type enforces
+      // (checkGridRisk is generic over totalRiskPercent/accountBalance, not
+      // grid-specific).
+      const riskCheck = checkGridRisk({ totalRiskPercent: dcaPayload.totalRiskPercent, accountBalance });
+      if (!riskCheck.allowed) {
+        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
+        logger.warn("Rejected DEPLOY_STRATEGY_DCA: risk guard tripped", { clientId, reason: riskCheck.reason });
         return;
       }
     }

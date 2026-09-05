@@ -871,9 +871,11 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   `[0, 999]`; `InpMaxGridLevels` must never be raised past 999 without widening this encoding
   first, or a level ≥1000 overflows into the next `gridId`'s digit position and gets decoded as a
   *different* grid's leg (wrong TP1 harvest, wrong cancel, wrong close). This trades away `gridId`
-  headroom for `level` headroom: the `[InpGridMagicOffset, InpZVwapMagicOffset)` band is 400000
-  wide, so base-1000 supports ~400 fresh grid deploys (`++g_gridSeq`) per EA session before
-  `gridId` itself would collide with ZVwap's band — down from ~4000 at the old base-100 encoding.
+  headroom for `level` headroom: the `[InpGridMagicOffset, InpMartingaleMagicOffset)` band is 100000
+  wide (narrowed from 400000 when the Martingale/DCA averaging-ladder bands were inserted directly
+  above Grid), so base-1000 supports ~100 fresh grid deploys (`++g_gridSeq`) per EA session before
+  `gridId` itself would collide with Martingale's band — down from ~400 at the previous 400000-wide
+  band and ~4000 at the old base-100 encoding.
   `RecycleGrid` reuses its deploy's `gridId` across cycles rather than incrementing it, so this is
   a *deploy* count, not a cycle count, and resets on every EA restart — not a realistic ceiling for
   normal use.
@@ -1247,6 +1249,53 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   Error 4756 handling live in exactly one place. Accepts an EA-owned ticket, or an unmanaged one an
   active rescue has adopted. Also the honest netting-account answer to "reduce this position", where
   a hedge is impossible and an opposite-side order is a partial close anyway.
+- **Strategy Averaging Ladder** (`StrategyAveragingLadder.mqh`, `#include`d into `BridgeEA.mq5`):
+  `DEPLOY_STRATEGY_MARTINGALE` / `DEPLOY_STRATEGY_DCA`. Two one-shot manual deploys sharing one
+  engine -- like Strategy X Grid's fixed set of legs, **not** a standing per-symbol watcher like
+  Strategy Trend/Z VWAP/Envelopes. The trader picks a symbol, direction and entry price; the EA
+  pre-places a whole ladder of legs against that direction (level 0 at market if within one spread,
+  the rest as resting `BUY_LIMIT`/`SELL_LIMIT` orders at `entryPrice ∓ level*stepDistancePips`) and
+  manages it to completion: either the ladder's volume-weighted average open price clears
+  `takeProfitPips` in the profitable direction (closing every open leg and cancelling every
+  resting pending order at once), or every filled leg eventually stops out on its own mandatory SL
+  and any never-reached deeper pendings are cancelled once the ladder goes flat.
+
+  The two commands differ in exactly two respects, both parsed by their own thin entry point
+  (`HandleDeployStrategyMartingale`/`HandleDeployStrategyDca`) before handing off to the shared
+  `PlaceLadderLevels`/`LadderFastUpdate`/`HandleLadderDealTransaction` machinery:
+    - **Sizing.** DCA splits `totalRiskPercent` flat across `maxAdds` legs (every leg the same lot
+      size, by construction — the schema has no multiplier field at all). Martingale splits
+      `totalRiskPercent` across `maxSteps` legs and then scales each by `lotMultiplier^level`,
+      still passed through the same risk-budget cutoff `PlaceGridLevels` uses (a level whose
+      placement would breach `totalRiskPercent` is simply never placed).
+    - **Ordering rule.** Martingale additionally requires `slDistancePips <= stepDistancePips`
+      (rejected outright otherwise), which is what makes "after each LOSING leg" structurally true:
+      a leg's own stop is guaranteed to fire at or before price reaches the next, larger level, so
+      the bigger leg is never live at the same time as the smaller one it follows. DCA has no such
+      constraint — several flat-sized legs are meant to be open simultaneously, averaging the
+      position's entry down as price moves against it.
+
+  Neither strategy reads `g_regimeAnalyzer` or gates on market regime at all: both are fully manual,
+  trader-initiated deploys, and the trader takes full responsibility for when they arm one.
+
+  **On "isn't this the martingale this repo said it doesn't do?"** — `docs/STRATEGY_PLAYBOOK.md`'s
+  "this repo's grid is not martingale (lots do not double)" is unchanged: Strategy X Grid still
+  never multiplies lots, still lives in its own file and magic band. `DEPLOY_STRATEGY_MARTINGALE` is
+  a separate, opt-in, clearly-labeled higher-risk strategy in its own module, never a default and
+  never a modification of Grid's behavior, made a *bounded* exception rather than a repeal of that
+  stance by four independent ceilings: `lotMultiplier` capped at 3.0 (well under classic doubling),
+  `maxSteps`/`maxAdds` capped at 10/15, `totalRiskPercent` capped at 10%/20% and enforced by the same
+  risk-budget cutoff Grid uses, and a mandatory stop loss on every leg (this EA has no stop-less
+  order path anywhere). Similarly, `RescueHedge.mqh`'s "the EA never averages down" is scoped to
+  Rescue's own G2 invariant (a rescue's hedge side is *derived* from the host, never supplied) — it
+  says nothing about a different subsystem opening new, explicit, individually-stopped legs the
+  trader configured and named by command.
+
+  Magic numbers: `InpMagicBase + (InpMartingaleMagicOffset|InpDcaMagicOffset) + ladderId*1000 +
+  level`, mirroring Strategy X Grid's own base-1000 per-deploy encoding. Both bands were inserted
+  directly above Grid's (see the magic-number bands bullet below) since Martingale/DCA are
+  structurally closest to Grid among the existing strategies — multiple legs per deploy, one
+  `deployId` per ladder.
 - **Rescue Hedge** (`RescueHedge.mqh`, `RESCUE_HEDGE` / `RESCUE_STATUS` / `RESCUE_REJECTED`): freezes
   a losing position with an opposite-side hedge, then lets the existing Chandelier trail harvest that
   hedge -- as it profits its stop follows, and a bounce banks it -- until banked profit plus both
@@ -1575,7 +1624,9 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   only decide whether a future sweep moves a stop.
 - **Magic-number bands**, all relative to `InpMagicBase`, each bounded above by the next so shared
   sweeps can never misclassify one scheme's magics as another's:
-  `[0, InpGridMagicOffset)` tranche groups · `[InpGridMagicOffset, InpZVwapMagicOffset)` grid legs ·
+  `[0, InpGridMagicOffset)` tranche groups · `[InpGridMagicOffset, InpMartingaleMagicOffset)` grid legs ·
+  `[InpMartingaleMagicOffset, InpDcaMagicOffset)` Martingale averaging-ladder legs ·
+  `[InpDcaMagicOffset, InpZVwapMagicOffset)` DCA averaging-ladder legs ·
   `[InpZVwapMagicOffset, InpEnvelopesMagicOffset)` Z VWAP ·
   `[InpEnvelopesMagicOffset, InpTrendMagicOffset)` Envelopes ·
   `[InpTrendMagicOffset, InpProfitCycleMagicOffset)` Strategy Trend ·
@@ -1588,12 +1639,15 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   The same applied again when the Profit Cycle band was inserted between the two, again when
   the Strategy Trend band was inserted directly above Envelopes (`IsEnvelopesMagic`'s upper bound
   moved from `InpProfitCycleMagicOffset` to `InpTrendMagicOffset`, or every Trend position would
-  have been misrouted as an Envelopes one), and again when the kill-switch band was added above
+  have been misrouted as an Envelopes one), again when the kill-switch band was added above
   Rescue's (`IsRescueMagic` gained the same upper bound, at `InpKillSwitchHedgeMagicOffset`, or a
   kill-switch hedge's own fills would have been misrouted into Rescue's `OnTradeTransaction`
-  handling). **A new band goes BETWEEN two existing ones, never on top**: only the highest may be
-  open-ended, and the kill-switch band already is. `OnTradeTransaction`'s dispatch tests the
-  narrower Profit Cycle band before Rescue's for the same reason.
+  handling), and again when the Martingale/DCA averaging-ladder bands
+  (`StrategyAveragingLadder.mqh`) were inserted directly above Grid (`IsGridMagic`'s upper bound
+  moved from `InpZVwapMagicOffset` to `InpMartingaleMagicOffset`, or every Martingale/DCA leg would
+  have been misrouted as a Grid one). **A new band goes BETWEEN two existing ones, never on top**:
+  only the highest may be open-ended, and the kill-switch band already is. `OnTradeTransaction`'s
+  dispatch tests the narrower Profit Cycle band before Rescue's for the same reason.
 - **Profit Cycle** (`ProfitCycle.mqh`, `START_PROFIT_CYCLE` / `STOP_PROFIT_CYCLE` /
   `PROFIT_CYCLE_STATUS` / `PROFIT_CYCLE_REJECTED`): runs a mean-reversion scalp ladder alongside a
   losing position and spends most of each banked scalp partially closing it. The third option beside

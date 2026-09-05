@@ -48,23 +48,27 @@
 // ever open per deploy). InpEnvelopesMagicOffset must stay numerically
 // above InpZVwapMagicOffset -- IsZVwapMagic (StrategyZ_VWAP.mqh) is bounded
 // above by it, mirroring how IsGridMagic is bounded above by
-// InpZVwapMagicOffset, so all three sub-schemes can never misclassify each
+// InpMartingaleMagicOffset, so all sub-schemes can never misclassify each
 // other's magics in shared sweeps (RunnerIsolationUpdate, OnTradeTransaction
 // dispatch, ResolveOrderIdForMagic). IsEnvelopesMagic is in turn bounded
 // above by InpProfitCycleMagicOffset (ProfitCycle.mqh), which is itself
-// bounded above by InpRescueMagicOffset (RescueHedge.mqh) -- rescue owns
-// the top band and is the only open-ended one.
+// bounded above by InpRescueMagicOffset (RescueHedge.mqh), which is bounded
+// above by InpKillSwitchHedgeMagicOffset (BridgeEA.mq5) -- the kill-switch
+// hedge owns the top band and is the only open-ended one.
 // The full ordering, all relative to InpMagicBase:
-//   [0, InpGridMagicOffset)            tranche groups
-//   [InpGridMagicOffset, InpZVwap...)  Strategy X Grid legs
-//   [InpZVwapMagicOffset, InpEnv...)   Strategy Z VWAP
-//   [InpEnvelopesMagicOffset, InpTre.) Strategy Envelopes
-//   [InpTrendMagicOffset, InpProfit..) Strategy Trend (StrategyTrend.mqh)
-//   [InpProfitCycleMagicOffset, InpR.) Profit Cycle scalp legs
-//   [InpRescueMagicOffset, inf)        Rescue Hedge legs
+//   [0, InpGridMagicOffset)                tranche groups
+//   [InpGridMagicOffset, InpMartingale..)  Strategy X Grid legs
+//   [InpMartingaleMagicOffset, InpDca..)   Martingale ladder legs (StrategyAveragingLadder.mqh)
+//   [InpDcaMagicOffset, InpZVwapMagicOff.) DCA ladder legs (StrategyAveragingLadder.mqh)
+//   [InpZVwapMagicOffset, InpEnv...)       Strategy Z VWAP
+//   [InpEnvelopesMagicOffset, InpTre.)     Strategy Envelopes
+//   [InpTrendMagicOffset, InpProfit..)     Strategy Trend (StrategyTrend.mqh)
+//   [InpProfitCycleMagicOffset, InpR.)     Profit Cycle scalp legs
+//   [InpRescueMagicOffset, InpKillSwi..)   Rescue Hedge legs
+//   [InpKillSwitchHedgeMagicOffset, inf)   Kill-Switch Hedge legs
 //
 // A new band goes BETWEEN two existing ones, never on top: only the
-// highest band may be open-ended, and rescue already is.
+// highest band may be open-ended, and the kill-switch hedge already is.
 //
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*,
 // SendTradeUpdate, CalculateLotSize, NormalizeVolume, NormalizePrice,

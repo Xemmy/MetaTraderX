@@ -17,6 +17,8 @@ export const envelopeSchema = {
         "DEPLOY_STRATEGY_Z_VWAP",
         "DEPLOY_STRATEGY_ENVELOPES",
         "DEPLOY_STRATEGY_TREND",
+        "DEPLOY_STRATEGY_MARTINGALE",
+        "DEPLOY_STRATEGY_DCA",
         "CANCEL_PENDINGS",
         "CLOSE_ALL",
         "NUKE_ALL",

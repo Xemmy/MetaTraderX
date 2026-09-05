@@ -26,6 +26,8 @@ const Map<String, String> _ackLabels = {
   'DEPLOY_STRATEGY_Z_VWAP': 'VWAP Fade deployed',
   'DEPLOY_STRATEGY_ENVELOPES': 'Envelopes strategy deployed',
   'DEPLOY_STRATEGY_TREND': 'Trend strategy deployed',
+  'DEPLOY_STRATEGY_MARTINGALE': 'Martingale ladder deployed',
+  'DEPLOY_STRATEGY_DCA': 'DCA ladder deployed',
   'CANCEL_PENDINGS': 'Pending orders cancelled',
   'CLOSE_ALL': 'All positions closed',
   'NUKE_ALL': 'Closed everything',
