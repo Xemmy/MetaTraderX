@@ -13,6 +13,7 @@ import '../../../core/utils/position_average_calculator.dart';
 import '../../../core/utils/price_format.dart';
 import '../../../core/utils/symbol_breakeven_calculator.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
+import 'position_group_card.dart' show ColorAccentExpansionPanel;
 
 /// Per-pair average entry, one block per (symbol, side).
 ///
@@ -71,9 +72,19 @@ class PairAveragesSection extends StatelessWidget {
 
   /// Arms/disarms Symbol Breakeven Auto-Close for one symbol, with an
   /// optional user $ profit target (see
-  /// [SetSymbolBreakevenClosePayload.targetProfitMoney]). Null hides the
-  /// control entirely -- same [symbolCommandable] caveat as [onModifySide].
-  final void Function(String symbol, bool enabled, {double? targetProfitMoney})?
+  /// [SetSymbolBreakevenClosePayload.targetProfitMoney]) and optional
+  /// per-arm overrides of the EA's own buffer terms (see
+  /// [SetSymbolBreakevenClosePayload.flatFloor]/`spreadMult`/`pctOfPrice`).
+  /// Null hides the control entirely -- same [symbolCommandable] caveat as
+  /// [onModifySide].
+  final void Function(
+    String symbol,
+    bool enabled, {
+    double? targetProfitMoney,
+    double? flatFloor,
+    double? spreadMult,
+    double? pctOfPrice,
+  })?
   onSetSymbolBreakevenClose;
 
   /// Live armed/net/buffer for one symbol, read straight from the EA's own
@@ -304,7 +315,14 @@ class _SymbolBlock extends StatelessWidget {
   /// here right now. See [PairAveragesSection.symbolCommandable].
   final bool commandable;
   final void Function(String symbol, OrderSide side)? onModifySide;
-  final void Function(String symbol, bool enabled, {double? targetProfitMoney})?
+  final void Function(
+    String symbol,
+    bool enabled, {
+    double? targetProfitMoney,
+    double? flatFloor,
+    double? spreadMult,
+    double? pctOfPrice,
+  })?
   onSetSymbolBreakevenClose;
   final SymbolBreakevenCloseStatus? symbolBreakevenCloseStatus;
   final Set<String> symbolBreakevenIntent;
@@ -398,11 +416,22 @@ class _SymbolBlock extends StatelessWidget {
                 spreadMult: symbolBreakevenDefaults?.spreadMult,
                 pctOfPrice: symbolBreakevenDefaults?.pctOfPrice,
               ),
-              onSetArmed: (armed, {targetProfitMoney}) => onSetSymbolBreakevenClose!(
-                symbol,
-                armed,
-                targetProfitMoney: targetProfitMoney,
-              ),
+              symbolBreakevenDefaults: symbolBreakevenDefaults,
+              onSetArmed:
+                  (
+                    armed, {
+                    targetProfitMoney,
+                    flatFloor,
+                    spreadMult,
+                    pctOfPrice,
+                  }) => onSetSymbolBreakevenClose!(
+                    symbol,
+                    armed,
+                    targetProfitMoney: targetProfitMoney,
+                    flatFloor: flatFloor,
+                    spreadMult: spreadMult,
+                    pctOfPrice: pctOfPrice,
+                  ),
             ),
           if (onSetSymbolBreakevenLock != null)
             _SymbolBreakevenLockControl(
@@ -881,6 +910,7 @@ class _SymbolBreakevenCloseControl extends StatefulWidget {
     required this.intendedArmed,
     required this.netPnl,
     required this.previewBuffer,
+    required this.symbolBreakevenDefaults,
     required this.onSetArmed,
   });
 
@@ -911,7 +941,20 @@ class _SymbolBreakevenCloseControl extends StatefulWidget {
   /// trigger above this, never below it.
   final double? previewBuffer;
 
-  final void Function(bool armed, {double? targetProfitMoney}) onSetArmed;
+  /// The EA's own compiled buffer terms, shown as hint text on the advanced
+  /// override fields below so a trader typing a new flatFloor/spreadMult/
+  /// pctOfPrice can see what they're actually replacing. Null on an EA build
+  /// that doesn't report them -- the hints then just read "—".
+  final EaSymbolBreakevenDefaults? symbolBreakevenDefaults;
+
+  final void Function(
+    bool armed, {
+    double? targetProfitMoney,
+    double? flatFloor,
+    double? spreadMult,
+    double? pctOfPrice,
+  })
+  onSetArmed;
 
   @override
   State<_SymbolBreakevenCloseControl> createState() => _SymbolBreakevenCloseControlState();
@@ -921,33 +964,103 @@ class _SymbolBreakevenCloseControlState extends State<_SymbolBreakevenCloseContr
   late final TextEditingController _targetController = TextEditingController(
     text: widget.status?.targetProfitMoney?.toStringAsFixed(2) ?? '',
   );
+  // Buffer overrides: blank means "use the EA's own live default", so unlike
+  // _targetController these are NEVER pre-filled with the compiled default
+  // itself -- only seeded from what's actually currently armed, same as
+  // _targetController's own seeding.
+  late final TextEditingController _flatFloorController = TextEditingController(
+    text: widget.status?.flatFloor.toStringAsFixed(2) ?? '',
+  );
+  late final TextEditingController _spreadMultController = TextEditingController(
+    text: widget.status?.spreadMult.toStringAsFixed(2) ?? '',
+  );
+  late final TextEditingController _pctOfPriceController = TextEditingController(
+    text: widget.status?.pctOfPrice.toStringAsFixed(4) ?? '',
+  );
   String? _error;
+  String? _flatFloorError;
+  String? _spreadMultError;
+  String? _pctOfPriceError;
 
   @override
   void dispose() {
     _targetController.dispose();
+    _flatFloorController.dispose();
+    _spreadMultController.dispose();
+    _pctOfPriceController.dispose();
     super.dispose();
   }
 
   void _toggle(bool armed) {
     if (!armed) {
-      setState(() => _error = null);
+      setState(() {
+        _error = null;
+        _flatFloorError = null;
+        _spreadMultError = null;
+        _pctOfPriceError = null;
+      });
       widget.onSetArmed(false);
       return;
     }
+    double? target;
     final text = _targetController.text.trim();
-    if (text.isEmpty) {
-      setState(() => _error = null);
-      widget.onSetArmed(true);
-      return;
+    if (text.isNotEmpty) {
+      target = double.tryParse(text);
+      if (target == null || target < 0) {
+        setState(() => _error = 'Enter a positive amount, or leave blank for buffer-only');
+        return;
+      }
     }
-    final target = double.tryParse(text);
-    if (target == null || target < 0) {
-      setState(() => _error = 'Enter a positive amount, or leave blank for buffer-only');
-      return;
+
+    double? flatFloor;
+    final flatFloorText = _flatFloorController.text.trim();
+    if (flatFloorText.isNotEmpty) {
+      flatFloor = double.tryParse(flatFloorText);
+      if (flatFloor == null || flatFloor <= 0) {
+        setState(
+          () => _flatFloorError = 'Must be greater than 0, or leave blank for the EA default',
+        );
+        return;
+      }
     }
-    setState(() => _error = null);
-    widget.onSetArmed(true, targetProfitMoney: target);
+
+    double? spreadMult;
+    final spreadMultText = _spreadMultController.text.trim();
+    if (spreadMultText.isNotEmpty) {
+      spreadMult = double.tryParse(spreadMultText);
+      if (spreadMult == null || spreadMult < 0 || spreadMult > 20) {
+        setState(
+          () => _spreadMultError = 'Enter 0–20, or leave blank for the EA default',
+        );
+        return;
+      }
+    }
+
+    double? pctOfPrice;
+    final pctOfPriceText = _pctOfPriceController.text.trim();
+    if (pctOfPriceText.isNotEmpty) {
+      pctOfPrice = double.tryParse(pctOfPriceText);
+      if (pctOfPrice == null || pctOfPrice < 0 || pctOfPrice > 0.05) {
+        setState(
+          () => _pctOfPriceError = 'Enter 0–0.05 (5%), or leave blank for the EA default',
+        );
+        return;
+      }
+    }
+
+    setState(() {
+      _error = null;
+      _flatFloorError = null;
+      _spreadMultError = null;
+      _pctOfPriceError = null;
+    });
+    widget.onSetArmed(
+      true,
+      targetProfitMoney: target,
+      flatFloor: flatFloor,
+      spreadMult: spreadMult,
+      pctOfPrice: pctOfPrice,
+    );
   }
 
   @override
@@ -1098,6 +1211,79 @@ class _SymbolBreakevenCloseControlState extends State<_SymbolBreakevenCloseContr
                 errorText: _error,
                 isDense: true,
               ),
+            ),
+          ),
+          AppSpacing.gapXs,
+          ColorAccentExpansionPanel(
+            accent: tokens.negative,
+            icon: Icons.tune,
+            title: 'Advanced: override safety buffer',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Lowering these reduces the EA\'s slippage-loss safety margin on '
+                  'close, and can let the close fire at a lower profit than the '
+                  'default buffer would allow. Leave a field blank to keep the '
+                  'EA\'s own default (shown as the hint).',
+                  style: theme.textTheme.bodySmall?.copyWith(color: tokens.negative),
+                ),
+                AppSpacing.gapXs,
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    SizedBox(
+                      width: 160,
+                      child: TextField(
+                        controller: _flatFloorController,
+                        enabled: widget.enabled && !armed,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: InputDecoration(
+                          labelText: 'Flat floor (\$)',
+                          hintText: widget.symbolBreakevenDefaults?.flatFloor
+                                  .toStringAsFixed(2) ??
+                              '—',
+                          errorText: _flatFloorError,
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 160,
+                      child: TextField(
+                        controller: _spreadMultController,
+                        enabled: widget.enabled && !armed,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: InputDecoration(
+                          labelText: 'Spread mult. (0–20)',
+                          hintText: widget.symbolBreakevenDefaults?.spreadMult
+                                  .toStringAsFixed(2) ??
+                              '—',
+                          errorText: _spreadMultError,
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 160,
+                      child: TextField(
+                        controller: _pctOfPriceController,
+                        enabled: widget.enabled && !armed,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: InputDecoration(
+                          labelText: '% of price (0–0.05)',
+                          hintText: widget.symbolBreakevenDefaults?.pctOfPrice
+                                  .toStringAsFixed(4) ??
+                              '—',
+                          errorText: _pctOfPriceError,
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
           if (armLost) ...[

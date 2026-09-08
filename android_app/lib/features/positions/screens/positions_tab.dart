@@ -458,11 +458,21 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               ),
               tpLadderStatusFor: (symbol, side) =>
                   state.basketStatus?.tpLadderFor(symbol, side),
-              onSetSymbolBreakevenClose: (symbol, armed, {targetProfitMoney}) =>
-                  notifier.setSymbolBreakevenClose(
+              onSetSymbolBreakevenClose:
+                  (
+                    symbol,
+                    armed, {
+                    targetProfitMoney,
+                    flatFloor,
+                    spreadMult,
+                    pctOfPrice,
+                  }) => notifier.setSymbolBreakevenClose(
                     symbol: symbol,
                     enabled: armed,
                     targetProfitMoney: targetProfitMoney,
+                    flatFloor: flatFloor,
+                    spreadMult: spreadMult,
+                    pctOfPrice: pctOfPrice,
                   ),
               symbolBreakevenCloseStatus: (symbol) =>
                   state.basketStatus?.symbolBreakevenCloseFor(symbol),
@@ -532,11 +542,21 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               ),
               tpLadderStatusFor: (symbol, side) =>
                   state.basketStatus?.tpLadderFor(symbol, side),
-              onSetSymbolBreakevenClose: (symbol, armed, {targetProfitMoney}) =>
-                  notifier.setSymbolBreakevenClose(
+              onSetSymbolBreakevenClose:
+                  (
+                    symbol,
+                    armed, {
+                    targetProfitMoney,
+                    flatFloor,
+                    spreadMult,
+                    pctOfPrice,
+                  }) => notifier.setSymbolBreakevenClose(
                     symbol: symbol,
                     enabled: armed,
                     targetProfitMoney: targetProfitMoney,
+                    flatFloor: flatFloor,
+                    spreadMult: spreadMult,
+                    pctOfPrice: pctOfPrice,
                   ),
               symbolBreakevenCloseStatus: (symbol) =>
                   state.basketStatus?.symbolBreakevenCloseFor(symbol),

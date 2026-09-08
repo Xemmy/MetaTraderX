@@ -42,7 +42,15 @@ void main() {
     WidgetTester tester,
     List<BasketPosition> positions, {
     void Function(String, OrderSide)? onModifySide,
-    void Function(String, bool, {double? targetProfitMoney})? onSetSymbolBreakevenClose,
+    void Function(
+      String,
+      bool, {
+      double? targetProfitMoney,
+      double? flatFloor,
+      double? spreadMult,
+      double? pctOfPrice,
+    })?
+    onSetSymbolBreakevenClose,
     SymbolBreakevenCloseStatus? Function(String)? symbolBreakevenCloseStatus,
     Set<String> symbolBreakevenIntent = const {},
     EaSymbolBreakevenDefaults? symbolBreakevenDefaults,
@@ -358,7 +366,7 @@ void main() {
       await pump(
         tester,
         [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
-        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney}) {},
+        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) {},
         symbolCommandable: (_) => false,
       );
 
@@ -383,7 +391,7 @@ void main() {
           leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, ticket: 1),
           leg(symbol: 'XAUUSD', direction: 'SELL', volume: 1.0, openPrice: 30.0, ticket: 2),
         ],
-        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney}) {},
+        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) {},
       );
       expect(find.text('Close at profit'), findsOneWidget);
     });
@@ -393,7 +401,9 @@ void main() {
       await pump(
         tester,
         [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
-        onSetSymbolBreakevenClose: (symbol, enabled, {targetProfitMoney}) => armed.add((symbol, enabled)),
+        onSetSymbolBreakevenClose:
+            (symbol, enabled, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) =>
+                armed.add((symbol, enabled)),
       );
 
       expect(find.textContaining('Not armed'), findsOneWidget);
@@ -411,7 +421,7 @@ void main() {
       await pump(
         tester,
         [leg(symbol: 'BTCUSDm', direction: 'BUY', volume: 1.69, openPrice: 63016.82, floatingPnl: 21.45)],
-        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney}) {},
+        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) {},
         symbolBreakevenDefaults: const EaSymbolBreakevenDefaults(
           flatFloor: 2.0,
           spreadMult: 3.0,
@@ -429,7 +439,7 @@ void main() {
       await pump(
         tester,
         [leg(symbol: 'BTCUSDm', direction: 'BUY', volume: 1.69, openPrice: 63016.82, floatingPnl: 21.45)],
-        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney}) {},
+        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) {},
         symbolInfoForSymbol: unitTickSymbol,
         spreadForSymbol: (_) => 12.0,
       );
@@ -442,7 +452,7 @@ void main() {
       await pump(
         tester,
         [leg(symbol: 'BTCUSDm', direction: 'BUY', volume: 1.69, openPrice: 63016.82)],
-        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney}) {},
+        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) {},
         symbolBreakevenDefaults: const EaSymbolBreakevenDefaults(
           flatFloor: 2.0,
           spreadMult: 3.0,
@@ -460,7 +470,9 @@ void main() {
       await pump(
         tester,
         [leg(symbol: 'BTCUSDm', direction: 'BUY', volume: 1.69, openPrice: 63016.82)],
-        onSetSymbolBreakevenClose: (symbol, enabled, {targetProfitMoney}) => armed.add((symbol, enabled)),
+        onSetSymbolBreakevenClose:
+            (symbol, enabled, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) =>
+                armed.add((symbol, enabled)),
         symbolBreakevenIntent: const {'BTCUSDm'},
       );
 
@@ -478,7 +490,7 @@ void main() {
       await pump(
         tester,
         [leg(symbol: 'BTCUSDm', direction: 'BUY', volume: 1.69, openPrice: 63016.82)],
-        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney}) {},
+        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) {},
         symbolBreakevenIntent: const {'BTCUSDm'},
         symbolBreakevenCloseStatus: (symbol) => const SymbolBreakevenCloseStatus(
           symbol: 'BTCUSDm',
@@ -497,7 +509,7 @@ void main() {
       await pump(
         tester,
         [leg(symbol: 'BTCUSDm', direction: 'BUY', volume: 1.69, openPrice: 63016.82)],
-        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney}) {},
+        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) {},
       );
 
       expect(find.textContaining('the EA is not running it'), findsNothing);
@@ -507,7 +519,7 @@ void main() {
       await pump(
         tester,
         [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
-        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney}) {},
+        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) {},
         symbolBreakevenCloseStatus: (symbol) => symbol == 'XAUUSD'
             ? const SymbolBreakevenCloseStatus(
                 symbol: 'XAUUSD',
@@ -534,8 +546,9 @@ void main() {
       await pump(
         tester,
         [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
-        onSetSymbolBreakevenClose: (symbol, enabled, {targetProfitMoney}) =>
-            armed.add((symbol, enabled, targetProfitMoney)),
+        onSetSymbolBreakevenClose:
+            (symbol, enabled, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) =>
+                armed.add((symbol, enabled, targetProfitMoney)),
       );
 
       await tester.tap(find.byType(Switch));
@@ -549,8 +562,9 @@ void main() {
       await pump(
         tester,
         [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
-        onSetSymbolBreakevenClose: (symbol, enabled, {targetProfitMoney}) =>
-            armed.add((symbol, enabled, targetProfitMoney)),
+        onSetSymbolBreakevenClose:
+            (symbol, enabled, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) =>
+                armed.add((symbol, enabled, targetProfitMoney)),
       );
 
       await tester.enterText(find.widgetWithText(TextField, 'Target (\$, optional)'), '75');
@@ -565,8 +579,9 @@ void main() {
       await pump(
         tester,
         [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
-        onSetSymbolBreakevenClose: (symbol, enabled, {targetProfitMoney}) =>
-            armed.add((symbol, enabled, targetProfitMoney)),
+        onSetSymbolBreakevenClose:
+            (symbol, enabled, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) =>
+                armed.add((symbol, enabled, targetProfitMoney)),
       );
 
       await tester.enterText(find.widgetWithText(TextField, 'Target (\$, optional)'), '-5');
@@ -581,7 +596,7 @@ void main() {
       await pump(
         tester,
         [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
-        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney}) {},
+        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) {},
         symbolBreakevenCloseStatus: (symbol) => symbol == 'XAUUSD'
             ? const SymbolBreakevenCloseStatus(
                 symbol: 'XAUUSD',
@@ -602,7 +617,7 @@ void main() {
       await pump(
         tester,
         [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
-        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney}) {},
+        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) {},
         symbolBreakevenCloseStatus: (symbol) => symbol == 'XAUUSD'
             ? const SymbolBreakevenCloseStatus(
                 symbol: 'XAUUSD',
@@ -617,6 +632,150 @@ void main() {
       );
 
       expect(find.textContaining('Closes at 5.00 (buffer)'), findsOneWidget);
+    });
+  });
+
+  group('close-at-profit buffer overrides', () {
+    Future<void> expandAdvanced(WidgetTester tester) async {
+      await tester.tap(find.text('Advanced: override safety buffer'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('leaving every override blank arms with only the target set', (tester) async {
+      final armed = <(String, bool, double?, double?, double?, double?)>[];
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
+        onSetSymbolBreakevenClose:
+            (symbol, enabled, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) => armed.add(
+              (symbol, enabled, targetProfitMoney, flatFloor, spreadMult, pctOfPrice),
+            ),
+      );
+
+      await tester.enterText(find.widgetWithText(TextField, 'Target (\$, optional)'), '75');
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+
+      expect(armed, [('XAUUSD', true, 75.0, null, null, null)]);
+    });
+
+    testWidgets('typing overrides arms with the parsed values', (tester) async {
+      final armed = <(String, bool, double?, double?, double?, double?)>[];
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
+        onSetSymbolBreakevenClose:
+            (symbol, enabled, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) => armed.add(
+              (symbol, enabled, targetProfitMoney, flatFloor, spreadMult, pctOfPrice),
+            ),
+      );
+
+      await expandAdvanced(tester);
+      await tester.enterText(find.widgetWithText(TextField, 'Flat floor (\$)'), '1.5');
+      await tester.enterText(find.widgetWithText(TextField, 'Spread mult. (0–20)'), '2');
+      await tester.enterText(find.widgetWithText(TextField, '% of price (0–0.05)'), '0.0005');
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+
+      expect(armed, [('XAUUSD', true, null, 1.5, 2.0, 0.0005)]);
+    });
+
+    testWidgets('rejects a zero flat floor and does not arm', (tester) async {
+      final armed = <(String, bool)>[];
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
+        onSetSymbolBreakevenClose:
+            (symbol, enabled, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) =>
+                armed.add((symbol, enabled)),
+      );
+
+      await expandAdvanced(tester);
+      await tester.enterText(find.widgetWithText(TextField, 'Flat floor (\$)'), '0');
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+
+      expect(armed, isEmpty);
+      expect(find.textContaining('Must be greater than 0'), findsOneWidget);
+    });
+
+    testWidgets('rejects a spread multiplier above 20 and does not arm', (tester) async {
+      final armed = <(String, bool)>[];
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
+        onSetSymbolBreakevenClose:
+            (symbol, enabled, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) =>
+                armed.add((symbol, enabled)),
+      );
+
+      await expandAdvanced(tester);
+      await tester.enterText(find.widgetWithText(TextField, 'Spread mult. (0–20)'), '21');
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+
+      expect(armed, isEmpty);
+      expect(find.textContaining('Enter 0–20'), findsOneWidget);
+    });
+
+    testWidgets('rejects a pctOfPrice above 0.05 and does not arm', (tester) async {
+      final armed = <(String, bool)>[];
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
+        onSetSymbolBreakevenClose:
+            (symbol, enabled, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) =>
+                armed.add((symbol, enabled)),
+      );
+
+      await expandAdvanced(tester);
+      await tester.enterText(find.widgetWithText(TextField, '% of price (0–0.05)'), '0.06');
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+
+      expect(armed, isEmpty);
+      expect(find.textContaining('Enter 0–0.05'), findsOneWidget);
+    });
+
+    testWidgets('hint text shows the EA-reported defaults', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
+        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) {},
+        symbolBreakevenDefaults: const EaSymbolBreakevenDefaults(
+          flatFloor: 2.0,
+          spreadMult: 3.0,
+          pctOfPrice: 0.001,
+        ),
+      );
+
+      await expandAdvanced(tester);
+      expect(
+        find.widgetWithText(TextField, 'Flat floor (\$)').evaluate().single.widget,
+        isA<TextField>().having((f) => f.decoration?.hintText, 'hintText', '2.00'),
+      );
+      expect(
+        find.widgetWithText(TextField, 'Spread mult. (0–20)').evaluate().single.widget,
+        isA<TextField>().having((f) => f.decoration?.hintText, 'hintText', '3.00'),
+      );
+      expect(
+        find.widgetWithText(TextField, '% of price (0–0.05)').evaluate().single.widget,
+        isA<TextField>().having((f) => f.decoration?.hintText, 'hintText', '0.0010'),
+      );
+    });
+
+    testWidgets('hint text shows a dash when the EA does not report defaults', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
+        onSetSymbolBreakevenClose: (_, __, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) {},
+      );
+
+      await expandAdvanced(tester);
+      expect(
+        find.widgetWithText(TextField, 'Flat floor (\$)').evaluate().single.widget,
+        isA<TextField>().having((f) => f.decoration?.hintText, 'hintText', '—'),
+      );
     });
   });
 
@@ -735,7 +894,9 @@ void main() {
       await pump(
         tester,
         [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0)],
-        onSetSymbolBreakevenClose: (symbol, enabled, {targetProfitMoney}) => closeArmed.add(symbol),
+        onSetSymbolBreakevenClose:
+            (symbol, enabled, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) =>
+                closeArmed.add(symbol),
         onSetSymbolBreakevenLock: (symbol, enabled, {thresholdMoney}) => lockArmed.add(symbol),
       );
 

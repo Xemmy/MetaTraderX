@@ -210,4 +210,25 @@ void main() {
 
     expect(fake.armCalls.single, {'symbol': 'BTCUSDm', 'enabled': true});
   });
+
+  test('the wire payload carries buffer overrides when the caller sets them', () async {
+    await ready();
+    container.read(dashboardProvider.notifier).setSymbolBreakevenClose(
+      symbol: 'BTCUSDm',
+      enabled: true,
+      targetProfitMoney: 100.0,
+      flatFloor: 1.5,
+      spreadMult: 2.0,
+      pctOfPrice: 0.0005,
+    );
+
+    expect(fake.armCalls.single, {
+      'symbol': 'BTCUSDm',
+      'enabled': true,
+      'flatFloor': 1.5,
+      'spreadMult': 2.0,
+      'pctOfPrice': 0.0005,
+      'targetProfitMoney': 100.0,
+    });
+  });
 }
