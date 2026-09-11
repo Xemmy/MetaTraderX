@@ -13,10 +13,16 @@
 //     bridge signs/verifies HMAC only on the WSS hop to the Android client.
 //   - On every fresh connect (initial or reconnect), the EA first sends a
 //     flat (non-enveloped) INIT handshake --
-//     {"action":"INIT","account_id":<ACCOUNT_LOGIN>,"broker":<TERMINAL_COMPANY>} --
+//     {"action":"INIT","account_id":"<ACCOUNT_LOGIN>[:<InpAccountInstanceLabel>]","broker":<TERMINAL_COMPANY>} --
 //     so the bridge's active_terminals registry can key this socket by
 //     account_id for multi-account routing and Trade Copier broadcast mode
 //     (see vps_bridge/src/tcp/tcpBridge.ts). ACCOUNT_INFO follows immediately after.
+//     account_id is the live ACCOUNT_LOGIN, optionally suffixed with
+//     InpAccountInstanceLabel to distinguish EA instances sharing one login
+//     (see EaAccountId()). PollSocket() forces a reconnect whenever
+//     ACCOUNT_LOGIN changes under an already-connected socket (the trader
+//     switched accounts without an EA restart), so this identity never goes
+//     stale for the socket's lifetime.
 //   - Outbound  : INIT (on connect, see above), ACCOUNT_INFO (on connect), TICK (per changed quote),
 //                 TRADE_UPDATE (fill/partial/close/reject/modify, with
 //                 tranche/profit/commission/swap/latencyMs, and -- on a
@@ -174,7 +180,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "2.12"
+#property version   "2.13"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
@@ -197,6 +203,7 @@ input int    InpSocketPollMs        = 100;          // OnTimer poll interval (ms
 input int    InpSocketTimeoutMs     = 1000;         // SocketConnect/SocketRead timeout (ms)
 input int    InpReconnectBaseMs     = 1000;         // reconnect backoff start (ms)
 input int    InpReconnectMaxMs      = 15000;        // reconnect backoff cap (ms)
+input string InpAccountInstanceLabel = "";          // optional suffix distinguishing this chart's EA instance when several are attached to the same logged-in account (e.g. "XGrid", "Rescue") -- each label shows up as its own account card in the app; leave blank for the default single-instance-per-login behavior
 
 input group "=== Auto-Strategy ==="
 input bool   InpAutoStrategyActiveDefault = false; // initial state; toggled at runtime via ENABLE_AUTO_STRATEGY / DISABLE_AUTO_STRATEGY from the Dashboard
@@ -508,6 +515,15 @@ uint   g_lastChandelierCheckTick = 0;
 uint   g_lastBasketStatusTick = 0;
 uint   g_lastAccountInfoTick = 0;
 bool   g_basketWasEmpty = false; // latched so SendBasketStatus sends exactly one empty frame per empty-to-empty run, not zero (see its own comment)
+// ACCOUNT_LOGIN this EA's current socket registered under at the bridge (see
+// SendInit). Terminal Options lets a trader leave EAs running across a
+// manual account switch ("Disable algorithmic trading when the account has
+// been changed" unchecked) -- when that happens OnInit/OnDeinit never fire,
+// so nothing else notices the login underneath this socket changed. Checked
+// every PollSocket() against the live AccountInfoInteger(ACCOUNT_LOGIN) so a
+// switch forces a clean reconnect instead of silently relaying the new
+// account's balance under the old account_id.
+long   g_connectedAccountLogin = 0;
 
 //--- disconnect watchdog state (see CheckBridgeWatchdog) --------------------
 uint   g_lastBridgeRxTick = 0;     // GetTickCount() of the last inbound bridge message of ANY kind (incl. PING)
@@ -1892,6 +1908,22 @@ void TryReconnect()
 
 void PollSocket()
 {
+   // The trader can switch which account this terminal is logged into
+   // without restarting the EA (Options > Experts > "Disable algorithmic
+   // trading when the account has been changed" unchecked skips the usual
+   // OnDeinit/OnInit reload). Left alone, this socket would keep relaying
+   // the new account's real balance/equity under the OLD account_id it
+   // registered with at connect time -- force a clean disconnect so the
+   // reconnect below re-registers under the account that's actually live.
+   if(g_socket != INVALID_HANDLE && SocketIsConnected(g_socket) &&
+      (long)AccountInfoInteger(ACCOUNT_LOGIN) != g_connectedAccountLogin)
+   {
+      PrintFormat("BridgeEA: terminal login changed (%d -> %d) - reconnecting to re-register with the bridge",
+                  g_connectedAccountLogin, (long)AccountInfoInteger(ACCOUNT_LOGIN));
+      SocketClose(g_socket);
+      g_socket = INVALID_HANDLE;
+   }
+
    if(g_socket == INVALID_HANDLE || !SocketIsConnected(g_socket))
    {
       if(g_disconnectedSinceTick == 0)
@@ -3955,6 +3987,18 @@ void SendPong()
    SendLine(BuildEnvelope("PONG", "{}"));
 }
 
+// The account_id this EA identifies itself with to the bridge: the live
+// ACCOUNT_LOGIN, plus InpAccountInstanceLabel when set so multiple EA
+// instances attached to different charts on the SAME logged-in account (one
+// terminal can only ever be logged into one account) register as distinct
+// entries instead of colliding in vps_bridge's active_terminals registry.
+// Blank label (the default) reproduces the old unlabeled behavior exactly.
+string EaAccountId()
+{
+   string login = IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN));
+   return StringLen(InpAccountInstanceLabel) == 0 ? login : login + ":" + InpAccountInstanceLabel;
+}
+
 // Initialization handshake (CLAUDE.md "multi-account routing"): the very
 // first line sent on a fresh TCP connection, authenticating this EA's
 // identity so vps_bridge's active_terminals registry can key routed
@@ -3964,9 +4008,10 @@ void SendPong()
 // bridge reads before it knows which terminal this socket belongs to.
 void SendInit()
 {
+   g_connectedAccountLogin = (long)AccountInfoInteger(ACCOUNT_LOGIN);
    string json = StringFormat(
-      "{\"action\":\"INIT\",\"account_id\":%d,\"broker\":\"%s\"}",
-      (long)AccountInfoInteger(ACCOUNT_LOGIN),
+      "{\"action\":\"INIT\",\"account_id\":\"%s\",\"broker\":\"%s\"}",
+      JsonEscape(EaAccountId()),
       JsonEscape(TerminalInfoString(TERMINAL_COMPANY)));
    SendLine(json);
 }
@@ -4460,7 +4505,7 @@ string BuildAccountInfoJson()
    return StringFormat(
       "{\"broker\":\"%s\",\"accountId\":\"%s\",\"balance\":%s,\"equity\":%s,\"currency\":\"%s\",\"leverage\":%d,\"server\":\"%s\",\"symbol\":%s,\"marginFree\":%s,\"marginMode\":\"%s\",\"hedgingSupported\":%s}",
       JsonEscape(AccountInfoString(ACCOUNT_COMPANY)),
-      JsonEscape(IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN))),
+      JsonEscape(EaAccountId()),
       DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2),
       DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2),
       JsonEscape(AccountInfoString(ACCOUNT_CURRENCY)),
