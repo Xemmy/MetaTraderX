@@ -49,6 +49,16 @@ fails with a wall of "undeclared identifier" errors for every helper (`SendTrade
    net position and breaks per-tranche SL/TP tracking. The EA logs a warning on `OnInit` if the
    account is in netting mode.
 
+### Account presets (`.set` files)
+
+`configs/FTMO_Challenge.set` and `configs/Standard_Account.set` are partial MT5 input
+presets covering the risk-relevant inputs (lot cap, the equity kill-switch, basket
+command scope, and which automations are armed at startup) -- load one from the Inputs
+tab's Load... button after attaching the EA. Each has a matching `.md` spec in the same
+directory explaining every value and, for the FTMO preset in particular, why
+`InpMaxAccountDrawdownPercent` is a peak-equity guard and **not** the same thing as a
+prop firm's daily drawdown rule -- read that before trading a real challenge on it.
+
 ## Desk-check (CI)
 
 There is no MQL5 compiler or test harness in CI, so `mt5_ea/**` changes are gated by a static

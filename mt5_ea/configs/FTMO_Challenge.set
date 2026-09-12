@@ -1,0 +1,87 @@
+; BridgeEA.mq5 -- MT5 input preset: FTMO / prop-firm challenge & funded accounts
+;
+; Load via: MT5 terminal -> chart -> Expert Advisors -> BridgeEA properties ->
+; Inputs tab -> Load... -> select this file -> OK.
+;
+; PARTIAL preset: only the inputs a prop-firm account needs to differ on are
+; listed below. Every InpXxx not named here keeps whatever the Inputs dialog
+; already shows (normally BridgeEA.mq5's compiled default). See
+; mt5_ea/configs/FTMO_Challenge.md for the full rationale, and read it before
+; trading a real challenge on this preset -- particularly the note on why
+; InpMaxAccountDrawdownPercent is NOT the same thing as FTMO's daily
+; drawdown rule.
+;
+; This file tunes RISK CEILINGS. It arms no strategy and places no order by
+; itself -- DEPLOY_STRATEGY_*/EXECUTE_ORDER/RESCUE_HEDGE/etc. are all still
+; only ever sent by the app or you, on your command.
+
+; === Risk & Position Sizing ===
+; Tight per-order/per-position ceiling. Lower than the shipped 30.0 default
+; on purpose: a single oversized fill is the fastest way to blow a daily
+; limit that resets in hours, not the account's whole equity curve. Resize
+; per your actual challenge account balance (this is lots, not risk %).
+InpMaxLotCap=5.0
+InpSlippagePips=2.0
+
+; The EA's own equity kill-switch. This is a PEAK-EQUITY drawdown (see the
+; .md spec) -- set well inside FTMO's daily 5% so the EA's own halt trips
+; before you could reach the prop firm's limit, not at the same edge as it.
+InpMaxAccountDrawdownPercent=4.0
+; Freeze (opposite-side hedge) rather than close outright on trip. This
+; still leaves a decision for you: unwind the frozen pair by hand once
+; you've assessed the account, rather than the EA crystallizing the loss
+; and re-entering on its own. Flip to 0/false equivalent (see .md) if you'd
+; rather the trip just go flat.
+InpKillSwitchPreferHedge=true
+; CRITICAL for a prop-firm account: FTMO's drawdown rule is measured on the
+; WHOLE account, not just this EA's own magic numbers. Default OFF would let
+; a hand-opened losing trade blow the real daily limit while this EA's
+; kill-switch stays blind to it. ON sweeps every position/order on trip.
+InpKillSwitchIncludesManual=true
+
+; === Auto-Strategy ===
+; No autonomous entries. Every order on a challenge account should be one
+; you (or an explicit app command) asked for.
+InpAutoStrategyActiveDefault=false
+
+; === Basket Command Scope ===
+; Lets basket-wide app commands (Close All / NUKE_ALL / global breakeven /
+; MODIFY_SL_TP's "everything" scope) also reach positions you opened by hand
+; in the terminal -- useful since Auto-Strategy is off above and you're
+; expected to open trades manually, but you still want one "flatten
+; everything" button in an emergency. Foreign-EA positions stay excluded
+; (InpManageForeignPositions unchanged, default false) -- there should be no
+; other EA on a challenge account in the first place.
+InpManageManualPositions=true
+
+; === Basket & Execution Control (all opt-in, all OFF by default) ===
+; Nothing here auto-closes or auto-manages an open position at startup --
+; you arm any of these by hand from the app, per the "handle positions by
+; hand" brief, and disarm just as deliberately. Listed explicitly (rather
+; than left to the compiled default) so this file is a complete, auditable
+; statement of what runs unattended on a funded account: nothing but the
+; kill-switch above.
+InpBasketTargetEnabledDefault=false
+InpBasketEquityTrailEnabledDefault=false
+InpTimeExitEnabledDefault=false
+
+; === Global Basket Breakeven ===
+InpGlobalBEEnabledDefault=false
+
+; === Strategy X Grid / Grid Breakeven Lock ===
+; Off at startup, same reasoning as the basket rules above -- arm it from
+; the app for a specific grid once you've decided you want it.
+InpGridBEEnabled=false
+
+; === Rescue Hedge (only runs when you send RESCUE_HEDGE from the app) ===
+; Tighter combined-loss abort and margin ceiling than the shipped defaults
+; (50 / 0.5) -- a challenge account has no room for a rescue's own hedging
+; costs to become a second drawdown event on top of the host's.
+InpRescueMaxLossMoney=20.0
+InpRescueMaxMarginFraction=0.25
+
+; === Profit Cycle (only runs once you start it from the app) ===
+; Lower cumulative-loss stop than the shipped 50.0 -- this feature is
+; explicitly unattended scalping; keep its own worst case small relative to
+; the daily limit above.
+InpProfitCycleMaxScalpLoss=20.0

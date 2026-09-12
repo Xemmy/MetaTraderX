@@ -1,0 +1,65 @@
+; BridgeEA.mq5 -- MT5 input preset: standard / personal trading accounts
+; (i.e. NOT a prop-firm challenge or funded account with a third-party
+; drawdown rule -- see FTMO_Challenge.set for that case)
+;
+; Load via: MT5 terminal -> chart -> Expert Advisors -> BridgeEA properties ->
+; Inputs tab -> Load... -> select this file -> OK.
+;
+; PARTIAL preset: only the inputs given a deliberate value below are listed.
+; Everything else keeps whatever the Inputs dialog already shows (normally
+; BridgeEA.mq5's compiled default). See mt5_ea/configs/Standard_Account.md
+; for the full rationale and how this differs from FTMO_Challenge.set.
+;
+; This is a moderate general-purpose baseline, not a "safe for any account
+; size" guarantee -- InpMaxLotCap in particular MUST be sized to your own
+; account equity before going live.
+
+; === Risk & Position Sizing ===
+; Kept at the shipped ceiling -- widen or narrow to your own account size
+; and instrument mix; this is a hard lot cap, not a risk-percent.
+InpMaxLotCap=30.0
+InpSlippagePips=2.0
+
+; A real safety net, but far looser than the FTMO preset's 4%: there is no
+; external daily rule to beat here, so this exists purely to stop a runaway
+; session, not to race a third party's clock. See the .md for why this is
+; still a peak-equity guard, not a calendar-day one.
+InpMaxAccountDrawdownPercent=20.0
+InpKillSwitchPreferHedge=true
+; EA-owned positions only (shipped default). Unlike the FTMO preset there is
+; no external rule that cares about hand-opened trades, so the autonomous
+; kill-switch is scoped to what this EA itself placed -- flip to true if you
+; want one drawdown guard covering hand-opened trades too.
+InpKillSwitchIncludesManual=false
+
+; === Auto-Strategy ===
+; Off by default, same as the compiled default -- turn it on from the app
+; once you've decided to let a deployed strategy trade unattended.
+InpAutoStrategyActiveDefault=false
+
+; === Basket Command Scope ===
+; EA-owned positions only (shipped default). Turn on if you want the app's
+; basket-wide commands (Close All, global breakeven, etc.) to also reach
+; positions you opened by hand in the terminal.
+InpManageManualPositions=false
+
+; === Basket & Execution Control ===
+; Left at the shipped defaults (all off at startup) -- arm Basket Target /
+; Basket Equity Trail / Time Exit from the app per position/session as you
+; want them, same opt-in model the FTMO preset uses.
+InpBasketTargetEnabledDefault=false
+InpBasketEquityTrailEnabledDefault=false
+InpTimeExitEnabledDefault=false
+
+; === Global Basket Breakeven ===
+; No external rule pushing this off by default here -- if you want the
+; whole basket's stops swept to breakeven once combined profit clears a
+; threshold, arm it directly rather than leaving it for later.
+InpGlobalBEEnabledDefault=true
+InpGlobalBEThresholdMoney=50.0
+
+; === Rescue Hedge / Profit Cycle ===
+; Left at BridgeEA.mq5's shipped defaults (InpRescueMaxLossMoney=50.0,
+; InpRescueMaxMarginFraction=0.5, InpProfitCycleMaxScalpLoss=50.0) --
+; tighten them the same way FTMO_Challenge.set does if this account is
+; smaller than what those money figures assume.
