@@ -328,9 +328,25 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               .toList();
 
     return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
+      // CustomScrollView + slivers rather than one flat ListView: everything
+      // above the hand-opened cards is bounded by grid/order counts an
+      // account can only grow so large, but InpMaxUnmanagedReported alone can
+      // put hundreds of unmanaged cards on screen, and a plain ListView
+      // builds every child eagerly on every BASKET_STATUS tick (every
+      // second). Only that last section needs to be a SliverList.builder;
+      // the rest stays exactly as it was, just moved into one SliverList so
+      // it shares the same scroll position and physics as the lazy part.
+      child: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              12,
+              12,
+              12,
+              filteredUnmanagedPositions.isEmpty ? 12 : 0,
+            ),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
           // Pending & Blocked: parked grids and refused commands. Deliberately
           // first -- a dormant grid has no positions and no pending orders, so
           // it appears nowhere in the groups below and would otherwise be
@@ -707,72 +723,98 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 lastRescueEnded: state.lastRescueEnded,
                 gridZoneStatus: state.gridZoneForDeploy(key),
               ),
-          if (filteredUnmanagedPositions.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            UnmanagedSectionHeader(
-              count: filteredUnmanagedPositions.length,
-              truncated: state.basketStatus?.unmanagedTruncated ?? false,
-              // Scoped to what search/filter actually leaves visible below --
-              // "Hedge All" must never act on a position the filter is
-              // currently hiding from view.
-              eligiblePositions: filteredUnmanagedPositions
-                  .where(
-                    (p) =>
-                        p.isHandOpened &&
-                        state.rescueForTicket(p.ticket) == null,
-                  )
-                  .toList(),
-              canHedge: state.canHedge,
-              hedgeUnavailableReason: hedgeUnavailableReasonFor(
-                state.marginMode,
-              ),
-              showRescue: flags.showRescueHedge,
-              enabled: connected,
-              onHedgeAll: (tickets) => notifier.armAllRescues(tickets: tickets),
+              ]),
             ),
-            for (final position in filteredUnmanagedPositions)
-              UnmanagedPositionCard(
-                position: position,
-                rescue: state.rescueForTicket(position.ticket),
-                profitCycle: state.profitCycleForTicket(position.ticket),
-                canHedge: state.canHedge,
-                hedgeUnavailableReason: hedgeUnavailableReasonFor(
-                  state.marginMode,
-                ),
-                showRescue: flags.showRescueHedge,
-                showProfitCycle: flags.showProfitCycle,
-                enabled: connected,
-                // Asked of the status frame, not inferred from isManaged: the
-                // EA is the only authority on which magics its commands reach.
-                commandable: state.basketStatus?.canCommand(position) ?? false,
-                showPipsFields: flags.showPipsFields,
-                onClose: notifier.closePosition,
-                onModify: notifier.modifySlTp,
-                onReduce: (ticket, percent) =>
-                    notifier.reducePosition(ticket: ticket, percent: percent),
-                onArmRescue: (ticket, target, hedgeSl, deleverage) =>
-                    notifier.armRescue(
-                      ticket: ticket,
-                      netTargetMoney: target,
-                      hedgeSlDistance: hedgeSl,
-                      // Only ever sent as an explicit true: leaving it null on
-                      // the "off" path means the EA applies its own configured
-                      // default, which is how every other omitted field behaves.
-                      deleverage: deleverage ? true : null,
+          ),
+          // Split from the SliverList above so a big hand-opened count only
+          // costs what is actually on screen: SliverList.builder asks for an
+          // UnmanagedPositionCard on demand as the user scrolls, rather than
+          // building all of them up front on every BASKET_STATUS tick like
+          // the eager list above does (see the comment on CustomScrollView).
+          if (filteredUnmanagedPositions.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
+                  UnmanagedSectionHeader(
+                    count: filteredUnmanagedPositions.length,
+                    truncated: state.basketStatus?.unmanagedTruncated ?? false,
+                    // Scoped to what search/filter actually leaves visible below --
+                    // "Hedge All" must never act on a position the filter is
+                    // currently hiding from view.
+                    eligiblePositions: filteredUnmanagedPositions
+                        .where(
+                          (p) =>
+                              p.isHandOpened &&
+                              state.rescueForTicket(p.ticket) == null,
+                        )
+                        .toList(),
+                    canHedge: state.canHedge,
+                    hedgeUnavailableReason: hedgeUnavailableReasonFor(
+                      state.marginMode,
                     ),
-                onEndRescue: (ticket, mode) =>
-                    notifier.endRescue(ticket: ticket, mode: mode),
-                onStartProfitCycle: (ticket, symbol) =>
-                    notifier.startProfitCycle(ticket: ticket, symbol: symbol),
-                onStopProfitCycle: (ticket) =>
-                    notifier.stopProfitCycle(ticket: ticket),
-                eaRescueConfig: state.eaConfig?.effective,
-                lastRescueRejection: state.lastRescueRejection,
-                lastRescueEnded: state.lastRescueEnded,
-                lastProfitCycleRejection: state.lastProfitCycleRejection,
-                lastProfitCycleEnded: state.lastProfitCycleEnded,
+                    showRescue: flags.showRescueHedge,
+                    enabled: connected,
+                    onHedgeAll: (tickets) =>
+                        notifier.armAllRescues(tickets: tickets),
+                  ),
+                ]),
               ),
-          ],
+            ),
+          if (filteredUnmanagedPositions.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              sliver: SliverList.builder(
+                itemCount: filteredUnmanagedPositions.length,
+                itemBuilder: (context, index) {
+                  final position = filteredUnmanagedPositions[index];
+                  return UnmanagedPositionCard(
+                    position: position,
+                    rescue: state.rescueForTicket(position.ticket),
+                    profitCycle: state.profitCycleForTicket(position.ticket),
+                    canHedge: state.canHedge,
+                    hedgeUnavailableReason: hedgeUnavailableReasonFor(
+                      state.marginMode,
+                    ),
+                    showRescue: flags.showRescueHedge,
+                    showProfitCycle: flags.showProfitCycle,
+                    enabled: connected,
+                    // Asked of the status frame, not inferred from isManaged: the
+                    // EA is the only authority on which magics its commands reach.
+                    commandable:
+                        state.basketStatus?.canCommand(position) ?? false,
+                    showPipsFields: flags.showPipsFields,
+                    onClose: notifier.closePosition,
+                    onModify: notifier.modifySlTp,
+                    onReduce: (ticket, percent) => notifier.reducePosition(
+                      ticket: ticket,
+                      percent: percent,
+                    ),
+                    onArmRescue: (ticket, target, hedgeSl, deleverage) =>
+                        notifier.armRescue(
+                          ticket: ticket,
+                          netTargetMoney: target,
+                          hedgeSlDistance: hedgeSl,
+                          // Only ever sent as an explicit true: leaving it null on
+                          // the "off" path means the EA applies its own configured
+                          // default, which is how every other omitted field behaves.
+                          deleverage: deleverage ? true : null,
+                        ),
+                    onEndRescue: (ticket, mode) =>
+                        notifier.endRescue(ticket: ticket, mode: mode),
+                    onStartProfitCycle: (ticket, symbol) => notifier
+                        .startProfitCycle(ticket: ticket, symbol: symbol),
+                    onStopProfitCycle: (ticket) =>
+                        notifier.stopProfitCycle(ticket: ticket),
+                    eaRescueConfig: state.eaConfig?.effective,
+                    lastRescueRejection: state.lastRescueRejection,
+                    lastRescueEnded: state.lastRescueEnded,
+                    lastProfitCycleRejection: state.lastProfitCycleRejection,
+                    lastProfitCycleEnded: state.lastProfitCycleEnded,
+                  );
+                },
+              ),
+            ),
         ],
       ),
     );

@@ -180,7 +180,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "2.13"
+#property version   "2.14"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
@@ -318,7 +318,7 @@ input group "=== Unmanaged (hand-opened) position reporting ==="
 // IsCommandableMagic rather than on this flag. See the comment in
 // SendBasketStatus for how the two halves stay separate.
 input bool   InpReportUnmanagedPositions = true;     // report hand-opened / foreign-EA positions in BASKET_STATUS
-input int    InpMaxUnmanagedReported     = 50;       // cap on unmanaged positions per frame, so a busy account can't bloat the wire
+input int    InpMaxUnmanagedReported     = 1000;     // cap on unmanaged positions per frame, so a busy account can't bloat the wire
 
 input group "=== Basket Command Scope ==="
 // Which positions a BASKET COMMAND may write to. Both OFF -- the default --
