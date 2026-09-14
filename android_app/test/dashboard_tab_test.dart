@@ -96,7 +96,11 @@ class _FakeWebSocketService extends WebSocketService {
     );
   }
 
-  void emitBasket({String accountId = 'acct-1', List<Object> positions = const []}) {
+  void emitBasket({
+    String accountId = 'acct-1',
+    List<Object> positions = const [],
+    bool unmanagedTruncated = false,
+  }) {
     _msgs.add(
       BridgeBroadcastMessage(
         type: MessageType.basketStatus,
@@ -107,6 +111,7 @@ class _FakeWebSocketService extends WebSocketService {
           'breakevenLocked': false,
           'timestamp': 1735689600000,
           'positions': positions,
+          'unmanagedTruncated': unmanagedTruncated,
           'pendingOrders': const [],
         },
         accountId: accountId,
@@ -407,6 +412,62 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Nothing open and nothing resting.'), findsOneWidget);
+    });
+
+    testWidgets('marks the hand-opened count as a floor when the EA truncated its frame', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      // The EA caps how many unmanaged positions one BASKET_STATUS frame
+      // reports (InpMaxUnmanagedReported) -- an account with more hand-opened
+      // positions than that still only sends this many, flagged truncated.
+      fake.emitBasket(
+        positions: [_position(ticket: 1, symbol: 'AUDUSD', isManaged: false)],
+        unmanagedTruncated: true,
+      );
+      await tester.pumpAndSettle();
+
+      // A bare "1" would read as the whole truth; the EA said there is more.
+      expect(find.text('1+'), findsOneWidget);
+    });
+  });
+
+  group('exposure by symbol', () {
+    testWidgets('warns that totals are a floor when the EA truncated its frame', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      // SYMBOL_EXPOSURE is bridge-derived from the SAME BASKET_STATUS frame
+      // the hand-opened count reads, so a truncated frame under-reports lots
+      // and $ at risk here too -- not just the count card above.
+      fake.emitBasket(
+        positions: [_position(ticket: 1, symbol: 'AUDUSD', isManaged: false)],
+        unmanagedTruncated: true,
+      );
+      fake.emitExposure(entries: [
+        {'symbol': 'AUDUSD', 'openLots': 0.5, 'pendingLots': 0.0, 'activeRiskUsd': 10.0},
+      ]);
+      await tester.pumpAndSettle();
+
+      expect(find.text('10+ at risk'), findsOneWidget);
+      expect(
+        find.text('Some hand-opened positions are not counted here — see the Positions tab.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('states totals plainly when nothing was truncated', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      fake.emitBasket(positions: [_position(ticket: 1, symbol: 'AUDUSD', isManaged: false)]);
+      fake.emitExposure(entries: [
+        {'symbol': 'AUDUSD', 'openLots': 0.5, 'pendingLots': 0.0, 'activeRiskUsd': 10.0},
+      ]);
+      await tester.pumpAndSettle();
+
+      expect(find.text('10 at risk'), findsOneWidget);
+      expect(
+        find.text('Some hand-opened positions are not counted here — see the Positions tab.'),
+        findsNothing,
+      );
     });
   });
 

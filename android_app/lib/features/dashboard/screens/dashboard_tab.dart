@@ -508,7 +508,16 @@ class _WorkingSetCard extends ConsumerWidget {
             Row(
               children: [
                 Expanded(child: _CountFigure(label: 'EA POSITIONS', value: '$managed')),
-                if (unmanaged > 0) Expanded(child: _CountFigure(label: 'HAND-OPENED', value: '$unmanaged')),
+                if (unmanaged > 0)
+                  Expanded(
+                    child: _CountFigure(
+                      label: 'HAND-OPENED',
+                      // Same floor-not-total treatment as PENDING below: the EA
+                      // caps how many unmanaged positions one frame reports
+                      // (InpMaxUnmanagedReported), and says so when it has.
+                      value: basket.unmanagedTruncated ? '$unmanaged+' : '$unmanaged',
+                    ),
+                  ),
                 Expanded(
                   child: _CountFigure(
                     label: 'PENDING',
@@ -553,6 +562,12 @@ class _ExposureCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final entries = ref.watch(dashboardProvider.select((s) => s.exposureBySymbol)).values.toList();
+    // The bridge computes these totals from the EA's own BASKET_STATUS
+    // positions list, which is the SAME frame the HAND-OPENED count above can
+    // truncate (InpMaxUnmanagedReported). A truncated frame under-reports
+    // lots and $ at risk here too, so the same floor-not-total warning has to
+    // repeat on this card rather than being assumed obvious from the other.
+    final truncated = ref.watch(dashboardProvider.select((s) => s.basketStatus?.unmanagedTruncated ?? false));
 
     return AppCard(
       child: Column(
@@ -564,11 +579,21 @@ class _ExposureCard extends ConsumerWidget {
               Text('EXPOSURE BY SYMBOL', style: context.text.labelSmall),
               if (entries.isNotEmpty)
                 Text(
-                  '${entries.fold<double>(0, (s, e) => s + e.activeRiskUsd).toStringAsFixed(0)} at risk',
+                  '${entries.fold<double>(0, (s, e) => s + e.activeRiskUsd).toStringAsFixed(0)}'
+                  '${truncated ? '+' : ''} at risk',
                   style: context.text.labelMedium?.copyWith(fontFeatures: AppTypography.numericFeatures),
                 ),
             ],
           ),
+          if (truncated) ...[
+            AppSpacing.gapXs,
+            Text(
+              'Some hand-opened positions are not counted here — see the Positions tab.',
+              style: context.text.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
           AppSpacing.gapMd,
           if (entries.isEmpty)
             Text('Nothing open on any symbol.', style: context.text.bodySmall)
