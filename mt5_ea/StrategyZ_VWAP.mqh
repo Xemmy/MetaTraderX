@@ -73,7 +73,8 @@ input group "=== Strategy Z VWAP (XAUUSD Scalp) ==="
 input ENUM_TIMEFRAMES InpZVwapTimeframe            = PERIOD_M5; // candle timeframe the entry/exit signals evaluate on (M1 or M5 per spec)
 input int    InpZVwapAtrPeriod                     = 14;    // ATR period feeding the VWAP +/- band
 input double InpZVwapDefaultAtrMultiplier           = 2.5;   // default band width (VWAP +/- ATR * this) when a deploy omits atrMultiplier
-input double InpZVwapHardSLPips                     = 15.0;  // hard Stop Loss distance from entry (CLAUDE.md: no order without an SL)
+input double InpZVwapHardSLPips                     = 15.0;  // hard Stop Loss distance from entry (CLAUDE.md: no order without an SL) -- a FLOOR, see InpZVwapSlAtrMult
+input double InpZVwapSlAtrMult                      = 1.0;   // the stop is MAX(InpZVwapHardSLPips, ATR(InpZVwapAtrPeriod) x this). A pip count alone cannot size a stop across instruments: PipSize() reads "15 pips" as $0.15 on a 2- or 3-digit XAUUSD quote -- inside the spread, so every scalp on the strategy's own headline instrument was stopped out on entry (the same FX-pip bug RescueHedge.mqh's header records for InpRescueDefaultHedgeSlDistance). The ATR term scales the stop to the instrument; 0 disables it and restores the bare pip floor
 input int    InpZVwapDefaultTimeExitCandles         = 5;     // default candles-open ceiling when a deploy omits timeExitCandles
 input double InpZVwapSlippagePips                   = 2.0;   // OrderSendAsync deviation tolerance, broker-normalized (see PipsToPoints)
 input int    InpZVwapMagicOffset                    = 900000; // offset added to InpMagicBase; must stay above InpGridMagicOffset (see header comment)
@@ -300,16 +301,19 @@ void EvaluateZVwapEntry(int i, const MqlRates &closedBar)
    bool bullishClose = closedBar.close > closedBar.open;
 
    if(closedBar.close > upper && bearishClose)
-      OpenZVwapPosition(i, ORDER_TYPE_SELL, vwap);
+      OpenZVwapPosition(i, ORDER_TYPE_SELL, vwap, atr);
    else if(closedBar.close < lower && bullishClose)
-      OpenZVwapPosition(i, ORDER_TYPE_BUY, vwap);
+      OpenZVwapPosition(i, ORDER_TYPE_BUY, vwap, atr);
 }
 
 //+------------------------------------------------------------------+
-//| Submits the fade entry: hard SL InpZVwapHardSLPips beyond entry,  |
-//| TP fixed at the VWAP price observed at signal time.                |
+//| Submits the fade entry: hard SL of MAX(InpZVwapHardSLPips,         |
+//| ATR x InpZVwapSlAtrMult) beyond entry, TP fixed at the VWAP price  |
+//| observed at signal time. `atr` is the same closed-bar ATR the      |
+//| band was built from, so the stop and the entry band share one      |
+//| volatility reading.                                                |
 //+------------------------------------------------------------------+
-void OpenZVwapPosition(int i, ENUM_ORDER_TYPE orderType, double vwapTarget)
+void OpenZVwapPosition(int i, ENUM_ORDER_TYPE orderType, double vwapTarget, double atr)
 {
    string symbolName = g_zVwapDeploys[i].symbol;
    string deployId   = g_zVwapDeploys[i].deployId;
@@ -322,7 +326,14 @@ void OpenZVwapPosition(int i, ENUM_ORDER_TYPE orderType, double vwapTarget)
       return;
 
    double entryPrice = (orderType == ORDER_TYPE_BUY) ? tick.ask : tick.bid;
+   // Pip floor OR an ATR multiple, whichever is wider -- see
+   // InpZVwapSlAtrMult's comment for why the pip figure alone put the stop
+   // inside the spread on gold. The lot size is derived from this distance
+   // (CalculateLotSize below), so a wider stop means a smaller position at
+   // the same risk percent, never more money at risk.
    double slDistance = InpZVwapHardSLPips * PipSize(symbolName);
+   if(InpZVwapSlAtrMult > 0 && atr > 0)
+      slDistance = MathMax(slDistance, atr * InpZVwapSlAtrMult);
    double sl = (orderType == ORDER_TYPE_BUY) ? entryPrice - slDistance : entryPrice + slDistance;
    double tp = vwapTarget;
 
@@ -334,7 +345,7 @@ void OpenZVwapPosition(int i, ENUM_ORDER_TYPE orderType, double vwapTarget)
       return;
 
    double lots = CalculateLotSize(symbolName, g_zVwapDeploys[i].riskPercent, slDistance);
-   lots = MathMin(lots, InpMaxLotCap); // hard position-size cap (CLAUDE.md)
+   lots = ApplyLotCap(lots); // hard position-size cap (CLAUDE.md); 0 = unlimited
    lots = NormalizeVolume(symbolName, lots);
    double minVol = SymbolInfoDouble(symbolName, SYMBOL_VOLUME_MIN);
    if(lots < minVol)

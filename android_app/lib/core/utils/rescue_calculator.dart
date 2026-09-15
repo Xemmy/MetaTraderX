@@ -171,15 +171,24 @@ bool shouldClose({required double net, required double netTarget}) => net >= net
 
 /// Whether the optional combined-loss abort has tripped.
 ///
+/// Mirrors `RescueCheckAbort` in mt5_ea/RescueHedge.mqh: the limit is
+/// measured as DETERIORATION SINCE ARM -- [net] minus [baselineNet] -- not
+/// as the absolute net. A rescue is armed precisely because the host is
+/// already losing (the EA's own worked example is a position at -200), so
+/// [net] starts at that loss; comparing it raw against the shipped 50
+/// default tripped the abort on every rescue whose host was down more than
+/// 50 the instant it armed. [baselineNet] defaults to 0 so a caller that
+/// genuinely measures from flat reads unchanged.
+///
 /// [abortLossMoney] of 0 means no automatic abort at all -- the trader is
 /// the only stop. The EA's shipped default is 50, not 0: a whipsaw market
 /// can otherwise spend the entire cycle-budget ceiling as realized hedge
 /// losses before that cap ever engages. This returns false only when
 /// [abortLossMoney] is 0, and the UI is responsible for saying which
 /// applies rather than leaving it implied.
-bool shouldAbort({required double net, required double abortLossMoney}) {
+bool shouldAbort({required double net, required double abortLossMoney, double baselineNet = 0}) {
   if (abortLossMoney <= 0) return false;
-  return net <= -abortLossMoney;
+  return (net - baselineNet) <= -abortLossMoney;
 }
 
 /// Clamps a requested rescue config to what the EA will actually honour, so

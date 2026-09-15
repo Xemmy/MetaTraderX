@@ -106,13 +106,14 @@ Future<void> showRescueArmDialog(
                           maxLossMoney == null
                               // This EA build hasn't reported its config yet
                               // -- never invent a figure it hasn't confirmed.
-                              ? 'The EA can auto-abort and flatten this once the combined loss '
-                                  'reaches a limit set on the EA, but this build has not reported '
-                                  'that limit yet. You can also stop it manually at any time.'
+                              ? 'The EA can auto-abort and flatten the hedge once the pair has '
+                                  'lost a further amount set on the EA beyond where it starts, but '
+                                  'this build has not reported that limit yet. You can also stop it '
+                                  'manually at any time.'
                               : maxLossMoney > 0
-                                  ? 'The EA auto-aborts and flattens this once the combined loss '
-                                      'reaches -${maxLossMoney.toStringAsFixed(2)}. Either way, you '
-                                      'can also stop it manually at any time.'
+                                  ? 'The EA auto-aborts and flattens the hedge once the pair is '
+                                      '${maxLossMoney.toStringAsFixed(2)} worse than where it starts '
+                                      'now. Either way, you can also stop it manually at any time.'
                                   // 0 is a real, deliberate setting -- the
                                   // entire safety story turns on saying so
                                   // rather than leaving it implied.

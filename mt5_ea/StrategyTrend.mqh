@@ -175,7 +175,7 @@
 //   [InpTrendMagicOffset, InpProfit..)     Strategy Trend            <-- this
 //   [InpProfitCycleMagicOffset, InpR.)     Profit Cycle scalp legs
 //   [InpRescueMagicOffset, InpKillSwi..)   Rescue Hedge legs
-//   [InpKillSwitchHedgeMagicOffset, inf)   Kill-Switch Hedge legs
+//   InpKillSwitchHedgeMagicOffset exactly  Kill-Switch Hedge legs (one magic; IsOurMagic's upper bound)
 //
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*,
 // SendTradeUpdate, CalculateLotSize, NormalizeVolume, NormalizePrice,
@@ -554,7 +554,7 @@ void OpenTrendUnit(int i, ENUM_ORDER_TYPE orderType, double atr, bool isFirstUni
    double perUnitRisk = g_trendDeploys[i].riskPercent / (double)g_trendDeploys[i].maxUnits;
 
    double lots = CalculateLotSize(symbolName, perUnitRisk, slDistance);
-   lots = MathMin(lots, InpMaxLotCap); // hard position-size cap (CLAUDE.md)
+   lots = ApplyLotCap(lots); // hard position-size cap (CLAUDE.md); 0 = unlimited
    lots = NormalizeVolume(symbolName, lots);
    double minVol = SymbolInfoDouble(symbolName, SYMBOL_VOLUME_MIN);
    if(lots < minVol)

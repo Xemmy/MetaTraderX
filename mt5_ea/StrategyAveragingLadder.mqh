@@ -149,7 +149,7 @@
 //   [InpTrendMagicOffset, InpProfitCyc..)   Strategy Trend
 //   [InpProfitCycleMagicOffset, InpResc..)  Profit Cycle scalp legs
 //   [InpRescueMagicOffset, InpKillSwitch.)  Rescue Hedge legs
-//   [InpKillSwitchHedgeMagicOffset, inf)    Kill-Switch Hedge legs
+//   InpKillSwitchHedgeMagicOffset exactly   Kill-Switch Hedge legs (one magic; IsOurMagic's upper bound)
 //
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*,
 // SendTradeUpdate, CalculateLotSize, NormalizeVolume, NormalizePrice,
@@ -485,7 +485,7 @@ void PlaceLadderLevels(int di, const MqlTick &tick)
       double rawLots = CalculateLotSize(symbolName, riskPerLevel, slDistance);
       if(lotMultiplier != 1.0)
          rawLots *= MathPow(lotMultiplier, level);
-      rawLots = MathMin(rawLots, InpMaxLotCap); // hard position-size cap (CLAUDE.md)
+      rawLots = ApplyLotCap(rawLots); // hard position-size cap (CLAUDE.md); 0 = unlimited
       double lots = NormalizeVolume(symbolName, rawLots);
       if(lots < minVol)
          continue; // risk split too thin for this level at the broker's min lot -- skip, don't round up and over-risk

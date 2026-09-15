@@ -199,7 +199,7 @@ input double InpRescueDeleverageReinvestPct = 80.0; // percent of each banked ha
 input double InpRescueRehedgeUsd        = 7.5;     // how far price must move back against the host before re-hedging, as a price distance in the symbol's own quote currency -- was pip-denominated (75 pips) until that was found to silently mean $0.75 on a 3-digit gold quote, the same FX pip-size bug as InpRescueDefaultHedgeSlDistance; $7.5 preserves the same ratio to the SL distance
 input int    InpRescueMaxCyclesCeiling  = 10;      // hard ceiling on harvest cycles, whatever the payload asks for
 input int    InpRescueMaxHedgesCeiling  = 12;      // hard ceiling on hedges opened per rescue (a stopped-out hedge spends one of these but not a cycle)
-input double InpRescueMaxLossMoney      = 50.0;    // combined-loss abort in account currency; 0 = DISABLED. Shipped non-zero (was 0): with no cost-based backstop, a whipsaw market can spend the entire cycle-budget ceiling as realized hedge losses -- observed live at ~14x the original host loss -- before InpRescueMaxCyclesCeiling ever steps in. Set to 0 to go back to "you are the only stop". Settable at runtime via SET_EA_CONFIG, but only for rescues armed AFTER the change -- tightening an abort closes both legs, which must never happen as a side effect of editing a setting
+input double InpRescueMaxLossMoney      = 50.0;    // abort once the pair has deteriorated by this much (account currency) SINCE THE RESCUE WAS ARMED -- i.e. net minus baselineNet, not the absolute net, which already starts at the host's existing loss; 0 = DISABLED. Shipped non-zero (was 0): with no cost-based backstop, a whipsaw market can spend the entire cycle-budget ceiling as realized hedge losses -- observed live at ~14x the original host loss -- before InpRescueMaxCyclesCeiling ever steps in. Set to 0 to go back to "you are the only stop". Settable at runtime via SET_EA_CONFIG, but only for rescues armed AFTER the change -- tightening an abort closes both legs, which must never happen as a side effect of editing a setting
 input double InpRescueMaxMarginFraction = 0.5;     // a hedge may use at most this fraction of free margin
 input int    InpRescueSubmitTimeoutMs   = 10000;   // give up waiting for a hedge fill confirmation after this long
 input int    InpRescueCloseTimeoutSec   = 60;      // stop retrying a rescue's flatten after this long
@@ -957,11 +957,24 @@ bool RescueCheckMargin(int ri, double volume, bool hedgeIsBuy, double price, str
 }
 
 // G5. Returns a RESCUE_END_* reason, or RESCUE_END_NONE to carry on.
+//
+// Measured as DETERIORATION SINCE ARM, not as the absolute net. The host is
+// adopted precisely because it is already losing -- the header's worked
+// example is a BUY sitting at -$200 -- so RescueNetPnl starts at
+// baselineNet, which is that -200. Comparing the raw net against the
+// shipped 50 default meant every rescue armed on a position down more than
+// $50 tripped this on its very first evaluation: the hedge was submitted by
+// ARM, then closed again by the abort a tick later, paying the spread twice
+// and protecting nothing. What the input exists to bound (see
+// InpRescueMaxLossMoney) is how much WORSE the pair gets after the rescue
+// starts working it -- the whipsaw case that was observed spending ~14x the
+// original loss -- and that is baselineNet minus the current net.
 int RescueCheckAbort(int ri)
 {
    if(g_emergencyHalt)
       return RESCUE_END_KILL_SWITCH;
-   if(g_rescues[ri].abortLossMoney > 0 && RescueNetPnl(ri) <= -g_rescues[ri].abortLossMoney)
+   if(g_rescues[ri].abortLossMoney > 0 &&
+      (RescueNetPnl(ri) - g_rescues[ri].baselineNet) <= -g_rescues[ri].abortLossMoney)
       return RESCUE_END_LOSS_ABORT;
    return RESCUE_END_NONE;
 }
@@ -1771,8 +1784,23 @@ void HandleRescueDealTransaction(long magic, ulong dealTicket)
    {
       g_rescues[ri].hedgeTicket   = positionId;
       g_rescues[ri].hedgeInFlight = 0;
-      g_rescues[ri].state         = RESCUE_HEDGE_OPEN;
       g_rescues[ri].failedSubmits = 0;
+      // A fill landing AFTER the rescue already began closing (an abort or a
+      // FLATTEN_* command raced the async submit) must not bounce the state
+      // machine back to HEDGE_OPEN: that overwrote the endReason, dropped the
+      // close's place, and left RescueBeginClose's hedge close -- which found
+      // hedgeTicket == 0 at the time -- never re-issued. Stay CLOSING and
+      // close the leg that just arrived; RescueHedgeUpdate's retry loop
+      // finishes the teardown as it would for any other straggler.
+      if(g_rescues[ri].state == RESCUE_CLOSING)
+      {
+         PrintFormat("BridgeEA: rescue %s - hedge #%I64u filled after the close began; closing it straight away",
+                     g_rescues[ri].rescueId, positionId);
+         RescueCloseHedge(ri);
+         SendRescueStatus();
+         return;
+      }
+      g_rescues[ri].state         = RESCUE_HEDGE_OPEN;
       // Per-HEDGE, not per-rescue: the ratchet trails this leg's own peak,
       // so carrying the last leg's high-water mark across would arm the new
       // one on profit it never made.

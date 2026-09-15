@@ -180,7 +180,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "2.16"
+#property version   "2.17"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
@@ -712,9 +712,9 @@ int      g_testerOrderSeq = 0;
 //|                                                                    |
 //| Tracks total floating profit across every position the Basket      |
 //| Command Scope covers -- by default every position this EA owns     |
-//| (any magic >= InpMagicBase: every tranche group AND every Strategy |
-//| X grid leg combined, since both schemes live under the same magic  |
-//| base; see StrategyXGrid.mqh's IsGridMagic/IsOurMagic), and         |
+//| (any magic inside this EA's own bands -- IsOurMagic: every tranche |
+//| group AND every Strategy X grid leg combined, since both schemes   |
+//| live under the same magic base; see IsGridMagic/IsOurMagic), and   |
 //| optionally hand-opened and foreign-EA positions too. It measures   |
 //| the same set it acts on, which is what makes the feature usable on |
 //| an account traded by hand: before the scope existed this sum       |
@@ -2641,7 +2641,7 @@ void OpenTrancheGroup(string orderId, string symbolName, string side, double ris
    // 0 = unlimited (docs/DRAWDOWN_AND_LOTCAP_PLAN.md), same convention
    // InpMaxAccountDrawdownPercent now uses -- skip the cap entirely rather
    // than MathMin-ing against a literal 0, which would floor every order.
-   double totalLots = (InpMaxLotCap <= 0.0) ? riskInput : MathMin(riskInput, InpMaxLotCap);
+   double totalLots = ApplyLotCap(riskInput);
 
    // Each tranche's share may still exceed the broker's own per-order
    // maximum -- SplitVolumeForBroker fans it into further same-magic orders
@@ -2849,6 +2849,21 @@ int LockAllWinningLegsToBreakeven(int &outOfScope, string symbolFilter = "")
       // that level right now. Legs still underwater are left alone.
       bool reachedBreakeven = (type == POSITION_TYPE_BUY) ? (tick.bid > be) : (tick.ask < be);
       if(!reachedBreakeven)
+         continue;
+
+      // RATCHET -- never loosen. A leg can already be carrying a TIGHTER
+      // stop than its own breakeven: the Chandelier trail moves the C-Runner
+      // (and any deploy armed with trailingStop) toward price every
+      // InpChandelierCheckSec, Strategy Trend re-anchors its pyramid stops,
+      // and a trader may have dragged a stop by hand. Writing breakeven
+      // unconditionally here WIDENED such a stop back out to breakeven --
+      // and because GlobalBreakevenManager::Update re-runs this sweep on
+      // every timer pass while the basket is above its threshold, it did so
+      // every 5 seconds, undoing the trail each time it tightened. Same
+      // test GridBreakevenUpdate (StrategyXGrid.mqh) already applies.
+      double curSL = PositionGetDouble(POSITION_SL);
+      bool improves = (curSL == 0) || ((type == POSITION_TYPE_BUY) ? (be > curSL) : (be < curSL));
+      if(!improves)
          continue;
 
       ModifyStopLossAsync(ticket, be);
@@ -3170,6 +3185,26 @@ double CalculateLotSize(string symbol, double riskPercent, double slDistancePric
    return riskMoney / moneyPerLot;
 }
 
+//+------------------------------------------------------------------+
+//| The ONE place InpMaxLotCap is applied. 0 means unlimited (see the  |
+//| input's own comment and docs/DRAWDOWN_AND_LOTCAP_PLAN.md).         |
+//|                                                                    |
+//| OpenTrancheGroup already special-cased 0, but every strategy module |
+//| (Strategy X Grid, Trend, Z VWAP, Envelopes, the Martingale/DCA     |
+//| ladder, MODIFY_GRID's leg resize) did a bare MathMin(lots,          |
+//| InpMaxLotCap) -- so setting the cap to its documented "unlimited"  |
+//| value silently zeroed every one of their lot sizes, and each        |
+//| strategy then logged "below broker minimum" and never traded again. |
+//| Route every cap through here so the input means the same thing on   |
+//| every path.                                                          |
+//+------------------------------------------------------------------+
+double ApplyLotCap(double lots)
+{
+   if(InpMaxLotCap <= 0.0)
+      return lots;
+   return MathMin(lots, InpMaxLotCap);
+}
+
 double NormalizeVolume(string symbol, double vol)
 {
    double step = SymbolInfoDouble(symbol, SYMBOL_VOLUME_STEP);
@@ -3413,9 +3448,20 @@ void ParseMagic(long magic, int &groupId, int &trancheIdx)
    trancheIdx = (int)(rel % 10);
 }
 
+// Bounded on BOTH sides. The band table (see StrategyEnvelopes.mqh's header)
+// ends at the kill-switch hedge magic, InpMagicBase +
+// InpKillSwitchHedgeMagicOffset, and nothing this EA opens ever carries a
+// magic above it. This test used to be open-ended (`magic >= InpMagicBase`),
+// which made ANY other EA on the same account whose magic happened to be
+// numerically larger -- 12345678, 20240101, a second BridgeEA instance
+// running on a higher InpMagicBase -- read as "ours": CLOSE_ALL/NUKE_ALL
+// would close its positions, the equity kill-switch would flatten or hedge
+// them, and ResolveOrderIdForMagic would decode them as a tranche group with
+// a nonsense groupId. An upper bound is strictly narrower, so nothing this
+// EA actually placed changes classification.
 bool IsOurMagic(long magic)
 {
-   return magic >= InpMagicBase;
+   return magic >= InpMagicBase && magic <= MagicForKillSwitchHedge();
 }
 
 //+------------------------------------------------------------------+

@@ -213,6 +213,21 @@ void main() {
       expect(shouldAbort(net: -300, abortLossMoney: 300), isTrue);
       expect(shouldAbort(net: -299, abortLossMoney: 300), isFalse);
     });
+
+    test('measures the limit from where the rescue STARTED, not from flat', () {
+      // The host was already at -200 when adopted. With the shipped 50
+      // limit, the raw net (-200) would trip an absolute comparison on the
+      // very first evaluation -- the bug this test pins. Only a further 50
+      // of deterioration counts.
+      expect(shouldAbort(net: -200, abortLossMoney: 50, baselineNet: -200), isFalse);
+      expect(shouldAbort(net: -249, abortLossMoney: 50, baselineNet: -200), isFalse);
+      expect(shouldAbort(net: -250, abortLossMoney: 50, baselineNet: -200), isTrue);
+      expect(shouldAbort(net: -400, abortLossMoney: 50, baselineNet: -200), isTrue);
+    });
+
+    test('a rescue that improved on its baseline never aborts', () {
+      expect(shouldAbort(net: -120, abortLossMoney: 50, baselineNet: -200), isFalse);
+    });
   });
 
   group('fallbackHedgeSlDistance - when ATR cannot be read', () {

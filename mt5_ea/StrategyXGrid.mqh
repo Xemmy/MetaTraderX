@@ -808,7 +808,7 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
          int levelsFromMarket = isBuySide ? (gridLevels - 1 - level) : level;
          rawLots *= MathPow(InpLotMultiplier, levelsFromMarket); // grid expansion sizing: deeper levels scale up (or down) from the nearest one
       }
-      rawLots = MathMin(rawLots, InpMaxLotCap); // hard position-size cap (CLAUDE.md), same as EXECUTE_ORDER
+      rawLots = ApplyLotCap(rawLots); // hard position-size cap (CLAUDE.md), same as EXECUTE_ORDER; 0 = unlimited
       double lots = NormalizeVolume(symbolName, rawLots);
       if(lots < minVol)
          continue; // risk split too thin for this level at the broker's min lot -- skip, don't round up and over-risk
@@ -2240,8 +2240,23 @@ void HandleGridTp1Hit(int gridId)
       if(PositionGetDouble(POSITION_PROFIT) <= 0)
          continue;
       double be = ComputeFeeInclusiveBreakeven(tickets[i]);
-      if(be > 0)
-         ModifyStopLossAsync(tickets[i], be);
+      if(be <= 0)
+         continue;
+      // Same two tests LockAllWinningLegsToBreakeven and GridBreakevenUpdate
+      // apply: never hand the broker a stop on the wrong side of market, and
+      // never LOOSEN a stop the Chandelier trail (or the trader) has already
+      // pulled tighter than breakeven.
+      string symbol = PositionGetString(POSITION_SYMBOL);
+      long   type   = PositionGetInteger(POSITION_TYPE);
+      double curSL  = PositionGetDouble(POSITION_SL);
+      MqlTick tick;
+      if(!SymbolInfoTick(symbol, tick))
+         continue;
+      bool reachedBreakeven = (type == POSITION_TYPE_BUY) ? (tick.bid > be) : (tick.ask < be);
+      bool improves = (curSL == 0) || ((type == POSITION_TYPE_BUY) ? (be > curSL) : (be < curSL));
+      if(!reachedBreakeven || !improves)
+         continue;
+      ModifyStopLossAsync(tickets[i], be);
    }
 
    // Worst-ranked partial close: CollectGridLegsRanked already sorted
@@ -2690,7 +2705,7 @@ int QueueGridLegResizes(int gi, const string &payloadJson)
 
       // Same normalization and hard cap PlaceGridLevels applies, so a resize
       // can never put a leg somewhere a fresh deploy could not.
-      double lots = NormalizeVolume(symbolName, MathMin(volumeValue, InpMaxLotCap));
+      double lots = NormalizeVolume(symbolName, ApplyLotCap(volumeValue));
       if(lots <= 0)
       {
          PrintFormat("BridgeEA: MODIFY_GRID resize skipped - level %d volume %s is below the broker minimum",

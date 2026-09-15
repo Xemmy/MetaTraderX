@@ -65,10 +65,11 @@
 //   [InpTrendMagicOffset, InpProfit..)     Strategy Trend (StrategyTrend.mqh)
 //   [InpProfitCycleMagicOffset, InpR.)     Profit Cycle scalp legs
 //   [InpRescueMagicOffset, InpKillSwi..)   Rescue Hedge legs
-//   [InpKillSwitchHedgeMagicOffset, inf)   Kill-Switch Hedge legs
+//   InpKillSwitchHedgeMagicOffset exactly  Kill-Switch Hedge legs (one magic)
 //
-// A new band goes BETWEEN two existing ones, never on top: only the
-// highest band may be open-ended, and the kill-switch hedge already is.
+// A new band goes BETWEEN two existing ones, never on top: the kill-switch
+// hedge magic is IsOurMagic's upper bound (BridgeEA.mq5), so anything
+// numerically above it is another EA's and is never touched.
 //
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*,
 // SendTradeUpdate, CalculateLotSize, NormalizeVolume, NormalizePrice,
@@ -87,7 +88,9 @@ input ENUM_MA_METHOD    InpEnvelopesMaMethod           = MODE_SMA;   // moving-a
 input ENUM_APPLIED_PRICE InpEnvelopesAppliedPrice      = PRICE_CLOSE;// price series the moving average is computed from
 input int                InpEnvelopesDefaultMaPeriod    = 20;         // default MA period when a deploy omits maPeriod
 input double              InpEnvelopesDefaultDeviationPercent = 0.15; // default band width (MA +/- this % of MA) when a deploy omits deviationPercent
-input double              InpEnvelopesHardSLPips         = 15.0;       // hard Stop Loss distance from entry (CLAUDE.md: no order without an SL)
+input double              InpEnvelopesHardSLPips         = 15.0;       // hard Stop Loss distance from entry (CLAUDE.md: no order without an SL) -- a FLOOR, see InpEnvelopesSlAtrMult
+input int                 InpEnvelopesAtrPeriod          = 14;         // ATR period (on InpEnvelopesTimeframe) backing the ATR term of the stop below
+input double              InpEnvelopesSlAtrMult          = 1.0;        // the stop is MAX(InpEnvelopesHardSLPips, ATR x this). Same reasoning as StrategyZ_VWAP.mqh's InpZVwapSlAtrMult: a pip count alone reads as $0.15 on a 2/3-digit gold quote and sits inside the spread. 0 disables the ATR term
 input int                 InpEnvelopesDefaultTimeExitCandles = 10;     // default candles-open ceiling when a deploy omits timeExitCandles
 input double              InpEnvelopesSlippagePips       = 2.0;        // OrderSendAsync deviation tolerance, broker-normalized (see PipsToPoints)
 input int                 InpEnvelopesMagicOffset        = 1300000;    // offset added to InpMagicBase; must stay above InpZVwapMagicOffset (see header comment)
@@ -102,6 +105,7 @@ struct EnvelopesDeployInfo
    int      timeExitCandles;
    double   riskPercent;
    int      maHandle;
+   int      atrHandle;       // INVALID_HANDLE when ATR could not be created -- the stop then falls back to the bare pip floor
    datetime lastBarTime;     // last InpEnvelopesTimeframe bar this deploy evaluated -- gates entry/exit checks to once per closed candle
    bool     positionActive;  // true from a successful entry submit until the position is confirmed closed (or self-cleared, see StrategyEnvelopesUpdate)
    ulong    openTicket;      // 0 until OnTradeTransaction confirms the entry fill
@@ -191,6 +195,14 @@ void HandleDeployStrategyEnvelopes(const string &payloadJson)
       return;
    }
 
+   // Backs the ATR term of the stop (InpEnvelopesSlAtrMult). Unlike the MA
+   // handle above, a failure here does NOT reject the deploy: the pip floor
+   // still yields a valid stop, so the deploy runs on that alone and says so.
+   int atrHandle = iATR(symbolName, InpEnvelopesTimeframe, InpEnvelopesAtrPeriod);
+   if(atrHandle == INVALID_HANDLE)
+      PrintFormat("BridgeEA: Envelopes deploy %s - ATR handle creation failed for %s (err=%d); the stop will use the bare %.1f pip floor",
+                  deployId, symbolName, GetLastError(), InpEnvelopesHardSLPips);
+
    int idx = ArraySize(g_envelopesDeploys);
    ArrayResize(g_envelopesDeploys, idx + 1);
    g_envelopesDeploys[idx].deployIdx        = ++g_envelopesSeq;
@@ -201,6 +213,7 @@ void HandleDeployStrategyEnvelopes(const string &payloadJson)
    g_envelopesDeploys[idx].timeExitCandles  = timeExitCandles;
    g_envelopesDeploys[idx].riskPercent      = totalRiskPercent;
    g_envelopesDeploys[idx].maHandle         = maHandle;
+   g_envelopesDeploys[idx].atrHandle        = atrHandle;
    g_envelopesDeploys[idx].lastBarTime      = 0;
    g_envelopesDeploys[idx].positionActive   = false;
    g_envelopesDeploys[idx].openTicket       = 0;
@@ -301,7 +314,20 @@ void OpenEnvelopesPosition(int i, ENUM_ORDER_TYPE orderType, double maTarget)
       return;
 
    double entryPrice = (orderType == ORDER_TYPE_BUY) ? tick.ask : tick.bid;
+   // Pip floor OR an ATR multiple, whichever is wider -- see
+   // InpEnvelopesSlAtrMult's comment. Read off the just-closed bar (shift 1),
+   // the same bar the MA signal came from. A missing ATR reading leaves the
+   // pip floor in place rather than blocking the entry. The lot size is
+   // derived from this distance, so a wider stop means a smaller position at
+   // the same risk percent, never more money at risk.
    double slDistance = InpEnvelopesHardSLPips * PipSize(symbolName);
+   if(InpEnvelopesSlAtrMult > 0 && g_envelopesDeploys[i].atrHandle != INVALID_HANDLE)
+   {
+      double atrBuf[];
+      ArraySetAsSeries(atrBuf, true);
+      if(CopyBuffer(g_envelopesDeploys[i].atrHandle, 0, 1, 1, atrBuf) > 0 && atrBuf[0] > 0)
+         slDistance = MathMax(slDistance, atrBuf[0] * InpEnvelopesSlAtrMult);
+   }
    double sl = (orderType == ORDER_TYPE_BUY) ? entryPrice - slDistance : entryPrice + slDistance;
    double tp = maTarget;
 
@@ -313,7 +339,7 @@ void OpenEnvelopesPosition(int i, ENUM_ORDER_TYPE orderType, double maTarget)
       return;
 
    double lots = CalculateLotSize(symbolName, g_envelopesDeploys[i].riskPercent, slDistance);
-   lots = MathMin(lots, InpMaxLotCap); // hard position-size cap (CLAUDE.md)
+   lots = ApplyLotCap(lots); // hard position-size cap (CLAUDE.md); 0 = unlimited
    lots = NormalizeVolume(symbolName, lots);
    double minVol = SymbolInfoDouble(symbolName, SYMBOL_VOLUME_MIN);
    if(lots < minVol)

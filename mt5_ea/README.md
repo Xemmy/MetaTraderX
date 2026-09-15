@@ -838,7 +838,31 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   the Chandelier trail entirely. The two paths are independent; whichever fires first closes the
   position.
 - **Position-size cap**: `InpMaxLotCap` is enforced locally regardless of the risk-derived size
-  (CLAUDE.md hard limit).
+  (CLAUDE.md hard limit). `0` means unlimited on **every** sizing path -- `ApplyLotCap` is the one
+  place the cap is applied (EXECUTE_ORDER tranches, Strategy X Grid legs and `MODIFY_GRID` resizes,
+  Trend, Z VWAP, Envelopes, the Martingale/DCA ladder). Before that helper existed only the
+  EXECUTE_ORDER path honoured `0`; every strategy module did a bare `MathMin(lots, 0)`, so the
+  documented "unlimited" setting silently zeroed their lot sizes and each one logged "below broker
+  minimum" and never traded.
+- **Ownership is bounded on both sides**: `IsOurMagic` accepts `[InpMagicBase, InpMagicBase +
+  InpKillSwitchHedgeMagicOffset]` and nothing above it. It used to be open-ended (`>=
+  InpMagicBase`), which made any other EA on the account whose magic was numerically larger --
+  or a second BridgeEA instance on a higher magic base -- read as this EA's own, so `CLOSE_ALL`,
+  `NUKE_ALL` and the equity kill-switch would close or hedge positions this EA never opened.
+- **Breakeven sweeps only ever tighten**: `LockAllWinningLegsToBreakeven` (Global Basket
+  Breakeven, `PANIC_BREAKEVEN`, Symbol Breakeven SL-Lock) and the grid's TP1 breakeven cascade
+  skip any leg whose stop is already tighter than its own fee-inclusive breakeven. Without that
+  ratchet, the Global Basket Breakeven sweep -- which re-runs every `InpChandelierCheckSec` while
+  the basket sits above its threshold -- kept widening the C-Runner's Chandelier-trailed stop back
+  out to breakeven, undoing the trail each time it tightened.
+- **Standing-watcher stops scale with the instrument**: Strategy Z VWAP and Strategy Envelopes
+  place their stop at `MAX(InpZVwapHardSLPips / InpEnvelopesHardSLPips, ATR x
+  InpZVwapSlAtrMult / InpEnvelopesSlAtrMult)`. The pip figure alone went through `PipSize()`,
+  which reads "15 pips" as `$0.15` on a 2- or 3-digit XAUUSD quote -- inside the spread, so every
+  scalp on Z VWAP's own headline instrument was stopped out on entry, and because lots are sized
+  from that distance each of those scalps was also oversized. Set the multiplier to `0` to get the
+  old bare pip floor back. The same FX-pip conversion is what bit `InpRescueDefaultHedgeSlDistance`
+  earlier (see the Rescue Hedge section).
 - **Production performance mode**: `InpProductionMode` (default `false`) silences the EA's
   high-frequency diagnostic `Print()`/`PrintFormat()` calls -- failed async submits, SL/TP modify
   retries (Chandelier trail, FIBL, GlobalBreakevenManager, Runner Isolation), and `MODIFY_SL_TP`
@@ -1372,9 +1396,13 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   early-out, since a deal on an adopted host carries magic 0 and is how the EA learns the trader
   closed their position by hand mid-rescue.
 
-  `InpRescueMaxLossMoney` ships **non-zero** (`50`): the EA aborts and flattens automatically once
-  banked profit plus both legs' floating P&L reaches `-50`. Set it to `0` to go back to no automatic
-  abort at all -- the trader is the only stop. It shipped as `0` originally, but a whipsaw market
+  `InpRescueMaxLossMoney` ships **non-zero** (`50`): the EA aborts and flattens the hedge
+  automatically once the pair has deteriorated by `50` **from where it stood at ARM** -- that is,
+  `RescueNetPnl - baselineNet <= -50`, not the absolute net. The distinction is load-bearing: a host
+  is adopted precisely because it is already losing, so the absolute net starts at that loss and an
+  absolute comparison against `50` tripped on the first evaluation of every rescue whose host was
+  down more than `50` (the hedge was opened by ARM and closed again a tick later). Set it to `0` to
+  go back to no automatic abort at all -- the trader is the only stop. It shipped as `0` originally, but a whipsaw market
   (price crossing the stop distance repeatedly without ever running far enough to trail into profit)
   can spend the entire `InpRescueMaxCyclesCeiling` budget as realized hedge losses before that cap
   ever engages -- observed live reaching roughly 14x the original host loss on a single rescue. The
@@ -1649,8 +1677,8 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   `[InpTrendMagicOffset, InpProfitCycleMagicOffset)` Strategy Trend ·
   `[InpProfitCycleMagicOffset, InpRescueMagicOffset)` Profit Cycle scalp legs ·
   `[InpRescueMagicOffset, InpKillSwitchHedgeMagicOffset)` Rescue Hedge legs ·
-  `[InpKillSwitchHedgeMagicOffset, inf)` the equity kill-switch's emergency freeze hedges
-  (`MagicForKillSwitchHedge`, `CheckEquityKillSwitch`). `IsEnvelopesMagic` used to be open-ended, which
+  `InpKillSwitchHedgeMagicOffset` exactly (one magic, and `IsOurMagic`'s upper bound) the equity
+  kill-switch's emergency freeze hedges (`MagicForKillSwitchHedge`, `CheckEquityKillSwitch`). `IsEnvelopesMagic` used to be open-ended, which
   was correct only while Envelopes owned the top band -- adding the rescue band above it required
   bounding that test, or every rescue magic would have been misrouted as an Envelopes position.
   The same applied again when the Profit Cycle band was inserted between the two, again when
@@ -1663,7 +1691,8 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   (`StrategyAveragingLadder.mqh`) were inserted directly above Grid (`IsGridMagic`'s upper bound
   moved from `InpZVwapMagicOffset` to `InpMartingaleMagicOffset`, or every Martingale/DCA leg would
   have been misrouted as a Grid one). **A new band goes BETWEEN two existing ones, never on top**:
-  only the highest may be open-ended, and the kill-switch band already is. `OnTradeTransaction`'s
+  nothing above the kill-switch hedge magic is this EA's (`IsOurMagic` is bounded there), so a band
+  appended above it would be invisible to every ownership test. `OnTradeTransaction`'s
   dispatch tests the narrower Profit Cycle band before Rescue's for the same reason.
 - **Profit Cycle** (`ProfitCycle.mqh`, `START_PROFIT_CYCLE` / `STOP_PROFIT_CYCLE` /
   `PROFIT_CYCLE_STATUS` / `PROFIT_CYCLE_REJECTED`): runs a mean-reversion scalp ladder alongside a
