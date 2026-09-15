@@ -378,15 +378,28 @@ bool ReducePositionByTicket(ulong ticket, double percent, string label)
    double closeVolume = NormalizeVolume(symbol, fullVolume * percent / 100.0);
    if(closeVolume <= 0)
    {
-      if(minVol <= 0 || minVol >= fullVolume)
+      if(minVol <= 0)
       {
-         EALog(StringFormat("BridgeEA: %s #%d - %.1f%% of %.2f lots is un-scalable (below broker minimum for %s), skipping",
+         EALog(StringFormat("BridgeEA: %s #%d - %.1f%% of %.2f lots is un-scalable (broker reports no usable volume minimum for %s), skipping",
                              label, ticket, percent, fullVolume, symbol));
          return false;
       }
-      EALog(StringFormat("BridgeEA: %s #%d - %.1f%% of %.2f lots rounds below broker minimum, falling back to closing the %.2f lot minimum",
-                          label, ticket, percent, fullVolume, minVol));
-      closeVolume = minVol;
+      if(minVol >= fullVolume)
+      {
+         // Nothing smaller than the whole position is tradeable on this
+         // symbol (e.g. a position already sitting at SYMBOL_VOLUME_MIN) --
+         // per this function's header comment, that is closed in full
+         // rather than left as a no-op skip.
+         EALog(StringFormat("BridgeEA: %s #%d - %.1f%% of %.2f lots is at or below the %.2f lot broker minimum for %s, closing in full",
+                             label, ticket, percent, fullVolume, minVol, symbol));
+         closeVolume = fullVolume;
+      }
+      else
+      {
+         EALog(StringFormat("BridgeEA: %s #%d - %.1f%% of %.2f lots rounds below broker minimum, falling back to closing the %.2f lot minimum",
+                             label, ticket, percent, fullVolume, minVol));
+         closeVolume = minVol;
+      }
    }
 
    return ReducePositionByVolume(ticket, closeVolume, label);
