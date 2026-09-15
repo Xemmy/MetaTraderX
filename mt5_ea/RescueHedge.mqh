@@ -1093,7 +1093,8 @@ bool RescueCloseHedge(int ri)
 {
    if(g_rescues[ri].hedgeTicket == 0)
       return false;
-   return ReducePositionByTicket(g_rescues[ri].hedgeTicket, 100.0, "RESCUE hedge close");
+   string reason = "";
+   return ReducePositionByTicket(g_rescues[ri].hedgeTicket, 100.0, "RESCUE hedge close", reason);
 }
 
 // Banks the hedge because the give-back ratchet fired -- a HARVEST, not a
@@ -1109,7 +1110,8 @@ bool RescueHarvestHedge(int ri)
    PrintFormat("BridgeEA: rescue %s - harvesting the hedge: %.2f floating, down from a %.2f peak (give-back %.1f%%, floor %.2f)",
                g_rescues[ri].rescueId, RescueHedgeFloating(ri), g_rescues[ri].hedgePeakProfit,
                g_rescues[ri].harvestGiveBackPct, g_rescues[ri].harvestMoney);
-   return ReducePositionByTicket(g_rescues[ri].hedgeTicket, 100.0, "RESCUE harvest");
+   string reason = "";
+   return ReducePositionByTicket(g_rescues[ri].hedgeTicket, 100.0, "RESCUE harvest", reason);
 }
 
 // G7's remedy: the trader partial-closed the host by hand and the hedge is
@@ -1131,7 +1133,8 @@ bool RescueTrimHedgeToCeiling(int ri)
    double percent = (excess / liveHedge) * 100.0;
    PrintFormat("BridgeEA: rescue %s - host shrank to %.2f but the hedge is %.2f; trimming %.1f%% off the hedge so the pair is not left net-reversed",
                g_rescues[ri].rescueId, hostRemain, liveHedge, percent);
-   return ReducePositionByTicket(g_rescues[ri].hedgeTicket, percent, "RESCUE hedge trim");
+   string reason = "";
+   return ReducePositionByTicket(g_rescues[ri].hedgeTicket, percent, "RESCUE hedge trim", reason);
 }
 
 //+------------------------------------------------------------------+
@@ -1166,7 +1169,8 @@ bool RescueCloseHost(int ri, ulong ticket)
                           g_rescues[ri].rescueId, ticket));
       return false;
    }
-   return ReducePositionByTicket(ticket, 100.0, "RESCUE host close");
+   string reason = "";
+   return ReducePositionByTicket(ticket, 100.0, "RESCUE host close", reason);
 }
 
 //+------------------------------------------------------------------+

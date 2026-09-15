@@ -1,3 +1,4 @@
+import 'basket_control.dart';
 import 'basket_status.dart';
 import 'blocked_action.dart';
 import 'broker_profile.dart';
@@ -82,6 +83,8 @@ class AccountSnapshot {
     this.lastProfitCycleEnded,
     this.gridZoneStatus = const {},
     this.lastResetZoneResult,
+    this.lastScaleOutResult,
+    this.lastReducePositionResult,
   });
 
   static const int maxRecentTradeUpdates = 50;
@@ -147,6 +150,14 @@ class AccountSnapshot {
   /// (RESET_ZONE_RESULT) -- the ACK fires the same way whether or not
   /// anything was exhausted, so this is the real outcome.
   final ResetZoneResultPayload? lastResetZoneResult;
+
+  /// What the most recent SCALE_OUT actually did on this account
+  /// (SCALE_OUT_RESULT) -- same reasoning as [lastResetZoneResult].
+  final ScaleOutResultPayload? lastScaleOutResult;
+
+  /// What the most recent REDUCE_POSITION actually did on this account
+  /// (REDUCE_POSITION_RESULT) -- same reasoning as [lastResetZoneResult].
+  final ReducePositionResultPayload? lastReducePositionResult;
 
   /// The running rescue on this position, or null if it has none.
   RescueEntry? rescueForTicket(int ticket) {
@@ -415,6 +426,8 @@ class AccountSnapshot {
     ProfitCycleEndedPayload? lastProfitCycleEnded,
     Map<String, GridZoneDeployStatus>? gridZoneStatus,
     ResetZoneResultPayload? lastResetZoneResult,
+    ScaleOutResultPayload? lastScaleOutResult,
+    ReducePositionResultPayload? lastReducePositionResult,
     double? balance,
     double? equity,
     double? spread,
@@ -466,6 +479,8 @@ class AccountSnapshot {
       lastProfitCycleEnded: lastProfitCycleEnded ?? this.lastProfitCycleEnded,
       gridZoneStatus: gridZoneStatus ?? this.gridZoneStatus,
       lastResetZoneResult: lastResetZoneResult ?? this.lastResetZoneResult,
+      lastScaleOutResult: lastScaleOutResult ?? this.lastScaleOutResult,
+      lastReducePositionResult: lastReducePositionResult ?? this.lastReducePositionResult,
       balance: balance ?? this.balance,
       equity: equity ?? this.equity,
       spread: spread ?? this.spread,

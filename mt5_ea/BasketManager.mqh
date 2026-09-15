@@ -328,9 +328,20 @@ void NukeAll()
 // broker's minimum). If even the minimum lot is >= the full position size,
 // there's nothing to partially close -- the position is closed in full
 // instead of left as a no-op.
-int ScaleOutAll(double percent)
+//
+// matched/belowMinimum/submitFailed are out params so HandleScaleOut can
+// report the real per-command outcome (SCALE_OUT_RESULT) instead of relying
+// on the app's blanket "delivered" ACK -- see that handler. matched always
+// equals the returned submitted count plus these two: the rare race of a
+// position closing between this loop's PositionsTotal() enumeration and
+// ReducePositionByTicket's own re-select folds into submitFailed, since from
+// the trader's perspective both mean "this leg did not get scaled out".
+int ScaleOutAll(double percent, int &matched, int &belowMinimum, int &submitFailed)
 {
-   int scaledOut = 0;
+   int submitted = 0;
+   matched       = 0;
+   belowMinimum  = 0;
+   submitFailed  = 0;
    int total = PositionsTotal();
    for(int i = 0; i < total; i++)
    {
@@ -342,10 +353,16 @@ int ScaleOutAll(double percent)
       if(IsRescueAdoptedTicket(ticket))
          continue; // see CloseAllPositions's comment (BasketManager.mqh)
 
-      if(ReducePositionByTicket(ticket, percent, "SCALE_OUT"))
-         scaledOut++;
+      matched++;
+      string reason = "";
+      if(ReducePositionByTicket(ticket, percent, "SCALE_OUT", reason))
+         submitted++;
+      else if(reason == "BELOW_MINIMUM")
+         belowMinimum++;
+      else
+         submitFailed++; // SUBMIT_FAILED, or the NOT_FOUND race described above
    }
-   return scaledOut;
+   return submitted;
 }
 
 //+------------------------------------------------------------------+
@@ -364,11 +381,16 @@ int ScaleOutAll(double percent)
 //|                                                                    |
 //| `label` only names the command in the logs.                        |
 //+------------------------------------------------------------------+
-bool ReducePositionByTicket(ulong ticket, double percent, string label)
+// outReason is one of SUBMITTED/BELOW_MINIMUM/SUBMIT_FAILED/NOT_FOUND, kept
+// in lockstep with vps_bridge's ReducePositionResultPayload.status union
+// (src/schemas/types.ts) -- ScaleOutAll and HandleReducePosition both read it
+// to build their own SCALE_OUT_RESULT/REDUCE_POSITION_RESULT outcome.
+bool ReducePositionByTicket(ulong ticket, double percent, string label, string &outReason)
 {
    if(!PositionSelectByTicket(ticket))
    {
       EALog(StringFormat("BridgeEA: %s #%d - position not found (already closed?)", label, ticket));
+      outReason = "NOT_FOUND";
       return false;
    }
 
@@ -382,6 +404,7 @@ bool ReducePositionByTicket(ulong ticket, double percent, string label)
       {
          EALog(StringFormat("BridgeEA: %s #%d - %.1f%% of %.2f lots is un-scalable (broker reports no usable volume minimum for %s), skipping",
                              label, ticket, percent, fullVolume, symbol));
+         outReason = "BELOW_MINIMUM";
          return false;
       }
       if(minVol >= fullVolume)
@@ -402,7 +425,9 @@ bool ReducePositionByTicket(ulong ticket, double percent, string label)
       }
    }
 
-   return ReducePositionByVolume(ticket, closeVolume, label);
+   bool ok = ReducePositionByVolume(ticket, closeVolume, label);
+   outReason = ok ? "SUBMITTED" : "SUBMIT_FAILED";
+   return ok;
 }
 
 //+------------------------------------------------------------------+
@@ -1150,7 +1175,8 @@ public:
                   continue;
                if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
                   continue;
-               if(ReducePositionByTicket(ticket, percent, "SET_TP_LADDER"))
+               string tpLadderReason = "";
+               if(ReducePositionByTicket(ticket, percent, "SET_TP_LADDER", tpLadderReason))
                   closed++;
             }
             // One-shot regardless of whether any leg actually closed --
@@ -1355,8 +1381,35 @@ void HandleScaleOut(const string &payloadJson)
       Print("BridgeEA: SCALE_OUT rejected - percent must be in (0, 100]: ", payloadJson);
       return;
    }
-   int n = ScaleOutAll(percent);
-   PrintFormat("BridgeEA: SCALE_OUT %.1f%% - submitted for %d position(s)", percent, n);
+   int matched = 0, belowMinimum = 0, submitFailed = 0;
+   int submitted = ScaleOutAll(percent, matched, belowMinimum, submitFailed);
+   PrintFormat("BridgeEA: SCALE_OUT %.1f%% - submitted for %d position(s)", percent, submitted);
+
+   // The app's generic ACK ("Scaled out") only means this command reached
+   // the terminal -- it fires the same way whether every matched position
+   // closed or every one was skipped (e.g. already sitting at the broker's
+   // volume minimum). This is the real outcome, sent once per SCALE_OUT so
+   // the app can stop showing a success toast for a command that changed
+   // nothing.
+   string resultPayload = StringFormat(
+      "{\"percent\":%.2f,\"matched\":%d,\"submitted\":%d,\"belowMinimum\":%d,\"submitFailed\":%d,\"timestamp\":%d}",
+      percent, matched, submitted, belowMinimum, submitFailed, EpochMillis());
+   SendLine(BuildEnvelope("SCALE_OUT_RESULT", resultPayload));
+}
+
+// The app's generic ACK ("Position reduced") only means REDUCE_POSITION
+// reached the terminal -- it fires the same way whether the leg actually
+// closed or was refused/skipped outright. This is the real outcome, shared
+// by every HandleReducePosition exit path so the app never has to guess from
+// silence which one happened. status is one of SUBMITTED/BELOW_MINIMUM/
+// SUBMIT_FAILED/NOT_FOUND/REFUSED_SCOPE, kept in lockstep with vps_bridge's
+// ReducePositionResultPayload.status union (src/schemas/types.ts).
+void SendReducePositionResult(ulong ticket, double percent, string status)
+{
+   string resultPayload = StringFormat(
+      "{\"ticket\":%I64u,\"percent\":%.2f,\"status\":\"%s\",\"timestamp\":%d}",
+      ticket, percent, status, EpochMillis());
+   SendLine(BuildEnvelope("REDUCE_POSITION_RESULT", resultPayload));
 }
 
 //+------------------------------------------------------------------+
@@ -1393,6 +1446,7 @@ void HandleReducePosition(const string &payloadJson)
    if(!PositionSelectByTicket(ticket))
    {
       PrintFormat("BridgeEA: REDUCE_POSITION #%I64u refused - no such open position", ticket);
+      SendReducePositionResult(ticket, percent, "NOT_FOUND");
       return;
    }
 
@@ -1401,11 +1455,14 @@ void HandleReducePosition(const string &payloadJson)
    {
       PrintFormat("BridgeEA: REDUCE_POSITION #%I64u refused - outside the %s basket command scope (magic %d) and not adopted by a rescue",
                   ticket, BasketScopeName(), magic);
+      SendReducePositionResult(ticket, percent, "REFUSED_SCOPE");
       return;
    }
 
-   if(ReducePositionByTicket(ticket, percent, "REDUCE_POSITION"))
+   string reason = "";
+   if(ReducePositionByTicket(ticket, percent, "REDUCE_POSITION", reason))
       PrintFormat("BridgeEA: REDUCE_POSITION #%I64u - %.1f%% submitted", ticket, percent);
+   SendReducePositionResult(ticket, percent, reason);
 }
 
 void HandleSetTimeExitRule(const string &payloadJson)

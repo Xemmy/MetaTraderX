@@ -324,9 +324,12 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   that peak, runs `NUKE_ALL` and disarms itself (one-shot, same as above). The Chandelier trail's
   "only ever tighten" logic, applied to basket money instead of one position's price.
 - `SCALE_OUT` — `{ percent }` (0–100]. One-shot: partially closes `percent`% of every open
-  position's volume immediately. A level whose scaled volume would round below the broker's volume
-  minimum is skipped; a level that rounds up to (or past) 100% is closed in full instead of
-  left as a no-op partial.
+  position's volume immediately. A leg whose scaled volume would round below the broker's volume
+  minimum is closed in full instead of left as a no-op partial; only skipped when the broker
+  reports no usable volume minimum for the symbol at all. The `ACK` this command gets only means
+  it reached the terminal — the EA follows up with one `SCALE_OUT_RESULT` broadcast per command
+  reporting what actually happened: `{ percent, matched, submitted, belowMinimum, submitFailed,
+  timestamp }`, where `matched` always equals `submitted + belowMinimum + submitFailed`.
 - `SET_TIME_EXIT_RULE` — `{ enabled, maxMinutesOpen? }`. A standing rule (not one-shot): every
   position of ours older than `maxMinutesOpen` gets force-closed on its own, independently of every
   other position's age or the basket's total profit. `maxMinutesOpen` is required and must be
@@ -1258,7 +1261,11 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   `ReducePositionByTicket` and both callers share it, so the broker-minimum fallback and its
   Error 4756 handling live in exactly one place. Accepts an EA-owned ticket, or an unmanaged one an
   active rescue has adopted. Also the honest netting-account answer to "reduce this position", where
-  a hedge is impossible and an opposite-side order is a partial close anyway.
+  a hedge is impossible and an opposite-side order is a partial close anyway. Like `SCALE_OUT`, its
+  `ACK` only means the command reached the terminal — the EA follows up with one
+  `REDUCE_POSITION_RESULT` broadcast reporting what actually happened: `{ ticket, percent, status,
+  timestamp }`, where `status` is one of `SUBMITTED` / `BELOW_MINIMUM` / `SUBMIT_FAILED` /
+  `NOT_FOUND` / `REFUSED_SCOPE`.
 - **Strategy Averaging Ladder** (`StrategyAveragingLadder.mqh`, `#include`d into `BridgeEA.mq5`):
   `DEPLOY_STRATEGY_MARTINGALE` / `DEPLOY_STRATEGY_DCA`. Two one-shot manual deploys sharing one
   engine -- like Strategy X Grid's fixed set of legs, **not** a standing per-symbol watcher like

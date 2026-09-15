@@ -1543,6 +1543,32 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         final result = ResetZoneResultPayload.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(lastResetZoneResult: result));
         state = state.copyWith(lastOrderFeedback: OrderFeedback(success: true, message: result.summary));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.scaleOutResult:
+        // The ACK ("Scaled out") already fired and fires the same way
+        // whether every matched position closed or every one was skipped --
+        // this is the real outcome, and it supersedes that toast with what
+        // actually happened. Unlike RESET_ZONE_RESULT above, `success`
+        // reflects whether anything was actually submitted: this command
+        // moves real positions, and green feedback for a no-op is exactly
+        // the false-positive this message type exists to stop showing.
+        final scaleOutResult = ScaleOutResultPayload.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(lastScaleOutResult: scaleOutResult));
+        state = state.copyWith(
+          lastOrderFeedback: OrderFeedback(success: scaleOutResult.submitted > 0, message: scaleOutResult.summary),
+        );
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId)
+          when type == MessageType.reducePositionResult:
+        // Same reasoning as SCALE_OUT_RESULT above, for the single-ticket
+        // counterpart -- `success` is true only when the leg was actually
+        // submitted to the broker.
+        final reduceResult = ReducePositionResultPayload.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(lastReducePositionResult: reduceResult));
+        state = state.copyWith(
+          lastOrderFeedback: OrderFeedback(
+            success: reduceResult.status == ReducePositionStatus.submitted,
+            message: reduceResult.summary,
+          ),
+        );
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.gridWarning:
         // Price reached a parked grid's range but the trend re-check still
         // blocked activation -- attach the reason to the pending entry so

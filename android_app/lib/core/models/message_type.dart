@@ -111,6 +111,17 @@ enum MessageType {
   /// exhausted. This is the real outcome.
   resetZoneResult('RESET_ZONE_RESULT'),
 
+  /// What a SCALE_OUT actually did (BasketManager.mqh's HandleScaleOut). The
+  /// command's ACK ("Scaled out") only means it reached the terminal -- it
+  /// fires the same way whether every matched position closed or every one
+  /// was skipped. This is the real outcome.
+  scaleOutResult('SCALE_OUT_RESULT'),
+
+  /// What a REDUCE_POSITION actually did (BasketManager.mqh's
+  /// HandleReducePosition). Same reasoning as [scaleOutResult], for the
+  /// single-ticket counterpart to SCALE_OUT.
+  reducePositionResult('REDUCE_POSITION_RESULT'),
+
   /// The EA's Rescue Hedge tuning as it is actually running
   /// (RescueHedge.mqh's SendEaConfig), sent on the connect handshake and
   /// after every accepted SET_EA_CONFIG. Carries `effective` beside `seed`

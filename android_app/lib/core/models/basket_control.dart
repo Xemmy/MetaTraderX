@@ -43,6 +43,66 @@ class ScaleOutPayload {
   Map<String, Object?> toJson() => {'percent': percent};
 }
 
+/// What a SCALE_OUT actually did (mt5_ea/BasketManager.mqh's HandleScaleOut,
+/// via SendLine(BuildEnvelope("SCALE_OUT_RESULT", ...))). The command's ACK
+/// ("Scaled out") only means the request reached the terminal -- it fires
+/// the same way whether every matched position closed or every one was
+/// skipped (e.g. already sitting at the broker's volume minimum). This is
+/// the real outcome, sent once per SCALE_OUT.
+class ScaleOutResultPayload {
+  const ScaleOutResultPayload({
+    required this.percent,
+    required this.matched,
+    required this.submitted,
+    required this.belowMinimum,
+    required this.submitFailed,
+    required this.timestamp,
+  });
+
+  factory ScaleOutResultPayload.fromJson(Map<String, dynamic> json) {
+    return ScaleOutResultPayload(
+      percent: (json['percent'] as num?)?.toDouble() ?? 0,
+      matched: (json['matched'] as num?)?.toInt() ?? 0,
+      submitted: (json['submitted'] as num?)?.toInt() ?? 0,
+      belowMinimum: (json['belowMinimum'] as num?)?.toInt() ?? 0,
+      submitFailed: (json['submitFailed'] as num?)?.toInt() ?? 0,
+      timestamp: (json['timestamp'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final double percent;
+
+  /// Positions the Basket Command Scope (and rescue-adoption filter) let
+  /// this SCALE_OUT act on at all. Always equals
+  /// `submitted + belowMinimum + submitFailed`.
+  final int matched;
+
+  /// Of [matched], how many were actually queued to the broker.
+  final int submitted;
+
+  /// Of [matched], the broker reports no usable volume minimum for the
+  /// symbol, so there was no safe volume to close at all.
+  final int belowMinimum;
+
+  /// Of [matched], the broker rejected the close request itself.
+  final int submitFailed;
+  final int timestamp;
+
+  /// What the toast should say, since "Scaled out" is not always true.
+  String get summary {
+    if (matched == 0) return 'No positions in scope -- nothing to scale out';
+    if (submitted == 0) {
+      return belowMinimum > 0 && submitFailed == 0
+          ? 'Nothing scaled out -- $belowMinimum position(s) already at the broker minimum'
+          : 'Nothing scaled out -- every position was skipped or refused';
+    }
+    final parts = <String>['$submitted submitted'];
+    if (belowMinimum > 0) parts.add('$belowMinimum at broker minimum');
+    if (submitFailed > 0) parts.add('$submitFailed failed');
+    return 'Scaled out: ${parts.join(', ')}';
+  }
+}
+
 /// One-shot: partially closes [percent] of ONE named position's volume.
 ///
 /// The per-ticket counterpart to [ScaleOutPayload], which applies a single
@@ -59,6 +119,81 @@ class ReducePositionPayload {
   final double percent;
 
   Map<String, Object?> toJson() => {'ticket': ticket, 'percent': percent};
+}
+
+/// What a REDUCE_POSITION actually did (mt5_ea/BasketManager.mqh's
+/// HandleReducePosition, via SendReducePositionResult). The command's ACK
+/// ("Position reduced") only means the request reached the terminal -- it
+/// fires the same way whether the leg actually closed or was refused/skipped
+/// outright. This is the real outcome, sent once per REDUCE_POSITION.
+enum ReducePositionStatus {
+  submitted,
+  belowMinimum,
+  submitFailed,
+  notFound,
+  refusedScope,
+  /// An EA build older than this feature, or a malformed frame -- kept
+  /// distinct from the known statuses so the UI can fall back to the plain
+  /// ACK wording instead of asserting something false.
+  unknown;
+
+  static ReducePositionStatus fromWire(String? raw) {
+    switch (raw) {
+      case 'SUBMITTED':
+        return ReducePositionStatus.submitted;
+      case 'BELOW_MINIMUM':
+        return ReducePositionStatus.belowMinimum;
+      case 'SUBMIT_FAILED':
+        return ReducePositionStatus.submitFailed;
+      case 'NOT_FOUND':
+        return ReducePositionStatus.notFound;
+      case 'REFUSED_SCOPE':
+        return ReducePositionStatus.refusedScope;
+      default:
+        return ReducePositionStatus.unknown;
+    }
+  }
+}
+
+class ReducePositionResultPayload {
+  const ReducePositionResultPayload({
+    required this.ticket,
+    required this.percent,
+    required this.status,
+    required this.timestamp,
+  });
+
+  factory ReducePositionResultPayload.fromJson(Map<String, dynamic> json) {
+    return ReducePositionResultPayload(
+      ticket: (json['ticket'] as num?)?.toInt() ?? 0,
+      percent: (json['percent'] as num?)?.toDouble() ?? 0,
+      status: ReducePositionStatus.fromWire(json['status'] as String?),
+      timestamp: (json['timestamp'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final int ticket;
+  final double percent;
+  final ReducePositionStatus status;
+  final int timestamp;
+
+  /// What the toast should say, since "Position reduced" is not always true.
+  String get summary {
+    switch (status) {
+      case ReducePositionStatus.submitted:
+        return 'Position #$ticket reduced by ${percent.toStringAsFixed(1)}%';
+      case ReducePositionStatus.belowMinimum:
+        return 'Position #$ticket not reduced -- no usable broker volume minimum for this symbol';
+      case ReducePositionStatus.submitFailed:
+        return 'Position #$ticket not reduced -- the broker rejected the close';
+      case ReducePositionStatus.notFound:
+        return 'Position #$ticket was already closed';
+      case ReducePositionStatus.refusedScope:
+        return 'Position #$ticket is outside the current basket command scope';
+      case ReducePositionStatus.unknown:
+        return 'Position #$ticket reduce request sent';
+    }
+  }
 }
 
 /// Arms/disarms Symbol Breakeven Auto-Close for ONE symbol -- contrast

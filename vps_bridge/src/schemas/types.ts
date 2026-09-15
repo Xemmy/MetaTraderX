@@ -930,6 +930,54 @@ export interface ResetZoneResultPayload {
 }
 
 /**
+ * EA->bridge->app only: what SCALE_OUT actually did (mt5_ea/BasketManager.mqh's
+ * HandleScaleOut/ScaleOutAll). The command's ACK ("Scaled out") only means the
+ * command reached the terminal -- it fires the same way whether every matched
+ * position closed or every one was skipped (e.g. already sitting at the
+ * broker's volume minimum, the bug this field exists to make visible again if
+ * it ever regresses). This is the real outcome, sent once per SCALE_OUT.
+ *
+ * `matched` always equals `submitted + belowMinimum + submitFailed` --
+ * ScaleOutAll folds the rare race of a position closing between its
+ * PositionsTotal() enumeration and the close attempt into `submitFailed`,
+ * since from the trader's perspective both mean "this leg did not get
+ * scaled out".
+ */
+export interface ScaleOutResultPayload {
+  percent: number;
+  /** Positions the Basket Command Scope (IsCommandableMagic) and rescue-adoption filter let this SCALE_OUT act on at all. */
+  matched: number;
+  /** Of matched, how many were actually queued to the broker via OrderSendAsync. */
+  submitted: number;
+  /** Of matched, the broker reports no usable SYMBOL_VOLUME_MIN for the symbol, so there is no safe volume to close at all. */
+  belowMinimum: number;
+  /** Of matched, OrderSendAsync itself rejected the close synchronously -- see the EA's own Experts log for the broker error code. */
+  submitFailed: number;
+  timestamp: number;
+}
+
+/**
+ * EA->bridge->app only: what REDUCE_POSITION actually did
+ * (mt5_ea/BasketManager.mqh's HandleReducePosition). The command's ACK
+ * ("Position reduced") only means the request reached the terminal -- it
+ * fires the same way whether the leg actually closed or was refused/skipped
+ * outright. This is the real outcome, sent once per REDUCE_POSITION.
+ */
+export interface ReducePositionResultPayload {
+  ticket: number;
+  percent: number;
+  /**
+   * SUBMITTED: queued to the broker via OrderSendAsync.
+   * BELOW_MINIMUM: the broker reports no usable SYMBOL_VOLUME_MIN for the symbol.
+   * SUBMIT_FAILED: OrderSendAsync itself rejected the close synchronously.
+   * NOT_FOUND: the ticket was already closed by the time this ran.
+   * REFUSED_SCOPE: outside the Basket Command Scope and not adopted by a rescue.
+   */
+  status: "SUBMITTED" | "BELOW_MINIMUM" | "SUBMIT_FAILED" | "NOT_FOUND" | "REFUSED_SCOPE";
+  timestamp: number;
+}
+
+/**
  * Standing XAUUSD VWAP-fade scalp deploy (see mt5_ea/StrategyZ_VWAP.mqh).
  * Unlike DeployStrategyXPayload this doesn't describe a fixed set of legs --
  * it arms a per-symbol watcher on the EA that keeps evaluating the entry

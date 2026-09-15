@@ -1,4 +1,5 @@
 import '../../../core/models/account_snapshot.dart';
+import '../../../core/models/basket_control.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/broker_profile.dart';
 import '../../../core/models/broker_symbol.dart';
@@ -173,6 +174,12 @@ class DashboardState {
 
   /// What the most recent RESET_ZONE on the selected account actually did.
   ResetZoneResultPayload? get lastResetZoneResult => _selected.lastResetZoneResult;
+
+  /// What the most recent SCALE_OUT on the selected account actually did.
+  ScaleOutResultPayload? get lastScaleOutResult => _selected.lastScaleOutResult;
+
+  /// What the most recent REDUCE_POSITION on the selected account actually did.
+  ReducePositionResultPayload? get lastReducePositionResult => _selected.lastReducePositionResult;
 
   double? get balance => _selected.balance;
   double? get equity => _selected.equity;
