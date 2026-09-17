@@ -9,7 +9,13 @@ const GDELT_DOC_API_URL = "https://api.gdeltproject.org/api/v2/doc/doc";
 // this fetches one broad feed for every trader regardless of what they
 // hold, and the app narrows it per account.
 const HEADLINES_QUERY = "(forex OR markets OR \"central bank\" OR inflation OR \"interest rate\")";
-const MAX_RECORDS = 75;
+// GDELT's own default is 75; 250 is the documented per-request ceiling
+// (Article List mode returns HTTP 200 with an explanatory message rather
+// than more rows above it -- there is no pagination). Requesting the
+// maximum every poll gives newsCache.ts's headline accumulation the widest
+// possible slice to build a month of coverage from, at no extra cost: one
+// GDELT call either way.
+const MAX_RECORDS = 250;
 
 /**
  * Headlines-only adapter over GDELT's DOC 2.0 API -- a free, keyless,
@@ -18,15 +24,12 @@ const MAX_RECORDS = 75;
  * preferred" and "the bridge must run fully unconfigured" otherwise. No
  * NEWS_API_KEY is read or required by this adapter.
  *
- * fetchCalendar() returns an empty array: no economic-calendar vendor is
- * wired up in this pass. Every constraint in docs/NEWS_FEED_PLAN.md's "Data
- * source" section pointed at a keyed vendor for that half (Finnhub, Trading
- * Economics, FMP -- none genuinely keyless), and this session had no
- * network access to verify any one of their response shapes against live
- * docs before writing a parser for it (CLAUDE.md's "no hallucinated
- * schemas" directive). Wiring a real calendar vendor is the natural next
- * step; see docs/NEWS_FEED_PLAN.md's status note for the same caveat spelled
- * out for an operator deciding whether to enable this.
+ * fetchCalendar() on THIS class always returns an empty array -- GDELT has
+ * no economic-calendar data at all. The calendar half of the feed comes
+ * from a separate keyed vendor (src/news/finnhubCalendarProvider.ts, wired
+ * in alongside this one by providerFactory.ts's CompositeNewsProvider when
+ * NEWS_API_KEY is set); this class stays headlines-only and keyless either
+ * way.
  *
  * IMPORTANT -- verification status: the query parameters and JSON field
  * names below (`articles[].title/url/seendate/domain`) are reconstructed

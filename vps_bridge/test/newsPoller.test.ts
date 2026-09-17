@@ -4,8 +4,14 @@ import { newsCache } from "../src/news/newsCache";
 import { NewsProvider } from "../src/news/newsProvider";
 import { config } from "../src/config";
 
+// `at` must be "recent" relative to real wall-clock time, not an arbitrary
+// placeholder: newsCache.ts's headline accumulation prunes anything past
+// its 30-day retention window, and this file's beforeEach installs fake
+// timers WITHOUT pinning a system time, so Date.now() inside a test is the
+// real time at that moment -- an epoch-adjacent timestamp would be pruned
+// on the very first set() call.
 const event = { at: 1, currency: "USD", title: "CPI", impact: "high" as const };
-const headline = { at: 1, source: "Wire", title: "Headline", url: "https://example.com" };
+const headline = { at: Date.now(), source: "Wire", title: "Headline", url: "https://example.com" };
 
 function mockProvider(overrides: Partial<NewsProvider> = {}): NewsProvider {
   return {

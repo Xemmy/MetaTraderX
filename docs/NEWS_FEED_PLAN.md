@@ -1,5 +1,27 @@
 # News feed — economic calendar and headlines in the Analytics tab
 
+> **Update (`vps_bridge` 0.14.0 -> 0.15.0): "whole month" coverage landed, closing most of the
+> deviation below.**
+> - **Calendar vendor wired up.** `src/news/finnhubCalendarProvider.ts` (new) hits Finnhub's
+>   `/calendar/economic` endpoint for a rolling window (5 days back for `actual` values on events
+>   that already fired, 30 days ahead) and is wired in by `providerFactory.ts`'s
+>   `CompositeNewsProvider` — alongside `GdeltProvider`'s headlines, not replacing it — whenever
+>   `NEWS_API_KEY` is set (the key that comment always said was "reserved for a future keyed
+>   provider"). Unset, the calendar stays empty exactly as before: still tier-two, still optional.
+>   Same unverified-against-a-live-response caveat as `GdeltProvider` applies — see that file's
+>   IMPORTANT note — plus the `country` field's exact representation (code vs. full name) could
+>   not be confirmed at all, so `COUNTRY_TO_CURRENCY` best-effort-maps both and drops anything it
+>   doesn't recognise rather than passing through a wrong currency.
+> - **Headlines now accumulate instead of being replaced every poll.** `newsCache.ts` merges each
+>   fetch into what's already cached (deduped by `url`, newest copy wins), prunes anything past a
+>   30-day retention window, and caps total storage at 500 entries — so the cache actually builds
+>   toward a month of headlines over time instead of holding only whatever GDELT's `sort=datedesc`
+>   query returned in the last 15-minute tick. `gdeltProvider.ts`'s `MAX_RECORDS` was also raised
+>   from GDELT's 75-result default to its documented 250-result ceiling, to accumulate faster.
+>   Calendar events deliberately do **not** get this accumulate/prune treatment — Finnhub's
+>   explicit `from`/`to` range already returns the whole window on every call, so replacing outright
+>   (as before) is correct there and avoids a cancelled/superseded event lingering forever.
+>
 > **Status: IMPLEMENTED, with one deliberate deviation from the locked decisions below.**
 > Bridge (`vps_bridge` 0.5.0 -> 0.6.0) and app (`android_app` 1.4.0+6 -> 1.5.0+7) both landed:
 > `GET_NEWS`/`NEWS_FEED` schemas + `src/news/` module on the bridge (provider interface, cache,

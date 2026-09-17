@@ -8,6 +8,25 @@ interface NewsSnapshot {
   headlines: HeadlinePayload[];
 }
 
+// Headlines-only: GDELT's DOC API caps a single response at MAX_RECORDS
+// (gdeltProvider.ts), sorted newest-first, so any one poll only ever sees
+// the most recent slice of a busy query -- older headlines fall off the
+// vendor's own response long before they're actually stale. Accumulating
+// across polls (dedup by url, prune anything past HEADLINE_RETENTION_MS) is
+// what gives the trader a real month of coverage instead of whatever fit in
+// the latest 15-minute snapshot. Calendar events deliberately do NOT get
+// this treatment: FinnhubCalendarProvider requests an explicit from/to date
+// range covering the full window on every single call, so each poll's
+// `events` already IS the whole window -- accumulating it would just be
+// re-merging the same range with itself, and would leave stale entries
+// (a cancelled event, say) sitting in the cache forever with nothing to
+// prune them.
+const HEADLINE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+// Bounds memory on a long-running process. Generous relative to a 15-minute
+// poll cadence over 30 days (2,880 polls): reaching this cap needs well
+// under one distinct new headline per poll, on average.
+const MAX_STORED_HEADLINES = 500;
+
 /**
  * Process-wide news cache -- the first non-account-keyed cache in this
  * bridge. Every existing cache lives in `Map<accountId, T>` on
@@ -32,13 +51,28 @@ class NewsCache {
    * whatever narrowing the adapter itself already did -- the same "never
    * let unvalidated third-party strings reach the wire" stance
    * narrowMtfStructure takes for EA payloads (wsServer.ts), applied here to
-   * a news vendor's response.
+   * a news vendor's response. Headlines are then merged into whatever was
+   * already cached (deduped by url, this call's copy winning on a
+   * collision) rather than replacing it outright -- see
+   * HEADLINE_RETENTION_MS's comment for why.
    */
   set(events: CalendarEventPayload[], headlines: HeadlinePayload[]): void {
+    const now = Date.now();
+    const narrowedHeadlines = headlines.map(narrowHeadline).filter((h): h is HeadlinePayload => h !== undefined);
+
+    const merged = new Map<string, HeadlinePayload>();
+    for (const h of this.snapshot?.headlines ?? []) merged.set(h.url, h);
+    for (const h of narrowedHeadlines) merged.set(h.url, h);
+
+    const retainedHeadlines = [...merged.values()]
+      .filter((h) => now - h.at <= HEADLINE_RETENTION_MS)
+      .sort((a, b) => b.at - a.at)
+      .slice(0, MAX_STORED_HEADLINES);
+
     this.snapshot = {
-      fetchedAt: Date.now(),
+      fetchedAt: now,
       events: events.map(narrowCalendarEvent).filter((e): e is CalendarEventPayload => e !== undefined),
-      headlines: headlines.map(narrowHeadline).filter((h): h is HeadlinePayload => h !== undefined),
+      headlines: retainedHeadlines,
     };
   }
 
