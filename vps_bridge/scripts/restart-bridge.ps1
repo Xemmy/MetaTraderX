@@ -5,6 +5,10 @@
   `npm start`/`npm run supervise` process.
 
 .DESCRIPTION
+  Double-click Restart-Bridge.bat in this same folder to run this with
+  -Rebuild baked in -- no arguments to type, and it always pulls +
+  rebuilds + restarts.
+
   - If the "MetaTraderX-vps_bridge" Scheduled Task exists, stops and starts
     it (Stop-ScheduledTask / Start-ScheduledTask) -- the same commands
     vps_bridge/README.md's Updating section documents by hand.

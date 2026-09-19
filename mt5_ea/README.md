@@ -32,17 +32,25 @@ fails with a wall of "undeclared identifier" errors for every helper (`SendTrade
 
 ### Redeploying to every terminal at once
 
+Double-click **`scripts\Deploy-EA.bat`** -- no commands or flags needed. Or from PowerShell:
+
 ```powershell
-.\scripts\deploy-ea.ps1 -RestartAfter
+.\scripts\deploy-ea.ps1
 ```
 
-Once `BridgeEA.ex5` is compiled, this stops every running MT5 terminal (a running terminal locks
-its own `.ex5`, so copying over it silently no-ops), copies the compiled `.ex5` plus every source
-file into **every** detected terminal's `MQL5/Experts/` folder, then relaunches whichever terminals
-were running. See `scripts/deploy-ea.ps1 -?` for all parameters, and the root-level
-[`scripts/deploy-all.ps1`](../scripts/deploy-all.ps1) to also restart `vps_bridge` in the same step.
+Once `BridgeEA.ex5` is compiled, this copies the compiled `.ex5` plus every source file into
+**every** detected terminal's `MQL5/Experts/` folder. It never stops, closes, or restarts MT5 --
+if a terminal has BridgeEA attached to a live chart, Windows may refuse to overwrite its `.ex5`
+there (a sharing-violation warning); that one terminal is skipped rather than killed, and picks up
+the new build once you remove/re-attach the EA or restart that terminal yourself. See
+`scripts/deploy-ea.ps1 -?` for all parameters, and the root-level
+[`scripts/deploy-all.ps1`](../scripts/deploy-all.ps1) / **`scripts\Deploy-All.bat`** to also update
+and restart `vps_bridge` in the same step.
 
 ### Running headless with a config preset preloaded
+
+Double-click **`scripts\Run-Headless.bat`** -- no commands or flags needed (uses the
+Standard_Account preset, EURUSD, M15). Or from PowerShell:
 
 ```powershell
 .\scripts\run-headless.ps1 -Preset FTMO_Challenge -Symbol XAUUSD -Period M15

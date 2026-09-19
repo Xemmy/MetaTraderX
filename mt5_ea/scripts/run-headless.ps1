@@ -4,6 +4,10 @@
   attach) with BridgeEA and one of mt5_ea/configs/*.set preloaded.
 
 .DESCRIPTION
+  Double-click Run-Headless.bat in this same folder to run this with no
+  arguments -- it uses every default below (Standard_Account preset,
+  EURUSD, M15, whichever account is already saved in the terminal).
+
   MT5 has no documented "true background" mode -- it always creates a window
   -- but /config: startup lets it open already logged in, with an Expert
   Advisor already attached to a chart and its inputs already loaded from a

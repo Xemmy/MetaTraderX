@@ -59,6 +59,9 @@ rebuilding alone does nothing until you restart the running process. Every updat
 steps, in order: `git pull`, `npm install`, `npm run build`, then restart whatever's actually
 running the bridge.
 
+Double-click **`scripts\Restart-Bridge.bat`** -- no commands or flags needed, `-Rebuild` is already
+built in. Or from PowerShell:
+
 ```powershell
 .\scripts\restart-bridge.ps1 -Rebuild
 ```

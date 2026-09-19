@@ -1,53 +1,40 @@
 <#
 .SYNOPSIS
-  Full redeploy in one command: stops every MT5 terminal, copies the freshly
-  compiled BridgeEA.ex5 into all of them, and restarts vps_bridge.
+  Full redeploy in one command: copies the freshly compiled BridgeEA.ex5
+  into every MT5 terminal, and updates + restarts vps_bridge. Never stops
+  or touches any running MT5 terminal.
 
 .DESCRIPTION
-  Chains mt5_ea/scripts/deploy-ea.ps1 and vps_bridge/scripts/restart-bridge.ps1
-  in the order that avoids the two failure modes each exists to prevent on
-  its own:
-    1. deploy-ea.ps1 -- stop every MT5 terminal (so the new .ex5 isn't
-       copied over a locked file), copy BridgeEA.ex5 + sources into every
-       terminal's MQL5\Experts, then relaunch each terminal that was
-       running (-RestartAfter).
-    2. restart-bridge.ps1 -- restart vps_bridge (optionally rebuilding
-       first from src/), so the EA's next reconnect lands on both a fresh
-       EA build and a fresh bridge build at once instead of one stale half.
+  Double-click Deploy-All.bat in this same folder to run this with no
+  arguments -- it uses every default below and just works.
 
-  Run this after `git pull` + compiling BridgeEA.ex5 in MetaEditor, to get
-  every terminal and the bridge onto the same new build with one command
-  instead of doing each step by hand on the VPS.
+  Chains mt5_ea/scripts/deploy-ea.ps1 (copies BridgeEA.ex5 + sources into
+  every detected terminal's MQL5\Experts -- terminals are left running
+  exactly as they were) and vps_bridge/scripts/restart-bridge.ps1 -Rebuild
+  (git pull + npm install + npm run build + restart), so the bridge ends up
+  on the latest committed code and the EA build goes out everywhere, in one
+  command.
 
 .PARAMETER Ex5Path
   Passed through to deploy-ea.ps1 -- path to the compiled BridgeEA.ex5.
-  Defaults to mt5_ea\BridgeEA.ex5.
+  Auto-detected if omitted (see deploy-ea.ps1 -?).
 
-.PARAMETER RebuildBridge
-  Passed through to restart-bridge.ps1 as -Rebuild (npm install && npm run
-  build before restarting) -- use this after pulling vps_bridge/src changes.
-
-.PARAMETER SkipEaRestart
-  Don't relaunch MT5 terminals after copying the new .ex5 -- leaves them
-  stopped. Useful if you'd rather bring them back up yourself with
-  run-headless.ps1 (e.g. to also reload a different config preset) instead
-  of a plain relaunch of whatever was running before.
+.PARAMETER SkipBridgeRebuild
+  Only restart vps_bridge with whatever's already built there instead of
+  updating it first (skips deploy-ea.ps1... no -- skips restart-bridge.ps1's
+  git pull/npm install/npm run build). Use this if you only want the new EA
+  build to go out and the bridge left exactly as it's currently running.
 
 .EXAMPLE
   .\deploy-all.ps1
 
 .EXAMPLE
-  .\deploy-all.ps1 -RebuildBridge
-
-.EXAMPLE
-  .\deploy-all.ps1 -SkipEaRestart
-  .\..\mt5_ea\scripts\run-headless.ps1 -All -Preset FTMO_Challenge
+  .\deploy-all.ps1 -SkipBridgeRebuild
 #>
 [CmdletBinding()]
 param(
     [string]$Ex5Path,
-    [switch]$RebuildBridge,
-    [switch]$SkipEaRestart
+    [switch]$SkipBridgeRebuild
 )
 
 $ErrorActionPreference = 'Stop'
@@ -69,18 +56,14 @@ foreach ($f in @($deployEaScript, $restartBridgeScript)) {
     if (-not (Test-Path $f)) { throw "Could not find $f -- is this script still inside the repo's scripts/ folder?" }
 }
 
-Write-Step "Step 1 of 2: Stop MT5 terminals and deploy BridgeEA.ex5"
-$deployArgs = @{ RestartAfter = (-not $SkipEaRestart) }
+Write-Step "Step 1 of 2: Deploy BridgeEA.ex5 to every terminal (MT5 is left running)"
+$deployArgs = @{}
 if ($Ex5Path) { $deployArgs["Ex5Path"] = $Ex5Path }
 & $deployEaScript @deployArgs
 
-Write-Step "Step 2 of 2: Restart vps_bridge"
-$bridgeArgs = @{}
-if ($RebuildBridge) { $bridgeArgs["Rebuild"] = $true }
+Write-Step "Step 2 of 2: Update and restart vps_bridge"
+$bridgeArgs = @{ Rebuild = (-not $SkipBridgeRebuild) }
 & $restartBridgeScript @bridgeArgs
 
 Write-Step "Done"
-Write-Host "Every detected MT5 terminal now has the new BridgeEA build, and vps_bridge has been restarted."
-if ($SkipEaRestart) {
-    Write-Host "MT5 terminals were left stopped (-SkipEaRestart) -- start them with mt5_ea\scripts\run-headless.ps1 or by hand."
-}
+Write-Host "Every detected MT5 terminal now has the new BridgeEA build (still running, untouched), and vps_bridge is up to date and restarted."
