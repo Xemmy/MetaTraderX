@@ -32,7 +32,9 @@ fails with a wall of "undeclared identifier" errors for every helper (`SendTrade
 
 ### Redeploying to every terminal at once
 
-Double-click **`scripts\Deploy-EA.bat`** -- no commands or flags needed. Or from PowerShell:
+**Step 2** of the redeploy workflow (run `vps_bridge`'s `1_Restart-Bridge.bat` first -- see
+[vps_bridge/README.md](../vps_bridge/README.md#updating)). Double-click **`scripts\2_Deploy-EA.bat`**
+-- no commands or flags needed. Or from PowerShell:
 
 ```powershell
 .\scripts\deploy-ea.ps1
@@ -44,13 +46,14 @@ if a terminal has BridgeEA attached to a live chart, Windows may refuse to overw
 there (a sharing-violation warning); that one terminal is skipped rather than killed, and picks up
 the new build once you remove/re-attach the EA or restart that terminal yourself. See
 `scripts/deploy-ea.ps1 -?` for all parameters, and the root-level
-[`scripts/deploy-all.ps1`](../scripts/deploy-all.ps1) / **`scripts\Deploy-All.bat`** to also update
-and restart `vps_bridge` in the same step.
+[`scripts/deploy-all.ps1`](../scripts/deploy-all.ps1) / **`scripts\Deploy-All.bat`** to run steps 1
+and 2 (update `vps_bridge`, then this) back to back in one click.
 
 ### Running headless with a config preset preloaded
 
-Double-click **`scripts\Run-Headless.bat`** -- no commands or flags needed (uses the
-Standard_Account preset, EURUSD, M15). Or from PowerShell:
+**Step 3 (optional)** -- only needed if a terminal isn't already running after steps 1-2. Double-click
+**`scripts\3_Run-Headless.bat`** -- no commands or flags needed (uses the Standard_Account preset,
+EURUSD, M15). Or from PowerShell:
 
 ```powershell
 .\scripts\run-headless.ps1 -Preset FTMO_Challenge -Symbol XAUUSD -Period M15

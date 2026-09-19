@@ -59,8 +59,10 @@ rebuilding alone does nothing until you restart the running process. Every updat
 steps, in order: `git pull`, `npm install`, `npm run build`, then restart whatever's actually
 running the bridge.
 
-Double-click **`scripts\Restart-Bridge.bat`** -- no commands or flags needed, `-Rebuild` is already
-built in. Or from PowerShell:
+**Step 1** of the redeploy workflow (run `mt5_ea`'s `2_Deploy-EA.bat` after this -- see
+[mt5_ea/README.md](../mt5_ea/README.md#redeploying-to-every-terminal-at-once)). Double-click
+**`scripts\1_Restart-Bridge.bat`** -- no commands or flags needed, `-Rebuild` is already built in.
+Or from PowerShell:
 
 ```powershell
 .\scripts\restart-bridge.ps1 -Rebuild

@@ -8,12 +8,12 @@
   Double-click Deploy-All.bat in this same folder to run this with no
   arguments -- it uses every default below and just works.
 
-  Chains mt5_ea/scripts/deploy-ea.ps1 (copies BridgeEA.ex5 + sources into
-  every detected terminal's MQL5\Experts -- terminals are left running
-  exactly as they were) and vps_bridge/scripts/restart-bridge.ps1 -Rebuild
-  (git pull + npm install + npm run build + restart), so the bridge ends up
-  on the latest committed code and the EA build goes out everywhere, in one
-  command.
+  Chains vps_bridge/scripts/restart-bridge.ps1 -Rebuild (git pull + npm
+  install + npm run build + restart) and mt5_ea/scripts/deploy-ea.ps1
+  (copies BridgeEA.ex5 + sources into every detected terminal's
+  MQL5\Experts -- terminals are left running exactly as they were), in
+  that order, so the bridge ends up on the latest committed code and the
+  EA build goes out everywhere, in one command.
 
 .PARAMETER Ex5Path
   Passed through to deploy-ea.ps1 -- path to the compiled BridgeEA.ex5.
@@ -56,14 +56,14 @@ foreach ($f in @($deployEaScript, $restartBridgeScript)) {
     if (-not (Test-Path $f)) { throw "Could not find $f -- is this script still inside the repo's scripts/ folder?" }
 }
 
-Write-Step "Step 1 of 2: Deploy BridgeEA.ex5 to every terminal (MT5 is left running)"
+Write-Step "Step 1 of 2: Update and restart vps_bridge"
+$bridgeArgs = @{ Rebuild = (-not $SkipBridgeRebuild) }
+& $restartBridgeScript @bridgeArgs
+
+Write-Step "Step 2 of 2: Deploy BridgeEA.ex5 to every terminal (MT5 is left running)"
 $deployArgs = @{}
 if ($Ex5Path) { $deployArgs["Ex5Path"] = $Ex5Path }
 & $deployEaScript @deployArgs
-
-Write-Step "Step 2 of 2: Update and restart vps_bridge"
-$bridgeArgs = @{ Rebuild = (-not $SkipBridgeRebuild) }
-& $restartBridgeScript @bridgeArgs
 
 Write-Step "Done"
 Write-Host "Every detected MT5 terminal now has the new BridgeEA build (still running, untouched), and vps_bridge is up to date and restarted."

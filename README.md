@@ -86,15 +86,16 @@ never chosen manually) along with live balance/equity.
 
 Once the ecosystem is set up per steps 1-6 above, these PowerShell scripts cover the recurring
 day-to-day VPS operations -- redeploying a new EA build and updating the bridge -- without doing
-each step by hand. Each has a matching `.bat` file next to it: **double-click that, no commands or
-flags needed.** None of these ever stop, close, or restart MetaTrader 5 itself.
+each step by hand. Each has a matching `.bat` file next to it, numbered in the order you run
+them: **double-click that, no commands or flags needed.** None of these ever stop, close, or
+restart MetaTrader 5 itself.
 
-| Script | Double-click | What it does |
-|---|---|---|
-| [`mt5_ea/scripts/deploy-ea.ps1`](mt5_ea/scripts/deploy-ea.ps1) | `Deploy-EA.bat` | Copies the compiled `BridgeEA.ex5` (+ sources) into **every** detected terminal's `MQL5/Experts/`. Leaves every terminal running untouched; a terminal with the EA locked in a live chart is skipped with a warning instead of being force-closed. |
-| [`mt5_ea/scripts/run-headless.ps1`](mt5_ea/scripts/run-headless.ps1) | `Run-Headless.bat` | Launches an MT5 terminal with `BridgeEA` already attached and one of `mt5_ea/configs/*.set`'s presets already loaded via `/config:` startup -- as close to "headless" as MT5 supports. `-All` launches every detected terminal. |
-| [`vps_bridge/scripts/restart-bridge.ps1`](vps_bridge/scripts/restart-bridge.ps1) | `Restart-Bridge.bat` | **Updates** `vps_bridge` (`git pull` + `npm install` + `npm run build`) and restarts it, whether it's running as the Scheduled Task or a plain `npm start`/`npm run supervise` process. |
-| [`scripts/deploy-all.ps1`](scripts/deploy-all.ps1) | `Deploy-All.bat` | Runs `deploy-ea.ps1` then `restart-bridge.ps1 -Rebuild` in one command -- the usual "ship a new build" workflow after `git pull` + compiling in MetaEditor. |
+| Step | Script | Double-click | What it does |
+|---|---|---|---|
+| 1 | [`vps_bridge/scripts/restart-bridge.ps1`](vps_bridge/scripts/restart-bridge.ps1) | `1_Restart-Bridge.bat` | **Updates** `vps_bridge` (`git pull` + `npm install` + `npm run build`) and restarts it, whether it's running as the Scheduled Task or a plain `npm start`/`npm run supervise` process. |
+| 2 | [`mt5_ea/scripts/deploy-ea.ps1`](mt5_ea/scripts/deploy-ea.ps1) | `2_Deploy-EA.bat` | Copies the compiled `BridgeEA.ex5` (+ sources) into **every** detected terminal's `MQL5/Experts/`. Leaves every terminal running untouched; a terminal with the EA locked in a live chart is skipped with a warning instead of being force-closed. |
+| 3 (optional) | [`mt5_ea/scripts/run-headless.ps1`](mt5_ea/scripts/run-headless.ps1) | `3_Run-Headless.bat` | Only needed if a terminal isn't already running after steps 1-2. Launches MT5 with `BridgeEA` already attached and one of `mt5_ea/configs/*.set`'s presets already loaded via `/config:` startup -- as close to "headless" as MT5 supports. `-All` launches every detected terminal. |
+| all-in-one | [`scripts/deploy-all.ps1`](scripts/deploy-all.ps1) | `Deploy-All.bat` | Runs steps 1 and 2 back to back, in that order -- the usual "ship a new build" workflow after compiling in MetaEditor, in one click instead of two. |
 
 Each script has full `Get-Help`-style documentation -- run any of them with `-?` for every
 parameter and a longer explanation of what it does and why.
