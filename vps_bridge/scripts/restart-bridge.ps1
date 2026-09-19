@@ -13,9 +13,12 @@
     command line, stops it, and starts a fresh one in a new window with
     `npm start` (or `npm run supervise` if that's what was running, or if
     -UseSupervisor is passed).
-  - Pass -Rebuild to `npm install && npm run build` first, e.g. after
-    `git pull` -- see vps_bridge/README.md's Updating section for why a
-    restart alone does not pick up new src/ changes without this.
+  - Pass -Rebuild to actually UPDATE the bridge instead of just restarting
+    whatever's already built: `git pull`, then `npm install`, then
+    `npm run build`, then restart -- the exact three steps
+    vps_bridge/README.md's Updating section says a pull needs, all in one
+    command. Without -Rebuild this script only restarts the currently
+    compiled `dist/`, which is a no-op if nothing new has been pulled yet.
 
   Restarting the bridge disconnects every MT5 terminal currently routed
   through it until each one's own reconnect loop finds it again (a few
@@ -23,7 +26,21 @@
   before sending either command.
 
 .PARAMETER Rebuild
-  Run `npm install` and `npm run build` before restarting.
+  Update before restarting: `git pull` (skipped with -SkipPull), then
+  `npm install`, then `npm run build`. This is what makes the script an
+  actual update, not just a restart -- use it any time you want the bridge
+  running the latest committed code, not only after editing locally.
+
+.PARAMETER Branch
+  Branch to pull with -Rebuild, passed as `git pull origin <Branch>`. If
+  omitted, runs a bare `git pull` against whatever upstream the checked-out
+  branch already tracks -- the right default for a VPS that's simply
+  sitting on one deploy branch.
+
+.PARAMETER SkipPull
+  With -Rebuild, run `npm install`/`npm run build` only -- skip `git pull`.
+  Use this if the VPS checkout has local-only changes you don't want
+  overwritten, or you're offline.
 
 .PARAMETER UseSupervisor
   When starting manually (no Scheduled Task, or the task itself needs its
@@ -41,11 +58,19 @@
   .\restart-bridge.ps1 -Rebuild
 
 .EXAMPLE
+  .\restart-bridge.ps1 -Rebuild -Branch main
+
+.EXAMPLE
+  .\restart-bridge.ps1 -Rebuild -SkipPull
+
+.EXAMPLE
   .\restart-bridge.ps1 -UseSupervisor
 #>
 [CmdletBinding()]
 param(
     [switch]$Rebuild,
+    [string]$Branch,
+    [switch]$SkipPull,
     [switch]$UseSupervisor,
     [int]$WaitSeconds = 3
 )
@@ -69,6 +94,28 @@ $bridgeRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $bridgeRoot
 
 if ($Rebuild) {
+    if ($SkipPull) {
+        Write-Warn "Skipping git pull (-SkipPull) -- rebuilding whatever is already checked out."
+    } else {
+        Write-Step "Pulling latest changes"
+        git rev-parse --is-inside-work-tree *> $null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warn "$bridgeRoot is not inside a git repository -- skipping git pull."
+        } else {
+            $status = git status --porcelain
+            if ($status) {
+                Write-Warn "Uncommitted local changes detected in the repo -- git pull may fail or conflict:"
+                Write-Host $status
+            }
+            if ($Branch) {
+                git pull origin $Branch
+            } else {
+                git pull
+            }
+            if ($LASTEXITCODE -ne 0) { throw "git pull failed (exit code $LASTEXITCODE) -- resolve it manually (check for local changes or a merge conflict), then re-run." }
+        }
+    }
+
     Write-Step "Rebuilding (npm install && npm run build)"
     npm install
     if ($LASTEXITCODE -ne 0) { throw "npm install failed (exit code $LASTEXITCODE)" }

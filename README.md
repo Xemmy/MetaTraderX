@@ -92,7 +92,7 @@ each step by hand:
 |---|---|
 | [`mt5_ea/scripts/deploy-ea.ps1`](mt5_ea/scripts/deploy-ea.ps1) | Stops every running MT5 terminal, copies the compiled `BridgeEA.ex5` (+ sources) into **every** detected terminal's `MQL5/Experts/`, optionally relaunches them (`-RestartAfter`). |
 | [`mt5_ea/scripts/run-headless.ps1`](mt5_ea/scripts/run-headless.ps1) | Launches an MT5 terminal with `BridgeEA` already attached and one of `mt5_ea/configs/*.set`'s presets already loaded via `/config:` startup -- as close to "headless" as MT5 supports. `-All` launches every detected terminal. |
-| [`vps_bridge/scripts/restart-bridge.ps1`](vps_bridge/scripts/restart-bridge.ps1) | Restarts `vps_bridge`, whether it's running as the Scheduled Task or a plain `npm start`/`npm run supervise` process; `-Rebuild` runs `npm install && npm run build` first. |
+| [`vps_bridge/scripts/restart-bridge.ps1`](vps_bridge/scripts/restart-bridge.ps1) | `-Rebuild` **updates** `vps_bridge` (`git pull` + `npm install` + `npm run build`) and restarts it, whether it's running as the Scheduled Task or a plain `npm start`/`npm run supervise` process; without `-Rebuild` it's just a bare restart of whatever's already built. |
 | [`scripts/deploy-all.ps1`](scripts/deploy-all.ps1) | Runs `deploy-ea.ps1` then `restart-bridge.ps1` in one command -- the usual "ship a new build" workflow after `git pull` + compiling in MetaEditor. |
 
 Each script has full `Get-Help`-style documentation -- run any of them with `-?` for every
