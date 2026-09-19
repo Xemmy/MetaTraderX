@@ -30,6 +30,31 @@ fails with a wall of "undeclared identifier" errors for every helper (`SendTrade
 (Algo Trading, allow-list, attach to chart, hedging mode) at the end -- see
 `scripts/install-ea.ps1 -?` for all parameters.
 
+### Redeploying to every terminal at once
+
+```powershell
+.\scripts\deploy-ea.ps1 -RestartAfter
+```
+
+Once `BridgeEA.ex5` is compiled, this stops every running MT5 terminal (a running terminal locks
+its own `.ex5`, so copying over it silently no-ops), copies the compiled `.ex5` plus every source
+file into **every** detected terminal's `MQL5/Experts/` folder, then relaunches whichever terminals
+were running. See `scripts/deploy-ea.ps1 -?` for all parameters, and the root-level
+[`scripts/deploy-all.ps1`](../scripts/deploy-all.ps1) to also restart `vps_bridge` in the same step.
+
+### Running headless with a config preset preloaded
+
+```powershell
+.\scripts\run-headless.ps1 -Preset FTMO_Challenge -Symbol XAUUSD -Period M15
+```
+
+MT5 has no true background mode, but `/config:` startup opens it already logged in with
+`BridgeEA` already attached to a chart and one of `configs/*.set`'s presets already loaded as its
+inputs -- nothing to click once the window appears. `-All` launches every detected terminal at
+once. See `scripts/run-headless.ps1 -?` for credentials handling and every parameter. Algo Trading
+and the `127.0.0.1` WebRequest allow-list (below) are still one-time GUI-only settings this cannot
+preload.
+
 ### Manual steps (or what the script above automates)
 
 1. Copy `BridgeEA.mq5` and every `.mqh` file in this directory (`StrategyXGrid.mqh`,

@@ -65,6 +65,14 @@ npm run build
 ```
 
 Then restart whatever's actually running the bridge:
+
+```powershell
+.\scripts\restart-bridge.ps1 -Rebuild
+```
+
+Detects whether the bridge is running as the `MetaTraderX-vps_bridge` Scheduled Task or as a plain
+`npm start`/`npm run supervise` process and restarts it either way; `-Rebuild` runs `npm install`
+and `npm run build` first, so a single command covers all three steps above. Or by hand:
 - Registered as a Scheduled Task (`setup-windows.ps1 -RegisterStartupTask`):
   `Stop-ScheduledTask -TaskName 'MetaTraderX-vps_bridge'; Start-ScheduledTask -TaskName 'MetaTraderX-vps_bridge'`
 - Running `npm start` in a terminal: stop it (Ctrl+C) and run `npm start` again.
@@ -77,6 +85,8 @@ If you ever see that error, this is the first thing to check.
 
 ## Scripts
 
+- `scripts/restart-bridge.ps1` — restart the running bridge (Scheduled Task or plain process),
+  optionally rebuilding first (`-Rebuild`). See above.
 - `npm run dev` — run with ts-node-dev (auto-restart on change)
 - `npm run build` — compile TypeScript to `dist/`
 - `npm start` — run the compiled build
