@@ -297,6 +297,22 @@ export class WsRelayServer {
   private readonly lastBasketPositionsByAccount = new Map<string, unknown[]>();
   private readonly lastPendingOrdersByAccount = new Map<string, unknown[]>();
 
+  /**
+   * Full latest BASKET_STATUS per account_id, replayed to newly connecting
+   * clients same as ACCOUNT_INFO/EMERGENCY_HALT.
+   *
+   * Unlike TICK, this is current state, not a stream of events, and the EA
+   * sends exactly one empty-basket frame on the open-to-flat transition
+   * (BridgeEA.mq5's g_basketWasEmpty latch) rather than repeating it -- so a
+   * client that missed that one frame (mid-reconnect, a dropped socket
+   * write) had no way to ever learn positions were closed short of a brand
+   * new position reopening the periodic cadence. Without this replay, the
+   * dashboard's positions list -- driven entirely by BASKET_STATUS, see
+   * dashboard_notifier.dart -- is exactly the state that goes stale after a
+   * close and survives a client reconnect, since nothing else resyncs it.
+   */
+  private readonly lastBasketStatusByAccount = new Map<string, unknown>();
+
   /** Latest ACCOUNT_INFO.marginFree per account_id, used by the Free Margin Ratio guard. */
   private readonly lastFreeMarginByAccount = new Map<string, number>();
 
@@ -598,6 +614,11 @@ export class WsRelayServer {
     } else if ((type as string) === "BASKET_STATUS") {
       // Same EA-originated-only caveat as TICK above.
       const status = payload as Partial<BasketStatusPayload> | undefined;
+      // Cached whole, unconditionally (including the empty-basket frame),
+      // so a newly connecting client can be replayed the account's current
+      // positions/pending state immediately -- see the field's own doc
+      // comment for why that replay matters.
+      this.lastBasketStatusByAccount.set(accountId, payload);
       // totalFloatingPnl, NOT basketScopeFloatingPnl. The EA sends both, and
       // they differ once the trader widens the Basket Command Scope to include
       // hand-opened trades. The guard must keep measuring only what the EA
@@ -1009,6 +1030,9 @@ export class WsRelayServer {
 
     for (const [accountId, payload] of this.lastAccountInfoByAccount) {
       replay("ACCOUNT_INFO", accountId, payload);
+    }
+    for (const [accountId, payload] of this.lastBasketStatusByAccount) {
+      replay("BASKET_STATUS", accountId, payload);
     }
     for (const [accountId, payload] of this.lastEmergencyHaltByAccount) {
       replay("EMERGENCY_HALT", accountId, payload);
