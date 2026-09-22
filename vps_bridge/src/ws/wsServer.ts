@@ -102,9 +102,20 @@ const POI_KINDS = new Set([
  */
 const MAX_RELAYED_POIS = 8;
 
+/**
+ * Consecutive heartbeat intervals a client may go without a pong before its
+ * socket is terminated as unresponsive. 1 (the previous behaviour) meant a
+ * single delayed reply -- ordinary event-loop jitter under load, or a brief
+ * network blip -- was enough to drop a perfectly live app connection. 2
+ * doubles the grace period (default ~6s) while still catching a truly dead
+ * client promptly. See tcpBridge.ts's MISSED_HEARTBEAT_LIMIT for the mirrored
+ * EA-side fix.
+ */
+const MISSED_HEARTBEAT_LIMIT = 2;
+
 interface ClientState {
   id: string;
-  isAlive: boolean;
+  missedHeartbeats: number;
   /** JWT `sub` claim of the paired device that authenticated this connection (see verifyAccessToken). */
   deviceId: string;
   /**
@@ -1017,7 +1028,7 @@ export class WsRelayServer {
     const id = randomUUID();
     const deviceId = request.deviceId ?? "unknown";
     const accounts = request.deviceAccounts ? new Set(request.deviceAccounts) : undefined;
-    this.clients.set(socket, { id, isAlive: true, deviceId, accounts });
+    this.clients.set(socket, { id, missedHeartbeats: 0, deviceId, accounts });
     logger.info("Client connected", { clientId: id, deviceId, scopedAccounts: request.deviceAccounts });
 
     // The connect-time replay burst is filtered on the same scope as live
@@ -1055,7 +1066,7 @@ export class WsRelayServer {
 
     socket.on("pong", () => {
       const state = this.clients.get(socket);
-      if (state) state.isAlive = true;
+      if (state) state.missedHeartbeats = 0;
     });
 
     socket.on("message", (data) => this.handleMessage(socket, id, data));
@@ -2121,17 +2132,17 @@ export class WsRelayServer {
     }
   }
 
-  /** Pings every client every heartbeat interval; terminates anyone that missed the previous pong. */
+  /** Pings every client every heartbeat interval; terminates anyone that's missed MISSED_HEARTBEAT_LIMIT consecutive pongs. */
   private startHeartbeat(): void {
     this.heartbeatTimer = setInterval(() => {
       for (const [socket, state] of this.clients) {
-        if (!state.isAlive) {
-          logger.warn("Terminating unresponsive client", { clientId: state.id });
+        if (state.missedHeartbeats >= MISSED_HEARTBEAT_LIMIT) {
+          logger.warn("Terminating unresponsive client", { clientId: state.id, missedHeartbeats: state.missedHeartbeats });
           socket.terminate();
           this.clients.delete(socket);
           continue;
         }
-        state.isAlive = false;
+        state.missedHeartbeats++;
         socket.ping();
       }
     }, config.heartbeat.intervalMs);

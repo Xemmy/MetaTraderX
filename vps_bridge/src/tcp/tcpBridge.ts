@@ -13,6 +13,21 @@ const RECONNECT_BASE_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 15000;
 
 /**
+ * Consecutive heartbeat intervals an EA terminal may go without a PONG
+ * before its socket is destroyed as unresponsive. 1 (the previous behaviour)
+ * meant a single delayed reply -- a busy OnTimer cycle (e.g. PersistGridState
+ * disk I/O on an account running an active Grid deploy), a brief network
+ * blip, or ordinary event-loop jitter -- was enough to sever a perfectly
+ * live connection, which the EA's own CheckBridgeWatchdog then reported as
+ * "no bridge heartbeat ... while the socket reports connected". 2 doubles
+ * the grace period (default ~6s) while staying comfortably under the EA's
+ * own InpWatchdogDisconnectSec (15s default), so a truly dead terminal is
+ * still caught, and TryReconnect still fires, well before the EA's local
+ * watchdog would cancel pending orders on its own.
+ */
+const MISSED_HEARTBEAT_LIMIT = 2;
+
+/**
  * Hard ceiling on one terminal's unparsed read buffer.
  *
  * Messages are newline-delimited, so a peer that never sends a newline would
@@ -35,8 +50,8 @@ interface TerminalConnection {
   buffer: string;
   accountId?: string;
   broker?: string;
-  /** Cleared on each heartbeat PING, set back on the terminal's PONG reply -- mirrors WsRelayServer's client isAlive tracking. */
-  isAlive: boolean;
+  /** Consecutive heartbeat intervals since the last PONG reply; reset to 0 on any PONG. See MISSED_HEARTBEAT_LIMIT. */
+  missedHeartbeats: number;
   /** Cleared once INIT lands; fires and drops the socket if it never does. See INIT_HANDSHAKE_TIMEOUT_MS. */
   initTimer?: NodeJS.Timeout;
 }
@@ -160,23 +175,27 @@ export class TcpBridgeServer {
    * EA Safety/Bridge Safety disconnect watchdog (CLAUDE.md Phase 6): pings
    * every registered terminal every config.heartbeat.intervalMs (default
    * 3s, matching WsRelayServer's own WSS heartbeat cadence) and destroys
-   * the socket of any terminal that didn't PONG since the previous ping --
-   * a silently dead TCP connection (no close/error event, just a black
-   * hole) would otherwise sit in active_terminals forever, forwarding
-   * commands into the void. Destroying the socket fires its own "close"
-   * handler, which unregisters the terminal and lets the EA's own
-   * ConnectBridge/TryReconnect loop re-establish a fresh connection.
+   * the socket of any terminal that goes MISSED_HEARTBEAT_LIMIT consecutive
+   * intervals without a PONG -- a silently dead TCP connection (no
+   * close/error event, just a black hole) would otherwise sit in
+   * active_terminals forever, forwarding commands into the void. Destroying
+   * the socket fires its own "close" handler, which unregisters the
+   * terminal and lets the EA's own ConnectBridge/TryReconnect loop
+   * re-establish a fresh connection.
    */
   private startHeartbeat(): void {
     this.heartbeatTimer = setInterval(() => {
       for (const [accountId, conn] of this.activeTerminals) {
         if (conn.socket.destroyed) continue;
-        if (!conn.isAlive) {
-          logger.warn("Terminating unresponsive EA terminal (missed heartbeat)", { accountId });
+        if (conn.missedHeartbeats >= MISSED_HEARTBEAT_LIMIT) {
+          logger.warn("Terminating unresponsive EA terminal (missed heartbeat)", {
+            accountId,
+            missedHeartbeats: conn.missedHeartbeats,
+          });
           conn.socket.destroy();
           continue;
         }
-        conn.isAlive = false;
+        conn.missedHeartbeats++;
         conn.socket.write(`${JSON.stringify({ type: "PING" })}\n`);
       }
     }, config.heartbeat.intervalMs);
@@ -212,7 +231,7 @@ export class TcpBridgeServer {
       return;
     }
 
-    const conn: TerminalConnection = { socket, buffer: "", isAlive: true };
+    const conn: TerminalConnection = { socket, buffer: "", missedHeartbeats: 0 };
     socket.setKeepAlive(true, 5000);
     socket.setNoDelay(true);
     logger.info("EA socket connected, awaiting INIT", {
@@ -297,7 +316,7 @@ export class TcpBridgeServer {
     }
 
     if (isPong(message)) {
-      conn.isAlive = true;
+      conn.missedHeartbeats = 0;
       return;
     }
 
