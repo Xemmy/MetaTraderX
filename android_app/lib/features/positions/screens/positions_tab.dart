@@ -415,6 +415,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 onReverseAll: notifier.reverseAllPositions,
                 onPanicBreakeven: notifier.panicBreakeven,
                 onResetSafetyLockout: notifier.resetSafetyLockout,
+                lastLockoutReset: state.lastLockoutReset,
               ),
             ],
             if (_basketExpanded) ...[

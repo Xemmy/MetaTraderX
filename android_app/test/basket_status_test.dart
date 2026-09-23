@@ -261,6 +261,124 @@ void main() {
     });
   });
 
+  group('BasketStatusPayload.netExposure', () {
+    test('parses a mixed buy/sell symbol with a breakeven price', () {
+      final payload = BasketStatusPayload.fromJson({
+        'totalFloatingPnl': 0.0,
+        'breakevenEnabled': false,
+        'breakevenLocked': false,
+        'netExposure': [
+          {
+            'symbol': 'EURUSD',
+            'buyLots': 1.0,
+            'sellLots': 0.9,
+            'netLots': 0.1,
+            'netSide': 'BUY',
+            'currentPrice': 1.1000,
+            'breakevenPrice': 1.10234,
+            'lockedPnl': null,
+            'killSwitchTriggerPrice': 1.05,
+          },
+        ],
+        'timestamp': 1700000000000,
+      });
+
+      final exposure = payload.netExposureFor('EURUSD')!;
+      expect(exposure.buyLots, 1.0);
+      expect(exposure.sellLots, 0.9);
+      expect(exposure.netLots, closeTo(0.1, 1e-9));
+      expect(exposure.netSide, NetExposureSide.buy);
+      expect(exposure.breakevenPrice, 1.10234);
+      expect(exposure.lockedPnl, isNull);
+      expect(exposure.killSwitchTriggerPrice, 1.05);
+      expect(exposure.isFullyHedged, isFalse);
+      expect(payload.netExposureFor('XAUUSD'), isNull);
+    });
+
+    test('a fully-hedged symbol carries a locked P&L instead of a breakeven price', () {
+      final payload = BasketStatusPayload.fromJson({
+        'totalFloatingPnl': 0.0,
+        'breakevenEnabled': false,
+        'breakevenLocked': false,
+        'netExposure': [
+          {
+            'symbol': 'EURUSD',
+            'buyLots': 1.0,
+            'sellLots': 1.0,
+            'netLots': 0.0,
+            'netSide': 'FLAT',
+            'currentPrice': 1.1000,
+            'breakevenPrice': null,
+            'lockedPnl': 12.5,
+            'killSwitchTriggerPrice': null,
+          },
+        ],
+        'timestamp': 1700000000000,
+      });
+
+      final exposure = payload.netExposureFor('EURUSD')!;
+      expect(exposure.isFullyHedged, isTrue);
+      expect(exposure.breakevenPrice, isNull);
+      expect(exposure.lockedPnl, 12.5);
+      expect(exposure.killSwitchTriggerPrice, isNull);
+    });
+
+    test('defaults to empty when absent, for older EA builds', () {
+      final payload = BasketStatusPayload.fromJson({
+        'totalFloatingPnl': 0.0,
+        'breakevenEnabled': false,
+        'breakevenLocked': false,
+        'timestamp': 1700000000000,
+      });
+
+      expect(payload.netExposure, isEmpty);
+      expect(payload.netExposureFor('EURUSD'), isNull);
+    });
+
+    test('an unrecognised netSide falls back to flat', () {
+      expect(NetExposureSide.fromWire('SOMETHING_NEW'), NetExposureSide.flat);
+      expect(NetExposureSide.fromWire(null), NetExposureSide.flat);
+    });
+  });
+
+  group('BasketStatusPayload.killSwitch', () {
+    test('parses the live pre-trip drawdown snapshot', () {
+      final payload = BasketStatusPayload.fromJson({
+        'totalFloatingPnl': 0.0,
+        'breakevenEnabled': false,
+        'breakevenLocked': false,
+        'killSwitch': {
+          'enabled': true,
+          'equity': 9500.0,
+          'peakEquity': 10000.0,
+          'equityFloor': 8000.0,
+          'drawdownPercent': 5.0,
+          'maxDrawdownPercent': 20.0,
+        },
+        'timestamp': 1700000000000,
+      });
+
+      final killSwitch = payload.killSwitch!;
+      expect(killSwitch.enabled, isTrue);
+      expect(killSwitch.equity, 9500.0);
+      expect(killSwitch.peakEquity, 10000.0);
+      expect(killSwitch.equityFloor, 8000.0);
+      expect(killSwitch.drawdownPercent, 5.0);
+      expect(killSwitch.maxDrawdownPercent, 20.0);
+    });
+
+    test('is null when absent, for older EA builds', () {
+      final payload = BasketStatusPayload.fromJson({
+        'totalFloatingPnl': 0.0,
+        'breakevenEnabled': false,
+        'breakevenLocked': false,
+        'timestamp': 1700000000000,
+      });
+
+      expect(payload.killSwitch, isNull);
+    });
+  });
+
   _basketScopeTests();
 }
 

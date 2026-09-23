@@ -163,6 +163,12 @@ export interface EmergencyHaltPayload {
 export interface SafetyLockoutClearedPayload {
   equity: number;
   peakEquity: number;
+  /**
+   * The high-water mark that was just discarded, for display only ("peak
+   * reset from $X to $Y") -- the guard itself never reads this again.
+   * Absent against an EA build older than this field.
+   */
+  previousPeakEquity?: number;
   maxDrawdownPercent: number;
   timestamp: number;
 }
@@ -584,6 +590,63 @@ export interface PendingOrderPayload {
   expiry: number;
 }
 
+/**
+ * One symbol's buy/sell lot split and net-zero breakeven price -- see
+ * [BasketStatusPayload.netExposure]. Built by BridgeEA.mq5's
+ * BuildSymbolNetExposureJson (BasketManager.mqh) from exactly the positions
+ * reported in `positions`, managed and unmanaged alike, so a manually-opened
+ * hedge counts toward "what price makes this symbol flat" the same as one
+ * the EA opened.
+ */
+export interface SymbolNetExposure {
+  symbol: string;
+  buyLots: number;
+  sellLots: number;
+  /** `buyLots - sellLots`. Positive = net long, negative = net short, 0 = fully hedged. */
+  netLots: number;
+  netSide: "BUY" | "SELL" | "FLAT";
+  currentPrice: number;
+  /**
+   * The price at which this symbol's combined P&L (across every leg,
+   * including accrued swap/commission) would be exactly zero. Null when
+   * `netLots` is 0 -- fully hedged, so no price moves the total at all; see
+   * `lockedPnl` instead.
+   */
+  breakevenPrice: number | null;
+  /**
+   * The fixed money result a fully-hedged symbol (`netLots === 0`) is locked
+   * into regardless of where price goes -- the entry-price gap between the
+   * offsetting buy/sell legs plus swap/commission. Null whenever
+   * `breakevenPrice` is not null.
+   */
+  lockedPnl: number | null;
+  /**
+   * Approximate price at which THIS symbol alone moving would push equity
+   * down to the kill-switch floor, assuming every other open symbol and cost
+   * stays put -- "approximate" on purpose, not a precise multi-symbol solve.
+   * Null when `netLots` is 0 (nothing this symbol's price does can trip the
+   * guard on its own) or the kill-switch is disabled.
+   */
+  killSwitchTriggerPrice: number | null;
+}
+
+/**
+ * Live pre-trip drawdown snapshot -- see [BasketStatusPayload.killSwitch].
+ * Built by BridgeEA.mq5's BuildKillSwitchStatusJson. Before this field
+ * existed, peak/floor/drawdown% only ever went out AFTER a trip, inside
+ * EmergencyHaltPayload; there was no live view of the cushion beforehand.
+ */
+export interface KillSwitchLiveStatus {
+  enabled: boolean;
+  equity: number;
+  peakEquity: number;
+  /** `peakEquity * (1 - maxDrawdownPercent / 100)`. 0 when `enabled` is false. */
+  equityFloor: number;
+  /** `max(0, (1 - equity / peakEquity) * 100)`. */
+  drawdownPercent: number;
+  maxDrawdownPercent: number;
+}
+
 /** EA->bridge->app only (BridgeEA.mq5's SendBasketStatus), not app-originated -- not part of MessageType/payloadValidators. */
 export interface BasketStatusPayload {
   /**
@@ -656,6 +719,17 @@ export interface BasketStatusPayload {
   pendingOrders?: unknown[];
   /** True when `pendingOrders` was capped and does not list every working order. */
   pendingTruncated?: boolean;
+  /**
+   * Per-symbol buy/sell lot split, net side, and breakeven/kill-switch
+   * trigger prices -- see [SymbolNetExposure]. Absent (or empty) against an
+   * EA build older than this field, which reported no such breakdown.
+   */
+  netExposure?: SymbolNetExposure[];
+  /**
+   * Live pre-trip drawdown snapshot -- see [KillSwitchLiveStatus]. Absent
+   * against an EA build older than this field.
+   */
+  killSwitch?: KillSwitchLiveStatus;
   timestamp: number;
 }
 

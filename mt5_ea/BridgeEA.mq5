@@ -180,7 +180,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "2.17"
+#property version   "2.18"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
@@ -3979,11 +3979,16 @@ void SendEmergencyHalt(string reason, double equity, double peakEquity, double d
 //
 // `peakEquity` here is the freshly re-seeded high-water mark, i.e. current
 // equity -- not the pre-halt peak, which is deliberately discarded.
-void SendSafetyLockoutCleared(double equity, double peakEquity)
+//
+// `previousPeakEquity` carries that discarded peak anyway, purely for
+// display: the app shows it so a reset after a manual hedge close reads as
+// "peak reset from $X to $Y", not just a bare new number with no sense of
+// how far the baseline just moved.
+void SendSafetyLockoutCleared(double equity, double peakEquity, double previousPeakEquity)
 {
    string payload = StringFormat(
-      "{\"equity\":%s,\"peakEquity\":%s,\"maxDrawdownPercent\":%s,\"timestamp\":%d}",
-      DoubleToString(equity, 2), DoubleToString(peakEquity, 2),
+      "{\"equity\":%s,\"peakEquity\":%s,\"previousPeakEquity\":%s,\"maxDrawdownPercent\":%s,\"timestamp\":%d}",
+      DoubleToString(equity, 2), DoubleToString(peakEquity, 2), DoubleToString(previousPeakEquity, 2),
       DoubleToString(g_maxDrawdownPercent, 2), EpochMillis());
    SendLine(BuildEnvelope("SAFETY_LOCKOUT_CLEARED", payload));
 }
@@ -4023,7 +4028,7 @@ void HandleResetSafetyLockout()
       PrintFormat("BridgeEA: RESET_SAFETY_LOCKOUT - kill-switch was not latched; peak equity re-seeded %.2f -> %.2f (new %.1f%% floor %.2f) and confirmation re-sent to clear any stale banner.",
                   previousPeak, g_peakEquity, g_maxDrawdownPercent, newFloor);
 
-   SendSafetyLockoutCleared(equity, g_peakEquity);
+   SendSafetyLockoutCleared(equity, g_peakEquity, previousPeak);
 }
 
 // Heartbeat reply to the bridge's PING (see HandleIncomingMessage and the
@@ -4133,6 +4138,10 @@ void SendBasketStatus()
    int    unmanagedCount     = 0;
    bool   unmanagedTruncated = false;
    double unmanagedPnl       = 0;
+   // Fed by AccumulateSymbolExposure below, once per position this loop
+   // already visits -- see BuildSymbolNetExposureJson (BasketManager.mqh)
+   // for what it becomes on the wire.
+   SymbolNetExposureAgg exposureAgg[];
 
    for(int i = 0; i < totalPositions; i++)
    {
@@ -4193,6 +4202,12 @@ void SendBasketStatus()
       double tp              = PositionGetDouble(POSITION_TP);
       double openPrice      = PositionGetDouble(POSITION_PRICE_OPEN);
       double currentPrice  = PositionGetDouble(POSITION_PRICE_CURRENT);
+
+      // Folds this leg into its symbol's buy/sell exposure totals --
+      // managed and unmanaged alike, since a manually-opened hedge has to
+      // count toward "what price makes this symbol flat" the same as one
+      // the EA opened. See BuildSymbolNetExposureJson below.
+      AccumulateSymbolExposure(exposureAgg, symbol, isBuy, volume, openPrice, swap, commission);
 
       // The stop distance a Rescue Hedge on THIS position would actually
       // use, so the arm dialog can show it instead of the app guessing.
@@ -4360,6 +4375,15 @@ void SendBasketStatus()
    // watching a figure that never crosses the threshold they set.
    double basketScopeFloating = ComputeBasketFloatingProfit();
 
+   // Detailed drawdown: per-symbol buy/sell lot split, net-zero breakeven
+   // price and the live pre-trip kill-switch cushion. See
+   // BuildSymbolNetExposureJson/BuildKillSwitchStatusJson (BasketManager.mqh)
+   // for the math -- before this, peak/floor/drawdown% only ever went out
+   // AFTER a trip, inside EMERGENCY_HALT.
+   double currentEquity = AccountInfoDouble(ACCOUNT_EQUITY);
+   string netExposureJson = BuildSymbolNetExposureJson(exposureAgg, g_peakEquity, g_maxDrawdownPercent, currentEquity);
+   string killSwitchJson  = BuildKillSwitchStatusJson(g_peakEquity, g_maxDrawdownPercent, currentEquity);
+
    // Symbol Breakeven Auto-Close: only the CURRENTLY ARMED symbols, same
    // "only what's live now" convention as positions/pendingOrders above --
    // once a symbol fires (one-shot) or is disarmed it drops out of the very
@@ -4451,7 +4475,7 @@ void SendBasketStatus()
    }
 
    string payload = StringFormat(
-      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"basketScope\":\"%s\",\"basketScopeFloatingPnl\":%s,\"breakevenThresholdMoney\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"symbolBreakevenLock\":[%s],\"tpLadders\":[%s],\"timestamp\":%d}",
+      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"basketScope\":\"%s\",\"basketScopeFloatingPnl\":%s,\"breakevenThresholdMoney\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"symbolBreakevenLock\":[%s],\"tpLadders\":[%s],\"netExposure\":[%s],\"killSwitch\":%s,\"timestamp\":%d}",
       DoubleToString(ourFloating, 2),
       DoubleToString(unmanagedPnl, 2),
       DoubleToString(ourFloating + unmanagedPnl, 2),
@@ -4468,6 +4492,8 @@ void SendBasketStatus()
       symBECloseJson,
       symBELockJson,
       tpLaddersJson,
+      netExposureJson,
+      killSwitchJson,
       EpochMillis());
 
    SendLine(BuildEnvelope("BASKET_STATUS", payload));

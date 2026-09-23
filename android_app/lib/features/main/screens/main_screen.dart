@@ -256,6 +256,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
                   status: haltStatus,
                   liveEquity: state.equity,
                   onReset: notifier.resetSafetyLockout,
+                  netExposure: state.basketStatus?.netExposure ?? const [],
                 ),
               ),
       ),

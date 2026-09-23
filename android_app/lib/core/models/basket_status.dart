@@ -355,6 +355,130 @@ class SymbolBreakevenLockStatus {
   double get distanceToTrigger => thresholdMoney - net;
 }
 
+/// Which side of a symbol dominates its net exposure -- see
+/// [SymbolNetExposure.netSide].
+enum NetExposureSide {
+  buy('BUY'),
+  sell('SELL'),
+  flat('FLAT');
+
+  const NetExposureSide(this.wireValue);
+
+  final String wireValue;
+
+  /// Unknown or absent falls back to [flat] -- the reading that offers the
+  /// fewest wrong conclusions (no dominant side implied) rather than
+  /// guessing a direction the EA didn't actually report.
+  static NetExposureSide fromWire(String? wire) {
+    for (final side in NetExposureSide.values) {
+      if (side.wireValue == wire) return side;
+    }
+    return NetExposureSide.flat;
+  }
+}
+
+/// One symbol's buy/sell lot split and net-zero breakeven price, as reported
+/// by BASKET_STATUS's `netExposure` array (BridgeEA.mq5's
+/// `BuildSymbolNetExposureJson`, BasketManager.mqh). Built from exactly the
+/// positions in [BasketStatusPayload.positions] -- managed and unmanaged
+/// alike, so a manually-opened hedge counts toward "what price makes this
+/// symbol flat" the same as one the EA opened.
+class SymbolNetExposure {
+  const SymbolNetExposure({
+    required this.symbol,
+    required this.buyLots,
+    required this.sellLots,
+    required this.netLots,
+    required this.netSide,
+    required this.currentPrice,
+    this.breakevenPrice,
+    this.lockedPnl,
+    this.killSwitchTriggerPrice,
+  });
+
+  factory SymbolNetExposure.fromJson(Map<String, dynamic> json) {
+    return SymbolNetExposure(
+      symbol: json['symbol'] as String,
+      buyLots: (json['buyLots'] as num).toDouble(),
+      sellLots: (json['sellLots'] as num).toDouble(),
+      netLots: (json['netLots'] as num).toDouble(),
+      netSide: NetExposureSide.fromWire(json['netSide'] as String?),
+      currentPrice: (json['currentPrice'] as num).toDouble(),
+      breakevenPrice: (json['breakevenPrice'] as num?)?.toDouble(),
+      lockedPnl: (json['lockedPnl'] as num?)?.toDouble(),
+      killSwitchTriggerPrice: (json['killSwitchTriggerPrice'] as num?)?.toDouble(),
+    );
+  }
+
+  final String symbol;
+  final double buyLots;
+  final double sellLots;
+
+  /// `buyLots - sellLots`. Positive = net long, negative = net short, 0 =
+  /// fully hedged.
+  final double netLots;
+  final NetExposureSide netSide;
+  final double currentPrice;
+
+  /// The price at which this symbol's combined P&L (every leg, including
+  /// accrued swap/commission) would be exactly zero. Null when [netLots] is
+  /// 0 -- fully hedged, so no price moves the total at all; see [lockedPnl].
+  final double? breakevenPrice;
+
+  /// The fixed money result a fully-hedged symbol ([netLots] == 0) is locked
+  /// into regardless of where price goes. Null whenever [breakevenPrice] is
+  /// not null.
+  final double? lockedPnl;
+
+  /// Approximate price at which this symbol alone moving would push equity
+  /// down to the kill-switch floor, assuming every other open symbol and
+  /// cost stays put. Null when [netLots] is 0 or the kill-switch is
+  /// disabled.
+  final double? killSwitchTriggerPrice;
+
+  /// True when this symbol's exposure is fully hedged -- [breakevenPrice] is
+  /// meaningless here, [lockedPnl] is the number that matters instead.
+  bool get isFullyHedged => breakevenPrice == null;
+}
+
+/// Live pre-trip drawdown snapshot, as reported by BASKET_STATUS's
+/// `killSwitch` object (BridgeEA.mq5's `BuildKillSwitchStatusJson`). Before
+/// this field existed, peak/floor/drawdown% only ever went out AFTER a trip,
+/// inside [EmergencyHaltStatus]; there was no live view of the cushion
+/// beforehand.
+class KillSwitchLiveStatus {
+  const KillSwitchLiveStatus({
+    required this.enabled,
+    required this.equity,
+    required this.peakEquity,
+    required this.equityFloor,
+    required this.drawdownPercent,
+    required this.maxDrawdownPercent,
+  });
+
+  factory KillSwitchLiveStatus.fromJson(Map<String, dynamic> json) {
+    return KillSwitchLiveStatus(
+      enabled: json['enabled'] as bool,
+      equity: (json['equity'] as num).toDouble(),
+      peakEquity: (json['peakEquity'] as num).toDouble(),
+      equityFloor: (json['equityFloor'] as num).toDouble(),
+      drawdownPercent: (json['drawdownPercent'] as num).toDouble(),
+      maxDrawdownPercent: (json['maxDrawdownPercent'] as num).toDouble(),
+    );
+  }
+
+  final bool enabled;
+  final double equity;
+  final double peakEquity;
+
+  /// `peakEquity * (1 - maxDrawdownPercent / 100)`. 0 when [enabled] is false.
+  final double equityFloor;
+
+  /// `max(0, (1 - equity / peakEquity) * 100)`.
+  final double drawdownPercent;
+  final double maxDrawdownPercent;
+}
+
 /// Which positions a basket COMMAND may write to, as reported by the EA's
 /// `basketScope` field (BridgeEA.mq5's `IsCommandableMagic`).
 ///
@@ -427,6 +551,8 @@ class BasketStatusPayload {
     this.basketScope = BasketCommandScope.eaOnly,
     this.basketScopeFloatingPnl,
     this.breakevenThresholdMoney,
+    this.netExposure = const [],
+    this.killSwitch,
   });
 
   factory BasketStatusPayload.fromJson(Map<String, dynamic> json) {
@@ -435,6 +561,8 @@ class BasketStatusPayload {
     final symBECloseJson = json['symbolBreakevenClose'];
     final symBELockJson = json['symbolBreakevenLock'];
     final tpLaddersJson = json['tpLadders'];
+    final netExposureJson = json['netExposure'];
+    final killSwitchJson = json['killSwitch'];
     return BasketStatusPayload(
       totalFloatingPnl: (json['totalFloatingPnl'] as num).toDouble(),
       breakevenEnabled: json['breakevenEnabled'] as bool,
@@ -475,6 +603,16 @@ class BasketStatusPayload {
       tpLadders: tpLaddersJson is List
           ? tpLaddersJson.map((t) => TpLadderStatus.fromJson((t as Map).cast<String, dynamic>())).toList()
           : const [],
+      // Absent entirely against an EA build older than this field -- an
+      // empty list, exactly what "no exposure breakdown reported" looks like.
+      netExposure: netExposureJson is List
+          ? netExposureJson.map((e) => SymbolNetExposure.fromJson((e as Map).cast<String, dynamic>())).toList()
+          : const [],
+      // Absent entirely against an EA build older than this field -- null,
+      // never a guessed/zeroed snapshot.
+      killSwitch: killSwitchJson is Map
+          ? KillSwitchLiveStatus.fromJson((killSwitchJson).cast<String, dynamic>())
+          : null,
       timestamp: json['timestamp'] as int,
     );
   }
@@ -569,6 +707,24 @@ class BasketStatusPayload {
   /// when the EA doesn't report it (where the two are equal anyway, since such
   /// a build has no scope to widen).
   double get effectiveBasketFloatingPnl => basketScopeFloatingPnl ?? totalFloatingPnl;
+
+  /// Per-symbol buy/sell lot split and net-zero breakeven price. See
+  /// [SymbolNetExposure] -- always empty against an EA build older than the
+  /// feature, or when nothing is open.
+  final List<SymbolNetExposure> netExposure;
+
+  /// Looks up [netExposure] by symbol, or null if that symbol has no
+  /// exposure breakdown reported (nothing open on it, or an older EA build).
+  SymbolNetExposure? netExposureFor(String symbol) {
+    for (final exposure in netExposure) {
+      if (exposure.symbol == symbol) return exposure;
+    }
+    return null;
+  }
+
+  /// Live pre-trip drawdown snapshot -- see [KillSwitchLiveStatus]. Null
+  /// against an EA build older than this field.
+  final KillSwitchLiveStatus? killSwitch;
 
   /// Every position the EA opened itself.
   List<BasketPosition> get managedPositions => positions.where((p) => p.isManaged).toList();

@@ -92,8 +92,8 @@
 // fully accrued in GetPositionCommission until the deal settles), which is
 // the actual problem this buffer solves -- not slippage insurance.
 //
-// Relies on helpers already defined in BridgeEA.mq5: JsonExtract*, IsOurMagic,
-// ClosePositionAsync, ModifySlTpAsync, ModifyPendingOrderStops,
+// Relies on helpers already defined in BridgeEA.mq5: JsonExtract*, JsonEscape,
+// IsOurMagic, ClosePositionAsync, ModifySlTpAsync, ModifyPendingOrderStops,
 // ResolveOrderIdForMagic, PipSize, NormalizePrice, NormalizeVolume,
 // GetFillingMode, GetPositionCommission, RecordPendingCloseSubmit,
 // InpSlippagePips, PipsToPoints, EALog
@@ -223,6 +223,165 @@ double ComputeSymbolFloatingProfit(string symbol)
       total += PositionFloatingProfitContribution(ticket);
    }
    return total;
+}
+
+//+------------------------------------------------------------------+
+//| Per-symbol buy/sell lot split + net-zero breakeven price, fed by   |
+//| SendBasketStatus's own position loop (BridgeEA.mq5) so this never  |
+//| runs a second PositionsTotal() scan and always covers exactly what |
+//| BASKET_STATUS.positions reports -- managed AND unmanaged alike, on |
+//| purpose: a manually-opened hedge has to count toward "what price   |
+//| makes this flat" the same as an EA-opened one.                     |
+//|                                                                    |
+//| Money convention matches PositionFloatingProfitContribution        |
+//| (P&L + swap + commission) so this can never quietly disagree with  |
+//| the rest of the codebase about what "floating profit" means.       |
+//+------------------------------------------------------------------+
+struct SymbolNetExposureAgg
+{
+   string symbol;
+   double buyLots;
+   double sellLots;
+   double sumOpenVolBuy;   // Sigma(openPrice * volume) across buy legs
+   double sumOpenVolSell;  // Sigma(openPrice * volume) across sell legs
+   double costSum;         // Sigma(swap + commission) across every leg on the symbol
+};
+
+// Finds (or appends) this symbol's accumulator slot and folds one position's
+// numbers into it. Called once per position already visited by
+// SendBasketStatus's loop, right where it has symbol/isBuy/volume/openPrice/
+// swap/commission on hand.
+void AccumulateSymbolExposure(SymbolNetExposureAgg &agg[], string symbol, bool isBuy,
+                               double volume, double openPrice, double swap, double commission)
+{
+   int n = ArraySize(agg);
+   int idx = -1;
+   for(int i = 0; i < n; i++)
+   {
+      if(agg[i].symbol == symbol)
+      {
+         idx = i;
+         break;
+      }
+   }
+   if(idx < 0)
+   {
+      idx = n;
+      ArrayResize(agg, n + 1);
+      agg[idx].symbol         = symbol;
+      agg[idx].buyLots        = 0.0;
+      agg[idx].sellLots       = 0.0;
+      agg[idx].sumOpenVolBuy  = 0.0;
+      agg[idx].sumOpenVolSell = 0.0;
+      agg[idx].costSum        = 0.0;
+   }
+
+   if(isBuy)
+   {
+      agg[idx].buyLots       += volume;
+      agg[idx].sumOpenVolBuy += openPrice * volume;
+   }
+   else
+   {
+      agg[idx].sellLots       += volume;
+      agg[idx].sumOpenVolSell += openPrice * volume;
+   }
+   agg[idx].costSum += swap + commission;
+}
+
+// Renders the accumulated per-symbol exposure into BASKET_STATUS's
+// "netExposure" array. See CLAUDE.md's tripartite wire-format rule --
+// this shape is mirrored in vps_bridge/src/schemas/types.ts's
+// SymbolNetExposure and android_app's basket_status.dart.
+//
+// Fully-hedged symbols (buyLots == sellLots, so netLots == 0) have no price
+// that moves total P&L at all -- the buy/sell legs offset each other one for
+// one no matter where price goes, and what's left is a fixed money result
+// from the entry-price gap between the two sides plus swap/commission.
+// "breakevenPrice" is null there and "lockedPnl" carries that fixed number
+// instead of a nonsensical divide-by-zero price.
+//
+// Otherwise, "breakevenPrice" solves Total(price) = 0 for the combined
+// position on the symbol: with CS the contract size,
+//   Total(price) = CS*[price*netLots - (sumOpenVolBuy - sumOpenVolSell)] + costSum
+// so price = (sumOpenVolBuy - sumOpenVolSell)/netLots - costSum/(CS*netLots).
+//
+// "killSwitchTriggerPrice" is the approximate price at which THIS symbol
+// alone moving would push equity down to the kill-switch floor -- assuming
+// every other open symbol and cost stays put, which is exactly the
+// simplification the word "approximately" in the UI copy exists to flag.
+string BuildSymbolNetExposureJson(SymbolNetExposureAgg &agg[], double peakEquity,
+                                   double maxDrawdownPercent, double currentEquity)
+{
+   string json = "";
+   int n = ArraySize(agg);
+   bool killSwitchEnabled = (maxDrawdownPercent > 0.0) && (peakEquity > 0.0);
+   double equityFloor = killSwitchEnabled ? peakEquity * (1.0 - maxDrawdownPercent / 100.0) : 0.0;
+   double cushion      = killSwitchEnabled ? (currentEquity - equityFloor) : 0.0;
+
+   for(int i = 0; i < n; i++)
+   {
+      string symbol   = agg[i].symbol;
+      int    digits    = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+      double CS         = SymbolInfoDouble(symbol, SYMBOL_TRADE_CONTRACT_SIZE);
+      double buyLots   = agg[i].buyLots;
+      double sellLots  = agg[i].sellLots;
+      double netLots    = buyLots - sellLots;
+      double currentPrice = SymbolInfoDouble(symbol, SYMBOL_BID);
+
+      string netSide = "FLAT";
+      if(netLots > 1e-6)
+         netSide = "BUY";
+      else if(netLots < -1e-6)
+         netSide = "SELL";
+
+      string breakevenField;
+      string lockedPnlField;
+      if(MathAbs(netLots) < 1e-6 || CS <= 0.0)
+      {
+         double lockedPnl = agg[i].costSum - CS * (agg[i].sumOpenVolBuy - agg[i].sumOpenVolSell);
+         breakevenField = "\"breakevenPrice\":null";
+         lockedPnlField = StringFormat(",\"lockedPnl\":%s", DoubleToString(lockedPnl, 2));
+      }
+      else
+      {
+         double breakevenPrice = (agg[i].sumOpenVolBuy - agg[i].sumOpenVolSell) / netLots
+                                  - agg[i].costSum / (CS * netLots);
+         breakevenField = StringFormat("\"breakevenPrice\":%s", DoubleToString(breakevenPrice, digits));
+         lockedPnlField = ",\"lockedPnl\":null";
+      }
+
+      string triggerField = ",\"killSwitchTriggerPrice\":null";
+      if(killSwitchEnabled && MathAbs(netLots) > 1e-6 && CS > 0.0)
+      {
+         double move = cushion / (CS * MathAbs(netLots));
+         double triggerPrice = (netLots > 0.0) ? (currentPrice - move) : (currentPrice + move);
+         triggerField = StringFormat(",\"killSwitchTriggerPrice\":%s", DoubleToString(triggerPrice, digits));
+      }
+
+      if(i > 0)
+         json += ",";
+      json += StringFormat(
+         "{\"symbol\":\"%s\",\"buyLots\":%s,\"sellLots\":%s,\"netLots\":%s,\"netSide\":\"%s\",\"currentPrice\":%s,%s%s%s}",
+         JsonEscape(symbol), DoubleToString(buyLots, 2), DoubleToString(sellLots, 2),
+         DoubleToString(netLots, 2), netSide, DoubleToString(currentPrice, digits),
+         breakevenField, lockedPnlField, triggerField);
+   }
+   return json;
+}
+
+// Live pre-trip drawdown snapshot -- BASKET_STATUS's "killSwitch" object.
+// Before this, peak/floor/drawdownPercent only ever went out AFTER a trip,
+// inside EMERGENCY_HALT; there was no way to see the live cushion beforehand.
+string BuildKillSwitchStatusJson(double peakEquity, double maxDrawdownPercent, double currentEquity)
+{
+   bool enabled = maxDrawdownPercent > 0.0;
+   double equityFloor = enabled ? peakEquity * (1.0 - maxDrawdownPercent / 100.0) : 0.0;
+   double drawdownPercent = (peakEquity > 0.0) ? MathMax(0.0, (1.0 - currentEquity / peakEquity) * 100.0) : 0.0;
+   return StringFormat(
+      "{\"enabled\":%s,\"equity\":%s,\"peakEquity\":%s,\"equityFloor\":%s,\"drawdownPercent\":%s,\"maxDrawdownPercent\":%s}",
+      enabled ? "true" : "false", DoubleToString(currentEquity, 2), DoubleToString(peakEquity, 2),
+      DoubleToString(equityFloor, 2), DoubleToString(drawdownPercent, 2), DoubleToString(maxDrawdownPercent, 2));
 }
 
 //+------------------------------------------------------------------+

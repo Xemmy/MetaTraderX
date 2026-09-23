@@ -45,3 +45,38 @@ class EmergencyHaltStatus {
   final int? positionsHedged;
   final int? positionsClosed;
 }
+
+/// Mirrors the EA's SAFETY_LOCKOUT_CLEARED broadcast (BridgeEA.mq5's
+/// SendSafetyLockoutCleared): confirms a RESET_SAFETY_LOCKOUT actually
+/// unlatched the kill-switch. Kept around (not discarded like
+/// [EmergencyHaltStatus] is on this event) purely for display -- "peak reset
+/// from $X to $Y, protection is live again" -- since the reset itself is
+/// already instant and needs no further action.
+class SafetyLockoutResetInfo {
+  const SafetyLockoutResetInfo({
+    required this.equity,
+    required this.peakEquity,
+    required this.timestamp,
+    this.previousPeakEquity,
+  });
+
+  factory SafetyLockoutResetInfo.fromJson(Map<String, dynamic> json) {
+    return SafetyLockoutResetInfo(
+      equity: (json['equity'] as num?)?.toDouble() ?? 0,
+      peakEquity: (json['peakEquity'] as num?)?.toDouble() ?? 0,
+      timestamp: json['timestamp'] as int? ?? 0,
+      previousPeakEquity: (json['previousPeakEquity'] as num?)?.toDouble(),
+    );
+  }
+
+  final double equity;
+
+  /// The freshly re-seeded high-water mark -- equal to [equity], since the
+  /// EA re-seeds from current equity and discards the pre-halt peak.
+  final double peakEquity;
+  final int timestamp;
+
+  /// The high-water mark that was just discarded. Null against an EA build
+  /// older than this field.
+  final double? previousPeakEquity;
+}

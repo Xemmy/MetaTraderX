@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/models/basket_status.dart';
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/theme/theme_context.dart';
 
@@ -13,7 +14,13 @@ import '../../../core/theme/theme_context.dart';
 /// sends RESET_SAFETY_LOCKOUT, unlatching the EA's kill-switch so trading
 /// resumes. Omit [onReset] to render the notice alone.
 class SafetyLockoutBanner extends StatelessWidget {
-  const SafetyLockoutBanner({super.key, required this.status, this.onReset, this.liveEquity});
+  const SafetyLockoutBanner({
+    super.key,
+    required this.status,
+    this.onReset,
+    this.liveEquity,
+    this.netExposure = const [],
+  });
 
   final EmergencyHaltStatus status;
 
@@ -26,6 +33,13 @@ class SafetyLockoutBanner extends StatelessWidget {
   /// the guard will re-arm at -- the EA re-seeds from live equity, so this
   /// is the number that actually matters.
   final double? liveEquity;
+
+  /// Every open position was force-closed by the time this banner shows, so
+  /// this is normally empty -- but a hedge the trader re-opened by hand
+  /// after the trip (the "I closed the hedge manually" scenario) still
+  /// shows up here, and the reset dialog is exactly where "what price makes
+  /// this flat" matters most. See [BasketStatusPayload.netExposure].
+  final List<SymbolNetExposure> netExposure;
 
   /// True when [EmergencyHaltStatus.maxDrawdownPercent] is 0 -- an EA build
   /// old enough to omit the field (fromJson's `?? 0` fallback), never a
@@ -102,14 +116,23 @@ class SafetyLockoutBanner extends StatelessWidget {
                 label: 'New floor',
                 value: '${newFloor.toStringAsFixed(2)}  (-${status.maxDrawdownPercent.toStringAsFixed(1)}%)',
               ),
+            if (netExposure.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              const Divider(height: 1),
+              const SizedBox(height: 8),
+              Text('Open exposure', style: Theme.of(context).textTheme.labelMedium),
+              const SizedBox(height: 4),
+              ...netExposure.map((e) => _ExposureRow(exposure: e)),
+            ],
             const SizedBox(height: 12),
             Text(
               limitUnknown
                   ? 'This EA build did not report the ceiling that fired, so no equity floor can be '
                       'shown here -- check Settings -> EA Tuning -> Kill Switch for the value actually '
-                      'running before resetting. Trading resumes immediately.'
+                      'running before resetting. Protection reactivates immediately on reset.'
                   : 'The guard re-arms from your current equity, not the old peak -- so the next '
-                      'drawdown limit is measured from this lower balance. Trading resumes immediately.',
+                      'drawdown limit is measured from this lower balance. Protection reactivates '
+                      'immediately -- the very next tick is already measured against the new floor above.',
             ),
           ],
         ),
@@ -124,6 +147,59 @@ class SafetyLockoutBanner extends StatelessWidget {
       ),
     );
     if (confirmed == true) onReset?.call();
+  }
+}
+
+/// One symbol's buy/sell lot split and breakeven/trigger price, in the reset
+/// dialog's "Open exposure" section. Answers, for a mixed basket like
+/// 0.90 lot sell + 1.00 lot buy, what price gets it back to flat -- and for
+/// a fully-hedged one, that no price does, only a fixed locked result.
+class _ExposureRow extends StatelessWidget {
+  const _ExposureRow({required this.exposure});
+
+  final SymbolNetExposure exposure;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final labelStyle = theme.textTheme.bodySmall;
+    final valueStyle = theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.bold);
+    final digits = exposure.currentPrice >= 100 ? 2 : 5;
+
+    final String detail;
+    if (exposure.isFullyHedged) {
+      final locked = exposure.lockedPnl;
+      detail = locked == null
+          ? 'fully hedged -- P&L locked regardless of price'
+          : 'fully hedged -- locked ${locked >= 0 ? '+' : ''}${locked.toStringAsFixed(2)} regardless of price';
+    } else {
+      final breakeven = exposure.breakevenPrice!.toStringAsFixed(digits);
+      final trigger = exposure.killSwitchTriggerPrice;
+      detail = trigger == null
+          ? 'breakeven ≈ $breakeven'
+          : 'breakeven ≈ $breakeven, kill-switch ≈ ${trigger.toStringAsFixed(digits)}';
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(exposure.symbol, style: valueStyle),
+              Text(
+                '${exposure.buyLots.toStringAsFixed(2)} buy / ${exposure.sellLots.toStringAsFixed(2)} sell '
+                '(net ${exposure.netLots.abs().toStringAsFixed(2)} ${exposure.netSide.wireValue})',
+                style: labelStyle,
+              ),
+            ],
+          ),
+          Text(detail, style: labelStyle),
+        ],
+      ),
+    );
   }
 }
 

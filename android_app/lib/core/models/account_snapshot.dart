@@ -61,6 +61,7 @@ class AccountSnapshot {
     this.symbolBreakevenIntent = const {},
     this.symbolBreakevenLockIntent = const {},
     this.emergencyHalt,
+    this.lastLockoutReset,
     this.pendingDeploys = const {},
     this.blockedActions = const [],
     this.marketRegime,
@@ -314,6 +315,12 @@ class AccountSnapshot {
   /// the lockout, omitting the argument keeps whatever is there.
   final EmergencyHaltStatus? emergencyHalt;
 
+  /// The most recent SAFETY_LOCKOUT_CLEARED this session has seen for this
+  /// account, kept (unlike [emergencyHalt]) purely so the danger-zone panel
+  /// can show "peak reset from $X to $Y" after the fact. See
+  /// [SafetyLockoutResetInfo].
+  final SafetyLockoutResetInfo? lastLockoutReset;
+
   /// Strategy X grids the EA has registered but parked (Distance-Aware Grid
   /// Deployment Guard), keyed by deployId. These have no open positions and
   /// no pending orders, so they appear nowhere in the Positions tab's
@@ -453,6 +460,7 @@ class AccountSnapshot {
     Set<String>? symbolBreakevenIntent,
     Set<String>? symbolBreakevenLockIntent,
     Object? emergencyHalt = _unset,
+    SafetyLockoutResetInfo? lastLockoutReset,
     Map<String, PendingDeploy>? pendingDeploys,
     List<BlockedAction>? blockedActions,
     MarketRegimeStatus? marketRegime,
@@ -508,6 +516,7 @@ class AccountSnapshot {
       symbolBreakevenIntent: symbolBreakevenIntent ?? this.symbolBreakevenIntent,
       symbolBreakevenLockIntent: symbolBreakevenLockIntent ?? this.symbolBreakevenLockIntent,
       emergencyHalt: identical(emergencyHalt, _unset) ? this.emergencyHalt : emergencyHalt as EmergencyHaltStatus?,
+      lastLockoutReset: lastLockoutReset ?? this.lastLockoutReset,
       pendingDeploys: pendingDeploys ?? this.pendingDeploys,
       blockedActions: blockedActions ?? this.blockedActions,
       marketRegime: marketRegime ?? this.marketRegime,

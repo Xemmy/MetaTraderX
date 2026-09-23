@@ -44,4 +44,32 @@ void main() {
       expect(status.timestamp, 0);
     });
   });
+
+  group('SafetyLockoutResetInfo.fromJson', () {
+    test('parses the previous and new peak equity', () {
+      final info = SafetyLockoutResetInfo.fromJson({
+        'equity': 8200.0,
+        'peakEquity': 8200.0,
+        'previousPeakEquity': 10000.0,
+        'maxDrawdownPercent': 20.0,
+        'timestamp': 1700000000000,
+      });
+
+      expect(info.equity, 8200.0);
+      expect(info.peakEquity, 8200.0);
+      expect(info.previousPeakEquity, 10000.0);
+      expect(info.timestamp, 1700000000000);
+    });
+
+    test('previousPeakEquity is null against an EA build older than the field', () {
+      final info = SafetyLockoutResetInfo.fromJson({
+        'equity': 8200.0,
+        'peakEquity': 8200.0,
+        'maxDrawdownPercent': 20.0,
+        'timestamp': 1700000000000,
+      });
+
+      expect(info.previousPeakEquity, isNull);
+    });
+  });
 }

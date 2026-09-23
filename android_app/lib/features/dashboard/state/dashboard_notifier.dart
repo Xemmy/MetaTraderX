@@ -1454,12 +1454,17 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.emergencyHalt:
         final halt = EmergencyHaltStatus.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(emergencyHalt: halt));
-      case BridgeBroadcastMessage(:final type, :final accountId) when type == MessageType.safetyLockoutCleared:
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.safetyLockoutCleared:
         // The EA confirming it actually unlatched (see [resetSafetyLockout])
         // -- the only path that clears the Safety Lockout banner. The
-        // payload carries the re-armed equity/floor for logging on the EA
-        // side; nothing here needs it, the null is the whole message.
-        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(emergencyHalt: null));
+        // re-armed equity/floor is kept as [lastLockoutReset] purely for
+        // display ("peak reset from $X to $Y") -- the guard itself needs
+        // nothing further, it is already live again by the time this arrives.
+        final resetInfo = SafetyLockoutResetInfo.fromJson(payload);
+        _updateAccount(
+          _resolveAccountId(accountId),
+          (s) => s.copyWith(emergencyHalt: null, lastLockoutReset: resetInfo),
+        );
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.gridCycle:
         // A Scalp Grid banked a cycle: every leg closed and every pending
         // cancelled, deliberately, on its own target or its give-back lock.
