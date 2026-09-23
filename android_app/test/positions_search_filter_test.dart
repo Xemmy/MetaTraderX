@@ -145,6 +145,13 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  // Search collapses to a bare icon until tapped -- every test that types
+  // into the search field must open it first.
+  Future<void> _openSearch(WidgetTester tester) async {
+    await tester.tap(find.byTooltip('Search symbol, ticket, or tranche'));
+    await tester.pumpAndSettle();
+  }
+
   // The group card headers render as the exact string "SYMBOL · key" -- a
   // full-string match is needed because the per-pair averages panel above
   // the cards also prints bare symbols (e.g. "GBPUSD  ·  0.10 lots"), which
@@ -171,6 +178,7 @@ void main() {
 
   testWidgets('search narrows by symbol', (tester) async {
     await pump(tester);
+    await _openSearch(tester);
 
     await tester.enterText(
       find.widgetWithText(TextField, 'Search symbol, ticket, or tranche'),
@@ -186,6 +194,7 @@ void main() {
 
   testWidgets('search narrows by ticket number', (tester) async {
     await pump(tester);
+    await _openSearch(tester);
 
     await tester.enterText(
       find.widgetWithText(TextField, 'Search symbol, ticket, or tranche'),
@@ -202,7 +211,7 @@ void main() {
   ) async {
     await pump(tester);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Open'));
+    await tester.tap(find.widgetWithText(FilterChip, 'Open'));
     await tester.pumpAndSettle();
 
     expect(eurCard, findsOneWidget);
@@ -214,7 +223,7 @@ void main() {
   testWidgets('the Pending filter shows only the dormant grid', (tester) async {
     await pump(tester);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Pending'));
+    await tester.tap(find.widgetWithText(FilterChip, 'Pending'));
     await tester.pumpAndSettle();
 
     expect(jpyCard, findsOneWidget);
@@ -228,7 +237,7 @@ void main() {
   ) async {
     await pump(tester);
 
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Unmanaged'));
+    await tester.tap(find.widgetWithText(FilterChip, 'Unmanaged'));
     await tester.pumpAndSettle();
 
     expect(audUnmanagedCard, findsOneWidget);
@@ -237,8 +246,28 @@ void main() {
     expect(jpyCard, findsNothing);
   });
 
+  testWidgets('the active filter can be dismissed back to All via its chip', (
+    tester,
+  ) async {
+    await pump(tester);
+
+    await tester.tap(find.widgetWithText(FilterChip, 'Unmanaged'));
+    await tester.pumpAndSettle();
+    expect(eurCard, findsNothing);
+
+    await tester.tap(find.descendant(
+      of: find.widgetWithText(FilterChip, 'Unmanaged'),
+      matching: find.byIcon(Icons.close),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(eurCard, findsOneWidget);
+    expect(audUnmanagedCard, findsOneWidget);
+  });
+
   testWidgets('a search with no matches offers to clear it', (tester) async {
     await pump(tester);
+    await _openSearch(tester);
 
     await tester.enterText(
       find.widgetWithText(TextField, 'Search symbol, ticket, or tranche'),

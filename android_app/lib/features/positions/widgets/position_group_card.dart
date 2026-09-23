@@ -16,7 +16,9 @@ import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/utils/group_exposure_calculator.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../activity/screens/tradingview_chart_screen.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
+import 'position_card.dart';
 import 'rescue_arm_dialog.dart';
 import 'rescue_panel.dart';
 import 'sheets/edit_sheet_row.dart';
@@ -109,10 +111,13 @@ class PositionGroupCard extends StatelessWidget {
     required this.onArmRescue,
     required this.onEndRescue,
     this.collapseSignal = 0,
+    this.initiallyExpanded = false,
     this.eaRescueConfig,
     this.lastRescueRejection,
     this.lastRescueEnded,
     this.gridZoneStatus,
+    this.onOpenCloseAtProfit,
+    this.onOpenLockSlBe,
   });
 
   final String groupKey;
@@ -124,6 +129,12 @@ class PositionGroupCard extends StatelessWidget {
   /// reverse. Leaves every card free to be expanded again individually
   /// afterwards: this only ever forces closed at the moment it changes.
   final int collapseSignal;
+
+  /// Whether this card's `ExpansionTile` should start open -- the Positions
+  /// tab's grid/layout toggle folds this into [collapseSignal]'s key below so
+  /// flipping it actually rebuilds the tile with the new value rather than
+  /// leaving an already-built one at whatever state the trader left it in.
+  final bool initiallyExpanded;
 
   /// This group's filled legs. May be empty: a grid whose legs are all still
   /// resting has a card built entirely from [pendingOrders].
@@ -193,6 +204,15 @@ class PositionGroupCard extends StatelessWidget {
   /// plan's Part 3.
   final GridZoneDeployStatus? gridZoneStatus;
 
+  /// Opens the shared "Close at profit" / "Move SL to breakeven" sheets
+  /// (`pair_averages_section.dart`'s `showSymbolBreakevenCloseSheet`/
+  /// `showSymbolBreakevenLockSheet`), scoped to this group's symbol. Null
+  /// disables the corresponding button on every [TranchePositionRow] in this
+  /// group -- the Positions tab wires these from the same account-level
+  /// state `PairAveragesSection` already uses.
+  final void Function(String symbol)? onOpenCloseAtProfit;
+  final void Function(String symbol)? onOpenLockSlBe;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -245,7 +265,8 @@ class PositionGroupCard extends StatelessWidget {
           border: direction == null ? null : Border(left: BorderSide(color: directionColor, width: 4)),
         ),
         child: ExpansionTile(
-          key: ValueKey('group-$groupKey-$collapseSignal'),
+          key: ValueKey('group-$groupKey-$collapseSignal-$initiallyExpanded'),
+          initiallyExpanded: initiallyExpanded,
           dense: true,
           tilePadding: const EdgeInsets.symmetric(horizontal: 12),
           childrenPadding: EdgeInsets.zero,
@@ -554,6 +575,16 @@ class PositionGroupCard extends StatelessWidget {
                 eaRescueConfig: eaRescueConfig,
                 lastRescueRejection: lastRescueRejection,
                 lastRescueEnded: lastRescueEnded,
+                symbolInfo: symbolInfo,
+                onNewTranche: (direction != null && positions.isNotEmpty)
+                    ? () => _showScaleInSheet(context)
+                    : null,
+                onOpenCloseAtProfit: onOpenCloseAtProfit == null
+                    ? null
+                    : () => onOpenCloseAtProfit!(position.symbol),
+                onOpenLockSlBe: onOpenLockSlBe == null
+                    ? null
+                    : () => onOpenLockSlBe!(position.symbol),
               ),
             if (restingLegs.isNotEmpty) ...[
               const Divider(height: 1),
@@ -881,6 +912,10 @@ class TranchePositionRow extends StatelessWidget {
     this.eaRescueConfig,
     this.lastRescueRejection,
     this.lastRescueEnded,
+    this.symbolInfo,
+    this.onNewTranche,
+    this.onOpenCloseAtProfit,
+    this.onOpenLockSlBe,
   });
 
   final BasketPosition position;
@@ -906,10 +941,20 @@ class TranchePositionRow extends StatelessWidget {
   /// by absence, so this is the only way this row explains why.
   final RescueEndedPayload? lastRescueEnded;
 
+  /// Tick meta for this leg's symbol, passed straight through to
+  /// [PositionCard] for its SL/TP $ figures.
+  final SymbolInfo? symbolInfo;
+
+  /// Opens the group's Scale In sheet -- [PositionGroupCard] wires this to
+  /// its own `_showScaleInSheet`, so "New Tranche" here is that same flow,
+  /// just offered per-leg instead of only from the group header.
+  final VoidCallback? onNewTranche;
+  final VoidCallback? onOpenCloseAtProfit;
+  final VoidCallback? onOpenLockSlBe;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final pnlColor = context.tokens.pnl(position.floatingPnl);
     final digits = _priceDigits(position);
     final rescueEnded = lastRescueEnded?.hostTicket == position.ticket ? lastRescueEnded : null;
 
@@ -944,18 +989,13 @@ class TranchePositionRow extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('${position.tranche} · #${position.ticket}', style: theme.textTheme.bodySmall),
-                PnlBadge(value: position.floatingPnl, color: pnlColor),
-              ],
-            ),
+            Text('${position.tranche} · #${position.ticket}', style: theme.textTheme.bodySmall),
             const SizedBox(height: 4),
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: [
+            PositionCard(
+              position: position,
+              pnl: position.floatingPnl,
+              symbolInfo: symbolInfo,
+              infoChips: [
                 if (position.volume != null) InfoChip(label: '${position.volume!.toStringAsFixed(2)} lots'),
                 if (position.openPrice != null)
                   InfoChip(label: 'Entry ${position.openPrice!.toStringAsFixed(digits)}'),
@@ -964,6 +1004,16 @@ class TranchePositionRow extends StatelessWidget {
                 InfoChip(label: 'swap ${position.swap.toStringAsFixed(2)}'),
                 InfoChip(label: 'comm ${position.commission.toStringAsFixed(2)}'),
               ],
+              onOpenChart: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => TradingViewChartScreen(symbol: position.symbol)),
+              ),
+              onCloseAtProfit: onOpenCloseAtProfit,
+              closeAtProfitDisabledReason: onOpenCloseAtProfit == null ? 'Not available right now' : null,
+              onLockSlBe: onOpenLockSlBe,
+              lockSlBeDisabledReason: onOpenLockSlBe == null ? 'Not available right now' : null,
+              onAdvanced: () => _showEditSheet(context),
+              onNewTranche: onNewTranche,
+              newTrancheDisabledReason: onNewTranche == null ? 'Not available right now' : null,
             ),
             if (rescue != null) ...[
               const Divider(height: 20),

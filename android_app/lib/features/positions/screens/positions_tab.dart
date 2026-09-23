@@ -12,16 +12,20 @@ import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/position_average_calculator.dart';
 import '../../../core/utils/price_format.dart';
+import '../../../core/utils/symbol_breakeven_calculator.dart';
 import '../../activity/widgets/alerts_panel.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
+import '../../dashboard/state/dashboard_state.dart';
 import '../../dashboard/widgets/emergency_actions_panel.dart';
 import '../../dashboard/widgets/emergency_panel.dart';
+import '../../main/state/selected_tab_provider.dart';
 import '../../../widgets/panel_toggle_header.dart';
 import '../widgets/blocked_action_card.dart';
 import '../widgets/pair_averages_section.dart';
 import '../widgets/position_group_card.dart';
 import '../widgets/sheets/edit_sheet_row.dart';
 import '../widgets/sheets/modify_sl_tp_sheet.dart';
+import '../widgets/sheets/scale_in_sheet.dart';
 import '../widgets/sheets/tp_ladder_sheet.dart';
 import '../widgets/unmanaged_position_card.dart';
 
@@ -172,6 +176,140 @@ Future<void> _editTpLadder(
       );
 }
 
+/// A price distance (ask - bid), matching what the EA's own
+/// ComputeSymbolCloseBuffer reads from live bid/ask. Falls back to
+/// spreadPoints x point when no tick is cached, and to null when neither is
+/// available -- shared by every spot in this file that needs it, rather than
+/// duplicating the fallback chain per call site.
+double? _spreadForSymbol(DashboardState state, String symbol) {
+  final tick = state.tickForSymbol(symbol);
+  if (tick != null && tick.ask > 0 && tick.bid > 0) return tick.ask - tick.bid;
+  final info = state.symbolInfoForSymbol(symbol);
+  if (info != null && info.point > 0 && info.spreadPoints > 0) return info.spreadPoints * info.point;
+  return null;
+}
+
+/// Opens the shared "Close at profit" sheet ([showSymbolBreakevenCloseSheet])
+/// for one symbol, scoped to whichever [positions] the caller passes
+/// (managed or unmanaged) -- the per-position "Close at Profit" button on
+/// [PositionCard] reuses the exact same control [PairAveragesSection]
+/// already renders inline, just from a different entry point.
+Future<void> _openCloseAtProfitSheet(
+  BuildContext context,
+  WidgetRef ref,
+  List<BasketPosition> positions,
+  String symbol, {
+  required bool commandable,
+}) async {
+  final state = ref.read(dashboardProvider);
+  final notifier = ref.read(dashboardProvider.notifier);
+  final legs = positions.where((p) => p.symbol == symbol).toList();
+  final netPnl = legs.fold<double>(0, (sum, p) => sum + p.floatingPnl + p.swap + p.commission);
+  final info = state.symbolInfoForSymbol(symbol);
+  final defaults = state.eaConfig?.symbolBreakevenDefaults;
+  final previewBuffer = symbolCloseBufferPreview(
+    spread: _spreadForSymbol(state, symbol),
+    tickValue: info?.tickValue,
+    tickSize: info?.tickSize,
+    legs: [
+      for (final p in legs)
+        if (p.openPrice != null && p.volume != null) SymbolLegSnapshot(openPrice: p.openPrice!, volume: p.volume!),
+    ],
+    flatFloor: defaults?.flatFloor,
+    spreadMult: defaults?.spreadMult,
+    pctOfPrice: defaults?.pctOfPrice,
+  );
+
+  if (!context.mounted) return;
+  await showSymbolBreakevenCloseSheet(
+    context,
+    symbol: symbol,
+    enabled: state.connectionStatus == WebSocketConnectionStatus.connected,
+    outOfScope: !commandable,
+    status: state.basketStatus?.symbolBreakevenCloseFor(symbol),
+    intendedArmed: state.symbolBreakevenIntent.contains(symbol),
+    netPnl: netPnl,
+    previewBuffer: previewBuffer,
+    symbolBreakevenDefaults: defaults,
+    onSetArmed: (armed, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) =>
+        notifier.setSymbolBreakevenClose(
+          symbol: symbol,
+          enabled: armed,
+          targetProfitMoney: targetProfitMoney,
+          flatFloor: flatFloor,
+          spreadMult: spreadMult,
+          pctOfPrice: pctOfPrice,
+        ),
+  );
+}
+
+/// Opens the shared "Move SL to breakeven" sheet
+/// ([showSymbolBreakevenLockSheet]) for one symbol -- the Lock SL @ BE
+/// equivalent of [_openCloseAtProfitSheet].
+Future<void> _openLockSlBeSheet(
+  BuildContext context,
+  WidgetRef ref,
+  String symbol, {
+  required bool commandable,
+}) async {
+  final state = ref.read(dashboardProvider);
+  final notifier = ref.read(dashboardProvider.notifier);
+  if (!context.mounted) return;
+  await showSymbolBreakevenLockSheet(
+    context,
+    symbol: symbol,
+    enabled: state.connectionStatus == WebSocketConnectionStatus.connected,
+    outOfScope: !commandable,
+    status: state.basketStatus?.symbolBreakevenLockFor(symbol),
+    intendedArmed: state.symbolBreakevenLockIntent.contains(symbol),
+    onSetArmed: (armed, {thresholdMoney}) => notifier.setSymbolBreakevenLock(
+      symbol: symbol,
+      enabled: armed,
+      thresholdMoney: thresholdMoney,
+    ),
+  );
+}
+
+/// "New Tranche" on a hand-opened position's card: the same Scale In flow
+/// [PositionGroupCard] offers on a managed grid (a fresh, independent EA
+/// order mirroring this position's symbol/side), reused here so a hand-opened
+/// trade gets the same affordance -- it submits a brand new order rather than
+/// touching [position] itself, so it never depends on Basket Command Scope.
+Future<void> _scaleInFromUnmanaged(BuildContext context, WidgetRef ref, BasketPosition position) async {
+  final side = position.direction;
+  if (side == null) return;
+  final symbol = position.symbol;
+
+  final result = await showModalBottomSheet<({double volume, double stopLoss})>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheetContext) =>
+        ScaleInSheet(symbol: symbol, side: side, initialVolume: position.volume, initialStopLoss: position.sl),
+  );
+  if (result == null || !context.mounted) return;
+
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Scale in?'),
+      content: Text(
+        'This opens an additional ${side.wireValue} ${result.volume} lots on $symbol at market '
+        'with SL ${result.stopLoss}. It is submitted as a fresh order, independent of the '
+        'hand-opened position it was offered from.',
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Scale In')),
+      ],
+    ),
+  );
+  if (confirmed == true) {
+    ref
+        .read(dashboardProvider.notifier)
+        .submitOrder(symbol: symbol, side: side, volume: result.volume, stopLoss: result.stopLoss, comment: 'scale-in');
+  }
+}
+
 /// What a group card or unmanaged position must satisfy under [_PositionsFilter].
 enum _PositionsFilter { all, open, pending, unmanaged }
 
@@ -212,10 +350,28 @@ class PositionsTab extends ConsumerStatefulWidget {
   ConsumerState<PositionsTab> createState() => _PositionsTabState();
 }
 
+/// Sort order for the group card list, chosen from the filter bar's sliders
+/// icon. Symbol is the list's natural (insertion) order, so it needs no
+/// comparator of its own.
+enum _SortMode { symbol, pnl }
+
 class _PositionsTabState extends ConsumerState<PositionsTab> {
   final _searchController = TextEditingController();
   String _query = '';
   _PositionsFilter _filter = _PositionsFilter.all;
+  _SortMode _sortMode = _SortMode.symbol;
+
+  /// Whether the search field is showing -- collapsed to a bare icon by
+  /// default so the filter bar reads closer to the compact mock, expanding
+  /// into the full `TextField` only once tapped.
+  bool _searchExpanded = false;
+
+  /// Whether every group card should start expanded rather than collapsed.
+  /// Folded into [PositionGroupCard]'s key below so flipping it actually
+  /// rebuilds each card's `ExpansionTile` with the new `initiallyExpanded`
+  /// value instead of leaving already-built tiles at whatever state the
+  /// trader last left them in.
+  bool _flatView = false;
 
   /// Bumped by "Collapse all" -- see [PositionGroupCard.collapseSignal].
   int _collapseGeneration = 0;
@@ -324,6 +480,15 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
         groupKey: key,
       );
     }).toList();
+    // The sliders icon's sort choice, applied after filtering so it never
+    // changes which cards are visible -- only the order they render in.
+    if (_sortMode == _SortMode.pnl) {
+      filteredGroupKeys.sort((a, b) {
+        final pnlA = (grouped[a] ?? const <BasketPosition>[]).fold<double>(0, (sum, p) => sum + p.floatingPnl);
+        final pnlB = (grouped[b] ?? const <BasketPosition>[]).fold<double>(0, (sum, p) => sum + p.floatingPnl);
+        return pnlB.compareTo(pnlA);
+      });
+    }
     final filteredUnmanagedPositions =
         _filter == _PositionsFilter.open || _filter == _PositionsFilter.pending
         ? const <BasketPosition>[]
@@ -697,6 +862,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 ),
                 currency: state.currency,
                 collapseSignal: _collapseGeneration,
+                initiallyExpanded: _flatView,
                 onClose: notifier.closePosition,
                 onModify: notifier.modifySlTp,
                 runnerIsolationArmed: state.runnerIsolationOrderIds.contains(
@@ -753,6 +919,9 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 lastRescueRejection: state.lastRescueRejection,
                 lastRescueEnded: state.lastRescueEnded,
                 gridZoneStatus: state.gridZoneForDeploy(key),
+                onOpenCloseAtProfit: (symbol) =>
+                    _openCloseAtProfitSheet(context, ref, managedPositions, symbol, commandable: true),
+                onOpenLockSlBe: (symbol) => _openLockSlBeSheet(context, ref, symbol, commandable: true),
               ),
               ]),
             ),
@@ -842,6 +1011,22 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                     lastRescueEnded: state.lastRescueEnded,
                     lastProfitCycleRejection: state.lastProfitCycleRejection,
                     lastProfitCycleEnded: state.lastProfitCycleEnded,
+                    symbolInfo: state.symbolInfoForSymbol(position.symbol),
+                    currency: state.currency,
+                    onNewTranche: () => _scaleInFromUnmanaged(context, ref, position),
+                    onOpenCloseAtProfit: () => _openCloseAtProfitSheet(
+                      context,
+                      ref,
+                      unmanagedPositions,
+                      position.symbol,
+                      commandable: state.basketStatus?.canCommand(position) ?? false,
+                    ),
+                    onOpenLockSlBe: () => _openLockSlBeSheet(
+                      context,
+                      ref,
+                      position.symbol,
+                      commandable: state.basketStatus?.canCommand(position) ?? false,
+                    ),
                   );
                 },
               ),
@@ -882,52 +1067,88 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
     });
   }
 
-  /// Search box + Open/Pending/Unmanaged filter chips + "Collapse all".
+  /// Search (icon that expands into a field) + All/Open/Pending/Unmanaged
+  /// filter chips + New Tranche + grid/layout toggle + sort + "Collapse all".
   Widget _buildFilterBar(BuildContext context) {
     final searching = _query.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        TextField(
-          controller: _searchController,
-          onChanged: (value) => setState(() => _query = value),
-          textInputAction: TextInputAction.search,
-          decoration: InputDecoration(
-            hintText: 'Search symbol, ticket, or tranche',
-            prefixIcon: const Icon(Icons.search),
-            isDense: true,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-            suffixIcon: searching
-                ? IconButton(
-                    icon: const Icon(Icons.clear),
-                    tooltip: 'Clear search',
-                    onPressed: () {
-                      _searchController.clear();
-                      setState(() => _query = '');
-                    },
-                  )
-                : null,
+        if (_searchExpanded)
+          TextField(
+            controller: _searchController,
+            autofocus: true,
+            onChanged: (value) => setState(() => _query = value),
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              hintText: 'Search symbol, ticket, or tranche',
+              prefixIcon: const Icon(Icons.search),
+              isDense: true,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              suffixIcon: IconButton(
+                icon: const Icon(Icons.clear),
+                tooltip: searching ? 'Clear search' : 'Close search',
+                onPressed: () {
+                  _searchController.clear();
+                  setState(() {
+                    _query = '';
+                    _searchExpanded = false;
+                  });
+                },
+              ),
+            ),
           ),
-        ),
-        const SizedBox(height: 8),
+        if (_searchExpanded) const SizedBox(height: 8),
         Row(
           children: [
+            if (!_searchExpanded)
+              IconButton(
+                icon: const Icon(Icons.search),
+                tooltip: 'Search symbol, ticket, or tranche',
+                onPressed: () => setState(() => _searchExpanded = true),
+              ),
             Expanded(
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
                     for (final option in _PositionsFilter.values) ...[
-                      ChoiceChip(
-                        label: Text(_filterLabel(option)),
+                      _FilterChip(
+                        label: _filterLabel(option),
                         selected: _filter == option,
-                        onSelected: (_) => setState(() => _filter = option),
+                        // Only "All" gets the checkmark -- it's the resting
+                        // state, so a check reads as "showing everything"
+                        // rather than one more chip among equals.
+                        showCheckmark: option == _PositionsFilter.all,
+                        onSelected: () => setState(() => _filter = option),
+                        // Any OTHER active filter can be dismissed straight
+                        // back to All with its own "x" -- All itself has
+                        // nothing to dismiss to.
+                        onDismissed: option == _PositionsFilter.all
+                            ? null
+                            : () => setState(() => _filter = _PositionsFilter.all),
                       ),
                       const SizedBox(width: 6),
                     ],
                   ],
                 ),
               ),
+            ),
+            const SizedBox(width: 4),
+            ActionChip(
+              avatar: const Icon(Icons.add, size: 16),
+              label: const Text('New Tranche'),
+              onPressed: () => ref.read(selectedTabProvider.notifier).state = kExecutionTabIndex,
+            ),
+            IconButton(
+              icon: Icon(_flatView ? Icons.view_agenda_outlined : Icons.grid_view_outlined),
+              tooltip: _flatView ? 'Collapse groups by default' : 'Expand groups by default',
+              onPressed: () => setState(() => _flatView = !_flatView),
+            ),
+            IconButton(
+              icon: const Icon(Icons.tune),
+              tooltip: 'Sort',
+              onPressed: () => _showSortSheet(context),
             ),
             IconButton(
               icon: const Icon(Icons.unfold_less),
@@ -937,6 +1158,37 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
           ],
         ),
       ],
+    );
+  }
+
+  Future<void> _showSortSheet(BuildContext context) {
+    return showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            RadioListTile<_SortMode>(
+              title: const Text('Symbol'),
+              value: _SortMode.symbol,
+              groupValue: _sortMode,
+              onChanged: (mode) {
+                setState(() => _sortMode = mode!);
+                Navigator.of(sheetContext).pop();
+              },
+            ),
+            RadioListTile<_SortMode>(
+              title: const Text('P&L, highest first'),
+              value: _SortMode.pnl,
+              groupValue: _sortMode,
+              onChanged: (mode) {
+                setState(() => _sortMode = mode!);
+                Navigator.of(sheetContext).pop();
+              },
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -951,5 +1203,37 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
       case _PositionsFilter.unmanaged:
         return 'Unmanaged';
     }
+  }
+}
+
+/// A [FilterChip] that optionally shows a checkmark when selected (mirroring
+/// [ChoiceChip]'s look) and optionally offers a delete "x" once selected.
+/// [PositionsTab]'s filter row uses the checkmark for "All" and the dismiss
+/// for whichever other filter is active, matching the reference mock.
+class _FilterChip extends StatelessWidget {
+  const _FilterChip({
+    required this.label,
+    required this.selected,
+    required this.onSelected,
+    this.showCheckmark = false,
+    this.onDismissed,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onSelected;
+  final bool showCheckmark;
+  final VoidCallback? onDismissed;
+
+  @override
+  Widget build(BuildContext context) {
+    return FilterChip(
+      label: Text(label),
+      selected: selected,
+      showCheckmark: showCheckmark,
+      onSelected: (_) => onSelected(),
+      onDeleted: selected ? onDismissed : null,
+      deleteIcon: const Icon(Icons.close, size: 18),
+    );
   }
 }

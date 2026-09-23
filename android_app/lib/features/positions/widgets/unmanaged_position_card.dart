@@ -9,9 +9,13 @@ import '../../../core/models/profit_cycle_ended.dart';
 import '../../../core/models/rescue_ended.dart';
 import '../../../core/models/rescue_hedge.dart';
 import '../../../core/models/rescue_status.dart';
+import '../../../core/models/symbol_info.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/profit_cycle_calculator.dart';
+import '../../activity/screens/tradingview_chart_screen.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
+import 'position_card.dart';
+import 'position_group_card.dart' show InfoChip;
 import 'profit_cycle_panel.dart';
 import 'rescue_arm_dialog.dart';
 import 'rescue_panel.dart';
@@ -253,6 +257,11 @@ class UnmanagedPositionCard extends StatelessWidget {
     this.lastRescueEnded,
     this.lastProfitCycleRejection,
     this.lastProfitCycleEnded,
+    this.symbolInfo,
+    this.currency,
+    this.onNewTranche,
+    this.onOpenCloseAtProfit,
+    this.onOpenLockSlBe,
   });
 
   final BasketPosition position;
@@ -304,12 +313,23 @@ class UnmanagedPositionCard extends StatelessWidget {
   final RescueEndedPayload? lastRescueEnded;
   final ProfitCycleEndedPayload? lastProfitCycleEnded;
 
+  /// Tick meta for [position.symbol], passed straight through to
+  /// [PositionCard] for its SL/TP $ figures.
+  final SymbolInfo? symbolInfo;
+  final String? currency;
+
+  /// Opens a Scale In sheet pre-filled for this position's symbol/side --
+  /// same flow [PositionGroupCard] offers on a managed grid, wired here so a
+  /// hand-opened trade in scope gets the same "New Tranche" affordance.
+  final VoidCallback? onNewTranche;
+  final VoidCallback? onOpenCloseAtProfit;
+  final VoidCallback? onOpenLockSlBe;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = context.tokens;
     final net = position.floatingPnl + position.swap + position.commission;
-    final positive = net >= 0;
     final direction = position.direction;
     final directionColor =
         direction == null ? theme.colorScheme.outline : direction == OrderSide.buy ? tokens.positive : tokens.negative;
@@ -339,31 +359,39 @@ class UnmanagedPositionCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      position.symbol,
-                      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  Text(
-                    '${positive ? '+' : ''}${net.toStringAsFixed(2)}',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      color: tokens.pnl(net),
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
+              PositionCard(
+                position: position,
+                pnl: net,
+                symbolInfo: symbolInfo,
+                currency: currency,
+                infoChips: [
+                  if (direction != null) InfoChip(label: direction == OrderSide.buy ? 'BUY' : 'SELL'),
+                  if (position.volume != null) InfoChip(label: '${position.volume!.toStringAsFixed(2)} lots'),
+                  InfoChip(label: 'swap ${position.swap.toStringAsFixed(2)}'),
+                  InfoChip(label: 'comm ${position.commission.toStringAsFixed(2)}'),
                 ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                [
-                  if (direction != null) direction == OrderSide.buy ? 'BUY' : 'SELL',
-                  if (position.volume != null) '${position.volume!.toStringAsFixed(2)} lots',
-                  '#${position.ticket}',
-                ].join(' · '),
-                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                onOpenChart: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => TradingViewChartScreen(symbol: position.symbol)),
+                ),
+                onCloseAtProfit: commandable ? onOpenCloseAtProfit : null,
+                closeAtProfitDisabledReason: !commandable
+                    ? 'Out of Basket Command Scope'
+                    : onOpenCloseAtProfit == null
+                    ? 'Not available right now'
+                    : null,
+                onLockSlBe: commandable ? onOpenLockSlBe : null,
+                lockSlBeDisabledReason: !commandable
+                    ? 'Out of Basket Command Scope'
+                    : onOpenLockSlBe == null
+                    ? 'Not available right now'
+                    : null,
+                onAdvanced: commandable && onModify != null ? () => _showEditSheet(context) : null,
+                advancedDisabledReason: !commandable ? 'Out of Basket Command Scope' : null,
+                // Unlike the other three buttons, New Tranche submits a brand
+                // new EA order rather than touching this hand-opened
+                // position, so it is never gated on Basket Command Scope.
+                onNewTranche: onNewTranche,
+                newTrancheDisabledReason: onNewTranche == null ? 'Not available right now' : null,
               ),
               const SizedBox(height: 6),
               Row(

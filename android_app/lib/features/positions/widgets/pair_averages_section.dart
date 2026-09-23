@@ -388,7 +388,7 @@ class _SymbolBlock extends StatelessWidget {
             AppSpacing.gapSm,
           ],
           if (onSetSymbolBreakevenClose != null)
-            _SymbolBreakevenCloseControl(
+            SymbolBreakevenCloseControl(
               symbol: symbol,
               enabled: enabled && commandable,
               outOfScope: !commandable,
@@ -434,7 +434,7 @@ class _SymbolBlock extends StatelessWidget {
                   ),
             ),
           if (onSetSymbolBreakevenLock != null)
-            _SymbolBreakevenLockControl(
+            SymbolBreakevenLockControl(
               symbol: symbol,
               enabled: enabled && commandable,
               outOfScope: !commandable,
@@ -892,7 +892,7 @@ String _stopSummaryLabel(String label, SideStopSummary summary) {
 /// "breakeven" in trading -- MOVE THE STOP TO ENTRY. This rule does not touch
 /// a stop loss: `SymbolBreakevenCloseManager::Update` calls
 /// `CloseAllPositionsForSymbol` and nothing else. To MOVE a stop instead, see
-/// [_SymbolBreakevenLockControl] (this symbol only) or Global Basket
+/// [SymbolBreakevenLockControl] (this symbol only) or Global Basket
 /// Breakeven / Grid Breakeven Lock (whole basket / grid legs).
 ///
 /// The trigger is `max(the trader's own $ target, the EA's slippage buffer)`
@@ -901,8 +901,8 @@ String _stopSummaryLabel(String label, SideStopSummary summary) {
 /// too low can never cause a below-cost close. [status] is read live from
 /// BASKET_STATUS, never from local state -- see
 /// [PairAveragesSection.symbolBreakevenCloseStatus].
-class _SymbolBreakevenCloseControl extends StatefulWidget {
-  const _SymbolBreakevenCloseControl({
+class SymbolBreakevenCloseControl extends StatefulWidget {
+  const SymbolBreakevenCloseControl({
     required this.symbol,
     required this.enabled,
     this.outOfScope = false,
@@ -957,10 +957,10 @@ class _SymbolBreakevenCloseControl extends StatefulWidget {
   onSetArmed;
 
   @override
-  State<_SymbolBreakevenCloseControl> createState() => _SymbolBreakevenCloseControlState();
+  State<SymbolBreakevenCloseControl> createState() => _SymbolBreakevenCloseControlState();
 }
 
-class _SymbolBreakevenCloseControlState extends State<_SymbolBreakevenCloseControl> {
+class _SymbolBreakevenCloseControlState extends State<SymbolBreakevenCloseControl> {
   late final TextEditingController _targetController = TextEditingController(
     text: widget.status?.targetProfitMoney?.toStringAsFixed(2) ?? '',
   );
@@ -1301,7 +1301,7 @@ class _SymbolBreakevenCloseControlState extends State<_SymbolBreakevenCloseContr
 }
 
 /// Arm/disarm switch for Symbol Breakeven SL-Lock, sitting alongside
-/// [_SymbolBreakevenCloseControl] under one symbol's sides.
+/// [SymbolBreakevenCloseControl] under one symbol's sides.
 ///
 /// A DIFFERENT mechanism from Close at profit: this one only MOVES the stop
 /// loss of this symbol's winning legs to their own fee-inclusive breakeven
@@ -1314,8 +1314,8 @@ class _SymbolBreakevenCloseControlState extends State<_SymbolBreakevenCloseContr
 /// Unlike Close at profit, arming does not vanish once it fires: the
 /// position is still open afterward, so [status]'s `locked` flag stays true
 /// and reported rather than the symbol dropping out of BASKET_STATUS.
-class _SymbolBreakevenLockControl extends StatefulWidget {
-  const _SymbolBreakevenLockControl({
+class SymbolBreakevenLockControl extends StatefulWidget {
+  const SymbolBreakevenLockControl({
     required this.symbol,
     required this.enabled,
     this.outOfScope = false,
@@ -1327,7 +1327,7 @@ class _SymbolBreakevenLockControl extends StatefulWidget {
   final String symbol;
   final bool enabled;
 
-  /// Same meaning as [_SymbolBreakevenCloseControl.outOfScope] --
+  /// Same meaning as [SymbolBreakevenCloseControl.outOfScope] --
   /// LockAllWinningLegsToBreakeven is gated by the same IsCommandableMagic
   /// scope.
   final bool outOfScope;
@@ -1340,10 +1340,10 @@ class _SymbolBreakevenLockControl extends StatefulWidget {
   final void Function(bool armed, {double? thresholdMoney}) onSetArmed;
 
   @override
-  State<_SymbolBreakevenLockControl> createState() => _SymbolBreakevenLockControlState();
+  State<SymbolBreakevenLockControl> createState() => _SymbolBreakevenLockControlState();
 }
 
-class _SymbolBreakevenLockControlState extends State<_SymbolBreakevenLockControl> {
+class _SymbolBreakevenLockControlState extends State<SymbolBreakevenLockControl> {
   late final TextEditingController _thresholdController = TextEditingController(
     text: widget.status?.thresholdMoney.toStringAsFixed(2) ?? '',
   );
@@ -1568,4 +1568,93 @@ class _ArmLostNotice extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Opens [SymbolBreakevenCloseControl] in a bottom sheet -- the same "Close
+/// at profit" switch+target editor [PairAveragesSection] renders inline,
+/// reused from [PositionCard]'s per-position button so both entry points
+/// share one control instead of two copies of its state/validation.
+Future<void> showSymbolBreakevenCloseSheet(
+  BuildContext context, {
+  required String symbol,
+  required bool enabled,
+  bool outOfScope = false,
+  required SymbolBreakevenCloseStatus? status,
+  required bool intendedArmed,
+  required double netPnl,
+  double? previewBuffer,
+  EaSymbolBreakevenDefaults? symbolBreakevenDefaults,
+  required void Function(
+    bool armed, {
+    double? targetProfitMoney,
+    double? flatFloor,
+    double? spreadMult,
+    double? pctOfPrice,
+  })
+  onSetArmed,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheetContext) => Padding(
+      padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(sheetContext).viewInsets.bottom + 16),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Close $symbol at profit', style: Theme.of(sheetContext).textTheme.titleMedium),
+            SymbolBreakevenCloseControl(
+              symbol: symbol,
+              enabled: enabled,
+              outOfScope: outOfScope,
+              status: status,
+              intendedArmed: intendedArmed,
+              netPnl: netPnl,
+              previewBuffer: previewBuffer,
+              symbolBreakevenDefaults: symbolBreakevenDefaults,
+              onSetArmed: onSetArmed,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Opens [SymbolBreakevenLockControl] in a bottom sheet -- the "Move SL to
+/// breakeven" equivalent of [showSymbolBreakevenCloseSheet].
+Future<void> showSymbolBreakevenLockSheet(
+  BuildContext context, {
+  required String symbol,
+  required bool enabled,
+  bool outOfScope = false,
+  required SymbolBreakevenLockStatus? status,
+  required bool intendedArmed,
+  required void Function(bool armed, {double? thresholdMoney}) onSetArmed,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheetContext) => Padding(
+      padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(sheetContext).viewInsets.bottom + 16),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Move $symbol SL to breakeven', style: Theme.of(sheetContext).textTheme.titleMedium),
+            SymbolBreakevenLockControl(
+              symbol: symbol,
+              enabled: enabled,
+              outOfScope: outOfScope,
+              status: status,
+              intendedArmed: intendedArmed,
+              onSetArmed: onSetArmed,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
