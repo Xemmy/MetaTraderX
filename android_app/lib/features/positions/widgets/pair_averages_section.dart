@@ -903,6 +903,7 @@ String _stopSummaryLabel(String label, SideStopSummary summary) {
 /// [PairAveragesSection.symbolBreakevenCloseStatus].
 class SymbolBreakevenCloseControl extends StatefulWidget {
   const SymbolBreakevenCloseControl({
+    super.key,
     required this.symbol,
     required this.enabled,
     this.outOfScope = false,
@@ -1316,6 +1317,7 @@ class _SymbolBreakevenCloseControlState extends State<SymbolBreakevenCloseContro
 /// and reported rather than the symbol dropping out of BASKET_STATUS.
 class SymbolBreakevenLockControl extends StatefulWidget {
   const SymbolBreakevenLockControl({
+    super.key,
     required this.symbol,
     required this.enabled,
     this.outOfScope = false,

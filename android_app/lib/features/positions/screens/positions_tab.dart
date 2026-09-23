@@ -1165,28 +1165,19 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
     return showModalBottomSheet<void>(
       context: context,
       builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            RadioListTile<_SortMode>(
-              title: const Text('Symbol'),
-              value: _SortMode.symbol,
-              groupValue: _sortMode,
-              onChanged: (mode) {
-                setState(() => _sortMode = mode!);
-                Navigator.of(sheetContext).pop();
-              },
-            ),
-            RadioListTile<_SortMode>(
-              title: const Text('P&L, highest first'),
-              value: _SortMode.pnl,
-              groupValue: _sortMode,
-              onChanged: (mode) {
-                setState(() => _sortMode = mode!);
-                Navigator.of(sheetContext).pop();
-              },
-            ),
-          ],
+        child: RadioGroup<_SortMode>(
+          groupValue: _sortMode,
+          onChanged: (mode) {
+            setState(() => _sortMode = mode!);
+            Navigator.of(sheetContext).pop();
+          },
+          child: const Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              RadioListTile<_SortMode>(title: Text('Symbol'), value: _SortMode.symbol),
+              RadioListTile<_SortMode>(title: Text('P&L, highest first'), value: _SortMode.pnl),
+            ],
+          ),
         ),
       ),
     );

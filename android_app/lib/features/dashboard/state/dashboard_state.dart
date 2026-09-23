@@ -244,6 +244,10 @@ class DashboardState {
   /// See [AccountSnapshot.emergencyHalt].
   EmergencyHaltStatus? get emergencyHalt => _selected.emergencyHalt;
 
+  /// The currently selected account's most recent Safety Lockout reset, if
+  /// any -- see [AccountSnapshot.lastLockoutReset].
+  SafetyLockoutResetInfo? get lastLockoutReset => _selected.lastLockoutReset;
+
   /// Strategy X grids the EA registered but parked -- see
   /// [AccountSnapshot.pendingDeploys]. Nothing else in the app surfaces
   /// these; they have no positions and no pending orders.

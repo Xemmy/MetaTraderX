@@ -147,7 +147,7 @@ void main() {
 
   // Search collapses to a bare icon until tapped -- every test that types
   // into the search field must open it first.
-  Future<void> _openSearch(WidgetTester tester) async {
+  Future<void> openSearch(WidgetTester tester) async {
     await tester.tap(find.byTooltip('Search symbol, ticket, or tranche'));
     await tester.pumpAndSettle();
   }
@@ -178,7 +178,7 @@ void main() {
 
   testWidgets('search narrows by symbol', (tester) async {
     await pump(tester);
-    await _openSearch(tester);
+    await openSearch(tester);
 
     await tester.enterText(
       find.widgetWithText(TextField, 'Search symbol, ticket, or tranche'),
@@ -194,7 +194,7 @@ void main() {
 
   testWidgets('search narrows by ticket number', (tester) async {
     await pump(tester);
-    await _openSearch(tester);
+    await openSearch(tester);
 
     await tester.enterText(
       find.widgetWithText(TextField, 'Search symbol, ticket, or tranche'),
@@ -267,7 +267,7 @@ void main() {
 
   testWidgets('a search with no matches offers to clear it', (tester) async {
     await pump(tester);
-    await _openSearch(tester);
+    await openSearch(tester);
 
     await tester.enterText(
       find.widgetWithText(TextField, 'Search symbol, ticket, or tranche'),
