@@ -15,6 +15,7 @@ BasketPosition leg({
   double? sl,
   double? tp,
   int ticket = 1,
+  bool isManaged = true,
 }) {
   return BasketPosition.fromJson({
     'ticket': ticket,
@@ -25,6 +26,7 @@ BasketPosition leg({
     'floatingPnl': floatingPnl,
     'swap': swap,
     'commission': commission,
+    'isManaged': isManaged,
     if (volume != null) 'volume': volume,
     if (openPrice != null) 'openPrice': openPrice,
     if (currentPrice != null) 'currentPrice': currentPrice,
@@ -366,6 +368,40 @@ void main() {
       ).single;
       expect(side.riskToSlUsd, isNull, reason: 'no leg on this side has an SL at all');
       expect(side.profitToTpUsd, closeTo(2000.0, 1e-6));
+    });
+  });
+
+  group('positionsWithBothManagedAndHandOpened', () {
+    test('no overlap returns nothing', () {
+      final result = positionsWithBothManagedAndHandOpened(
+        [leg(symbol: 'EURUSD', direction: 'BUY', volume: 1.0, openPrice: 1.10, isManaged: true, ticket: 1)],
+        [leg(symbol: 'GBPUSD', direction: 'BUY', volume: 1.0, openPrice: 1.25, isManaged: false, ticket: 2)],
+      );
+      expect(result, isEmpty);
+    });
+
+    test('returns only the legs on a symbol/side present in both, dropping the rest', () {
+      final managed = [
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0, isManaged: true, ticket: 1),
+        // Same symbol, opposite side -- not part of the overlap.
+        leg(symbol: 'XAUUSD', direction: 'SELL', volume: 1.0, openPrice: 2100.0, isManaged: true, ticket: 2),
+      ];
+      final unmanaged = [
+        leg(symbol: 'XAUUSD', direction: 'BUY', volume: 0.5, openPrice: 2010.0, isManaged: false, ticket: 3),
+      ];
+
+      final result = positionsWithBothManagedAndHandOpened(managed, unmanaged);
+      expect(result, hasLength(2));
+      expect(result.map((p) => p.ticket), containsAll([1, 3]));
+      expect(result.map((p) => p.ticket), isNot(contains(2)));
+    });
+
+    test('same symbol but opposite directions is not overlap', () {
+      final result = positionsWithBothManagedAndHandOpened(
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0, isManaged: true, ticket: 1)],
+        [leg(symbol: 'XAUUSD', direction: 'SELL', volume: 1.0, openPrice: 2000.0, isManaged: false, ticket: 2)],
+      );
+      expect(result, isEmpty);
     });
   });
 

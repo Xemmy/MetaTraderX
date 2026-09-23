@@ -271,3 +271,34 @@ List<PositionSideAverage> averagesBySymbolAndSide(
   });
   return result;
 }
+
+/// Legs whose (symbol, side) appears in BOTH [managed] and [unmanaged].
+///
+/// The one deliberate exception to this file's "never blend managed and
+/// unmanaged" rule: a caller that wants a blended view for exactly the pairs
+/// where both provenances actually coexist (the rest of the app still shows
+/// each provenance's own average separately). A leg with no [BasketPosition.
+/// direction] can't be matched to a side, same as [averagesBySymbolAndSide].
+List<BasketPosition> positionsWithBothManagedAndHandOpened(
+  Iterable<BasketPosition> managed,
+  Iterable<BasketPosition> unmanaged,
+) {
+  String? keyFor(BasketPosition p) {
+    final side = p.direction;
+    if (side == null) return null;
+    return '${p.symbol}|${side.name}';
+  }
+
+  final managedList = managed.toList();
+  final unmanagedList = unmanaged.toList();
+
+  final managedKeys = managedList.map(keyFor).whereType<String>().toSet();
+  final unmanagedKeys = unmanagedList.map(keyFor).whereType<String>().toSet();
+  final overlapKeys = managedKeys.intersection(unmanagedKeys);
+  if (overlapKeys.isEmpty) return const [];
+
+  return [
+    ...managedList.where((p) => overlapKeys.contains(keyFor(p))),
+    ...unmanagedList.where((p) => overlapKeys.contains(keyFor(p))),
+  ];
+}

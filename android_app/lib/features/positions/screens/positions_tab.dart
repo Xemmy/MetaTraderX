@@ -266,6 +266,10 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
     // not where the positions live.
     final managedPositions = positions.where((p) => p.isManaged).toList();
     final unmanagedPositions = positions.where((p) => !p.isManaged).toList();
+    final combinedOverlapPositions = positionsWithBothManagedAndHandOpened(
+      managedPositions,
+      unmanagedPositions,
+    );
 
     final grouped = <String, List<BasketPosition>>{};
     for (final position in managedPositions) {
@@ -616,6 +620,32 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                       initialKind: AlertRuleKind.pnlThreshold,
                     )
                   : null,
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (combinedOverlapPositions.isNotEmpty) ...[
+            // Only for pairs where a managed AND a hand-opened leg genuinely
+            // coexist (see positionsWithBothManagedAndHandOpened) -- read-only
+            // by design. Wiring the same action callbacks as the two sections
+            // above would let one command reach a mix of legs the EA's Basket
+            // Command Scope may only partially cover.
+            PairAveragesSection(
+              currency: state.currency,
+              positions: combinedOverlapPositions,
+              title: 'Average entry per pair — combined (EA + hand-opened)',
+              enabled: connected,
+              symbolInfoForSymbol: state.symbolInfoForSymbol,
+              spreadForSymbol: (symbol) {
+                final tick = state.tickForSymbol(symbol);
+                if (tick != null && tick.ask > 0 && tick.bid > 0) {
+                  return tick.ask - tick.bid;
+                }
+                final info = state.symbolInfoForSymbol(symbol);
+                if (info != null && info.point > 0 && info.spreadPoints > 0) {
+                  return info.spreadPoints * info.point;
+                }
+                return null;
+              },
             ),
             const SizedBox(height: 10),
           ],
