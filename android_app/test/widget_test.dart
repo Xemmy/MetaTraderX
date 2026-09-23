@@ -80,7 +80,9 @@ void main() {
       // rows to show, so "no positions" alone would be the wrong message.
       await tester.dragUntilVisible(
         find.text('No open positions or pending orders.'),
-        find.byType(ListView),
+        // positions_tab.dart scrolls via CustomScrollView + slivers, not a
+        // plain ListView -- see that file's own doc comment on why.
+        find.byType(CustomScrollView),
         const Offset(0, -300),
       );
       expect(find.text('No open positions or pending orders.'), findsOneWidget);

@@ -161,9 +161,11 @@ void main() {
     'GBPUSD · GBPUSD',
   ); // ungrouped: key falls back to the symbol
   final jpyCard = find.text('USDJPY · grid-jpy');
-  final audUnmanagedCard = find.text(
-    'AUDUSD',
-  ); // the unmanaged card's own header
+  // The unmanaged card's own title, via PositionCard: "SYMBOL · N.NN Lots"
+  // (single space, capital L) -- distinct from the hand-opened pair-averages
+  // panel's "SYMBOL  ·  n.nn lots" (double space, lowercase), so this still
+  // can't double-count against it.
+  final audUnmanagedCard = find.text('AUDUSD · 0.10 Lots');
 
   testWidgets('all four cards render with nothing searched or filtered', (
     tester,
