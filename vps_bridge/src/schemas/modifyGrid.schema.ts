@@ -73,6 +73,7 @@ export const modifyGridSchema = {
     { required: ["tp2"] },
     { required: ["tp3"] },
     { required: ["legVolumes"] },
+    { required: ["legPrices"] },
   ],
   properties: {
     orderId: { type: "string", minLength: 1, maxLength: 64 },
@@ -95,6 +96,25 @@ export const modifyGridSchema = {
         properties: {
           level: { type: "integer", minimum: 0, maximum: 999 },
           volume: { type: "number", exclusiveMinimum: 0, maximum: 100 },
+        },
+      },
+    },
+    // Re-spacing: moves individual RESTING legs to new entry prices, same
+    // level addressing as legVolumes. The EA modifies each pending order in
+    // place (TRADE_ACTION_MODIFY keeps the ticket), skips legs that already
+    // filled, and refuses a price on the wrong side of the outer stop or
+    // across the market -- see RepriceGridLegs in StrategyXGrid.mqh.
+    legPrices: {
+      type: "array",
+      minItems: 1,
+      maxItems: 500,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["level", "price"],
+        properties: {
+          level: { type: "integer", minimum: 0, maximum: 999 },
+          price: { type: "number", exclusiveMinimum: 0 },
         },
       },
     },

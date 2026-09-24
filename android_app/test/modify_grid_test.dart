@@ -72,4 +72,21 @@ void main() {
       ],
     });
   });
+
+  test('serializes legPrices addressed by level, and omits an empty list', () {
+    final json = const ModifyGridPayload(
+      orderId: 'grid-1',
+      legPrices: [GridLegPrice(level: 2, price: 1.1935)],
+    ).toJson();
+    expect(json, {
+      'orderId': 'grid-1',
+      'legPrices': [
+        {'level': 2, 'price': 1.1935},
+      ],
+    });
+    expect(
+      const ModifyGridPayload(orderId: 'grid-1', outerSL: 1.19, legPrices: []).toJson().containsKey('legPrices'),
+      isFalse,
+    );
+  });
 }

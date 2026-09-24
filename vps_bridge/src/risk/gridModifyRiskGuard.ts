@@ -35,6 +35,14 @@ export interface GridLeg {
 
 export interface GridModifyRiskInput {
   legs: readonly GridLeg[];
+  /**
+   * The legs as they stand BEFORE this modify, for the "is this an
+   * increase?" comparison. Defaults to `legs`. Needed once a modify can move
+   * entry prices (MODIFY_GRID `legPrices`): comparing post-move legs against
+   * themselves would always read as "no increase" and wave a re-spacing that
+   * pushes legs further from the stop straight past the cap.
+   */
+  currentLegs?: readonly GridLeg[];
   /** The stop the legs currently carry, for the current-vs-projected comparison. Unknown/0 disables the "is this an increase?" test, which then fails safe by treating the change as an increase. */
   currentOuterSL?: number;
   /** The requested new shared stop. */
@@ -78,6 +86,7 @@ export interface GridModifyRiskResult {
  */
 export function checkGridModifyRisk({
   legs,
+  currentLegs = legs,
   currentOuterSL,
   newOuterSL,
   symbolMeta,
@@ -107,7 +116,9 @@ export function checkGridModifyRisk({
   // unknown current stop counts as an increase, since there is no evidence
   // the trader is reducing anything.
   const currentRiskUsd =
-    currentOuterSL !== undefined && currentOuterSL > 0 ? sumLegRisk(legs, currentOuterSL, symbolMeta) : undefined;
+    currentOuterSL !== undefined && currentOuterSL > 0
+      ? sumLegRisk(currentLegs, currentOuterSL, symbolMeta)
+      : undefined;
 
   if (currentRiskUsd !== undefined && projectedRiskUsd <= currentRiskUsd + 1e-9) {
     return { allowed: true, currentRiskUsd, projectedRiskUsd, projectedRiskPercent };
@@ -119,7 +130,7 @@ export function checkGridModifyRisk({
   return {
     allowed: false,
     reason:
-      `Moving this grid's shared stop to ${newOuterSL} would put ${projectedRiskPercent.toFixed(2)}% of the account ` +
+      `This change to the grid (stop ${newOuterSL}) would put ${projectedRiskPercent.toFixed(2)}% of the account ` +
       `at risk (${projectedRiskUsd.toFixed(2)} across ${openLegs} open and ${pendingLegs} pending leg(s)), ` +
       `above the maximum allowed ${maxPercent}%`,
     currentRiskUsd,

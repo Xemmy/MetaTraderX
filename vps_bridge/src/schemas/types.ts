@@ -1856,6 +1856,15 @@ export interface GridLegVolume {
 }
 
 /**
+ * One resting leg's requested new entry price -- see
+ * [ModifyGridPayload.legPrices]. Same `level` addressing as [GridLegVolume].
+ */
+export interface GridLegPrice {
+  level: number;
+  price: number;
+}
+
+/**
  * Edits a live Strategy X grid in place: the shared outer stop loss, the
  * tp1/tp2/tp3 bucket prices, and/or the volume of individual resting legs.
  * Scoped to one deploy by `orderId` (its deployId) -- never account-wide,
@@ -1880,6 +1889,13 @@ export interface ModifyGridPayload {
   tp2?: number;
   tp3?: number;
   legVolumes?: GridLegVolume[];
+  /**
+   * Re-spacing: new entry prices for resting legs. Optional because an older
+   * app build never sends it; an older EA build ignores it (the rest of the
+   * command still applies), so the app must not assume a move landed until
+   * the next BASKET_STATUS shows the pending order at its new price.
+   */
+  legPrices?: GridLegPrice[];
 }
 
 /**

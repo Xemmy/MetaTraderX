@@ -2506,7 +2506,10 @@ void HandleModifyGrid(const string &payloadJson)
       }
 
       double lo, hi;
-      if(GridLadderBounds(gi, lo, hi))
+      // Bounds of the ladder as it will be AFTER any legPrices moves in this
+      // same command -- otherwise tightening the spacing and raising the stop
+      // together would be refused against legs that are about to move.
+      if(GridLadderBoundsAfterMoves(gi, payloadJson, lo, hi))
       {
          // One stop shared by the whole ladder can only ever be valid on one
          // side of it, so it must clear EVERY leg, not just the nearest --
@@ -2606,6 +2609,10 @@ void HandleModifyGrid(const string &payloadJson)
    //--- Leg resizes (cancel + confirmed re-place) -------------------------
    int queuedResizes = QueueGridLegResizes(gi, payloadJson);
 
+   //--- Leg re-pricing (spacing) -- after resizes, so a level being both ---
+   //--- resized and moved only updates the record the re-place reads ----
+   int repriced = RepriceGridLegs(gi, payloadJson);
+
    //--- Dormant grids stop here: nothing is on the book to modify ---------
    if(g_gridDeploys[gi].isDormant)
    {
@@ -2661,8 +2668,175 @@ void HandleModifyGrid(const string &payloadJson)
       }
    }
 
-   PrintFormat("BridgeEA: MODIFY_GRID applied to grid %d (%s) - %d pending, %d open leg(s), %d resize(s) queued",
-               gridId, orderId, pendingsModified, legsModified, queuedResizes);
+   PrintFormat("BridgeEA: MODIFY_GRID applied to grid %d (%s) - %d pending, %d open leg(s), %d resize(s) queued, %d leg(s) re-priced",
+               gridId, orderId, pendingsModified, legsModified, queuedResizes, repriced);
+}
+
+//+------------------------------------------------------------------+
+//| MODIFY_GRID leg re-pricing -- widens/narrows an existing grid's    |
+//| spacing by moving individual RESTING legs to new entry prices.    |
+//|                                                                    |
+//| Unlike a resize this needs no cancel/re-place: TRADE_ACTION_MODIFY |
+//| changes a pending order's price in place and keeps its ticket.    |
+//| Filled legs are skipped (an entry that already happened cannot be |
+//| moved). Every level is validated independently and a bad one is   |
+//| skipped with a log line rather than failing the whole command:    |
+//|   - it must stay on the entry side of the shared outer stop;      |
+//|   - legs are always LIMIT orders (SubmitGridLevel), so a BUY leg   |
+//|     must stay below the ask and a SELL leg above the bid -- a     |
+//|     price across the market would be an instant fill, not a       |
+//|     spacing change;                                                |
+//|   - the stop must stay outside the broker's stops level of it.    |
+//|                                                                    |
+//| g_gridLevels[].price_level is written first, for the same reason  |
+//| HandleModifyGrid writes records first: re-arms, zone resets and   |
+//| queued resizes all re-place from it. cycleWidth/cycleSlOffset are |
+//| then recomputed so a Scalp Grid recycle rebuilds at the new width. |
+//| (A recycle re-spaces evenly across that width -- custom uneven    |
+//| spacing lasts for the current cycle only.)                        |
+//| Returns how many legs were re-priced (record and/or broker).      |
+//+------------------------------------------------------------------+
+int RepriceGridLegs(int gi, const string &payloadJson)
+{
+   string entries[];
+   if(!JsonExtractObjectArray(payloadJson, "legPrices", entries))
+      return 0;
+
+   int    gridId     = g_gridDeploys[gi].gridId;
+   int    gridLevels = g_gridDeploys[gi].gridLevels;
+   string symbolName = g_gridDeploys[gi].symbol;
+   bool   isBuySide  = g_gridDeploys[gi].directionBuy;
+   double outerSL    = g_gridDeploys[gi].outerSL;
+
+   if(g_gridDeploys[gi].isDormant)
+   {
+      // A parked grid has no per-level records yet -- its ladder is only a
+      // range until activation lays it out evenly. Nothing to move.
+      PrintFormat("BridgeEA: MODIFY_GRID legPrices skipped - grid %d is DORMANT (no legs placed yet)", gridId);
+      return 0;
+   }
+
+   MqlTick tick;
+   if(!SymbolInfoTick(symbolName, tick))
+   {
+      PrintFormat("BridgeEA: MODIFY_GRID legPrices skipped - no tick data for %s", symbolName);
+      return 0;
+   }
+   double point      = SymbolInfoDouble(symbolName, SYMBOL_POINT);
+   long   stopsLevel = SymbolInfoInteger(symbolName, SYMBOL_TRADE_STOPS_LEVEL);
+   double minDist    = (stopsLevel > 0 && point > 0) ? stopsLevel * point : 0;
+   int    digits     = (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS);
+
+   int done = 0;
+   for(int e = 0; e < ArraySize(entries); e++)
+   {
+      double levelValue, priceValue;
+      if(!JsonExtractNumber(entries[e], "level", levelValue) ||
+         !JsonExtractNumber(entries[e], "price", priceValue))
+      {
+         Print("BridgeEA: MODIFY_GRID legPrices entry missing level/price: ", entries[e]);
+         continue;
+      }
+      int level = (int)levelValue;
+      if(level < 0 || level >= gridLevels)
+      {
+         PrintFormat("BridgeEA: MODIFY_GRID re-price skipped - level %d is outside grid %d's %d level(s)",
+                     level, gridId, gridLevels);
+         continue;
+      }
+      double price = NormalizePrice(symbolName, priceValue);
+      if(price <= 0)
+      {
+         PrintFormat("BridgeEA: MODIFY_GRID re-price skipped - level %d price must be positive", level);
+         continue;
+      }
+
+      if(isBuySide ? (price <= outerSL + minDist) : (price >= outerSL - minDist))
+      {
+         PrintFormat("BridgeEA: MODIFY_GRID re-price skipped - level %d price %s is not on the entry side of the outer stop %s",
+                     level, DoubleToString(price, digits), DoubleToString(outerSL, digits));
+         continue;
+      }
+      if(isBuySide ? (price >= tick.ask - minDist) : (price <= tick.bid + minDist))
+      {
+         PrintFormat("BridgeEA: MODIFY_GRID re-price skipped - level %d price %s is across the market (a %s LIMIT must rest %s price)",
+                     level, DoubleToString(price, digits), isBuySide ? "BUY" : "SELL", isBuySide ? "below" : "above");
+         continue;
+      }
+
+      int li = FindGridLevel(gridId, level);
+      if(li < 0)
+      {
+         PrintFormat("BridgeEA: MODIFY_GRID re-price skipped - grid %d level %d is not tracked", gridId, level);
+         continue;
+      }
+
+      ulong ticket = FindGridPendingTicket(gridId, level);
+      bool resizing = false;
+      for(int r = 0; r < ArraySize(g_gridResizes); r++)
+      {
+         if(g_gridResizes[r].active && g_gridResizes[r].gridId == gridId && g_gridResizes[r].level == level)
+         {
+            resizing = true;
+            break;
+         }
+      }
+
+      if(ticket == 0 && !resizing)
+      {
+         // Filled (or exhausted): the entry already happened. Still update
+         // the record so a later re-arm at this level uses the new price --
+         // but only if the level is exhausted/idle, never under a live fill,
+         // where it would silently re-arm somewhere the trader didn't see.
+         if(!g_gridLevels[li].is_exhausted)
+         {
+            PrintFormat("BridgeEA: MODIFY_GRID re-price skipped - grid %d level %d has already filled", gridId, level);
+            continue;
+         }
+      }
+
+      // Record first (see header).
+      g_gridLevels[li].price_level = price;
+
+      if(ticket != 0 && !resizing)
+      {
+         if(!OrderSelect(ticket))
+         {
+            EALog(StringFormat("BridgeEA: MODIFY_GRID re-price - order #%I64u not selectable, err=%d", ticket, GetLastError()));
+            continue;
+         }
+         MqlTradeRequest req;
+         MqlTradeResult  res;
+         ZeroMemory(req);
+         ZeroMemory(res);
+         req.action     = TRADE_ACTION_MODIFY;
+         req.order      = ticket;
+         req.symbol     = symbolName;
+         req.price      = price;
+         req.sl         = OrderGetDouble(ORDER_SL);
+         req.tp         = OrderGetDouble(ORDER_TP);
+         req.type_time  = (ENUM_ORDER_TYPE_TIME)OrderGetInteger(ORDER_TYPE_TIME);
+         req.expiration = (datetime)OrderGetInteger(ORDER_TIME_EXPIRATION);
+         if(!OrderSendAsync(req, res))
+         {
+            EALog(StringFormat("BridgeEA: MODIFY_GRID re-price submit failed for #%I64u, err=%d retcode=%d",
+                                ticket, GetLastError(), res.retcode));
+            continue;
+         }
+      }
+      done++;
+   }
+
+   if(done > 0)
+   {
+      double lo, hi;
+      if(GridLadderBounds(gi, lo, hi))
+      {
+         g_gridDeploys[gi].cycleWidth    = MathAbs(hi - lo);
+         g_gridDeploys[gi].cycleSlOffset = isBuySide ? MathAbs(lo - outerSL) : MathAbs(outerSL - hi);
+      }
+   }
+   return done;
 }
 
 //+------------------------------------------------------------------+
@@ -2899,6 +3073,56 @@ bool GridLadderBounds(int gi, double &lo, double &hi)
       return true;
    }
    return false;
+}
+
+//+------------------------------------------------------------------+
+//| GridLadderBounds, but with any MODIFY_GRID `legPrices` entries     |
+//| substituted for the levels they name. Only resting levels can     |
+//| actually move (RepriceGridLegs skips filled ones), but using the   |
+//| requested price here is safe: a filled level's move is skipped, and |
+//| RepriceGridLegs re-checks every moved leg against the final stop. |
+//+------------------------------------------------------------------+
+bool GridLadderBoundsAfterMoves(int gi, const string &payloadJson, double &lo, double &hi)
+{
+   string entries[];
+   if(!JsonExtractObjectArray(payloadJson, "legPrices", entries) || ArraySize(entries) == 0)
+      return GridLadderBounds(gi, lo, hi);
+
+   int    gridId = g_gridDeploys[gi].gridId;
+   bool   found  = false;
+   for(int i = 0; i < ArraySize(g_gridLevels); i++)
+   {
+      if(!g_gridLevels[i].active || g_gridLevels[i].gridId != gridId)
+         continue;
+      double price = g_gridLevels[i].price_level;
+      bool   filled = (FindGridPendingTicket(gridId, g_gridLevels[i].level_id) == 0 && !g_gridLevels[i].is_exhausted);
+      if(!filled)
+      {
+         for(int e = 0; e < ArraySize(entries); e++)
+         {
+            double levelValue, priceValue;
+            if(JsonExtractNumber(entries[e], "level", levelValue) &&
+               JsonExtractNumber(entries[e], "price", priceValue) &&
+               (int)levelValue == g_gridLevels[i].level_id && priceValue > 0)
+            {
+               price = priceValue;
+               break;
+            }
+         }
+      }
+      if(!found)
+      {
+         lo = price;
+         hi = price;
+         found = true;
+         continue;
+      }
+      if(price < lo) lo = price;
+      if(price > hi) hi = price;
+   }
+   if(found)
+      return true;
+   return GridLadderBounds(gi, lo, hi);
 }
 
 //+------------------------------------------------------------------+

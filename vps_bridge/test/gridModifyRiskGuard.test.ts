@@ -132,4 +132,40 @@ describe("checkGridModifyRisk", () => {
     });
     expect(result.projectedRiskUsd).toBeCloseTo(40, 6);
   });
+
+  it("compares a re-spacing against the legs as they were, not against themselves", () => {
+    // Moving a resting BUY leg from 92 up to 99 (further from the stop at 90)
+    // raises risk. Comparing the post-move legs to themselves would call it
+    // "no increase" and let it through the cap.
+    const before = [open(100, 1), pending(92, 1)];
+    const after = [open(100, 1), pending(99, 1)];
+    const cap = config.risk.maxGridRiskPercent;
+    const balance = (19 / cap) * 100 - 1; // after-risk 19 lands just over the cap
+    const result = checkGridModifyRisk({
+      legs: after,
+      currentLegs: before,
+      currentOuterSL: 90,
+      newOuterSL: 90,
+      symbolMeta: meta,
+      accountBalance: balance,
+    });
+    expect(result.allowed).toBe(false);
+    expect(result.currentRiskUsd).toBeCloseTo(12, 6);
+    expect(result.projectedRiskUsd).toBeCloseTo(19, 6);
+  });
+
+  it("lets a re-spacing that moves legs toward the stop through even over the cap", () => {
+    const before = [open(100, 1), pending(99, 1)];
+    const after = [open(100, 1), pending(92, 1)];
+    const cap = config.risk.maxGridRiskPercent;
+    const result = checkGridModifyRisk({
+      legs: after,
+      currentLegs: before,
+      currentOuterSL: 90,
+      newOuterSL: 90,
+      symbolMeta: meta,
+      accountBalance: (12 / cap) * 100 - 1,
+    });
+    expect(result.allowed).toBe(true);
+  });
 });

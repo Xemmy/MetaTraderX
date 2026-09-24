@@ -14,6 +14,19 @@ class GridLegVolume {
   Map<String, Object?> toJson() => {'level': level, 'volume': volume};
 }
 
+/// One resting leg's requested new entry price -- see
+/// [ModifyGridPayload.legPrices]. Same [level] addressing as [GridLegVolume];
+/// unlike a resize, a re-price keeps the leg's ticket (the EA modifies the
+/// pending order in place).
+class GridLegPrice {
+  const GridLegPrice({required this.level, required this.price});
+
+  final int level;
+  final double price;
+
+  Map<String, Object?> toJson() => {'level': level, 'price': price};
+}
+
 /// Edits a live Strategy X grid in place (matches vps_bridge's MODIFY_GRID
 /// schema, src/schemas/modifyGrid.schema.ts): the shared outer stop loss,
 /// the tp1/tp2/tp3 bucket prices, and/or the volume of individual resting
@@ -43,9 +56,10 @@ class ModifyGridPayload {
     this.tp2,
     this.tp3,
     this.legVolumes,
+    this.legPrices,
   }) : assert(
-          outerSL != null || tp1 != null || tp2 != null || tp3 != null || legVolumes != null,
-          'MODIFY_GRID must change at least one of outerSL/tp1/tp2/tp3/legVolumes',
+          outerSL != null || tp1 != null || tp2 != null || tp3 != null || legVolumes != null || legPrices != null,
+          'MODIFY_GRID must change at least one of outerSL/tp1/tp2/tp3/legVolumes/legPrices',
         );
 
   final String orderId;
@@ -63,6 +77,11 @@ class ModifyGridPayload {
   /// trader changed no volumes, so the key is omitted from the wire.
   final List<GridLegVolume>? legVolumes;
 
+  /// Re-spacing: new entry prices for resting legs. Null when nothing moved.
+  /// An older EA build ignores this key, so the app treats a move as landed
+  /// only once BASKET_STATUS shows the order at its new price.
+  final List<GridLegPrice>? legPrices;
+
   Map<String, Object?> toJson() => {
         'orderId': orderId,
         if (outerSL != null) 'outerSL': outerSL,
@@ -71,5 +90,7 @@ class ModifyGridPayload {
         if (tp3 != null) 'tp3': tp3,
         if (legVolumes != null && legVolumes!.isNotEmpty)
           'legVolumes': legVolumes!.map((v) => v.toJson()).toList(),
+        if (legPrices != null && legPrices!.isNotEmpty)
+          'legPrices': legPrices!.map((v) => v.toJson()).toList(),
       };
 }

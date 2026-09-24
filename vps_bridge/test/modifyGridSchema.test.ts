@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { forwardedToEa } from "../src/relay";
 import { validateEnvelopeShape, validatePayloadForType } from "../src/schemas/validator";
 
 describe("MODIFY_GRID", () => {
+  it("is forwarded to the EA -- otherwise it would ACK green and never reach MT5", () => {
+    expect(forwardedToEa).toContain("MODIFY_GRID");
+  });
+
   it("accepts the signed envelope", () => {
     expect(
       validateEnvelopeShape({
@@ -34,6 +39,7 @@ describe("MODIFY_GRID", () => {
       { tp2: 1.22 },
       { tp3: 1.23 },
       { legVolumes: [{ level: 0, volume: 0.05 }] },
+      { legPrices: [{ level: 0, price: 1.195 }] },
     ]) {
       expect(validatePayloadForType("MODIFY_GRID", { orderId: "grid-1", ...change }).valid).toBe(true);
     }
@@ -100,5 +106,17 @@ describe("MODIFY_GRID", () => {
         legVolumes: [{ level: 2, volume: 0.15 }],
       }).valid,
     ).toBe(true);
+  });
+
+  it("validates legPrices (re-spacing) entries structurally", () => {
+    const ok = (legPrices: unknown) => validatePayloadForType("MODIFY_GRID", { orderId: "grid-1", legPrices }).valid;
+    expect(ok([{ level: 0, price: 1.195 }, { level: 1, price: 1.19 }])).toBe(true);
+    expect(ok([])).toBe(false);
+    expect(ok([{ level: 0 }])).toBe(false);
+    expect(ok([{ price: 1.19 }])).toBe(false);
+    expect(ok([{ level: 0, price: 0 }])).toBe(false);
+    expect(ok([{ level: 0, price: -1 }])).toBe(false);
+    expect(ok([{ level: 1000, price: 1.19 }])).toBe(false);
+    expect(ok([{ level: 0, price: 1.19, volume: 0.1 }])).toBe(false);
   });
 });

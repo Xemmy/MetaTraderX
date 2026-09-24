@@ -263,7 +263,7 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, 'Edit'));
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.widgetWithText(TextField, 'Grid-L1 @ 1.196 (lots)'), '0.25');
+    await tester.enterText(find.widgetWithText(TextField, 'Lots'), '0.25');
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Review'));
     await tester.pumpAndSettle();
@@ -298,6 +298,68 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Nothing to change'), findsOneWidget);
+    expect(fakeService.modifyGridCalls, isEmpty);
+  });
+
+  testWidgets('widening the spacing moves resting legs, anchored on the one nearest price', (tester) async {
+    // BUY grid, stop 1.1900 (fixture default), resting at 1.1960/1.1940:
+    // step 0.002. Widen 25% -> 0.0025, anchor 1.1960 stays, 1.1940 -> 1.1935.
+    await pump(
+      tester,
+      positions: const [],
+      pendingOrders: [
+        _pending(ticket: 2001, level: 1, price: 1.1960),
+        _pending(ticket: 2002, level: 2, price: 1.1940),
+      ],
+    );
+
+    await tester.tap(gridCardHeader());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Grid Controls'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Edit'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(ActionChip, 'Wider 25%'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Review'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Moves 1 resting leg(s)'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+    await tester.pumpAndSettle();
+
+    final call = fakeService.modifyGridCalls.single;
+    expect(call['orderId'], 'grid-1');
+    final moved = call['legPrices']! as List;
+    expect(moved, hasLength(1));
+    expect((moved.single as Map)['level'], 2);
+    expect((moved.single as Map)['price'] as double, closeTo(1.1935, 1e-9));
+  });
+
+  testWidgets('a leg moved past the stop is refused locally', (tester) async {
+    await pump(
+      tester,
+      positions: const [],
+      pendingOrders: [
+        _pending(ticket: 2001, level: 1, price: 1.1960),
+        _pending(ticket: 2002, level: 2, price: 1.1940),
+      ],
+    );
+
+    await tester.tap(gridCardHeader());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Grid Controls'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Edit'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.widgetWithText(TextField, 'Step between legs'), '0.02');
+    await tester.tap(find.widgetWithText(FilledButton, 'Set'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Review'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('past the stop'), findsOneWidget);
     expect(fakeService.modifyGridCalls, isEmpty);
   });
 }

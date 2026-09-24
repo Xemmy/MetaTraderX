@@ -485,7 +485,7 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   remains something only an explicit `MODIFY_GRID`/`MODIFY_SL_TP` can do.
   Scoped strictly to the one named grid; `orderId` unknown to
   this EA's registry is rejected, same as `SET_RUNNER_ISOLATION`.
-- `MODIFY_GRID` — `{ orderId, outerSL?, tp1?, tp2?, tp3?, legVolumes? }`. Edits a **live** grid in
+- `MODIFY_GRID` — `{ orderId, outerSL?, tp1?, tp2?, tp3?, legVolumes?, legPrices? }`. Edits a **live** grid in
   place: the shared outer stop, the three TP bucket prices, and the size of individual resting
   legs. At least one of those must be present. Before this existed, a grid's stop was fixed at
   deploy — the only way to change it was `CANCEL_PENDINGS` plus a fresh `DEPLOY_STRATEGY_X`.
@@ -528,6 +528,17 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   the grid's own `gridLevels` is skipped. If a re-place is refused the ladder is one leg short
   until a re-arm or redeploy — logged loudly, with `g_gridLevels[].lots` deliberately left at the
   old value so a later re-arm restores the intended size.
+
+  `legPrices` (`[{ level, price }]`) re-spaces the grid: it moves individual **resting** legs to
+  new entry prices (`RepriceGridLegs`). Unlike a resize this is an in-place
+  `TRADE_ACTION_MODIFY`, so the ticket is kept. Each level is checked on its own and skipped with a
+  log line if it would sit on the wrong side of the outer stop, across the market (legs are always
+  LIMIT orders), or inside the broker's stops level; filled legs are skipped. `g_gridLevels[].price_level`
+  is updated first so re-arms and queued resizes re-place at the new price, and
+  `cycleWidth`/`cycleSlOffset` are recomputed so a Scalp Grid recycle keeps the new overall width
+  (the recycle re-spaces evenly, so uneven custom spacing lasts for the current cycle). A dormant
+  grid has no legs yet and ignores `legPrices`. The bridge re-checks combined risk against the
+  moved legs before forwarding.
 
   Rejected when the grid is unknown to this EA's registry — normally restored from the grid-state
   snapshot on the next `OnInit` after an EA restart (see "Grid State Persistence" below), so this

@@ -14,10 +14,20 @@ import 'edit_sheet_row.dart';
 /// What [ModifyGridSheet] hands back: the payload to send, plus the
 /// sentence the confirm dialog shows. The text is built in the sheet
 /// because that is where the live projection lives.
+/// A price or price distance as an editable string: six decimals (enough for
+/// any FX/metal/index quote -- the EA re-normalizes to the symbol's digits)
+/// with trailing zeros dropped, so 1.1935 reads as 1.1935, not 1.194.
+String _fmt(double value) {
+  final fixed = value.toStringAsFixed(6);
+  final trimmed = fixed.replaceFirst(RegExp(r'0+$'), '');
+  return trimmed.endsWith('.') ? trimmed.substring(0, trimmed.length - 1) : trimmed;
+}
+
 typedef ModifyGridResult = ({ModifyGridPayload payload, String confirmationText});
 
 /// Bottom sheet for Grid Controls' "Edit grid": the shared outer stop, the
-/// TP1/TP2/TP3 bucket prices, and the size of each resting leg.
+/// TP1/TP2/TP3 bucket prices, the spacing between resting legs, and the size
+/// of each resting leg.
 ///
 /// Deliberately not [ModifySlTpSheet]. That sheet's Price/Pips model
 /// assumes a per-position entry to measure a distance from, and its
@@ -65,6 +75,19 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
     for (final leg in widget.restingLegs) leg.ticket: TextEditingController(text: leg.volume.toString()),
   };
 
+  /// One entry-price field per resting leg, prefilled with its current
+  /// price. The spacing control below rewrites these; they can also be
+  /// edited one by one for an uneven ladder.
+  late final Map<int, TextEditingController> _priceControllers = {
+    for (final leg in widget.restingLegs) leg.ticket: TextEditingController(text: _fmt(leg.price)),
+  };
+
+  /// Distance between neighbouring resting legs. Prefilled with the ladder's
+  /// current average step so "widen by 25%" starts from what is on the book.
+  late final TextEditingController _spacingController = TextEditingController(
+    text: _currentStep() == null ? '' : _fmt(_currentStep()!),
+  );
+
   String? _error;
 
   /// Captured in [initState] rather than read in [dispose]: `ref` is not
@@ -80,6 +103,9 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
     // Scale In sheet uses.
     _slController.addListener(() => setState(() {}));
     for (final controller in _volumeControllers.values) {
+      controller.addListener(() => setState(() {}));
+    }
+    for (final controller in _priceControllers.values) {
       controller.addListener(() => setState(() {}));
     }
     // The grid's symbol may not be the EA's attached chart symbol, so ask it
@@ -101,6 +127,10 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
     for (final controller in _volumeControllers.values) {
       controller.dispose();
     }
+    for (final controller in _priceControllers.values) {
+      controller.dispose();
+    }
+    _spacingController.dispose();
     _notifier?.unwatchSymbol(widget.symbol);
     super.dispose();
   }
@@ -124,8 +154,50 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
         if (position.openPrice != null && position.volume != null)
           GridLegRisk(isOpen: true, entryPrice: position.openPrice!, volume: position.volume!),
       for (final leg in widget.restingLegs)
-        GridLegRisk(isOpen: false, entryPrice: leg.price, volume: _volumeFor(leg)),
+        GridLegRisk(isOpen: false, entryPrice: _priceFor(leg), volume: _volumeFor(leg)),
     ];
+  }
+
+  double _priceFor(PendingOrder leg) =>
+      double.tryParse(_priceControllers[leg.ticket]?.text.trim() ?? '') ?? leg.price;
+
+  /// Resting legs ordered from the one nearest the market outward -- the
+  /// highest BUY limit first, the lowest SELL limit first. The nearest leg is
+  /// the spacing anchor: it stays put and the rest fan out behind it.
+  List<PendingOrder> _legsNearestFirst() {
+    final legs = [...widget.restingLegs];
+    final sell = _direction == OrderSide.sell;
+    legs.sort((a, b) => sell ? a.price.compareTo(b.price) : b.price.compareTo(a.price));
+    return legs;
+  }
+
+  /// Average gap between neighbouring resting legs, or null with fewer than two.
+  double? _currentStep() {
+    final legs = _legsNearestFirst();
+    if (legs.length < 2) return null;
+    return (legs.first.price - legs.last.price).abs() / (legs.length - 1);
+  }
+
+  /// Rewrites every resting leg's price field so they sit [step] apart,
+  /// anchored on the leg nearest the market.
+  void _applySpacing(double step) {
+    final legs = _legsNearestFirst();
+    if (legs.length < 2 || step <= 0) return;
+    final sign = _direction == OrderSide.sell ? 1 : -1;
+    final anchor = legs.first.price;
+    setState(() {
+      _spacingController.text = _fmt(step);
+      for (var i = 0; i < legs.length; i++) {
+        _priceControllers[legs[i].ticket]?.text = _fmt(anchor + sign * step * i);
+      }
+      _error = null;
+    });
+  }
+
+  void _scaleSpacing(double factor) {
+    final step = double.tryParse(_spacingController.text.trim()) ?? _currentStep();
+    if (step == null) return;
+    _applySpacing(step * factor);
   }
 
   double _volumeFor(PendingOrder leg) =>
@@ -136,7 +208,7 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
     final prices = <double>[
       for (final position in widget.positions)
         if (position.openPrice != null) position.openPrice!,
-      for (final leg in widget.restingLegs) leg.price,
+      for (final leg in widget.restingLegs) _priceFor(leg),
     ];
     if (prices.isEmpty) return null;
     var lo = prices.first;
@@ -200,30 +272,92 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
                   Expanded(child: _tpField(_tp3Controller, 'TP3')),
                 ],
               ),
-              if (widget.restingLegs.isNotEmpty) ...[
+              if (widget.restingLegs.length >= 2) ...[
                 const SizedBox(height: 16),
-                Text('Resting leg sizes', style: theme.textTheme.labelMedium),
+                Text('Spacing', style: theme.textTheme.labelMedium),
                 const SizedBox(height: 4),
                 Text(
-                  'Changing a size cancels that leg and places a replacement at the same price, so it '
-                  'gets a new ticket. Leave a field as-is to keep the leg untouched.',
+                  'Distance between resting legs. The leg nearest the market stays put and the rest '
+                  'move to match. Filled legs never move.',
                   style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
                 ),
-                for (final leg in widget.restingLegs)
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _spacingController,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'Step between legs', isDense: true),
+                        onSubmitted: (text) {
+                          final step = double.tryParse(text.trim());
+                          if (step != null) _applySpacing(step);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      onPressed: () {
+                        final step = double.tryParse(_spacingController.text.trim());
+                        if (step != null) _applySpacing(step);
+                      },
+                      child: const Text('Set'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final (label, factor) in const [
+                      ('Tighter 25%', 0.75),
+                      ('Tighter 10%', 0.9),
+                      ('Wider 10%', 1.1),
+                      ('Wider 25%', 1.25),
+                    ])
+                      ActionChip(label: Text(label), onPressed: () => _scaleSpacing(factor)),
+                  ],
+                ),
+              ],
+              if (widget.restingLegs.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text('Resting legs', style: theme.textTheme.labelMedium),
+                const SizedBox(height: 4),
+                Text(
+                  'A new price moves the order in place. A new size cancels the leg and re-places it, so '
+                  'it gets a new ticket. Leave a field as-is to keep it.',
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+                ),
+                for (final leg in _legsNearestFirst())
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: TextField(
-                      controller: _volumeControllers[leg.ticket],
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      // A leg with no decoded level can't be addressed by
-                      // MODIFY_GRID's legVolumes, so don't offer to resize it.
-                      enabled: leg.level != null,
-                      decoration: InputDecoration(
-                        labelText: leg.level != null
-                            ? '${leg.tranche} @ ${leg.price} (lots)'
-                            : '${leg.tranche} @ ${leg.price} - not resizable',
-                        isDense: true,
-                      ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _priceControllers[leg.ticket],
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            // A leg with no decoded level can't be addressed
+                            // by MODIFY_GRID, so neither field is editable.
+                            enabled: leg.level != null,
+                            decoration: InputDecoration(
+                              labelText: leg.level != null ? '${leg.tranche} price' : '${leg.tranche} - not editable',
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 96,
+                          child: TextField(
+                            controller: _volumeControllers[leg.ticket],
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            enabled: leg.level != null,
+                            decoration: const InputDecoration(labelText: 'Lots', isDense: true),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
               ],
@@ -329,9 +463,12 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
       // Same invariant the EA re-checks: one stop shared by the whole ladder
       // can only be valid on one side of it, so it must clear every leg, not
       // just the nearest.
+      // Skipped when the stop itself is unchanged: then it's a moved LEG that
+      // crossed it, and the per-leg check below names that leg instead.
       final bounds = _ladderBounds();
       final direction = _direction;
-      if (bounds != null && direction != null) {
+      final unchanged = widget.currentOuterSl != null && outerSl == widget.currentOuterSl;
+      if (!unchanged && bounds != null && direction != null) {
         final problem = validateGridOuterStopLoss(
           direction: direction,
           outerStopLoss: outerSl,
@@ -381,8 +518,33 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
       legVolumes.add(GridLegVolume(level: level, volume: value));
     }
 
-    if (outerSl == null && tps.every((tp) => tp == null) && legVolumes.isEmpty) {
-      setState(() => _error = 'Nothing to change -- edit the stop, a take profit, or a leg size');
+    // The stop every leg must stay beyond: the new one if edited, else current.
+    final effectiveSl = outerSl ?? widget.currentOuterSl;
+    final sell = _direction == OrderSide.sell;
+    final legPrices = <GridLegPrice>[];
+    for (final leg in widget.restingLegs) {
+      final level = leg.level;
+      if (level == null) continue;
+      final text = _priceControllers[leg.ticket]?.text.trim() ?? '';
+      if (text.isEmpty) continue;
+      final value = double.tryParse(text);
+      if (value == null || value <= 0) {
+        setState(() => _error = 'Leg prices must be positive');
+        return;
+      }
+      if (_fmt(value) == _fmt(leg.price)) {
+        continue; // untouched
+      }
+      if (effectiveSl != null && (sell ? value >= effectiveSl : value <= effectiveSl)) {
+        setState(() => _error = '${leg.tranche} at ${_fmt(value)} would be past the stop '
+            '(${_fmt(effectiveSl)}) -- widen the stop first or tighten the spacing');
+        return;
+      }
+      legPrices.add(GridLegPrice(level: level, price: value));
+    }
+
+    if (outerSl == null && tps.every((tp) => tp == null) && legVolumes.isEmpty && legPrices.isEmpty) {
+      setState(() => _error = 'Nothing to change -- edit the stop, a take profit, the spacing or a leg');
       return;
     }
 
@@ -393,11 +555,14 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
       tp2: tps[1],
       tp3: tps[2],
       legVolumes: legVolumes.isEmpty ? null : legVolumes,
+      legPrices: legPrices.isEmpty ? null : legPrices,
     );
-    Navigator.of(context).pop((payload: payload, confirmationText: _confirmationText(outerSl, projection)));
+    Navigator.of(context).pop(
+      (payload: payload, confirmationText: _confirmationText(outerSl, projection, legPrices.length)),
+    );
   }
 
-  String _confirmationText(double? outerSl, GridModifyProjection projection) {
+  String _confirmationText(double? outerSl, GridModifyProjection projection, int movedLegs) {
     final buffer = StringBuffer();
     if (outerSl != null && widget.positions.isNotEmpty) {
       final total = widget.positions.length + widget.restingLegs.length;
@@ -409,6 +574,9 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
       buffer.write('Moves this grid\'s shared stop to $outerSl.');
     } else {
       buffer.write('Applies the requested changes to this grid.');
+    }
+    if (movedLegs > 0) {
+      buffer.write(' Moves $movedLegs resting leg(s) to new prices; filled legs stay where they are.');
     }
     if (projection.projectedRiskUsd > 0) {
       buffer.write(

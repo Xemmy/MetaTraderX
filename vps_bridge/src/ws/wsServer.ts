@@ -892,10 +892,15 @@ export class WsRelayServer {
    * into a move, where widening the stop re-prices the fills as well as the
    * rest of the ladder.
    *
-   * `legVolumes` overrides are applied here rather than in the guard, so the
-   * guard only ever sees final post-modify volumes.
+   * `legVolumes`/`legPrices` overrides are applied here rather than in the
+   * guard, so the guard only ever sees final post-modify legs. Pass
+   * `applyOverrides: false` for the as-is legs the guard compares against.
    */
-  private collectGridLegs(accountId: string | undefined, payload: ModifyGridPayload): GridLeg[] {
+  private collectGridLegs(
+    accountId: string | undefined,
+    payload: ModifyGridPayload,
+    applyOverrides = true,
+  ): GridLeg[] {
     if (!accountId) return [];
     const legs: GridLeg[] = [];
 
@@ -909,16 +914,24 @@ export class WsRelayServer {
     }
 
     const volumeByLevel = new Map<number, number>();
-    for (const override of payload.legVolumes ?? []) {
-      volumeByLevel.set(override.level, override.volume);
+    const priceByLevel = new Map<number, number>();
+    if (applyOverrides) {
+      for (const override of payload.legVolumes ?? []) {
+        volumeByLevel.set(override.level, override.volume);
+      }
+      for (const override of payload.legPrices ?? []) {
+        priceByLevel.set(override.level, override.price);
+      }
     }
 
     for (const raw of this.lastPendingOrdersByAccount.get(accountId) ?? []) {
       const order = asRecord(raw);
       if (!order || order.orderId !== payload.orderId) continue;
       if (typeof order.price !== "number" || typeof order.volume !== "number") continue;
-      const overridden = typeof order.level === "number" ? volumeByLevel.get(order.level) : undefined;
-      legs.push({ kind: "PENDING", entryPrice: order.price, volume: overridden ?? order.volume });
+      const level = typeof order.level === "number" ? order.level : undefined;
+      const volume = level !== undefined ? volumeByLevel.get(level) : undefined;
+      const price = level !== undefined ? priceByLevel.get(level) : undefined;
+      legs.push({ kind: "PENDING", entryPrice: price ?? order.price, volume: volume ?? order.volume });
     }
 
     return legs;
@@ -1417,16 +1430,22 @@ export class WsRelayServer {
     if (type === "MODIFY_GRID") {
       const modifyPayload = envelope.payload as ModifyGridPayload;
 
-      // Only a stop change can move the risk figure -- re-pricing a TP
-      // bucket cannot make a loss larger, and a leg resize is already
-      // folded into the leg volumes below. So a payload with no `outerSL`
-      // skips the guard entirely rather than paying for a full leg sweep.
-      if (typeof modifyPayload.outerSL === "number") {
+      // Only a stop change or a leg re-price can move the risk figure --
+      // re-pricing a TP bucket cannot make a loss larger, and a leg resize
+      // is folded into the leg volumes below. Anything else skips the guard
+      // rather than paying for a full leg sweep.
+      const currentOuterSL = this.currentGridOuterSl(guardAccountId, modifyPayload.orderId);
+      const newOuterSL = modifyPayload.outerSL ?? currentOuterSL;
+      if (
+        typeof newOuterSL === "number" &&
+        (typeof modifyPayload.outerSL === "number" || (modifyPayload.legPrices?.length ?? 0) > 0)
+      ) {
         const legs = this.collectGridLegs(guardAccountId, modifyPayload);
         const riskCheck = checkGridModifyRisk({
           legs,
-          currentOuterSL: this.currentGridOuterSl(guardAccountId, modifyPayload.orderId),
-          newOuterSL: modifyPayload.outerSL,
+          currentLegs: this.collectGridLegs(guardAccountId, modifyPayload, false),
+          currentOuterSL,
+          newOuterSL,
           symbolMeta: this.gridSymbolMeta(guardAccountId, modifyPayload.orderId),
           accountBalance,
         });
