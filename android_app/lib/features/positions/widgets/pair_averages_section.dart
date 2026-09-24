@@ -48,9 +48,16 @@ class PairAveragesSection extends StatelessWidget {
     this.symbolCommandable,
     this.onModifyTpLadder,
     this.tpLadderStatusFor,
+    this.initiallyExpanded = false,
   });
 
   final List<BasketPosition> positions;
+
+  /// Whether each symbol starts showing its full detail (average, stops,
+  /// risk, distance, breakeven controls) instead of its one-line summary.
+  /// The Positions tab keeps this false so the section stays a few slim
+  /// lines; tap a line to open it.
+  final bool initiallyExpanded;
 
   /// Names whose positions these are. Managed and hand-opened are rendered as
   /// separate sections rather than pooled, matching the split the rest of the
@@ -187,8 +194,9 @@ class PairAveragesSection extends StatelessWidget {
     final theme = Theme.of(context);
     final tokens = context.tokens;
     return Card(
+      margin: const EdgeInsets.symmetric(vertical: 2),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -230,9 +238,16 @@ class PairAveragesSection extends StatelessWidget {
                 ),
               ],
             ),
-            AppSpacing.gapSm,
+            AppSpacing.gapXs,
             for (final symbol in symbols) ...[
-              _SymbolBlock(
+              _CollapsibleSymbol(
+                key: ValueKey('pair-$symbol'),
+                initiallyExpanded: initiallyExpanded,
+                sides: bySymbol[symbol]!,
+                currency: currency,
+                closeArmed: symbolBreakevenCloseStatus?.call(symbol) != null,
+                lockArmed: symbolBreakevenLockStatus?.call(symbol) != null,
+                detail: _SymbolBlock(
                 currency: currency,
                 symbol: symbol,
                 sides: bySymbol[symbol]!,
@@ -258,12 +273,173 @@ class PairAveragesSection extends StatelessWidget {
                 onQuickAddAlert: onQuickAddAlert,
                 onModifyTpLadder: onModifyTpLadder,
                 tpLadderStatusFor: tpLadderStatusFor,
+                ),
               ),
-              if (symbol != symbols.last) AppSpacing.gapMd,
+              if (symbol != symbols.last) const SizedBox(height: 4),
             ],
             AppSpacing.gapXs,
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// One symbol in [PairAveragesSection]: a single slim line per side
+/// (side, lots, average entry, net P/L, armed-rule marks) that expands to the
+/// full [_SymbolBlock] on tap.
+///
+/// The expanded view deliberately does not repeat the summary line -- the
+/// detail block's own side header carries the same facts, and showing both
+/// would print every figure twice.
+class _CollapsibleSymbol extends StatefulWidget {
+  const _CollapsibleSymbol({
+    super.key,
+    required this.initiallyExpanded,
+    required this.sides,
+    required this.currency,
+    required this.closeArmed,
+    required this.lockArmed,
+    required this.detail,
+  });
+
+  final bool initiallyExpanded;
+  final List<PositionSideAverage> sides;
+  final String? currency;
+  final bool closeArmed;
+  final bool lockArmed;
+  final Widget detail;
+
+  @override
+  State<_CollapsibleSymbol> createState() => _CollapsibleSymbolState();
+}
+
+class _CollapsibleSymbolState extends State<_CollapsibleSymbol> {
+  late bool _expanded = widget.initiallyExpanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    if (_expanded) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(
+            alignment: Alignment.centerRight,
+            child: IconButton(
+              icon: const Icon(Icons.expand_less),
+              iconSize: 18,
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 24),
+              tooltip: 'Show less',
+              color: tokens.textSecondary,
+              onPressed: () => setState(() => _expanded = false),
+            ),
+          ),
+          widget.detail,
+        ],
+      );
+    }
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppRadius.sm),
+      onTap: () => setState(() => _expanded = true),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: tokens.surface,
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          border: Border.all(color: tokens.border, width: AppStroke.hairline),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final side in widget.sides) _SlimSideLine(side: side, currency: widget.currency),
+                ],
+              ),
+            ),
+            if (widget.closeArmed)
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Tooltip(
+                  message: 'Close at profit is armed',
+                  child: Icon(Icons.shield, size: 13, color: tokens.positive),
+                ),
+              ),
+            if (widget.lockArmed)
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Tooltip(
+                  message: 'Move SL to breakeven is armed',
+                  child: Icon(Icons.vertical_align_center, size: 13, color: tokens.positive),
+                ),
+              ),
+            Icon(Icons.expand_more, size: 18, color: tokens.textSecondary),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// `BUY  XAUUSD  0.30 lots · avg 4292.19          +12.40`, one line, with
+/// the text ellipsizing and the P/L shrinking before anything wraps.
+class _SlimSideLine extends StatelessWidget {
+  const _SlimSideLine({required this.side, required this.currency});
+
+  final PositionSideAverage side;
+  final String? currency;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = context.tokens;
+    final isBuy = side.direction == OrderSide.buy;
+    final sideColor = isBuy ? tokens.positive : tokens.negative;
+    final net = side.netPnl;
+    return SizedBox(
+      height: 22,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 30,
+            child: Text(
+              isBuy ? 'BUY' : 'SELL',
+              style: theme.textTheme.labelSmall?.copyWith(color: sideColor, fontWeight: FontWeight.w800, fontSize: 10),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              '${side.symbol}   ${side.totalVolume.toStringAsFixed(2)} lots · avg '
+              '${formatQuoteDistance(side.weightedAverageEntry)}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w600,
+                fontFeatures: AppTypography.numericFeatures,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 110),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                '${net > 0 ? '+' : ''}${formatMoney(net, currency)}',
+                maxLines: 1,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: tokens.pnl(net),
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: AppTypography.numericFeatures,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1572,28 +1748,16 @@ class _ArmLostNotice extends StatelessWidget {
   }
 }
 
-/// Opens [SymbolBreakevenCloseControl] in a bottom sheet -- the same "Close
-/// at profit" switch+target editor [PairAveragesSection] renders inline,
-/// reused from [PositionCard]'s per-position button so both entry points
-/// share one control instead of two copies of its state/validation.
-Future<void> showSymbolBreakevenCloseSheet(
+/// Shows [control] in a bottom sheet under [title] -- the shell both
+/// per-position breakeven sheets (Close at profit, Move SL to breakeven)
+/// share. [control] is a builder, not a widget, so the caller can rebuild it
+/// from live state: the arm status arrives on the next BASKET_STATUS after
+/// the switch is flipped, and a snapshot taken at open time would never show
+/// it.
+Future<void> showBreakevenControlSheet(
   BuildContext context, {
-  required String symbol,
-  required bool enabled,
-  bool outOfScope = false,
-  required SymbolBreakevenCloseStatus? status,
-  required bool intendedArmed,
-  required double netPnl,
-  double? previewBuffer,
-  EaSymbolBreakevenDefaults? symbolBreakevenDefaults,
-  required void Function(
-    bool armed, {
-    double? targetProfitMoney,
-    double? flatFloor,
-    double? spreadMult,
-    double? pctOfPrice,
-  })
-  onSetArmed,
+  required String title,
+  required WidgetBuilder control,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -1605,55 +1769,8 @@ Future<void> showSymbolBreakevenCloseSheet(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Close $symbol at profit', style: Theme.of(sheetContext).textTheme.titleMedium),
-            SymbolBreakevenCloseControl(
-              symbol: symbol,
-              enabled: enabled,
-              outOfScope: outOfScope,
-              status: status,
-              intendedArmed: intendedArmed,
-              netPnl: netPnl,
-              previewBuffer: previewBuffer,
-              symbolBreakevenDefaults: symbolBreakevenDefaults,
-              onSetArmed: onSetArmed,
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
-/// Opens [SymbolBreakevenLockControl] in a bottom sheet -- the "Move SL to
-/// breakeven" equivalent of [showSymbolBreakevenCloseSheet].
-Future<void> showSymbolBreakevenLockSheet(
-  BuildContext context, {
-  required String symbol,
-  required bool enabled,
-  bool outOfScope = false,
-  required SymbolBreakevenLockStatus? status,
-  required bool intendedArmed,
-  required void Function(bool armed, {double? thresholdMoney}) onSetArmed,
-}) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    builder: (sheetContext) => Padding(
-      padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(sheetContext).viewInsets.bottom + 16),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Move $symbol SL to breakeven', style: Theme.of(sheetContext).textTheme.titleMedium),
-            SymbolBreakevenLockControl(
-              symbol: symbol,
-              enabled: enabled,
-              outOfScope: outOfScope,
-              status: status,
-              intendedArmed: intendedArmed,
-              onSetArmed: onSetArmed,
-            ),
+            Text(title, style: Theme.of(sheetContext).textTheme.titleMedium),
+            Builder(builder: control),
           ],
         ),
       ),

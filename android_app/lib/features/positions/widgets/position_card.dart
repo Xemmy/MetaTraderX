@@ -1,24 +1,30 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/models/basket_status.dart';
+import '../../../core/models/execute_order.dart';
 import '../../../core/models/symbol_info.dart';
+import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
-import '../../../core/utils/price_format.dart';
-import 'position_group_card.dart' show PnlBadge;
 
-/// Compact single-position card: a `Symbol · Lots` title with a P/L badge,
-/// chart and info affordances, a 3-column Avg Entry / SL / TP row (each stop
-/// priced in account currency), and a 2x2 quick-action grid (Close at
-/// Profit, Lock SL @ BE, Advanced, New Tranche).
+/// Slim single-position card, built to stay short however large the numbers
+/// get:
+///
+///  1. `Symbol · Lots` title, a P/L pill, chart and info icons.
+///  2. One muted meta line: side, tranche, ticket, swap, commission.
+///  3. A 4-cell Entry / Now / SL / TP strip, with the money each stop is
+///     worth under SL and TP. Every value scales down to fit its cell rather
+///     than wrapping, so a 6-digit index price or a 5-figure P/L never
+///     pushes the card taller.
+///  4. One row of compact actions: Close at Profit, Lock SL @ BE, Advanced,
+///     New Tranche.
 ///
 /// Presentational only -- every action is an optional callback the caller
-/// wires to whatever already handles it elsewhere (the symbol-scoped
-/// breakeven sheets, the existing Modify SL/TP sheet, Scale In). A null
-/// callback renders its button disabled with [disabledReason] as its
-/// tooltip, rather than hiding it -- same convention
-/// `UnmanagedPositionCard`'s "Rescue N/A" already uses, so a position this
-/// build can't act on right now still shows what WOULD be available.
+/// wires to whatever already handles it (the symbol-scoped breakeven sheets,
+/// the Modify SL/TP sheet, Scale In). A null callback renders its action
+/// disabled with its reason as the tooltip rather than hiding it -- the same
+/// convention `UnmanagedPositionCard`'s "Rescue N/A" uses, so a position that
+/// can't be acted on right now still shows what would be available.
 class PositionCard extends StatelessWidget {
   const PositionCard({
     super.key,
@@ -26,6 +32,7 @@ class PositionCard extends StatelessWidget {
     required this.pnl,
     this.symbolInfo,
     this.currency,
+    this.metaPrefix,
     this.infoChips = const [],
     this.onOpenChart,
     this.onCloseAtProfit,
@@ -40,19 +47,21 @@ class PositionCard extends StatelessWidget {
 
   final BasketPosition position;
 
-  /// The P/L figure to badge -- callers pass this rather than the card
-  /// deriving it, since managed and unmanaged cards use slightly different
-  /// conventions (floating-only vs. floating + swap + commission).
+  /// The P/L figure to show -- callers pass it rather than the card deriving
+  /// it, since managed and unmanaged cards use different conventions
+  /// (floating-only vs. floating + swap + commission).
   final double pnl;
 
-  /// Tick meta for this position's symbol, needed to turn its SL/TP price
-  /// into a money distance. Null omits the $ figures under SL/TP -- same
-  /// "waiting for price data" convention `PairAveragesSection` uses.
+  /// Tick meta for this position's symbol, needed to turn SL/TP into money.
+  /// Null omits the money figures rather than guessing them.
   final SymbolInfo? symbolInfo;
   final String? currency;
 
-  /// Secondary facts (ticket, current price, swap, commission, ...) shown in
-  /// the info bottom sheet rather than always on the card face.
+  /// Optional leading label for the meta line (a tranche name such as
+  /// "Grid-L2"), shown before the ticket.
+  final String? metaPrefix;
+
+  /// Extra facts for the info sheet.
   final List<Widget> infoChips;
   final VoidCallback? onOpenChart;
 
@@ -69,94 +78,80 @@ class PositionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = context.tokens;
-    final pnlColor = tokens.pnl(pnl);
     final lots = position.volume;
+    final muted = theme.textTheme.bodySmall?.copyWith(color: tokens.textSecondary, fontSize: 11);
+    final direction = position.direction;
+
+    final meta = [
+      if (direction != null) direction == OrderSide.buy ? 'BUY' : 'SELL',
+      if (metaPrefix != null && metaPrefix!.isNotEmpty) metaPrefix!,
+      '#${position.ticket}',
+      'swap ${position.swap.toStringAsFixed(2)}',
+      'comm ${position.commission.toStringAsFixed(2)}',
+    ].join(' · ');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
         Row(
           children: [
             Expanded(
               child: Text(
-                [
-                  position.symbol,
-                  if (lots != null) '${lots.toStringAsFixed(2)} Lots',
-                ].join(' · '),
-                style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+                [position.symbol, if (lots != null) '${lots.toStringAsFixed(2)} Lots'].join(' · '),
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
             const SizedBox(width: 6),
-            PnlBadge(value: pnl, color: pnlColor),
-            if (onOpenChart != null)
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                iconSize: 18,
-                icon: const Icon(Icons.show_chart),
-                tooltip: 'Chart',
-                onPressed: onOpenChart,
-              ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              iconSize: 18,
-              icon: const Icon(Icons.info_outline),
-              tooltip: 'Details',
-              onPressed: () => _showInfoSheet(context),
-            ),
+            _PnlPill(value: pnl, currency: currency),
+            if (onOpenChart != null) _TinyIcon(icon: Icons.show_chart, tooltip: 'Chart', onPressed: onOpenChart),
+            _TinyIcon(icon: Icons.info_outline, tooltip: 'Details', onPressed: () => _showInfoSheet(context)),
           ],
         ),
+        Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
         const SizedBox(height: 6),
-        _StatRow(
+        _StatStrip(
+          digits: symbolInfo?.digits,
           currency: currency,
           entry: position.openPrice,
+          current: position.currentPrice,
           sl: position.sl,
           tp: position.tp,
           volume: position.volume,
           tickValue: symbolInfo?.tickValue,
           tickSize: symbolInfo?.tickSize,
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         Row(
           children: [
-            Expanded(
-              child: _ActionButton(
-                icon: Icons.shield_outlined,
-                label: 'Close at Profit',
-                onPressed: onCloseAtProfit,
-                disabledReason: closeAtProfitDisabledReason,
-              ),
+            _MiniAction(
+              icon: Icons.shield_outlined,
+              label: 'Close at Profit',
+              onPressed: onCloseAtProfit,
+              disabledReason: closeAtProfitDisabledReason,
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _ActionButton(
-                icon: Icons.balance,
-                label: 'Lock SL @ BE',
-                onPressed: onLockSlBe,
-                disabledReason: lockSlBeDisabledReason,
-              ),
+            const SizedBox(width: 4),
+            _MiniAction(
+              icon: Icons.balance,
+              label: 'Lock SL @ BE',
+              onPressed: onLockSlBe,
+              disabledReason: lockSlBeDisabledReason,
             ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: _ActionButton(
-                icon: Icons.tune,
-                label: 'Advanced',
-                onPressed: onAdvanced,
-                disabledReason: advancedDisabledReason,
-              ),
+            const SizedBox(width: 4),
+            _MiniAction(
+              icon: Icons.tune,
+              label: 'Advanced',
+              onPressed: onAdvanced,
+              disabledReason: advancedDisabledReason,
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _ActionButton(
-                icon: Icons.add_circle_outline,
-                label: 'New Tranche',
-                onPressed: onNewTranche,
-                disabledReason: newTrancheDisabledReason,
-              ),
+            const SizedBox(width: 4),
+            _MiniAction(
+              icon: Icons.add_circle_outline,
+              label: 'New Tranche',
+              onPressed: onNewTranche,
+              disabledReason: newTrancheDisabledReason,
             ),
           ],
         ),
@@ -168,32 +163,97 @@ class PositionCard extends StatelessWidget {
     final theme = Theme.of(context);
     return showModalBottomSheet<void>(
       context: context,
-      builder: (sheetContext) => Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('${position.symbol} · #${position.ticket}', style: theme.textTheme.titleSmall),
-            const SizedBox(height: 10),
-            if (infoChips.isEmpty)
-              Text('No further details reported.', style: theme.textTheme.bodySmall)
-            else
-              Wrap(spacing: 6, runSpacing: 6, children: infoChips),
-          ],
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${position.symbol} · ticket ${position.ticket}', style: theme.textTheme.titleSmall),
+              const SizedBox(height: 10),
+              if (infoChips.isEmpty)
+                Text('No further details reported.', style: theme.textTheme.bodySmall)
+              else
+                Wrap(spacing: 6, runSpacing: 6, children: infoChips),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Avg Entry / SL / TP, each with the $ distance that stop is worth -- the
-/// per-LEG analogue of `PairAveragesSection._SideRow`'s aggregate stat grid,
-/// using this one position's own entry/volume rather than a side-wide sum.
-class _StatRow extends StatelessWidget {
-  const _StatRow({
+/// Signed P/L in account currency, shrinking to fit rather than growing the
+/// row when the figure is large.
+class _PnlPill extends StatelessWidget {
+  const _PnlPill({required this.value, this.currency});
+
+  final double value;
+  final String? currency;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final color = tokens.pnl(value);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 120),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: tokens.fillOf(color),
+          border: Border.all(color: tokens.strokeOf(color)),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            '${value > 0 ? '+' : ''}${formatMoney(value, currency)}',
+            maxLines: 1,
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+              fontFeatures: AppTypography.numericFeatures,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TinyIcon extends StatelessWidget {
+  const _TinyIcon({required this.icon, required this.tooltip, required this.onPressed});
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: Icon(icon),
+      iconSize: 17,
+      tooltip: tooltip,
+      padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+      color: context.tokens.textSecondary,
+      onPressed: onPressed,
+    );
+  }
+}
+
+/// Entry / Now / SL / TP. SL and TP carry the money that stop is worth for
+/// this one leg: `|entry - stop| / tickSize * tickValue * volume`, the same
+/// formula `averagesBySymbolAndSide` sums per side.
+class _StatStrip extends StatelessWidget {
+  const _StatStrip({
+    required this.digits,
     required this.currency,
     required this.entry,
+    required this.current,
     required this.sl,
     required this.tp,
     required this.volume,
@@ -201,26 +261,31 @@ class _StatRow extends StatelessWidget {
     required this.tickSize,
   });
 
+  /// The symbol's real SYMBOL_DIGITS when SYMBOL_INFO has streamed. Before
+  /// then, the same fallback TranchePositionRow uses: 5 decimals for an
+  /// FX/metal-scale quote, 2 for anything priced 50 or above.
+  final int? digits;
   final String? currency;
   final double? entry;
+  final double? current;
   final double? sl;
   final double? tp;
   final double? volume;
   final double? tickValue;
   final double? tickSize;
 
-  /// `(entry - stop).abs() / tickSize * tickValue * volume` -- same formula
-  /// `averagesBySymbolAndSide`'s `riskToSlUsd`/`profitToTpUsd` use, applied
-  /// to one leg instead of a side-wide sum.
   double? _usd(double? stop) {
     final e = entry;
     final v = volume;
     final tv = tickValue;
     final ts = tickSize;
-    if (e == null || stop == null || v == null || v <= 0 || tv == null || ts == null || ts == 0) {
-      return null;
-    }
+    if (e == null || stop == null || v == null || v <= 0 || tv == null || ts == null || ts <= 0) return null;
     return (e - stop).abs() / ts * tv * v;
+  }
+
+  String _price(double value) {
+    final reference = entry ?? current ?? value;
+    return value.toStringAsFixed(digits ?? (reference >= 50 ? 2 : 5));
   }
 
   @override
@@ -228,40 +293,34 @@ class _StatRow extends StatelessWidget {
     final tokens = context.tokens;
     final slUsd = _usd(sl);
     final tpUsd = _usd(tp);
+    Widget divider() => VerticalDivider(width: 1, thickness: 1, color: tokens.border);
 
-    return DecoratedBox(
+    return Container(
       decoration: BoxDecoration(
         color: tokens.surface,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: tokens.border, width: 1),
+        border: Border.all(color: tokens.border),
       ),
       child: IntrinsicHeight(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: _StatColumn(
-                label: 'Avg Entry',
-                value: entry == null ? null : formatQuoteDistance(entry!),
-              ),
+            _Cell(label: 'Entry', value: entry == null ? null : _price(entry!)),
+            divider(),
+            _Cell(label: 'Now', value: current == null ? null : _price(current!)),
+            divider(),
+            _Cell(
+              label: 'SL',
+              value: sl == null ? null : _price(sl!),
+              sub: slUsd == null ? null : '-${formatMoney(slUsd, currency)}',
+              subColor: tokens.negative,
             ),
-            VerticalDivider(width: 1, thickness: 1, color: tokens.border),
-            Expanded(
-              child: _StatColumn(
-                label: 'SL (L)',
-                value: sl == null ? null : formatQuoteDistance(sl!),
-                sub: slUsd == null ? null : '-${formatMoney(slUsd, currency)}',
-                subColor: tokens.negative,
-              ),
-            ),
-            VerticalDivider(width: 1, thickness: 1, color: tokens.border),
-            Expanded(
-              child: _StatColumn(
-                label: 'TP (R)',
-                value: tp == null ? null : formatQuoteDistance(tp!),
-                sub: tpUsd == null ? null : '+${formatMoney(tpUsd, currency)}',
-                subColor: tokens.positive,
-              ),
+            divider(),
+            _Cell(
+              label: 'TP',
+              value: tp == null ? null : _price(tp!),
+              sub: tpUsd == null ? null : '+${formatMoney(tpUsd, currency)}',
+              subColor: tokens.positive,
             ),
           ],
         ),
@@ -270,8 +329,8 @@ class _StatRow extends StatelessWidget {
   }
 }
 
-class _StatColumn extends StatelessWidget {
-  const _StatColumn({required this.label, this.value, this.sub, this.subColor});
+class _Cell extends StatelessWidget {
+  const _Cell({required this.label, this.value, this.sub, this.subColor});
 
   final String label;
   final String? value;
@@ -281,36 +340,53 @@ class _StatColumn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            label,
-            style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-          ),
-          Text(
-            value ?? '-- not set --',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: value == null ? theme.colorScheme.outline : null,
+    final tokens = context.tokens;
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label, style: theme.textTheme.labelSmall?.copyWith(color: tokens.textSecondary, fontSize: 10)),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                value ?? '—',
+                maxLines: 1,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: value == null ? tokens.textSecondary : null,
+                  fontFeatures: AppTypography.numericFeatures,
+                ),
+              ),
             ),
-          ),
-          if (sub != null)
-            Text(
-              sub!,
-              style: theme.textTheme.bodySmall?.copyWith(color: subColor, fontWeight: FontWeight.w600),
-            ),
-        ],
+            if (sub != null)
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  sub!,
+                  maxLines: 1,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: subColor,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 10,
+                    fontFeatures: AppTypography.numericFeatures,
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _ActionButton extends StatelessWidget {
-  const _ActionButton({required this.icon, required this.label, this.onPressed, this.disabledReason});
+/// One compact action: icon over a one-line label, a quarter of the row.
+class _MiniAction extends StatelessWidget {
+  const _MiniAction({required this.icon, required this.label, this.onPressed, this.disabledReason});
 
   final IconData icon;
   final String label;
@@ -319,12 +395,47 @@ class _ActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final button = OutlinedButton.icon(
-      onPressed: onPressed,
-      icon: Icon(icon, size: 16),
-      label: Text(label, overflow: TextOverflow.ellipsis),
+    final tokens = context.tokens;
+    final enabled = onPressed != null;
+    final color = enabled ? tokens.brand : tokens.textSecondary.withValues(alpha: 0.5);
+    return Expanded(
+      child: Tooltip(
+        message: enabled ? label : (disabledReason ?? label),
+        child: Semantics(
+          button: true,
+          enabled: enabled,
+          label: label,
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              height: 34,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: enabled ? tokens.strokeOf(tokens.brand) : tokens.border),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon, size: 14, color: color),
+                  const SizedBox(width: 3),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
-    if (onPressed != null || disabledReason == null) return button;
-    return Tooltip(message: disabledReason!, child: button);
   }
 }

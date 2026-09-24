@@ -71,6 +71,9 @@ void main() {
           child: PairAveragesSection(
             positions: positions,
             title: 'Average entry per pair',
+            // Every assertion below reads the full per-symbol detail; the
+            // collapsed one-line summary has its own tests at the end.
+            initiallyExpanded: true,
             // The Positions tab always threads the account currency in, so
             // the harness does too -- otherwise these assertions would pin
             // the no-currency fallback rather than what a trader sees.
@@ -1000,6 +1003,49 @@ void main() {
       // the same symbol must not also pick it up.
       expect(find.textContaining('TP1 29.000'), findsOneWidget);
       expect(find.textContaining('TP1'), findsOneWidget);
+    });
+  });
+
+  group('collapsed (the Positions tab default)', () {
+    Future<void> pumpCollapsed(WidgetTester tester, List<BasketPosition> positions) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: PairAveragesSection(positions: positions, title: 'Average entry per pair', currency: 'USD'),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    final positions = [
+      leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, floatingPnl: 4, ticket: 1),
+      leg(symbol: 'XAUUSD', direction: 'BUY', volume: 2.0, openPrice: 10.0, ticket: 2),
+      leg(symbol: 'XAUUSD', direction: 'SELL', volume: 0.5, openPrice: 30.0, floatingPnl: -1, ticket: 3),
+    ];
+
+    testWidgets('shows one slim line per side and hides the detail', (tester) async {
+      await pumpCollapsed(tester, positions);
+
+      expect(find.textContaining('3.00 lots · avg 13.333'), findsOneWidget);
+      expect(find.textContaining('0.50 lots · avg 30.000'), findsOneWidget);
+      expect(find.text('+\$4.00'), findsOneWidget);
+      expect(find.text('-\$1.00'), findsOneWidget);
+      expect(find.text('AVERAGE ENTRY'), findsNothing);
+      expect(find.textContaining('SL not set'), findsNothing);
+    });
+
+    testWidgets('tapping a line opens the full detail, and Show less closes it', (tester) async {
+      await pumpCollapsed(tester, positions);
+
+      await tester.tap(find.textContaining('3.00 lots · avg 13.333'));
+      await tester.pumpAndSettle();
+      expect(find.text('AVERAGE ENTRY'), findsNWidgets(2));
+      expect(find.textContaining('lots · avg'), findsNothing, reason: 'the summary is not repeated');
+
+      await tester.tap(find.byTooltip('Show less'));
+      await tester.pumpAndSettle();
+      expect(find.text('AVERAGE ENTRY'), findsNothing);
     });
   });
 }

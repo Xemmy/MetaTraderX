@@ -349,13 +349,14 @@ class UnmanagedPositionCard extends StatelessWidget {
         lastProfitCycleEnded?.targetTicket == position.ticket ? lastProfitCycleEnded : null;
 
     return Card(
-      margin: const EdgeInsets.symmetric(vertical: 4),
+      margin: const EdgeInsets.symmetric(vertical: 3),
+      clipBehavior: Clip.antiAlias,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          border: Border(left: BorderSide(color: directionColor, width: 4)),
+          border: Border(left: BorderSide(color: directionColor, width: 3)),
         ),
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -365,10 +366,9 @@ class UnmanagedPositionCard extends StatelessWidget {
                 symbolInfo: symbolInfo,
                 currency: currency,
                 infoChips: [
-                  if (direction != null) InfoChip(label: direction == OrderSide.buy ? 'BUY' : 'SELL'),
-                  if (position.volume != null) InfoChip(label: '${position.volume!.toStringAsFixed(2)} lots'),
-                  InfoChip(label: 'swap ${position.swap.toStringAsFixed(2)}'),
-                  InfoChip(label: 'comm ${position.commission.toStringAsFixed(2)}'),
+                  InfoChip(label: 'Floating ${position.floatingPnl.toStringAsFixed(2)}'),
+                  InfoChip(label: 'Net ${net.toStringAsFixed(2)}'),
+                  if (position.magic != null) InfoChip(label: 'Magic ${position.magic}'),
                 ],
                 onOpenChart: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(builder: (_) => TradingViewChartScreen(symbol: position.symbol)),
@@ -393,28 +393,26 @@ class UnmanagedPositionCard extends StatelessWidget {
                 onNewTranche: onNewTranche,
                 newTrancheDisabledReason: onNewTranche == null ? 'Not available right now' : null,
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               Row(
                 children: [
                   Icon(
                     position.isHandOpened ? Icons.back_hand_outlined : Icons.smart_toy_outlined,
-                    size: 14,
+                    size: 12,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 4),
                   Expanded(
                     child: Text(
                       position.isHandOpened
-                          ? commandable
-                              ? 'Opened by hand — in scope, so basket commands act on it'
-                              : 'Opened by hand — out of basket scope, so basket commands skip it'
-                          : commandable
-                              ? 'Another EA owns this (magic ${position.magic ?? '?'}) — in scope, '
-                                  'so both systems can write to it'
-                              : 'Another EA owns this (magic ${position.magic ?? '?'})',
+                          ? (commandable ? 'Opened by hand · in basket scope' : 'Opened by hand · out of basket scope')
+                          : 'Another EA owns this (magic ${position.magic ?? '?'})${commandable ? ' · in scope' : ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                         fontStyle: FontStyle.italic,
+                        fontSize: 11,
                       ),
                     ),
                   ),
@@ -436,7 +434,7 @@ class UnmanagedPositionCard extends StatelessWidget {
                   onStop: () => _confirmStopProfitCycle(context),
                 ),
               ] else ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
                 // The highest-value fix in the usability pass: this data was
                 // parsed into state and thrown away by every widget until
                 // now. Rendered verbatim -- these are free-text reasons the
@@ -458,9 +456,19 @@ class UnmanagedPositionCard extends StatelessWidget {
                     ),
                   const SizedBox(height: 8),
                 ],
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                OutlinedButtonTheme(
+                  data: OutlinedButtonThemeData(
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      minimumSize: const Size(0, 32),
+                      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
                   children: [
                     OutlinedButton.icon(
                       onPressed: enabled ? () => _confirmReduce(context) : null,
@@ -530,6 +538,7 @@ class UnmanagedPositionCard extends StatelessWidget {
                               ),
                             ),
                   ],
+                ),
                 ),
               ],
             ],

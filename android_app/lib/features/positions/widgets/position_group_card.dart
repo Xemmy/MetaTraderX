@@ -205,8 +205,9 @@ class PositionGroupCard extends StatelessWidget {
   final GridZoneDeployStatus? gridZoneStatus;
 
   /// Opens the shared "Close at profit" / "Move SL to breakeven" sheets
-  /// (`pair_averages_section.dart`'s `showSymbolBreakevenCloseSheet`/
-  /// `showSymbolBreakevenLockSheet`), scoped to this group's symbol. Null
+  /// (`pair_averages_section.dart`'s `showBreakevenControlSheet`, wrapping
+  /// its Close at profit / Move SL to breakeven controls), scoped to this
+  /// group's symbol. Null
   /// disables the corresponding button on every [TranchePositionRow] in this
   /// group -- the Positions tab wires these from the same account-level
   /// state `PairAveragesSection` already uses.
@@ -576,6 +577,7 @@ class PositionGroupCard extends StatelessWidget {
                 lastRescueRejection: lastRescueRejection,
                 lastRescueEnded: lastRescueEnded,
                 symbolInfo: symbolInfo,
+                currency: currency,
                 onNewTranche: (direction != null && positions.isNotEmpty)
                     ? () => _showScaleInSheet(context)
                     : null,
@@ -913,6 +915,7 @@ class TranchePositionRow extends StatelessWidget {
     this.lastRescueRejection,
     this.lastRescueEnded,
     this.symbolInfo,
+    this.currency,
     this.onNewTranche,
     this.onOpenCloseAtProfit,
     this.onOpenLockSlBe,
@@ -944,6 +947,7 @@ class TranchePositionRow extends StatelessWidget {
   /// Tick meta for this leg's symbol, passed straight through to
   /// [PositionCard] for its SL/TP $ figures.
   final SymbolInfo? symbolInfo;
+  final String? currency;
 
   /// Opens the group's Scale In sheet -- [PositionGroupCard] wires this to
   /// its own `_showScaleInSheet`, so "New Tranche" here is that same flow,
@@ -985,16 +989,16 @@ class TranchePositionRow extends StatelessWidget {
         return false;
       },
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('${position.tranche} · #${position.ticket}', style: theme.textTheme.bodySmall),
-            const SizedBox(height: 4),
             PositionCard(
               position: position,
               pnl: position.floatingPnl,
               symbolInfo: symbolInfo,
+              currency: currency,
+              metaPrefix: position.tranche,
               infoChips: [
                 if (position.volume != null) InfoChip(label: '${position.volume!.toStringAsFixed(2)} lots'),
                 if (position.openPrice != null)

@@ -189,83 +189,97 @@ double? _spreadForSymbol(DashboardState state, String symbol) {
   return null;
 }
 
-/// Opens the shared "Close at profit" sheet ([showSymbolBreakevenCloseSheet])
+/// Opens the shared "Close at profit" sheet ([showBreakevenControlSheet])
 /// for one symbol, scoped to whichever [positions] the caller passes
 /// (managed or unmanaged) -- the per-position "Close at Profit" button on
 /// [PositionCard] reuses the exact same control [PairAveragesSection]
 /// already renders inline, just from a different entry point.
 Future<void> _openCloseAtProfitSheet(
   BuildContext context,
-  WidgetRef ref,
   List<BasketPosition> positions,
   String symbol, {
   required bool commandable,
-}) async {
-  final state = ref.read(dashboardProvider);
-  final notifier = ref.read(dashboardProvider.notifier);
-  final legs = positions.where((p) => p.symbol == symbol).toList();
-  final netPnl = legs.fold<double>(0, (sum, p) => sum + p.floatingPnl + p.swap + p.commission);
-  final info = state.symbolInfoForSymbol(symbol);
-  final defaults = state.eaConfig?.symbolBreakevenDefaults;
-  final previewBuffer = symbolCloseBufferPreview(
-    spread: _spreadForSymbol(state, symbol),
-    tickValue: info?.tickValue,
-    tickSize: info?.tickSize,
-    legs: [
-      for (final p in legs)
-        if (p.openPrice != null && p.volume != null) SymbolLegSnapshot(openPrice: p.openPrice!, volume: p.volume!),
-    ],
-    flatFloor: defaults?.flatFloor,
-    spreadMult: defaults?.spreadMult,
-    pctOfPrice: defaults?.pctOfPrice,
-  );
-
-  if (!context.mounted) return;
-  await showSymbolBreakevenCloseSheet(
+}) {
+  return showBreakevenControlSheet(
     context,
-    symbol: symbol,
-    enabled: state.connectionStatus == WebSocketConnectionStatus.connected,
-    outOfScope: !commandable,
-    status: state.basketStatus?.symbolBreakevenCloseFor(symbol),
-    intendedArmed: state.symbolBreakevenIntent.contains(symbol),
-    netPnl: netPnl,
-    previewBuffer: previewBuffer,
-    symbolBreakevenDefaults: defaults,
-    onSetArmed: (armed, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) =>
-        notifier.setSymbolBreakevenClose(
+    title: 'Close $symbol at profit',
+    // Consumer, so the switch reflects the EA's live arm status once the
+    // next BASKET_STATUS confirms it, rather than the state at open time.
+    control: (_) => Consumer(
+      builder: (_, innerRef, __) {
+        final state = innerRef.watch(dashboardProvider);
+        final notifier = innerRef.read(dashboardProvider.notifier);
+        // Live legs of the same provenance (managed vs. hand-opened) the
+        // caller scoped this to -- the two are never pooled on this screen.
+        final managed = positions.isEmpty || positions.first.isManaged;
+        final legs = (state.basketStatus?.positions ?? positions).where(
+          (p) => p.symbol == symbol && p.isManaged == managed,
+        );
+        final netPnl = legs.fold<double>(0, (sum, p) => sum + p.floatingPnl + p.swap + p.commission);
+        final info = state.symbolInfoForSymbol(symbol);
+        final defaults = state.eaConfig?.symbolBreakevenDefaults;
+        return SymbolBreakevenCloseControl(
           symbol: symbol,
-          enabled: armed,
-          targetProfitMoney: targetProfitMoney,
-          flatFloor: flatFloor,
-          spreadMult: spreadMult,
-          pctOfPrice: pctOfPrice,
-        ),
+          enabled: state.connectionStatus == WebSocketConnectionStatus.connected,
+          outOfScope: !commandable,
+          status: state.basketStatus?.symbolBreakevenCloseFor(symbol),
+          intendedArmed: state.symbolBreakevenIntent.contains(symbol),
+          netPnl: netPnl,
+          previewBuffer: symbolCloseBufferPreview(
+            spread: _spreadForSymbol(state, symbol),
+            tickValue: info?.tickValue,
+            tickSize: info?.tickSize,
+            legs: [
+              for (final p in legs)
+                if (p.openPrice != null && p.volume != null)
+                  SymbolLegSnapshot(openPrice: p.openPrice!, volume: p.volume!),
+            ],
+            flatFloor: defaults?.flatFloor,
+            spreadMult: defaults?.spreadMult,
+            pctOfPrice: defaults?.pctOfPrice,
+          ),
+          symbolBreakevenDefaults: defaults,
+          onSetArmed: (armed, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) =>
+              notifier.setSymbolBreakevenClose(
+                symbol: symbol,
+                enabled: armed,
+                targetProfitMoney: targetProfitMoney,
+                flatFloor: flatFloor,
+                spreadMult: spreadMult,
+                pctOfPrice: pctOfPrice,
+              ),
+        );
+      },
+    ),
   );
 }
 
-/// Opens the shared "Move SL to breakeven" sheet
-/// ([showSymbolBreakevenLockSheet]) for one symbol -- the Lock SL @ BE
-/// equivalent of [_openCloseAtProfitSheet].
+/// The Lock SL @ BE equivalent of [_openCloseAtProfitSheet].
 Future<void> _openLockSlBeSheet(
   BuildContext context,
-  WidgetRef ref,
   String symbol, {
   required bool commandable,
-}) async {
-  final state = ref.read(dashboardProvider);
-  final notifier = ref.read(dashboardProvider.notifier);
-  if (!context.mounted) return;
-  await showSymbolBreakevenLockSheet(
+}) {
+  return showBreakevenControlSheet(
     context,
-    symbol: symbol,
-    enabled: state.connectionStatus == WebSocketConnectionStatus.connected,
-    outOfScope: !commandable,
-    status: state.basketStatus?.symbolBreakevenLockFor(symbol),
-    intendedArmed: state.symbolBreakevenLockIntent.contains(symbol),
-    onSetArmed: (armed, {thresholdMoney}) => notifier.setSymbolBreakevenLock(
-      symbol: symbol,
-      enabled: armed,
-      thresholdMoney: thresholdMoney,
+    title: 'Move $symbol SL to breakeven',
+    control: (_) => Consumer(
+      builder: (_, innerRef, __) {
+        final state = innerRef.watch(dashboardProvider);
+        final notifier = innerRef.read(dashboardProvider.notifier);
+        return SymbolBreakevenLockControl(
+          symbol: symbol,
+          enabled: state.connectionStatus == WebSocketConnectionStatus.connected,
+          outOfScope: !commandable,
+          status: state.basketStatus?.symbolBreakevenLockFor(symbol),
+          intendedArmed: state.symbolBreakevenLockIntent.contains(symbol),
+          onSetArmed: (armed, {thresholdMoney}) => notifier.setSymbolBreakevenLock(
+            symbol: symbol,
+            enabled: armed,
+            thresholdMoney: thresholdMoney,
+          ),
+        );
+      },
     ),
   );
 }
@@ -920,8 +934,8 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 lastRescueEnded: state.lastRescueEnded,
                 gridZoneStatus: state.gridZoneForDeploy(key),
                 onOpenCloseAtProfit: (symbol) =>
-                    _openCloseAtProfitSheet(context, ref, managedPositions, symbol, commandable: true),
-                onOpenLockSlBe: (symbol) => _openLockSlBeSheet(context, ref, symbol, commandable: true),
+                    _openCloseAtProfitSheet(context, managedPositions, symbol, commandable: true),
+                onOpenLockSlBe: (symbol) => _openLockSlBeSheet(context, symbol, commandable: true),
               ),
               ]),
             ),
@@ -1016,14 +1030,12 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                     onNewTranche: () => _scaleInFromUnmanaged(context, ref, position),
                     onOpenCloseAtProfit: () => _openCloseAtProfitSheet(
                       context,
-                      ref,
                       unmanagedPositions,
                       position.symbol,
                       commandable: state.basketStatus?.canCommand(position) ?? false,
                     ),
                     onOpenLockSlBe: () => _openLockSlBeSheet(
                       context,
-                      ref,
                       position.symbol,
                       commandable: state.basketStatus?.canCommand(position) ?? false,
                     ),
