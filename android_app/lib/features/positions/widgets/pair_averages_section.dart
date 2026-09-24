@@ -232,10 +232,14 @@ class PairAveragesSection extends StatelessWidget {
                       'commission are charged on top, so the cost line beside it is what still has to be '
                       'earned before you are genuinely flat.\n\n'
                       'This section\'s title above says which trades it covers. The EA-managed panel '
-                      'counts only positions the grid opened, the hand-opened panel counts only trades '
-                      'you placed yourself, and the combined panel is the two added together — so a lot '
-                      'size that looks smaller than you expect is usually counting a narrower slice than '
-                      'you had in mind, not missing a trade.',
+                      'counts only positions the grid opened, and the hand-opened panel counts only '
+                      'trades you placed yourself — so a lot size that looks smaller than you expect is '
+                      'usually counting a narrower slice than you had in mind, not missing a trade.\n\n'
+                      'The combined panel only blends a side (e.g. XAUUSD BUY) when the EA and your own '
+                      'hand-opened trades both have a leg open on that exact side. A hedge or grid leg '
+                      'with no matching hand-opened side — or a hand-opened trade with no matching EA '
+                      'leg — is left out of this panel entirely; it still appears in its own EA-managed '
+                      'or hand-opened panel above.',
                   example:
                       'Bought 1.00 lot at 20 and 2.00 lots at 10:\n'
                       '  (20 x 1 + 10 x 2) / 3 = 13.333\n'

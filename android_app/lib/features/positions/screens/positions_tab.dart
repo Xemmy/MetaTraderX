@@ -874,7 +874,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
             PairAveragesSection(
               currency: state.currency,
               positions: combinedOverlapPositions,
-              title: 'Average entry per pair — combined (EA + hand-opened)',
+              title: 'Average entry per pair — combined (matching sides only)',
               enabled: connected,
               symbolInfoForSymbol: state.symbolInfoForSymbol,
               spreadForSymbol: (symbol) {
