@@ -353,4 +353,82 @@ void main() {
       expect(find.text('Cancel Pendings'), findsOneWidget);
     });
   });
+
+  group('hand-opened positions on one symbol and side', () {
+    Future<void> pumpThreeHandOpened(WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(1000, 3000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [webSocketServiceProvider.overrideWithValue(fakeService)],
+          child: const MaterialApp(home: Scaffold(body: PositionsTab())),
+        ),
+      );
+      await tester.pumpAndSettle();
+      fakeService.emitBasket(
+        positions: [
+          for (final ticket in [7001, 7002, 7003])
+            _openPosition(
+              ticket: ticket,
+              orderId: '',
+              symbol: 'AUDUSD',
+              isManaged: false,
+              magic: 0,
+            ),
+        ],
+        pendingOrders: const [],
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final bucketHeader = find.text('AUDUSD BUY · 0.30 lots');
+    final anyCard = find.text('AUDUSD · 0.10 Lots');
+
+    testWidgets('collapse to one line with count, lots and average', (
+      tester,
+    ) async {
+      await pumpThreeHandOpened(tester);
+
+      expect(bucketHeader, findsOneWidget);
+      expect(find.text('3 positions · avg 1.20000'), findsOneWidget);
+      expect(anyCard, findsNothing);
+    });
+
+    testWidgets('tapping the line shows every card, tapping again hides them', (
+      tester,
+    ) async {
+      await pumpThreeHandOpened(tester);
+
+      await tester.tap(bucketHeader);
+      await tester.pumpAndSettle();
+      expect(anyCard, findsNWidgets(3));
+
+      await tester.tap(bucketHeader);
+      await tester.pumpAndSettle();
+      expect(anyCard, findsNothing);
+    });
+
+    testWidgets('a search opens the group so matches are not hidden', (
+      tester,
+    ) async {
+      await pumpThreeHandOpened(tester);
+      await openSearch(tester);
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Search symbol, ticket, or tranche'),
+        '7002',
+      );
+      await tester.pumpAndSettle();
+
+      expect(anyCard, findsOneWidget);
+    });
+
+    testWidgets('the exposure strip totals the lots per side', (tester) async {
+      await pumpThreeHandOpened(tester);
+
+      expect(find.text('BUY (3)'), findsOneWidget);
+      expect(find.text('SELL (0)'), findsOneWidget);
+      expect(find.text('0.30 BUY'), findsOneWidget);
+    });
+  });
 }

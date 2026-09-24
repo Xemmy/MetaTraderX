@@ -21,6 +21,7 @@ import '../../dashboard/widgets/emergency_panel.dart';
 import '../../main/state/selected_tab_provider.dart';
 import '../../../widgets/panel_toggle_header.dart';
 import '../widgets/blocked_action_card.dart';
+import '../widgets/exposure_strip.dart';
 import '../widgets/pair_averages_section.dart';
 import '../widgets/position_group_card.dart';
 import '../widgets/sheets/edit_sheet_row.dart';
@@ -397,6 +398,16 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
   bool _emergencyExpanded = false;
   bool _basketExpanded = false;
 
+  /// The three "Average entry per pair" panels sit behind one collapsed
+  /// toggle: the [ExposureStrip] at the top already answers "how much is
+  /// on", so the per-side detail only needs to be one tap away.
+  bool _averagesExpanded = false;
+
+  /// Hand-opened positions are grouped by symbol + side, and a group of two
+  /// or more starts collapsed to one line -- 54 hand-opened legs used to be
+  /// 54 full cards to scroll past. Keys are [_unmanagedBucketKey].
+  final Set<String> _expandedUnmanaged = <String>{};
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -510,6 +521,30 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               .where((p) => _matchesSearch(query, positions: [p]))
               .toList();
 
+    // Hand-opened positions, bucketed by symbol + side in first-seen order.
+    final unmanagedBuckets = <String, List<BasketPosition>>{};
+    for (final p in filteredUnmanagedPositions) {
+      unmanagedBuckets.putIfAbsent(_unmanagedBucketKey(p), () => []).add(p);
+    }
+    // What the lazy list below renders: a bucket header (String key) for any
+    // bucket of 2+, followed by its cards only while expanded; a lone
+    // position is just its card. A search expands everything, so a match is
+    // never hidden inside a collapsed bucket.
+    final unmanagedItems = <Object>[];
+    for (final entry in unmanagedBuckets.entries) {
+      if (entry.value.length == 1) {
+        unmanagedItems.add(entry.value.single);
+        continue;
+      }
+      unmanagedItems.add(entry.key);
+      if (query.isNotEmpty || _expandedUnmanaged.contains(entry.key)) {
+        unmanagedItems.addAll(entry.value);
+      }
+    }
+    final pairCount = positions.map((p) => p.symbol).toSet().length;
+    final hasAverages =
+        managedPositions.isNotEmpty || unmanagedPositions.isNotEmpty;
+
     return SafeArea(
       // CustomScrollView + slivers rather than one flat ListView: everything
       // above the hand-opened cards is bounded by grid/order counts an
@@ -530,6 +565,21 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
             ),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
+          // Total BUY / SELL / NET lots per symbol across every position --
+          // EA grids, hand-opened trades and rescue hedges together -- so a
+          // hedged book reads as hedged without adding up three panels.
+          ExposureStrip(
+            positions: positions,
+            currency: state.currency,
+            isHedged: (ticket) => state.rescueForTicket(ticket) != null,
+            onTapSymbol: (symbol) {
+              _searchController.text = symbol;
+              setState(() {
+                _query = symbol;
+                _searchExpanded = true;
+              });
+            },
+          ),
           // Pending & Blocked: parked grids and refused commands. Deliberately
           // first -- a dormant grid has no positions and no pending orders, so
           // it appears nowhere in the groups below and would otherwise be
@@ -640,7 +690,19 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
           // per-deploy cards deliberately: a trader thinks in pairs, while
           // the cards below are keyed by grid deploy, so two grids on XAUUSD
           // would otherwise never show one XAUUSD average.
-          if (managedPositions.isNotEmpty) ...[
+          if (hasAverages) ...[
+            PanelToggleHeader(
+              accent: context.tokens.brand,
+              icon: Icons.functions,
+              title: 'Averages per pair',
+              collapsedHint: '$pairCount pair${pairCount == 1 ? '' : 's'} · entry, SL/TP, close at profit',
+              expanded: _averagesExpanded,
+              onTap: () =>
+                  setState(() => _averagesExpanded = !_averagesExpanded),
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (_averagesExpanded && managedPositions.isNotEmpty) ...[
             PairAveragesSection(
               currency: state.currency,
               positions: managedPositions,
@@ -716,7 +778,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
             ),
             const SizedBox(height: 10),
           ],
-          if (unmanagedPositions.isNotEmpty) ...[
+          if (_averagesExpanded && unmanagedPositions.isNotEmpty) ...[
             // Kept separate rather than pooled with the managed ones: their
             // provenance is different information from whether a command can
             // reach them (see the comment above `unmanagedPositions`), and
@@ -803,7 +865,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
             ),
             const SizedBox(height: 10),
           ],
-          if (combinedOverlapPositions.isNotEmpty) ...[
+          if (_averagesExpanded && combinedOverlapPositions.isNotEmpty) ...[
             // Only for pairs where a managed AND a hand-opened leg genuinely
             // coexist (see positionsWithBothManagedAndHandOpened) -- read-only
             // by design. Wiring the same action callbacks as the two sections
@@ -979,9 +1041,28 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
               sliver: SliverList.builder(
-                itemCount: filteredUnmanagedPositions.length,
+                itemCount: unmanagedItems.length,
                 itemBuilder: (context, index) {
-                  final position = filteredUnmanagedPositions[index];
+                  final item = unmanagedItems[index];
+                  if (item is String) {
+                    final bucket = unmanagedBuckets[item]!;
+                    return UnmanagedBucketHeader(
+                      key: ValueKey('unmanaged-bucket-$item'),
+                      positions: bucket,
+                      currency: state.currency,
+                      expanded: query.isNotEmpty ||
+                          _expandedUnmanaged.contains(item),
+                      hedgedCount: bucket
+                          .where((p) => state.rescueForTicket(p.ticket) != null)
+                          .length,
+                      onTap: () => setState(() {
+                        if (!_expandedUnmanaged.remove(item)) {
+                          _expandedUnmanaged.add(item);
+                        }
+                      }),
+                    );
+                  }
+                  final position = item as BasketPosition;
                   return UnmanagedPositionCard(
                     position: position,
                     rescue: state.rescueForTicket(position.ticket),
@@ -1165,7 +1246,10 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
             IconButton(
               icon: const Icon(Icons.unfold_less),
               tooltip: 'Collapse all groups',
-              onPressed: () => setState(() => _collapseGeneration++),
+              onPressed: () => setState(() {
+                _collapseGeneration++;
+                _expandedUnmanaged.clear();
+              }),
             ),
           ],
         ),
@@ -1239,4 +1323,16 @@ class _FilterChip extends StatelessWidget {
       deleteIcon: const Icon(Icons.close, size: 18),
     );
   }
+}
+
+/// Groups hand-opened positions by symbol and side. A position of unknown
+/// side (an EA older than `direction`) gets its own '?' bucket rather than
+/// being guessed into one.
+String _unmanagedBucketKey(BasketPosition p) {
+  final side = switch (p.direction) {
+    OrderSide.buy => 'BUY',
+    OrderSide.sell => 'SELL',
+    null => '?',
+  };
+  return '${p.symbol}|$side';
 }

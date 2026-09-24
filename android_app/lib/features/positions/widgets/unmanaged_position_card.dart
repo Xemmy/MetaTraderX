@@ -11,6 +11,7 @@ import '../../../core/models/rescue_hedge.dart';
 import '../../../core/models/rescue_status.dart';
 import '../../../core/models/symbol_info.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../core/utils/format_money.dart';
 import '../../../core/utils/profit_cycle_calculator.dart';
 import '../../activity/screens/tradingview_chart_screen.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
@@ -213,6 +214,133 @@ class UnmanagedSectionHeader extends StatelessWidget {
       },
     );
     if (confirmed == true) onHedgeAll(eligiblePositions.map((p) => p.ticket).toList());
+  }
+}
+
+/// One slim line standing in for every hand-opened position on one symbol
+/// and side: count, total lots, volume-weighted average entry and net P/L.
+/// Tapping it shows (or hides) the individual [UnmanagedPositionCard]s,
+/// which the Positions tab lists right under it.
+class UnmanagedBucketHeader extends StatelessWidget {
+  const UnmanagedBucketHeader({
+    super.key,
+    required this.positions,
+    required this.expanded,
+    required this.onTap,
+    this.currency,
+    this.hedgedCount = 0,
+  });
+
+  final List<BasketPosition> positions;
+  final bool expanded;
+  final VoidCallback onTap;
+  final String? currency;
+  final int hedgedCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = context.tokens;
+    final first = positions.first;
+    final direction = first.direction;
+    final sideColor = direction == OrderSide.buy
+        ? tokens.positive
+        : direction == OrderSide.sell
+            ? tokens.negative
+            : tokens.textSecondary;
+    final sideLabel = direction == OrderSide.buy
+        ? 'BUY'
+        : direction == OrderSide.sell
+            ? 'SELL'
+            : '?';
+
+    var lots = 0.0;
+    var weighted = 0.0;
+    var weightedLots = 0.0;
+    var net = 0.0;
+    for (final p in positions) {
+      net += p.floatingPnl + p.swap + p.commission;
+      final v = p.volume;
+      if (v == null) continue;
+      lots += v;
+      final open = p.openPrice;
+      if (open != null) {
+        weighted += open * v;
+        weightedLots += v;
+      }
+    }
+    final avg = weightedLots > 0 ? weighted / weightedLots : null;
+    final avgText = avg == null
+        ? null
+        : avg.toStringAsFixed(avg >= 50 ? 2 : 5);
+
+    final secondary = theme.textTheme.bodySmall?.copyWith(
+      color: tokens.textSecondary,
+      fontSize: 11,
+    );
+
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 3),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(left: BorderSide(color: sideColor, width: 3)),
+          ),
+          padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '${first.symbol} $sideLabel · ${lots.toStringAsFixed(2)} lots',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      [
+                        '${positions.length} positions',
+                        if (avgText != null) 'avg $avgText',
+                        if (hedgedCount > 0) 'hedged $hedgedCount',
+                      ].join(' · '),
+                      style: secondary,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 120),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    '${net > 0 ? '+' : ''}${formatMoney(net, currency)}',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: tokens.pnl(net),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              Icon(
+                expanded ? Icons.expand_less : Icons.expand_more,
+                color: tokens.textSecondary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
