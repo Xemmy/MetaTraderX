@@ -103,8 +103,10 @@ void main() {
     await tester.pumpAndSettle();
 
     // Grid Controls is a collapsed-by-default panel; open the group card and
-    // then the panel to reach the switch.
-    await tester.tap(find.textContaining('XAUUSD'));
+    // then the panel to reach the switch. Exact match on the card's own
+    // "$symbol · $groupKey" header -- a plain "XAUUSD" also appears in the
+    // new exposure strip above it, so a substring finder would be ambiguous.
+    await tester.tap(find.text('XAUUSD · grid-1'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Grid Controls'));
     await tester.pumpAndSettle();
