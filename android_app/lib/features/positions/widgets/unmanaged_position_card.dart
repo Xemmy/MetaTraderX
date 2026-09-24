@@ -270,9 +270,7 @@ class UnmanagedBucketHeader extends StatelessWidget {
       }
     }
     final avg = weightedLots > 0 ? weighted / weightedLots : null;
-    final avgText = avg == null
-        ? null
-        : avg.toStringAsFixed(avg >= 50 ? 2 : 5);
+    final avgText = avg?.toStringAsFixed(avg >= 50 ? 2 : 5);
 
     final secondary = theme.textTheme.bodySmall?.copyWith(
       color: tokens.textSecondary,
