@@ -706,7 +706,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
             PairAveragesSection(
               currency: state.currency,
               positions: managedPositions,
-              title: 'Average entry per pair',
+              title: 'Average entry per pair — EA-managed',
               enabled: connected,
               onModifySide: (symbol, side) =>
                   _editSideSlTp(context, ref, managedPositions, symbol, side),

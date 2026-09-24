@@ -230,7 +230,12 @@ class PairAveragesSection extends StatelessWidget {
                       'The distance shown is how far price still has to move in that side\'s favour to '
                       'reach the average. Reaching it clears the PRICE difference only — swap and '
                       'commission are charged on top, so the cost line beside it is what still has to be '
-                      'earned before you are genuinely flat.',
+                      'earned before you are genuinely flat.\n\n'
+                      'This section\'s title above says which trades it covers. The EA-managed panel '
+                      'counts only positions the grid opened, the hand-opened panel counts only trades '
+                      'you placed yourself, and the combined panel is the two added together — so a lot '
+                      'size that looks smaller than you expect is usually counting a narrower slice than '
+                      'you had in mind, not missing a trade.',
                   example:
                       'Bought 1.00 lot at 20 and 2.00 lots at 10:\n'
                       '  (20 x 1 + 10 x 2) / 3 = 13.333\n'
