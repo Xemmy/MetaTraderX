@@ -5,6 +5,7 @@ import { executeOrderSchema } from "./executeOrder.schema";
 import { tradeUpdateSchema } from "./tradeUpdate.schema";
 import { closePositionSchema } from "./closePosition.schema";
 import { setGlobalBreakevenSchema } from "./setGlobalBreakeven.schema";
+import { setGlobalBreakevenTrailSchema } from "./setGlobalBreakevenTrail.schema";
 import { deployStrategyXSchema } from "./deployStrategyX.schema";
 import { deployStrategyZVwapSchema } from "./deployStrategyZVwap.schema";
 import { deployStrategyEnvelopesSchema } from "./deployStrategyEnvelopes.schema";
@@ -66,6 +67,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   TRADE_UPDATE: ajv.compile(tradeUpdateSchema),
   CLOSE_POSITION: ajv.compile(closePositionSchema),
   SET_GLOBAL_BREAKEVEN: ajv.compile(setGlobalBreakevenSchema),
+  SET_GLOBAL_BREAKEVEN_TRAIL: ajv.compile(setGlobalBreakevenTrailSchema),
   DEPLOY_STRATEGY_X: ajv.compile(deployStrategyXSchema),
   DEPLOY_STRATEGY_Z_VWAP: ajv.compile(deployStrategyZVwapSchema),
   DEPLOY_STRATEGY_ENVELOPES: ajv.compile(deployStrategyEnvelopesSchema),

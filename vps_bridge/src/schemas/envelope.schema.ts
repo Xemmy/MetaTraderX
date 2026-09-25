@@ -13,6 +13,7 @@ export const envelopeSchema = {
         "TRADE_UPDATE",
         "CLOSE_POSITION",
         "SET_GLOBAL_BREAKEVEN",
+        "SET_GLOBAL_BREAKEVEN_TRAIL",
         "DEPLOY_STRATEGY_X",
         "DEPLOY_STRATEGY_Z_VWAP",
         "DEPLOY_STRATEGY_ENVELOPES",

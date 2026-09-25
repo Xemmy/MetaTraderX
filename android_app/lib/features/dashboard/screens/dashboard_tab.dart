@@ -686,6 +686,8 @@ class _AutomationCard extends ConsumerWidget {
     );
     final breakevenEnabled = ref.watch(dashboardProvider.select((s) => s.globalBreakevenEnabled));
     final breakevenLocked = ref.watch(dashboardProvider.select((s) => s.basketStatus?.breakevenLocked ?? false));
+    final breakevenTrailEnabled = ref.watch(dashboardProvider.select((s) => s.globalBreakevenTrailEnabled));
+    final breakevenTrailStepPips = ref.watch(dashboardProvider.select((s) => s.globalBreakevenTrailStepPips));
     // The SCOPE-AWARE figure, not totalFloatingPnl: this row is about Global
     // Basket Breakeven, and that feature arms on the profit across the
     // positions its sweep can actually reach. Showing the narrower number here
@@ -726,6 +728,33 @@ class _AutomationCard extends ConsumerWidget {
                         '${basketScope.describeTargets} — now ${formatMoney(basketPnl, currency)}',
             enabled: breakevenEnabled,
             onChanged: connected ? notifier.setGlobalBreakeven : null,
+          ),
+          const Divider(height: AppSpacing.xl),
+          _AutomationRow(
+            title: 'Trail Past Breakeven',
+            info: const FeatureInfoIcon(
+              title: 'Trail Past Breakeven',
+              explanation: _breakevenTrailExplanation,
+              example: _breakevenTrailExample,
+            ),
+            status: !breakevenEnabled
+                ? 'Needs Breakeven'
+                : breakevenTrailEnabled
+                    ? 'Armed'
+                    : 'Off',
+            // Inert without the base lock on, so the row says so instead of
+            // just going quiet -- same reasoning as the threshold/scope
+            // detail above: an armed-but-not-yet-doing-anything switch must
+            // be explained, not left to look broken.
+            detail: !breakevenEnabled
+                ? 'Turn on Global Basket Breakeven first -- this only trails a leg that has already locked.'
+                : breakevenTrailStepPips == null
+                    ? 'Keeps tightening each locked leg\'s stop as price runs further, in fixed pip steps.'
+                    : 'Moves a locked leg\'s stop again every '
+                        '${breakevenTrailStepPips % 1 == 0 ? breakevenTrailStepPips.toStringAsFixed(0) : breakevenTrailStepPips.toStringAsFixed(1)} '
+                        'pips of further favorable movement.',
+            enabled: breakevenTrailEnabled,
+            onChanged: connected && breakevenEnabled ? notifier.setGlobalBreakevenTrail : null,
           ),
           const Divider(height: AppSpacing.xl),
           _AutomationRow(
@@ -814,6 +843,25 @@ const _breakevenExample =
     'The two winning legs get their SL moved to breakeven; the -\$15 leg is left '
     'alone. If total profit later drops below \$25 (half of \$50), the lock re-arms '
     'and can trigger again on the next crossing.';
+
+const _breakevenTrailExplanation =
+    'Extends Global Basket Breakeven: once a leg\'s stop has already been locked '
+    'to its own fee-inclusive breakeven, this keeps tightening that same stop as '
+    'price continues to run in its favor, using the identical fee-inclusive offset '
+    '(spread + commission + swap + buffer) but measured from the current price '
+    'instead of the entry price.\n\n'
+    'It only ever moves the stop in whole pip steps, and only once price has moved '
+    'far enough to clear a full step -- never continuously. That keeps the number '
+    'of stop modifications low on purpose, so it does not read as hyperactive '
+    'stop-loss churn to your broker or liquidity provider. It never widens a stop, '
+    'and it never touches a leg that has not reached its own breakeven yet.';
+
+const _breakevenTrailExample =
+    'Step size 5 pips. A leg locks to breakeven at 1.1000. Price runs to 1.1006 -- '
+    'more than one step past 1.1000 -- so the stop moves to roughly 1.1005 (one '
+    'step, fee-inclusive offset applied). Price then drifts between 1.1005 and '
+    '1.1008 without clearing another full 5-pip step: the stop does not move '
+    'again until it does.';
 
 const _autoStrategyExplanation =
     'This is the ONE Auto-Strategy control -- a single account-wide master switch '

@@ -551,6 +551,8 @@ class BasketStatusPayload {
     this.basketScope = BasketCommandScope.eaOnly,
     this.basketScopeFloatingPnl,
     this.breakevenThresholdMoney,
+    this.breakevenTrailEnabled = false,
+    this.breakevenTrailStepPips,
     this.netExposure = const [],
     this.killSwitch,
   });
@@ -584,6 +586,10 @@ class BasketStatusPayload {
       basketScope: BasketCommandScope.fromWire(json['basketScope'] as String?),
       basketScopeFloatingPnl: (json['basketScopeFloatingPnl'] as num?)?.toDouble(),
       breakevenThresholdMoney: (json['breakevenThresholdMoney'] as num?)?.toDouble(),
+      // Absent against an EA build older than the trail feature -- false,
+      // same as the feature simply not existing yet.
+      breakevenTrailEnabled: json['breakevenTrailEnabled'] as bool? ?? false,
+      breakevenTrailStepPips: (json['breakevenTrailStepPips'] as num?)?.toDouble(),
       // Absent entirely against an EA build older than Symbol Breakeven
       // Auto-Close -- an empty list, exactly what "nothing armed" looks like.
       symbolBreakevenClose: symBECloseJson is List
@@ -701,6 +707,18 @@ class BasketStatusPayload {
   /// build that predates the field, where the threshold is only visible in the
   /// EA's own Inputs dialog.
   final double? breakevenThresholdMoney;
+
+  /// Whether the fee-inclusive trailing stop layered on top of Global Basket
+  /// Breakeven (SET_GLOBAL_BREAKEVEN_TRAIL) is armed. Independent of
+  /// [breakevenEnabled] -- can be true while the trail itself is inert
+  /// because [breakevenLocked] is still false. False against an EA build
+  /// older than the trail feature.
+  final bool breakevenTrailEnabled;
+
+  /// The trail's current step size in pips -- the minimum SL improvement it
+  /// requires before sending another modify. Null against an older EA build,
+  /// or while [breakevenTrailEnabled] is false.
+  final double? breakevenTrailStepPips;
 
   /// The basket profit figure the breakeven/target/trail features are really
   /// comparing against their thresholds, falling back to [totalFloatingPnl]

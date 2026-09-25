@@ -4,6 +4,7 @@ export type MessageType =
   | "TRADE_UPDATE"
   | "CLOSE_POSITION"
   | "SET_GLOBAL_BREAKEVEN"
+  | "SET_GLOBAL_BREAKEVEN_TRAIL"
   | "DEPLOY_STRATEGY_X"
   | "DEPLOY_STRATEGY_Z_VWAP"
   | "DEPLOY_STRATEGY_ENVELOPES"
@@ -705,6 +706,19 @@ export interface BasketStatusPayload {
   unmanagedTruncated?: boolean;
   breakevenEnabled: boolean;
   breakevenLocked: boolean;
+  /**
+   * Whether the fee-inclusive trailing stop (SET_GLOBAL_BREAKEVEN_TRAIL) is
+   * armed. Independent of `breakevenEnabled` -- it can be on while the trail
+   * itself is inert because `breakevenLocked` is still false. Absent on EA
+   * builds older than the trail feature, equivalent to false.
+   */
+  breakevenTrailEnabled?: boolean;
+  /**
+   * The trail's current step size in pips -- the minimum SL improvement
+   * required before it sends another modify. Absent on older EA builds, or
+   * while `breakevenTrailEnabled` is false.
+   */
+  breakevenTrailStepPips?: number;
   positions: unknown[];
   /**
    * Working/pending orders this EA owns (see [PendingOrderPayload]).
@@ -832,6 +846,12 @@ export interface ClosePositionPayload {
 
 export interface SetGlobalBreakevenPayload {
   enabled: boolean;
+}
+
+/** Arms/disarms the fee-inclusive trailing stop layered on top of Global Basket Breakeven -- see setGlobalBreakevenTrail.schema.ts. */
+export interface SetGlobalBreakevenTrailPayload {
+  enabled: boolean;
+  stepPips?: number;
 }
 
 export interface DeployStrategyXPayload {

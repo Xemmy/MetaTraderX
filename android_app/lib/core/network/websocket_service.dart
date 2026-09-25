@@ -129,6 +129,11 @@ class WebSocketService {
     return _sendSigned('SET_GLOBAL_BREAKEVEN', payloadJson, accountId: accountId);
   }
 
+  /// Signs and sends a SET_GLOBAL_BREAKEVEN_TRAIL envelope.
+  bool sendSetGlobalBreakevenTrail(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('SET_GLOBAL_BREAKEVEN_TRAIL', payloadJson, accountId: accountId);
+  }
+
   /// Signs and sends a DEPLOY_STRATEGY_X envelope (Strategy X grid deploy).
   /// `broadcast: true` fans this deploy out to every connected terminal
   /// (Trade Copier mode), same as [sendExecuteOrder].

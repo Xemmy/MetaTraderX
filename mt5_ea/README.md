@@ -210,6 +210,8 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   needless traffic):
   `totalFloatingPnl` (sum of floating P&L + swap + accrued commission across every position this
   EA owns), `breakevenEnabled`/`breakevenLocked` (GlobalBreakevenManager's current state),
+  `breakevenTrailEnabled`/`breakevenTrailStepPips` (the trail layered on top of it -- see
+  above),
   `positions` (array of `{ticket, orderId, tranche, symbol, direction, volume, floatingPnl, swap,
   commission, sl, tp}` -- `direction` is `"BUY"`/`"SELL"` and `volume` the position's lots (both
   feed the app's Scale In prefill), `sl`/`tp` are `0` when unset, `orderId` is a grid deploy's
@@ -333,6 +335,13 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   see below for what it does. Persists only for the EA's current run (not written back to
   inputs), so it resets to `InpGlobalBEEnabledDefault` on EA restart. The money **threshold** it
   arms at is not here -- that is `SET_EA_CONFIG`'s `globalBreakeven.thresholdMoney`.
+- `SET_GLOBAL_BREAKEVEN_TRAIL` — `{ enabled, stepPips? }`. Arms/disarms the fee-inclusive
+  trailing stop layered on top of `GlobalBreakevenManager`'s lock; see below for what it does.
+  A SEPARATE switch from `SET_GLOBAL_BREAKEVEN`'s own `enabled` -- turning this on has no
+  visible effect until the base lock is also on and has actually locked a leg. `stepPips`
+  (pips, clamped to `[0.1, 1000]`) is optional; omitted, the EA keeps its current step size
+  (`InpGlobalBETrailStepPips`, or whatever a prior call last set). Session-only, same as
+  `SET_GLOBAL_BREAKEVEN`: resets to `InpGlobalBETrailEnabledDefault` on EA restart.
 - `DEPLOY_STRATEGY_X` — matches `deployStrategyX.schema.ts` (`deployId`, `symbol`, `direction`,
   `rangeStart`, `rangeEnd`, `gridLevels`, `outerSL`, `totalRiskPercent`, plus optional `tp1`/`tp2`/
   `tp3`). Handled by `StrategyXGrid.mqh` (see below); `outerSL` is required, same "no SL, no order"
@@ -938,6 +947,20 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   exact "the whole basket mathematically nets to zero no matter what" guarantee -- see the class
   doc comment in `BridgeEA.mq5` for why an exact guarantee isn't attempted. The lock re-arms
   (allowed to trigger again) once total profit gives back more than half the threshold.
+
+  **Global Basket Breakeven Trail** (`InpGlobalBETrailEnabledDefault`/`SET_GLOBAL_BREAKEVEN_TRAIL`,
+  off by default) extends this: once a leg's SL has already reached that leg's own
+  fee-inclusive breakeven under the lock above, the trail keeps tightening the SAME stop
+  further as price runs favorably, using the identical fee-inclusive offset (spread +
+  commission + swap + `InpFIBL_BufferPips` buffer) but measured from the CURRENT price instead
+  of the entry price (`ComputeFeeInclusiveTrailStop`). It only ever sends a modify once the new
+  stop improves on the current one by a full `InpGlobalBETrailStepPips`/`stepPips` step
+  (`TrailBreakevenLockedLegsToCurrentPrice`) -- a deliberate throttle so this produces
+  occasional, chunky stop moves rather than continuous micro-adjustments that could read as
+  hyperactive stop-loss churn to a broker/LP. It never widens a stop and never touches a leg
+  that hasn't reached its own breakeven yet, and it is a separate sweep from
+  `LockAllWinningLegsToBreakeven` so `PANIC_BREAKEVEN` stays a pure one-shot lock regardless of
+  whether the trail is on.
 - **Strategy X Grid** (`StrategyXGrid.mqh`, `#include`d into `BridgeEA.mq5`): `DEPLOY_STRATEGY_X`
   splits `[rangeStart, rangeEnd]` into `gridLevels` evenly spaced legs, all on the side given by
   the required `direction` field (every leg `BUY`, or every leg `SELL` -- never mixed), and

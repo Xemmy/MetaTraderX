@@ -60,6 +60,8 @@
 //                 t_mobile_sent and the bridge's own `tVpsReceivedMs`, both
 //                 optional/backward-compatible), CLOSE_POSITION (manual
 //                 force-close by ticket), SET_GLOBAL_BREAKEVEN (toggle),
+//                 SET_GLOBAL_BREAKEVEN_TRAIL (arms the fee-inclusive
+//                 trailing stop layered on top of the lock above),
 //                 DEPLOY_STRATEGY_X (price-range grid, see StrategyXGrid.mqh),
 //                 DEPLOY_STRATEGY_Z_VWAP (standing XAUUSD VWAP-fade scalp, see
 //                 StrategyZ_VWAP.mqh), DEPLOY_STRATEGY_ENVELOPES (standing
@@ -180,7 +182,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "2.19"
+#property version   "2.20"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
@@ -357,6 +359,8 @@ input int    InpChandelierCheckSec  = 5;             // wall-clock cadence for t
 input group "=== Global Basket Breakeven ==="
 input bool   InpGlobalBEEnabledDefault  = false;      // initial state; toggle at runtime via SET_GLOBAL_BREAKEVEN
 input double InpGlobalBEThresholdMoney  = 50.0;        // total basket floating profit (account currency) that arms the lock
+input bool   InpGlobalBETrailEnabledDefault = false;  // initial state; toggle at runtime via SET_GLOBAL_BREAKEVEN_TRAIL -- extends the lock above into a fee-inclusive trailing stop once a leg reaches its own breakeven; has no effect while the lock itself is off/unarmed
+input double InpGlobalBETrailStepPips       = 5.0;    // minimum SL improvement (pips) required before a trail update is actually sent -- the throttle that keeps this from looking hyperactive to the LP
 
 input group "=== Basket Status Broadcast ==="
 input int    InpBasketStatusIntervalSec = 1;          // wall-clock cadence for BASKET_STATUS (only sent while positions are open) -- feeds the app's Cumulative Risk Engine, so this stays at CLAUDE.md's "every second" cadence
@@ -577,6 +581,21 @@ double g_globalBEThresholdMoneySeed = 50.0;
 const double kGlobalBEMinThreshold = 0.01;
 const double kGlobalBEMaxThreshold = 1000000.0;
 
+// The enforced Global Basket Breakeven Trail step size: seeded from
+// InpGlobalBETrailStepPips, clamped into [kGlobalBETrailMinStepPips,
+// kGlobalBETrailMaxStepPips], and settable at runtime via
+// SET_GLOBAL_BREAKEVEN_TRAIL.
+double g_globalBETrailStepPips     = 5.0;
+double g_globalBETrailStepPipsSeed = 5.0;
+
+// Same "usability bound, not safety bound" reasoning as kGlobalBEMin/MaxThreshold:
+// this only ever decides how CHUNKY a trailing SL update is, never whether one
+// happens at all safely. A floor above zero avoids a step of 0 collapsing the
+// gate to "every sweep, any improvement", which is the exact hyperactive
+// behavior this feature exists to avoid.
+const double kGlobalBETrailMinStepPips = 0.1;
+const double kGlobalBETrailMaxStepPips = 1000.0;
+
 // Host tickets the kill-switch has frozen with an opposite-side hedge rather
 // than closed. SweepResidualHaltExposure must never try to flatten these --
 // that would defeat the entire point of hedging instead of closing -- so
@@ -743,13 +762,17 @@ private:
    bool   m_enabled;
    double m_thresholdMoney;
    bool   m_locked;   // true once winners have been locked for the current arming cycle
+   bool   m_trailEnabled;
+   double m_trailStepPips;
 
 public:
-   void Init(bool enabledDefault, double thresholdMoney)
+   void Init(bool enabledDefault, double thresholdMoney, bool trailEnabledDefault, double trailStepPips)
    {
       m_enabled = enabledDefault;
       m_thresholdMoney = thresholdMoney;
       m_locked = false;
+      m_trailEnabled = trailEnabledDefault;
+      m_trailStepPips = trailStepPips;
    }
 
    void SetEnabled(bool enabled)
@@ -774,6 +797,15 @@ public:
    }
 
    double Threshold() const { return m_thresholdMoney; }
+
+   // Independent of m_enabled -- see class header. No re-arm needed: unlike
+   // SetEnabled/SetThreshold, turning the trail on/off or resizing its step
+   // never invalidates a lock that already happened, it only changes what
+   // happens on the NEXT sweep.
+   void SetTrailEnabled(bool enabled) { m_trailEnabled = enabled; }
+   void SetTrailStepPips(double stepPips) { m_trailStepPips = stepPips; }
+   bool IsTrailEnabled() const { return m_trailEnabled; }
+   double TrailStepPips() const { return m_trailStepPips; }
 
    // Lets a ticket freed from rescue adoption (RescueFinish) get an
    // immediate re-check instead of waiting for a fresh threshold crossing --
@@ -811,6 +843,13 @@ public:
          // to re-arm so a later crossing re-evaluates from scratch.
          m_locked = false;
       }
+
+      // Trail extends the lock, never substitutes for it -- only runs once
+      // this cycle has actually locked something. With m_trailEnabled ==
+      // false (the default), this branch never executes and Update() is
+      // behaviorally identical to before the trail existed.
+      if(m_locked && m_trailEnabled)
+         TrailLockedLegsToBreakeven();
    }
 
 private:
@@ -821,6 +860,15 @@ private:
    {
       int outOfScope = 0;   // the armed sweep has nobody to report this to; PANIC_BREAKEVEN logs it
       LockAllWinningLegsToBreakeven(outOfScope);
+   }
+
+   // Separate from LockWinningLegsToBreakeven/LockAllWinningLegsToBreakeven
+   // ON PURPOSE -- see TrailBreakevenLockedLegsToCurrentPrice's header. Keeps
+   // PANIC_BREAKEVEN a pure one-shot no matter what this toggle is set to.
+   void TrailLockedLegsToBreakeven()
+   {
+      int outOfScope = 0;
+      TrailBreakevenLockedLegsToCurrentPrice(m_trailStepPips, outOfScope);
    }
 };
 
@@ -929,6 +977,16 @@ int OnInit()
                   InpGlobalBEThresholdMoney, g_globalBEThresholdMoney);
    g_globalBEThresholdMoneySeed = g_globalBEThresholdMoney;
 
+   g_globalBETrailStepPips = InpGlobalBETrailStepPips;
+   if(g_globalBETrailStepPips < kGlobalBETrailMinStepPips)
+      g_globalBETrailStepPips = kGlobalBETrailMinStepPips;
+   if(g_globalBETrailStepPips > kGlobalBETrailMaxStepPips)
+      g_globalBETrailStepPips = kGlobalBETrailMaxStepPips;
+   if(g_globalBETrailStepPips != InpGlobalBETrailStepPips)
+      PrintFormat("BridgeEA: InpGlobalBETrailStepPips %.2f clamped to %.2f",
+                  InpGlobalBETrailStepPips, g_globalBETrailStepPips);
+   g_globalBETrailStepPipsSeed = g_globalBETrailStepPips;
+
    // Same arrangement for the Rescue Hedge tuning: inputs seed mutable
    // globals that SET_EA_CONFIG can override at runtime, clamped into const
    // bounds that are deliberately not inputs. See RescueHedge.mqh's header.
@@ -966,7 +1024,7 @@ int OnInit()
    g_mtfStructure.Init(_Symbol);
    // Clamped global, not the raw input -- SET_EA_CONFIG can move the threshold
    // after this, and the manager must read the same number EA_CONFIG reports.
-   g_globalBE.Init(InpGlobalBEEnabledDefault, g_globalBEThresholdMoney);
+   g_globalBE.Init(InpGlobalBEEnabledDefault, g_globalBEThresholdMoney, InpGlobalBETrailEnabledDefault, g_globalBETrailStepPips);
    g_basketTarget.Init(InpBasketTargetEnabledDefault, InpBasketTargetMoneyDefault);
    g_basketEquityTrail.Init(InpBasketEquityTrailEnabledDefault, InpBasketEquityTrailMoneyDefault);
    g_timeExit.Init(InpTimeExitEnabledDefault, InpTimeExitMaxMinutesDefault);
@@ -2086,6 +2144,16 @@ void HandleIncomingMessage(const string &line)
       }
       HandleSetGlobalBreakeven(payload);
    }
+   else if(type == "SET_GLOBAL_BREAKEVEN_TRAIL")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         Print("BridgeEA: SET_GLOBAL_BREAKEVEN_TRAIL missing payload object: ", line);
+         return;
+      }
+      HandleSetGlobalBreakevenTrail(payload);
+   }
    else if(type == "DEPLOY_STRATEGY_X")
    {
       string payload;
@@ -2466,6 +2534,38 @@ void HandleSetGlobalBreakeven(const string &payloadJson)
    PrintFormat("BridgeEA: Global Basket Breakeven %s", enabled ? "ENABLED" : "disabled");
 }
 
+// Arms/disarms the fee-inclusive trailing stop layered on top of Global
+// Basket Breakeven -- see GlobalBreakevenManager's header and
+// TrailBreakevenLockedLegsToCurrentPrice. `enabled` here is a SEPARATE switch
+// from SET_GLOBAL_BREAKEVEN's own `enabled`; `stepPips` is optional and, when
+// omitted, leaves the EA's current step size (Inputs-seeded default, or
+// whatever a prior call last set) unchanged.
+void HandleSetGlobalBreakevenTrail(const string &payloadJson)
+{
+   bool enabled;
+   if(!JsonExtractBool(payloadJson, "enabled", enabled))
+   {
+      Print("BridgeEA: SET_GLOBAL_BREAKEVEN_TRAIL missing enabled flag: ", payloadJson);
+      return;
+   }
+   g_globalBE.SetTrailEnabled(enabled);
+
+   double stepPips = 0;
+   if(JsonExtractNumber(payloadJson, "stepPips", stepPips))
+   {
+      double clamped = stepPips;
+      if(clamped < kGlobalBETrailMinStepPips)
+         clamped = kGlobalBETrailMinStepPips;
+      if(clamped > kGlobalBETrailMaxStepPips)
+         clamped = kGlobalBETrailMaxStepPips;
+      g_globalBETrailStepPips = clamped;
+      g_globalBE.SetTrailStepPips(clamped);
+   }
+
+   PrintFormat("BridgeEA: Global Basket Breakeven Trail %s (stepPips %.2f)",
+               enabled ? "ENABLED" : "disabled", g_globalBE.TrailStepPips());
+}
+
 //+------------------------------------------------------------------+
 //| Multi-Timeframe Structure & POI Engine: on-demand re-run           |
 //+------------------------------------------------------------------+
@@ -2752,34 +2852,76 @@ void ArmFIBL(int groupId)
    }
 }
 
-// Entry + Spread + Commission + Swap + buffer (CLAUDE.md FIBL formula).
-double ComputeFeeInclusiveBreakeven(ulong ticket)
+// Spread + Commission + Swap + buffer only -- the shared core of the FIBL
+// formula, used by both ComputeFeeInclusiveBreakeven (anchored to entry
+// price) and ComputeFeeInclusiveTrailStop (anchored to current price) so
+// neither can quietly drift from the other's idea of "fee-inclusive".
+// Selects `ticket` as a side effect -- callers read POSITION_* fields
+// straight after calling this rather than re-selecting. Returns -1 (never a
+// legitimate offset) on any failure to compute.
+double ComputeFeeInclusiveOffset(ulong ticket, string &symbolOut, long &typeOut)
 {
    if(!PositionSelectByTicket(ticket))
-      return 0;
+      return -1;
 
-   string symbol    = PositionGetString(POSITION_SYMBOL);
-   long   type       = PositionGetInteger(POSITION_TYPE);
-   double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
+   symbolOut = PositionGetString(POSITION_SYMBOL);
+   typeOut    = PositionGetInteger(POSITION_TYPE);
    double volume     = PositionGetDouble(POSITION_VOLUME);
    double swapMoney       = MathAbs(PositionGetDouble(POSITION_SWAP));
    double commissionMoney = MathAbs(GetPositionCommission(ticket));
 
-   double tickValue = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE);
-   double tickSize   = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE);
-   double point       = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   double tickValue = SymbolInfoDouble(symbolOut, SYMBOL_TRADE_TICK_VALUE);
+   double tickSize   = SymbolInfoDouble(symbolOut, SYMBOL_TRADE_TICK_SIZE);
+   double point       = SymbolInfoDouble(symbolOut, SYMBOL_POINT);
    if(tickValue <= 0 || tickSize <= 0 || volume <= 0)
-      return 0;
+      return -1;
 
    double moneyToPrice   = tickSize / (tickValue * volume); // price units per account-currency unit, for this position size
-   double spreadPrice     = SymbolInfoInteger(symbol, SYMBOL_SPREAD) * point;
+   double spreadPrice     = SymbolInfoInteger(symbolOut, SYMBOL_SPREAD) * point;
    double commissionPrice = commissionMoney * moneyToPrice;
    double swapPrice        = swapMoney * moneyToPrice;
-   double buffer            = InpFIBL_BufferPips * PipSize(symbol);
+   double buffer            = InpFIBL_BufferPips * PipSize(symbolOut);
 
-   double totalOffset = spreadPrice + commissionPrice + swapPrice + buffer;
+   return spreadPrice + commissionPrice + swapPrice + buffer;
+}
+
+// Entry + Spread + Commission + Swap + buffer (CLAUDE.md FIBL formula).
+double ComputeFeeInclusiveBreakeven(ulong ticket)
+{
+   string symbol; long type;
+   double totalOffset = ComputeFeeInclusiveOffset(ticket, symbol, type);
+   if(totalOffset < 0)
+      return 0;
+
+   double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
    double be = (type == POSITION_TYPE_BUY) ? openPrice + totalOffset : openPrice - totalOffset;
    return NormalizePrice(symbol, be);
+}
+
+// Fee-Inclusive TRAILING stop -- the SAME offset components as
+// ComputeFeeInclusiveBreakeven (spread + commission + swap + FIBL buffer),
+// anchored to the CURRENT bid/ask instead of the fixed entry price. Only
+// ever called (by TrailBreakevenLockedLegsToCurrentPrice) on a leg that has
+// ALREADY reached its own entry-anchored breakeven -- this is what keeps
+// tightening the stop as price runs further, instead of the lock's "compute
+// once, get ~the same number forever" behavior.
+//
+// Recomputed live every sweep, same as the lock -- no cached/frozen offset
+// and no new per-ticket state; the step gate the caller applies already
+// absorbs any noise from a drifting spread/swap/commission reading.
+double ComputeFeeInclusiveTrailStop(ulong ticket)
+{
+   string symbol; long type;
+   double totalOffset = ComputeFeeInclusiveOffset(ticket, symbol, type);
+   if(totalOffset < 0)
+      return 0;
+
+   MqlTick tick;
+   if(!SymbolInfoTick(symbol, tick))
+      return 0;
+
+   double stop = (type == POSITION_TYPE_BUY) ? (tick.bid - totalOffset) : (tick.ask + totalOffset);
+   return NormalizePrice(symbol, stop);
 }
 
 // Shared by GlobalBreakevenManager's threshold-armed sweep and the
@@ -2870,6 +3012,87 @@ int LockAllWinningLegsToBreakeven(int &outOfScope, string symbolFilter = "")
       locked++;
    }
    return locked;
+}
+
+// Extends LockAllWinningLegsToBreakeven's lock into a fee-inclusive TRAILING
+// stop, throttled by a pip-based step gate so it doesn't look hyperactive to
+// a broker/LP -- fewer, chunkier modifications instead of continuous
+// micro-adjustments.
+//
+// Deliberately a SEPARATE loop from LockAllWinningLegsToBreakeven, not a mode
+// flag threaded through it: PANIC_BREAKEVEN calls that function directly and
+// must stay a pure one-shot lock no matter what the trail toggle is set to,
+// and keeping the two functions apart makes that structurally true rather
+// than something a future edit could accidentally break by threading a trail
+// flag through the shared one. It also makes "GlobalBreakevenManager behaves
+// exactly as before when the trail toggle is off" provable by diff alone --
+// this function is only ever called from
+// GlobalBreakevenManager::TrailLockedLegsToBreakeven.
+//
+// Only ever acts on a leg whose current SL has ALREADY reached that leg's own
+// entry-anchored fee-inclusive breakeven (ComputeFeeInclusiveBreakeven) -- it
+// extends the lock, it never races ahead of it or substitutes for it.
+int TrailBreakevenLockedLegsToCurrentPrice(double stepPips, int &outOfScope)
+{
+   int trailed = 0;
+   outOfScope = 0;
+   int totalPositions = PositionsTotal();
+   for(int i = 0; i < totalPositions; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
+      {
+         outOfScope++;
+         continue;
+      }
+      if(IsRescueAdoptedTicket(ticket))
+         // Same carve-out as LockAllWinningLegsToBreakeven -- don't fight a
+         // live rescue's own stop management.
+         continue;
+      if(g_gridBEEnabled && IsGridMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         // Grid Breakeven Lock owns grid legs while it is enabled -- same
+         // carve-out as LockAllWinningLegsToBreakeven.
+         continue;
+
+      double curSL = PositionGetDouble(POSITION_SL);
+      if(curSL == 0)
+         continue; // not locked yet -- LockAllWinningLegsToBreakeven owns getting it there first
+
+      double entryBE = ComputeFeeInclusiveBreakeven(ticket);
+      if(entryBE <= 0)
+         continue;
+
+      string symbol = PositionGetString(POSITION_SYMBOL);
+      long   type    = PositionGetInteger(POSITION_TYPE);
+
+      bool reachedOwnBreakeven = (type == POSITION_TYPE_BUY) ? (curSL >= entryBE) : (curSL <= entryBE);
+      if(!reachedOwnBreakeven)
+         continue;
+
+      double candidate = ComputeFeeInclusiveTrailStop(ticket);
+      if(candidate <= 0)
+         continue;
+
+      // STEP GATE -- the whole point. Only send a modify once the candidate
+      // beats the current SL by a full step, so this produces occasional
+      // chunky moves instead of continuous micro-adjustments. Strictly a
+      // larger gate than ModifySlTpAsync's own 1-point epsilon dedupe, so
+      // that dedupe stays a pure safety net here. A BUY's SL only ever moves
+      // up and a SELL's only ever down -- the step condition itself
+      // guarantees that, so no separate ratchet check is needed.
+      double stepPrice = stepPips * PipSize(symbol);
+      bool improvesByStep = (type == POSITION_TYPE_BUY)
+         ? (candidate - curSL >= stepPrice)
+         : (curSL - candidate >= stepPrice);
+      if(!improvesByStep)
+         continue;
+
+      ModifyStopLossAsync(ticket, candidate);
+      trailed++;
+   }
+   return trailed;
 }
 
 double GetPositionCommission(ulong positionId)
@@ -4475,7 +4698,7 @@ void SendBasketStatus()
    }
 
    string payload = StringFormat(
-      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"basketScope\":\"%s\",\"basketScopeFloatingPnl\":%s,\"breakevenThresholdMoney\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"symbolBreakevenLock\":[%s],\"tpLadders\":[%s],\"netExposure\":[%s],\"killSwitch\":%s,\"timestamp\":%d}",
+      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"basketScope\":\"%s\",\"basketScopeFloatingPnl\":%s,\"breakevenThresholdMoney\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"breakevenTrailEnabled\":%s,\"breakevenTrailStepPips\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"symbolBreakevenLock\":[%s],\"tpLadders\":[%s],\"netExposure\":[%s],\"killSwitch\":%s,\"timestamp\":%d}",
       DoubleToString(ourFloating, 2),
       DoubleToString(unmanagedPnl, 2),
       DoubleToString(ourFloating + unmanagedPnl, 2),
@@ -4486,6 +4709,8 @@ void SendBasketStatus()
       unmanagedTruncated ? "true" : "false",
       g_globalBE.IsEnabled() ? "true" : "false",
       g_globalBE.IsLocked() ? "true" : "false",
+      g_globalBE.IsTrailEnabled() ? "true" : "false",
+      DoubleToString(g_globalBE.TrailStepPips(), 2),
       positionsJson,
       pendingJson,
       pendingTruncated ? "true" : "false",

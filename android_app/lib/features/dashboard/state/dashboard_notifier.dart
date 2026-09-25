@@ -40,6 +40,7 @@ import '../../../core/models/set_ea_config.dart';
 import '../../../core/models/rescue_status.dart';
 import '../../../core/models/reset_zone.dart';
 import '../../../core/models/set_global_breakeven.dart';
+import '../../../core/models/set_global_breakeven_trail.dart';
 import '../../../core/models/set_grid_run_mode.dart';
 import '../../../core/models/set_runner_isolation.dart';
 import '../../../core/models/strategy_recommendation.dart';
@@ -144,7 +145,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// the moment a real EA broadcast reconciles the state, since from then on
   /// the broadcast is the authority and an unrelated later undelivered
   /// command must not roll back a value the EA has since confirmed.
-  ({String accountId, bool autoStrategyActive, bool globalBreakevenEnabled})? _automationRevert;
+  ({String accountId, bool autoStrategyActive, bool globalBreakevenEnabled, bool globalBreakevenTrailEnabled})? _automationRevert;
 
   /// Captures the pre-toggle Automation state for [_automationRevert].
   /// `accountId` is null only when no account has been selected yet, in
@@ -160,6 +161,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       accountId: accountId,
       autoStrategyActive: snapshot.autoStrategyActive,
       globalBreakevenEnabled: snapshot.globalBreakevenEnabled,
+      globalBreakevenTrailEnabled: snapshot.globalBreakevenTrailEnabled,
     );
   }
 
@@ -282,6 +284,26 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     }
     _rememberAutomationState(accountId);
     if (accountId != null) _updateAccount(accountId, (s) => s.copyWith(globalBreakevenEnabled: enabled));
+  }
+
+  /// Arms/disarms the fee-inclusive trailing stop layered on top of Global
+  /// Basket Breakeven. Same optimistic-update-then-reconcile pattern as
+  /// [setGlobalBreakeven]: has no visible effect until the base lock is also
+  /// on and has actually locked a leg.
+  void setGlobalBreakevenTrail(bool enabled, {double? stepPips}) {
+    final accountId = state.selectedAccountId;
+    final sent = _webSocketService.sendSetGlobalBreakevenTrail(
+      SetGlobalBreakevenTrailPayload(enabled: enabled, stepPips: stepPips).toJson(),
+      accountId: accountId,
+    );
+    if (!sent) {
+      state = state.copyWith(
+        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
+      );
+      return;
+    }
+    _rememberAutomationState(accountId);
+    if (accountId != null) _updateAccount(accountId, (s) => s.copyWith(globalBreakevenTrailEnabled: enabled));
   }
 
   /// Arms/disarms the EA's autonomous entry logic (Dashboard Auto-Strategy
@@ -1428,6 +1450,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
           (s) => s.copyWith(
             basketStatus: basketStatus,
             globalBreakevenEnabled: basketStatus.breakevenEnabled,
+            globalBreakevenTrailEnabled: basketStatus.breakevenTrailEnabled,
             symbolBreakevenIntent: pruneSymbolBreakevenIntent(
               intent: s.symbolBreakevenIntent,
               eaArmedSymbols: armedSymbols,
@@ -1729,6 +1752,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       (s) => s.copyWith(
         autoStrategyActive: revert.autoStrategyActive,
         globalBreakevenEnabled: revert.globalBreakevenEnabled,
+        globalBreakevenTrailEnabled: revert.globalBreakevenTrailEnabled,
       ),
     );
   }

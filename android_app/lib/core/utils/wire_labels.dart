@@ -22,6 +22,7 @@ const Map<String, String> _ackLabels = {
   'EXECUTE_ORDER': 'Order placed',
   'CLOSE_POSITION': 'Position closed',
   'SET_GLOBAL_BREAKEVEN': 'Breakeven-lock setting updated',
+  'SET_GLOBAL_BREAKEVEN_TRAIL': 'Breakeven trail setting updated',
   'DEPLOY_STRATEGY_X': 'Grid deployed',
   'DEPLOY_STRATEGY_Z_VWAP': 'VWAP Fade deployed',
   'DEPLOY_STRATEGY_ENVELOPES': 'Envelopes strategy deployed',

@@ -49,6 +49,7 @@ class AccountSnapshot {
     this.equityHistory = EquityHistory.empty,
     this.basketStatus,
     this.globalBreakevenEnabled = false,
+    this.globalBreakevenTrailEnabled = false,
     this.basketTargetEnabled = false,
     this.basketTargetMoney,
     this.basketEquityTrailEnabled = false,
@@ -245,6 +246,11 @@ class AccountSnapshot {
 
   final BasketStatusPayload? basketStatus;
   final bool globalBreakevenEnabled;
+
+  /// Mirrors the fee-inclusive trailing stop layered on top of Global Basket
+  /// Breakeven (SET_GLOBAL_BREAKEVEN_TRAIL). Same optimistic-then-reconciled
+  /// pattern as [globalBreakevenEnabled]/[BasketStatusPayload.breakevenTrailEnabled].
+  final bool globalBreakevenTrailEnabled;
   final bool basketTargetEnabled;
   final double? basketTargetMoney;
   final bool basketEquityTrailEnabled;
@@ -448,6 +454,7 @@ class AccountSnapshot {
     EquityHistory? equityHistory,
     BasketStatusPayload? basketStatus,
     bool? globalBreakevenEnabled,
+    bool? globalBreakevenTrailEnabled,
     bool? basketTargetEnabled,
     Object? basketTargetMoney = _unset,
     bool? basketEquityTrailEnabled,
@@ -502,6 +509,7 @@ class AccountSnapshot {
       equityHistory: equityHistory ?? this.equityHistory,
       basketStatus: basketStatus ?? this.basketStatus,
       globalBreakevenEnabled: globalBreakevenEnabled ?? this.globalBreakevenEnabled,
+      globalBreakevenTrailEnabled: globalBreakevenTrailEnabled ?? this.globalBreakevenTrailEnabled,
       basketTargetEnabled: basketTargetEnabled ?? this.basketTargetEnabled,
       basketTargetMoney: identical(basketTargetMoney, _unset) ? this.basketTargetMoney : basketTargetMoney as double?,
       basketEquityTrailEnabled: basketEquityTrailEnabled ?? this.basketEquityTrailEnabled,

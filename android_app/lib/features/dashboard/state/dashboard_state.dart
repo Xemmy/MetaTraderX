@@ -203,6 +203,8 @@ class DashboardState {
   List<GridCycle> get recentGridCycles => _selected.recentGridCycles;
   BasketStatusPayload? get basketStatus => _selected.basketStatus;
   bool get globalBreakevenEnabled => _selected.globalBreakevenEnabled;
+  bool get globalBreakevenTrailEnabled => _selected.globalBreakevenTrailEnabled;
+  double? get globalBreakevenTrailStepPips => _selected.basketStatus?.breakevenTrailStepPips;
   bool get basketTargetEnabled => _selected.basketTargetEnabled;
   double? get basketTargetMoney => _selected.basketTargetMoney;
   bool get basketEquityTrailEnabled => _selected.basketEquityTrailEnabled;
