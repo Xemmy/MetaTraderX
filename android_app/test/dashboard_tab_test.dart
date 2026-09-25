@@ -472,34 +472,41 @@ void main() {
   });
 
   group('automation', () {
-    testWidgets('both switches live in one card and are disabled while disconnected', (tester) async {
+    testWidgets('all three switches live in one card and are disabled while disconnected', (tester) async {
       await pump(tester);
       fake.emitAccountInfo(accountId: 'acct-1');
       await tester.pumpAndSettle();
 
       expect(find.text('Automation'), findsOneWidget);
       expect(find.text('Global Basket Breakeven'), findsOneWidget);
+      expect(find.text('Trail Past Breakeven'), findsOneWidget);
       expect(find.text('Auto-Strategy'), findsOneWidget);
 
       final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
-      expect(switches, hasLength(2));
+      expect(switches, hasLength(3));
       for (final s in switches) {
         expect(s.onChanged, isNull, reason: 'nothing to arm without a connection');
         expect(s.value, isFalse);
       }
     });
 
-    testWidgets('switches become operable once connected', (tester) async {
+    testWidgets('switches become operable once connected, except the trail while its lock is off', (tester) async {
       await pump(tester);
       fake.emitConnected();
       fake.emitAccountInfo(accountId: 'acct-1');
       await tester.pumpAndSettle();
 
+      // Order matches the card: Global Basket Breakeven, Trail Past
+      // Breakeven, Auto-Strategy.
       final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
-      expect(switches, hasLength(2));
-      for (final s in switches) {
-        expect(s.onChanged, isNotNull);
-      }
+      expect(switches, hasLength(3));
+      expect(switches[0].onChanged, isNotNull);
+      expect(
+        switches[1].onChanged,
+        isNull,
+        reason: 'the trail only extends an already-armed breakeven lock, which is still off here',
+      );
+      expect(switches[2].onChanged, isNotNull);
     });
 
     // The card rendering was covered; the card *doing* anything was not.
