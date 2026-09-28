@@ -8,6 +8,8 @@ import 'package:android_app/core/settings/feature_flag_catalog.dart';
 import 'package:android_app/core/settings/feature_flags_providers.dart';
 import 'package:android_app/features/main/state/selected_tab_provider.dart';
 import 'package:android_app/features/onboarding/screens/setup_screen.dart';
+import 'package:android_app/core/theme/app_design.dart';
+import 'package:android_app/core/theme/design_providers.dart';
 import 'package:android_app/features/settings/screens/settings_tab.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -194,6 +196,22 @@ void main() {
       expect(find.text('Activity'), findsOneWidget);
       expect(find.text('Structure Map'), findsNothing);
       disposeContainer();
+    });
+  });
+
+  group('appearance', () {
+    testWidgets('lists every design and switches to the one tapped', (tester) async {
+      await pump(tester);
+      await tester.enterText(find.byType(TextField), 'design');
+      await tester.pumpAndSettle();
+
+      for (final design in AppDesign.values) {
+        expect(find.byKey(ValueKey('design-${design.id}')), findsOneWidget, reason: design.label);
+      }
+      await tester.tap(find.byKey(const ValueKey('design-carbon')));
+      await tester.pumpAndSettle();
+
+      expect(container.read(designProvider), AppDesign.carbon);
     });
   });
 

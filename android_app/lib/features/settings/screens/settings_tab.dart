@@ -12,6 +12,9 @@ import '../../../core/utils/ea_config_clamps.dart';
 import '../../../widgets/collapsible_section_card.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 import '../../main/state/selected_tab_provider.dart';
+import '../../../core/theme/app_design.dart';
+import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/design_providers.dart';
 import '../../copy_trade/copy_trade_ui.dart';
 import '../widgets/app_lock_section.dart';
 import '../widgets/ea_tuning_section.dart';
@@ -140,9 +143,9 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                           accent: context.tokens.brand,
                           icon: Icons.palette_outlined,
                           title: 'Appearance',
-                          subtitle: 'Light, dark, or follow the system',
+                          subtitle: 'Design, and light, dark or follow the system',
                           forceExpanded: searching,
-                          children: const [_ThemeModeTile()],
+                          children: const [_DesignTile(), _ThemeModeTile()],
                         ),
                       if (_copyTradingMatches(_query))
                         CollapsibleSectionCard(
@@ -215,7 +218,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   /// searching for a flag never drags the Appearance card along with it.
   bool _appearanceMatches(String query) {
     if (query.isEmpty) return true;
-    return 'appearance theme light dark system colour color display'.contains(query.toLowerCase());
+    return 'appearance theme design skin style look light dark system colour color display'.contains(query.toLowerCase());
   }
 
   bool _copyTradingMatches(String query) {
@@ -368,6 +371,143 @@ class _CrossLinkTile extends ConsumerWidget {
 /// third state, not the absence of a choice, and a two-position switch cannot
 /// express it. System is the default, so a trader who never opens this sees
 /// exactly the behaviour the app had before the setting existed.
+/// Design picker: every design as a full-width preview card in a vertical
+/// list, so each can be judged by its actual colours before choosing.
+class _DesignTile extends ConsumerWidget {
+  const _DesignTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final selected = ref.watch(designProvider);
+    final brightness = Theme.of(context).brightness;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Design', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 8),
+          for (final design in AppDesign.values)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _DesignPreviewCard(
+                design: design,
+                brightness: brightness,
+                selected: design == selected,
+                onTap: () => ref.read(designProvider.notifier).setDesign(design),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A miniature of one design: its ground, a card with a figure in its brand
+/// colour, and profit/loss swatches -- drawn from the design's own tokens.
+class _DesignPreviewCard extends StatelessWidget {
+  const _DesignPreviewCard({
+    required this.design,
+    required this.brightness,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final AppDesign design;
+  final Brightness brightness;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = design.tokens(brightness);
+    final shape = design.shape;
+    final current = context.tokens;
+    return Semantics(
+      selected: selected,
+      button: true,
+      label: '${design.label} design',
+      child: InkWell(
+        key: ValueKey('design-${design.id}'),
+        borderRadius: BorderRadius.circular(shape.card),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: t.background,
+            gradient: t.heroGradient,
+            borderRadius: BorderRadius.circular(shape.card),
+            border: Border.all(
+              color: selected ? current.brand : t.border,
+              width: selected ? AppStroke.emphasis * 2 : AppStroke.hairline,
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 64,
+                height: 44,
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: t.surface,
+                  borderRadius: BorderRadius.circular(shape.chip),
+                  border: Border.all(color: t.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      height: 6,
+                      width: 36,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(3),
+                        gradient: LinearGradient(colors: [t.brand, t.accent2]),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        _Swatch(color: t.positive),
+                        const SizedBox(width: 4),
+                        _Swatch(color: t.negative),
+                        const SizedBox(width: 4),
+                        _Swatch(color: t.textSecondary),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(design.label, style: TextStyle(color: t.textPrimary, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 2),
+                    Text(design.description, style: TextStyle(color: t.textSecondary, fontSize: 12)),
+                  ],
+                ),
+              ),
+              if (selected) Icon(Icons.check_circle, color: t.brand),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Swatch extends StatelessWidget {
+  const _Swatch({required this.color});
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(width: 10, height: 10, decoration: BoxDecoration(color: color, shape: BoxShape.circle));
+  }
+}
+
 class _ThemeModeTile extends ConsumerWidget {
   const _ThemeModeTile();
 

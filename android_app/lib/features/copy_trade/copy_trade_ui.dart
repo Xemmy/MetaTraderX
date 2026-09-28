@@ -97,12 +97,12 @@ class CopyToRow extends ConsumerWidget {
     return Material(
       color: settings.enabled ? tokens.fillOf(tokens.brand) : tokens.surfaceRaised,
       shape: RoundedRectangleBorder(
-        borderRadius: AppRadius.chipShape,
+        borderRadius: context.shape.chipRadius,
         side: BorderSide(color: settings.enabled ? tokens.strokeOf(tokens.brand) : tokens.border),
       ),
       child: InkWell(
         key: const ValueKey('copy-to-row'),
-        borderRadius: AppRadius.chipShape,
+        borderRadius: context.shape.chipRadius,
         onTap: () => showCopyTargetsSheet(context,
             sourceVolume: sourceVolume, sourceRiskPercent: sourceRiskPercent, maxRiskPercent: maxRiskPercent),
         child: Padding(
@@ -291,7 +291,7 @@ class _CopyAccountTile extends StatelessWidget {
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: active ? tokens.fillOf(tokens.brand) : tokens.surfaceRaised,
-        borderRadius: AppRadius.chipShape,
+        borderRadius: context.shape.chipRadius,
         border: Border.all(color: active ? tokens.strokeOf(tokens.brand) : tokens.border),
       ),
       child: Column(

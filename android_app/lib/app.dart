@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/settings/app_lock_providers.dart';
 import 'core/settings/settings_providers.dart';
 import 'core/theme/app_theme.dart';
+import 'core/theme/design_providers.dart';
 import 'core/theme/theme_mode_providers.dart';
 import 'features/lock/screens/lock_screen.dart';
 import 'features/main/screens/main_screen.dart';
@@ -25,8 +26,8 @@ class MetaTraderXApp extends ConsumerWidget {
       title: 'MetaTraderX',
       debugShowCheckedModeBanner: false,
       themeMode: ref.watch(themeModeProvider),
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
+      theme: AppTheme.light(ref.watch(designProvider)),
+      darkTheme: AppTheme.dark(ref.watch(designProvider)),
       home: const _AppRoot(),
     );
   }

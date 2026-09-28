@@ -259,7 +259,7 @@ class _PerformanceCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.surface,
         border: Border.all(color: tokens.border),
-        borderRadius: AppRadius.cardShape,
+        borderRadius: context.shape.cardRadius,
         boxShadow: tokens.cardShadow,
       ),
       child: Column(

@@ -71,7 +71,7 @@ class CollapsibleSectionCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: panelFill,
           border: Border.all(color: borderColor),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: context.shape.chipRadius,
         ),
         clipBehavior: Clip.antiAlias,
         child: ExpansionTile(

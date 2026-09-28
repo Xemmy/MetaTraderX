@@ -368,7 +368,7 @@ class _MetaChip extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.surfaceRaised,
         border: Border.all(color: tokens.border),
-        borderRadius: AppRadius.chipShape,
+        borderRadius: context.shape.chipRadius,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

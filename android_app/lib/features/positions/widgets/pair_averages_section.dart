@@ -351,13 +351,13 @@ class _CollapsibleSymbolState extends State<_CollapsibleSymbol> {
       );
     }
     return InkWell(
-      borderRadius: BorderRadius.circular(AppRadius.sm),
+      borderRadius: context.shape.chipRadius,
       onTap: () => setState(() => _expanded = true),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
           color: tokens.surface,
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: context.shape.chipRadius,
           border: Border.all(color: tokens.border, width: AppStroke.hairline),
         ),
         child: Row(
@@ -540,7 +540,7 @@ class _SymbolBlock extends StatelessWidget {
       padding: const EdgeInsets.all(AppSpacing.sm),
       decoration: BoxDecoration(
         color: tokens.surface,
-        borderRadius: BorderRadius.circular(AppRadius.md),
+        borderRadius: context.shape.cardRadius,
         border: Border.all(color: tokens.border, width: AppStroke.hairline),
       ),
       child: Column(
@@ -690,7 +690,7 @@ class _SideRow extends StatelessWidget {
       padding: const EdgeInsets.all(AppSpacing.sm),
       decoration: BoxDecoration(
         color: tokens.fillOf(sideColor),
-        borderRadius: BorderRadius.circular(AppRadius.sm),
+        borderRadius: context.shape.chipRadius,
         border: Border(left: BorderSide(color: sideColor, width: 3)),
       ),
       child: Column(
@@ -837,7 +837,7 @@ class _SideRow extends StatelessWidget {
           Container(
             decoration: BoxDecoration(
               color: tokens.surface,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
+              borderRadius: context.shape.chipRadius,
               border: Border.all(
                 color: tokens.border,
                 width: AppStroke.hairline,
@@ -1275,7 +1275,7 @@ class _SymbolBreakevenCloseControlState extends State<SymbolBreakevenCloseContro
             ),
             decoration: BoxDecoration(
               color: tokens.surfaceRaised,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
+              borderRadius: context.shape.chipRadius,
               border: Border.all(
                 color: tokens.border,
                 width: AppStroke.hairline,
@@ -1581,7 +1581,7 @@ class _SymbolBreakevenLockControlState extends State<SymbolBreakevenLockControl>
             ),
             decoration: BoxDecoration(
               color: tokens.surfaceRaised,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
+              borderRadius: context.shape.chipRadius,
               border: Border.all(
                 color: tokens.border,
                 width: AppStroke.hairline,

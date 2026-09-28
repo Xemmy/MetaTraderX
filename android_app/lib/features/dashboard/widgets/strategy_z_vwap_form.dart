@@ -350,7 +350,7 @@ class _HowScalpingWorksCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.fillOf(tokens.brand),
         border: Border.all(color: tokens.strokeOf(tokens.brand)),
-        borderRadius: AppRadius.cardShape,
+        borderRadius: context.shape.cardRadius,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

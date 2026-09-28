@@ -1145,7 +1145,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
       decoration: BoxDecoration(
         color: panelFill,
         border: Border.all(color: tokens.strokeOf(accent)),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: context.shape.chipRadius,
       ),
       padding: const EdgeInsets.all(16),
       child: child,

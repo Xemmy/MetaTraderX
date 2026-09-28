@@ -55,7 +55,7 @@ class GridLotSplitSection extends StatelessWidget {
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: tokens.surfaceRaised,
-        borderRadius: AppRadius.chipShape,
+        borderRadius: context.shape.chipRadius,
         border: Border.all(color: tokens.border),
       ),
       child: Column(

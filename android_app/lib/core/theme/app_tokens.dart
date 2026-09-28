@@ -36,6 +36,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
     required this.positive,
     required this.negative,
     required this.brightness,
+    this.onBrand = AppColors.black,
+    this.brandAlt,
+    this.heroGradient,
   });
 
   /// Scaffold ground.
@@ -65,6 +68,22 @@ class AppTokens extends ThemeExtension<AppTokens> {
   final Color negative;
 
   final Brightness brightness;
+
+  /// Text/icons drawn ON a [brand] fill (the FAB, filled buttons). Explicit
+  /// per design rather than derived: computing it from luminance would flip
+  /// the classic light theme's amber from white text to black.
+  final Color onBrand;
+
+  /// A design's second accent, used with [brand] for gradients. Null (the
+  /// classic design) means the design has none -- read [accent2] instead,
+  /// which falls back to [brand].
+  final Color? brandAlt;
+
+  /// Background of the hero figures (equity, P&L summary). Null keeps them
+  /// on a plain [surface] card -- the classic look.
+  final LinearGradient? heroGradient;
+
+  Color get accent2 => brandAlt ?? brand;
 
   bool get isDark => brightness == Brightness.dark;
 
@@ -123,6 +142,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
     positive: AppColors.darkPositive,
     negative: AppColors.darkNegative,
     brightness: Brightness.dark,
+    onBrand: AppColors.black,
   );
 
   static const light = AppTokens(
@@ -136,6 +156,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
     positive: AppColors.lightPositive,
     negative: AppColors.lightNegative,
     brightness: Brightness.light,
+    onBrand: AppColors.white,
   );
 
   @override
@@ -150,6 +171,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
     Color? positive,
     Color? negative,
     Brightness? brightness,
+    Color? onBrand,
+    Color? brandAlt,
+    LinearGradient? heroGradient,
   }) {
     return AppTokens(
       background: background ?? this.background,
@@ -162,6 +186,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
       positive: positive ?? this.positive,
       negative: negative ?? this.negative,
       brightness: brightness ?? this.brightness,
+      onBrand: onBrand ?? this.onBrand,
+      brandAlt: brandAlt ?? this.brandAlt,
+      heroGradient: heroGradient ?? this.heroGradient,
     );
   }
 
@@ -181,6 +208,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
       // Brightness is discrete -- there is no half-dark. Flip at the midpoint
       // so `isDark`-dependent helpers stay self-consistent through the fade.
       brightness: t < 0.5 ? brightness : other.brightness,
+      onBrand: Color.lerp(onBrand, other.onBrand, t)!,
+      brandAlt: Color.lerp(brandAlt, other.brandAlt, t),
+      heroGradient: LinearGradient.lerp(heroGradient, other.heroGradient, t),
     );
   }
 }

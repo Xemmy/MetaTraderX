@@ -51,7 +51,7 @@ class PanelToggleHeader extends StatelessWidget {
     return Material(
       color: panelFill,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: context.shape.chipRadius,
         side: BorderSide(color: borderColor),
       ),
       clipBehavior: Clip.antiAlias,

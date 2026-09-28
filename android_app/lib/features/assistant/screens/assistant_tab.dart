@@ -158,7 +158,7 @@ class _Preamble extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.fillOf(tokens.brand),
         border: Border.all(color: tokens.strokeOf(tokens.brand)),
-        borderRadius: AppRadius.cardShape,
+        borderRadius: context.shape.cardRadius,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -199,7 +199,7 @@ class _QuestionBubble extends StatelessWidget {
         decoration: BoxDecoration(
           color: tokens.surfaceRaised,
           border: Border.all(color: tokens.border),
-          borderRadius: AppRadius.cardShape,
+          borderRadius: context.shape.cardRadius,
         ),
         child: Text(label, style: context.text.bodyMedium),
       ),
@@ -222,7 +222,7 @@ class _AnswerCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: tokens.surface,
           border: Border.all(color: tokens.border),
-          borderRadius: AppRadius.cardShape,
+          borderRadius: context.shape.cardRadius,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -243,7 +243,7 @@ class _AnswerCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.surface,
         border: Border.all(color: tokens.border),
-        borderRadius: AppRadius.cardShape,
+        borderRadius: context.shape.cardRadius,
         boxShadow: tokens.cardShadow,
       ),
       child: Row(

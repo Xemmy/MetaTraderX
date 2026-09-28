@@ -68,6 +68,98 @@ abstract final class AppColors {
 
   static const lightNegative = Color(0xFFE11D48);
 
+  // ------------------------------------------------ alternate designs ---
+  // Settings > Appearance > Design. Each is a complete dark + light palette
+  // in the same nine semantic slots as the classic one above, plus an
+  // on-brand text colour and a second accent the design uses for gradients.
+  // The classic palette above stays the default and is untouched by these
+  // (design_token_parity_test.dart pins it against the React spec).
+
+  // Midnight: deep navy, electric sky-blue brand, indigo accent.
+  static const midnightDarkBackground = Color(0xFF070B18);
+  static const midnightDarkSurface = Color(0xFF0E1528);
+  static const midnightDarkSurfaceRaised = Color(0xFF16203A);
+  static const midnightDarkBorder = Color(0xFF243152);
+  static const midnightDarkTextPrimary = Color(0xFFF1F5FF);
+  static const midnightDarkTextSecondary = Color(0xFF8A97B8);
+  static const midnightDarkBrand = Color(0xFF38BDF8);
+  static const midnightDarkBrandAlt = Color(0xFF818CF8);
+  static const midnightDarkOnBrand = Color(0xFF04121F);
+  static const midnightDarkPositive = Color(0xFF34D399);
+  static const midnightDarkNegative = Color(0xFFFB7185);
+  static const midnightDarkHeroStart = Color(0xFF0F1A33);
+  static const midnightDarkHeroEnd = Color(0xFF142B55);
+
+  static const midnightLightBackground = Color(0xFFEEF3FB);
+  static const midnightLightSurface = Color(0xFFFFFFFF);
+  static const midnightLightSurfaceRaised = Color(0xFFFFFFFF);
+  static const midnightLightBorder = Color(0xFFD6E0F0);
+  static const midnightLightTextPrimary = Color(0xFF0B1530);
+  static const midnightLightTextSecondary = Color(0xFF5B6B8C);
+  static const midnightLightBrand = Color(0xFF0284C7);
+  static const midnightLightBrandAlt = Color(0xFF4F46E5);
+  static const midnightLightOnBrand = Color(0xFFFFFFFF);
+  static const midnightLightPositive = Color(0xFF059669);
+  static const midnightLightNegative = Color(0xFFE11D48);
+  static const midnightLightHeroStart = Color(0xFFFFFFFF);
+  static const midnightLightHeroEnd = Color(0xFFE3EDFC);
+
+  // Carbon: true-black OLED ground, lime brand, cyan accent. Terminal-dense.
+  static const carbonDarkBackground = Color(0xFF000000);
+  static const carbonDarkSurface = Color(0xFF0B0B0B);
+  static const carbonDarkSurfaceRaised = Color(0xFF151515);
+  static const carbonDarkBorder = Color(0xFF262626);
+  static const carbonDarkTextPrimary = Color(0xFFF5F5F5);
+  static const carbonDarkTextSecondary = Color(0xFF8C8C8C);
+  static const carbonDarkBrand = Color(0xFFA3E635);
+  static const carbonDarkBrandAlt = Color(0xFF22D3EE);
+  static const carbonDarkOnBrand = Color(0xFF000000);
+  static const carbonDarkPositive = Color(0xFF22C55E);
+  static const carbonDarkNegative = Color(0xFFEF4444);
+
+  static const carbonLightBackground = Color(0xFFF4F4F5);
+  static const carbonLightSurface = Color(0xFFFFFFFF);
+  static const carbonLightSurfaceRaised = Color(0xFFFFFFFF);
+  static const carbonLightBorder = Color(0xFFE4E4E7);
+  static const carbonLightTextPrimary = Color(0xFF09090B);
+  static const carbonLightTextSecondary = Color(0xFF71717A);
+  static const carbonLightBrand = Color(0xFF4D7C0F);
+  static const carbonLightBrandAlt = Color(0xFF0E7490);
+  static const carbonLightOnBrand = Color(0xFFFFFFFF);
+  static const carbonLightPositive = Color(0xFF15803D);
+  static const carbonLightNegative = Color(0xFFDC2626);
+
+  // Aurora: indigo night, violet brand, teal accent, soft large radii.
+  static const auroraDarkBackground = Color(0xFF0C0A1D);
+  static const auroraDarkSurface = Color(0xFF15122B);
+  static const auroraDarkSurfaceRaised = Color(0xFF1E1A3A);
+  static const auroraDarkBorder = Color(0xFF2E2856);
+  static const auroraDarkTextPrimary = Color(0xFFF5F3FF);
+  static const auroraDarkTextSecondary = Color(0xFFA29BC7);
+  static const auroraDarkBrand = Color(0xFFA78BFA);
+  static const auroraDarkBrandAlt = Color(0xFF2DD4BF);
+  static const auroraDarkOnBrand = Color(0xFF140B33);
+  static const auroraDarkPositive = Color(0xFF4ADE80);
+  static const auroraDarkNegative = Color(0xFFFB7185);
+  static const auroraDarkHeroStart = Color(0xFF251C4D);
+  static const auroraDarkHeroMid = Color(0xFF1A1740);
+  static const auroraDarkHeroEnd = Color(0xFF0F2E3A);
+
+  static const auroraLightBackground = Color(0xFFF5F3FF);
+  static const auroraLightSurface = Color(0xFFFFFFFF);
+  static const auroraLightSurfaceRaised = Color(0xFFFFFFFF);
+  static const auroraLightBorder = Color(0xFFE4DEFA);
+  static const auroraLightTextPrimary = Color(0xFF1E1B4B);
+  static const auroraLightTextSecondary = Color(0xFF6B6493);
+  static const auroraLightBrand = Color(0xFF7C3AED);
+  static const auroraLightBrandAlt = Color(0xFF0D9488);
+  static const auroraLightOnBrand = Color(0xFFFFFFFF);
+  static const auroraLightPositive = Color(0xFF16A34A);
+  static const auroraLightNegative = Color(0xFFE11D48);
+  static const auroraLightHeroStart = Color(0xFFFFFFFF);
+  static const auroraLightHeroMid = Color(0xFFF1ECFF);
+  static const auroraLightHeroEnd = Color(0xFFE6F7F5);
+
   // ---------------------------------------------------------- fixed/utility ---
   // Theme-invariant utility colours: not part of the semantic palette above
   // (nothing here means "profit" or "brand"), just fixed values `no_raw_colors_test.dart`
@@ -76,6 +168,7 @@ abstract final class AppColors {
 
   static const transparent = Color(0x00000000);
   static const white = Color(0xFFFFFFFF);
+  static const black = Color(0xFF000000);
   static const black87 = Color(0xDD000000);
   static const white70 = Color(0xB3FFFFFF);
 

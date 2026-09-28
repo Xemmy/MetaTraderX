@@ -185,14 +185,14 @@ class _AccountCard extends StatelessWidget {
       width: 168,
       child: Card(
         shape: RoundedRectangleBorder(
-          borderRadius: AppRadius.cardShape,
+          borderRadius: context.shape.cardRadius,
           side: BorderSide(
             color: selected ? tokens.brand : tokens.border,
             width: selected ? AppStroke.emphasis : AppStroke.hairline,
           ),
         ),
         child: InkWell(
-          borderRadius: AppRadius.cardShape,
+          borderRadius: context.shape.cardRadius,
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.all(AppSpacing.md),
@@ -656,7 +656,7 @@ class _SmartNudge extends ConsumerWidget {
       decoration: BoxDecoration(
         color: tokens.fillOf(accent),
         border: Border.all(color: tokens.strokeOf(accent)),
-        borderRadius: AppRadius.cardShape,
+        borderRadius: context.shape.cardRadius,
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,

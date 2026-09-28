@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'app_design.dart';
+import 'app_shape.dart';
 import 'app_spacing.dart';
 import 'app_tokens.dart';
 import 'app_typography.dart';
@@ -16,17 +18,22 @@ import 'app_typography.dart';
 ///    the token layer land as an additive change rather than a 124-file
 ///    rewrite.
 abstract final class AppTheme {
-  static ThemeData light() => _build(AppTokens.light);
+  /// [design] defaults to the classic look, whose tokens are exactly
+  /// `AppTokens.light`/`AppTokens.dark` -- so a bare `AppTheme.light()` is
+  /// what it always was.
+  static ThemeData light([AppDesign design = AppDesign.classic]) =>
+      _build(design.tokens(Brightness.light), design.shape);
 
-  static ThemeData dark() => _build(AppTokens.dark);
+  static ThemeData dark([AppDesign design = AppDesign.classic]) =>
+      _build(design.tokens(Brightness.dark), design.shape);
 
-  static ThemeData _build(AppTokens t) {
+  static ThemeData _build(AppTokens t, AppShape shape) {
     final textTheme = AppTypography.build(t);
 
     final colorScheme = ColorScheme(
       brightness: t.brightness,
       primary: t.brand,
-      onPrimary: t.isDark ? Colors.black : Colors.white,
+      onPrimary: t.onBrand,
       secondary: t.positive,
       onSecondary: t.isDark ? Colors.black : Colors.white,
       error: t.negative,
@@ -66,7 +73,7 @@ abstract final class AppTheme {
       scaffoldBackgroundColor: t.background,
       canvasColor: t.background,
       dividerColor: t.border,
-      extensions: <ThemeExtension<dynamic>>[t],
+      extensions: <ThemeExtension<dynamic>>[t, shape],
 
       dividerTheme: DividerThemeData(color: t.border, thickness: AppStroke.hairline, space: AppSpacing.xl),
 
@@ -87,7 +94,7 @@ abstract final class AppTheme {
         elevation: t.isDark ? 0 : 1,
         shadowColor: t.isDark ? Colors.transparent : null,
         margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(borderRadius: AppRadius.cardShape, side: border),
+        shape: RoundedRectangleBorder(borderRadius: shape.cardRadius, side: border),
       ),
 
       bottomAppBarTheme: BottomAppBarThemeData(
@@ -99,7 +106,7 @@ abstract final class AppTheme {
 
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: t.brand,
-        foregroundColor: t.isDark ? Colors.black : Colors.white,
+        foregroundColor: t.onBrand,
         elevation: 0,
         focusElevation: 0,
         hoverElevation: 0,
@@ -119,7 +126,7 @@ abstract final class AppTheme {
       listTileTheme: ListTileThemeData(
         textColor: t.textPrimary,
         iconColor: t.textSecondary,
-        shape: const RoundedRectangleBorder(borderRadius: AppRadius.chipShape),
+        shape: RoundedRectangleBorder(borderRadius: shape.chipRadius),
       ),
 
       snackBarTheme: SnackBarThemeData(
@@ -127,7 +134,7 @@ abstract final class AppTheme {
         contentTextStyle: textTheme.bodyMedium,
         actionTextColor: t.brand,
         behavior: SnackBarBehavior.floating,
-        shape: const RoundedRectangleBorder(borderRadius: AppRadius.chipShape),
+        shape: RoundedRectangleBorder(borderRadius: shape.chipRadius),
       ),
 
       dialogTheme: DialogThemeData(
@@ -135,14 +142,14 @@ abstract final class AppTheme {
         surfaceTintColor: Colors.transparent,
         titleTextStyle: textTheme.titleLarge,
         contentTextStyle: textTheme.bodyMedium,
-        shape: RoundedRectangleBorder(borderRadius: AppRadius.heroShape, side: border),
+        shape: RoundedRectangleBorder(borderRadius: shape.heroRadius, side: border),
       ),
 
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: t.surface,
         surfaceTintColor: Colors.transparent,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.lg)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(shape.hero)),
         ),
       ),
 
@@ -151,32 +158,32 @@ abstract final class AppTheme {
         fillColor: t.isDark ? t.background : t.surfaceRaised,
         labelStyle: TextStyle(color: t.textSecondary),
         hintStyle: TextStyle(color: t.textSecondary),
-        border: OutlineInputBorder(borderRadius: AppRadius.chipShape, borderSide: border),
-        enabledBorder: OutlineInputBorder(borderRadius: AppRadius.chipShape, borderSide: border),
+        border: OutlineInputBorder(borderRadius: shape.chipRadius, borderSide: border),
+        enabledBorder: OutlineInputBorder(borderRadius: shape.chipRadius, borderSide: border),
         focusedBorder: OutlineInputBorder(
-          borderRadius: AppRadius.chipShape,
+          borderRadius: shape.chipRadius,
           borderSide: BorderSide(color: t.brand, width: AppStroke.emphasis),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: AppRadius.chipShape,
+          borderRadius: shape.chipRadius,
           borderSide: BorderSide(color: t.negative, width: AppStroke.hairline),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: AppRadius.chipShape,
+          borderRadius: shape.chipRadius,
           borderSide: BorderSide(color: t.negative, width: AppStroke.emphasis),
         ),
       ),
 
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          shape: const RoundedRectangleBorder(borderRadius: AppRadius.chipShape),
+          shape: RoundedRectangleBorder(borderRadius: shape.chipRadius),
           textStyle: textTheme.labelLarge,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           side: border,
-          shape: const RoundedRectangleBorder(borderRadius: AppRadius.chipShape),
+          shape: RoundedRectangleBorder(borderRadius: shape.chipRadius),
           textStyle: textTheme.labelLarge,
         ),
       ),
