@@ -4,7 +4,7 @@
 //+------------------------------------------------------------------+
 //
 // Basket & Execution Control Tools for BridgeEA.mq5: one-shot commands
-// (CANCEL_PENDINGS, CLOSE_ALL, NUKE_ALL, SCALE_OUT) plus standing rules
+// (CANCEL_PENDINGS, CLOSE_ALL, NUKE_ALL, SCALE_OUT, CLOSE_POSITIONS) plus standing rules
 // evaluated every OnTimer tick (SET_BASKET_TARGET, SET_BASKET_EQUITY_TRAIL,
 // SET_TIME_EXIT_RULE). Every action here is scoped to IsCommandableMagic()
 // (BridgeEA.mq5) -- by default that is exactly IsOurMagic(), i.e. only
@@ -31,6 +31,7 @@
 //   {"type":"SET_BASKET_TARGET","payload":{"enabled":true,"targetMoney":100}}
 //   {"type":"SET_BASKET_EQUITY_TRAIL","payload":{"enabled":true,"trailMoney":30}}
 //   {"type":"SCALE_OUT","payload":{"percent":50}}
+//   {"type":"CLOSE_POSITIONS","payload":{"tickets":[123456,123457],"reason":"CLOSE_TOP_2"}}
 //   {"type":"SET_TIME_EXIT_RULE","payload":{"enabled":true,"maxMinutesOpen":240}}
 //   {"type":"SET_SYMBOL_BREAKEVEN_CLOSE","payload":{"symbol":"XAUUSD","enabled":true}}
 //   {"type":"SET_SYMBOL_BREAKEVEN_CLOSE","payload":{"symbol":"XAUUSD","enabled":true,"flatFloor":2.0,"spreadMult":3.0,"pctOfPrice":0.001}}
@@ -1554,6 +1555,107 @@ void HandleScaleOut(const string &payloadJson)
       "{\"percent\":%.2f,\"matched\":%d,\"submitted\":%d,\"belowMinimum\":%d,\"submitFailed\":%d,\"timestamp\":%d}",
       percent, matched, submitted, belowMinimum, submitFailed, EpochMillis());
    SendLine(BuildEnvelope("SCALE_OUT_RESULT", resultPayload));
+}
+
+//+------------------------------------------------------------------+
+//| CLOSE_POSITIONS: fully close an explicit list of tickets.          |
+//|                                                                    |
+//| Backs the app's per-pair "Close Top / Bottom N" control. The app   |
+//| ranks the legs by entry price and shows the trader exactly which   |
+//| ones it picked; this handler closes THOSE tickets and nothing else.|
+//| It deliberately does not re-rank: a grid leg filling between the   |
+//| tap and this frame arriving would shift the ranking and close a    |
+//| leg the trader never saw. A ticket that is already gone is counted |
+//| as notFound -- never retargeted to a neighbour.                    |
+//|                                                                    |
+//| Per ticket: HandleClosePosition's scope check (IsCommandableMagic) |
+//| plus CloseAllPositions's rescue stance (an adopted leg is skipped, |
+//| never pulled out from under a live hedge).                         |
+//+------------------------------------------------------------------+
+void HandleClosePositions(const string &payloadJson)
+{
+   double ticketFields[];
+   if(!JsonExtractNumberArray(payloadJson, "tickets", ticketFields))
+   {
+      LogError("BridgeEA: CLOSE_POSITIONS rejected - missing/invalid tickets array: " + payloadJson);
+      return;
+   }
+   int requested = ArraySize(ticketFields);
+   if(requested < 1 || requested > 50)
+   {
+      LogError(StringFormat("BridgeEA: CLOSE_POSITIONS rejected - expected 1..50 tickets, got %d: %s", requested, payloadJson));
+      return;
+   }
+   // Re-validated here rather than trusting the bridge schema: a duplicate
+   // would submit two full-volume closes against one ticket, and a fractional
+   // or non-positive value is not a ticket at all. Refuse the whole command
+   // rather than close a partial, guessed-at subset.
+   ulong tickets[];
+   ArrayResize(tickets, requested);
+   for(int i = 0; i < requested; i++)
+   {
+      double f = ticketFields[i];
+      if(f < 1 || f != MathFloor(f))
+      {
+         LogError("BridgeEA: CLOSE_POSITIONS rejected - invalid ticket value: " + payloadJson);
+         return;
+      }
+      tickets[i] = (ulong)f;
+      for(int j = 0; j < i; j++)
+      {
+         if(tickets[j] == tickets[i])
+         {
+            LogError(StringFormat("BridgeEA: CLOSE_POSITIONS rejected - duplicate ticket #%I64u: %s", tickets[i], payloadJson));
+            return;
+         }
+      }
+   }
+
+   string reason = "";
+   JsonExtractString(payloadJson, "reason", reason); // optional log label
+
+   int submitted = 0, notFound = 0, refusedScope = 0, skippedRescue = 0, submitFailed = 0;
+   for(int i = 0; i < requested; i++)
+   {
+      ulong ticket = tickets[i];
+      if(!PositionSelectByTicket(ticket))
+      {
+         LogWarn(StringFormat("BridgeEA: CLOSE_POSITIONS #%I64u - position not found (already closed?)", ticket));
+         notFound++;
+         continue;
+      }
+      long magic = (long)PositionGetInteger(POSITION_MAGIC);
+      if(!IsCommandableMagic(magic))
+      {
+         LogError(StringFormat("BridgeEA: CLOSE_POSITIONS #%I64u refused - outside the %s basket command scope (magic %d)",
+                     ticket, BasketScopeName(), magic));
+         refusedScope++;
+         continue;
+      }
+      if(IsRescueAdoptedTicket(ticket))
+      {
+         LogWarn(StringFormat("BridgeEA: CLOSE_POSITIONS #%I64u skipped - adopted by a live rescue", ticket));
+         skippedRescue++;
+         continue;
+      }
+      // ClosePositionAsync logs GetLastError() itself on a failed submit.
+      if(ClosePositionAsync(ticket))
+         submitted++;
+      else
+         submitFailed++;
+   }
+
+   LogInfo(StringFormat("BridgeEA: CLOSE_POSITIONS%s - %d requested, %d submitted, %d not found, %d out of scope, %d rescue-adopted, %d failed",
+                        reason == "" ? "" : " (" + reason + ")",
+                        requested, submitted, notFound, refusedScope, skippedRescue, submitFailed));
+
+   // The app's generic ACK only means the command reached the terminal; this
+   // is the real outcome, sent once per CLOSE_POSITIONS. Field names are kept
+   // in lockstep with vps_bridge's ClosePositionsResultPayload (types.ts).
+   string resultPayload = StringFormat(
+      "{\"requested\":%d,\"submitted\":%d,\"notFound\":%d,\"refusedScope\":%d,\"skippedRescue\":%d,\"submitFailed\":%d,\"timestamp\":%d}",
+      requested, submitted, notFound, refusedScope, skippedRescue, submitFailed, EpochMillis());
+   SendLine(BuildEnvelope("CLOSE_POSITIONS_RESULT", resultPayload));
 }
 
 // The app's generic ACK ("Position reduced") only means REDUCE_POSITION

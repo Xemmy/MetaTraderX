@@ -36,6 +36,7 @@ void main() {
         'SET_SYMBOL_BREAKEVEN_LOCK',
         'SCALE_OUT',
         'REDUCE_POSITION',
+        'CLOSE_POSITIONS',
         'RESCUE_HEDGE',
         'SET_TIME_EXIT_RULE',
         'MODIFY_SL_TP',

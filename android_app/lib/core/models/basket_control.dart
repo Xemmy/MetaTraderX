@@ -196,6 +196,84 @@ class ReducePositionResultPayload {
   }
 }
 
+/// One-shot: fully closes exactly [tickets] -- the per-pair "Close Top /
+/// Bottom N" control's command. The app picks the tickets (ranked by entry
+/// price) and shows them before sending; the EA closes those and never
+/// re-ranks, so a leg that filled in the meantime is never closed by
+/// surprise. [reason] is a log label only.
+class ClosePositionsPayload {
+  const ClosePositionsPayload({required this.tickets, this.reason});
+
+  final List<int> tickets;
+  final String? reason;
+
+  Map<String, Object?> toJson() => {
+        'tickets': tickets,
+        if (reason != null) 'reason': reason,
+      };
+}
+
+/// What a CLOSE_POSITIONS actually did (mt5_ea/BasketManager.mqh's
+/// HandleClosePositions). The command's ACK only means the request reached
+/// the terminal; this is the real outcome, sent once per CLOSE_POSITIONS.
+/// [requested] always equals the sum of the other five counts.
+class ClosePositionsResultPayload {
+  const ClosePositionsResultPayload({
+    required this.requested,
+    required this.submitted,
+    required this.notFound,
+    required this.refusedScope,
+    required this.skippedRescue,
+    required this.submitFailed,
+    required this.timestamp,
+  });
+
+  factory ClosePositionsResultPayload.fromJson(Map<String, dynamic> json) {
+    return ClosePositionsResultPayload(
+      requested: (json['requested'] as num?)?.toInt() ?? 0,
+      submitted: (json['submitted'] as num?)?.toInt() ?? 0,
+      notFound: (json['notFound'] as num?)?.toInt() ?? 0,
+      refusedScope: (json['refusedScope'] as num?)?.toInt() ?? 0,
+      skippedRescue: (json['skippedRescue'] as num?)?.toInt() ?? 0,
+      submitFailed: (json['submitFailed'] as num?)?.toInt() ?? 0,
+      timestamp: (json['timestamp'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final int requested;
+
+  /// Queued to the broker.
+  final int submitted;
+
+  /// Already closed by the time the command ran -- never retargeted.
+  final int notFound;
+
+  /// Outside the Basket Command Scope.
+  final int refusedScope;
+
+  /// Adopted by a live rescue, so skipped to keep the hedge from going naked.
+  final int skippedRescue;
+
+  /// The broker rejected the close request itself.
+  final int submitFailed;
+  final int timestamp;
+
+  /// What the toast should say, since the ACK alone says nothing of outcome.
+  String get summary {
+    final skipped = <String>[
+      if (notFound > 0) '$notFound already closed',
+      if (refusedScope > 0) '$refusedScope out of scope',
+      if (skippedRescue > 0) '$skippedRescue under rescue',
+      if (submitFailed > 0) '$submitFailed failed',
+    ];
+    if (submitted == 0) {
+      return skipped.isEmpty ? 'Nothing closed' : 'Nothing closed -- ${skipped.join(', ')}';
+    }
+    final head = 'Closed $submitted of $requested position(s)';
+    return skipped.isEmpty ? head : '$head -- ${skipped.join(', ')}';
+  }
+}
+
 /// Arms/disarms Symbol Breakeven Auto-Close for ONE symbol -- contrast
 /// [SetBasketTargetPayload], which is the whole basket. Once that symbol's
 /// own floating profit clears the effective threshold, the EA closes every

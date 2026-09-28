@@ -48,6 +48,7 @@ class PairAveragesSection extends StatelessWidget {
     this.symbolCommandable,
     this.onModifyTpLadder,
     this.tpLadderStatusFor,
+    this.onCloseByRank,
     this.initiallyExpanded = false,
   });
 
@@ -171,6 +172,11 @@ class PairAveragesSection extends StatelessWidget {
   final TpLadderStatus? Function(String symbol, OrderSide direction)?
   tpLadderStatusFor;
 
+  /// Opens the "Close top / bottom" sheet for one symbol: rank its legs by
+  /// entry price and fully close N from one end. Null hides the control --
+  /// same [symbolCommandable] caveat as [onModifySide].
+  final void Function(String symbol)? onCloseByRank;
+
   @override
   Widget build(BuildContext context) {
     final averages = averagesBySymbolAndSide(
@@ -282,6 +288,7 @@ class PairAveragesSection extends StatelessWidget {
                 onQuickAddAlert: onQuickAddAlert,
                 onModifyTpLadder: onModifyTpLadder,
                 tpLadderStatusFor: tpLadderStatusFor,
+                onCloseByRank: onCloseByRank,
                 ),
               ),
               if (symbol != symbols.last) const SizedBox(height: 4),
@@ -482,6 +489,7 @@ class _SymbolBlock extends StatelessWidget {
     this.onQuickAddAlert,
     this.onModifyTpLadder,
     this.tpLadderStatusFor,
+    this.onCloseByRank,
   });
 
   /// Account currency, passed straight down to the per-side risk figures.
@@ -532,6 +540,7 @@ class _SymbolBlock extends StatelessWidget {
   final void Function(String symbol, OrderSide direction)? onModifyTpLadder;
   final TpLadderStatus? Function(String symbol, OrderSide direction)?
   tpLadderStatusFor;
+  final void Function(String symbol)? onCloseByRank;
 
   @override
   Widget build(BuildContext context) {
@@ -572,6 +581,21 @@ class _SymbolBlock extends StatelessWidget {
             ),
             AppSpacing.gapSm,
           ],
+          if (onCloseByRank != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Tooltip(
+                message: commandable
+                    ? 'Close the highest or lowest entries on $symbol'
+                    : 'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
+                          'Basket Command Scope.',
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.low_priority, size: 16),
+                  label: const Text('Close top / bottom…'),
+                  onPressed: enabled && commandable ? () => onCloseByRank!(symbol) : null,
+                ),
+              ),
+            ),
           if (onSetSymbolBreakevenClose != null)
             SymbolBreakevenCloseControl(
               symbol: symbol,

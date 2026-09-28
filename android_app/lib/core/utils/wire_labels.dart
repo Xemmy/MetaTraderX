@@ -36,6 +36,7 @@ const Map<String, String> _ackLabels = {
   'SET_SYMBOL_BREAKEVEN_LOCK': 'Breakeven SL-lock updated',
   'SCALE_OUT': 'Scaled out',
   'REDUCE_POSITION': 'Position reduced',
+  'CLOSE_POSITIONS': 'Close request sent',
   'RESCUE_HEDGE': 'Rescue command sent',
   'SET_TIME_EXIT_RULE': 'Time exit rule updated',
   'MODIFY_SL_TP': 'Stop loss / take profit updated',

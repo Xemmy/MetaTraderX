@@ -553,6 +553,16 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         ),
       );
 
+  /// One-shot: fully closes exactly [tickets] -- the per-pair "Close Top /
+  /// Bottom N" control. The caller has already ranked and shown these legs;
+  /// the EA closes them as named and never re-ranks.
+  bool closePositions(List<int> tickets, {String? reason}) => _sendOrReportDisconnected(
+        () => _webSocketService.sendClosePositions(
+          ClosePositionsPayload(tickets: tickets, reason: reason).toJson(),
+          accountId: state.selectedAccountId,
+        ),
+      );
+
   /// Arms a Rescue Hedge on [ticket]: adopt the position, open an
   /// opposite-side hedge against it, and work that hedge toward
   /// [netTargetMoney].
@@ -1709,6 +1719,15 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
             success: reduceResult.status == ReducePositionStatus.submitted,
             message: reduceResult.summary,
           ),
+        );
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId)
+          when type == MessageType.closePositionsResult:
+        // Same reasoning as SCALE_OUT_RESULT above -- `success` is true only
+        // when at least one leg was actually submitted to the broker.
+        final closeResult = ClosePositionsResultPayload.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(lastClosePositionsResult: closeResult));
+        state = state.copyWith(
+          lastOrderFeedback: OrderFeedback(success: closeResult.submitted > 0, message: closeResult.summary),
         );
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.gridWarning:
         // Price reached a parked grid's range but the trend re-check still

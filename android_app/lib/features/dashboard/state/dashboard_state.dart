@@ -202,6 +202,9 @@ class DashboardState {
   /// What the most recent REDUCE_POSITION on the selected account actually did.
   ReducePositionResultPayload? get lastReducePositionResult => _selected.lastReducePositionResult;
 
+  /// What the most recent CLOSE_POSITIONS on the selected account actually did.
+  ClosePositionsResultPayload? get lastClosePositionsResult => _selected.lastClosePositionsResult;
+
   double? get balance => _selected.balance;
   double? get equity => _selected.equity;
   double? get spread => _selected.spread;

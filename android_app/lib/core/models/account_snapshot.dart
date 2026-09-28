@@ -87,6 +87,7 @@ class AccountSnapshot {
     this.lastResetZoneResult,
     this.lastScaleOutResult,
     this.lastReducePositionResult,
+    this.lastClosePositionsResult,
   });
 
   static const int maxRecentTradeUpdates = 50;
@@ -160,6 +161,10 @@ class AccountSnapshot {
   /// What the most recent REDUCE_POSITION actually did on this account
   /// (REDUCE_POSITION_RESULT) -- same reasoning as [lastResetZoneResult].
   final ReducePositionResultPayload? lastReducePositionResult;
+
+  /// What the most recent CLOSE_POSITIONS actually did on this account
+  /// (CLOSE_POSITIONS_RESULT) -- same reasoning as [lastResetZoneResult].
+  final ClosePositionsResultPayload? lastClosePositionsResult;
 
   /// The running rescue on this position, or null if it has none.
   RescueEntry? rescueForTicket(int ticket) {
@@ -441,6 +446,7 @@ class AccountSnapshot {
     ResetZoneResultPayload? lastResetZoneResult,
     ScaleOutResultPayload? lastScaleOutResult,
     ReducePositionResultPayload? lastReducePositionResult,
+    ClosePositionsResultPayload? lastClosePositionsResult,
     double? balance,
     double? equity,
     double? spread,
@@ -496,6 +502,7 @@ class AccountSnapshot {
       lastResetZoneResult: lastResetZoneResult ?? this.lastResetZoneResult,
       lastScaleOutResult: lastScaleOutResult ?? this.lastScaleOutResult,
       lastReducePositionResult: lastReducePositionResult ?? this.lastReducePositionResult,
+      lastClosePositionsResult: lastClosePositionsResult ?? this.lastClosePositionsResult,
       balance: balance ?? this.balance,
       equity: equity ?? this.equity,
       spread: spread ?? this.spread,

@@ -19,6 +19,7 @@ import { setSymbolBreakevenCloseSchema } from "./setSymbolBreakevenClose.schema"
 import { setSymbolBreakevenLockSchema } from "./setSymbolBreakevenLock.schema";
 import { scaleOutSchema } from "./scaleOut.schema";
 import { reducePositionSchema } from "./reducePosition.schema";
+import { closePositionsSchema } from "./closePositions.schema";
 import { rescueHedgeSchema } from "./rescueHedge.schema";
 import { setEaConfigSchema } from "./setEaConfig.schema";
 import { startProfitCycleSchema } from "./startProfitCycle.schema";
@@ -76,6 +77,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   SET_SYMBOL_BREAKEVEN_LOCK: ajv.compile(setSymbolBreakevenLockSchema),
   SCALE_OUT: ajv.compile(scaleOutSchema),
   REDUCE_POSITION: ajv.compile(reducePositionSchema),
+  CLOSE_POSITIONS: ajv.compile(closePositionsSchema),
   RESCUE_HEDGE: ajv.compile(rescueHedgeSchema),
   SET_EA_CONFIG: ajv.compile(setEaConfigSchema),
   START_PROFIT_CYCLE: ajv.compile(startProfitCycleSchema),

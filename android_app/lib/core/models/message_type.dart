@@ -122,6 +122,11 @@ enum MessageType {
   /// single-ticket counterpart to SCALE_OUT.
   reducePositionResult('REDUCE_POSITION_RESULT'),
 
+  /// What a CLOSE_POSITIONS actually did (BasketManager.mqh's
+  /// HandleClosePositions). Same reasoning as [scaleOutResult], for the
+  /// per-pair "Close Top / Bottom N" control's explicit ticket list.
+  closePositionsResult('CLOSE_POSITIONS_RESULT'),
+
   /// The EA's Rescue Hedge tuning as it is actually running
   /// (RescueHedge.mqh's SendEaConfig), sent on the connect handshake and
   /// after every accepted SET_EA_CONFIG. Carries `effective` beside `seed`

@@ -171,4 +171,43 @@ void main() {
       expect(result.status, ReducePositionStatus.unknown);
     });
   });
+  group('ClosePositionsPayload / ClosePositionsResultPayload', () {
+    test('payload carries exactly the confirmed tickets, reason only when set', () {
+      expect(const ClosePositionsPayload(tickets: [11, 12]).toJson(), {'tickets': [11, 12]});
+      expect(
+        const ClosePositionsPayload(tickets: [11], reason: 'CLOSE_TOP_1').toJson(),
+        {'tickets': [11], 'reason': 'CLOSE_TOP_1'},
+      );
+    });
+
+    test('parses every field from the wire shape', () {
+      final result = ClosePositionsResultPayload.fromJson(const {
+        'requested': 3,
+        'submitted': 1,
+        'notFound': 1,
+        'refusedScope': 0,
+        'skippedRescue': 1,
+        'submitFailed': 0,
+        'timestamp': 1735689600000,
+      });
+      expect(result.requested, 3);
+      expect(result.submitted, 1);
+      expect(result.notFound, 1);
+      expect(result.refusedScope, 0);
+      expect(result.skippedRescue, 1);
+      expect(result.submitFailed, 0);
+      expect(result.timestamp, 1735689600000);
+      expect(result.summary, 'Closed 1 of 3 position(s) -- 1 already closed, 1 under rescue');
+    });
+
+    test('all submitted reads as a plain success', () {
+      final result = ClosePositionsResultPayload.fromJson(const {'requested': 2, 'submitted': 2});
+      expect(result.summary, 'Closed 2 of 2 position(s)');
+    });
+
+    test('nothing submitted never reads as a success', () {
+      final result = ClosePositionsResultPayload.fromJson(const {'requested': 2, 'submitted': 0, 'refusedScope': 2});
+      expect(result.summary, 'Nothing closed -- 2 out of scope');
+    });
+  });
 }

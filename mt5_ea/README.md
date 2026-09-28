@@ -362,6 +362,14 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   it reached the terminal — the EA follows up with one `SCALE_OUT_RESULT` broadcast per command
   reporting what actually happened: `{ percent, matched, submitted, belowMinimum, submitFailed,
   timestamp }`, where `matched` always equals `submitted + belowMinimum + submitFailed`.
+- `CLOSE_POSITIONS` — `{ tickets: [..1–50 unique ids], reason? }`. One-shot: fully closes exactly
+  the named tickets. Backs the app's per-pair "Close Top / Bottom N" control, which ranks one
+  symbol's legs by **entry price** (not by $ P/L) and sends the tickets the trader confirmed. The EA
+  deliberately does not re-rank — a leg that filled in the meantime is never closed by surprise, and
+  a ticket already gone is reported, not retargeted. Per ticket it applies `CLOSE_POSITION`'s scope
+  check and skips rescue-adopted legs like `CLOSE_ALL`. Follows up with one `CLOSE_POSITIONS_RESULT`
+  broadcast: `{ requested, submitted, notFound, refusedScope, skippedRescue, submitFailed,
+  timestamp }`, where `requested` always equals the sum of the other five counts.
 - `SET_TIME_EXIT_RULE` — `{ enabled, maxMinutesOpen? }`. A standing rule (not one-shot): every
   position of ours older than `maxMinutesOpen` gets force-closed on its own, independently of every
   other position's age or the basket's total profit. `maxMinutesOpen` is required and must be

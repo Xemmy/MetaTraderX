@@ -18,6 +18,7 @@ export type MessageType =
   | "SET_SYMBOL_BREAKEVEN_LOCK"
   | "SCALE_OUT"
   | "REDUCE_POSITION"
+  | "CLOSE_POSITIONS"
   | "RESCUE_HEDGE"
   | "SET_TIME_EXIT_RULE"
   | "MODIFY_SL_TP"
@@ -1082,6 +1083,31 @@ export interface ReducePositionResultPayload {
 }
 
 /**
+ * EA->bridge->app only: what CLOSE_POSITIONS actually did
+ * (mt5_ea/BasketManager.mqh's HandleClosePositions). Not part of
+ * MessageType/payloadValidators, and not cached for replay -- it is a
+ * point-in-time event, like SCALE_OUT_RESULT.
+ *
+ * `requested` always equals
+ * `submitted + notFound + refusedScope + skippedRescue + submitFailed`.
+ */
+export interface ClosePositionsResultPayload {
+  /** Tickets the command named. */
+  requested: number;
+  /** Queued to the broker via OrderSendAsync. */
+  submitted: number;
+  /** Already closed by the time the command ran (e.g. hit its TP) -- never retargeted to another leg. */
+  notFound: number;
+  /** Outside the Basket Command Scope (IsCommandableMagic). */
+  refusedScope: number;
+  /** Adopted by a live rescue; skipped so the hedge leg is never left naked (CloseAllPositions's stance). */
+  skippedRescue: number;
+  /** OrderSendAsync itself rejected the close synchronously -- see the EA's Experts log. */
+  submitFailed: number;
+  timestamp: number;
+}
+
+/**
  * Standing XAUUSD VWAP-fade scalp deploy (see mt5_ea/StrategyZ_VWAP.mqh).
  * Unlike DeployStrategyXPayload this doesn't describe a fixed set of legs --
  * it arms a per-symbol watcher on the EA that keeps evaluating the entry
@@ -1147,6 +1173,12 @@ export interface ScaleOutPayload {
 export interface ReducePositionPayload {
   ticket: number;
   percent: number;
+}
+
+/** Fully closes an explicit list of positions -- see closePositions.schema.ts. */
+export interface ClosePositionsPayload {
+  tickets: number[];
+  reason?: string;
 }
 
 export type RescueMode = "ARM" | "RELEASE" | "FLATTEN_HEDGE" | "FLATTEN_BOTH";

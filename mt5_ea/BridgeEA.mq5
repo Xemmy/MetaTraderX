@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "3.30"
+#property version   "3.40"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -2184,6 +2184,16 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleReducePosition(payload);
+   }
+   else if(type == "CLOSE_POSITIONS")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         LogError("BridgeEA: CLOSE_POSITIONS missing payload object: " + line);
+         return;
+      }
+      HandleClosePositions(payload);
    }
    else if(type == "RESCUE_HEDGE")
    {

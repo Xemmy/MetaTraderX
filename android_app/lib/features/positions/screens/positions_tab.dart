@@ -30,6 +30,7 @@ import '../widgets/exposure_strip.dart';
 import '../widgets/pair_averages_section.dart';
 import '../widgets/position_group_card.dart';
 import '../widgets/positions_summary_tile.dart';
+import '../widgets/sheets/close_by_rank_sheet.dart';
 import '../widgets/sheets/edit_sheet_row.dart';
 import '../widgets/sheets/modify_sl_tp_sheet.dart';
 import '../widgets/sheets/scale_in_sheet.dart';
@@ -578,6 +579,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
             state.basketStatus?.tpLadderFor(symbol, side),
           ),
           tpLadderStatusFor: (symbol, side) => state.basketStatus?.tpLadderFor(symbol, side),
+          onCloseByRank: (symbol) => showCloseByRankSheet(context, symbol: symbol, managed: true),
           onSetSymbolBreakevenClose: (symbol, armed, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) =>
               notifier.setSymbolBreakevenClose(
                 symbol: symbol,
@@ -633,6 +635,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
           positions: unmanagedPositions,
           title: 'Average entry per pair — hand-opened',
           enabled: connected,
+          onCloseByRank: (symbol) => showCloseByRankSheet(context, symbol: symbol, managed: false),
           onModifySide: (symbol, side) => _editSideSlTp(context, ref, unmanagedPositions, symbol, side),
           onModifyTpLadder: (symbol, side) => _editTpLadder(
             context,

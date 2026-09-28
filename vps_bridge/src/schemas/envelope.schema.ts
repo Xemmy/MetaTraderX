@@ -27,6 +27,7 @@ export const envelopeSchema = {
         "SET_SYMBOL_BREAKEVEN_LOCK",
         "SCALE_OUT",
         "REDUCE_POSITION",
+        "CLOSE_POSITIONS",
         "RESCUE_HEDGE",
         "SET_EA_CONFIG",
         "START_PROFIT_CYCLE",
