@@ -180,7 +180,7 @@
 // NormalizeVolume, NormalizePrice, GetFillingMode, PipsToPoints,
 // GetPositionCommission, RecordPendingEntrySubmit, RecordPendingCloseSubmit,
 // ArmTrailingForDeploy, GetOrCreateATRHandle, SendLine, BuildEnvelope,
-// JsonEscape, JsonExtractObject, JsonExtractBool, EALog, EpochMillis; and
+// JsonEscape, JsonExtractObject, JsonExtractBool, LogDebug/LogInfo/LogWarn/LogError, EpochMillis; and
 // ReducePositionByTicket / ReducePositionByVolume from BasketManager.mqh.
 // MQL5 resolves these across the single compilation unit regardless of
 // include order, the same way BasketManager.mqh already calls IsOurMagic.
@@ -362,35 +362,35 @@ void RescueInitConfig()
    g_rescueMaxLossMoney      = RescueClampD(InpRescueMaxLossMoney, kRescueMinLossMoney, kRescueMaxLossMoney);
 
    if(g_rescueMaxConcurrent != InpRescueMaxConcurrent)
-      PrintFormat("BridgeEA: InpRescueMaxConcurrent %d is outside [%d, %d]; enforcing %d.",
-                  InpRescueMaxConcurrent, kRescueMinConcurrent, kRescueMaxConcurrentCap, g_rescueMaxConcurrent);
+      LogWarn(StringFormat("BridgeEA: InpRescueMaxConcurrent %d is outside [%d, %d]; enforcing %d.",
+                  InpRescueMaxConcurrent, kRescueMinConcurrent, kRescueMaxConcurrentCap, g_rescueMaxConcurrent));
    if(g_rescueDefaultHedgeRatio != InpRescueDefaultHedgeRatio)
-      PrintFormat("BridgeEA: InpRescueDefaultHedgeRatio %.4f is outside [%.2f, %.2f]; enforcing %.4f.",
-                  InpRescueDefaultHedgeRatio, kRescueMinHedgeRatio, kRescueMaxHedgeRatio, g_rescueDefaultHedgeRatio);
+      LogWarn(StringFormat("BridgeEA: InpRescueDefaultHedgeRatio %.4f is outside [%.2f, %.2f]; enforcing %.4f.",
+                  InpRescueDefaultHedgeRatio, kRescueMinHedgeRatio, kRescueMaxHedgeRatio, g_rescueDefaultHedgeRatio));
    if(g_rescueDefaultHedgeSlDistance != InpRescueDefaultHedgeSlDistance)
-      PrintFormat("BridgeEA: InpRescueDefaultHedgeSlDistance %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
-                  InpRescueDefaultHedgeSlDistance, kRescueMinHedgeSlDistance, kRescueMaxHedgeSlDistance, g_rescueDefaultHedgeSlDistance);
+      LogWarn(StringFormat("BridgeEA: InpRescueDefaultHedgeSlDistance %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpRescueDefaultHedgeSlDistance, kRescueMinHedgeSlDistance, kRescueMaxHedgeSlDistance, g_rescueDefaultHedgeSlDistance));
    if(g_rescueDefaultHarvest != InpRescueDefaultHarvest)
-      PrintFormat("BridgeEA: InpRescueDefaultHarvest %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
-                  InpRescueDefaultHarvest, kRescueMinHarvest, kRescueMaxHarvest, g_rescueDefaultHarvest);
+      LogWarn(StringFormat("BridgeEA: InpRescueDefaultHarvest %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpRescueDefaultHarvest, kRescueMinHarvest, kRescueMaxHarvest, g_rescueDefaultHarvest));
    if(g_rescueHarvestGiveBackPct != InpRescueHarvestGiveBackPct)
-      PrintFormat("BridgeEA: InpRescueHarvestGiveBackPct %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
-                  InpRescueHarvestGiveBackPct, kRescueMinGiveBackPct, kRescueMaxGiveBackPct, g_rescueHarvestGiveBackPct);
+      LogWarn(StringFormat("BridgeEA: InpRescueHarvestGiveBackPct %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpRescueHarvestGiveBackPct, kRescueMinGiveBackPct, kRescueMaxGiveBackPct, g_rescueHarvestGiveBackPct));
    if(g_rescueDeleverageReinvestPct != InpRescueDeleverageReinvestPct)
-      PrintFormat("BridgeEA: InpRescueDeleverageReinvestPct %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
-                  InpRescueDeleverageReinvestPct, kRescueMinReinvestPct, kRescueMaxReinvestPct, g_rescueDeleverageReinvestPct);
+      LogWarn(StringFormat("BridgeEA: InpRescueDeleverageReinvestPct %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpRescueDeleverageReinvestPct, kRescueMinReinvestPct, kRescueMaxReinvestPct, g_rescueDeleverageReinvestPct));
    if(g_rescueRehedgeUsd != InpRescueRehedgeUsd)
-      PrintFormat("BridgeEA: InpRescueRehedgeUsd %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
-                  InpRescueRehedgeUsd, kRescueMinRehedgeUsd, kRescueMaxRehedgeUsd, g_rescueRehedgeUsd);
+      LogWarn(StringFormat("BridgeEA: InpRescueRehedgeUsd %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpRescueRehedgeUsd, kRescueMinRehedgeUsd, kRescueMaxRehedgeUsd, g_rescueRehedgeUsd));
    if(g_rescueMaxCyclesCeiling != InpRescueMaxCyclesCeiling)
-      PrintFormat("BridgeEA: InpRescueMaxCyclesCeiling %d is outside [%d, %d]; enforcing %d.",
-                  InpRescueMaxCyclesCeiling, kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap, g_rescueMaxCyclesCeiling);
+      LogWarn(StringFormat("BridgeEA: InpRescueMaxCyclesCeiling %d is outside [%d, %d]; enforcing %d.",
+                  InpRescueMaxCyclesCeiling, kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap, g_rescueMaxCyclesCeiling));
    if(g_rescueMaxHedgesCeiling != InpRescueMaxHedgesCeiling)
-      PrintFormat("BridgeEA: InpRescueMaxHedgesCeiling %d is outside [%d, %d]; enforcing %d.",
-                  InpRescueMaxHedgesCeiling, kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap, g_rescueMaxHedgesCeiling);
+      LogWarn(StringFormat("BridgeEA: InpRescueMaxHedgesCeiling %d is outside [%d, %d]; enforcing %d.",
+                  InpRescueMaxHedgesCeiling, kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap, g_rescueMaxHedgesCeiling));
    if(g_rescueMaxLossMoney != InpRescueMaxLossMoney)
-      PrintFormat("BridgeEA: InpRescueMaxLossMoney %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
-                  InpRescueMaxLossMoney, kRescueMinLossMoney, kRescueMaxLossMoney, g_rescueMaxLossMoney);
+      LogWarn(StringFormat("BridgeEA: InpRescueMaxLossMoney %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpRescueMaxLossMoney, kRescueMinLossMoney, kRescueMaxLossMoney, g_rescueMaxLossMoney));
 
    g_rescueSeedMaxConcurrent     = g_rescueMaxConcurrent;
    g_rescueSeedDefaultHedgeRatio = g_rescueDefaultHedgeRatio;
@@ -704,17 +704,17 @@ double RescueFallbackHedgeSlDistance(string symbol)
 
    if(distance <= 0)
    {
-      PrintFormat("BridgeEA: rescue SL fallback on %s could read neither price nor spread; using the flat %.2f",
-                  symbol, g_rescueDefaultHedgeSlDistance);
+      LogInfo(StringFormat("BridgeEA: rescue SL fallback on %s could read neither price nor spread; using the flat %.2f",
+                  symbol, g_rescueDefaultHedgeSlDistance));
       return g_rescueDefaultHedgeSlDistance;
    }
 
    int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
-   PrintFormat("BridgeEA: rescue SL fallback on %s -> %s (%.1f%% of price = %s, %.1fx spread = %s; %s won)",
+   LogInfo(StringFormat("BridgeEA: rescue SL fallback on %s -> %s (%.1f%% of price = %s, %.1fx spread = %s; %s won)",
                symbol, DoubleToString(distance, digits),
                kRescueFallbackSlPercent * 100.0, DoubleToString(byPercent, digits),
                InpRescueMinSlSpreadMult, DoubleToString(bySpread, digits),
-               (byPercent >= bySpread) ? "percent" : "spread");
+               (byPercent >= bySpread) ? "percent" : "spread"));
    return distance;
 }
 
@@ -994,7 +994,7 @@ bool RescueSubmitHedge(int ri)
       !RescueCheckAccountMode(reason)    ||
       !RescueCheckCycleBudget(ri, reason))
    {
-      EALog(StringFormat("BridgeEA: rescue %s - hedge not opened: %s", g_rescues[ri].rescueId, reason));
+      LogError(StringFormat("BridgeEA: rescue %s - hedge not opened: %s", g_rescues[ri].rescueId, reason));
       return false;
    }
 
@@ -1006,7 +1006,7 @@ bool RescueSubmitHedge(int ri)
    MqlTick tick;
    if(!SymbolInfoTick(symbol, tick))
    {
-      EALog(StringFormat("BridgeEA: rescue %s - hedge not opened: no tick data for %s", g_rescues[ri].rescueId, symbol));
+      LogError(StringFormat("BridgeEA: rescue %s - hedge not opened: no tick data for %s", g_rescues[ri].rescueId, symbol));
       return false;
    }
 
@@ -1026,14 +1026,14 @@ bool RescueSubmitHedge(int ri)
    double minVol = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
    if(wanted <= 0 || wanted < minVol)
    {
-      EALog(StringFormat("BridgeEA: rescue %s - hedge not opened: %.2f lots is below the broker minimum %.2f for %s, and rounding UP would make the hedge bigger than the position it is protecting",
+      LogError(StringFormat("BridgeEA: rescue %s - hedge not opened: %.2f lots is below the broker minimum %.2f for %s, and rounding UP would make the hedge bigger than the position it is protecting",
                           g_rescues[ri].rescueId, wanted, minVol, symbol));
       return false;
    }
 
    if(!RescueCheckHedgeVolume(ri, wanted, reason))
    {
-      EALog(StringFormat("BridgeEA: rescue %s - hedge not opened: %s", g_rescues[ri].rescueId, reason));
+      LogError(StringFormat("BridgeEA: rescue %s - hedge not opened: %s", g_rescues[ri].rescueId, reason));
       return false;
    }
 
@@ -1044,7 +1044,7 @@ bool RescueSubmitHedge(int ri)
    if(!RescueCheckHedgeSl(ri, entry, sl, hedgeIsBuy, reason) ||
       !RescueCheckMargin(ri, wanted, hedgeIsBuy, entry, reason))
    {
-      EALog(StringFormat("BridgeEA: rescue %s - hedge not opened: %s", g_rescues[ri].rescueId, reason));
+      LogError(StringFormat("BridgeEA: rescue %s - hedge not opened: %s", g_rescues[ri].rescueId, reason));
       return false;
    }
 
@@ -1077,7 +1077,7 @@ bool RescueSubmitHedge(int ri)
       g_rescues[ri].hedgeInFlight = 0;
       g_rescues[ri].state         = RESCUE_ARMED;
       g_rescues[ri].failedSubmits++;
-      EALog(StringFormat("BridgeEA: rescue %s - hedge submit FAILED, err=%d retcode=%d (%d/%d)",
+      LogError(StringFormat("BridgeEA: rescue %s - hedge submit FAILED, err=%d retcode=%d (%d/%d)",
                           g_rescues[ri].rescueId, GetLastError(), res.retcode,
                           g_rescues[ri].failedSubmits, InpRescueMaxFailedSubmits));
       // Mirrors the ceiling check in RescueHedgeUpdate's submit-timeout
@@ -1093,11 +1093,11 @@ bool RescueSubmitHedge(int ri)
    }
 
    g_rescues[ri].hedgesOpened++;
-   PrintFormat("BridgeEA: rescue %s - hedging %.2f %s %s against #%I64u, stop %s (host floating %.2f)",
+   LogInfo(StringFormat("BridgeEA: rescue %s - hedging %.2f %s %s against #%I64u, stop %s (host floating %.2f)",
                g_rescues[ri].rescueId, wanted, hedgeIsBuy ? "BUY" : "SELL", symbol,
                g_rescues[ri].hostTicket,
                DoubleToString(sl, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)),
-               RescueHostFloating(ri));
+               RescueHostFloating(ri)));
    return true;
 }
 
@@ -1120,9 +1120,9 @@ bool RescueHarvestHedge(int ri)
 {
    if(g_rescues[ri].hedgeTicket == 0)
       return false;
-   PrintFormat("BridgeEA: rescue %s - harvesting the hedge: %.2f floating, down from a %.2f peak (give-back %.1f%%, floor %.2f)",
+   LogInfo(StringFormat("BridgeEA: rescue %s - harvesting the hedge: %.2f floating, down from a %.2f peak (give-back %.1f%%, floor %.2f)",
                g_rescues[ri].rescueId, RescueHedgeFloating(ri), g_rescues[ri].hedgePeakProfit,
-               g_rescues[ri].harvestGiveBackPct, g_rescues[ri].harvestMoney);
+               g_rescues[ri].harvestGiveBackPct, g_rescues[ri].harvestMoney));
    string reason = "";
    return ReducePositionByTicket(g_rescues[ri].hedgeTicket, 100.0, "RESCUE harvest", reason);
 }
@@ -1144,8 +1144,8 @@ bool RescueTrimHedgeToCeiling(int ri)
 
    double excess  = liveHedge - hostRemain;
    double percent = (excess / liveHedge) * 100.0;
-   PrintFormat("BridgeEA: rescue %s - host shrank to %.2f but the hedge is %.2f; trimming %.1f%% off the hedge so the pair is not left net-reversed",
-               g_rescues[ri].rescueId, hostRemain, liveHedge, percent);
+   LogInfo(StringFormat("BridgeEA: rescue %s - host shrank to %.2f but the hedge is %.2f; trimming %.1f%% off the hedge so the pair is not left net-reversed",
+               g_rescues[ri].rescueId, hostRemain, liveHedge, percent));
    string reason = "";
    return ReducePositionByTicket(g_rescues[ri].hedgeTicket, percent, "RESCUE hedge trim", reason);
 }
@@ -1172,13 +1172,13 @@ bool RescueCloseHost(int ri, ulong ticket)
 {
    if(ticket != g_rescues[ri].hostTicket)
    {
-      EALog(StringFormat("BridgeEA: rescue %s - REFUSED to close #%I64u: it is not this rescue's adopted host (#%I64u)",
+      LogWarn(StringFormat("BridgeEA: rescue %s - REFUSED to close #%I64u: it is not this rescue's adopted host (#%I64u)",
                           g_rescues[ri].rescueId, ticket, g_rescues[ri].hostTicket));
       return false;
    }
    if(g_rescues[ri].state != RESCUE_CLOSING)
    {
-      EALog(StringFormat("BridgeEA: rescue %s - REFUSED to close host #%I64u: the rescue is not in its closing phase",
+      LogWarn(StringFormat("BridgeEA: rescue %s - REFUSED to close host #%I64u: the rescue is not in its closing phase",
                           g_rescues[ri].rescueId, ticket));
       return false;
    }
@@ -1222,20 +1222,20 @@ bool RescueShaveHost(int ri, double volume)
 {
    if(!g_rescues[ri].deleverageEnabled)
    {
-      EALog(StringFormat("BridgeEA: rescue %s - REFUSED to shave host #%I64u: deleveraging is not enabled for this rescue",
+      LogWarn(StringFormat("BridgeEA: rescue %s - REFUSED to shave host #%I64u: deleveraging is not enabled for this rescue",
                           g_rescues[ri].rescueId, g_rescues[ri].hostTicket));
       return false;
    }
    if(g_rescues[ri].state != RESCUE_ARMED)
    {
-      EALog(StringFormat("BridgeEA: rescue %s - REFUSED to shave host #%I64u: the rescue is %s, and the host is only ever shaved while unhedged",
+      LogWarn(StringFormat("BridgeEA: rescue %s - REFUSED to shave host #%I64u: the rescue is %s, and the host is only ever shaved while unhedged",
                           g_rescues[ri].rescueId, g_rescues[ri].hostTicket,
                           RescueStateName(g_rescues[ri].state)));
       return false;
    }
    if(g_rescues[ri].hedgeTicket != 0 || g_rescues[ri].hedgeInFlight > 0)
    {
-      EALog(StringFormat("BridgeEA: rescue %s - REFUSED to shave host #%I64u: a hedge is live or in flight, and shrinking the host under it would leave the pair net-reversed",
+      LogWarn(StringFormat("BridgeEA: rescue %s - REFUSED to shave host #%I64u: a hedge is live or in flight, and shrinking the host under it would leave the pair net-reversed",
                           g_rescues[ri].rescueId, g_rescues[ri].hostTicket));
       return false;
    }
@@ -1243,7 +1243,7 @@ bool RescueShaveHost(int ri, double volume)
    double hostRemain = RescueHostVolume(ri);
    if(volume <= 0 || hostRemain <= 0 || volume > hostRemain)
    {
-      EALog(StringFormat("BridgeEA: rescue %s - REFUSED to shave %.2f lots off host #%I64u, which holds %.2f",
+      LogWarn(StringFormat("BridgeEA: rescue %s - REFUSED to shave %.2f lots off host #%I64u, which holds %.2f",
                           g_rescues[ri].rescueId, volume, g_rescues[ri].hostTicket, hostRemain));
       return false;
    }
@@ -1306,8 +1306,8 @@ void RescueDeleverageUpdate(int ri)
    // never realizes more than the harvests funded.
    if(hostVolume <= minVol + 1e-8 && rawVolume >= hostVolume - 1e-8)
    {
-      PrintFormat("BridgeEA: rescue %s - %.2f banked covers the last %.2f lots of #%I64u; retiring the remainder",
-                  g_rescues[ri].rescueId, cash, hostVolume, g_rescues[ri].hostTicket);
+      LogInfo(StringFormat("BridgeEA: rescue %s - %.2f banked covers the last %.2f lots of #%I64u; retiring the remainder",
+                  g_rescues[ri].rescueId, cash, hostVolume, g_rescues[ri].hostTicket));
       // Reserve before sending, exactly as RescueSubmitHedge reserves
       // hedgeInFlight: if the fill beats the return, the guard above is
       // already defending against a second submit.
@@ -1331,8 +1331,8 @@ void RescueDeleverageUpdate(int ri)
    // the cash and wait for the next one.
    if(shaveVol <= 0)
    {
-      PrintFormat("BridgeEA: rescue %s - %.2f banked buys %.4f lots of #%I64u, under the %.2f minimum; holding it (buffer %.2f)",
-                  g_rescues[ri].rescueId, cash, rawVolume, g_rescues[ri].hostTicket, minVol, cash);
+      LogInfo(StringFormat("BridgeEA: rescue %s - %.2f banked buys %.4f lots of #%I64u, under the %.2f minimum; holding it (buffer %.2f)",
+                  g_rescues[ri].rescueId, cash, rawVolume, g_rescues[ri].hostTicket, minVol, cash));
       return;
    }
 
@@ -1355,10 +1355,10 @@ void RescueDeleverageUpdate(int ri)
    g_rescues[ri].totalLossRealized += lossRealized;
    g_rescues[ri].creditBufferCash   = MathMax(0.0, cash - lossRealized);
 
-   PrintFormat("BridgeEA: rescue %s - %.2f banked retires %.2f of #%I64u's %.2f lots (floating loss %.2f), realizing %.2f; buffer now %.2f, %.2f lots retired in total",
+   LogInfo(StringFormat("BridgeEA: rescue %s - %.2f banked retires %.2f of #%I64u's %.2f lots (floating loss %.2f), realizing %.2f; buffer now %.2f, %.2f lots retired in total",
                g_rescues[ri].rescueId, cash, shaveVol, g_rescues[ri].hostTicket, hostVolume,
                floatingLoss, lossRealized, g_rescues[ri].creditBufferCash,
-               g_rescues[ri].totalShavedVolume);
+               g_rescues[ri].totalShavedVolume));
 }
 
 string RescueEndReasonName(int reason)
@@ -1392,10 +1392,10 @@ void RescueBeginClose(int ri, int reason, bool closeHost)
    g_rescues[ri].endReason      = reason;
    g_rescues[ri].closeStartedAt = TimeCurrent();
 
-   PrintFormat("BridgeEA: rescue %s - closing on %s: banked %.2f, host floating %.2f, hedge floating %.2f, net %.2f (started at %.2f) after %d cycle(s)",
+   LogInfo(StringFormat("BridgeEA: rescue %s - closing on %s: banked %.2f, host floating %.2f, hedge floating %.2f, net %.2f (started at %.2f) after %d cycle(s)",
                g_rescues[ri].rescueId, RescueEndReasonName(reason),
                g_rescues[ri].realizedHedgePnl, RescueHostFloating(ri), RescueHedgeFloating(ri),
-               RescueNetPnl(ri), g_rescues[ri].baselineNet, g_rescues[ri].cyclesDone);
+               RescueNetPnl(ri), g_rescues[ri].baselineNet, g_rescues[ri].cyclesDone));
 
    if(g_rescues[ri].hedgeTicket != 0)
       RescueCloseHedge(ri);
@@ -1408,14 +1408,14 @@ void RescueFinish(int ri, ENUM_RESCUE_STATE finalState)
    ulong hostTicket    = g_rescues[ri].hostTicket;
    g_rescues[ri].state  = finalState;
    g_rescues[ri].active = false;
-   PrintFormat("BridgeEA: rescue %s ENDED (%s) - %s %.2f against a starting %.2f, over %d cycle(s) and %d hedge(s)",
+   LogInfo(StringFormat("BridgeEA: rescue %s ENDED (%s) - %s %.2f against a starting %.2f, over %d cycle(s) and %d hedge(s)",
                g_rescues[ri].rescueId,
                finalState == RESCUE_DONE ? "completed" : "aborted",
                RescueEndReasonName(g_rescues[ri].endReason),
                g_rescues[ri].realizedHedgePnl,
                g_rescues[ri].baselineNet,
                g_rescues[ri].cyclesDone,
-               g_rescues[ri].hedgesOpened);
+               g_rescues[ri].hedgesOpened));
    SendRescueStatus();
    SendRescueEnded(ri);
 
@@ -1452,8 +1452,8 @@ void RescueEvaluate(int ri)
    {
       // The trader closed it in the terminal, or it stopped out. The hedge
       // is now naked and must not be left running.
-      PrintFormat("BridgeEA: rescue %s - host #%I64u is gone; flattening the hedge so it is not left running alone",
-                  g_rescues[ri].rescueId, g_rescues[ri].hostTicket);
+      LogWarn(StringFormat("BridgeEA: rescue %s - host #%I64u is gone; flattening the hedge so it is not left running alone",
+                  g_rescues[ri].rescueId, g_rescues[ri].hostTicket));
       RescueBeginClose(ri, RESCUE_END_HOST_VANISHED, false);
       return;
    }
@@ -1463,8 +1463,8 @@ void RescueEvaluate(int ri)
    {
       // Ticket reuse, or a netting-mode merge flipped it. Either way this is
       // no longer the position the trader pointed at.
-      PrintFormat("BridgeEA: rescue %s - host #%I64u is no longer the position that was adopted (side or symbol changed); unwinding",
-                  g_rescues[ri].rescueId, g_rescues[ri].hostTicket);
+      LogWarn(StringFormat("BridgeEA: rescue %s - host #%I64u is no longer the position that was adopted (side or symbol changed); unwinding",
+                  g_rescues[ri].rescueId, g_rescues[ri].hostTicket));
       RescueBeginClose(ri, RESCUE_END_HOST_MUTATED, false);
       return;
    }
@@ -1525,9 +1525,9 @@ void RescueEvaluate(int ri)
       if(!g_rescues[ri].harvestArmed && g_rescues[ri].hedgePeakProfit >= g_rescues[ri].harvestMoney)
       {
          g_rescues[ri].harvestArmed = true;
-         PrintFormat("BridgeEA: rescue %s - hedge cleared the %.2f harvest floor (peak %.2f); a %.1f%% give-back now banks it",
+         LogInfo(StringFormat("BridgeEA: rescue %s - hedge cleared the %.2f harvest floor (peak %.2f); a %.1f%% give-back now banks it",
                      g_rescues[ri].rescueId, g_rescues[ri].harvestMoney,
-                     g_rescues[ri].hedgePeakProfit, g_rescues[ri].harvestGiveBackPct);
+                     g_rescues[ri].hedgePeakProfit, g_rescues[ri].harvestGiveBackPct));
       }
       if(!g_rescues[ri].harvestArmed)
          return;
@@ -1546,9 +1546,9 @@ void RescueEvaluate(int ri)
          if(!g_rescues[ri].harvestFloorLogged)
          {
             g_rescues[ri].harvestFloorLogged = true;
-            PrintFormat("BridgeEA: rescue %s - hedge gave back %.1f%% of its %.2f peak but is at %.2f, under the %.2f floor; holding for the trail rather than banking less than asked",
+            LogInfo(StringFormat("BridgeEA: rescue %s - hedge gave back %.1f%% of its %.2f peak but is at %.2f, under the %.2f floor; holding for the trail rather than banking less than asked",
                         g_rescues[ri].rescueId, g_rescues[ri].harvestGiveBackPct,
-                        g_rescues[ri].hedgePeakProfit, hedgeFloat, g_rescues[ri].harvestMoney);
+                        g_rescues[ri].hedgePeakProfit, hedgeFloat, g_rescues[ri].harvestMoney));
          }
          return;
       }
@@ -1644,7 +1644,7 @@ void RescueHedgeUpdate()
       if(g_rescues[i].shaveInFlight > 0 &&
          GetTickCount() - g_rescues[i].shaveSubmitTick > (uint)InpRescueSubmitTimeoutMs)
       {
-         EALog(StringFormat("BridgeEA: rescue %s - no settlement for the %.2f lot shave after %dms; releasing the reservation and re-reading the host",
+         LogWarn(StringFormat("BridgeEA: rescue %s - no settlement for the %.2f lot shave after %dms; releasing the reservation and re-reading the host",
                              g_rescues[i].rescueId, g_rescues[i].shaveInFlight, InpRescueSubmitTimeoutMs));
          g_rescues[i].shaveInFlight = 0;
       }
@@ -1666,7 +1666,7 @@ void RescueHedgeUpdate()
             // Never loop forever against a rejecting broker -- the same
             // stance InpGridCycleCloseTimeoutSec takes on the grid's
             // cycle-close retry. Stop, say so loudly, hand back what's left.
-            EALog(StringFormat("BridgeEA: rescue %s - GIVING UP on the flatten after %ds; hedge %s, host %s. Close whatever is left by hand.",
+            LogError(StringFormat("BridgeEA: rescue %s - GIVING UP on the flatten after %ds; hedge %s, host %s. Close whatever is left by hand.",
                                 g_rescues[i].rescueId, InpRescueCloseTimeoutSec,
                                 hedgeGone ? "gone" : "STILL OPEN",
                                 hostGone ? "gone" : "still open"));
@@ -1693,7 +1693,7 @@ void RescueHedgeUpdate()
             g_rescues[i].hedgeInFlight = 0;
             g_rescues[i].state         = RESCUE_ARMED;
             g_rescues[i].failedSubmits++;
-            EALog(StringFormat("BridgeEA: rescue %s - no fill confirmation after %dms (%d/%d failed submits)",
+            LogError(StringFormat("BridgeEA: rescue %s - no fill confirmation after %dms (%d/%d failed submits)",
                                 g_rescues[i].rescueId, InpRescueSubmitTimeoutMs,
                                 g_rescues[i].failedSubmits, InpRescueMaxFailedSubmits));
             if(g_rescues[i].failedSubmits >= InpRescueMaxFailedSubmits)
@@ -1735,8 +1735,8 @@ void RescueResyncFromTerminal(int ri)
       if(g_rescues[ri].hedgeTicket != foundTicket)
       {
          g_rescues[ri].hedgeTicket = foundTicket;
-         PrintFormat("BridgeEA: rescue %s - adopted hedge #%I64u found on the terminal (fill confirmation was missed)",
-                     g_rescues[ri].rescueId, foundTicket);
+         LogInfo(StringFormat("BridgeEA: rescue %s - adopted hedge #%I64u found on the terminal (fill confirmation was missed)",
+                     g_rescues[ri].rescueId, foundTicket));
       }
       g_rescues[ri].hedgeInFlight = 0;
       if(g_rescues[ri].state == RESCUE_HEDGE_PENDING)
@@ -1794,8 +1794,8 @@ void HandleRescueDealTransaction(long magic, ulong dealTicket)
       // finishes the teardown as it would for any other straggler.
       if(g_rescues[ri].state == RESCUE_CLOSING)
       {
-         PrintFormat("BridgeEA: rescue %s - hedge #%I64u filled after the close began; closing it straight away",
-                     g_rescues[ri].rescueId, positionId);
+         LogInfo(StringFormat("BridgeEA: rescue %s - hedge #%I64u filled after the close began; closing it straight away",
+                     g_rescues[ri].rescueId, positionId));
          RescueCloseHedge(ri);
          SendRescueStatus();
          return;
@@ -1812,8 +1812,8 @@ void HandleRescueDealTransaction(long magic, ulong dealTicket)
       // Keyed by rescueId, which ResolveOrderIdForMagic returns for this
       // magic band. RescueEvaluate's ratchet is the inner one.
       ArmTrailingForDeploy(g_rescues[ri].rescueId);
-      PrintFormat("BridgeEA: rescue %s - hedge #%I64u is open; the pair is frozen at %.2f",
-                  g_rescues[ri].rescueId, positionId, RescueNetPnl(ri));
+      LogError(StringFormat("BridgeEA: rescue %s - hedge #%I64u is open; the pair is frozen at %.2f",
+                  g_rescues[ri].rescueId, positionId, RescueNetPnl(ri)));
       SendRescueStatus();
       return;
    }
@@ -1859,17 +1859,17 @@ void HandleRescueDealTransaction(long magic, ulong dealTicket)
       {
          double reinvested = banked * (g_rescues[ri].deleverageReinvestPct / 100.0);
          g_rescues[ri].creditBufferCash += reinvested;
-         PrintFormat("BridgeEA: rescue %s - %.0f%% of the %.2f banked (%.2f) goes to retiring host volume; buffer now %.2f",
+         LogInfo(StringFormat("BridgeEA: rescue %s - %.0f%% of the %.2f banked (%.2f) goes to retiring host volume; buffer now %.2f",
                      g_rescues[ri].rescueId, g_rescues[ri].deleverageReinvestPct, banked,
-                     reinvested, g_rescues[ri].creditBufferCash);
+                     reinvested, g_rescues[ri].creditBufferCash));
       }
 
-      PrintFormat("BridgeEA: rescue %s - banked %.2f from the hedge (total banked %.2f of which %.2f is cost, net now %.2f); %s",
+      LogInfo(StringFormat("BridgeEA: rescue %s - banked %.2f from the hedge (total banked %.2f of which %.2f is cost, net now %.2f); %s",
                   g_rescues[ri].rescueId, banked, g_rescues[ri].realizedHedgePnl,
                   g_rescues[ri].realizedHedgeCost, RescueNetPnl(ri),
                   closing
                      ? "this was the closing leg, not a harvest"
-                     : StringFormat("cycle %d/%d", g_rescues[ri].cyclesDone, g_rescues[ri].maxCycles));
+                     : StringFormat("cycle %d/%d", g_rescues[ri].cyclesDone, g_rescues[ri].maxCycles)));
       SendRescueStatus();
    }
 }
@@ -1922,8 +1922,8 @@ void RescueBookHostDeal(int ri, ulong dealTicket, ulong positionId)
          // rescue finishing its own exit.
          return;
       }
-      PrintFormat("BridgeEA: rescue %s - the host #%I64u was closed outside this EA; flattening the hedge immediately",
-                  g_rescues[ri].rescueId, positionId);
+      LogWarn(StringFormat("BridgeEA: rescue %s - the host #%I64u was closed outside this EA; flattening the hedge immediately",
+                  g_rescues[ri].rescueId, positionId));
       RescueBeginClose(ri, RESCUE_END_HOST_VANISHED, false);
    }
    else
@@ -1966,7 +1966,7 @@ void SendRescueRejected(const string &rescueId, ulong ticket, const string &reas
    string payload = StringFormat("{\"rescueId\":\"%s\",\"ticket\":%I64u,\"reason\":\"%s\",\"timestamp\":%d}",
                                   JsonEscape(rescueId), ticket, JsonEscape(reason), EpochMillis());
    SendLine(BuildEnvelope("RESCUE_REJECTED", payload));
-   PrintFormat("BridgeEA: RESCUE_HEDGE refused for #%I64u - %s", ticket, reason);
+   LogError(StringFormat("BridgeEA: RESCUE_HEDGE refused for #%I64u - %s", ticket, reason));
 }
 
 string RescueStateName(ENUM_RESCUE_STATE state)
@@ -2264,7 +2264,7 @@ void HandleSetEaConfig(const string &payloadJson)
    bool haveGlobalBreakeven = JsonExtractObject(payloadJson, "globalBreakeven", globalBreakevenJson);
    if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven)
    {
-      Print("BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch, gridBreakeven, basketScope or globalBreakeven object: ", payloadJson);
+      LogError("BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch, gridBreakeven, basketScope or globalBreakeven object: " + payloadJson);
       return;
    }
 
@@ -2299,8 +2299,8 @@ void HandleSetEaConfig(const string &payloadJson)
       bool kb = false;
       if(JsonExtractBool(killSwitchJson, "preferHedgeOnTrip", kb))
          g_killSwitchPreferHedge = kb;
-      PrintFormat("BridgeEA: SET_EA_CONFIG applied - killSwitch.maxDrawdownPercent %.2f, preferHedgeOnTrip %s",
-                  g_maxDrawdownPercent, g_killSwitchPreferHedge ? "true" : "false");
+      LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - killSwitch.maxDrawdownPercent %.2f, preferHedgeOnTrip %s",
+                  g_maxDrawdownPercent, g_killSwitchPreferHedge ? "true" : "false"));
    }
 
    // gridBreakeven: all three only ever decide whether a FUTURE sweep moves a
@@ -2332,8 +2332,8 @@ void HandleSetEaConfig(const string &payloadJson)
       // and doing nothing.
       if(g_gridBEEnabled && g_gridBETriggerPoints <= 0 && g_gridBETriggerMoney <= 0)
          notes += "gridBreakeven is enabled but both triggers are 0, so no leg will be moved; ";
-      PrintFormat("BridgeEA: SET_EA_CONFIG applied - gridBreakeven.enabled %s, triggerPoints %.2f, triggerMoney %.2f",
-                  g_gridBEEnabled ? "true" : "false", g_gridBETriggerPoints, g_gridBETriggerMoney);
+      LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - gridBreakeven.enabled %s, triggerPoints %.2f, triggerMoney %.2f",
+                  g_gridBEEnabled ? "true" : "false", g_gridBETriggerPoints, g_gridBETriggerMoney));
    }
 
    // basketScope: widens or narrows which positions a basket COMMAND may write
@@ -2363,10 +2363,10 @@ void HandleSetEaConfig(const string &payloadJson)
          g_manageForeignPositions = false;
          notes += "basketScope.includeForeign requires includeManual, so it was left off; ";
       }
-      PrintFormat("BridgeEA: SET_EA_CONFIG applied - basketScope %s (includeManual %s, includeForeign %s)",
+      LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - basketScope %s (includeManual %s, includeForeign %s)",
                   BasketScopeName(),
                   g_manageManualPositions ? "true" : "false",
-                  g_manageForeignPositions ? "true" : "false");
+                  g_manageForeignPositions ? "true" : "false"));
    }
 
    // globalBreakeven.thresholdMoney: only ever decides WHEN an already-enabled
@@ -2386,8 +2386,8 @@ void HandleSetEaConfig(const string &payloadJson)
          g_globalBEThresholdMoney = c;
          g_globalBE.SetThreshold(c);
       }
-      PrintFormat("BridgeEA: SET_EA_CONFIG applied - globalBreakeven.thresholdMoney %.2f (enabled %s)",
-                  g_globalBEThresholdMoney, g_globalBE.IsEnabled() ? "true" : "false");
+      LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - globalBreakeven.thresholdMoney %.2f (enabled %s)",
+                  g_globalBEThresholdMoney, g_globalBE.IsEnabled() ? "true" : "false"));
    }
 
    if(!haveRescue)
@@ -2509,12 +2509,12 @@ void HandleSetEaConfig(const string &payloadJson)
                                 reclamped, g_rescueMaxCyclesCeiling);
    }
 
-   PrintFormat("BridgeEA: SET_EA_CONFIG applied - concurrent %d, ratio %.2f, slFallback %.2f, harvest %.2f, "
+   LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - concurrent %d, ratio %.2f, slFallback %.2f, harvest %.2f, "
                "rehedge %.2f, cycles %d, hedges %d, abort %.2f (%d rescue(s) running, overrides persisted to disk)%s",
                g_rescueMaxConcurrent, g_rescueDefaultHedgeRatio, g_rescueDefaultHedgeSlDistance,
                g_rescueDefaultHarvest, g_rescueRehedgeUsd, g_rescueMaxCyclesCeiling,
                g_rescueMaxHedgesCeiling, g_rescueMaxLossMoney, CountActiveRescues(),
-               StringLen(notes) > 0 ? StringFormat(" [%s]", notes) : "");
+               StringLen(notes) > 0 ? StringFormat(" [%s]", notes) : ""));
 
    if(!IsTesterMode())
       PersistEaConfigState();
@@ -2576,7 +2576,7 @@ void PersistEaConfigState()
    int handle = FileOpen(filename, FILE_WRITE | FILE_TXT | FILE_ANSI, 0, CP_UTF8);
    if(handle == INVALID_HANDLE)
    {
-      PrintFormat("BridgeEA: WARNING - could not open %s for writing EA_CONFIG state (error %d)", filename, GetLastError());
+      LogError(StringFormat("BridgeEA: WARNING - could not open %s for writing EA_CONFIG state (error %d)", filename, GetLastError()));
       return;
    }
    FileWriteString(handle, BuildEaConfigStateJson());
@@ -2629,14 +2629,14 @@ void RestoreEaConfigState()
    string filename = EaConfigStateFilename();
    if(!FileIsExist(filename))
    {
-      Print("BridgeEA: no EA_CONFIG snapshot found - running with Inputs-seeded defaults");
+      LogInfo("BridgeEA: no EA_CONFIG snapshot found - running with Inputs-seeded defaults");
       return;
    }
 
    string json = ReadWholeFile(filename);
    if(StringLen(json) == 0)
    {
-      PrintFormat("BridgeEA: WARNING - EA_CONFIG snapshot %s is empty or unreadable; running with Inputs-seeded defaults", filename);
+      LogWarn(StringFormat("BridgeEA: WARNING - EA_CONFIG snapshot %s is empty or unreadable; running with Inputs-seeded defaults", filename));
       return;
    }
 
@@ -2648,7 +2648,7 @@ void RestoreEaConfigState()
    bool haveGlobalBreakeven = JsonExtractObject(json, "globalBreakeven", globalBreakevenJson);
    if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven)
    {
-      PrintFormat("BridgeEA: WARNING - EA_CONFIG snapshot %s has no readable group; running with Inputs-seeded defaults", filename);
+      LogWarn(StringFormat("BridgeEA: WARNING - EA_CONFIG snapshot %s has no readable group; running with Inputs-seeded defaults", filename));
       return;
    }
 
@@ -2763,14 +2763,14 @@ void RestoreEaConfigState()
 
    if(overrideCount > 0)
    {
-      PrintFormat("BridgeEA: WARNING - EA_CONFIG snapshot restored %d override(s) that MT5's Inputs dialog does NOT reflect: %s"
+      LogWarn(StringFormat("BridgeEA: WARNING - EA_CONFIG snapshot restored %d override(s) that MT5's Inputs dialog does NOT reflect: %s"
                   "Use the app's EA Tuning screen (or delete %s) to change what is actually running.",
-                  overrideCount, diffs, filename);
+                  overrideCount, diffs, filename));
       Comment(StringFormat("EA_CONFIG restored %d override(s) from a previous session -- Inputs dialog does NOT reflect what is running. See Experts log.",
                             overrideCount));
    }
    else
-      Print("BridgeEA: EA_CONFIG snapshot restored - matches Inputs-seeded defaults, nothing overridden");
+      LogInfo("BridgeEA: EA_CONFIG snapshot restored - matches Inputs-seeded defaults, nothing overridden");
 }
 
 void HandleRescueHedge(const string &payloadJson)
@@ -2778,14 +2778,14 @@ void HandleRescueHedge(const string &payloadJson)
    string mode = "";
    if(!JsonExtractString(payloadJson, "mode", mode) || StringLen(mode) == 0)
    {
-      Print("BridgeEA: RESCUE_HEDGE rejected - missing mode: ", payloadJson);
+      LogError("BridgeEA: RESCUE_HEDGE rejected - missing mode: " + payloadJson);
       return;
    }
 
    double ticketField;
    if(!JsonExtractNumber(payloadJson, "ticket", ticketField) || ticketField <= 0)
    {
-      Print("BridgeEA: RESCUE_HEDGE rejected - missing/invalid ticket: ", payloadJson);
+      LogError("BridgeEA: RESCUE_HEDGE rejected - missing/invalid ticket: " + payloadJson);
       return;
    }
    ulong ticket = (ulong)ticketField;
@@ -2912,14 +2912,14 @@ void HandleRescueHedge(const string &payloadJson)
 
       g_rescues[ri].baselineNet = RescueHostFloating(ri);
 
-      PrintFormat("BridgeEA: rescue %s ARMED on #%I64u (%s %s %.2f lots, floating %.2f) - hedge %.0f%%, target %.2f, %s",
+      LogInfo(StringFormat("BridgeEA: rescue %s ARMED on #%I64u (%s %s %.2f lots, floating %.2f) - hedge %.0f%%, target %.2f, %s",
                   rescueId, ticket, g_rescues[ri].symbol,
                   g_rescues[ri].hostIsBuy ? "BUY" : "SELL",
                   g_rescues[ri].hostVolumeAtArm, g_rescues[ri].baselineNet,
                   g_rescues[ri].hedgeRatio * 100.0, g_rescues[ri].netTargetMoney,
                   g_rescues[ri].abortLossMoney > 0
                      ? StringFormat("abort at -%.2f", g_rescues[ri].abortLossMoney)
-                     : "NO automatic abort - you are the stop");
+                     : "NO automatic abort - you are the stop"));
 
       RescueSubmitHedge(ri);
       SendRescueStatus();
@@ -2938,11 +2938,11 @@ void HandleRescueHedge(const string &payloadJson)
       // Stop managing, leave both positions exactly where they are. The
       // trader's call -- but it leaves a hedge that still has a stop and
       // nothing watching it, so say so rather than reporting a clean stop.
-      PrintFormat("BridgeEA: rescue %s RELEASED on #%I64u - no longer managed. %s",
+      LogWarn(StringFormat("BridgeEA: rescue %s RELEASED on #%I64u - no longer managed. %s",
                   g_rescues[ri].rescueId, ticket,
                   g_rescues[ri].hedgeTicket != 0
                      ? "The hedge is STILL OPEN and no longer being watched."
-                     : "No hedge was open.");
+                     : "No hedge was open."));
       g_rescues[ri].endReason = RESCUE_END_USER;
       RescueFinish(ri, RESCUE_ABORTED);
       return;

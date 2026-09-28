@@ -66,7 +66,7 @@
 //
 // Relies on helpers defined in BridgeEA.mq5 / BasketManager.mqh:
 // IsOurMagic, IsHedgingAccount, AccountMarginModeName, NormalizeVolume,
-// NormalizePrice, PipsToPoints, GetFillingMode, EALog, JsonEscape,
+// NormalizePrice, PipsToPoints, GetFillingMode, LogDebug/LogInfo/LogWarn/LogError, JsonEscape,
 // JsonExtract*, EpochMillis, SendLine, BuildEnvelope, GetPositionCommission,
 // ReducePositionByVolume, RecordPendingEntrySubmit, InpMagicBase,
 // InpSlippagePips, g_emergencyHalt. MQL5 resolves these across the single
@@ -153,29 +153,29 @@ void ProfitCycleInitConfig()
    g_pcTpAtrMult     = PcClampI(InpProfitCycleTpAtrMult, kPcMinTpAtrMult, kPcMaxTpAtrMult);
 
    if(g_pcReinvestRatio != InpProfitCycleReinvestRatio)
-      PrintFormat("BridgeEA: InpProfitCycleReinvestRatio %.4f is outside [%.2f, %.2f]; enforcing %.4f.",
-                  InpProfitCycleReinvestRatio, kPcMinReinvestRatio, kPcMaxReinvestRatio, g_pcReinvestRatio);
+      LogWarn(StringFormat("BridgeEA: InpProfitCycleReinvestRatio %.4f is outside [%.2f, %.2f]; enforcing %.4f.",
+                  InpProfitCycleReinvestRatio, kPcMinReinvestRatio, kPcMaxReinvestRatio, g_pcReinvestRatio));
    if(g_pcAdxMax != InpProfitCycleAdxMax)
-      PrintFormat("BridgeEA: InpProfitCycleAdxMax %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
-                  InpProfitCycleAdxMax, kPcMinAdxMax, kPcMaxAdxMax, g_pcAdxMax);
+      LogWarn(StringFormat("BridgeEA: InpProfitCycleAdxMax %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpProfitCycleAdxMax, kPcMinAdxMax, kPcMaxAdxMax, g_pcAdxMax));
    if(g_pcAtrGridMult != InpProfitCycleAtrGridMult)
-      PrintFormat("BridgeEA: InpProfitCycleAtrGridMult %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
-                  InpProfitCycleAtrGridMult, kPcMinAtrGridMult, kPcMaxAtrGridMult, g_pcAtrGridMult);
+      LogWarn(StringFormat("BridgeEA: InpProfitCycleAtrGridMult %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpProfitCycleAtrGridMult, kPcMinAtrGridMult, kPcMaxAtrGridMult, g_pcAtrGridMult));
    if(g_pcScalpVolume != InpProfitCycleScalpVolume)
-      PrintFormat("BridgeEA: InpProfitCycleScalpVolume %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
-                  InpProfitCycleScalpVolume, kPcMinScalpVolume, kPcMaxScalpVolume, g_pcScalpVolume);
+      LogWarn(StringFormat("BridgeEA: InpProfitCycleScalpVolume %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpProfitCycleScalpVolume, kPcMinScalpVolume, kPcMaxScalpVolume, g_pcScalpVolume));
    if(g_pcMaxScalpLoss != InpProfitCycleMaxScalpLoss)
-      PrintFormat("BridgeEA: InpProfitCycleMaxScalpLoss %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
-                  InpProfitCycleMaxScalpLoss, kPcMinScalpLossMoney, kPcMaxScalpLossMoney, g_pcMaxScalpLoss);
+      LogWarn(StringFormat("BridgeEA: InpProfitCycleMaxScalpLoss %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpProfitCycleMaxScalpLoss, kPcMinScalpLossMoney, kPcMaxScalpLossMoney, g_pcMaxScalpLoss));
    if(g_pcMaxConcurrent != InpProfitCycleMaxConcurrent)
-      PrintFormat("BridgeEA: InpProfitCycleMaxConcurrent %d is outside [%d, %d]; enforcing %d.",
-                  InpProfitCycleMaxConcurrent, kPcMinConcurrentScalps, kPcMaxConcurrentScalps, g_pcMaxConcurrent);
+      LogWarn(StringFormat("BridgeEA: InpProfitCycleMaxConcurrent %d is outside [%d, %d]; enforcing %d.",
+                  InpProfitCycleMaxConcurrent, kPcMinConcurrentScalps, kPcMaxConcurrentScalps, g_pcMaxConcurrent));
    if(g_pcMaxCycles != InpProfitCycleMaxCycles)
-      PrintFormat("BridgeEA: InpProfitCycleMaxCycles %d is outside [%d, %d]; enforcing %d.",
-                  InpProfitCycleMaxCycles, kPcMinCycles, kPcMaxCycles, g_pcMaxCycles);
+      LogWarn(StringFormat("BridgeEA: InpProfitCycleMaxCycles %d is outside [%d, %d]; enforcing %d.",
+                  InpProfitCycleMaxCycles, kPcMinCycles, kPcMaxCycles, g_pcMaxCycles));
    if(g_pcTpAtrMult != InpProfitCycleTpAtrMult)
-      PrintFormat("BridgeEA: InpProfitCycleTpAtrMult %d is outside [%d, %d]; enforcing %d.",
-                  InpProfitCycleTpAtrMult, kPcMinTpAtrMult, kPcMaxTpAtrMult, g_pcTpAtrMult);
+      LogWarn(StringFormat("BridgeEA: InpProfitCycleTpAtrMult %d is outside [%d, %d]; enforcing %d.",
+                  InpProfitCycleTpAtrMult, kPcMinTpAtrMult, kPcMaxTpAtrMult, g_pcTpAtrMult));
 }
 
 //+------------------------------------------------------------------+
@@ -355,8 +355,8 @@ bool PcGetIndicatorHandles(string symbol, int &adxHandle, int &atrHandle)
       g_pcAdxHandles[i] = iADX(symbol, PERIOD_M5, 14);
       g_pcAtrHandles[i] = iATR(symbol, PERIOD_M5, 14);
       if(g_pcAdxHandles[i] == INVALID_HANDLE || g_pcAtrHandles[i] == INVALID_HANDLE)
-         PrintFormat("BridgeEA: Profit Cycle - indicator handle creation failed for %s, err=%d",
-                     symbol, GetLastError());
+         LogError(StringFormat("BridgeEA: Profit Cycle - indicator handle creation failed for %s, err=%d",
+                     symbol, GetLastError()));
    }
    adxHandle = g_pcAdxHandles[i];
    atrHandle = g_pcAtrHandles[i];
@@ -566,7 +566,7 @@ void ProfitCycleShave(int ci, double realizedScalpProfit)
       // The position has swung into profit. Nothing to amortize; hold the
       // cash rather than closing a winner the trader never asked us to.
       g_profitCycles[ci].creditBufferCash = cashForShave;
-      EALog(StringFormat("BridgeEA: profit cycle %s - #%I64u is not losing right now; buffering %.2f",
+      LogDebug(StringFormat("BridgeEA: profit cycle %s - #%I64u is not losing right now; buffering %.2f",
                          g_profitCycles[ci].cycleId, ticket, cashForShave));
       return;
    }
@@ -584,7 +584,7 @@ void ProfitCycleShave(int ci, double realizedScalpProfit)
    // the loss, so this never realizes more than the scalps funded.
    if(targetVolume <= minVol + 1e-8 && rawVolume >= targetVolume - 1e-8)
    {
-      EALog(StringFormat("BridgeEA: profit cycle %s - %.2f available covers the last %.2f lots of #%I64u; closing the remainder",
+      LogDebug(StringFormat("BridgeEA: profit cycle %s - %.2f available covers the last %.2f lots of #%I64u; closing the remainder",
                          g_profitCycles[ci].cycleId, cashForShave, targetVolume, ticket));
       if(ReducePositionByVolume(ticket, targetVolume, "PROFIT_CYCLE final shave"))
       {
@@ -603,7 +603,7 @@ void ProfitCycleShave(int ci, double realizedScalpProfit)
    if(normalizedVolume <= 0)
    {
       g_profitCycles[ci].creditBufferCash = cashForShave;
-      EALog(StringFormat("BridgeEA: profit cycle %s - %.2f buys %.4f lots of #%I64u, under the %.2f minimum; buffering (buffer now %.2f)",
+      LogDebug(StringFormat("BridgeEA: profit cycle %s - %.2f buys %.4f lots of #%I64u, under the %.2f minimum; buffering (buffer now %.2f)",
                          g_profitCycles[ci].cycleId, cashForShave, rawVolume, ticket, minVol, cashForShave));
       return;
    }
@@ -627,11 +627,11 @@ void ProfitCycleShave(int ci, double realizedScalpProfit)
    if(g_profitCycles[ci].creditBufferCash < 0)
       g_profitCycles[ci].creditBufferCash = 0;
 
-   PrintFormat("BridgeEA: profit cycle %s - scalp banked %.2f, %.0f%% of it (%.2f incl. buffer) shaves %.2f lots off #%I64u (floating loss %.2f on %.2f lots), realizing %.2f; buffer %.2f, banked %.2f",
+   LogInfo(StringFormat("BridgeEA: profit cycle %s - scalp banked %.2f, %.0f%% of it (%.2f incl. buffer) shaves %.2f lots off #%I64u (floating loss %.2f on %.2f lots), realizing %.2f; buffer %.2f, banked %.2f",
                g_profitCycles[ci].cycleId, realizedScalpProfit,
                g_profitCycles[ci].reinvestmentRatio * 100.0, cashForShave,
                normalizedVolume, ticket, floatingLoss, targetVolume, lossRealized,
-               g_profitCycles[ci].creditBufferCash, g_profitCycles[ci].equityBufferBanked);
+               g_profitCycles[ci].creditBufferCash, g_profitCycles[ci].equityBufferBanked));
 }
 
 //+------------------------------------------------------------------+
@@ -655,7 +655,7 @@ bool PcSubmitScalp(int ci, bool isBuy, double gridStep)
    {
       g_profitCycles[ci].stallReason = StringFormat("scalp volume %.2f is below the broker minimum for %s",
                                                      g_profitCycles[ci].scalpVolume, symbol);
-      EALog(StringFormat("BridgeEA: profit cycle %s - %s", g_profitCycles[ci].cycleId, g_profitCycles[ci].stallReason));
+      LogDebug(StringFormat("BridgeEA: profit cycle %s - %s", g_profitCycles[ci].cycleId, g_profitCycles[ci].stallReason));
       return false;
    }
 
@@ -666,7 +666,7 @@ bool PcSubmitScalp(int ci, bool isBuy, double gridStep)
                                             : entry - gridStep * g_profitCycles[ci].tpAtrMult);
    if(sl <= 0 || (isBuy && sl >= entry) || (!isBuy && sl <= entry))
    {
-      EALog(StringFormat("BridgeEA: profit cycle %s - refusing a scalp whose stop lands on the wrong side of entry",
+      LogWarn(StringFormat("BridgeEA: profit cycle %s - refusing a scalp whose stop lands on the wrong side of entry",
                          g_profitCycles[ci].cycleId));
       return false;
    }
@@ -692,7 +692,7 @@ bool PcSubmitScalp(int ci, bool isBuy, double gridStep)
 
    if(!OrderSendAsync(req, res))
    {
-      EALog(StringFormat("BridgeEA: profit cycle %s - scalp submit FAILED, err=%d retcode=%d",
+      LogError(StringFormat("BridgeEA: profit cycle %s - scalp submit FAILED, err=%d retcode=%d",
                          g_profitCycles[ci].cycleId, GetLastError(), res.retcode));
       return false;
    }
@@ -743,12 +743,12 @@ void ProfitCycleFinish(int ci, ENUM_PROFIT_CYCLE_STATE finalState, int reason)
 
    int closed = PcCloseAllScalps(ci);
 
-   PrintFormat("BridgeEA: profit cycle %s ended (%s) - shaved %.2f of %.2f lots off #%I64u, realizing %.2f; scalps %d (%dW/%dL) netting %.2f; equity buffer %.2f; %d scalp leg(s) closed on exit",
+   LogInfo(StringFormat("BridgeEA: profit cycle %s ended (%s) - shaved %.2f of %.2f lots off #%I64u, realizing %.2f; scalps %d (%dW/%dL) netting %.2f; equity buffer %.2f; %d scalp leg(s) closed on exit",
                g_profitCycles[ci].cycleId, PcEndReasonName(reason),
                g_profitCycles[ci].totalShavedVolume, g_profitCycles[ci].targetVolumeAtStart,
                g_profitCycles[ci].targetTicket, g_profitCycles[ci].totalLossRealized,
                g_profitCycles[ci].scalpsOpened, g_profitCycles[ci].scalpsWon, g_profitCycles[ci].scalpsLost,
-               g_profitCycles[ci].scalpPnlCumulative, g_profitCycles[ci].equityBufferBanked, closed);
+               g_profitCycles[ci].scalpPnlCumulative, g_profitCycles[ci].equityBufferBanked, closed));
 
    g_profitCycles[ci].state     = finalState;
    g_profitCycles[ci].endReason = reason;
@@ -781,7 +781,7 @@ void ProfitCycleEvaluate(int ci)
 
    if(!PcCheckScalpLossBudget(ci, reason))
    {
-      EALog(StringFormat("BridgeEA: profit cycle %s - stopping: %s", g_profitCycles[ci].cycleId, reason));
+      LogInfo(StringFormat("BridgeEA: profit cycle %s - stopping: %s", g_profitCycles[ci].cycleId, reason));
       ProfitCycleFinish(ci, PC_ABORTED, PC_END_SCALP_LOSS);
       return;
    }
@@ -901,7 +901,7 @@ void HandleProfitCycleDealTransaction(long magic, ulong dealTicket)
       string reason = "";
       if(!PcCheckScalpLossBudget(ci, reason))
       {
-         EALog(StringFormat("BridgeEA: profit cycle %s - stopping: %s", g_profitCycles[ci].cycleId, reason));
+         LogInfo(StringFormat("BridgeEA: profit cycle %s - stopping: %s", g_profitCycles[ci].cycleId, reason));
          ProfitCycleFinish(ci, PC_ABORTED, PC_END_SCALP_LOSS);
          return;
       }
@@ -1043,7 +1043,7 @@ void HandleStartProfitCycle(const string &payloadJson)
 
    if(!PcCheckTradingAllowed(reason) || !PcCheckAccountMode(reason))
    {
-      EALog(StringFormat("BridgeEA: START_PROFIT_CYCLE #%I64u refused: %s", ticket, reason));
+      LogWarn(StringFormat("BridgeEA: START_PROFIT_CYCLE #%I64u refused: %s", ticket, reason));
       SendProfitCycleRejected(cycleId, ticket, reason);
       return;
    }
@@ -1142,15 +1142,15 @@ void HandleStartProfitCycle(const string &payloadJson)
    // looking like a cycle that simply never trades.
    int adxHandle, atrHandle;
    if(!PcGetIndicatorHandles(symbol, adxHandle, atrHandle))
-      EALog(StringFormat("BridgeEA: profit cycle %s - no M5 ADX/ATR for %s yet; it will not open scalps until there is",
+      LogDebug(StringFormat("BridgeEA: profit cycle %s - no M5 ADX/ATR for %s yet; it will not open scalps until there is",
                          g_profitCycles[ci].cycleId, symbol));
 
-   PrintFormat("BridgeEA: profit cycle %s STARTED on #%I64u (%s %s %.2f lots, floating loss %.2f) - reinvesting %.0f%%, grid ATR*%.2f, scalps %.2f lots, loss limit %.2f",
+   LogInfo(StringFormat("BridgeEA: profit cycle %s STARTED on #%I64u (%s %s %.2f lots, floating loss %.2f) - reinvesting %.0f%%, grid ATR*%.2f, scalps %.2f lots, loss limit %.2f",
                g_profitCycles[ci].cycleId, ticket, symbol,
                g_profitCycles[ci].targetIsBuy ? "BUY" : "SELL",
                g_profitCycles[ci].targetVolumeAtStart, PcTargetFloatingLoss(ticket),
                g_profitCycles[ci].reinvestmentRatio * 100.0, g_profitCycles[ci].atrGridMult,
-               g_profitCycles[ci].scalpVolume, g_profitCycles[ci].maxScalpLossMoney);
+               g_profitCycles[ci].scalpVolume, g_profitCycles[ci].maxScalpLossMoney));
 
    SendProfitCycleStatus();
 }
@@ -1171,7 +1171,7 @@ void HandleStopProfitCycle(const string &payloadJson)
    int ci = FindProfitCycleByTargetTicket(ticket);
    if(ci < 0)
    {
-      EALog(StringFormat("BridgeEA: STOP_PROFIT_CYCLE #%I64u - no cycle is running on that position", ticket));
+      LogDebug(StringFormat("BridgeEA: STOP_PROFIT_CYCLE #%I64u - no cycle is running on that position", ticket));
       return;
    }
 

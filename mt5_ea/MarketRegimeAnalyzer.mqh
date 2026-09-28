@@ -66,7 +66,7 @@
 // no role in the regime classification itself.
 //
 // Relies on helpers already defined in BridgeEA.mq5: SendLine,
-// BuildEnvelope, JsonEscape, EpochMillis, EALog, PipSize. MQL5 resolves
+// BuildEnvelope, JsonEscape, EpochMillis, LogDebug/LogInfo/LogWarn/LogError, PipSize. MQL5 resolves
 // calls across the whole compiled module, so declaration order between
 // this file and BridgeEA.mq5 does not matter.
 //
@@ -139,7 +139,7 @@ public:
 
       m_ready = (m_adxHandle != INVALID_HANDLE && m_smaHandle != INVALID_HANDLE && m_atrHandle != INVALID_HANDLE);
       if(!m_ready)
-         PrintFormat("MarketRegimeAnalyzer: indicator handle creation failed for %s, err=%d", symbol, GetLastError());
+         LogError(StringFormat("MarketRegimeAnalyzer: indicator handle creation failed for %s, err=%d", symbol, GetLastError()));
    }
 
    void Deinit()
@@ -279,7 +279,7 @@ private:
          JsonEscape(m_symbol), regimeStr, DoubleToString(adx, 2), DoubleToString(atr, 8),
          DoubleToString(smaSlopePips, 1), directionStr, EpochMillis());
       SendLine(BuildEnvelope("MARKET_REGIME", payload));
-      EALog(StringFormat("BridgeEA: Market Regime -> %s %s (ADX %.2f, ATR %.5f, SMA slope %.1f pips)",
+      LogDebug(StringFormat("BridgeEA: Market Regime -> %s %s (ADX %.2f, ATR %.5f, SMA slope %.1f pips)",
                           regimeStr, directionStr, adx, atr, smaSlopePips));
    }
 };

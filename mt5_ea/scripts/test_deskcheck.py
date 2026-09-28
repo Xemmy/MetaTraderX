@@ -273,6 +273,38 @@ class IndicatorHandleTest(unittest.TestCase):
         self.assertIn("INVALID_HANDLE", findings[0])
 
 
+def bare_print_findings(src, path=PATH):
+    return deskcheck.check_bare_print(path, deskcheck.strip_comments(src))
+
+
+class BarePrintTest(unittest.TestCase):
+    def test_bare_print_and_printformat_are_flagged(self):
+        src = 'void f() { Print("x"); PrintFormat("%d", 1); }\n'
+        findings = bare_print_findings(src)
+        self.assertEqual(len(findings), 2)
+        self.assertIn("bare Print()", findings[0])
+        self.assertIn("bare PrintFormat()", findings[1])
+
+    def test_leveled_helpers_are_clean(self):
+        src = 'void f() { LogError(StringFormat("%d", 1)); LogDebug("x"); }\n'
+        self.assertEqual(bare_print_findings(src), [])
+
+    def test_the_word_in_a_string_or_comment_is_not_a_call(self):
+        src = (
+            '// Print( in a comment\n'
+            'void f() { LogInfo("call Print(x) later"); }\n'
+        )
+        self.assertEqual(bare_print_findings(src), [])
+
+    def test_logging_mqh_itself_is_exempt(self):
+        src = 'void LogError(string m) { Print(m); }\n'
+        self.assertEqual(bare_print_findings(src, path="mt5_ea/Logging.mqh"), [])
+
+    def test_line_number_is_reported(self):
+        src = 'void f()\n{\n   Print("x");\n}\n'
+        self.assertIn(":3:", bare_print_findings(src)[0])
+
+
 class RunChecksIntegrationTest(unittest.TestCase):
     def test_clean_source_no_findings(self):
         src = (
@@ -288,7 +320,7 @@ class RunChecksIntegrationTest(unittest.TestCase):
             '   if (CopyBuffer(h, 0, 0, 1, buf) <= 0) return;\n'
             '   if (!OrderSendAsync(req, res))\n'
             '   {\n'
-            '      PrintFormat("send failed: %d", GetLastError());\n'
+            '      LogError(StringFormat("send failed: %d", GetLastError()));\n'
             '      return;\n'
             '   }\n'
             '}\n'

@@ -181,9 +181,10 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "3.00"
+#property version   "3.10"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
+#include "Logging.mqh"
 #include "MagicBands.mqh"
 #include "StrategyXGrid.mqh"
 #include "StrategyZ_VWAP.mqh"
@@ -365,9 +366,6 @@ input int    InpBasketStatusIntervalSec = 1;          // wall-clock cadence for 
 input group "=== Account Info Broadcast ==="
 input int    InpAccountInfoIntervalSec = 1;           // wall-clock cadence for a fresh ACCOUNT_INFO resend -- unlike BASKET_STATUS this fires even with zero open positions, so Balance/Equity/Margin/Spread in the app keep streaming instead of freezing at whatever they were on connect
 
-input group "=== Execution Performance ==="
-input bool   InpProductionMode      = false;          // suppress high-frequency diagnostic Print() calls during active execution (CLAUDE.md <10ms tick budget)
-
 enum ENUM_TESTER_SIDE
 {
    TESTER_SIDE_ALTERNATE,  // alternate BUY/SELL on each synthesized order
@@ -382,19 +380,6 @@ input ENUM_TESTER_SIDE InpTesterSide  = TESTER_SIDE_ALTERNATE; // side for synth
 input double InpTesterRiskPercent     = 1.0;                // risk % for synthesized tester orders, resolved to a literal lot size at synthesis time (see TesterDriverOnTick) before being sent as EXECUTE_ORDER.volume
 input double InpTesterSLPips          = 20.0;               // stop-loss distance (pips) for synthesized tester orders
 input double InpTesterTPPips          = 40.0;               // take-profit distance (pips) for synthesized tester orders
-
-//--- lightweight logging gate -------------------------------------------------
-// Routine/high-frequency diagnostics -- failed async submits, SL/TP modify
-// retries, grid/runner housekeeping, chart-drag SL/TP re-submits -- go
-// through here so InpProductionMode can silence them under fast-moving
-// markets without touching one-shot startup warnings or order-rejection
-// reasons, which stay on Print()/PrintFormat() directly since those are
-// neither frequent nor safe to lose.
-void EALog(string message)
-{
-   if(!InpProductionMode)
-      Print(message);
-}
 
 //--- wire-protocol / tranche bookkeeping -------------------------------------
 struct GroupInfo
@@ -666,8 +651,8 @@ void ArmTrailingForDeploy(const string &deployId)
    int n = ArraySize(g_trailingDeployIds);
    ArrayResize(g_trailingDeployIds, n + 1);
    g_trailingDeployIds[n] = deployId;
-   PrintFormat("BridgeEA: Chandelier trail armed for deploy %s (ATR(%d) x %.2f on %s)",
-               deployId, InpChandelierATRPeriod, InpChandelierATRMult, EnumToString(InpChandelierTimeframe));
+   LogInfo(StringFormat("BridgeEA: Chandelier trail armed for deploy %s (ATR(%d) x %.2f on %s)",
+               deployId, InpChandelierATRPeriod, InpChandelierATRMult, EnumToString(InpChandelierTimeframe)));
 }
 
 //+------------------------------------------------------------------+
@@ -696,8 +681,8 @@ void DisarmTrailingForDeploy(const string &deployId)
       for(int j = i; j < n - 1; j++)
          g_trailingDeployIds[j] = g_trailingDeployIds[j + 1];
       ArrayResize(g_trailingDeployIds, n - 1);
-      PrintFormat("BridgeEA: Chandelier trail DISARMED for deploy %s - open legs keep the stop they already have",
-                  deployId);
+      LogInfo(StringFormat("BridgeEA: Chandelier trail DISARMED for deploy %s - open legs keep the stop they already have",
+                  deployId));
       return;
    }
 }
@@ -889,15 +874,15 @@ int OnInit()
    NormalizeTranchePercents();
 
    if(!MQLInfoInteger(MQL_TRADE_ALLOWED) || !TerminalInfoInteger(TERMINAL_TRADE_ALLOWED))
-      Print("BridgeEA: WARNING - Algo trading is disabled. Enable AutoTrading before EXECUTE_ORDER can be processed.");
+      LogError("BridgeEA: WARNING - Algo trading is disabled. Enable AutoTrading before EXECUTE_ORDER can be processed.");
 
    // Anything that needs two positions to coexist on one symbol -- per-tranche
    // SL/TP, and the Rescue Hedge -- needs a hedging account. Warn on every
    // mode that isn't hedging, not just netting: EXCHANGE merges same-symbol
    // positions too, and the old netting-only check left it silent.
    if(!IsHedgingAccount())
-      PrintFormat("BridgeEA: WARNING - account margin mode is %s, not HEDGING; independent per-tranche SL/TP requires a hedging account (same-symbol tranches will be merged by the broker), and the Rescue Hedge is unavailable.",
-                  AccountMarginModeName());
+      LogError(StringFormat("BridgeEA: WARNING - account margin mode is %s, not HEDGING; independent per-tranche SL/TP requires a hedging account (same-symbol tranches will be merged by the broker), and the Rescue Hedge is unavailable.",
+                  AccountMarginModeName()));
 
    g_socket = INVALID_HANDLE;
    g_reconnectDelayMs = InpReconnectBaseMs;
@@ -936,12 +921,12 @@ int OnInit()
          g_maxDrawdownPercent = kMaxDrawdownPercentCeiling;
    }
    if(g_maxDrawdownPercent != InpMaxAccountDrawdownPercent)
-      PrintFormat("BridgeEA: WARNING - drawdown ceiling %.2f%% is outside the allowed 0-or-%.0f-%.0f%% range; enforcing %.2f%% instead.",
-                  InpMaxAccountDrawdownPercent, kMinDrawdownPercent, kMaxDrawdownPercentCeiling, g_maxDrawdownPercent);
+      LogWarn(StringFormat("BridgeEA: WARNING - drawdown ceiling %.2f%% is outside the allowed 0-or-%.0f-%.0f%% range; enforcing %.2f%% instead.",
+                  InpMaxAccountDrawdownPercent, kMinDrawdownPercent, kMaxDrawdownPercentCeiling, g_maxDrawdownPercent));
    else if(g_maxDrawdownPercent == 0.0)
-      PrintFormat("BridgeEA: equity kill-switch DISABLED (ceiling set to 0) -- no autonomous drawdown protection is active.");
+      LogWarn(StringFormat("BridgeEA: equity kill-switch DISABLED (ceiling set to 0) -- no autonomous drawdown protection is active."));
    else
-      PrintFormat("BridgeEA: equity kill-switch ceiling set to %.2f%% of peak equity.", g_maxDrawdownPercent);
+      LogInfo(StringFormat("BridgeEA: equity kill-switch ceiling set to %.2f%% of peak equity.", g_maxDrawdownPercent));
    g_maxDrawdownPercentSeed = g_maxDrawdownPercent;
 
    g_killSwitchPreferHedge     = InpKillSwitchPreferHedge;
@@ -955,12 +940,12 @@ int OnInit()
    g_manageManualPositions  = InpManageManualPositions;
    g_manageForeignPositions = InpManageForeignPositions && g_manageManualPositions;
    if(InpManageForeignPositions && !g_manageManualPositions)
-      Print("BridgeEA: InpManageForeignPositions ignored - it requires InpManageManualPositions to be on as well");
+      LogWarn("BridgeEA: InpManageForeignPositions ignored - it requires InpManageManualPositions to be on as well");
    g_manageManualPositionsSeed  = g_manageManualPositions;
    g_manageForeignPositionsSeed = g_manageForeignPositions;
    if(g_manageManualPositions)
-      PrintFormat("BridgeEA: Basket Command Scope = %s - basket commands will act on positions this EA did not open",
-                  BasketScopeName());
+      LogInfo(StringFormat("BridgeEA: Basket Command Scope = %s - basket commands will act on positions this EA did not open",
+                  BasketScopeName()));
 
    g_globalBEThresholdMoney = InpGlobalBEThresholdMoney;
    if(g_globalBEThresholdMoney < kGlobalBEMinThreshold)
@@ -968,8 +953,8 @@ int OnInit()
    if(g_globalBEThresholdMoney > kGlobalBEMaxThreshold)
       g_globalBEThresholdMoney = kGlobalBEMaxThreshold;
    if(g_globalBEThresholdMoney != InpGlobalBEThresholdMoney)
-      PrintFormat("BridgeEA: InpGlobalBEThresholdMoney %.2f clamped to %.2f",
-                  InpGlobalBEThresholdMoney, g_globalBEThresholdMoney);
+      LogWarn(StringFormat("BridgeEA: InpGlobalBEThresholdMoney %.2f clamped to %.2f",
+                  InpGlobalBEThresholdMoney, g_globalBEThresholdMoney));
    g_globalBEThresholdMoneySeed = g_globalBEThresholdMoney;
 
    g_globalBETrailStepPips = InpGlobalBETrailStepPips;
@@ -978,8 +963,8 @@ int OnInit()
    if(g_globalBETrailStepPips > kGlobalBETrailMaxStepPips)
       g_globalBETrailStepPips = kGlobalBETrailMaxStepPips;
    if(g_globalBETrailStepPips != InpGlobalBETrailStepPips)
-      PrintFormat("BridgeEA: InpGlobalBETrailStepPips %.2f clamped to %.2f",
-                  InpGlobalBETrailStepPips, g_globalBETrailStepPips);
+      LogWarn(StringFormat("BridgeEA: InpGlobalBETrailStepPips %.2f clamped to %.2f",
+                  InpGlobalBETrailStepPips, g_globalBETrailStepPips));
    g_globalBETrailStepPipsSeed = g_globalBETrailStepPips;
 
    // Same arrangement for the Rescue Hedge tuning: inputs seed mutable
@@ -1026,8 +1011,8 @@ int OnInit()
 
    if(IsTesterMode())
    {
-      PrintFormat("BridgeEA: Strategy Tester detected - live bridge connection skipped. InpTesterAutoTrade=%s",
-                  InpTesterAutoTrade ? "true (synthesizing orders every " + IntegerToString(InpTesterOrderEveryNBars) + " bars)" : "false (no synthesized trades)");
+      LogInfo(StringFormat("BridgeEA: Strategy Tester detected - live bridge connection skipped. InpTesterAutoTrade=%s",
+                  InpTesterAutoTrade ? "true (synthesizing orders every " + IntegerToString(InpTesterOrderEveryNBars) + " bars)" : "false (no synthesized trades)"));
 
    }
    else if(ConnectBridge())
@@ -1330,7 +1315,7 @@ bool SubmitKillSwitchHedge(ulong hostTicket)
    MqlTick tick;
    if(!SymbolInfoTick(symbol, tick))
    {
-      EALog(StringFormat("BridgeEA: kill-switch hedge not opened for #%I64u: no tick data for %s", hostTicket, symbol));
+      LogError(StringFormat("BridgeEA: kill-switch hedge not opened for #%I64u: no tick data for %s", hostTicket, symbol));
       return false;
    }
 
@@ -1338,7 +1323,7 @@ bool SubmitKillSwitchHedge(ulong hostTicket)
    double minVol = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
    if(wanted <= 0 || wanted < minVol)
    {
-      EALog(StringFormat("BridgeEA: kill-switch hedge not opened for #%I64u: %.2f lots is below the broker minimum %.2f for %s",
+      LogError(StringFormat("BridgeEA: kill-switch hedge not opened for #%I64u: %.2f lots is below the broker minimum %.2f for %s",
                           hostTicket, wanted, minVol, symbol));
       return false;
    }
@@ -1349,7 +1334,7 @@ bool SubmitKillSwitchHedge(ulong hostTicket)
 
    if(sl <= 0 || (hedgeIsBuy && sl >= entry) || (!hedgeIsBuy && sl <= entry))
    {
-      EALog(StringFormat("BridgeEA: kill-switch hedge not opened for #%I64u: computed stop %s is not valid against entry %s",
+      LogError(StringFormat("BridgeEA: kill-switch hedge not opened for #%I64u: computed stop %s is not valid against entry %s",
                           hostTicket, DoubleToString(sl, 5), DoubleToString(entry, 5)));
       return false;
    }
@@ -1357,7 +1342,7 @@ bool SubmitKillSwitchHedge(ulong hostTicket)
    double point       = SymbolInfoDouble(symbol, SYMBOL_POINT);
    if(stopsLevel > 0 && point > 0 && MathAbs(entry - sl) < stopsLevel * point)
    {
-      EALog(StringFormat("BridgeEA: kill-switch hedge not opened for #%I64u: stop is inside the broker's minimum stop distance (%d points)",
+      LogError(StringFormat("BridgeEA: kill-switch hedge not opened for #%I64u: stop is inside the broker's minimum stop distance (%d points)",
                           hostTicket, (int)stopsLevel));
       return false;
    }
@@ -1366,7 +1351,7 @@ bool SubmitKillSwitchHedge(ulong hostTicket)
    ENUM_ORDER_TYPE orderType = hedgeIsBuy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
    if(OrderCalcMargin(orderType, symbol, wanted, entry, margin) && margin > AccountInfoDouble(ACCOUNT_MARGIN_FREE))
    {
-      EALog(StringFormat("BridgeEA: kill-switch hedge not opened for #%I64u: needs %.2f margin against %.2f free",
+      LogError(StringFormat("BridgeEA: kill-switch hedge not opened for #%I64u: needs %.2f margin against %.2f free",
                           hostTicket, margin, AccountInfoDouble(ACCOUNT_MARGIN_FREE)));
       return false;
    }
@@ -1390,14 +1375,14 @@ bool SubmitKillSwitchHedge(ulong hostTicket)
 
    if(!OrderSendAsync(req, res))
    {
-      EALog(StringFormat("BridgeEA: kill-switch hedge submit FAILED for #%I64u, err=%d retcode=%d",
+      LogError(StringFormat("BridgeEA: kill-switch hedge submit FAILED for #%I64u, err=%d retcode=%d",
                           hostTicket, GetLastError(), res.retcode));
       return false;
    }
 
-   PrintFormat("BridgeEA: kill-switch FROZE #%I64u with a %.2f %s %s hedge, stop %s",
+   LogError(StringFormat("BridgeEA: kill-switch FROZE #%I64u with a %.2f %s %s hedge, stop %s",
                hostTicket, wanted, hedgeIsBuy ? "BUY" : "SELL", symbol,
-               DoubleToString(sl, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)));
+               DoubleToString(sl, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS))));
    return true;
 }
 
@@ -1536,8 +1521,8 @@ void SweepResidualHaltExposure()
    if(residualPendings == 0 && residualPositions == 0)
       return;
 
-   PrintFormat("BridgeEA: EMERGENCY HALT still exposed - retrying flatten of %d pending order(s) and %d position(s)",
-               residualPendings, residualPositions);
+   LogError(StringFormat("BridgeEA: EMERGENCY HALT still exposed - retrying flatten of %d pending order(s) and %d position(s)",
+               residualPendings, residualPositions));
    if(residualPendings > 0)
       CancelAllPendingOrders(InpKillSwitchIncludesManual);
    if(residualPositions > 0)
@@ -1586,8 +1571,8 @@ void CheckEquityKillSwitch()
    int positionsHedged = 0;
    int positionsClosed  = 0;
    HedgeOrCloseAllOwnedPositions(positionsHedged, positionsClosed);
-   PrintFormat("BridgeEA: EMERGENCY HALT - equity %.2f fell below the %.1f%% floor %.2f (peak %.2f). Cancelled %d pending order(s), hedged %d position(s), closed %d position(s).",
-               equity, g_maxDrawdownPercent, equityFloor, g_peakEquity, pendingsCancelled, positionsHedged, positionsClosed);
+   LogError(StringFormat("BridgeEA: EMERGENCY HALT - equity %.2f fell below the %.1f%% floor %.2f (peak %.2f). Cancelled %d pending order(s), hedged %d position(s), closed %d position(s).",
+               equity, g_maxDrawdownPercent, equityFloor, g_peakEquity, pendingsCancelled, positionsHedged, positionsClosed));
    SendEmergencyHalt("MAX_DRAWDOWN", equity, g_peakEquity, drawdownPercent, positionsHedged, positionsClosed);
    // HedgeOrCloseAllOwnedPositions above already flattened or frozen the
    // scalp legs (they carry our magics); this retires the cycle bookkeeping
@@ -1626,12 +1611,12 @@ void ReportRejectedRequest(const MqlTradeRequest &request, const MqlTradeResult 
       // The deploy/group this magic belongs to is already gone (retired, or
       // the refusal outlived it). Still worth the operator log; there is no
       // orderId for the app to correlate against, so nothing is sent.
-      EALog(StringFormat("BridgeEA: broker rejected an unresolvable request, magic=%I64d retcode=%d comment=%s",
+      LogError(StringFormat("BridgeEA: broker rejected an unresolvable request, magic=%I64d retcode=%d comment=%s",
                           magic, result.retcode, result.comment));
       return;
    }
 
-   EALog(StringFormat("BridgeEA: broker rejected %s (%s) - retcode=%d comment=%s",
+   LogError(StringFormat("BridgeEA: broker rejected %s (%s) - retcode=%d comment=%s",
                        orderId, label, result.retcode, result.comment));
 
    // Clear the submit-latency/trace bookkeeping this request reserved, so a
@@ -1853,7 +1838,7 @@ void TesterDriverOnTick()
       DoubleToString(NormalizePrice(_Symbol, sl), digits),
       DoubleToString(NormalizePrice(_Symbol, tp), digits));
 
-   EALog(StringFormat("BridgeEA[Tester]: synthesizing EXECUTE_ORDER %s %s at bar #%d (%s)", side, orderId, g_testerBarCount, TimeToString(barTime)));
+   LogDebug(StringFormat("BridgeEA[Tester]: synthesizing EXECUTE_ORDER %s %s at bar #%d (%s)", side, orderId, g_testerBarCount, TimeToString(barTime)));
    HandleExecuteOrder(payload);
 }
 
@@ -1872,19 +1857,19 @@ bool ConnectBridge()
    g_socket = SocketCreate();
    if(g_socket == INVALID_HANDLE)
    {
-      PrintFormat("BridgeEA: SocketCreate failed, err=%d", GetLastError());
+      LogError(StringFormat("BridgeEA: SocketCreate failed, err=%d", GetLastError()));
       return false;
    }
    if(!SocketConnect(g_socket, InpBridgeHost, (uint)InpBridgePort, InpSocketTimeoutMs))
    {
-      PrintFormat("BridgeEA: SocketConnect to %s:%d failed, err=%d (check vps_bridge is running and 127.0.0.1 is in Allow WebRequest for listed URL)",
-                  InpBridgeHost, InpBridgePort, GetLastError());
+      LogError(StringFormat("BridgeEA: SocketConnect to %s:%d failed, err=%d (check vps_bridge is running and 127.0.0.1 is in Allow WebRequest for listed URL)",
+                  InpBridgeHost, InpBridgePort, GetLastError()));
       SocketClose(g_socket);
       g_socket = INVALID_HANDLE;
       return false;
    }
 
-   PrintFormat("BridgeEA: connected to vps_bridge at %s:%d", InpBridgeHost, InpBridgePort);
+   LogInfo(StringFormat("BridgeEA: connected to vps_bridge at %s:%d", InpBridgeHost, InpBridgePort));
    return true;
 }
 
@@ -1922,8 +1907,8 @@ void PollSocket()
    if(g_socket != INVALID_HANDLE && SocketIsConnected(g_socket) &&
       (long)AccountInfoInteger(ACCOUNT_LOGIN) != g_connectedAccountLogin)
    {
-      PrintFormat("BridgeEA: terminal login changed (%d -> %d) - reconnecting to re-register with the bridge",
-                  g_connectedAccountLogin, (long)AccountInfoInteger(ACCOUNT_LOGIN));
+      LogInfo(StringFormat("BridgeEA: terminal login changed (%d -> %d) - reconnecting to re-register with the bridge",
+                  g_connectedAccountLogin, (long)AccountInfoInteger(ACCOUNT_LOGIN)));
       SocketClose(g_socket);
       g_socket = INVALID_HANDLE;
    }
@@ -2001,11 +1986,11 @@ void CheckBridgeWatchdog()
    if(InpWatchdogAutoCancelPending)
    {
       int n = CancelAllPendingOrders();
-      PrintFormat("BridgeEA: Watchdog - %s, cancelling %d pending order(s)", tierMsg, n);
+      LogWarn(StringFormat("BridgeEA: Watchdog - %s, cancelling %d pending order(s)", tierMsg, n));
    }
    else
    {
-      PrintFormat("BridgeEA: Watchdog - %s (auto-cancel disabled)", tierMsg);
+      LogWarn(StringFormat("BridgeEA: Watchdog - %s (auto-cancel disabled)", tierMsg));
    }
 }
 
@@ -2040,7 +2025,7 @@ void HandleIncomingMessage(const string &line)
    string type;
    if(!JsonExtractString(line, "type", type))
    {
-      Print("BridgeEA: discarding message with no type: ", line);
+      LogInfo("BridgeEA: discarding message with no type: " + line);
       return;
    }
 
@@ -2053,7 +2038,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: EXECUTE_ORDER missing payload object: ", line);
+         LogError("BridgeEA: EXECUTE_ORDER missing payload object: " + line);
          return;
       }
       // Phase 7 end-to-end execution trace (Touch Event -> VPS -> EA -> Broker
@@ -2075,7 +2060,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: CLOSE_POSITION missing payload object: ", line);
+         LogError("BridgeEA: CLOSE_POSITION missing payload object: " + line);
          return;
       }
       HandleClosePosition(payload);
@@ -2085,7 +2070,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: SET_GLOBAL_BREAKEVEN missing payload object: ", line);
+         LogError("BridgeEA: SET_GLOBAL_BREAKEVEN missing payload object: " + line);
          return;
       }
       HandleSetGlobalBreakeven(payload);
@@ -2095,7 +2080,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: SET_GLOBAL_BREAKEVEN_TRAIL missing payload object: ", line);
+         LogError("BridgeEA: SET_GLOBAL_BREAKEVEN_TRAIL missing payload object: " + line);
          return;
       }
       HandleSetGlobalBreakevenTrail(payload);
@@ -2105,7 +2090,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: DEPLOY_STRATEGY_X missing payload object: ", line);
+         LogError("BridgeEA: DEPLOY_STRATEGY_X missing payload object: " + line);
          return;
       }
       HandleDeployStrategyX(payload);
@@ -2115,7 +2100,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: DEPLOY_STRATEGY_Z_VWAP missing payload object: ", line);
+         LogError("BridgeEA: DEPLOY_STRATEGY_Z_VWAP missing payload object: " + line);
          return;
       }
       HandleDeployStrategyZVwap(payload);
@@ -2145,7 +2130,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: SET_BASKET_TARGET missing payload object: ", line);
+         LogError("BridgeEA: SET_BASKET_TARGET missing payload object: " + line);
          return;
       }
       HandleSetBasketTarget(payload);
@@ -2155,7 +2140,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: SET_BASKET_EQUITY_TRAIL missing payload object: ", line);
+         LogError("BridgeEA: SET_BASKET_EQUITY_TRAIL missing payload object: " + line);
          return;
       }
       HandleSetBasketEquityTrail(payload);
@@ -2165,7 +2150,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE missing payload object: ", line);
+         LogError("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE missing payload object: " + line);
          return;
       }
       HandleSetSymbolBreakevenClose(payload);
@@ -2175,7 +2160,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK missing payload object: ", line);
+         LogError("BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK missing payload object: " + line);
          return;
       }
       HandleSetSymbolBreakevenLock(payload);
@@ -2185,7 +2170,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: SCALE_OUT missing payload object: ", line);
+         LogError("BridgeEA: SCALE_OUT missing payload object: " + line);
          return;
       }
       HandleScaleOut(payload);
@@ -2195,7 +2180,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: REDUCE_POSITION missing payload object: ", line);
+         LogError("BridgeEA: REDUCE_POSITION missing payload object: " + line);
          return;
       }
       HandleReducePosition(payload);
@@ -2205,7 +2190,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: RESCUE_HEDGE missing payload object: ", line);
+         LogError("BridgeEA: RESCUE_HEDGE missing payload object: " + line);
          return;
       }
       HandleRescueHedge(payload);
@@ -2215,7 +2200,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: ", type, " missing payload object: ", line);
+         LogError("BridgeEA: " + type + " missing payload object: " + line);
          return;
       }
       HandleProfitCycleMessage(type, payload);
@@ -2225,7 +2210,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: SET_EA_CONFIG missing payload object: ", line);
+         LogError("BridgeEA: SET_EA_CONFIG missing payload object: " + line);
          return;
       }
       HandleSetEaConfig(payload);
@@ -2235,7 +2220,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: SET_TIME_EXIT_RULE missing payload object: ", line);
+         LogError("BridgeEA: SET_TIME_EXIT_RULE missing payload object: " + line);
          return;
       }
       HandleSetTimeExitRule(payload);
@@ -2245,7 +2230,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: MODIFY_SL_TP missing payload object: ", line);
+         LogError("BridgeEA: MODIFY_SL_TP missing payload object: " + line);
          return;
       }
       HandleModifySlTp(payload);
@@ -2255,7 +2240,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: SET_TP_LADDER missing payload object: ", line);
+         LogError("BridgeEA: SET_TP_LADDER missing payload object: " + line);
          return;
       }
       HandleSetTpLadder(payload);
@@ -2265,7 +2250,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: SET_RUNNER_ISOLATION missing payload object: ", line);
+         LogError("BridgeEA: SET_RUNNER_ISOLATION missing payload object: " + line);
          return;
       }
       HandleSetRunnerIsolation(payload);
@@ -2275,7 +2260,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: SET_GRID_RUN_MODE missing payload object: ", line);
+         LogError("BridgeEA: SET_GRID_RUN_MODE missing payload object: " + line);
          return;
       }
       HandleSetGridRunMode(payload);
@@ -2285,7 +2270,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: MODIFY_GRID missing payload object: ", line);
+         LogError("BridgeEA: MODIFY_GRID missing payload object: " + line);
          return;
       }
       HandleModifyGrid(payload);
@@ -2295,7 +2280,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: RESET_ZONE missing payload object: ", line);
+         LogError("BridgeEA: RESET_ZONE missing payload object: " + line);
          return;
       }
       HandleResetZone(payload);
@@ -2305,7 +2290,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: ACTIVATE_DORMANT_GRID missing payload object: ", line);
+         LogError("BridgeEA: ACTIVATE_DORMANT_GRID missing payload object: " + line);
          return;
       }
       HandleActivateDormantGrid(payload);
@@ -2335,7 +2320,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: SUBSCRIBE_SYMBOLS missing payload object: ", line);
+         LogError("BridgeEA: SUBSCRIBE_SYMBOLS missing payload object: " + line);
          return;
       }
       HandleSubscribeSymbols(payload);
@@ -2354,7 +2339,7 @@ void HandleIncomingMessage(const string &line)
       string payload;
       if(!JsonExtractObject(line, "payload", payload))
       {
-         Print("BridgeEA: REQUEST_STRUCTURE_ANALYSIS missing payload object: ", line);
+         LogError("BridgeEA: REQUEST_STRUCTURE_ANALYSIS missing payload object: " + line);
          return;
       }
       HandleRequestStructureAnalysis(payload);
@@ -2370,21 +2355,21 @@ void HandleClosePosition(const string &payloadJson)
    double ticketField;
    if(!JsonExtractNumber(payloadJson, "ticket", ticketField) || ticketField <= 0)
    {
-      Print("BridgeEA: CLOSE_POSITION missing/invalid ticket: ", payloadJson);
+      LogError("BridgeEA: CLOSE_POSITION missing/invalid ticket: " + payloadJson);
       return;
    }
    ulong ticket = (ulong)ticketField;
 
    if(!PositionSelectByTicket(ticket))
    {
-      PrintFormat("BridgeEA: CLOSE_POSITION #%d - position not found (already closed?)", ticket);
+      LogWarn(StringFormat("BridgeEA: CLOSE_POSITION #%d - position not found (already closed?)", ticket));
       return;
    }
    long magic = (long)PositionGetInteger(POSITION_MAGIC);
    if(!IsCommandableMagic(magic))
    {
-      PrintFormat("BridgeEA: CLOSE_POSITION #%d refused - outside the %s basket command scope (magic %d)",
-                  ticket, BasketScopeName(), magic);
+      LogError(StringFormat("BridgeEA: CLOSE_POSITION #%d refused - outside the %s basket command scope (magic %d)",
+                  ticket, BasketScopeName(), magic));
       return;
    }
 
@@ -2418,7 +2403,7 @@ bool ClosePositionAsync(ulong ticket)
 
    if(!OrderSendAsync(req, res))
    {
-      EALog(StringFormat("BridgeEA: manual close submit failed for #%d, err=%d", ticket, GetLastError()));
+      LogError(StringFormat("BridgeEA: manual close submit failed for #%d, err=%d", ticket, GetLastError()));
       return false;
    }
    return true;
@@ -2432,12 +2417,12 @@ void HandleSetGlobalBreakeven(const string &payloadJson)
    bool enabled;
    if(!JsonExtractBool(payloadJson, "enabled", enabled))
    {
-      Print("BridgeEA: SET_GLOBAL_BREAKEVEN missing enabled flag: ", payloadJson);
+      LogError("BridgeEA: SET_GLOBAL_BREAKEVEN missing enabled flag: " + payloadJson);
       return;
    }
 
    g_globalBE.SetEnabled(enabled);
-   PrintFormat("BridgeEA: Global Basket Breakeven %s", enabled ? "ENABLED" : "disabled");
+   LogInfo(StringFormat("BridgeEA: Global Basket Breakeven %s", enabled ? "ENABLED" : "disabled"));
 }
 
 // Arms/disarms the fee-inclusive trailing stop layered on top of Global
@@ -2451,7 +2436,7 @@ void HandleSetGlobalBreakevenTrail(const string &payloadJson)
    bool enabled;
    if(!JsonExtractBool(payloadJson, "enabled", enabled))
    {
-      Print("BridgeEA: SET_GLOBAL_BREAKEVEN_TRAIL missing enabled flag: ", payloadJson);
+      LogError("BridgeEA: SET_GLOBAL_BREAKEVEN_TRAIL missing enabled flag: " + payloadJson);
       return;
    }
    g_globalBE.SetTrailEnabled(enabled);
@@ -2468,8 +2453,8 @@ void HandleSetGlobalBreakevenTrail(const string &payloadJson)
       g_globalBE.SetTrailStepPips(clamped);
    }
 
-   PrintFormat("BridgeEA: Global Basket Breakeven Trail %s (stepPips %.2f)",
-               enabled ? "ENABLED" : "disabled", g_globalBE.TrailStepPips());
+   LogInfo(StringFormat("BridgeEA: Global Basket Breakeven Trail %s (stepPips %.2f)",
+               enabled ? "ENABLED" : "disabled", g_globalBE.TrailStepPips()));
 }
 
 //+------------------------------------------------------------------+
@@ -2491,21 +2476,21 @@ void HandleRequestStructureAnalysis(const string &payloadJson)
    string symbol;
    if(!JsonExtractString(payloadJson, "symbol", symbol) || StringLen(symbol) == 0)
    {
-      Print("BridgeEA: REQUEST_STRUCTURE_ANALYSIS missing symbol: ", payloadJson);
+      LogError("BridgeEA: REQUEST_STRUCTURE_ANALYSIS missing symbol: " + payloadJson);
       return;
    }
 
    string presetStr;
    if(!JsonExtractString(payloadJson, "preset", presetStr))
    {
-      Print("BridgeEA: REQUEST_STRUCTURE_ANALYSIS missing preset: ", payloadJson);
+      LogError("BridgeEA: REQUEST_STRUCTURE_ANALYSIS missing preset: " + payloadJson);
       return;
    }
 
    ENUM_MTF_PRESET preset;
    if(!MtfPresetFromString(presetStr, preset))
    {
-      PrintFormat("BridgeEA: REQUEST_STRUCTURE_ANALYSIS rejected unknown preset '%s'", presetStr);
+      LogError(StringFormat("BridgeEA: REQUEST_STRUCTURE_ANALYSIS rejected unknown preset '%s'", presetStr));
       return;
    }
 
@@ -2531,7 +2516,7 @@ void HandleSetAutoStrategy(bool enabled)
       // switched off, rather than waiting for it to drain on its own.
       ClearStaggeredQueues();
    }
-   PrintFormat("BridgeEA: Auto-Strategy %s", enabled ? "ENABLED" : "DISABLED");
+   LogInfo(StringFormat("BridgeEA: Auto-Strategy %s", enabled ? "ENABLED" : "DISABLED"));
    SendAutoStrategyStatus();
 }
 
@@ -2560,7 +2545,7 @@ void HandleExecuteOrder(const string &payloadJson, long tMobileSentMs = -1, long
 
    if(!hasOrderId)
    {
-      Print("BridgeEA: EXECUTE_ORDER missing orderId, cannot report status, discarding: ", payloadJson);
+      LogError("BridgeEA: EXECUTE_ORDER missing orderId, cannot report status, discarding: " + payloadJson);
       return;
    }
    // Account Capital Protection (Phase RISK): the equity kill-switch has
@@ -2570,19 +2555,19 @@ void HandleExecuteOrder(const string &payloadJson, long tMobileSentMs = -1, long
    // same rejection path every other validation failure here uses.
    if(g_emergencyHalt)
    {
-      Print("BridgeEA: rejecting ", orderId, " - EMERGENCY_HALT active (equity kill-switch tripped)");
+      LogError("BridgeEA: rejecting " + orderId + " - EMERGENCY_HALT active (equity kill-switch tripped)");
       SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
       return;
    }
    if(!hasSymbol || !hasSide || !hasVolume)
    {
-      Print("BridgeEA: rejecting ", orderId, " - missing required field(s)");
+      LogError("BridgeEA: rejecting " + orderId + " - missing required field(s)");
       SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
       return;
    }
    if(side != "BUY" && side != "SELL")
    {
-      Print("BridgeEA: rejecting ", orderId, " - invalid side '", side, "'");
+      LogError("BridgeEA: rejecting " + orderId + " - invalid side '" + side + "'");
       SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -2590,7 +2575,7 @@ void HandleExecuteOrder(const string &payloadJson, long tMobileSentMs = -1, long
    // independent of the bridge already enforcing this at the schema level.
    if(!hasSL || stopLoss <= 0.0)
    {
-      Print("BridgeEA: rejecting ", orderId, " - missing/invalid Stop Loss");
+      LogError("BridgeEA: rejecting " + orderId + " - missing/invalid Stop Loss");
       SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -2608,13 +2593,13 @@ void OpenTrancheGroup(string orderId, string symbolName, string side, double ris
 {
    if(!MQLInfoInteger(MQL_TRADE_ALLOWED))
    {
-      Print("BridgeEA: rejecting ", orderId, " - AutoTrading disabled");
+      LogError("BridgeEA: rejecting " + orderId + " - AutoTrading disabled");
       SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
       return;
    }
    if(!SymbolSelect(symbolName, true))
    {
-      Print("BridgeEA: rejecting ", orderId, " - unknown symbol ", symbolName);
+      LogError("BridgeEA: rejecting " + orderId + " - unknown symbol " + symbolName);
       SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -2624,7 +2609,7 @@ void OpenTrancheGroup(string orderId, string symbolName, string side, double ris
    MqlTick tick;
    if(!SymbolInfoTick(symbolName, tick))
    {
-      Print("BridgeEA: rejecting ", orderId, " - no tick data for ", symbolName);
+      LogError("BridgeEA: rejecting " + orderId + " - no tick data for " + symbolName);
       SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -2632,7 +2617,7 @@ void OpenTrancheGroup(string orderId, string symbolName, string side, double ris
    double slDistance = MathAbs(entryPrice - stopLoss);
    if(slDistance <= 0)
    {
-      Print("BridgeEA: rejecting ", orderId, " - stopLoss does not make sense vs current price");
+      LogError("BridgeEA: rejecting " + orderId + " - stopLoss does not make sense vs current price");
       SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -2662,7 +2647,7 @@ void OpenTrancheGroup(string orderId, string symbolName, string side, double ris
 
    if(nA == 0 && nB == 0 && nC == 0)
    {
-      Print("BridgeEA: rejecting ", orderId, " - computed lot size below broker minimum for ", symbolName);
+      LogError("BridgeEA: rejecting " + orderId + " - computed lot size below broker minimum for " + symbolName);
       SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -2723,7 +2708,7 @@ bool SendTrancheAsync(int groupId, int trancheIdx, string symbolName, ENUM_ORDER
 
    if(!OrderSendAsync(req, res))
    {
-      EALog(StringFormat("BridgeEA: tranche %s submit failed for %s, err=%d", label, orderId, GetLastError()));
+      LogError(StringFormat("BridgeEA: tranche %s submit failed for %s, err=%d", label, orderId, GetLastError()));
       SendTradeUpdate(orderId, 0, "REJECTED", 0, lots);
       return false;
    }
@@ -3045,7 +3030,7 @@ void ModifySlTpAsync(ulong ticket, double newSL, bool setSL, double newTP, bool 
    req.tp       = tp;
 
    if(!OrderSendAsync(req, res))
-      EALog(StringFormat("BridgeEA: SL/TP modify submit failed for #%d, err=%d", ticket, GetLastError()));
+      LogError(StringFormat("BridgeEA: SL/TP modify submit failed for #%d, err=%d", ticket, GetLastError()));
 }
 
 void ModifyStopLossAsync(ulong ticket, double newSL)
@@ -3075,12 +3060,12 @@ bool ModifyPendingOrderStops(ulong ticket, double newSL, bool setSL, double newT
       return true;
    if(!OrderSelect(ticket))
    {
-      EALog(StringFormat("BridgeEA: pending modify - order #%I64u not selectable, err=%d", ticket, GetLastError()));
+      LogDebug(StringFormat("BridgeEA: pending modify - order #%I64u not selectable, err=%d", ticket, GetLastError()));
       return false;
    }
    if(!IsOurMagic((long)OrderGetInteger(ORDER_MAGIC)))
    {
-      EALog(StringFormat("BridgeEA: pending modify refused for #%I64u - not an EA-owned order", ticket));
+      LogWarn(StringFormat("BridgeEA: pending modify refused for #%I64u - not an EA-owned order", ticket));
       return false;
    }
 
@@ -3108,14 +3093,14 @@ bool ModifyPendingOrderStops(ulong ticket, double newSL, bool setSL, double newT
       double minDistance = stopsLevel * point;
       if(sl > 0 && MathAbs(curPrice - sl) < minDistance)
       {
-         EALog(StringFormat("BridgeEA: pending modify skipped for #%I64u - SL %s is inside the broker's %d-point stops level of entry %s",
+         LogWarn(StringFormat("BridgeEA: pending modify skipped for #%I64u - SL %s is inside the broker's %d-point stops level of entry %s",
                              ticket, DoubleToString(sl, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)), (int)stopsLevel,
                              DoubleToString(curPrice, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS))));
          return false;
       }
       if(tp > 0 && MathAbs(tp - curPrice) < minDistance)
       {
-         EALog(StringFormat("BridgeEA: pending modify skipped for #%I64u - TP is inside the broker's %d-point stops level",
+         LogWarn(StringFormat("BridgeEA: pending modify skipped for #%I64u - TP is inside the broker's %d-point stops level",
                              ticket, (int)stopsLevel));
          return false;
       }
@@ -3139,7 +3124,7 @@ bool ModifyPendingOrderStops(ulong ticket, double newSL, bool setSL, double newT
       // retcode as well as GetLastError: it is what distinguishes an invalid
       // stop from a freeze-level rejection (inside SYMBOL_TRADE_FREEZE_LEVEL
       // an order cannot be modified at all), which look identical otherwise.
-      EALog(StringFormat("BridgeEA: pending modify submit failed for #%I64u, err=%d retcode=%d",
+      LogError(StringFormat("BridgeEA: pending modify submit failed for #%I64u, err=%d retcode=%d",
                           ticket, GetLastError(), res.retcode));
       return false;
    }
@@ -3421,8 +3406,8 @@ int SplitVolumeForBroker(string symbol, double vol, double &outVolumes[])
       int n = ArraySize(outVolumes);
       if(n >= kMaxSplitPieces)
       {
-         PrintFormat("BridgeEA: WARNING - %s split into %d broker order(s) already, %.2f lots remaining dropped (kMaxSplitPieces reached).",
-                     symbol, n, remaining);
+         LogError(StringFormat("BridgeEA: WARNING - %s split into %d broker order(s) already, %.2f lots remaining dropped (kMaxSplitPieces reached).",
+                     symbol, n, remaining));
          break;
       }
       ArrayResize(outVolumes, n + 1);
@@ -3915,10 +3900,10 @@ void SendMarketWatchSymbols()
       return;
 
    if(truncated)
-      PrintFormat("BridgeEA: MARKET_WATCH_SYMBOLS sent %d of %d symbol(s) - broker catalogue exceeds the %d cap",
-                  sent, total, MARKET_WATCH_SYMBOL_LIMIT);
+      LogWarn(StringFormat("BridgeEA: MARKET_WATCH_SYMBOLS sent %d of %d symbol(s) - broker catalogue exceeds the %d cap",
+                  sent, total, MARKET_WATCH_SYMBOL_LIMIT));
    else
-      PrintFormat("BridgeEA: MARKET_WATCH_SYMBOLS sent %d symbol(s)", sent);
+      LogInfo(StringFormat("BridgeEA: MARKET_WATCH_SYMBOLS sent %d symbol(s)", sent));
 }
 
 //+------------------------------------------------------------------+
@@ -3937,7 +3922,7 @@ void HandleSubscribeSymbols(const string &payloadJson)
    string requested[];
    if(!JsonExtractStringArray(payloadJson, "symbols", requested))
    {
-      Print("BridgeEA: SUBSCRIBE_SYMBOLS missing/invalid symbols array: ", payloadJson);
+      LogError("BridgeEA: SUBSCRIBE_SYMBOLS missing/invalid symbols array: " + payloadJson);
       return;
    }
 
@@ -3958,7 +3943,7 @@ void HandleSubscribeSymbols(const string &payloadJson)
          continue;
       if(!SymbolSelect(symbol, true))
       {
-         PrintFormat("BridgeEA: SUBSCRIBE_SYMBOLS - unknown symbol %s, skipped", symbol);
+         LogWarn(StringFormat("BridgeEA: SUBSCRIBE_SYMBOLS - unknown symbol %s, skipped", symbol));
          continue;
       }
 
@@ -4014,7 +3999,7 @@ void HandleSubscribeSymbols(const string &payloadJson)
       }
    }
 
-   PrintFormat("BridgeEA: SUBSCRIBE_SYMBOLS watching %d symbol(s)", accepted);
+   LogInfo(StringFormat("BridgeEA: SUBSCRIBE_SYMBOLS watching %d symbol(s)", accepted));
 }
 
 // Generalizes OnTick's own "push a quote only when it actually changed"
@@ -4125,11 +4110,11 @@ void HandleResetSafetyLockout()
 
    double newFloor = g_peakEquity * (1.0 - g_maxDrawdownPercent / 100.0);
    if(wasHalted)
-      PrintFormat("BridgeEA: SAFETY LOCKOUT RESET - kill-switch unlatched, trading re-enabled. Peak equity re-seeded %.2f -> %.2f; new %.1f%% floor is %.2f.",
-                  previousPeak, g_peakEquity, g_maxDrawdownPercent, newFloor);
+      LogWarn(StringFormat("BridgeEA: SAFETY LOCKOUT RESET - kill-switch unlatched, trading re-enabled. Peak equity re-seeded %.2f -> %.2f; new %.1f%% floor is %.2f.",
+                  previousPeak, g_peakEquity, g_maxDrawdownPercent, newFloor));
    else
-      PrintFormat("BridgeEA: RESET_SAFETY_LOCKOUT - kill-switch was not latched; peak equity re-seeded %.2f -> %.2f (new %.1f%% floor %.2f) and confirmation re-sent to clear any stale banner.",
-                  previousPeak, g_peakEquity, g_maxDrawdownPercent, newFloor);
+      LogInfo(StringFormat("BridgeEA: RESET_SAFETY_LOCKOUT - kill-switch was not latched; peak equity re-seeded %.2f -> %.2f (new %.1f%% floor %.2f) and confirmation re-sent to clear any stale banner.",
+                  previousPeak, g_peakEquity, g_maxDrawdownPercent, newFloor));
 
    SendSafetyLockoutCleared(equity, g_peakEquity, previousPeak);
 }

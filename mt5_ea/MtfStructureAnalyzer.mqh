@@ -134,7 +134,7 @@
 // the CopyRates cost is real.
 //
 // Relies on helpers already defined in BridgeEA.mq5: SendLine,
-// BuildEnvelope, JsonEscape, EpochMillis, EALog, PipSize. MQL5 resolves
+// BuildEnvelope, JsonEscape, EpochMillis, LogDebug/LogInfo/LogWarn/LogError, PipSize. MQL5 resolves
 // calls across the whole compiled module, so declaration order between this
 // file and BridgeEA.mq5 does not matter.
 //
@@ -507,7 +507,7 @@ public:
       // on OnInit would just log a spurious failure before the first tick
       // has had a chance to succeed.
       if(m_ready && InpMtfEnabled)
-         EALog(StringFormat("BridgeEA: MTF Structure engine armed for %s (default preset %s, server/GMT offset %+d min)",
+         LogDebug(StringFormat("BridgeEA: MTF Structure engine armed for %s (default preset %s, server/GMT offset %+d min)",
                             symbol, MtfPresetToString(InpMtfDefaultPreset), ResolveServerGmtOffsetMinutes()));
    }
 
@@ -608,14 +608,14 @@ public:
    {
       if(!InpMtfEnabled || !m_ready)
       {
-         EALog("BridgeEA: MTF Structure re-run ignored -- engine disabled or not initialized");
+         LogDebug("BridgeEA: MTF Structure re-run ignored -- engine disabled or not initialized");
          return;
       }
 
       string target = (StringLen(symbol) == 0) ? m_symbol : symbol;
       if(target != m_symbol && !SymbolSelect(target, true))
       {
-         PrintFormat("BridgeEA: MTF Structure re-run rejected -- unknown symbol %s", target);
+         LogError(StringFormat("BridgeEA: MTF Structure re-run rejected -- unknown symbol %s", target));
          return;
       }
 
@@ -629,7 +629,7 @@ public:
       int minGap = (InpMtfMinManualIntervalSeconds > 0) ? InpMtfMinManualIntervalSeconds : 0;
       if(m_lastManualRunTime != 0 && (now - m_lastManualRunTime) < minGap)
       {
-         EALog(StringFormat("BridgeEA: MTF Structure re-run throttled (%d s since last, minimum %d s)",
+         LogDebug(StringFormat("BridgeEA: MTF Structure re-run throttled (%d s since last, minimum %d s)",
                             (int)(now - m_lastManualRunTime), minGap));
          return;
       }
@@ -637,7 +637,7 @@ public:
       MtfStructure s;
       if(!Evaluate(s, target, preset))
       {
-         EALog(StringFormat("BridgeEA: MTF Structure re-run for %s preset %s produced no reading (history may still be downloading)",
+         LogDebug(StringFormat("BridgeEA: MTF Structure re-run for %s preset %s produced no reading (history may still be downloading)",
                             target, MtfPresetToString(preset)));
          return;
       }
@@ -792,8 +792,8 @@ private:
       int handle = iATR(symbol, tf, InpMtfAtrPeriod);
       if(handle == INVALID_HANDLE)
       {
-         PrintFormat("MtfStructureAnalyzer: iATR handle creation failed for %s %s, err=%d",
-                     symbol, MtfTimeframeToString(tf), GetLastError());
+         LogError(StringFormat("MtfStructureAnalyzer: iATR handle creation failed for %s %s, err=%d",
+                     symbol, MtfTimeframeToString(tf), GetLastError()));
          return INVALID_HANDLE;
       }
 
@@ -824,7 +824,7 @@ private:
             return;
          m_historyWarned = true;
       }
-      EALog(StringFormat("BridgeEA: MTF Structure waiting on %s %s history (copied %d, err=%d) -- will retry",
+      LogDebug(StringFormat("BridgeEA: MTF Structure waiting on %s %s history (copied %d, err=%d) -- will retry",
                          symbol, MtfTimeframeToString(tf), copied, GetLastError()));
    }
 
@@ -907,8 +907,8 @@ private:
       int handle = iMA(symbol, tf, period, 0, MODE_EMA, PRICE_CLOSE);
       if(handle == INVALID_HANDLE)
       {
-         PrintFormat("MtfStructureAnalyzer: iMA handle creation failed for %s %s period %d, err=%d",
-                     symbol, MtfTimeframeToString(tf), period, GetLastError());
+         LogError(StringFormat("MtfStructureAnalyzer: iMA handle creation failed for %s %s period %d, err=%d",
+                     symbol, MtfTimeframeToString(tf), period, GetLastError()));
          return INVALID_HANDLE;
       }
 
@@ -972,8 +972,8 @@ private:
       int handle = iRSI(symbol, tf, period, PRICE_CLOSE);
       if(handle == INVALID_HANDLE)
       {
-         PrintFormat("MtfStructureAnalyzer: iRSI handle creation failed for %s %s period %d, err=%d",
-                     symbol, MtfTimeframeToString(tf), period, GetLastError());
+         LogError(StringFormat("MtfStructureAnalyzer: iRSI handle creation failed for %s %s period %d, err=%d",
+                     symbol, MtfTimeframeToString(tf), period, GetLastError()));
          return INVALID_HANDLE;
       }
 
@@ -1379,7 +1379,7 @@ private:
       string payload = core + confluence + StringFormat(",\"timestamp\":%d}", EpochMillis());
 
       SendLine(BuildEnvelope("MTF_STRUCTURE", payload));
-      EALog(StringFormat("BridgeEA: MTF Structure %s [%s %s/%s/%s] -> %s / %s / %s, %d POI(s), Asian %s (%d bars), offset %+d min%s | %s conf %s, SL %s TP %s/%s",
+      LogDebug(StringFormat("BridgeEA: MTF Structure %s [%s %s/%s/%s] -> %s / %s / %s, %d POI(s), Asian %s (%d bars), offset %+d min%s | %s conf %s, SL %s TP %s/%s",
                          symbol, MtfPresetToString(s.preset),
                          MtfTimeframeToString(s.macroTf), MtfTimeframeToString(s.swingTf), MtfTimeframeToString(s.entryTf),
                          MtfMacroBiasToString(s.macroBias), MtfSwingBiasToString(s.swingBias), MtfEntryBiasToString(s.entryBias),

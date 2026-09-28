@@ -290,8 +290,8 @@
 // halves MODIFY_GRID applies a new shared stop through,
 // SendLine, BuildEnvelope, JsonEscape, EpochMillis, g_emergencyHalt,
 // PipsToPoints, PipSize, RecordPendingEntrySubmit,
-// TakePendingEntryLatency, TakePendingCloseLatency, EALog (InpProductionMode-
-// gated diagnostic logging), and g_AutoStrategyActive (Dashboard
+// TakePendingEntryLatency, TakePendingCloseLatency, the Logging.mqh
+// helpers (LogError/LogWarn/LogInfo/LogDebug), and g_AutoStrategyActive (Dashboard
 // Auto-Strategy toggle -- gates DormantGridUpdate; StaggeredQueueUpdate runs
 // ungated, see BridgeEA.mq5's OnTick). MQL5 resolves calls
 // across the whole compiled module, so declaration order between this file
@@ -543,7 +543,7 @@ void HandleDeployStrategyX(const string &payloadJson)
 
    if(!hasDeployId)
    {
-      Print("BridgeEA: DEPLOY_STRATEGY_X missing deployId, cannot report status, discarding: ", payloadJson);
+      LogError("BridgeEA: DEPLOY_STRATEGY_X missing deployId, cannot report status, discarding: " + payloadJson);
       return;
    }
    // Account Capital Protection (Phase RISK): see the matching check in
@@ -551,19 +551,19 @@ void HandleDeployStrategyX(const string &payloadJson)
    // latched, no new position-opening command is accepted until restart.
    if(g_emergencyHalt)
    {
-      Print("BridgeEA: rejecting grid deploy ", deployId, " - EMERGENCY_HALT active (equity kill-switch tripped)");
+      LogError("BridgeEA: rejecting grid deploy " + deployId + " - EMERGENCY_HALT active (equity kill-switch tripped)");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
    if(!hasSymbol || !hasDir || !hasStart || !hasEnd || !hasLevels || !hasOuterSL || !hasRisk)
    {
-      Print("BridgeEA: rejecting grid deploy ", deployId, " - missing required field(s)");
+      LogError("BridgeEA: rejecting grid deploy " + deployId + " - missing required field(s)");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
    if(direction != "BUY" && direction != "SELL")
    {
-      Print("BridgeEA: rejecting grid deploy ", deployId, " - invalid direction '", direction, "'");
+      LogError("BridgeEA: rejecting grid deploy " + deployId + " - invalid direction '" + (string)direction + "'");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -571,26 +571,26 @@ void HandleDeployStrategyX(const string &payloadJson)
    int gridLevels = (int)MathRound(gridLevelsField);
    if(gridLevels < 2 || gridLevels > InpMaxGridLevels)
    {
-      Print("BridgeEA: rejecting grid deploy ", deployId, " - gridLevels must be between 2 and ", InpMaxGridLevels);
+      LogError("BridgeEA: rejecting grid deploy " + deployId + " - gridLevels must be between 2 and " + (string)InpMaxGridLevels);
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
    if(rangeEnd == rangeStart)
    {
-      Print("BridgeEA: rejecting grid deploy ", deployId, " - rangeStart/rangeEnd identical");
+      LogError("BridgeEA: rejecting grid deploy " + deployId + " - rangeStart/rangeEnd identical");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
    // Hard safety rule (CLAUDE.md): no grid deploy without a Stop Loss.
    if(outerSL <= 0)
    {
-      Print("BridgeEA: rejecting grid deploy ", deployId, " - missing/invalid Outer SL");
+      LogError("BridgeEA: rejecting grid deploy " + deployId + " - missing/invalid Outer SL");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
    if(totalRiskPercent <= 0 || totalRiskPercent > 100)
    {
-      Print("BridgeEA: rejecting grid deploy ", deployId, " - invalid totalRiskPercent");
+      LogError("BridgeEA: rejecting grid deploy " + deployId + " - invalid totalRiskPercent");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -602,7 +602,7 @@ void HandleDeployStrategyX(const string &payloadJson)
    // safe-by-construction value to silently substitute here.
    if(gridTrailGiveBackPercent != 0 && (gridTrailGiveBackPercent <= 0 || gridTrailGiveBackPercent >= 100))
    {
-      Print("BridgeEA: rejecting grid deploy ", deployId, " - gridTrailGiveBackPercent must be between 0 and 100 exclusive");
+      LogError("BridgeEA: rejecting grid deploy " + deployId + " - gridTrailGiveBackPercent must be between 0 and 100 exclusive");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -619,13 +619,13 @@ void HandleDeployStrategyX(const string &payloadJson)
    // can never trigger).
    if(isBuySide && outerSL >= lo)
    {
-      Print("BridgeEA: rejecting grid deploy ", deployId, " - outerSL must be below the entire range for a BUY grid");
+      LogError("BridgeEA: rejecting grid deploy " + deployId + " - outerSL must be below the entire range for a BUY grid");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
    if(!isBuySide && outerSL <= hi)
    {
-      Print("BridgeEA: rejecting grid deploy ", deployId, " - outerSL must be above the entire range for a SELL grid");
+      LogError("BridgeEA: rejecting grid deploy " + deployId + " - outerSL must be above the entire range for a SELL grid");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -643,7 +643,7 @@ void HandleDeployStrategyX(const string &payloadJson)
             continue;
          if(tpForBucket[b] <= 0)
          {
-            PrintFormat("BridgeEA: rejecting grid deploy %s - tp%d must be a positive price", deployId, b + 1);
+            LogError(StringFormat("BridgeEA: rejecting grid deploy %s - tp%d must be a positive price", deployId, b + 1));
             SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
             return;
          }
@@ -651,13 +651,13 @@ void HandleDeployStrategyX(const string &payloadJson)
          GridBucketPriceRange(b, gridLevels, lo, preStep, bucketMin, bucketMax);
          if(isBuySide && tpForBucket[b] <= bucketMax)
          {
-            PrintFormat("BridgeEA: rejecting grid deploy %s - tp%d must be above every entry in its bucket for a BUY grid", deployId, b + 1);
+            LogError(StringFormat("BridgeEA: rejecting grid deploy %s - tp%d must be above every entry in its bucket for a BUY grid", deployId, b + 1));
             SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
             return;
          }
          if(!isBuySide && tpForBucket[b] >= bucketMin)
          {
-            PrintFormat("BridgeEA: rejecting grid deploy %s - tp%d must be below every entry in its bucket for a SELL grid", deployId, b + 1);
+            LogError(StringFormat("BridgeEA: rejecting grid deploy %s - tp%d must be below every entry in its bucket for a SELL grid", deployId, b + 1));
             SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
             return;
          }
@@ -665,13 +665,13 @@ void HandleDeployStrategyX(const string &payloadJson)
    }
    if(!MQLInfoInteger(MQL_TRADE_ALLOWED))
    {
-      Print("BridgeEA: rejecting grid deploy ", deployId, " - AutoTrading disabled");
+      LogError("BridgeEA: rejecting grid deploy " + deployId + " - AutoTrading disabled");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
    if(!SymbolSelect(symbolName, true))
    {
-      Print("BridgeEA: rejecting grid deploy ", deployId, " - unknown symbol ", symbolName);
+      LogError("BridgeEA: rejecting grid deploy " + deployId + " - unknown symbol " + symbolName);
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -679,7 +679,7 @@ void HandleDeployStrategyX(const string &payloadJson)
    MqlTick tick;
    if(!SymbolInfoTick(symbolName, tick))
    {
-      Print("BridgeEA: rejecting grid deploy ", deployId, " - no tick data for ", symbolName);
+      LogError("BridgeEA: rejecting grid deploy " + deployId + " - no tick data for " + symbolName);
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -710,7 +710,7 @@ void HandleDeployStrategyX(const string &payloadJson)
       // "no SL" order (CLAUDE.md).
       if(outerSL + delta <= 0)
       {
-         Print("BridgeEA: rejecting grid deploy ", deployId, " - autoRecenter would move outerSL to/below zero");
+         LogError("BridgeEA: rejecting grid deploy " + deployId + " - autoRecenter would move outerSL to/below zero");
          SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
          return;
       }
@@ -720,9 +720,9 @@ void HandleDeployStrategyX(const string &payloadJson)
       if(hasTp1) tp1 += delta;
       if(hasTp2) tp2 += delta;
       if(hasTp3) tp3 += delta;
-      PrintFormat("BridgeEA: grid deploy %s re-anchored by %s onto the live %s (width and SL offset unchanged)",
+      LogInfo(StringFormat("BridgeEA: grid deploy %s re-anchored by %s onto the live %s (width and SL offset unchanged)",
                   deployId, DoubleToString(delta, (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS)),
-                  isBuySide ? "ask" : "bid");
+                  isBuySide ? "ask" : "bid"));
    }
 
    int gridId = ++g_gridSeq;
@@ -743,9 +743,9 @@ void HandleDeployStrategyX(const string &payloadJson)
    {
       int gi = FindGridDeploy(gridId);
       ArmDormantGrid(gi, lo, hi, totalRiskPercent);
-      PrintFormat("BridgeEA: grid deploy %s registered as DORMANT/PENDING - range [%s, %s] is clear of price, waiting for it to be reached",
+      LogInfo(StringFormat("BridgeEA: grid deploy %s registered as DORMANT/PENDING - range [%s, %s] is clear of price, waiting for it to be reached",
                   deployId, DoubleToString(lo, (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS)),
-                  DoubleToString(hi, (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS)));
+                  DoubleToString(hi, (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS))));
       SendTradeUpdate(deployId, 0, "DORMANT", 0, 0);
       return;
    }
@@ -843,15 +843,15 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
    }
 
    if(riskCutoffSkips > 0 && placed > 0)
-      PrintFormat("BridgeEA: grid deploy %s risk-budget cutoff - placed %d of %d level(s), skipped %d that would have exceeded totalRiskPercent=%.2f%% (%.2f of account balance)",
-                  deployId, placed, gridLevels, riskCutoffSkips, totalRiskPercent, riskBudgetMoney);
+      LogWarn(StringFormat("BridgeEA: grid deploy %s risk-budget cutoff - placed %d of %d level(s), skipped %d that would have exceeded totalRiskPercent=%.2f%% (%.2f of account balance)",
+                  deployId, placed, gridLevels, riskCutoffSkips, totalRiskPercent, riskBudgetMoney));
 
    if(placed == 0)
    {
       if(riskCutoffSkips > 0)
-         Print("BridgeEA: grid deploy ", deployId, " placed zero levels (risk budget exhausted before any level fit)");
+         LogError("BridgeEA: grid deploy " + deployId + " placed zero levels (risk budget exhausted before any level fit)");
       else
-         Print("BridgeEA: grid deploy ", deployId, " placed zero levels (all below broker minimum lot)");
+         LogError("BridgeEA: grid deploy " + deployId + " placed zero levels (all below broker minimum lot)");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
    }
 }
@@ -899,7 +899,7 @@ bool SubmitGridLevel(int gridId, int level, string symbolName, const MqlTick &ti
 
    if(!OrderSendAsync(req, res))
    {
-      EALog(StringFormat("BridgeEA: grid level %d submit failed for %s, err=%d", level, deployId, GetLastError()));
+      LogError(StringFormat("BridgeEA: grid level %d submit failed for %s, err=%d", level, deployId, GetLastError()));
       return false;
    }
    return true;
@@ -957,7 +957,7 @@ bool QueueStaggeredEntry(int gridId, int level, string symbolName, bool isBuySid
    if(g_staggerQueues[qi].slicesRemaining <= 0)
       g_staggerQueues[qi].active = false;
    else
-      EALog(StringFormat("BridgeEA: grid %d level %d staggered entry queued - %d more slice(s) of %s lots every %ds",
+      LogDebug(StringFormat("BridgeEA: grid %d level %d staggered entry queued - %d more slice(s) of %s lots every %ds",
                           gridId, level, g_staggerQueues[qi].slicesRemaining, DoubleToString(sliceLots, 2),
                           g_staggerQueues[qi].intervalSeconds));
 
@@ -1001,7 +1001,7 @@ bool SubmitStaggerSlice(int qi)
 
    if(!OrderSendAsync(req, res))
    {
-      EALog(StringFormat("BridgeEA: staggered slice submit failed for grid %d level %d (%s), err=%d",
+      LogError(StringFormat("BridgeEA: staggered slice submit failed for grid %d level %d (%s), err=%d",
                           g_staggerQueues[qi].gridId, g_staggerQueues[qi].level, g_staggerQueues[qi].deployId, GetLastError()));
       return false;
    }
@@ -1046,8 +1046,8 @@ void StaggeredQueueUpdate()
       double driftPips     = MathAbs(currentPrice - g_staggerQueues[i].firstSlicePrice) / PipSize(symbolName);
       if(driftPips > InpStaggerMaxSlippagePips)
       {
-         PrintFormat("BridgeEA: staggered execution for grid %d level %d (%s) cancelled - price drifted %.1f pips past Slice #1",
-                     g_staggerQueues[i].gridId, g_staggerQueues[i].level, g_staggerQueues[i].deployId, driftPips);
+         LogWarn(StringFormat("BridgeEA: staggered execution for grid %d level %d (%s) cancelled - price drifted %.1f pips past Slice #1",
+                     g_staggerQueues[i].gridId, g_staggerQueues[i].level, g_staggerQueues[i].deployId, driftPips));
          SendGridWarning(g_staggerQueues[i].deployId, "Staggered execution cancelled: slippage exceeded threshold", adx);
          g_staggerQueues[i].active          = false;
          g_staggerQueues[i].slicesRemaining = 0;
@@ -1081,7 +1081,7 @@ void ClearStaggeredQueues()
       cleared++;
    }
    if(cleared > 0)
-      PrintFormat("BridgeEA: Auto-Strategy disabled - cleared %d in-flight staggered execution queue(s)", cleared);
+      LogInfo(StringFormat("BridgeEA: Auto-Strategy disabled - cleared %d in-flight staggered execution queue(s)", cleared));
 }
 
 //+------------------------------------------------------------------+
@@ -1184,16 +1184,16 @@ void GridBreakevenInitConfig()
    // enforcing a different number than the Inputs dialog shows is exactly the
    // kind of mismatch that costs money.
    if(g_gridBETriggerPoints != InpGridBETriggerPoints)
-      PrintFormat("BridgeEA: InpGridBETriggerPoints %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
-                  InpGridBETriggerPoints, kGridBEMinTrigger, kGridBEMaxTriggerPoints, g_gridBETriggerPoints);
+      LogWarn(StringFormat("BridgeEA: InpGridBETriggerPoints %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpGridBETriggerPoints, kGridBEMinTrigger, kGridBEMaxTriggerPoints, g_gridBETriggerPoints));
    if(g_gridBETriggerMoney != InpGridBETriggerMoney)
-      PrintFormat("BridgeEA: InpGridBETriggerMoney %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
-                  InpGridBETriggerMoney, kGridBEMinTrigger, kGridBEMaxTriggerMoney, g_gridBETriggerMoney);
+      LogWarn(StringFormat("BridgeEA: InpGridBETriggerMoney %.2f is outside [%.2f, %.2f]; enforcing %.2f.",
+                  InpGridBETriggerMoney, kGridBEMinTrigger, kGridBEMaxTriggerMoney, g_gridBETriggerMoney));
 
    // Enabled with nothing to trigger on protects nothing. Say so rather than
    // letting the trader believe a switch they turned on is doing something.
    if(g_gridBEEnabled && g_gridBETriggerPoints <= 0 && g_gridBETriggerMoney <= 0)
-      Print("BridgeEA: WARNING - Grid Breakeven Lock is enabled but both triggers are 0, so no leg will ever be moved. Set a points or money trigger.");
+      LogWarn("BridgeEA: WARNING - Grid Breakeven Lock is enabled but both triggers are 0, so no leg will ever be moved. Set a points or money trigger.");
 
    g_gridBESeedEnabled       = g_gridBEEnabled;
    g_gridBESeedTriggerPoints = g_gridBETriggerPoints;
@@ -1282,9 +1282,9 @@ void GridBreakevenUpdate()
          continue;
 
       ModifyStopLossAsync(ticket, be);
-      PrintFormat("BridgeEA: Grid Breakeven Lock moved leg %I64u to its breakeven %s (%.1f points / %.2f in profit)",
+      LogInfo(StringFormat("BridgeEA: Grid Breakeven Lock moved leg %I64u to its breakeven %s (%.1f points / %.2f in profit)",
                   ticket, DoubleToString(be, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)),
-                  profitPoints, profitMoney);
+                  profitPoints, profitMoney));
    }
 }
 
@@ -1542,7 +1542,7 @@ void PersistGridState()
    int handle = FileOpen(filename, FILE_WRITE | FILE_TXT | FILE_ANSI, 0, CP_UTF8);
    if(handle == INVALID_HANDLE)
    {
-      PrintFormat("BridgeEA: WARNING - could not open %s for writing grid state (error %d)", filename, GetLastError());
+      LogError(StringFormat("BridgeEA: WARNING - could not open %s for writing grid state (error %d)", filename, GetLastError()));
       return;
    }
    FileWriteString(handle, BuildGridStateJson());
@@ -1730,21 +1730,21 @@ void RestoreGridState()
    string filename = GridStateFilename();
    if(!FileIsExist(filename))
    {
-      Print("BridgeEA: no grid-state snapshot found - starting with an empty grid registry");
+      LogInfo("BridgeEA: no grid-state snapshot found - starting with an empty grid registry");
       return;
    }
 
    string json = ReadWholeFile(filename);
    if(StringLen(json) == 0)
    {
-      PrintFormat("BridgeEA: WARNING - grid-state snapshot %s is empty or unreadable; starting with an empty grid registry", filename);
+      LogWarn(StringFormat("BridgeEA: WARNING - grid-state snapshot %s is empty or unreadable; starting with an empty grid registry", filename));
       return;
    }
 
    string deployObjs[];
    if(!JsonExtractObjectArray(json, "deploys", deployObjs))
    {
-      PrintFormat("BridgeEA: WARNING - grid-state snapshot %s has no readable 'deploys' array; starting with an empty grid registry", filename);
+      LogWarn(StringFormat("BridgeEA: WARNING - grid-state snapshot %s has no readable 'deploys' array; starting with an empty grid registry", filename));
       return;
    }
 
@@ -1786,13 +1786,13 @@ void RestoreGridState()
    for(int i = 0; i < ArraySize(liveGridIds); i++)
    {
       if(FindGridDeploy(liveGridIds[i]) < 0)
-         PrintFormat("BridgeEA: WARNING - live grid-magic position/order found for gridId %d with no matching persisted deploy (snapshot missing/deleted, or first run after upgrading). Its config (TPs, cycle target, breakeven/re-arm state) could not be recovered -- it keeps trading on its existing broker-side SL/TP but is no longer addressable via MODIFY_GRID and Zone Exhaustion re-arm will not work for it.",
-                     liveGridIds[i]);
+         LogError(StringFormat("BridgeEA: WARNING - live grid-magic position/order found for gridId %d with no matching persisted deploy (snapshot missing/deleted, or first run after upgrading). Its config (TPs, cycle target, breakeven/re-arm state) could not be recovered -- it keeps trading on its existing broker-side SL/TP but is no longer addressable via MODIFY_GRID and Zone Exhaustion re-arm will not work for it.",
+                     liveGridIds[i]));
    }
 
    g_gridSeq = (int)MathMax(gridSeqField, maxGridId + 1);
-   PrintFormat("BridgeEA: grid-state restored - %d deploy(s) recovered, %d stale entr%s dropped, gridSeq resumed at %d",
-               restoredCount, droppedCount, droppedCount == 1 ? "y" : "ies", g_gridSeq);
+   LogInfo(StringFormat("BridgeEA: grid-state restored - %d deploy(s) recovered, %d stale entr%s dropped, gridSeq resumed at %d",
+               restoredCount, droppedCount, droppedCount == 1 ? "y" : "ies", g_gridSeq));
 }
 
 //+------------------------------------------------------------------+
@@ -1822,8 +1822,8 @@ void ArmDormantGrid(int gi, double lo, double hi, double totalRiskPercent)
 void ActivateDormantGrid(int gi, const MqlTick &tick)
 {
    g_gridDeploys[gi].isDormant = false;
-   PrintFormat("BridgeEA: grid %d (%s) activated - price reached the dormant range and ADX dropped below %.1f",
-               g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId, InpRegimeAdxTrendThreshold);
+   LogInfo(StringFormat("BridgeEA: grid %d (%s) activated - price reached the dormant range and ADX dropped below %.1f",
+               g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId, InpRegimeAdxTrendThreshold));
    // Retire any level state left over from a previous Scalp Grid cycle
    // before PlaceGridLevels appends this cycle's. A no-op on a first
    // activation, which has nothing to retire.
@@ -1899,7 +1899,7 @@ void SendGridWarning(string deployId, string reason, double adx)
       "{\"deployId\":\"%s\",\"reason\":\"%s\",\"adx\":%s,\"timestamp\":%d}",
       JsonEscape(deployId), JsonEscape(reason), DoubleToString(adx, 2), EpochMillis());
    SendLine(BuildEnvelope("GRID_WARNING", payload));
-   EALog(StringFormat("BridgeEA: grid %s trigger reached but trend still active (ADX %.2f)", deployId, adx));
+   LogDebug(StringFormat("BridgeEA: grid %s trigger reached but trend still active (ADX %.2f)", deployId, adx));
 }
 
 //+------------------------------------------------------------------+
@@ -1954,8 +1954,8 @@ void RearmGridLevel(int gi, int li)
    MqlTick tick;
    if(!SymbolInfoTick(g_gridDeploys[gi].symbol, tick))
    {
-      PrintFormat("BridgeEA: grid %d level %d re-arm skipped - no tick data for %s",
-                  g_gridDeploys[gi].gridId, g_gridLevels[li].level_id, g_gridDeploys[gi].symbol);
+      LogWarn(StringFormat("BridgeEA: grid %d level %d re-arm skipped - no tick data for %s",
+                  g_gridDeploys[gi].gridId, g_gridLevels[li].level_id, g_gridDeploys[gi].symbol));
       return;
    }
    SubmitGridLevel(g_gridDeploys[gi].gridId, g_gridLevels[li].level_id, g_gridDeploys[gi].symbol, tick,
@@ -1981,8 +1981,8 @@ void HandleZoneRearm(int gridId, int level)
    if(g_gridLevels[li].rearm_count >= g_gridLevels[li].max_rearms)
    {
       g_gridLevels[li].is_exhausted = true;
-      PrintFormat("BridgeEA: grid %d level %d ZONE EXHAUSTED after %d win(s) - no further pending orders here until a new deploy or RESET_ZONE",
-                  gridId, level, g_gridLevels[li].rearm_count);
+      LogInfo(StringFormat("BridgeEA: grid %d level %d ZONE EXHAUSTED after %d win(s) - no further pending orders here until a new deploy or RESET_ZONE",
+                  gridId, level, g_gridLevels[li].rearm_count));
       return;
    }
 
@@ -1990,8 +1990,8 @@ void HandleZoneRearm(int gridId, int level)
    if(gi < 0)
       return;
    RearmGridLevel(gi, li);
-   PrintFormat("BridgeEA: grid %d level %d re-armed (win %d/%d) after a TP fill",
-               gridId, level, g_gridLevels[li].rearm_count, g_gridLevels[li].max_rearms);
+   LogInfo(StringFormat("BridgeEA: grid %d level %d re-armed (win %d/%d) after a TP fill",
+               gridId, level, g_gridLevels[li].rearm_count, g_gridLevels[li].max_rearms));
 }
 
 //+------------------------------------------------------------------+
@@ -2014,34 +2014,34 @@ void HandleActivateDormantGrid(const string &payloadJson)
    string orderId = "";
    if(!JsonExtractString(payloadJson, "orderId", orderId) || StringLen(orderId) == 0)
    {
-      Print("BridgeEA: ACTIVATE_DORMANT_GRID missing orderId (the grid's deployId): ", payloadJson);
+      LogError("BridgeEA: ACTIVATE_DORMANT_GRID missing orderId (the grid's deployId): " + payloadJson);
       return;
    }
    int gi = FindGridDeployByOrderId(orderId);
    if(gi < 0)
    {
-      Print("BridgeEA: ACTIVATE_DORMANT_GRID rejected - no grid deploy known for orderId ", orderId);
+      LogError("BridgeEA: ACTIVATE_DORMANT_GRID rejected - no grid deploy known for orderId " + orderId);
       return;
    }
    if(!g_gridDeploys[gi].isDormant)
    {
       // Already live -- activating again would place a second full set of
       // legs on top of the existing ones. Never silently double up.
-      Print("BridgeEA: ACTIVATE_DORMANT_GRID ignored - grid ", orderId, " is not dormant (already active)");
+      LogWarn("BridgeEA: ACTIVATE_DORMANT_GRID ignored - grid " + orderId + " is not dormant (already active)");
       return;
    }
 
    MqlTick tick;
    if(!SymbolInfoTick(g_gridDeploys[gi].symbol, tick))
    {
-      Print("BridgeEA: ACTIVATE_DORMANT_GRID rejected - no tick data for ", g_gridDeploys[gi].symbol);
+      LogError("BridgeEA: ACTIVATE_DORMANT_GRID rejected - no tick data for " + (string)g_gridDeploys[gi].symbol);
       return;
    }
 
-   PrintFormat("BridgeEA: ACTIVATE_DORMANT_GRID - trader override, activating dormant grid %s early (range [%s, %s], trend re-check skipped)",
+   LogInfo(StringFormat("BridgeEA: ACTIVATE_DORMANT_GRID - trader override, activating dormant grid %s early (range [%s, %s], trend re-check skipped)",
                orderId,
                DoubleToString(g_gridDeploys[gi].dormantLower, (int)SymbolInfoInteger(g_gridDeploys[gi].symbol, SYMBOL_DIGITS)),
-               DoubleToString(g_gridDeploys[gi].dormantUpper, (int)SymbolInfoInteger(g_gridDeploys[gi].symbol, SYMBOL_DIGITS)));
+               DoubleToString(g_gridDeploys[gi].dormantUpper, (int)SymbolInfoInteger(g_gridDeploys[gi].symbol, SYMBOL_DIGITS))));
    ActivateDormantGrid(gi, tick);
 }
 
@@ -2057,13 +2057,13 @@ void HandleResetZone(const string &payloadJson)
    string orderId = "";
    if(!JsonExtractString(payloadJson, "orderId", orderId) || StringLen(orderId) == 0)
    {
-      Print("BridgeEA: RESET_ZONE missing orderId (the grid's deployId): ", payloadJson);
+      LogError("BridgeEA: RESET_ZONE missing orderId (the grid's deployId): " + payloadJson);
       return;
    }
    int gi = FindGridDeployByOrderId(orderId);
    if(gi < 0)
    {
-      Print("BridgeEA: RESET_ZONE rejected - no grid deploy known for orderId ", orderId);
+      LogError("BridgeEA: RESET_ZONE rejected - no grid deploy known for orderId " + orderId);
       return;
    }
    int gridId = g_gridDeploys[gi].gridId;
@@ -2095,10 +2095,10 @@ void HandleResetZone(const string &payloadJson)
    }
 
    if(hasLevel && resetCount == 0)
-      PrintFormat("BridgeEA: RESET_ZONE - grid %d (%s) level %d was not exhausted, nothing to reset", gridId, orderId, targetLevel);
+      LogWarn(StringFormat("BridgeEA: RESET_ZONE - grid %d (%s) level %d was not exhausted, nothing to reset", gridId, orderId, targetLevel));
    else
-      PrintFormat("BridgeEA: RESET_ZONE - reset and re-armed %d exhausted level(s) for grid %d (%s)%s",
-                  resetCount, gridId, orderId, hasLevel ? StringFormat(" [level %d only]", targetLevel) : " [all levels]");
+      LogInfo(StringFormat("BridgeEA: RESET_ZONE - reset and re-armed %d exhausted level(s) for grid %d (%s)%s",
+                  resetCount, gridId, orderId, hasLevel ? StringFormat(" [level %d only]", targetLevel) : " [all levels]"));
 
    // The generic ACK the app shows on send ("Zone guard reset") only means
    // the command reached this terminal -- it fires whether or not anything
@@ -2225,7 +2225,7 @@ void HandleGridTp1Hit(int gridId)
    int count = CollectGridLegsRanked(gridId, tickets, pnlPerLot);
    if(count == 0)
    {
-      PrintFormat("BridgeEA: grid %d TP1 hit - no remaining legs to breakeven/partial-close", gridId);
+      LogInfo(StringFormat("BridgeEA: grid %d TP1 hit - no remaining legs to breakeven/partial-close", gridId));
       return;
    }
 
@@ -2269,8 +2269,8 @@ void HandleGridTp1Hit(int gridId)
       if(ClosePositionAsync(tickets[i]))
          closed++;
    }
-   PrintFormat("BridgeEA: grid %d TP1 hit - breakeven applied to winning legs, closing %d of %d remaining leg(s) (worst P&L/lot first, %.1f%%)",
-               gridId, closed, count, pct);
+   LogInfo(StringFormat("BridgeEA: grid %d TP1 hit - breakeven applied to winning legs, closing %d of %d remaining leg(s) (worst P&L/lot first, %.1f%%)",
+               gridId, closed, count, pct));
 }
 
 //+------------------------------------------------------------------+
@@ -2336,24 +2336,24 @@ void HandleSetRunnerIsolation(const string &payloadJson)
    bool enabled;
    if(!JsonExtractBool(payloadJson, "enabled", enabled))
    {
-      Print("BridgeEA: SET_RUNNER_ISOLATION missing enabled flag: ", payloadJson);
+      LogError("BridgeEA: SET_RUNNER_ISOLATION missing enabled flag: " + payloadJson);
       return;
    }
    string orderId = "";
    if(!JsonExtractString(payloadJson, "orderId", orderId) || StringLen(orderId) == 0)
    {
-      Print("BridgeEA: SET_RUNNER_ISOLATION missing orderId (the grid's deployId): ", payloadJson);
+      LogError("BridgeEA: SET_RUNNER_ISOLATION missing orderId (the grid's deployId): " + payloadJson);
       return;
    }
    int gi = FindGridDeployByOrderId(orderId);
    if(gi < 0)
    {
-      Print("BridgeEA: SET_RUNNER_ISOLATION rejected - no grid deploy known for orderId ", orderId);
+      LogError("BridgeEA: SET_RUNNER_ISOLATION rejected - no grid deploy known for orderId " + orderId);
       return;
    }
    g_gridDeploys[gi].runnerIsolation = enabled;
-   PrintFormat("BridgeEA: Runner Isolation %s for grid %d (%s)",
-               enabled ? "ENABLED" : "disabled", g_gridDeploys[gi].gridId, orderId);
+   LogInfo(StringFormat("BridgeEA: Runner Isolation %s for grid %d (%s)",
+               enabled ? "ENABLED" : "disabled", g_gridDeploys[gi].gridId, orderId));
 }
 
 //+------------------------------------------------------------------+
@@ -2384,25 +2384,25 @@ void HandleSetGridRunMode(const string &payloadJson)
    string orderId = "";
    if(!JsonExtractString(payloadJson, "orderId", orderId) || StringLen(orderId) == 0)
    {
-      Print("BridgeEA: SET_GRID_RUN_MODE missing orderId (the grid's deployId): ", payloadJson);
+      LogError("BridgeEA: SET_GRID_RUN_MODE missing orderId (the grid's deployId): " + payloadJson);
       return;
    }
    bool giveBackEnabled;
    if(!JsonExtractBool(payloadJson, "giveBackEnabled", giveBackEnabled))
    {
-      Print("BridgeEA: SET_GRID_RUN_MODE missing giveBackEnabled flag: ", payloadJson);
+      LogError("BridgeEA: SET_GRID_RUN_MODE missing giveBackEnabled flag: " + payloadJson);
       return;
    }
    bool trailingStop;
    if(!JsonExtractBool(payloadJson, "trailingStop", trailingStop))
    {
-      Print("BridgeEA: SET_GRID_RUN_MODE missing trailingStop flag: ", payloadJson);
+      LogError("BridgeEA: SET_GRID_RUN_MODE missing trailingStop flag: " + payloadJson);
       return;
    }
    int gi = FindGridDeployByOrderId(orderId);
    if(gi < 0)
    {
-      Print("BridgeEA: SET_GRID_RUN_MODE rejected - no grid deploy known for orderId ", orderId);
+      LogError("BridgeEA: SET_GRID_RUN_MODE rejected - no grid deploy known for orderId " + orderId);
       return;
    }
 
@@ -2419,10 +2419,10 @@ void HandleSetGridRunMode(const string &payloadJson)
    else
       DisarmTrailingForDeploy(orderId);
 
-   PrintFormat("BridgeEA: grid %d (%s) run mode set - give-back lock %s, Chandelier trail %s",
+   LogInfo(StringFormat("BridgeEA: grid %d (%s) run mode set - give-back lock %s, Chandelier trail %s",
                g_gridDeploys[gi].gridId, orderId,
                giveBackEnabled ? "ACTIVE" : "SUSPENDED (running to target or the outer SL)",
-               trailingStop ? "armed" : "off");
+               trailingStop ? "armed" : "off"));
 }
 
 //+------------------------------------------------------------------+
@@ -2452,7 +2452,7 @@ void HandleModifyGrid(const string &payloadJson)
    string orderId = "";
    if(!JsonExtractString(payloadJson, "orderId", orderId) || StringLen(orderId) == 0)
    {
-      Print("BridgeEA: MODIFY_GRID missing orderId (the grid's deployId): ", payloadJson);
+      LogError("BridgeEA: MODIFY_GRID missing orderId (the grid's deployId): " + payloadJson);
       return;
    }
 
@@ -2463,13 +2463,13 @@ void HandleModifyGrid(const string &payloadJson)
       // deploy from on the last OnInit (first run after upgrading, snapshot
       // deleted, or a crash before the first periodic save) -- see
       // RestoreGridState. Refuse rather than half-apply.
-      Print("BridgeEA: MODIFY_GRID rejected - no grid deploy known for orderId ", orderId);
+      LogError("BridgeEA: MODIFY_GRID rejected - no grid deploy known for orderId " + orderId);
       return;
    }
 
    if(g_emergencyHalt)
    {
-      Print("BridgeEA: MODIFY_GRID rejected - equity kill-switch is latched");
+      LogError("BridgeEA: MODIFY_GRID rejected - equity kill-switch is latched");
       return;
    }
 
@@ -2484,7 +2484,7 @@ void HandleModifyGrid(const string &payloadJson)
    // and the trader's next BASKET_STATUS shows the grid unchanged.
    if(g_gridDeploys[gi].closingCycle)
    {
-      Print("BridgeEA: MODIFY_GRID rejected - grid ", orderId, " is closing its cycle");
+      LogError("BridgeEA: MODIFY_GRID rejected - grid " + orderId + " is closing its cycle");
       return;
    }
 
@@ -2499,7 +2499,7 @@ void HandleModifyGrid(const string &payloadJson)
       {
          // Same stance MODIFY_SL_TP takes: a stop can be moved, never
          // cleared (CLAUDE.md -- no order without a Stop Loss).
-         Print("BridgeEA: MODIFY_GRID rejected - outerSL must be positive (a grid's stop cannot be cleared)");
+         LogError("BridgeEA: MODIFY_GRID rejected - outerSL must be positive (a grid's stop cannot be cleared)");
          return;
       }
 
@@ -2514,14 +2514,14 @@ void HandleModifyGrid(const string &payloadJson)
          // the same invariant HandleDeployStrategyX enforces at deploy time.
          if(isBuySide && newSL >= lo)
          {
-            PrintFormat("BridgeEA: MODIFY_GRID rejected - outerSL %s must be below the entire BUY ladder (lowest leg %s)",
-                        DoubleToString(newSL, _Digits), DoubleToString(lo, _Digits));
+            LogError(StringFormat("BridgeEA: MODIFY_GRID rejected - outerSL %s must be below the entire BUY ladder (lowest leg %s)",
+                        DoubleToString(newSL, _Digits), DoubleToString(lo, _Digits)));
             return;
          }
          if(!isBuySide && newSL <= hi)
          {
-            PrintFormat("BridgeEA: MODIFY_GRID rejected - outerSL %s must be above the entire SELL ladder (highest leg %s)",
-                        DoubleToString(newSL, _Digits), DoubleToString(hi, _Digits));
+            LogError(StringFormat("BridgeEA: MODIFY_GRID rejected - outerSL %s must be above the entire SELL ladder (highest leg %s)",
+                        DoubleToString(newSL, _Digits), DoubleToString(hi, _Digits)));
             return;
          }
       }
@@ -2538,7 +2538,7 @@ void HandleModifyGrid(const string &payloadJson)
          continue;
       if(newTp[b] < 0)
       {
-         Print("BridgeEA: MODIFY_GRID rejected - take profit prices must be zero (clear) or a positive price");
+         LogError("BridgeEA: MODIFY_GRID rejected - take profit prices must be zero (clear) or a positive price");
          return;
       }
       // 0 clears the bucket, so only a real price has a side to check.
@@ -2614,8 +2614,8 @@ void HandleModifyGrid(const string &payloadJson)
    //--- Dormant grids stop here: nothing is on the book to modify ---------
    if(g_gridDeploys[gi].isDormant)
    {
-      PrintFormat("BridgeEA: MODIFY_GRID applied to DORMANT grid %d (%s) - stored ladder updated, takes effect on activation",
-                  gridId, orderId);
+      LogInfo(StringFormat("BridgeEA: MODIFY_GRID applied to DORMANT grid %d (%s) - stored ladder updated, takes effect on activation",
+                  gridId, orderId));
       return;
    }
 
@@ -2666,8 +2666,8 @@ void HandleModifyGrid(const string &payloadJson)
       }
    }
 
-   PrintFormat("BridgeEA: MODIFY_GRID applied to grid %d (%s) - %d pending, %d open leg(s), %d resize(s) queued, %d leg(s) re-priced",
-               gridId, orderId, pendingsModified, legsModified, queuedResizes, repriced);
+   LogInfo(StringFormat("BridgeEA: MODIFY_GRID applied to grid %d (%s) - %d pending, %d open leg(s), %d resize(s) queued, %d leg(s) re-priced",
+               gridId, orderId, pendingsModified, legsModified, queuedResizes, repriced));
 }
 
 //+------------------------------------------------------------------+
@@ -2710,14 +2710,14 @@ int RepriceGridLegs(int gi, const string &payloadJson)
    {
       // A parked grid has no per-level records yet -- its ladder is only a
       // range until activation lays it out evenly. Nothing to move.
-      PrintFormat("BridgeEA: MODIFY_GRID legPrices skipped - grid %d is DORMANT (no legs placed yet)", gridId);
+      LogWarn(StringFormat("BridgeEA: MODIFY_GRID legPrices skipped - grid %d is DORMANT (no legs placed yet)", gridId));
       return 0;
    }
 
    MqlTick tick;
    if(!SymbolInfoTick(symbolName, tick))
    {
-      PrintFormat("BridgeEA: MODIFY_GRID legPrices skipped - no tick data for %s", symbolName);
+      LogWarn(StringFormat("BridgeEA: MODIFY_GRID legPrices skipped - no tick data for %s", symbolName));
       return 0;
    }
    double point      = SymbolInfoDouble(symbolName, SYMBOL_POINT);
@@ -2732,40 +2732,40 @@ int RepriceGridLegs(int gi, const string &payloadJson)
       if(!JsonExtractNumber(entries[e], "level", levelValue) ||
          !JsonExtractNumber(entries[e], "price", priceValue))
       {
-         Print("BridgeEA: MODIFY_GRID legPrices entry missing level/price: ", entries[e]);
+         LogError("BridgeEA: MODIFY_GRID legPrices entry missing level/price: " + (string)entries[e]);
          continue;
       }
       int level = (int)levelValue;
       if(level < 0 || level >= gridLevels)
       {
-         PrintFormat("BridgeEA: MODIFY_GRID re-price skipped - level %d is outside grid %d's %d level(s)",
-                     level, gridId, gridLevels);
+         LogWarn(StringFormat("BridgeEA: MODIFY_GRID re-price skipped - level %d is outside grid %d's %d level(s)",
+                     level, gridId, gridLevels));
          continue;
       }
       double price = NormalizePrice(symbolName, priceValue);
       if(price <= 0)
       {
-         PrintFormat("BridgeEA: MODIFY_GRID re-price skipped - level %d price must be positive", level);
+         LogWarn(StringFormat("BridgeEA: MODIFY_GRID re-price skipped - level %d price must be positive", level));
          continue;
       }
 
       if(isBuySide ? (price <= outerSL + minDist) : (price >= outerSL - minDist))
       {
-         PrintFormat("BridgeEA: MODIFY_GRID re-price skipped - level %d price %s is not on the entry side of the outer stop %s",
-                     level, DoubleToString(price, digits), DoubleToString(outerSL, digits));
+         LogWarn(StringFormat("BridgeEA: MODIFY_GRID re-price skipped - level %d price %s is not on the entry side of the outer stop %s",
+                     level, DoubleToString(price, digits), DoubleToString(outerSL, digits)));
          continue;
       }
       if(isBuySide ? (price >= tick.ask - minDist) : (price <= tick.bid + minDist))
       {
-         PrintFormat("BridgeEA: MODIFY_GRID re-price skipped - level %d price %s is across the market (a %s LIMIT must rest %s price)",
-                     level, DoubleToString(price, digits), isBuySide ? "BUY" : "SELL", isBuySide ? "below" : "above");
+         LogWarn(StringFormat("BridgeEA: MODIFY_GRID re-price skipped - level %d price %s is across the market (a %s LIMIT must rest %s price)",
+                     level, DoubleToString(price, digits), isBuySide ? "BUY" : "SELL", isBuySide ? "below" : "above"));
          continue;
       }
 
       int li = FindGridLevel(gridId, level);
       if(li < 0)
       {
-         PrintFormat("BridgeEA: MODIFY_GRID re-price skipped - grid %d level %d is not tracked", gridId, level);
+         LogWarn(StringFormat("BridgeEA: MODIFY_GRID re-price skipped - grid %d level %d is not tracked", gridId, level));
          continue;
       }
 
@@ -2788,7 +2788,7 @@ int RepriceGridLegs(int gi, const string &payloadJson)
          // where it would silently re-arm somewhere the trader didn't see.
          if(!g_gridLevels[li].is_exhausted)
          {
-            PrintFormat("BridgeEA: MODIFY_GRID re-price skipped - grid %d level %d has already filled", gridId, level);
+            LogWarn(StringFormat("BridgeEA: MODIFY_GRID re-price skipped - grid %d level %d has already filled", gridId, level));
             continue;
          }
       }
@@ -2800,7 +2800,7 @@ int RepriceGridLegs(int gi, const string &payloadJson)
       {
          if(!OrderSelect(ticket))
          {
-            EALog(StringFormat("BridgeEA: MODIFY_GRID re-price - order #%I64u not selectable, err=%d", ticket, GetLastError()));
+            LogDebug(StringFormat("BridgeEA: MODIFY_GRID re-price - order #%I64u not selectable, err=%d", ticket, GetLastError()));
             continue;
          }
          MqlTradeRequest req;
@@ -2817,7 +2817,7 @@ int RepriceGridLegs(int gi, const string &payloadJson)
          req.expiration = (datetime)OrderGetInteger(ORDER_TIME_EXPIRATION);
          if(!OrderSendAsync(req, res))
          {
-            EALog(StringFormat("BridgeEA: MODIFY_GRID re-price submit failed for #%I64u, err=%d retcode=%d",
+            LogError(StringFormat("BridgeEA: MODIFY_GRID re-price submit failed for #%I64u, err=%d retcode=%d",
                                 ticket, GetLastError(), res.retcode));
             continue;
          }
@@ -2860,7 +2860,7 @@ int QueueGridLegResizes(int gi, const string &payloadJson)
       if(!JsonExtractNumber(entries[e], "level", levelValue) ||
          !JsonExtractNumber(entries[e], "volume", volumeValue))
       {
-         Print("BridgeEA: MODIFY_GRID legVolumes entry missing level/volume: ", entries[e]);
+         LogError("BridgeEA: MODIFY_GRID legVolumes entry missing level/volume: " + (string)entries[e]);
          continue;
       }
 
@@ -2870,8 +2870,8 @@ int QueueGridLegResizes(int gi, const string &payloadJson)
       // ladder names no leg at all.
       if(level < 0 || level >= gridLevels)
       {
-         PrintFormat("BridgeEA: MODIFY_GRID resize skipped - level %d is outside grid %d's %d level(s)",
-                     level, gridId, gridLevels);
+         LogWarn(StringFormat("BridgeEA: MODIFY_GRID resize skipped - level %d is outside grid %d's %d level(s)",
+                     level, gridId, gridLevels));
          continue;
       }
 
@@ -2880,8 +2880,8 @@ int QueueGridLegResizes(int gi, const string &payloadJson)
       double lots = NormalizeVolume(symbolName, ApplyLotCap(volumeValue));
       if(lots <= 0)
       {
-         PrintFormat("BridgeEA: MODIFY_GRID resize skipped - level %d volume %s is below the broker minimum",
-                     level, DoubleToString(volumeValue, 2));
+         LogWarn(StringFormat("BridgeEA: MODIFY_GRID resize skipped - level %d volume %s is below the broker minimum",
+                     level, DoubleToString(volumeValue, 2)));
          continue;
       }
 
@@ -2892,8 +2892,8 @@ int QueueGridLegResizes(int gi, const string &payloadJson)
       ulong ticket = FindGridPendingTicket(gridId, level);
       if(ticket == 0)
       {
-         PrintFormat("BridgeEA: MODIFY_GRID resize skipped - grid %d level %d has no resting order (filled or exhausted)",
-                     gridId, level);
+         LogWarn(StringFormat("BridgeEA: MODIFY_GRID resize skipped - grid %d level %d has no resting order (filled or exhausted)",
+                     gridId, level));
          continue;
       }
 
@@ -2905,7 +2905,7 @@ int QueueGridLegResizes(int gi, const string &payloadJson)
       req.order  = ticket;
       if(!OrderSendAsync(req, res))
       {
-         EALog(StringFormat("BridgeEA: MODIFY_GRID resize cancel failed for #%I64u, err=%d retcode=%d",
+         LogError(StringFormat("BridgeEA: MODIFY_GRID resize cancel failed for #%I64u, err=%d retcode=%d",
                              ticket, GetLastError(), res.retcode));
          continue;
       }
@@ -2978,9 +2978,9 @@ void GridResizeQueueUpdate()
          if(TimeCurrent() - g_gridResizes[i].queuedAt > InpGridCycleCloseTimeoutSec)
          {
             g_gridResizes[i].active = false;
-            PrintFormat("BridgeEA: MODIFY_GRID resize for grid %d level %d GIVEN UP - order #%I64u still live after %ds, leg keeps its original size",
+            LogWarn(StringFormat("BridgeEA: MODIFY_GRID resize for grid %d level %d GIVEN UP - order #%I64u still live after %ds, leg keeps its original size",
                         g_gridResizes[i].gridId, g_gridResizes[i].level, g_gridResizes[i].oldTicket,
-                        InpGridCycleCloseTimeoutSec);
+                        InpGridCycleCloseTimeoutSec));
          }
          continue;
       }
@@ -2995,24 +2995,24 @@ void GridResizeQueueUpdate()
       // leg down; adding one back would fight it.
       if(g_gridDeploys[gi].closingCycle)
       {
-         PrintFormat("BridgeEA: MODIFY_GRID resize for grid %d level %d dropped - the cycle began closing",
-                     g_gridResizes[i].gridId, g_gridResizes[i].level);
+         LogInfo(StringFormat("BridgeEA: MODIFY_GRID resize for grid %d level %d dropped - the cycle began closing",
+                     g_gridResizes[i].gridId, g_gridResizes[i].level));
          continue;
       }
 
       int li = FindGridLevel(g_gridResizes[i].gridId, g_gridResizes[i].level);
       if(li < 0)
       {
-         PrintFormat("BridgeEA: MODIFY_GRID resize for grid %d level %d dropped - no tracked level state",
-                     g_gridResizes[i].gridId, g_gridResizes[i].level);
+         LogInfo(StringFormat("BridgeEA: MODIFY_GRID resize for grid %d level %d dropped - no tracked level state",
+                     g_gridResizes[i].gridId, g_gridResizes[i].level));
          continue;
       }
 
       MqlTick tick;
       if(!SymbolInfoTick(g_gridDeploys[gi].symbol, tick))
       {
-         PrintFormat("BridgeEA: MODIFY_GRID resize for grid %d level %d dropped - no tick data for %s; the leg is now MISSING from the ladder",
-                     g_gridResizes[i].gridId, g_gridResizes[i].level, g_gridDeploys[gi].symbol);
+         LogError(StringFormat("BridgeEA: MODIFY_GRID resize for grid %d level %d dropped - no tick data for %s; the leg is now MISSING from the ladder",
+                     g_gridResizes[i].gridId, g_gridResizes[i].level, g_gridDeploys[gi].symbol));
          continue;
       }
 
@@ -3023,14 +3023,14 @@ void GridResizeQueueUpdate()
       {
          g_gridLevels[li].lots = g_gridResizes[i].newLots;
          g_gridLevels[li].legTp = legTp;
-         PrintFormat("BridgeEA: MODIFY_GRID resized grid %d level %d to %s lots",
-                     g_gridResizes[i].gridId, g_gridResizes[i].level, DoubleToString(g_gridResizes[i].newLots, 2));
+         LogInfo(StringFormat("BridgeEA: MODIFY_GRID resized grid %d level %d to %s lots",
+                     g_gridResizes[i].gridId, g_gridResizes[i].level, DoubleToString(g_gridResizes[i].newLots, 2)));
       }
       else
       {
          // Loudly: the ladder is one leg short until a re-arm or redeploy.
-         PrintFormat("BridgeEA: MODIFY_GRID resize FAILED to re-place grid %d level %d - the leg is now MISSING from the ladder (original size %s kept in state)",
-                     g_gridResizes[i].gridId, g_gridResizes[i].level, DoubleToString(g_gridLevels[li].lots, 2));
+         LogError(StringFormat("BridgeEA: MODIFY_GRID resize FAILED to re-place grid %d level %d - the leg is now MISSING from the ladder (original size %s kept in state)",
+                     g_gridResizes[i].gridId, g_gridResizes[i].level, DoubleToString(g_gridLevels[li].lots, 2)));
       }
    }
 }
@@ -3167,8 +3167,8 @@ void RunnerIsolationUpdate()
       {
          // Grid is finished -- nothing left to isolate runners from.
          g_gridDeploys[gi].runnerIsolation = false;
-         PrintFormat("BridgeEA: Runner Isolation auto-disarmed for grid %d (%s) - no open legs left",
-                     g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId);
+         LogInfo(StringFormat("BridgeEA: Runner Isolation auto-disarmed for grid %d (%s) - no open legs left",
+                     g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId));
          continue;
       }
 
@@ -3204,7 +3204,7 @@ void RunnerIsolationUpdate()
          if(!harvest)
             continue;
          if(ClosePositionAsync(tickets[i]))
-            EALog(StringFormat("BridgeEA: Runner Isolation harvested leg %I64u of grid %d (floating P&L/lot %.2f, best %d leg(s) protected)",
+            LogInfo(StringFormat("BridgeEA: Runner Isolation harvested leg %I64u of grid %d (floating P&L/lot %.2f, best %d leg(s) protected)",
                         tickets[i], g_gridDeploys[gi].gridId, pnlPerLot[i], protectCount));
       }
    }
@@ -3291,7 +3291,7 @@ int CancelGridPendings(int gridId)
       if(OrderSendAsync(req, res))
          cancelled++;
       else
-         EALog(StringFormat("BridgeEA: grid %d cancel-pending submit failed for #%I64u, err=%d", gridId, ticket, GetLastError()));
+         LogError(StringFormat("BridgeEA: grid %d cancel-pending submit failed for #%I64u, err=%d", gridId, ticket, GetLastError()));
    }
    return cancelled;
 }
@@ -3438,7 +3438,7 @@ void SendGridCycle(int gi)
       DoubleToString(g_gridDeploys[gi].closeProfit, 2), DoubleToString(g_gridDeploys[gi].closePeak, 2),
       g_gridDeploys[gi].cyclesRemaining, EpochMillis());
    SendLine(BuildEnvelope("GRID_CYCLE", payload));
-   EALog(StringFormat("BridgeEA: grid %d (%s) cycle %d/%d closed on %s - profit %.2f (peak %.2f), %d cycle(s) remaining",
+   LogInfo(StringFormat("BridgeEA: grid %d (%s) cycle %d/%d closed on %s - profit %.2f (peak %.2f), %d cycle(s) remaining",
                g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId, g_gridDeploys[gi].cyclesDone, cyclesTotal,
                reason, g_gridDeploys[gi].closeProfit, g_gridDeploys[gi].closePeak, g_gridDeploys[gi].cyclesRemaining));
 }
@@ -3511,7 +3511,7 @@ void BeginGridCycleClose(int gi, int reason, double profit)
    int cancelled = CancelGridPendings(g_gridDeploys[gi].gridId);
    int closed    = CloseGridPositions(g_gridDeploys[gi].gridId);
 
-   EALog(StringFormat("BridgeEA: grid %d (%s) closing cycle on %s - profit %.2f (peak %.2f), %d leg(s) and %d pending(s) ordered down",
+   LogInfo(StringFormat("BridgeEA: grid %d (%s) closing cycle on %s - profit %.2f (peak %.2f), %d leg(s) and %d pending(s) ordered down",
                g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId,
                reason == GRID_CLOSE_REASON_TRAIL ? "give-back lock" : "profit target",
                profit, g_gridDeploys[gi].peakProfit, closed, cancelled));
@@ -3580,12 +3580,12 @@ void RecycleGrid(int gi)
    ResolveGridCycleTargets(gi); // re-read the balance: it moved when the last cycle banked
    ArmDormantGrid(gi, MathMin(lo, hi), MathMax(lo, hi), g_gridDeploys[gi].cycleRiskPercent);
 
-   PrintFormat("BridgeEA: grid %d (%s) re-armed for cycle %d - range [%s, %s], SL %s, target %.2f",
+   LogInfo(StringFormat("BridgeEA: grid %d (%s) re-armed for cycle %d - range [%s, %s], SL %s, target %.2f",
                g_gridDeploys[gi].gridId, g_gridDeploys[gi].deployId, g_gridDeploys[gi].cyclesDone + 1,
                DoubleToString(MathMin(lo, hi), (int)SymbolInfoInteger(g_gridDeploys[gi].symbol, SYMBOL_DIGITS)),
                DoubleToString(MathMax(lo, hi), (int)SymbolInfoInteger(g_gridDeploys[gi].symbol, SYMBOL_DIGITS)),
                DoubleToString(g_gridDeploys[gi].outerSL, (int)SymbolInfoInteger(g_gridDeploys[gi].symbol, SYMBOL_DIGITS)),
-               g_gridDeploys[gi].cycleTargetMoney);
+               g_gridDeploys[gi].cycleTargetMoney));
 
    // Tell the app the deploy is parked again, exactly as the first deploy
    // does when it registers dormant (see HandleDeployStrategyX). Without
@@ -3765,7 +3765,7 @@ void GridCycleExitCheck(int gi)
          g_gridDeploys[gi].cyclesRemaining  = 0;
          g_gridDeploys[gi].peakProfit       = 0;
          g_gridDeploys[gi].trailArmed       = false;
-         EALog(StringFormat("BridgeEA: grid %d (%s) emptied without a cycle close - profit cycle disarmed, no recycle",
+         LogDebug(StringFormat("BridgeEA: grid %d (%s) emptied without a cycle close - profit cycle disarmed, no recycle",
                      gridId, g_gridDeploys[gi].deployId));
       }
       return;
@@ -3804,7 +3804,7 @@ void GridCycleExitCheck(int gi)
          else if(!g_gridDeploys[gi].giveBackFloorLogged)
          {
             g_gridDeploys[gi].giveBackFloorLogged = true;
-            EALog(StringFormat("BridgeEA: grid %d (%s) give-back lock held back by the arm-level floor - profit %.2f is under the %.2f it took to arm (peak %.2f); running on to target %.2f or the outer SL",
+            LogDebug(StringFormat("BridgeEA: grid %d (%s) give-back lock held back by the arm-level floor - profit %.2f is under the %.2f it took to arm (peak %.2f); running on to target %.2f or the outer SL",
                         gridId, g_gridDeploys[gi].deployId, profit,
                         g_gridDeploys[gi].cycleArmMoney, g_gridDeploys[gi].peakProfit,
                         g_gridDeploys[gi].cycleTargetMoney));

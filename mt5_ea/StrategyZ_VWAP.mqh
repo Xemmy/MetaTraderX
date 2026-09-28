@@ -58,7 +58,7 @@
 //
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*,
 // SendTradeUpdate, CalculateLotSize, NormalizeVolume, NormalizePrice,
-// PipSize, PipsToPoints, GetFillingMode, IsOurMagic, EALog,
+// PipSize, PipsToPoints, GetFillingMode, IsOurMagic, LogDebug/LogInfo/LogWarn/LogError,
 // RecordPendingEntrySubmit, TakePendingEntryLatency, TakePendingCloseLatency,
 // ClosePositionAsync, InpMagicBase, InpMaxLotCap, g_emergencyHalt. MQL5
 // resolves calls across the whole compiled module, so declaration order
@@ -119,26 +119,26 @@ void HandleDeployStrategyZVwap(const string &payloadJson)
 
    if(!hasDeployId)
    {
-      Print("BridgeEA: DEPLOY_STRATEGY_Z_VWAP missing deployId, cannot report status, discarding: ", payloadJson);
+      LogError("BridgeEA: DEPLOY_STRATEGY_Z_VWAP missing deployId, cannot report status, discarding: " + payloadJson);
       return;
    }
    // Account Capital Protection (Phase RISK): same rejection the other
    // position-opening entry points (HandleExecuteOrder/HandleDeployStrategyX) apply.
    if(g_emergencyHalt)
    {
-      Print("BridgeEA: rejecting Z-VWAP deploy ", deployId, " - EMERGENCY_HALT active (equity kill-switch tripped)");
+      LogError("BridgeEA: rejecting Z-VWAP deploy " + deployId + " - EMERGENCY_HALT active (equity kill-switch tripped)");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
    if(!hasSymbol || !hasRisk)
    {
-      Print("BridgeEA: rejecting Z-VWAP deploy ", deployId, " - missing required field(s)");
+      LogError("BridgeEA: rejecting Z-VWAP deploy " + deployId + " - missing required field(s)");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
    if(totalRiskPercent <= 0 || totalRiskPercent > 100)
    {
-      Print("BridgeEA: rejecting Z-VWAP deploy ", deployId, " - invalid totalRiskPercent");
+      LogError("BridgeEA: rejecting Z-VWAP deploy " + deployId + " - invalid totalRiskPercent");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -150,13 +150,13 @@ void HandleDeployStrategyZVwap(const string &payloadJson)
 
    if(!MQLInfoInteger(MQL_TRADE_ALLOWED))
    {
-      Print("BridgeEA: rejecting Z-VWAP deploy ", deployId, " - AutoTrading disabled");
+      LogError("BridgeEA: rejecting Z-VWAP deploy " + deployId + " - AutoTrading disabled");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
    if(!SymbolSelect(symbolName, true))
    {
-      Print("BridgeEA: rejecting Z-VWAP deploy ", deployId, " - unknown symbol ", symbolName);
+      LogError("BridgeEA: rejecting Z-VWAP deploy " + deployId + " - unknown symbol " + symbolName);
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -164,7 +164,7 @@ void HandleDeployStrategyZVwap(const string &payloadJson)
    int atrHandle = iATR(symbolName, InpZVwapTimeframe, InpZVwapAtrPeriod);
    if(atrHandle == INVALID_HANDLE)
    {
-      Print("BridgeEA: rejecting Z-VWAP deploy ", deployId, " - ATR handle creation failed for ", symbolName);
+      LogError("BridgeEA: rejecting Z-VWAP deploy " + deployId + " - ATR handle creation failed for " + symbolName);
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
@@ -183,8 +183,8 @@ void HandleDeployStrategyZVwap(const string &payloadJson)
    g_zVwapDeploys[idx].openTicket     = 0;
    g_zVwapDeploys[idx].entryBarTime   = 0;
 
-   PrintFormat("BridgeEA: Strategy Z VWAP armed for %s (deploy %s) - ATR x%.2f band, time-exit %d candle(s), risk %.2f%%",
-               symbolName, deployId, atrMultiplier, timeExitCandles, totalRiskPercent);
+   LogInfo(StringFormat("BridgeEA: Strategy Z VWAP armed for %s (deploy %s) - ATR x%.2f band, time-exit %d candle(s), risk %.2f%%",
+               symbolName, deployId, atrMultiplier, timeExitCandles, totalRiskPercent));
    SendTradeUpdate(deployId, 0, "ARMED", 0, 0);
 }
 
@@ -348,7 +348,7 @@ void OpenZVwapPosition(int i, ENUM_ORDER_TYPE orderType, double vwapTarget, doub
    double minVol = SymbolInfoDouble(symbolName, SYMBOL_VOLUME_MIN);
    if(lots < minVol)
    {
-      EALog(StringFormat("BridgeEA: Z-VWAP signal on %s (deploy %s) skipped - computed lot size below broker minimum", symbolName, deployId));
+      LogWarn(StringFormat("BridgeEA: Z-VWAP signal on %s (deploy %s) skipped - computed lot size below broker minimum", symbolName, deployId));
       return;
    }
 
@@ -373,13 +373,13 @@ void OpenZVwapPosition(int i, ENUM_ORDER_TYPE orderType, double vwapTarget, doub
 
    if(!OrderSendAsync(req, res))
    {
-      EALog(StringFormat("BridgeEA: Z-VWAP entry submit failed for %s (deploy %s), err=%d", symbolName, deployId, GetLastError()));
+      LogError(StringFormat("BridgeEA: Z-VWAP entry submit failed for %s (deploy %s), err=%d", symbolName, deployId, GetLastError()));
       return;
    }
 
    g_zVwapDeploys[i].positionActive = true;
    g_zVwapDeploys[i].entryBarTime   = g_zVwapDeploys[i].lastBarTime;
-   EALog(StringFormat("BridgeEA: Z-VWAP %s signal on %s (deploy %s) - entry %.5f, SL %.5f, TP(VWAP) %.5f",
+   LogInfo(StringFormat("BridgeEA: Z-VWAP %s signal on %s (deploy %s) - entry %.5f, SL %.5f, TP(VWAP) %.5f",
                        orderType == ORDER_TYPE_BUY ? "BUY" : "SELL", symbolName, deployId, entryPrice, sl, tp));
 }
 
@@ -399,7 +399,7 @@ void CheckZVwapTimeExit(int i)
       return;
 
    if(ClosePositionAsync(ticket))
-      EALog(StringFormat("BridgeEA: Z-VWAP time-based exit on %s (deploy %s) - %d candle(s) open without hitting TP",
+      LogInfo(StringFormat("BridgeEA: Z-VWAP time-based exit on %s (deploy %s) - %d candle(s) open without hitting TP",
                           g_zVwapDeploys[i].symbol, g_zVwapDeploys[i].deployId, g_zVwapDeploys[i].timeExitCandles));
 }
 

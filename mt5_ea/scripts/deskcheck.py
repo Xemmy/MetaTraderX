@@ -26,6 +26,10 @@ branch that hits them fires on a live account:
   6. An indicator handle (iATR/iADX/iMA/iRSI/iStdDev/iBands/iCustom/iMACD/
      iStochastic) assigned but never compared against INVALID_HANDLE
      nearby.
+  7. A bare Print()/PrintFormat() outside Logging.mqh. Every message goes
+     through LogError/LogWarn/LogInfo/LogDebug so the EA's one InpLogLevel
+     input decides what reaches the Experts tab; a direct Print would
+     bypass it and log at every level, including the errors-only default.
 
 Usage:
     python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5
@@ -363,6 +367,32 @@ def check_indicator_handle(path, cleaned):
     return findings
 
 
+LOGGING_FILE = "Logging.mqh"
+
+
+def check_bare_print(path, cleaned):
+    """Print/PrintFormat called anywhere but Logging.mqh (see check 7 in
+    the module docstring). Scans comment-stripped source with string
+    literal contents blanked, so the word inside a message or a comment
+    never matches; a match must be the identifier itself followed by `(`."""
+    if path.replace('\\', '/').rsplit('/', 1)[-1] == LOGGING_FILE:
+        return []
+    findings = []
+    for m in re.compile(r'(?<![\w.])(Print|PrintFormat)\s*\(').finditer(blank_strings(cleaned)):
+        findings.append(
+            f"{path}:{line_of(cleaned, m.start())}: bare {m.group(1)}() bypasses InpLogLevel -- "
+            f"use LogError/LogWarn/LogInfo/LogDebug (Logging.mqh)"
+        )
+    return findings
+
+
+def blank_strings(src):
+    """src with every string/char literal's contents replaced by spaces
+    (quotes and length kept, so offsets and line numbers still line up)."""
+    return re.sub(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'',
+                  lambda m: m.group(0)[0] + ' ' * (len(m.group(0)) - 2) + m.group(0)[-1], src)
+
+
 CHECKS = (
     check_balance,       # runs on strip(src)
     check_format_arity,  # the rest run on strip_comments(src)
@@ -370,6 +400,7 @@ CHECKS = (
     check_order_send_consumed,
     check_copy_consumed,
     check_indicator_handle,
+    check_bare_print,
 )
 
 

@@ -1,0 +1,391 @@
+BasketManager.mqh:2288 INFO BridgeEA: TP Ladder %s %s ARMED with %d level(s), avg entry %s
+BasketManager.mqh:2285 ERROR BridgeEA: SET_TP_LADDER %s %s rejected - at the %d-ladder cap
+BasketManager.mqh:2273 ERROR BridgeEA: SET_TP_LADDER %s %s rejected - level %d (%s) is not strictly beyond the previous level/ent
+BasketManager.mqh:2258 ERROR BridgeEA: SET_TP_LADDER %s %s rejected - level %d missing a positive price: %s
+BasketManager.mqh:2248 ERROR BridgeEA: SET_TP_LADDER %s %s rejected - level %d missing a positive pips distance: %s
+BasketManager.mqh:2239 ERROR BridgeEA: SET_TP_LADDER %s %s rejected - level %d percent out of (0, 100]: %s
+BasketManager.mqh:2220 ERROR BridgeEA: SET_TP_LADDER %s %s rejected - no commandable open volume on this side
+BasketManager.mqh:2192 INFO BridgeEA: TP Ladder %s %s cleared
+BasketManager.mqh:2182 ERROR BridgeEA: SET_TP_LADDER %s %s rejected - %d levels exceeds the %d-level cap
+BasketManager.mqh:2177 ERROR BridgeEA: SET_TP_LADDER rejected - missing levels array: 
+BasketManager.mqh:2168 ERROR BridgeEA: SET_TP_LADDER #%d refused - outside the %s basket command scope
+BasketManager.mqh:2162 ERROR BridgeEA: SET_TP_LADDER rejected - ticket not found (already closed?): 
+BasketManager.mqh:2153 ERROR BridgeEA: SET_TP_LADDER rejected - direction must be BUY or SELL: 
+BasketManager.mqh:2147 ERROR BridgeEA: SET_TP_LADDER rejected - missing/invalid ticket: 
+BasketManager.mqh:2121 WARN BridgeEA: MODIFY_SL_TP account-wide (side=%s, %s, scope=%s) - submitted for %d position(s), %d pendi
+BasketManager.mqh:2062 DEBUG BridgeEA: MODIFY_SL_TP orderId=%s (%s) - submitted for %d leg(s), %d pending order(s) pips price
+BasketManager.mqh:2006 WARN BridgeEA: MODIFY_SL_TP applyToAll (symbol=%s, side=%s, %s, scope=%s) - submitted for %d position(s),
+BasketManager.mqh:1948 DEBUG BridgeEA: MODIFY_SL_TP #%d submitted (%s) pips price
+BasketManager.mqh:1938 ERROR BridgeEA: MODIFY_SL_TP #%d refused - outside the %s basket command scope (magic %d)
+BasketManager.mqh:1932 WARN BridgeEA: MODIFY_SL_TP #%d - position not found (already closed?)
+BasketManager.mqh:1923 ERROR BridgeEA: MODIFY_SL_TP rejected - requires sl/tp or slPips/tpPips: 
+BasketManager.mqh:1894 ERROR BridgeEA: MODIFY_SL_TP rejected - direction narrows an applyToAll batch and means nothing without it
+BasketManager.mqh:1886 ERROR BridgeEA: MODIFY_SL_TP rejected - applyToAll is not supported with orderId scope: 
+BasketManager.mqh:1881 ERROR BridgeEA: MODIFY_SL_TP rejected - ticket and orderId are mutually exclusive: 
+BasketManager.mqh:1876 ERROR BridgeEA: MODIFY_SL_TP rejected - slPips/tpPips must be positive: 
+BasketManager.mqh:1871 ERROR BridgeEA: MODIFY_SL_TP rejected - tp must not be negative: 
+BasketManager.mqh:1866 ERROR BridgeEA: MODIFY_SL_TP rejected - sl must be positive (this command cannot clear a position's Stop L
+BasketManager.mqh:1861 ERROR BridgeEA: MODIFY_SL_TP rejected - invalid ticket: 
+BasketManager.mqh:1766 INFO BridgeEA: Symbol Breakeven Lock %s ENABLED (threshold %.2f)
+BasketManager.mqh:1763 ERROR BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK %s rejected - at the %d-symbol cap
+BasketManager.mqh:1757 ERROR BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK %s rejected - enabling requires a positive thresholdMoney: %s
+BasketManager.mqh:1749 INFO BridgeEA: Symbol Breakeven Lock %s disabled
+BasketManager.mqh:1742 ERROR BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK missing enabled flag: 
+BasketManager.mqh:1736 ERROR BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK missing symbol: 
+BasketManager.mqh:1718 INFO BridgeEA: Symbol Breakeven Close %s ENABLED (floor %.2f, spread x%.1f, %.3f%% of price, target %.2f)
+BasketManager.mqh:1715 ERROR BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - at the %d-symbol cap
+BasketManager.mqh:1709 ERROR BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - targetProfitMoney must not be negative: %s
+BasketManager.mqh:1704 ERROR BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - pctOfPrice outside [0, %.3f]: %s
+BasketManager.mqh:1699 ERROR BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - spreadMult outside [0, %.1f]: %s
+BasketManager.mqh:1694 ERROR BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - flatFloor must be positive: %s
+BasketManager.mqh:1676 INFO BridgeEA: Symbol Breakeven Close %s disabled
+BasketManager.mqh:1669 ERROR BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE missing enabled flag: 
+BasketManager.mqh:1663 ERROR BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE missing symbol: 
+BasketManager.mqh:1644 INFO BridgeEA: Time Exit Rule %s ENABLED at %d min disabled
+BasketManager.mqh:1639 ERROR BridgeEA: SET_TIME_EXIT_RULE rejected - enabling requires a positive maxMinutesOpen: 
+BasketManager.mqh:1632 ERROR BridgeEA: SET_TIME_EXIT_RULE missing enabled flag: 
+BasketManager.mqh:1623 INFO BridgeEA: REDUCE_POSITION #%I64u - %.1f%% submitted
+BasketManager.mqh:1615 ERROR BridgeEA: REDUCE_POSITION #%I64u refused - outside the %s basket command scope (magic %d) and not ad
+BasketManager.mqh:1607 ERROR BridgeEA: REDUCE_POSITION #%I64u refused - no such open position
+BasketManager.mqh:1600 ERROR BridgeEA: REDUCE_POSITION rejected - percent must be in (0, 100]: 
+BasketManager.mqh:1595 ERROR BridgeEA: REDUCE_POSITION rejected - missing/invalid ticket: 
+BasketManager.mqh:1545 INFO BridgeEA: SCALE_OUT %.1f%% - submitted for %d position(s)
+BasketManager.mqh:1540 ERROR BridgeEA: SCALE_OUT rejected - percent must be in (0, 100]: 
+BasketManager.mqh:1532 INFO BridgeEA: Basket Equity Trail %s ENABLED at %.2f disabled
+BasketManager.mqh:1527 ERROR BridgeEA: SET_BASKET_EQUITY_TRAIL rejected - enabling requires a positive trailMoney: 
+BasketManager.mqh:1520 ERROR BridgeEA: SET_BASKET_EQUITY_TRAIL missing enabled flag: 
+BasketManager.mqh:1512 INFO BridgeEA: Basket Target %s ENABLED at %.2f disabled
+BasketManager.mqh:1507 ERROR BridgeEA: SET_BASKET_TARGET rejected - enabling requires a positive targetMoney: 
+BasketManager.mqh:1500 ERROR BridgeEA: SET_BASKET_TARGET missing enabled flag: 
+BasketManager.mqh:1492 INFO BridgeEA: REVERSE_ALL - reversed %d position(s)
+BasketManager.mqh:1476 WARN BridgeEA: REVERSE_ALL - #%d volume %.2f below broker minimum for %s, no re-entry
+BasketManager.mqh:1469 WARN BridgeEA: REVERSE_ALL - no tick data for %s, skipping re-entry after closing #%d
+BasketManager.mqh:1462 ERROR BridgeEA: REVERSE_ALL close submit failed for #%d, err=%d
+BasketManager.mqh:1455 WARN BridgeEA: REVERSE_ALL skipping #%d - no Stop Loss to mirror onto the reversed entry
+BasketManager.mqh:1443 WARN BridgeEA: REVERSE_ALL skipping #%d - a rescue is actively managing this position
+BasketManager.mqh:1428 ERROR BridgeEA: REVERSE_ALL rejected - AutoTrading disabled
+BasketManager.mqh:1423 ERROR BridgeEA: REVERSE_ALL rejected - EMERGENCY_HALT active (equity kill-switch tripped)
+BasketManager.mqh:1397 INFO BridgeEA: PANIC_BREAKEVEN (scope=%s) - locked %d position(s) already past their own fee-inclusive br
+BasketManager.mqh:1374 INFO BridgeEA: CLOSE_ALL - closing %d position(s)
+BasketManager.mqh:1368 INFO BridgeEA: CANCEL_PENDINGS - cancelling %d pending order(s)
+BasketManager.mqh:1346 INFO BridgeEA: TP Ladder %s %s level %d hit at %s - closed %s%% across %d leg(s) BUY SELL
+BasketManager.mqh:1145 INFO BridgeEA: Symbol Breakeven Lock %s hit (%.2f >= %.2f) - locked %d leg(s)
+BasketManager.mqh:1028 INFO BridgeEA: Symbol Breakeven Close %s hit (%.2f >= %.2f effective threshold, buffer %.2f) - closing %d
+BasketManager.mqh:743 INFO BridgeEA: Basket Equity Trail hit (peak %.2f, now %.2f, trail %.2f) - flattening basket
+BasketManager.mqh:695 INFO BridgeEA: Basket Target hit (%.2f >= %.2f) - flattening basket
+BasketManager.mqh:654 ERROR BridgeEA: %s submit failed for #%d, err=%d
+BasketManager.mqh:630 WARN BridgeEA: %s #%d - refusing a %.2f lot close
+BasketManager.mqh:619 DEBUG BridgeEA: %s #%d - position not found (already closed?)
+BasketManager.mqh:581 WARN BridgeEA: %s #%d - %.1f%% of %.2f lots rounds below broker minimum, falling back to closing the %.2f
+BasketManager.mqh:575 DEBUG BridgeEA: %s #%d - %.1f%% of %.2f lots is at or below the %.2f lot broker minimum for %s, closing in
+BasketManager.mqh:564 WARN BridgeEA: %s #%d - %.1f%% of %.2f lots is un-scalable (broker reports no usable volume minimum for %
+BasketManager.mqh:551 DEBUG BridgeEA: %s #%d - position not found (already closed?)
+BasketManager.mqh:477 INFO BridgeEA: NUKE_ALL - cancelling %d pending order(s), closing %d position(s)
+BasketManager.mqh:421 ERROR BridgeEA: cancel-pending submit failed for #%d, err=%d
+BridgeEA.mq5:4131 INFO BridgeEA: RESET_SAFETY_LOCKOUT - kill-switch was not latched; peak equity re-seeded %.2f -> %.2f (ne
+BridgeEA.mq5:4128 WARN BridgeEA: SAFETY LOCKOUT RESET - kill-switch unlatched, trading re-enabled. Peak equity re-seeded %.
+BridgeEA.mq5:4017 INFO BridgeEA: SUBSCRIBE_SYMBOLS watching %d symbol(s)
+BridgeEA.mq5:3961 WARN BridgeEA: SUBSCRIBE_SYMBOLS - unknown symbol %s, skipped
+BridgeEA.mq5:3940 ERROR BridgeEA: SUBSCRIBE_SYMBOLS missing/invalid symbols array: 
+BridgeEA.mq5:3921 INFO BridgeEA: MARKET_WATCH_SYMBOLS sent %d symbol(s)
+BridgeEA.mq5:3918 WARN BridgeEA: MARKET_WATCH_SYMBOLS sent %d of %d symbol(s) - broker catalogue exceeds the %d cap
+BridgeEA.mq5:3424 ERROR BridgeEA: WARNING - %s split into %d broker order(s) already, %.2f lots remaining dropped (kMaxSplit
+BridgeEA.mq5:3142 ERROR BridgeEA: pending modify submit failed for #%I64u, err=%d retcode=%d
+BridgeEA.mq5:3118 WARN BridgeEA: pending modify skipped for #%I64u - TP is inside the broker's %d-point stops level
+BridgeEA.mq5:3111 WARN BridgeEA: pending modify skipped for #%I64u - SL %s is inside the broker's %d-point stops level of e
+BridgeEA.mq5:3083 WARN BridgeEA: pending modify refused for #%I64u - not an EA-owned order
+BridgeEA.mq5:3078 DEBUG BridgeEA: pending modify - order #%I64u not selectable, err=%d
+BridgeEA.mq5:3048 ERROR BridgeEA: SL/TP modify submit failed for #%d, err=%d
+BridgeEA.mq5:2726 ERROR BridgeEA: tranche %s submit failed for %s, err=%d
+BridgeEA.mq5:2665 ERROR BridgeEA: rejecting   - computed lot size below broker minimum for 
+BridgeEA.mq5:2635 ERROR BridgeEA: rejecting   - stopLoss does not make sense vs current price
+BridgeEA.mq5:2627 ERROR BridgeEA: rejecting   - no tick data for 
+BridgeEA.mq5:2617 ERROR BridgeEA: rejecting   - unknown symbol 
+BridgeEA.mq5:2611 ERROR BridgeEA: rejecting   - AutoTrading disabled
+BridgeEA.mq5:2593 ERROR BridgeEA: rejecting   - missing/invalid Stop Loss
+BridgeEA.mq5:2585 ERROR BridgeEA: rejecting   - invalid side ' '
+BridgeEA.mq5:2579 ERROR BridgeEA: rejecting   - missing required field(s)
+BridgeEA.mq5:2573 ERROR BridgeEA: rejecting   - EMERGENCY_HALT active (equity kill-switch tripped)
+BridgeEA.mq5:2563 ERROR BridgeEA: EXECUTE_ORDER missing orderId, cannot report status, discarding: 
+BridgeEA.mq5:2534 INFO BridgeEA: Auto-Strategy %s ENABLED DISABLED
+BridgeEA.mq5:2508 ERROR BridgeEA: REQUEST_STRUCTURE_ANALYSIS rejected unknown preset '%s'
+BridgeEA.mq5:2501 ERROR BridgeEA: REQUEST_STRUCTURE_ANALYSIS missing preset: 
+BridgeEA.mq5:2494 ERROR BridgeEA: REQUEST_STRUCTURE_ANALYSIS missing symbol: 
+BridgeEA.mq5:2471 INFO BridgeEA: Global Basket Breakeven Trail %s (stepPips %.2f) ENABLED disabled
+BridgeEA.mq5:2454 ERROR BridgeEA: SET_GLOBAL_BREAKEVEN_TRAIL missing enabled flag: 
+BridgeEA.mq5:2440 INFO BridgeEA: Global Basket Breakeven %s ENABLED disabled
+BridgeEA.mq5:2435 ERROR BridgeEA: SET_GLOBAL_BREAKEVEN missing enabled flag: 
+BridgeEA.mq5:2421 ERROR BridgeEA: manual close submit failed for #%d, err=%d
+BridgeEA.mq5:2386 ERROR BridgeEA: CLOSE_POSITION #%d refused - outside the %s basket command scope (magic %d)
+BridgeEA.mq5:2380 WARN BridgeEA: CLOSE_POSITION #%d - position not found (already closed?)
+BridgeEA.mq5:2373 ERROR BridgeEA: CLOSE_POSITION missing/invalid ticket: 
+BridgeEA.mq5:2357 ERROR BridgeEA: REQUEST_STRUCTURE_ANALYSIS missing payload object: 
+BridgeEA.mq5:2338 ERROR BridgeEA: SUBSCRIBE_SYMBOLS missing payload object: 
+BridgeEA.mq5:2308 ERROR BridgeEA: ACTIVATE_DORMANT_GRID missing payload object: 
+BridgeEA.mq5:2298 ERROR BridgeEA: RESET_ZONE missing payload object: 
+BridgeEA.mq5:2288 ERROR BridgeEA: MODIFY_GRID missing payload object: 
+BridgeEA.mq5:2278 ERROR BridgeEA: SET_GRID_RUN_MODE missing payload object: 
+BridgeEA.mq5:2268 ERROR BridgeEA: SET_RUNNER_ISOLATION missing payload object: 
+BridgeEA.mq5:2258 ERROR BridgeEA: SET_TP_LADDER missing payload object: 
+BridgeEA.mq5:2248 ERROR BridgeEA: MODIFY_SL_TP missing payload object: 
+BridgeEA.mq5:2238 ERROR BridgeEA: SET_TIME_EXIT_RULE missing payload object: 
+BridgeEA.mq5:2228 ERROR BridgeEA: SET_EA_CONFIG missing payload object: 
+BridgeEA.mq5:2218 ERROR BridgeEA:   missing payload object: 
+BridgeEA.mq5:2208 ERROR BridgeEA: RESCUE_HEDGE missing payload object: 
+BridgeEA.mq5:2198 ERROR BridgeEA: REDUCE_POSITION missing payload object: 
+BridgeEA.mq5:2188 ERROR BridgeEA: SCALE_OUT missing payload object: 
+BridgeEA.mq5:2178 ERROR BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK missing payload object: 
+BridgeEA.mq5:2168 ERROR BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE missing payload object: 
+BridgeEA.mq5:2158 ERROR BridgeEA: SET_BASKET_EQUITY_TRAIL missing payload object: 
+BridgeEA.mq5:2148 ERROR BridgeEA: SET_BASKET_TARGET missing payload object: 
+BridgeEA.mq5:2118 ERROR BridgeEA: DEPLOY_STRATEGY_Z_VWAP missing payload object: 
+BridgeEA.mq5:2108 ERROR BridgeEA: DEPLOY_STRATEGY_X missing payload object: 
+BridgeEA.mq5:2098 ERROR BridgeEA: SET_GLOBAL_BREAKEVEN_TRAIL missing payload object: 
+BridgeEA.mq5:2088 ERROR BridgeEA: SET_GLOBAL_BREAKEVEN missing payload object: 
+BridgeEA.mq5:2078 ERROR BridgeEA: CLOSE_POSITION missing payload object: 
+BridgeEA.mq5:2056 ERROR BridgeEA: EXECUTE_ORDER missing payload object: 
+BridgeEA.mq5:2043 INFO BridgeEA: discarding message with no type: 
+BridgeEA.mq5:2008 WARN BridgeEA: Watchdog - %s (auto-cancel disabled)
+BridgeEA.mq5:2004 WARN BridgeEA: Watchdog - %s, cancelling %d pending order(s)
+BridgeEA.mq5:1925 INFO BridgeEA: terminal login changed (%d -> %d) - reconnecting to re-register with the bridge
+BridgeEA.mq5:1887 INFO BridgeEA: connected to vps_bridge at %s:%d
+BridgeEA.mq5:1880 ERROR BridgeEA: SocketConnect to %s:%d failed, err=%d (check vps_bridge is running and 127.0.0.1 is in All
+BridgeEA.mq5:1875 ERROR BridgeEA: SocketCreate failed, err=%d
+BridgeEA.mq5:1856 DEBUG BridgeEA[Tester]: synthesizing EXECUTE_ORDER %s %s at bar #%d (%s)
+BridgeEA.mq5:1634 ERROR BridgeEA: broker rejected %s (%s) - retcode=%d comment=%s
+BridgeEA.mq5:1629 ERROR BridgeEA: broker rejected an unresolvable request, magic=%I64d retcode=%d comment=%s
+BridgeEA.mq5:1589 ERROR BridgeEA: EMERGENCY HALT - equity %.2f fell below the %.1f%% floor %.2f (peak %.2f). Cancelled %d pe
+BridgeEA.mq5:1539 ERROR BridgeEA: EMERGENCY HALT still exposed - retrying flatten of %d pending order(s) and %d position(s)
+BridgeEA.mq5:1398 ERROR BridgeEA: kill-switch FROZE #%I64u with a %.2f %s %s hedge, stop %s BUY SELL
+BridgeEA.mq5:1393 ERROR BridgeEA: kill-switch hedge submit FAILED for #%I64u, err=%d retcode=%d
+BridgeEA.mq5:1369 ERROR BridgeEA: kill-switch hedge not opened for #%I64u: needs %.2f margin against %.2f free
+BridgeEA.mq5:1360 ERROR BridgeEA: kill-switch hedge not opened for #%I64u: stop is inside the broker's minimum stop distance
+BridgeEA.mq5:1352 ERROR BridgeEA: kill-switch hedge not opened for #%I64u: computed stop %s is not valid against entry %s
+BridgeEA.mq5:1341 ERROR BridgeEA: kill-switch hedge not opened for #%I64u: %.2f lots is below the broker minimum %.2f for %s
+BridgeEA.mq5:1333 ERROR BridgeEA: kill-switch hedge not opened for #%I64u: no tick data for %s
+BridgeEA.mq5:1029 INFO BridgeEA: Strategy Tester detected - live bridge connection skipped. InpTesterAutoTrade=%s true (syn
+BridgeEA.mq5:981 WARN BridgeEA: InpGlobalBETrailStepPips %.2f clamped to %.2f
+BridgeEA.mq5:971 WARN BridgeEA: InpGlobalBEThresholdMoney %.2f clamped to %.2f
+BridgeEA.mq5:962 INFO BridgeEA: Basket Command Scope = %s - basket commands will act on positions this EA did not open
+BridgeEA.mq5:958 WARN BridgeEA: InpManageForeignPositions ignored - it requires InpManageManualPositions to be on as well
+BridgeEA.mq5:944 INFO BridgeEA: equity kill-switch ceiling set to %.2f%% of peak equity.
+BridgeEA.mq5:942 WARN BridgeEA: equity kill-switch DISABLED (ceiling set to 0) -- no autonomous drawdown protection is act
+BridgeEA.mq5:939 WARN BridgeEA: WARNING - drawdown ceiling %.2f%% is outside the allowed 0-or-%.0f-%.0f%% range; enforcing
+BridgeEA.mq5:899 ERROR BridgeEA: WARNING - account margin mode is %s, not HEDGING; independent per-tranche SL/TP requires a
+BridgeEA.mq5:892 ERROR BridgeEA: WARNING - Algo trading is disabled. Enable AutoTrading before EXECUTE_ORDER can be process
+BridgeEA.mq5:699 INFO BridgeEA: Chandelier trail DISARMED for deploy %s - open legs keep the stop they already have
+BridgeEA.mq5:669 INFO BridgeEA: Chandelier trail armed for deploy %s (ATR(%d) x %.2f on %s)
+ControlPanel.mqh:111 INFO BridgeEA: Control Panel - wrote bridge control command '%s' (requestId=%s)
+ControlPanel.mqh:106 ERROR BridgeEA: WARNING - Control Panel could not open %s for writing (error %d)
+MarketRegimeAnalyzer.mqh:282 DEBUG BridgeEA: Market Regime -> %s %s (ADX %.2f, ATR %.5f, SMA slope %.1f pips)
+MarketRegimeAnalyzer.mqh:142 ERROR MarketRegimeAnalyzer: indicator handle creation failed for %s, err=%d
+MtfStructureAnalyzer.mqh:1382 DEBUG BridgeEA: MTF Structure %s [%s %s/%s/%s] -> %s / %s / %s, %d POI(s), Asian %s (%d bars), offset %+d 
+MtfStructureAnalyzer.mqh:975 ERROR MtfStructureAnalyzer: iRSI handle creation failed for %s %s period %d, err=%d
+MtfStructureAnalyzer.mqh:910 ERROR MtfStructureAnalyzer: iMA handle creation failed for %s %s period %d, err=%d
+MtfStructureAnalyzer.mqh:827 DEBUG BridgeEA: MTF Structure waiting on %s %s history (copied %d, err=%d) -- will retry
+MtfStructureAnalyzer.mqh:795 ERROR MtfStructureAnalyzer: iATR handle creation failed for %s %s, err=%d
+MtfStructureAnalyzer.mqh:640 DEBUG BridgeEA: MTF Structure re-run for %s preset %s produced no reading (history may still be downloadin
+MtfStructureAnalyzer.mqh:632 DEBUG BridgeEA: MTF Structure re-run throttled (%d s since last, minimum %d s)
+MtfStructureAnalyzer.mqh:618 ERROR BridgeEA: MTF Structure re-run rejected -- unknown symbol %s
+MtfStructureAnalyzer.mqh:611 DEBUG BridgeEA: MTF Structure re-run ignored -- engine disabled or not initialized
+MtfStructureAnalyzer.mqh:510 DEBUG BridgeEA: MTF Structure engine armed for %s (default preset %s, server/GMT offset %+d min)
+ProfitCycle.mqh:1174 DEBUG BridgeEA: STOP_PROFIT_CYCLE #%I64u - no cycle is running on that position
+ProfitCycle.mqh:1148 INFO BridgeEA: profit cycle %s STARTED on #%I64u (%s %s %.2f lots, floating loss %.2f) - reinvesting %.0f
+ProfitCycle.mqh:1145 DEBUG BridgeEA: profit cycle %s - no M5 ADX/ATR for %s yet; it will not open scalps until there is
+ProfitCycle.mqh:1046 WARN BridgeEA: START_PROFIT_CYCLE #%I64u refused: %s
+ProfitCycle.mqh:904 INFO BridgeEA: profit cycle %s - stopping: %s
+ProfitCycle.mqh:784 INFO BridgeEA: profit cycle %s - stopping: %s
+ProfitCycle.mqh:746 INFO BridgeEA: profit cycle %s ended (%s) - shaved %.2f of %.2f lots off #%I64u, realizing %.2f; scalps %
+ProfitCycle.mqh:695 ERROR BridgeEA: profit cycle %s - scalp submit FAILED, err=%d retcode=%d
+ProfitCycle.mqh:669 WARN BridgeEA: profit cycle %s - refusing a scalp whose stop lands on the wrong side of entry
+ProfitCycle.mqh:658 DEBUG BridgeEA: profit cycle %s - %s
+ProfitCycle.mqh:630 INFO BridgeEA: profit cycle %s - scalp banked %.2f, %.0f%% of it (%.2f incl. buffer) shaves %.2f lots off
+ProfitCycle.mqh:606 DEBUG BridgeEA: profit cycle %s - %.2f buys %.4f lots of #%I64u, under the %.2f minimum; buffering (buffer
+ProfitCycle.mqh:587 DEBUG BridgeEA: profit cycle %s - %.2f available covers the last %.2f lots of #%I64u; closing the remainde
+ProfitCycle.mqh:569 DEBUG BridgeEA: profit cycle %s - #%I64u is not losing right now; buffering %.2f
+ProfitCycle.mqh:358 ERROR BridgeEA: Profit Cycle - indicator handle creation failed for %s, err=%d
+ProfitCycle.mqh:177 WARN BridgeEA: InpProfitCycleTpAtrMult %d is outside [%d, %d]; enforcing %d.
+ProfitCycle.mqh:174 WARN BridgeEA: InpProfitCycleMaxCycles %d is outside [%d, %d]; enforcing %d.
+ProfitCycle.mqh:171 WARN BridgeEA: InpProfitCycleMaxConcurrent %d is outside [%d, %d]; enforcing %d.
+ProfitCycle.mqh:168 WARN BridgeEA: InpProfitCycleMaxScalpLoss %.2f is outside [%.2f, %.2f]; enforcing %.2f.
+ProfitCycle.mqh:165 WARN BridgeEA: InpProfitCycleScalpVolume %.2f is outside [%.2f, %.2f]; enforcing %.2f.
+ProfitCycle.mqh:162 WARN BridgeEA: InpProfitCycleAtrGridMult %.2f is outside [%.2f, %.2f]; enforcing %.2f.
+ProfitCycle.mqh:159 WARN BridgeEA: InpProfitCycleAdxMax %.2f is outside [%.2f, %.2f]; enforcing %.2f.
+ProfitCycle.mqh:156 WARN BridgeEA: InpProfitCycleReinvestRatio %.4f is outside [%.2f, %.2f]; enforcing %.4f.
+RescueHedge.mqh:2941 WARN BridgeEA: rescue %s RELEASED on #%I64u - no longer managed. %s The hedge is STILL OPEN and no longer
+RescueHedge.mqh:2915 INFO BridgeEA: rescue %s ARMED on #%I64u (%s %s %.2f lots, floating %.2f) - hedge %.0f%%, target %.2f, %s
+RescueHedge.mqh:2788 ERROR BridgeEA: RESCUE_HEDGE rejected - missing/invalid ticket: 
+RescueHedge.mqh:2781 ERROR BridgeEA: RESCUE_HEDGE rejected - missing mode: 
+RescueHedge.mqh:2773 INFO BridgeEA: EA_CONFIG snapshot restored - matches Inputs-seeded defaults, nothing overridden
+RescueHedge.mqh:2766 WARN BridgeEA: WARNING - EA_CONFIG snapshot restored %d override(s) that MT5's Inputs dialog does NOT ref
+RescueHedge.mqh:2651 WARN BridgeEA: WARNING - EA_CONFIG snapshot %s has no readable group; running with Inputs-seeded defaults
+RescueHedge.mqh:2639 WARN BridgeEA: WARNING - EA_CONFIG snapshot %s is empty or unreadable; running with Inputs-seeded default
+RescueHedge.mqh:2632 INFO BridgeEA: no EA_CONFIG snapshot found - running with Inputs-seeded defaults
+RescueHedge.mqh:2579 ERROR BridgeEA: WARNING - could not open %s for writing EA_CONFIG state (error %d)
+RescueHedge.mqh:2512 INFO BridgeEA: SET_EA_CONFIG applied - concurrent %d, ratio %.2f, slFallback %.2f, harvest %.2f,  rehedge
+RescueHedge.mqh:2389 INFO BridgeEA: SET_EA_CONFIG applied - globalBreakeven.thresholdMoney %.2f (enabled %s) true false
+RescueHedge.mqh:2366 INFO BridgeEA: SET_EA_CONFIG applied - basketScope %s (includeManual %s, includeForeign %s) true false tr
+RescueHedge.mqh:2335 INFO BridgeEA: SET_EA_CONFIG applied - gridBreakeven.enabled %s, triggerPoints %.2f, triggerMoney %.2f tr
+RescueHedge.mqh:2302 INFO BridgeEA: SET_EA_CONFIG applied - killSwitch.maxDrawdownPercent %.2f, preferHedgeOnTrip %s true fals
+RescueHedge.mqh:2267 ERROR BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch, gridBreakeven, basketScope or globalBreake
+RescueHedge.mqh:1969 ERROR BridgeEA: RESCUE_HEDGE refused for #%I64u - %s
+RescueHedge.mqh:1925 WARN BridgeEA: rescue %s - the host #%I64u was closed outside this EA; flattening the hedge immediately
+RescueHedge.mqh:1867 INFO BridgeEA: rescue %s - banked %.2f from the hedge (total banked %.2f of which %.2f is cost, net now %
+RescueHedge.mqh:1862 INFO BridgeEA: rescue %s - %.0f%% of the %.2f banked (%.2f) goes to retiring host volume; buffer now %.2f
+RescueHedge.mqh:1815 ERROR BridgeEA: rescue %s - hedge #%I64u is open; the pair is frozen at %.2f
+RescueHedge.mqh:1797 INFO BridgeEA: rescue %s - hedge #%I64u filled after the close began; closing it straight away
+RescueHedge.mqh:1738 INFO BridgeEA: rescue %s - adopted hedge #%I64u found on the terminal (fill confirmation was missed)
+RescueHedge.mqh:1696 ERROR BridgeEA: rescue %s - no fill confirmation after %dms (%d/%d failed submits)
+RescueHedge.mqh:1669 ERROR BridgeEA: rescue %s - GIVING UP on the flatten after %ds; hedge %s, host %s. Close whatever is left 
+RescueHedge.mqh:1647 WARN BridgeEA: rescue %s - no settlement for the %.2f lot shave after %dms; releasing the reservation and
+RescueHedge.mqh:1549 INFO BridgeEA: rescue %s - hedge gave back %.1f%% of its %.2f peak but is at %.2f, under the %.2f floor; 
+RescueHedge.mqh:1528 INFO BridgeEA: rescue %s - hedge cleared the %.2f harvest floor (peak %.2f); a %.1f%% give-back now banks
+RescueHedge.mqh:1466 WARN BridgeEA: rescue %s - host #%I64u is no longer the position that was adopted (side or symbol changed
+RescueHedge.mqh:1455 WARN BridgeEA: rescue %s - host #%I64u is gone; flattening the hedge so it is not left running alone
+RescueHedge.mqh:1411 INFO BridgeEA: rescue %s ENDED (%s) - %s %.2f against a starting %.2f, over %d cycle(s) and %d hedge(s) c
+RescueHedge.mqh:1395 INFO BridgeEA: rescue %s - closing on %s: banked %.2f, host floating %.2f, hedge floating %.2f, net %.2f 
+RescueHedge.mqh:1358 INFO BridgeEA: rescue %s - %.2f banked retires %.2f of #%I64u's %.2f lots (floating loss %.2f), realizing
+RescueHedge.mqh:1334 INFO BridgeEA: rescue %s - %.2f banked buys %.4f lots of #%I64u, under the %.2f minimum; holding it (buff
+RescueHedge.mqh:1309 INFO BridgeEA: rescue %s - %.2f banked covers the last %.2f lots of #%I64u; retiring the remainder
+RescueHedge.mqh:1246 WARN BridgeEA: rescue %s - REFUSED to shave %.2f lots off host #%I64u, which holds %.2f
+RescueHedge.mqh:1238 WARN BridgeEA: rescue %s - REFUSED to shave host #%I64u: a hedge is live or in flight, and shrinking the 
+RescueHedge.mqh:1231 WARN BridgeEA: rescue %s - REFUSED to shave host #%I64u: the rescue is %s, and the host is only ever shav
+RescueHedge.mqh:1225 WARN BridgeEA: rescue %s - REFUSED to shave host #%I64u: deleveraging is not enabled for this rescue
+RescueHedge.mqh:1181 WARN BridgeEA: rescue %s - REFUSED to close host #%I64u: the rescue is not in its closing phase
+RescueHedge.mqh:1175 WARN BridgeEA: rescue %s - REFUSED to close #%I64u: it is not this rescue's adopted host (#%I64u)
+RescueHedge.mqh:1147 INFO BridgeEA: rescue %s - host shrank to %.2f but the hedge is %.2f; trimming %.1f%% off the hedge so th
+RescueHedge.mqh:1123 INFO BridgeEA: rescue %s - harvesting the hedge: %.2f floating, down from a %.2f peak (give-back %.1f%%, 
+RescueHedge.mqh:1096 INFO BridgeEA: rescue %s - hedging %.2f %s %s against #%I64u, stop %s (host floating %.2f) BUY SELL
+RescueHedge.mqh:1080 ERROR BridgeEA: rescue %s - hedge submit FAILED, err=%d retcode=%d (%d/%d)
+RescueHedge.mqh:1047 ERROR BridgeEA: rescue %s - hedge not opened: %s
+RescueHedge.mqh:1036 ERROR BridgeEA: rescue %s - hedge not opened: %s
+RescueHedge.mqh:1029 ERROR BridgeEA: rescue %s - hedge not opened: %.2f lots is below the broker minimum %.2f for %s, and round
+RescueHedge.mqh:1009 ERROR BridgeEA: rescue %s - hedge not opened: no tick data for %s
+RescueHedge.mqh:997 ERROR BridgeEA: rescue %s - hedge not opened: %s
+RescueHedge.mqh:713 INFO BridgeEA: rescue SL fallback on %s -> %s (%.1f%% of price = %s, %.1fx spread = %s; %s won) percent s
+RescueHedge.mqh:707 INFO BridgeEA: rescue SL fallback on %s could read neither price nor spread; using the flat %.2f
+RescueHedge.mqh:392 WARN BridgeEA: InpRescueMaxLossMoney %.2f is outside [%.2f, %.2f]; enforcing %.2f.
+RescueHedge.mqh:389 WARN BridgeEA: InpRescueMaxHedgesCeiling %d is outside [%d, %d]; enforcing %d.
+RescueHedge.mqh:386 WARN BridgeEA: InpRescueMaxCyclesCeiling %d is outside [%d, %d]; enforcing %d.
+RescueHedge.mqh:383 WARN BridgeEA: InpRescueRehedgeUsd %.2f is outside [%.2f, %.2f]; enforcing %.2f.
+RescueHedge.mqh:380 WARN BridgeEA: InpRescueDeleverageReinvestPct %.2f is outside [%.2f, %.2f]; enforcing %.2f.
+RescueHedge.mqh:377 WARN BridgeEA: InpRescueHarvestGiveBackPct %.2f is outside [%.2f, %.2f]; enforcing %.2f.
+RescueHedge.mqh:374 WARN BridgeEA: InpRescueDefaultHarvest %.2f is outside [%.2f, %.2f]; enforcing %.2f.
+RescueHedge.mqh:371 WARN BridgeEA: InpRescueDefaultHedgeSlDistance %.2f is outside [%.2f, %.2f]; enforcing %.2f.
+RescueHedge.mqh:368 WARN BridgeEA: InpRescueDefaultHedgeRatio %.4f is outside [%.2f, %.2f]; enforcing %.4f.
+RescueHedge.mqh:365 WARN BridgeEA: InpRescueMaxConcurrent %d is outside [%d, %d]; enforcing %d.
+StrategyXGrid.mqh:3807 DEBUG BridgeEA: grid %d (%s) give-back lock held back by the arm-level floor - profit %.2f is under the %.
+StrategyXGrid.mqh:3768 DEBUG BridgeEA: grid %d (%s) emptied without a cycle close - profit cycle disarmed, no recycle
+StrategyXGrid.mqh:3583 INFO BridgeEA: grid %d (%s) re-armed for cycle %d - range [%s, %s], SL %s, target %.2f
+StrategyXGrid.mqh:3514 INFO BridgeEA: grid %d (%s) closing cycle on %s - profit %.2f (peak %.2f), %d leg(s) and %d pending(s) or
+StrategyXGrid.mqh:3441 INFO BridgeEA: grid %d (%s) cycle %d/%d closed on %s - profit %.2f (peak %.2f), %d cycle(s) remaining
+StrategyXGrid.mqh:3294 ERROR BridgeEA: grid %d cancel-pending submit failed for #%I64u, err=%d
+StrategyXGrid.mqh:3207 INFO BridgeEA: Runner Isolation harvested leg %I64u of grid %d (floating P&L/lot %.2f, best %d leg(s) pro
+StrategyXGrid.mqh:3170 INFO BridgeEA: Runner Isolation auto-disarmed for grid %d (%s) - no open legs left
+StrategyXGrid.mqh:3032 ERROR BridgeEA: MODIFY_GRID resize FAILED to re-place grid %d level %d - the leg is now MISSING from the l
+StrategyXGrid.mqh:3026 INFO BridgeEA: MODIFY_GRID resized grid %d level %d to %s lots
+StrategyXGrid.mqh:3014 ERROR BridgeEA: MODIFY_GRID resize for grid %d level %d dropped - no tick data for %s; the leg is now MISS
+StrategyXGrid.mqh:3006 INFO BridgeEA: MODIFY_GRID resize for grid %d level %d dropped - no tracked level state
+StrategyXGrid.mqh:2998 INFO BridgeEA: MODIFY_GRID resize for grid %d level %d dropped - the cycle began closing
+StrategyXGrid.mqh:2981 WARN BridgeEA: MODIFY_GRID resize for grid %d level %d GIVEN UP - order #%I64u still live after %ds, leg 
+StrategyXGrid.mqh:2908 ERROR BridgeEA: MODIFY_GRID resize cancel failed for #%I64u, err=%d retcode=%d
+StrategyXGrid.mqh:2895 WARN BridgeEA: MODIFY_GRID resize skipped - grid %d level %d has no resting order (filled or exhausted)
+StrategyXGrid.mqh:2883 WARN BridgeEA: MODIFY_GRID resize skipped - level %d volume %s is below the broker minimum
+StrategyXGrid.mqh:2873 WARN BridgeEA: MODIFY_GRID resize skipped - level %d is outside grid %d's %d level(s)
+StrategyXGrid.mqh:2863 ERROR BridgeEA: MODIFY_GRID legVolumes entry missing level/volume: 
+StrategyXGrid.mqh:2820 ERROR BridgeEA: MODIFY_GRID re-price submit failed for #%I64u, err=%d retcode=%d
+StrategyXGrid.mqh:2803 DEBUG BridgeEA: MODIFY_GRID re-price - order #%I64u not selectable, err=%d
+StrategyXGrid.mqh:2791 WARN BridgeEA: MODIFY_GRID re-price skipped - grid %d level %d has already filled
+StrategyXGrid.mqh:2768 WARN BridgeEA: MODIFY_GRID re-price skipped - grid %d level %d is not tracked
+StrategyXGrid.mqh:2760 WARN BridgeEA: MODIFY_GRID re-price skipped - level %d price %s is across the market (a %s LIMIT must res
+StrategyXGrid.mqh:2754 WARN BridgeEA: MODIFY_GRID re-price skipped - level %d price %s is not on the entry side of the outer sto
+StrategyXGrid.mqh:2748 WARN BridgeEA: MODIFY_GRID re-price skipped - level %d price must be positive
+StrategyXGrid.mqh:2741 WARN BridgeEA: MODIFY_GRID re-price skipped - level %d is outside grid %d's %d level(s)
+StrategyXGrid.mqh:2735 ERROR BridgeEA: MODIFY_GRID legPrices entry missing level/price: 
+StrategyXGrid.mqh:2720 WARN BridgeEA: MODIFY_GRID legPrices skipped - no tick data for %s
+StrategyXGrid.mqh:2713 WARN BridgeEA: MODIFY_GRID legPrices skipped - grid %d is DORMANT (no legs placed yet)
+StrategyXGrid.mqh:2669 INFO BridgeEA: MODIFY_GRID applied to grid %d (%s) - %d pending, %d open leg(s), %d resize(s) queued, %d 
+StrategyXGrid.mqh:2617 INFO BridgeEA: MODIFY_GRID applied to DORMANT grid %d (%s) - stored ladder updated, takes effect on activ
+StrategyXGrid.mqh:2541 ERROR BridgeEA: MODIFY_GRID rejected - take profit prices must be zero (clear) or a positive price
+StrategyXGrid.mqh:2523 ERROR BridgeEA: MODIFY_GRID rejected - outerSL %s must be above the entire SELL ladder (highest leg %s)
+StrategyXGrid.mqh:2517 ERROR BridgeEA: MODIFY_GRID rejected - outerSL %s must be below the entire BUY ladder (lowest leg %s)
+StrategyXGrid.mqh:2502 ERROR BridgeEA: MODIFY_GRID rejected - outerSL must be positive (a grid's stop cannot be cleared)
+StrategyXGrid.mqh:2487 ERROR BridgeEA: MODIFY_GRID rejected - grid   is closing its cycle
+StrategyXGrid.mqh:2472 ERROR BridgeEA: MODIFY_GRID rejected - equity kill-switch is latched
+StrategyXGrid.mqh:2466 ERROR BridgeEA: MODIFY_GRID rejected - no grid deploy known for orderId 
+StrategyXGrid.mqh:2455 ERROR BridgeEA: MODIFY_GRID missing orderId (the grid's deployId): 
+StrategyXGrid.mqh:2422 INFO BridgeEA: grid %d (%s) run mode set - give-back lock %s, Chandelier trail %s ACTIVE SUSPENDED (runni
+StrategyXGrid.mqh:2405 ERROR BridgeEA: SET_GRID_RUN_MODE rejected - no grid deploy known for orderId 
+StrategyXGrid.mqh:2399 ERROR BridgeEA: SET_GRID_RUN_MODE missing trailingStop flag: 
+StrategyXGrid.mqh:2393 ERROR BridgeEA: SET_GRID_RUN_MODE missing giveBackEnabled flag: 
+StrategyXGrid.mqh:2387 ERROR BridgeEA: SET_GRID_RUN_MODE missing orderId (the grid's deployId): 
+StrategyXGrid.mqh:2355 INFO BridgeEA: Runner Isolation %s for grid %d (%s) ENABLED disabled
+StrategyXGrid.mqh:2351 ERROR BridgeEA: SET_RUNNER_ISOLATION rejected - no grid deploy known for orderId 
+StrategyXGrid.mqh:2345 ERROR BridgeEA: SET_RUNNER_ISOLATION missing orderId (the grid's deployId): 
+StrategyXGrid.mqh:2339 ERROR BridgeEA: SET_RUNNER_ISOLATION missing enabled flag: 
+StrategyXGrid.mqh:2272 INFO BridgeEA: grid %d TP1 hit - breakeven applied to winning legs, closing %d of %d remaining leg(s) (wo
+StrategyXGrid.mqh:2228 INFO BridgeEA: grid %d TP1 hit - no remaining legs to breakeven/partial-close
+StrategyXGrid.mqh:2100 INFO BridgeEA: RESET_ZONE - reset and re-armed %d exhausted level(s) for grid %d (%s)%s  [level %d only] 
+StrategyXGrid.mqh:2098 WARN BridgeEA: RESET_ZONE - grid %d (%s) level %d was not exhausted, nothing to reset
+StrategyXGrid.mqh:2066 ERROR BridgeEA: RESET_ZONE rejected - no grid deploy known for orderId 
+StrategyXGrid.mqh:2060 ERROR BridgeEA: RESET_ZONE missing orderId (the grid's deployId): 
+StrategyXGrid.mqh:2041 INFO BridgeEA: ACTIVATE_DORMANT_GRID - trader override, activating dormant grid %s early (range [%s, %s],
+StrategyXGrid.mqh:2037 ERROR BridgeEA: ACTIVATE_DORMANT_GRID rejected - no tick data for 
+StrategyXGrid.mqh:2030 WARN BridgeEA: ACTIVATE_DORMANT_GRID ignored - grid   is not dormant (already active)
+StrategyXGrid.mqh:2023 ERROR BridgeEA: ACTIVATE_DORMANT_GRID rejected - no grid deploy known for orderId 
+StrategyXGrid.mqh:2017 ERROR BridgeEA: ACTIVATE_DORMANT_GRID missing orderId (the grid's deployId): 
+StrategyXGrid.mqh:1993 INFO BridgeEA: grid %d level %d re-armed (win %d/%d) after a TP fill
+StrategyXGrid.mqh:1984 INFO BridgeEA: grid %d level %d ZONE EXHAUSTED after %d win(s) - no further pending orders here until a n
+StrategyXGrid.mqh:1957 WARN BridgeEA: grid %d level %d re-arm skipped - no tick data for %s
+StrategyXGrid.mqh:1902 DEBUG BridgeEA: grid %s trigger reached but trend still active (ADX %.2f)
+StrategyXGrid.mqh:1825 INFO BridgeEA: grid %d (%s) activated - price reached the dormant range and ADX dropped below %.1f
+StrategyXGrid.mqh:1794 INFO BridgeEA: grid-state restored - %d deploy(s) recovered, %d stale entr%s dropped, gridSeq resumed at 
+StrategyXGrid.mqh:1789 ERROR BridgeEA: WARNING - live grid-magic position/order found for gridId %d with no matching persisted de
+StrategyXGrid.mqh:1747 WARN BridgeEA: WARNING - grid-state snapshot %s has no readable 'deploys' array; starting with an empty g
+StrategyXGrid.mqh:1740 WARN BridgeEA: WARNING - grid-state snapshot %s is empty or unreadable; starting with an empty grid regis
+StrategyXGrid.mqh:1733 INFO BridgeEA: no grid-state snapshot found - starting with an empty grid registry
+StrategyXGrid.mqh:1545 ERROR BridgeEA: WARNING - could not open %s for writing grid state (error %d)
+StrategyXGrid.mqh:1285 INFO BridgeEA: Grid Breakeven Lock moved leg %I64u to its breakeven %s (%.1f points / %.2f in profit)
+StrategyXGrid.mqh:1196 WARN BridgeEA: WARNING - Grid Breakeven Lock is enabled but both triggers are 0, so no leg will ever be m
+StrategyXGrid.mqh:1190 WARN BridgeEA: InpGridBETriggerMoney %.2f is outside [%.2f, %.2f]; enforcing %.2f.
+StrategyXGrid.mqh:1187 WARN BridgeEA: InpGridBETriggerPoints %.2f is outside [%.2f, %.2f]; enforcing %.2f.
+StrategyXGrid.mqh:1084 INFO BridgeEA: Auto-Strategy disabled - cleared %d in-flight staggered execution queue(s)
+StrategyXGrid.mqh:1049 WARN BridgeEA: staggered execution for grid %d level %d (%s) cancelled - price drifted %.1f pips past Sli
+StrategyXGrid.mqh:1004 ERROR BridgeEA: staggered slice submit failed for grid %d level %d (%s), err=%d
+StrategyXGrid.mqh:960 DEBUG BridgeEA: grid %d level %d staggered entry queued - %d more slice(s) of %s lots every %ds
+StrategyXGrid.mqh:902 ERROR BridgeEA: grid level %d submit failed for %s, err=%d
+StrategyXGrid.mqh:854 ERROR BridgeEA: grid deploy   placed zero levels (all below broker minimum lot)
+StrategyXGrid.mqh:852 ERROR BridgeEA: grid deploy   placed zero levels (risk budget exhausted before any level fit)
+StrategyXGrid.mqh:846 WARN BridgeEA: grid deploy %s risk-budget cutoff - placed %d of %d level(s), skipped %d that would have e
+StrategyXGrid.mqh:746 INFO BridgeEA: grid deploy %s registered as DORMANT/PENDING - range [%s, %s] is clear of price, waiting f
+StrategyXGrid.mqh:723 INFO BridgeEA: grid deploy %s re-anchored by %s onto the live %s (width and SL offset unchanged) ask bid
+StrategyXGrid.mqh:713 ERROR BridgeEA: rejecting grid deploy   - autoRecenter would move outerSL to/below zero
+StrategyXGrid.mqh:682 ERROR BridgeEA: rejecting grid deploy   - no tick data for 
+StrategyXGrid.mqh:674 ERROR BridgeEA: rejecting grid deploy   - unknown symbol 
+StrategyXGrid.mqh:668 ERROR BridgeEA: rejecting grid deploy   - AutoTrading disabled
+StrategyXGrid.mqh:660 ERROR BridgeEA: rejecting grid deploy %s - tp%d must be below every entry in its bucket for a SELL grid
+StrategyXGrid.mqh:654 ERROR BridgeEA: rejecting grid deploy %s - tp%d must be above every entry in its bucket for a BUY grid
+StrategyXGrid.mqh:646 ERROR BridgeEA: rejecting grid deploy %s - tp%d must be a positive price
+StrategyXGrid.mqh:628 ERROR BridgeEA: rejecting grid deploy   - outerSL must be above the entire range for a SELL grid
+StrategyXGrid.mqh:622 ERROR BridgeEA: rejecting grid deploy   - outerSL must be below the entire range for a BUY grid
+StrategyXGrid.mqh:605 ERROR BridgeEA: rejecting grid deploy   - gridTrailGiveBackPercent must be between 0 and 100 exclusive
+StrategyXGrid.mqh:593 ERROR BridgeEA: rejecting grid deploy   - invalid totalRiskPercent
+StrategyXGrid.mqh:587 ERROR BridgeEA: rejecting grid deploy   - missing/invalid Outer SL
+StrategyXGrid.mqh:580 ERROR BridgeEA: rejecting grid deploy   - rangeStart/rangeEnd identical
+StrategyXGrid.mqh:574 ERROR BridgeEA: rejecting grid deploy   - gridLevels must be between 2 and 
+StrategyXGrid.mqh:566 ERROR BridgeEA: rejecting grid deploy   - invalid direction ' '
+StrategyXGrid.mqh:560 ERROR BridgeEA: rejecting grid deploy   - missing required field(s)
+StrategyXGrid.mqh:554 ERROR BridgeEA: rejecting grid deploy   - EMERGENCY_HALT active (equity kill-switch tripped)
+StrategyXGrid.mqh:546 ERROR BridgeEA: DEPLOY_STRATEGY_X missing deployId, cannot report status, discarding: 
+StrategyZ_VWAP.mqh:402 INFO BridgeEA: Z-VWAP time-based exit on %s (deploy %s) - %d candle(s) open without hitting TP
+StrategyZ_VWAP.mqh:382 INFO BridgeEA: Z-VWAP %s signal on %s (deploy %s) - entry %.5f, SL %.5f, TP(VWAP) %.5f BUY SELL
+StrategyZ_VWAP.mqh:376 ERROR BridgeEA: Z-VWAP entry submit failed for %s (deploy %s), err=%d
+StrategyZ_VWAP.mqh:351 WARN BridgeEA: Z-VWAP signal on %s (deploy %s) skipped - computed lot size below broker minimum
+StrategyZ_VWAP.mqh:186 INFO BridgeEA: Strategy Z VWAP armed for %s (deploy %s) - ATR x%.2f band, time-exit %d candle(s), risk %.
+StrategyZ_VWAP.mqh:167 ERROR BridgeEA: rejecting Z-VWAP deploy   - ATR handle creation failed for 
+StrategyZ_VWAP.mqh:159 ERROR BridgeEA: rejecting Z-VWAP deploy   - unknown symbol 
+StrategyZ_VWAP.mqh:153 ERROR BridgeEA: rejecting Z-VWAP deploy   - AutoTrading disabled
+StrategyZ_VWAP.mqh:141 ERROR BridgeEA: rejecting Z-VWAP deploy   - invalid totalRiskPercent
+StrategyZ_VWAP.mqh:135 ERROR BridgeEA: rejecting Z-VWAP deploy   - missing required field(s)
+StrategyZ_VWAP.mqh:129 ERROR BridgeEA: rejecting Z-VWAP deploy   - EMERGENCY_HALT active (equity kill-switch tripped)
+StrategyZ_VWAP.mqh:122 ERROR BridgeEA: DEPLOY_STRATEGY_Z_VWAP missing deployId, cannot report status, discarding: 

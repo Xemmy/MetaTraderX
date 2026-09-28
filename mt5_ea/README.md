@@ -17,7 +17,7 @@ vps_bridge  <--TCP (127.0.0.1:5555, loopback, newline-JSON)-->  BridgeEA.mq5  <-
 
 Auto-detects your MetaTrader 5 terminal's data folder (asks you to pick if more than one is
 installed) and copies `BridgeEA.mq5` plus every `.mqh` header it `#include`s -- `StrategyXGrid.mqh`,
-`StrategyZ_VWAP.mqh`, `MagicBands.mqh`, `BasketManager.mqh`,
+`StrategyZ_VWAP.mqh`, `Logging.mqh`, `MagicBands.mqh`, `BasketManager.mqh`,
 `RescueHedge.mqh`, `ProfitCycle.mqh`, `MarketRegimeAnalyzer.mqh`, `MtfStructureAnalyzer.mqh` and
 `ControlPanel.mqh` (the compile fails without every one of them sitting alongside `BridgeEA.mq5`) --
 into its `MQL5/Experts/` folder. Pass
@@ -69,7 +69,7 @@ preload.
 ### Manual steps (or what the script above automates)
 
 1. Copy `BridgeEA.mq5` and every `.mqh` file in this directory (`StrategyXGrid.mqh`,
-   `StrategyZ_VWAP.mqh`, `MagicBands.mqh`, `BasketManager.mqh`,
+   `StrategyZ_VWAP.mqh`, `Logging.mqh`, `MagicBands.mqh`, `BasketManager.mqh`,
    `RescueHedge.mqh`, `ProfitCycle.mqh`, `MarketRegimeAnalyzer.mqh`, `MtfStructureAnalyzer.mqh`,
    `ControlPanel.mqh`) into `MQL5/Experts/` in your terminal's data folder, then compile
    **`BridgeEA.mq5`** in MetaEditor (not any `.mqh` file -- see above).
@@ -891,14 +891,17 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   from that distance each of those scalps was also oversized. Set the multiplier to `0` to get the
   old bare pip floor back. The same FX-pip conversion is what bit `InpRescueDefaultHedgeSlDistance`
   earlier (see the Rescue Hedge section).
-- **Production performance mode**: `InpProductionMode` (default `false`) silences the EA's
-  high-frequency diagnostic `Print()`/`PrintFormat()` calls -- failed async submits, SL/TP modify
-  retries (Chandelier trail, FIBL, GlobalBreakevenManager, Runner Isolation), and `MODIFY_SL_TP`
-  confirmations, which fire repeatedly while a mobile chart SL/TP drag is in progress -- via a
-  shared `EALog()` gate, so a fast-moving market or an active drag gesture doesn't pay for log I/O
-  it doesn't need (CLAUDE.md's <10ms tick-loop budget). One-shot startup warnings and order/deploy
-  rejection reasons are left on `Print()`/`PrintFormat()` directly and always show, since they're
-  neither frequent nor safe to lose.
+- **Log level**: `InpLogLevel` (`Logging.mqh`, first in the Inputs dialog) decides what reaches
+  the terminal's Experts tab. The default, **Errors only**, prints just what needs attention: a
+  submit/modify/close that failed, a broker rejection (with its retcode), a command refused for an
+  invalid payload, the equity kill-switch firing, the bridge socket failing, or a configuration
+  that stops the EA trading (AutoTrading off, a netting account). Raise it to *Errors + warnings*
+  (skipped legs, clamped inputs, stale snapshots), *+ info* (lifecycle: connected, deployed, cycle
+  closed, rules armed) or *Everything* (per-order housekeeping and analyzer tracing) while
+  troubleshooting. Every module logs through `LogError`/`LogWarn`/`LogInfo`/`LogDebug`, and
+  `scripts/deskcheck.py` fails the build on a bare `Print()`/`PrintFormat()` anywhere else, so
+  nothing can bypass the switch. Replaces `InpProductionMode`, which logged everything by
+  default.
 - **Broker digit normalization**: `PipSize()` converts a broker's raw `SYMBOL_POINT` into the
   trader-standard pip size (10x point on 3/5-digit brokers -- e.g. Exness-style
   5-digit majors/3-digit JPY pairs -- 1x point on 2/4-digit brokers like FTMO), so "1.0 pip" means

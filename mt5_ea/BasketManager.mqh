@@ -96,10 +96,10 @@
 // IsOurMagic, ClosePositionAsync, ModifySlTpAsync, ModifyPendingOrderStops,
 // ResolveOrderIdForMagic, PipSize, NormalizePrice, NormalizeVolume,
 // GetFillingMode, GetPositionCommission, RecordPendingCloseSubmit,
-// InpSlippagePips, PipsToPoints, EALog
-// (InpProductionMode-gated diagnostic logging -- MODIFY_SL_TP's confirmation
-// logs go through it since a mobile chart SL/TP drag can fire this command
-// rapidly and repeatedly while the user is actively dragging). MQL5 resolves
+// InpSlippagePips, PipsToPoints, and Logging.mqh's LogError/LogWarn/
+// LogInfo/LogDebug (MODIFY_SL_TP's confirmation logs are debug-level, since a
+// mobile chart SL/TP drag can fire this command rapidly and repeatedly while
+// the user is actively dragging). MQL5 resolves
 // calls across the whole compiled module, so declaration order between this
 // file and BridgeEA.mq5 does not matter.
 //
@@ -418,7 +418,7 @@ int CancelAllPendingOrders(bool sweepAllMagics = false)
       if(OrderSendAsync(req, res))
          cancelled++;
       else
-         EALog(StringFormat("BridgeEA: cancel-pending submit failed for #%d, err=%d", ticket, GetLastError()));
+         LogError(StringFormat("BridgeEA: cancel-pending submit failed for #%d, err=%d", ticket, GetLastError()));
    }
    return cancelled;
 }
@@ -474,7 +474,7 @@ void NukeAll()
 {
    int pendingsCancelled = CancelAllPendingOrders();
    int positionsClosed   = CloseAllPositions();
-   PrintFormat("BridgeEA: NUKE_ALL - cancelling %d pending order(s), closing %d position(s)", pendingsCancelled, positionsClosed);
+   LogInfo(StringFormat("BridgeEA: NUKE_ALL - cancelling %d pending order(s), closing %d position(s)", pendingsCancelled, positionsClosed));
 }
 
 // Partially closes `percent` of every open position the Basket Command Scope
@@ -548,7 +548,7 @@ bool ReducePositionByTicket(ulong ticket, double percent, string label, string &
 {
    if(!PositionSelectByTicket(ticket))
    {
-      EALog(StringFormat("BridgeEA: %s #%d - position not found (already closed?)", label, ticket));
+      LogDebug(StringFormat("BridgeEA: %s #%d - position not found (already closed?)", label, ticket));
       outReason = "NOT_FOUND";
       return false;
    }
@@ -561,7 +561,7 @@ bool ReducePositionByTicket(ulong ticket, double percent, string label, string &
    {
       if(minVol <= 0)
       {
-         EALog(StringFormat("BridgeEA: %s #%d - %.1f%% of %.2f lots is un-scalable (broker reports no usable volume minimum for %s), skipping",
+         LogWarn(StringFormat("BridgeEA: %s #%d - %.1f%% of %.2f lots is un-scalable (broker reports no usable volume minimum for %s), skipping",
                              label, ticket, percent, fullVolume, symbol));
          outReason = "BELOW_MINIMUM";
          return false;
@@ -572,13 +572,13 @@ bool ReducePositionByTicket(ulong ticket, double percent, string label, string &
          // symbol (e.g. a position already sitting at SYMBOL_VOLUME_MIN) --
          // per this function's header comment, that is closed in full
          // rather than left as a no-op skip.
-         EALog(StringFormat("BridgeEA: %s #%d - %.1f%% of %.2f lots is at or below the %.2f lot broker minimum for %s, closing in full",
+         LogDebug(StringFormat("BridgeEA: %s #%d - %.1f%% of %.2f lots is at or below the %.2f lot broker minimum for %s, closing in full",
                              label, ticket, percent, fullVolume, minVol, symbol));
          closeVolume = fullVolume;
       }
       else
       {
-         EALog(StringFormat("BridgeEA: %s #%d - %.1f%% of %.2f lots rounds below broker minimum, falling back to closing the %.2f lot minimum",
+         LogWarn(StringFormat("BridgeEA: %s #%d - %.1f%% of %.2f lots rounds below broker minimum, falling back to closing the %.2f lot minimum",
                              label, ticket, percent, fullVolume, minVol));
          closeVolume = minVol;
       }
@@ -616,7 +616,7 @@ bool ReducePositionByVolume(ulong ticket, double lots, string label)
 {
    if(!PositionSelectByTicket(ticket))
    {
-      EALog(StringFormat("BridgeEA: %s #%d - position not found (already closed?)", label, ticket));
+      LogDebug(StringFormat("BridgeEA: %s #%d - position not found (already closed?)", label, ticket));
       return false;
    }
 
@@ -627,7 +627,7 @@ bool ReducePositionByVolume(ulong ticket, double lots, string label)
 
    if(closeVolume <= 0)
    {
-      EALog(StringFormat("BridgeEA: %s #%d - refusing a %.2f lot close", label, ticket, lots));
+      LogWarn(StringFormat("BridgeEA: %s #%d - refusing a %.2f lot close", label, ticket, lots));
       return false;
    }
    if(closeVolume >= fullVolume)
@@ -651,7 +651,7 @@ bool ReducePositionByVolume(ulong ticket, double lots, string label)
    if(OrderSendAsync(req, res))
       return true;
 
-   EALog(StringFormat("BridgeEA: %s submit failed for #%d, err=%d", label, ticket, GetLastError()));
+   LogError(StringFormat("BridgeEA: %s submit failed for #%d, err=%d", label, ticket, GetLastError()));
    return false;
 }
 
@@ -692,7 +692,7 @@ public:
       double profit = ComputeBasketFloatingProfit();
       if(profit >= m_targetMoney)
       {
-         PrintFormat("BridgeEA: Basket Target hit (%.2f >= %.2f) - flattening basket", profit, m_targetMoney);
+         LogInfo(StringFormat("BridgeEA: Basket Target hit (%.2f >= %.2f) - flattening basket", profit, m_targetMoney));
          NukeAll();
          m_enabled = false; // one-shot; re-armed via SET_BASKET_TARGET for the next basket
       }
@@ -740,7 +740,7 @@ public:
          m_peak = profit;
       if(m_peak > 0 && (m_peak - profit) >= m_trailMoney)
       {
-         PrintFormat("BridgeEA: Basket Equity Trail hit (peak %.2f, now %.2f, trail %.2f) - flattening basket", m_peak, profit, m_trailMoney);
+         LogInfo(StringFormat("BridgeEA: Basket Equity Trail hit (peak %.2f, now %.2f, trail %.2f) - flattening basket", m_peak, profit, m_trailMoney));
          NukeAll();
          m_enabled = false; // one-shot; re-armed via SET_BASKET_EQUITY_TRAIL for the next basket
       }
@@ -1025,8 +1025,8 @@ public:
          if(net >= effective)
          {
             int closed = CloseAllPositionsForSymbol(symbol);
-            PrintFormat("BridgeEA: Symbol Breakeven Close %s hit (%.2f >= %.2f effective threshold, buffer %.2f) - closing %d position(s)",
-                        symbol, net, effective, buffer, closed);
+            LogInfo(StringFormat("BridgeEA: Symbol Breakeven Close %s hit (%.2f >= %.2f effective threshold, buffer %.2f) - closing %d position(s)",
+                        symbol, net, effective, buffer, closed));
             m_slots[i].active = false; // one-shot; re-armed via SET_SYMBOL_BREAKEVEN_CLOSE
          }
       }
@@ -1142,8 +1142,8 @@ public:
          {
             int outOfScope = 0;
             int locked = LockAllWinningLegsToBreakeven(outOfScope, symbol);
-            PrintFormat("BridgeEA: Symbol Breakeven Lock %s hit (%.2f >= %.2f) - locked %d leg(s)",
-                        symbol, net, m_slots[i].thresholdMoney, locked);
+            LogInfo(StringFormat("BridgeEA: Symbol Breakeven Lock %s hit (%.2f >= %.2f) - locked %d leg(s)",
+                        symbol, net, m_slots[i].thresholdMoney, locked));
             m_slots[i].locked = true; // latched, NOT disarmed -- re-arm via SET_SYMBOL_BREAKEVEN_LOCK
          }
       }
@@ -1343,10 +1343,10 @@ public:
             // re-crossing the same level every tick while zero legs remain
             // commandable would just spam the log for nothing.
             m_slots[i].levels[j].fired = true;
-            PrintFormat("BridgeEA: TP Ladder %s %s level %d hit at %s - closed %s%% across %d leg(s)",
+            LogInfo(StringFormat("BridgeEA: TP Ladder %s %s level %d hit at %s - closed %s%% across %d leg(s)",
                         symbol, isBuy ? "BUY" : "SELL", j + 1,
                         DoubleToString(level, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)),
-                        DoubleToString(percent, 1), closed);
+                        DoubleToString(percent, 1), closed));
          }
       }
    }
@@ -1365,13 +1365,13 @@ TpLadderManager             g_tpLadder;
 void HandleCancelPendings(const string &payloadJson)
 {
    int n = CancelAllPendingOrders();
-   PrintFormat("BridgeEA: CANCEL_PENDINGS - cancelling %d pending order(s)", n);
+   LogInfo(StringFormat("BridgeEA: CANCEL_PENDINGS - cancelling %d pending order(s)", n));
 }
 
 void HandleCloseAll(const string &payloadJson)
 {
    int n = CloseAllPositions();
-   PrintFormat("BridgeEA: CLOSE_ALL - closing %d position(s)", n);
+   LogInfo(StringFormat("BridgeEA: CLOSE_ALL - closing %d position(s)", n));
 }
 
 void HandleNukeAll(const string &payloadJson)
@@ -1394,8 +1394,8 @@ void HandlePanicBreakeven(const string &payloadJson)
    // far enough into profit" from "every open trade was hand-placed and the
    // Basket Command Scope excluded it", and confusing those two is exactly why
    // this command looked broken on a hand-traded account.
-   PrintFormat("BridgeEA: PANIC_BREAKEVEN (scope=%s) - locked %d position(s) already past their own fee-inclusive breakeven, %d skipped as out of scope",
-               BasketScopeName(), n, outOfScope);
+   LogInfo(StringFormat("BridgeEA: PANIC_BREAKEVEN (scope=%s) - locked %d position(s) already past their own fee-inclusive breakeven, %d skipped as out of scope",
+               BasketScopeName(), n, outOfScope));
 }
 
 // REVERSE_ALL: closes every open position this EA owns and immediately
@@ -1420,12 +1420,12 @@ void HandleReverseAll(const string &payloadJson)
 {
    if(g_emergencyHalt)
    {
-      Print("BridgeEA: REVERSE_ALL rejected - EMERGENCY_HALT active (equity kill-switch tripped)");
+      LogError("BridgeEA: REVERSE_ALL rejected - EMERGENCY_HALT active (equity kill-switch tripped)");
       return;
    }
    if(!MQLInfoInteger(MQL_TRADE_ALLOWED))
    {
-      Print("BridgeEA: REVERSE_ALL rejected - AutoTrading disabled");
+      LogError("BridgeEA: REVERSE_ALL rejected - AutoTrading disabled");
       return;
    }
 
@@ -1440,7 +1440,7 @@ void HandleReverseAll(const string &payloadJson)
          continue;
       if(IsRescueAdoptedTicket(ticket))
       {
-         PrintFormat("BridgeEA: REVERSE_ALL skipping #%d - a rescue is actively managing this position", ticket);
+         LogWarn(StringFormat("BridgeEA: REVERSE_ALL skipping #%d - a rescue is actively managing this position", ticket));
          continue;
       }
 
@@ -1452,28 +1452,28 @@ void HandleReverseAll(const string &payloadJson)
 
       if(curSL <= 0)
       {
-         PrintFormat("BridgeEA: REVERSE_ALL skipping #%d - no Stop Loss to mirror onto the reversed entry", ticket);
+         LogWarn(StringFormat("BridgeEA: REVERSE_ALL skipping #%d - no Stop Loss to mirror onto the reversed entry", ticket));
          continue;
       }
       double slDistance = MathAbs(openPrice - curSL);
 
       if(!ClosePositionAsync(ticket))
       {
-         EALog(StringFormat("BridgeEA: REVERSE_ALL close submit failed for #%d, err=%d", ticket, GetLastError()));
+         LogError(StringFormat("BridgeEA: REVERSE_ALL close submit failed for #%d, err=%d", ticket, GetLastError()));
          continue;
       }
 
       MqlTick tick;
       if(!SymbolInfoTick(symbol, tick))
       {
-         EALog(StringFormat("BridgeEA: REVERSE_ALL - no tick data for %s, skipping re-entry after closing #%d", symbol, ticket));
+         LogWarn(StringFormat("BridgeEA: REVERSE_ALL - no tick data for %s, skipping re-entry after closing #%d", symbol, ticket));
          continue;
       }
 
       double lots = NormalizeVolume(symbol, volume);
       if(lots <= 0)
       {
-         EALog(StringFormat("BridgeEA: REVERSE_ALL - #%d volume %.2f below broker minimum for %s, no re-entry", ticket, volume, symbol));
+         LogWarn(StringFormat("BridgeEA: REVERSE_ALL - #%d volume %.2f below broker minimum for %s, no re-entry", ticket, volume, symbol));
          continue;
       }
 
@@ -1489,7 +1489,7 @@ void HandleReverseAll(const string &payloadJson)
                            "Reversed", "reverse-all", orderId))
          reversed++;
    }
-   PrintFormat("BridgeEA: REVERSE_ALL - reversed %d position(s)", reversed);
+   LogInfo(StringFormat("BridgeEA: REVERSE_ALL - reversed %d position(s)", reversed));
 }
 
 void HandleSetBasketTarget(const string &payloadJson)
@@ -1497,19 +1497,19 @@ void HandleSetBasketTarget(const string &payloadJson)
    bool enabled;
    if(!JsonExtractBool(payloadJson, "enabled", enabled))
    {
-      Print("BridgeEA: SET_BASKET_TARGET missing enabled flag: ", payloadJson);
+      LogError("BridgeEA: SET_BASKET_TARGET missing enabled flag: " + payloadJson);
       return;
    }
    double targetMoney = 0;
    bool hasTarget = JsonExtractNumber(payloadJson, "targetMoney", targetMoney);
    if(enabled && (!hasTarget || targetMoney <= 0))
    {
-      Print("BridgeEA: SET_BASKET_TARGET rejected - enabling requires a positive targetMoney: ", payloadJson);
+      LogError("BridgeEA: SET_BASKET_TARGET rejected - enabling requires a positive targetMoney: " + payloadJson);
       return;
    }
 
    g_basketTarget.SetTarget(enabled, targetMoney);
-   PrintFormat("BridgeEA: Basket Target %s", enabled ? StringFormat("ENABLED at %.2f", targetMoney) : "disabled");
+   LogInfo(StringFormat("BridgeEA: Basket Target %s", enabled ? StringFormat("ENABLED at %.2f", targetMoney) : "disabled"));
 }
 
 void HandleSetBasketEquityTrail(const string &payloadJson)
@@ -1517,19 +1517,19 @@ void HandleSetBasketEquityTrail(const string &payloadJson)
    bool enabled;
    if(!JsonExtractBool(payloadJson, "enabled", enabled))
    {
-      Print("BridgeEA: SET_BASKET_EQUITY_TRAIL missing enabled flag: ", payloadJson);
+      LogError("BridgeEA: SET_BASKET_EQUITY_TRAIL missing enabled flag: " + payloadJson);
       return;
    }
    double trailMoney = 0;
    bool hasTrail = JsonExtractNumber(payloadJson, "trailMoney", trailMoney);
    if(enabled && (!hasTrail || trailMoney <= 0))
    {
-      Print("BridgeEA: SET_BASKET_EQUITY_TRAIL rejected - enabling requires a positive trailMoney: ", payloadJson);
+      LogError("BridgeEA: SET_BASKET_EQUITY_TRAIL rejected - enabling requires a positive trailMoney: " + payloadJson);
       return;
    }
 
    g_basketEquityTrail.SetTrail(enabled, trailMoney);
-   PrintFormat("BridgeEA: Basket Equity Trail %s", enabled ? StringFormat("ENABLED at %.2f", trailMoney) : "disabled");
+   LogInfo(StringFormat("BridgeEA: Basket Equity Trail %s", enabled ? StringFormat("ENABLED at %.2f", trailMoney) : "disabled"));
 }
 
 void HandleScaleOut(const string &payloadJson)
@@ -1537,12 +1537,12 @@ void HandleScaleOut(const string &payloadJson)
    double percent;
    if(!JsonExtractNumber(payloadJson, "percent", percent) || percent <= 0 || percent > 100)
    {
-      Print("BridgeEA: SCALE_OUT rejected - percent must be in (0, 100]: ", payloadJson);
+      LogError("BridgeEA: SCALE_OUT rejected - percent must be in (0, 100]: " + payloadJson);
       return;
    }
    int matched = 0, belowMinimum = 0, submitFailed = 0;
    int submitted = ScaleOutAll(percent, matched, belowMinimum, submitFailed);
-   PrintFormat("BridgeEA: SCALE_OUT %.1f%% - submitted for %d position(s)", percent, submitted);
+   LogInfo(StringFormat("BridgeEA: SCALE_OUT %.1f%% - submitted for %d position(s)", percent, submitted));
 
    // The app's generic ACK ("Scaled out") only means this command reached
    // the terminal -- it fires the same way whether every matched position
@@ -1592,19 +1592,19 @@ void HandleReducePosition(const string &payloadJson)
    double ticketField, percent;
    if(!JsonExtractNumber(payloadJson, "ticket", ticketField) || ticketField <= 0)
    {
-      Print("BridgeEA: REDUCE_POSITION rejected - missing/invalid ticket: ", payloadJson);
+      LogError("BridgeEA: REDUCE_POSITION rejected - missing/invalid ticket: " + payloadJson);
       return;
    }
    if(!JsonExtractNumber(payloadJson, "percent", percent) || percent <= 0 || percent > 100)
    {
-      Print("BridgeEA: REDUCE_POSITION rejected - percent must be in (0, 100]: ", payloadJson);
+      LogError("BridgeEA: REDUCE_POSITION rejected - percent must be in (0, 100]: " + payloadJson);
       return;
    }
 
    ulong ticket = (ulong)ticketField;
    if(!PositionSelectByTicket(ticket))
    {
-      PrintFormat("BridgeEA: REDUCE_POSITION #%I64u refused - no such open position", ticket);
+      LogError(StringFormat("BridgeEA: REDUCE_POSITION #%I64u refused - no such open position", ticket));
       SendReducePositionResult(ticket, percent, "NOT_FOUND");
       return;
    }
@@ -1612,15 +1612,15 @@ void HandleReducePosition(const string &payloadJson)
    long magic = (long)PositionGetInteger(POSITION_MAGIC);
    if(!IsCommandableMagic(magic) && !IsRescueAdoptedTicket(ticket))
    {
-      PrintFormat("BridgeEA: REDUCE_POSITION #%I64u refused - outside the %s basket command scope (magic %d) and not adopted by a rescue",
-                  ticket, BasketScopeName(), magic);
+      LogError(StringFormat("BridgeEA: REDUCE_POSITION #%I64u refused - outside the %s basket command scope (magic %d) and not adopted by a rescue",
+                  ticket, BasketScopeName(), magic));
       SendReducePositionResult(ticket, percent, "REFUSED_SCOPE");
       return;
    }
 
    string reason = "";
    if(ReducePositionByTicket(ticket, percent, "REDUCE_POSITION", reason))
-      PrintFormat("BridgeEA: REDUCE_POSITION #%I64u - %.1f%% submitted", ticket, percent);
+      LogInfo(StringFormat("BridgeEA: REDUCE_POSITION #%I64u - %.1f%% submitted", ticket, percent));
    SendReducePositionResult(ticket, percent, reason);
 }
 
@@ -1629,19 +1629,19 @@ void HandleSetTimeExitRule(const string &payloadJson)
    bool enabled;
    if(!JsonExtractBool(payloadJson, "enabled", enabled))
    {
-      Print("BridgeEA: SET_TIME_EXIT_RULE missing enabled flag: ", payloadJson);
+      LogError("BridgeEA: SET_TIME_EXIT_RULE missing enabled flag: " + payloadJson);
       return;
    }
    double maxMinutesField = 0;
    bool hasMax = JsonExtractNumber(payloadJson, "maxMinutesOpen", maxMinutesField);
    if(enabled && (!hasMax || maxMinutesField <= 0))
    {
-      Print("BridgeEA: SET_TIME_EXIT_RULE rejected - enabling requires a positive maxMinutesOpen: ", payloadJson);
+      LogError("BridgeEA: SET_TIME_EXIT_RULE rejected - enabling requires a positive maxMinutesOpen: " + payloadJson);
       return;
    }
 
    g_timeExit.SetRule(enabled, (int)MathRound(maxMinutesField));
-   PrintFormat("BridgeEA: Time Exit Rule %s", enabled ? StringFormat("ENABLED at %d min", (int)MathRound(maxMinutesField)) : "disabled");
+   LogInfo(StringFormat("BridgeEA: Time Exit Rule %s", enabled ? StringFormat("ENABLED at %d min", (int)MathRound(maxMinutesField)) : "disabled"));
 }
 
 // Arms/disarms Symbol Breakeven Auto-Close for ONE symbol. See this file's
@@ -1660,20 +1660,20 @@ void HandleSetSymbolBreakevenClose(const string &payloadJson)
    string symbol;
    if(!JsonExtractString(payloadJson, "symbol", symbol) || StringLen(symbol) == 0)
    {
-      Print("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE missing symbol: ", payloadJson);
+      LogError("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE missing symbol: " + payloadJson);
       return;
    }
    bool enabled;
    if(!JsonExtractBool(payloadJson, "enabled", enabled))
    {
-      Print("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE missing enabled flag: ", payloadJson);
+      LogError("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE missing enabled flag: " + payloadJson);
       return;
    }
 
    if(!enabled)
    {
       g_symBEClose.SetArmed(symbol, false, 0, 0, 0);
-      PrintFormat("BridgeEA: Symbol Breakeven Close %s disabled", symbol);
+      LogInfo(StringFormat("BridgeEA: Symbol Breakeven Close %s disabled", symbol));
       return;
    }
 
@@ -1691,32 +1691,32 @@ void HandleSetSymbolBreakevenClose(const string &payloadJson)
 
    if(flatFloor <= 0)
    {
-      PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - flatFloor must be positive: %s", symbol, payloadJson);
+      LogError(StringFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - flatFloor must be positive: %s", symbol, payloadJson));
       return;
    }
    if(spreadMult < 0 || spreadMult > kSymBESpreadMultMax)
    {
-      PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - spreadMult outside [0, %.1f]: %s", symbol, kSymBESpreadMultMax, payloadJson);
+      LogError(StringFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - spreadMult outside [0, %.1f]: %s", symbol, kSymBESpreadMultMax, payloadJson));
       return;
    }
    if(pctOfPrice < 0 || pctOfPrice > kSymBEPctOfPriceMax)
    {
-      PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - pctOfPrice outside [0, %.3f]: %s", symbol, kSymBEPctOfPriceMax, payloadJson);
+      LogError(StringFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - pctOfPrice outside [0, %.3f]: %s", symbol, kSymBEPctOfPriceMax, payloadJson));
       return;
    }
    if(targetProfitMoney < 0)
    {
-      PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - targetProfitMoney must not be negative: %s", symbol, payloadJson);
+      LogError(StringFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - targetProfitMoney must not be negative: %s", symbol, payloadJson));
       return;
    }
 
    if(!g_symBEClose.SetArmed(symbol, true, flatFloor, spreadMult, pctOfPrice, targetProfitMoney))
    {
-      PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - at the %d-symbol cap", symbol, kSymBECloseMaxSlots);
+      LogError(StringFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_CLOSE %s rejected - at the %d-symbol cap", symbol, kSymBECloseMaxSlots));
       return;
    }
-   PrintFormat("BridgeEA: Symbol Breakeven Close %s ENABLED (floor %.2f, spread x%.1f, %.3f%% of price, target %.2f)",
-               symbol, flatFloor, spreadMult, pctOfPrice * 100.0, targetProfitMoney);
+   LogInfo(StringFormat("BridgeEA: Symbol Breakeven Close %s ENABLED (floor %.2f, spread x%.1f, %.3f%% of price, target %.2f)",
+               symbol, flatFloor, spreadMult, pctOfPrice * 100.0, targetProfitMoney));
 }
 
 // Arms/disarms Symbol Breakeven SL-Lock for ONE symbol. See
@@ -1733,20 +1733,20 @@ void HandleSetSymbolBreakevenLock(const string &payloadJson)
    string symbol;
    if(!JsonExtractString(payloadJson, "symbol", symbol) || StringLen(symbol) == 0)
    {
-      Print("BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK missing symbol: ", payloadJson);
+      LogError("BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK missing symbol: " + payloadJson);
       return;
    }
    bool enabled;
    if(!JsonExtractBool(payloadJson, "enabled", enabled))
    {
-      Print("BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK missing enabled flag: ", payloadJson);
+      LogError("BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK missing enabled flag: " + payloadJson);
       return;
    }
 
    if(!enabled)
    {
       g_symBELock.SetArmed(symbol, false, 0);
-      PrintFormat("BridgeEA: Symbol Breakeven Lock %s disabled", symbol);
+      LogInfo(StringFormat("BridgeEA: Symbol Breakeven Lock %s disabled", symbol));
       return;
    }
 
@@ -1754,16 +1754,16 @@ void HandleSetSymbolBreakevenLock(const string &payloadJson)
    bool hasThreshold = JsonExtractNumber(payloadJson, "thresholdMoney", thresholdMoney);
    if(!hasThreshold || thresholdMoney <= 0)
    {
-      PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK %s rejected - enabling requires a positive thresholdMoney: %s", symbol, payloadJson);
+      LogError(StringFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK %s rejected - enabling requires a positive thresholdMoney: %s", symbol, payloadJson));
       return;
    }
 
    if(!g_symBELock.SetArmed(symbol, true, thresholdMoney))
    {
-      PrintFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK %s rejected - at the %d-symbol cap", symbol, kSymBELockMaxSlots);
+      LogError(StringFormat("BridgeEA: SET_SYMBOL_BREAKEVEN_LOCK %s rejected - at the %d-symbol cap", symbol, kSymBELockMaxSlots));
       return;
    }
-   PrintFormat("BridgeEA: Symbol Breakeven Lock %s ENABLED (threshold %.2f)", symbol, thresholdMoney);
+   LogInfo(StringFormat("BridgeEA: Symbol Breakeven Lock %s ENABLED (threshold %.2f)", symbol, thresholdMoney));
 }
 
 // Resolves the sl/tp to submit for the CURRENTLY SELECTED position (caller
@@ -1858,32 +1858,32 @@ void HandleModifySlTp(const string &payloadJson)
 
    if(hasTicket && ticketField <= 0)
    {
-      Print("BridgeEA: MODIFY_SL_TP rejected - invalid ticket: ", payloadJson);
+      LogError("BridgeEA: MODIFY_SL_TP rejected - invalid ticket: " + payloadJson);
       return;
    }
    if(hasSL && sl <= 0)
    {
-      Print("BridgeEA: MODIFY_SL_TP rejected - sl must be positive (this command cannot clear a position's Stop Loss): ", payloadJson);
+      LogError("BridgeEA: MODIFY_SL_TP rejected - sl must be positive (this command cannot clear a position's Stop Loss): " + payloadJson);
       return;
    }
    if(hasTP && tp < 0)
    {
-      Print("BridgeEA: MODIFY_SL_TP rejected - tp must not be negative: ", payloadJson);
+      LogError("BridgeEA: MODIFY_SL_TP rejected - tp must not be negative: " + payloadJson);
       return;
    }
    if((hasSlPips && slPips <= 0) || (hasTpPips && tpPips <= 0))
    {
-      Print("BridgeEA: MODIFY_SL_TP rejected - slPips/tpPips must be positive: ", payloadJson);
+      LogError("BridgeEA: MODIFY_SL_TP rejected - slPips/tpPips must be positive: " + payloadJson);
       return;
    }
    if(hasTicket && hasOrderId)
    {
-      Print("BridgeEA: MODIFY_SL_TP rejected - ticket and orderId are mutually exclusive: ", payloadJson);
+      LogError("BridgeEA: MODIFY_SL_TP rejected - ticket and orderId are mutually exclusive: " + payloadJson);
       return;
    }
    if(hasOrderId && applyToAll)
    {
-      Print("BridgeEA: MODIFY_SL_TP rejected - applyToAll is not supported with orderId scope: ", payloadJson);
+      LogError("BridgeEA: MODIFY_SL_TP rejected - applyToAll is not supported with orderId scope: " + payloadJson);
       return;
    }
    if(hasDirection && !applyToAll)
@@ -1891,7 +1891,7 @@ void HandleModifySlTp(const string &payloadJson)
       // A single ticket and a grid deploy each already have their sides
       // fixed; narrowing by side there would silently do nothing on a
       // mismatch rather than what was asked. Refuse loudly instead.
-      Print("BridgeEA: MODIFY_SL_TP rejected - direction narrows an applyToAll batch and means nothing without it: ", payloadJson);
+      LogError("BridgeEA: MODIFY_SL_TP rejected - direction narrows an applyToAll batch and means nothing without it: " + payloadJson);
       return;
    }
 
@@ -1920,7 +1920,7 @@ void HandleModifySlTp(const string &payloadJson)
 
    if(!hasSlValue && !hasTpValue)
    {
-      Print("BridgeEA: MODIFY_SL_TP rejected - requires sl/tp or slPips/tpPips: ", payloadJson);
+      LogError("BridgeEA: MODIFY_SL_TP rejected - requires sl/tp or slPips/tpPips: " + payloadJson);
       return;
    }
 
@@ -1929,14 +1929,14 @@ void HandleModifySlTp(const string &payloadJson)
       ulong ticket = (ulong)ticketField;
       if(!PositionSelectByTicket(ticket))
       {
-         PrintFormat("BridgeEA: MODIFY_SL_TP #%d - position not found (already closed?)", ticket);
+         LogWarn(StringFormat("BridgeEA: MODIFY_SL_TP #%d - position not found (already closed?)", ticket));
          return;
       }
       long magic = (long)PositionGetInteger(POSITION_MAGIC);
       if(!IsCommandableMagic(magic))
       {
-         PrintFormat("BridgeEA: MODIFY_SL_TP #%d refused - outside the %s basket command scope (magic %d)",
-                     ticket, BasketScopeName(), magic);
+         LogError(StringFormat("BridgeEA: MODIFY_SL_TP #%d refused - outside the %s basket command scope (magic %d)",
+                     ticket, BasketScopeName(), magic));
          return;
       }
 
@@ -1945,7 +1945,7 @@ void HandleModifySlTp(const string &payloadJson)
          double outSL, outTP;
          ResolveModifyStopsForSelectedPosition(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
          ModifySlTpAsync(ticket, outSL, hasSlValue, outTP, hasTpValue);
-         EALog(StringFormat("BridgeEA: MODIFY_SL_TP #%d submitted (%s)", ticket, pipsMode ? "pips" : "price"));
+         LogDebug(StringFormat("BridgeEA: MODIFY_SL_TP #%d submitted (%s)", ticket, pipsMode ? "pips" : "price"));
          return;
       }
 
@@ -2003,7 +2003,7 @@ void HandleModifySlTp(const string &payloadJson)
             pendingMatched++;
       }
 
-      EALog(StringFormat("BridgeEA: MODIFY_SL_TP applyToAll (symbol=%s, side=%s, %s, scope=%s) - submitted for %d position(s), %d pending order(s), %d skipped as out of scope",
+      LogWarn(StringFormat("BridgeEA: MODIFY_SL_TP applyToAll (symbol=%s, side=%s, %s, scope=%s) - submitted for %d position(s), %d pending order(s), %d skipped as out of scope",
                           refSymbol, hasDirection ? directionStr : "BOTH", pipsMode ? "pips" : "price",
                           BasketScopeName(), matched, pendingMatched, outOfScope));
       return;
@@ -2059,7 +2059,7 @@ void HandleModifySlTp(const string &payloadJson)
             pendingMatched++;
       }
 
-      EALog(StringFormat("BridgeEA: MODIFY_SL_TP orderId=%s (%s) - submitted for %d leg(s), %d pending order(s)",
+      LogDebug(StringFormat("BridgeEA: MODIFY_SL_TP orderId=%s (%s) - submitted for %d leg(s), %d pending order(s)",
                           orderId, pipsMode ? "pips" : "price", matched, pendingMatched));
       return;
    }
@@ -2118,7 +2118,7 @@ void HandleModifySlTp(const string &payloadJson)
    // The out-of-scope count is what makes "Apply to all positions" honest: a
    // bare "submitted for 0 position(s)" reads identically whether nothing was
    // open or every open trade was hand-placed and therefore skipped.
-   EALog(StringFormat("BridgeEA: MODIFY_SL_TP account-wide (side=%s, %s, scope=%s) - submitted for %d position(s), %d pending order(s), %d skipped as out of scope",
+   LogWarn(StringFormat("BridgeEA: MODIFY_SL_TP account-wide (side=%s, %s, scope=%s) - submitted for %d position(s), %d pending order(s), %d skipped as out of scope",
                       hasDirection ? directionStr : "BOTH", pipsMode ? "pips" : "price",
                       BasketScopeName(), modified, pendingModified, outOfScope));
 }
@@ -2144,13 +2144,13 @@ void HandleSetTpLadder(const string &payloadJson)
    string directionStr = "", modeStr = "";
    if(!JsonExtractNumber(payloadJson, "ticket", ticketField) || ticketField <= 0)
    {
-      Print("BridgeEA: SET_TP_LADDER rejected - missing/invalid ticket: ", payloadJson);
+      LogError("BridgeEA: SET_TP_LADDER rejected - missing/invalid ticket: " + payloadJson);
       return;
    }
    if(!JsonExtractString(payloadJson, "direction", directionStr) ||
       (directionStr != "BUY" && directionStr != "SELL"))
    {
-      Print("BridgeEA: SET_TP_LADDER rejected - direction must be BUY or SELL: ", payloadJson);
+      LogError("BridgeEA: SET_TP_LADDER rejected - direction must be BUY or SELL: " + payloadJson);
       return;
    }
    bool wantBuy = (directionStr == "BUY");
@@ -2159,13 +2159,13 @@ void HandleSetTpLadder(const string &payloadJson)
    ulong ticket = (ulong)ticketField;
    if(!PositionSelectByTicket(ticket))
    {
-      Print("BridgeEA: SET_TP_LADDER rejected - ticket not found (already closed?): ", payloadJson);
+      LogError("BridgeEA: SET_TP_LADDER rejected - ticket not found (already closed?): " + payloadJson);
       return;
    }
    string symbol = PositionGetString(POSITION_SYMBOL);
    if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
    {
-      PrintFormat("BridgeEA: SET_TP_LADDER #%d refused - outside the %s basket command scope", ticket, BasketScopeName());
+      LogError(StringFormat("BridgeEA: SET_TP_LADDER #%d refused - outside the %s basket command scope", ticket, BasketScopeName()));
       return;
    }
 
@@ -2174,13 +2174,13 @@ void HandleSetTpLadder(const string &payloadJson)
    int rawCount = hasLevels ? ArraySize(levelObjs) : 0;
    if(!hasLevels)
    {
-      Print("BridgeEA: SET_TP_LADDER rejected - missing levels array: ", payloadJson);
+      LogError("BridgeEA: SET_TP_LADDER rejected - missing levels array: " + payloadJson);
       return;
    }
    if(rawCount > kTpLadderMaxLevels)
    {
-      PrintFormat("BridgeEA: SET_TP_LADDER %s %s rejected - %d levels exceeds the %d-level cap",
-                  symbol, directionStr, rawCount, kTpLadderMaxLevels);
+      LogError(StringFormat("BridgeEA: SET_TP_LADDER %s %s rejected - %d levels exceeds the %d-level cap",
+                  symbol, directionStr, rawCount, kTpLadderMaxLevels));
       return;
    }
 
@@ -2189,7 +2189,7 @@ void HandleSetTpLadder(const string &payloadJson)
       double emptyPrices[];
       double emptyPercents[];
       g_tpLadder.SetLadder(symbol, wantBuy, emptyPrices, emptyPercents, 0);
-      PrintFormat("BridgeEA: TP Ladder %s %s cleared", symbol, directionStr);
+      LogInfo(StringFormat("BridgeEA: TP Ladder %s %s cleared", symbol, directionStr));
       return;
    }
 
@@ -2217,7 +2217,7 @@ void HandleSetTpLadder(const string &payloadJson)
    }
    if(sumVol <= 0)
    {
-      PrintFormat("BridgeEA: SET_TP_LADDER %s %s rejected - no commandable open volume on this side", symbol, directionStr);
+      LogError(StringFormat("BridgeEA: SET_TP_LADDER %s %s rejected - no commandable open volume on this side", symbol, directionStr));
       return;
    }
    double avgEntry = sumPriceVol / sumVol;
@@ -2236,8 +2236,8 @@ void HandleSetTpLadder(const string &payloadJson)
       bool hasPct   = JsonExtractNumber(levelObjs[i], "percent", percentField);
       if(!hasPct || percentField <= 0 || percentField > 100)
       {
-         PrintFormat("BridgeEA: SET_TP_LADDER %s %s rejected - level %d percent out of (0, 100]: %s",
-                     symbol, directionStr, i + 1, levelObjs[i]);
+         LogError(StringFormat("BridgeEA: SET_TP_LADDER %s %s rejected - level %d percent out of (0, 100]: %s",
+                     symbol, directionStr, i + 1, levelObjs[i]));
          return;
       }
       double resolved;
@@ -2245,8 +2245,8 @@ void HandleSetTpLadder(const string &payloadJson)
       {
          if(!hasPips || pipsField <= 0)
          {
-            PrintFormat("BridgeEA: SET_TP_LADDER %s %s rejected - level %d missing a positive pips distance: %s",
-                        symbol, directionStr, i + 1, levelObjs[i]);
+            LogError(StringFormat("BridgeEA: SET_TP_LADDER %s %s rejected - level %d missing a positive pips distance: %s",
+                        symbol, directionStr, i + 1, levelObjs[i]));
             return;
          }
          resolved = wantBuy ? avgEntry + pipsField * pip : avgEntry - pipsField * pip;
@@ -2255,8 +2255,8 @@ void HandleSetTpLadder(const string &payloadJson)
       {
          if(!hasPrice || priceField <= 0)
          {
-            PrintFormat("BridgeEA: SET_TP_LADDER %s %s rejected - level %d missing a positive price: %s",
-                        symbol, directionStr, i + 1, levelObjs[i]);
+            LogError(StringFormat("BridgeEA: SET_TP_LADDER %s %s rejected - level %d missing a positive price: %s",
+                        symbol, directionStr, i + 1, levelObjs[i]));
             return;
          }
          resolved = priceField;
@@ -2270,9 +2270,9 @@ void HandleSetTpLadder(const string &payloadJson)
       bool inOrder = wantBuy ? (resolved > prevLevel) : (resolved < prevLevel);
       if(!inOrder)
       {
-         PrintFormat("BridgeEA: SET_TP_LADDER %s %s rejected - level %d (%s) is not strictly beyond the previous level/entry (%s) on the %s side",
+         LogError(StringFormat("BridgeEA: SET_TP_LADDER %s %s rejected - level %d (%s) is not strictly beyond the previous level/entry (%s) on the %s side",
                      symbol, directionStr, i + 1, DoubleToString(resolved, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)),
-                     DoubleToString(prevLevel, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)), directionStr);
+                     DoubleToString(prevLevel, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)), directionStr));
          return;
       }
       prices[i]   = resolved;
@@ -2282,11 +2282,11 @@ void HandleSetTpLadder(const string &payloadJson)
 
    if(!g_tpLadder.SetLadder(symbol, wantBuy, prices, percents, rawCount))
    {
-      PrintFormat("BridgeEA: SET_TP_LADDER %s %s rejected - at the %d-ladder cap", symbol, directionStr, kTpLadderMaxSlots);
+      LogError(StringFormat("BridgeEA: SET_TP_LADDER %s %s rejected - at the %d-ladder cap", symbol, directionStr, kTpLadderMaxSlots));
       return;
    }
-   PrintFormat("BridgeEA: TP Ladder %s %s ARMED with %d level(s), avg entry %s",
-               symbol, directionStr, rawCount, DoubleToString(avgEntry, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS)));
+   LogInfo(StringFormat("BridgeEA: TP Ladder %s %s ARMED with %d level(s), avg entry %s",
+               symbol, directionStr, rawCount, DoubleToString(avgEntry, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS))));
 }
 
 #endif // BASKET_MANAGER_MQH

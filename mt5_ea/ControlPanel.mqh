@@ -103,12 +103,12 @@ void CpWriteBridgeControlCommand(string command)
    int handle = FileOpen(CP_CONTROL_FILE, FILE_WRITE | FILE_COMMON | FILE_TXT | FILE_ANSI, 0, CP_UTF8);
    if(handle == INVALID_HANDLE)
    {
-      PrintFormat("BridgeEA: WARNING - Control Panel could not open %s for writing (error %d)", CP_CONTROL_FILE, GetLastError());
+      LogError(StringFormat("BridgeEA: WARNING - Control Panel could not open %s for writing (error %d)", CP_CONTROL_FILE, GetLastError()));
       return;
    }
    FileWriteString(handle, json);
    FileClose(handle);
-   PrintFormat("BridgeEA: Control Panel - wrote bridge control command '%s' (requestId=%s)", command, requestId);
+   LogInfo(StringFormat("BridgeEA: Control Panel - wrote bridge control command '%s' (requestId=%s)", command, requestId));
 }
 
 //--- CHARTEVENT_OBJECT_CLICK dispatch, called from BridgeEA.mq5's OnChartEvent --
