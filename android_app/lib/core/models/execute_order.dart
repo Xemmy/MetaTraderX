@@ -21,6 +21,7 @@ class ExecuteOrderPayload {
     this.takeProfit,
     this.comment,
     this.price,
+    this.reanchorStops = false,
   });
 
   final String orderId;
@@ -39,6 +40,12 @@ class ExecuteOrderPayload {
   /// the current market price regardless.
   final double? price;
 
+  /// Copy-trade leg to an account on a DIFFERENT broker: the EA (3.30+)
+  /// shifts [stopLoss]/[takeProfit] by (its own entry - [price]) so the stop
+  /// distance survives a feed offset between brokers. Needs [price]; the EA
+  /// refuses the order rather than send an un-shifted stop without it.
+  final bool reanchorStops;
+
   Map<String, Object?> toJson() => {
         'orderId': orderId,
         'symbol': symbol,
@@ -48,5 +55,6 @@ class ExecuteOrderPayload {
         if (takeProfit != null) 'takeProfit': takeProfit,
         if (comment != null) 'comment': comment,
         if (price != null) 'price': price,
+        if (reanchorStops) 'reanchorStops': true,
       };
 }

@@ -52,12 +52,16 @@ function fakeWsServer() {
   let connectedAccountsProvider: ConnectedAccountsProvider | undefined;
   const broadcasts: FakeBroadcast[] = [];
   const clearedEaConfigFor: string[] = [];
+  const clearedReplayCachesFor: string[] = [];
   return {
     onMessage: (h: MessageHandler) => {
       handler = h;
     },
     clearEaConfig: (accountId: string) => {
       clearedEaConfigFor.push(accountId);
+    },
+    clearAccountReplayCaches: (accountId: string) => {
+      clearedReplayCachesFor.push(accountId);
     },
     onSymbolRefreshRequest: (h: SymbolRefreshRequester) => {
       symbolRefreshHandler = h;
@@ -90,6 +94,8 @@ function fakeWsServer() {
     broadcasts,
     /** Accounts whose cached EA_CONFIG the relay dropped on terminal disconnect. */
     clearedEaConfigFor,
+    /** Accounts whose replayed state frames (ACCOUNT_INFO, BASKET_STATUS ...) the relay dropped on disconnect. */
+    clearedReplayCachesFor,
   };
 }
 
@@ -496,6 +502,18 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
     t.close();
     await waitFor(() => !bridge.isConnected("acct-tuned"));
     expect(ws.clearedEaConfigFor).toContain("acct-tuned");
+  });
+
+  it("forgets a terminal's replayed account state when it disconnects", async () => {
+    // An app opened after this terminal went away must not list it as a live
+    // account -- nor offer it as a copy-trade target.
+    const t = terminal({ accountId: "acct-gone" });
+    await t.connect();
+    await waitFor(() => bridge.isConnected("acct-gone"));
+
+    t.close();
+    await waitFor(() => !bridge.isConnected("acct-gone"));
+    expect(ws.clearedReplayCachesFor).toContain("acct-gone");
   });
 
   it("removes a terminal from active_terminals when its socket disconnects", async () => {

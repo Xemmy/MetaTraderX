@@ -115,26 +115,6 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
     read: _readDetailedTranchePreview,
     write: _writeDetailedTranchePreview,
   ),
-  FeatureFlagDescriptor(
-    id: 'enable_trade_copier_broadcast',
-    title: 'Trade Copier Broadcast',
-    subtitle: 'Allow orders/grid deploys to broadcast to every connected MT5 account at once.',
-    section: SettingsSection.execution,
-    read: _readTradeCopierBroadcast,
-    write: _writeTradeCopierBroadcast,
-    infoExplanation:
-        'Off, an order goes only to the account currently selected at the top of the screen.\n\n'
-        'On, the Execution ticket gains a "Broadcast to all accounts" switch. With that switch '
-        'set, one order is fanned out to every connected MT5 terminal at once. A manual order '
-        'lands at the SAME lot size on every account; grid and VWAP deploys are sized from each '
-        "account's own balance.\n\n"
-        'This setting only reveals the switch. Nothing broadcasts until you also turn the switch '
-        'on for a given order.',
-    infoExample: 'Grid at 1% risk, three accounts connected:\n'
-        '  10,000 balance -> 100 at risk\n'
-        '   5,000 balance ->  50 at risk\n'
-        '   2,000 balance ->  20 at risk',
-  ),
 
   // ---- Positions ----
   FeatureFlagDescriptor(
@@ -299,8 +279,6 @@ void _writeStrategyZVwapMode(FeatureFlagsNotifier n, bool v) => n.setShowStrateg
 bool _readDetailedTranchePreview(FeatureFlags f) => f.showDetailedTranchePreview;
 void _writeDetailedTranchePreview(FeatureFlagsNotifier n, bool v) => n.setShowDetailedTranchePreview(v);
 
-bool _readTradeCopierBroadcast(FeatureFlags f) => f.enableTradeCopierBroadcast;
-void _writeTradeCopierBroadcast(FeatureFlagsNotifier n, bool v) => n.setEnableTradeCopierBroadcast(v);
 
 bool _readEmergencyNukeButtons(FeatureFlags f) => f.showEmergencyNukeButtons;
 void _writeEmergencyNukeButtons(FeatureFlagsNotifier n, bool v) => n.setShowEmergencyNukeButtons(v);

@@ -796,6 +796,13 @@ export interface ExecuteOrderPayload {
    * price regardless of this field).
    */
   price?: number;
+  /**
+   * Cross-broker copy leg: shift stopLoss/takeProfit by (the EA's own entry -
+   * `price`) before sending, keeping the stop distance across feeds. See
+   * executeOrder.schema.ts. Optional -- only copy legs to another broker
+   * set it, and an EA older than 3.30 ignores it.
+   */
+  reanchorStops?: boolean;
 }
 
 export interface TradeUpdatePayload {

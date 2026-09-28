@@ -11,7 +11,6 @@ class FeatureFlags {
     this.showDetailedTranchePreview = true,
     this.showEmergencyNukeButtons = true,
     this.showNetworkLatency = true,
-    this.enableTradeCopierBroadcast = false,
     this.showStructureMap = true,
     this.showPipsFields = true,
     this.showRescueHedge = false,
@@ -42,12 +41,6 @@ class FeatureFlags {
   /// Dashboard tab: the live latency (ms) figure next to the VPS
   /// connection status indicator.
   final bool showNetworkLatency;
-
-  /// Execution tab: shows the "Broadcast to all accounts" switch that
-  /// sends EXECUTE_ORDER/DEPLOY_STRATEGY_X with `broadcast: true` (Trade
-  /// Copier mode, vps_bridge/src/relay.ts) instead of routing to the
-  /// selected account only.
-  final bool enableTradeCopierBroadcast;
 
   /// Activity tab: the Structure Map card and its screen (Multi-Timeframe
   /// Structure & POI Engine). Off hides the entry point entirely for
@@ -108,7 +101,6 @@ class FeatureFlags {
     bool? showDetailedTranchePreview,
     bool? showEmergencyNukeButtons,
     bool? showNetworkLatency,
-    bool? enableTradeCopierBroadcast,
     bool? showStructureMap,
     bool? showPipsFields,
     bool? showRescueHedge,
@@ -124,7 +116,6 @@ class FeatureFlags {
       showDetailedTranchePreview: showDetailedTranchePreview ?? this.showDetailedTranchePreview,
       showEmergencyNukeButtons: showEmergencyNukeButtons ?? this.showEmergencyNukeButtons,
       showNetworkLatency: showNetworkLatency ?? this.showNetworkLatency,
-      enableTradeCopierBroadcast: enableTradeCopierBroadcast ?? this.enableTradeCopierBroadcast,
       showStructureMap: showStructureMap ?? this.showStructureMap,
       showPipsFields: showPipsFields ?? this.showPipsFields,
       showRescueHedge: showRescueHedge ?? this.showRescueHedge,

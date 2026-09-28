@@ -11,6 +11,7 @@ import '../../../core/utils/order_validation.dart';
 import '../../../core/utils/price_axis_mapper.dart';
 import '../../../core/utils/price_points_converter.dart';
 import '../../../core/utils/risk_calculator.dart';
+import '../../copy_trade/copy_trade_ui.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../state/chart_order_draft.dart';
 import '../state/chart_order_draft_notifier.dart';
@@ -389,6 +390,9 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
       ),
     );
     if (confirmed != true || !mounted) return;
+    final copy = planCopyFor(ref, sourceVolume: breakdown.lotSize, hasReferencePrice: true);
+    if (!await confirmCopyPlan(context, copy, title: '${draft.side.wireValue} ${widget.symbol}')) return;
+    if (!mounted) return;
 
     setState(() => _submitting = true);
     final orderId = notifier.submitOrder(
@@ -397,7 +401,8 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
       volume: breakdown.lotSize,
       stopLoss: draft.stopLoss!,
       takeProfit: draft.takeProfit,
-      broadcast: draft.broadcast,
+      price: draft.side == OrderSide.buy ? market.ask : market.bid,
+      copy: copy,
     );
     if (!mounted) return;
     setState(() => _submitting = false);
@@ -449,6 +454,9 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
       ),
     );
     if (confirmed != true || !mounted) return;
+    final copy = planCopyFor(ref, sourceRiskPercent: draft.riskPercent);
+    if (!await confirmCopyPlan(context, copy, title: 'this grid')) return;
+    if (!mounted) return;
 
     setState(() => _submitting = true);
     final deployId = notifier.deployStrategyXGrid(
@@ -459,7 +467,7 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
       gridLevels: draft.gridLevels,
       outerSL: draft.outerSL!,
       totalRiskPercent: draft.riskPercent,
-      broadcast: draft.broadcast,
+      copy: copy,
     );
     if (!mounted) return;
     setState(() => _submitting = false);

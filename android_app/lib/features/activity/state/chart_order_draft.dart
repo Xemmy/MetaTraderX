@@ -24,7 +24,6 @@ class ChartOrderDraft {
     this.outerSL,
     this.gridLevels = 5,
     this.riskPercent = 1.0,
-    this.broadcast = false,
   });
 
   final ChartTradeStrategy strategy;
@@ -49,7 +48,6 @@ class ChartOrderDraft {
   final int gridLevels;
 
   final double riskPercent;
-  final bool broadcast;
 
   ChartOrderDraft copyWith({
     ChartTradeStrategy? strategy,
@@ -61,7 +59,6 @@ class ChartOrderDraft {
     Object? outerSL = _unset,
     int? gridLevels,
     double? riskPercent,
-    bool? broadcast,
   }) {
     return ChartOrderDraft(
       strategy: strategy ?? this.strategy,
@@ -73,7 +70,6 @@ class ChartOrderDraft {
       outerSL: identical(outerSL, _unset) ? this.outerSL : outerSL as double?,
       gridLevels: gridLevels ?? this.gridLevels,
       riskPercent: riskPercent ?? this.riskPercent,
-      broadcast: broadcast ?? this.broadcast,
     );
   }
 }

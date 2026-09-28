@@ -60,7 +60,6 @@ class ChartOrderDraftNotifier extends StateNotifier<ChartOrderDraft> {
 
   void setRiskPercent(double percent) => state = state.copyWith(riskPercent: percent);
 
-  void setBroadcast(bool value) => state = state.copyWith(broadcast: value);
 
   /// Seeds the market-order lines the first time the overlay activates (or
   /// after a reset), a fixed pip distance either side of [referencePrice] --

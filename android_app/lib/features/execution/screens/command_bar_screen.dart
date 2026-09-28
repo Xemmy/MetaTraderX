@@ -17,6 +17,7 @@ import '../../../core/utils/format_money.dart';
 import '../../../core/utils/order_validation.dart';
 import '../../../core/utils/risk_calculator.dart';
 import '../../../widgets/risk_preview_widget.dart';
+import '../../copy_trade/copy_trade_ui.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 import '../../dashboard/widgets/quick_offset_chips.dart';
@@ -103,7 +104,6 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
   String? _selectedPresetId;
   SizeMode _sizeMode = SizeMode.riskPercent;
   bool _advancedExpanded = false;
-  bool _broadcast = false;
   bool _submitting = false;
   String? _submitError;
   String? _watchedSymbol;
@@ -314,7 +314,6 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
   @override
   Widget build(BuildContext context) {
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbolSubscription());
-    final flags = ref.watch(featureFlagsProvider);
 
     // See ExecutionPresetRepository's doc comment: this is the one-time
     // "load finished" transition, not a live rebuild trigger. A plain
@@ -454,12 +453,12 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                   const SizedBox(height: 8),
                   _RiskWarningBanner(symbol: _symbol, slPipsController: _slPipsController),
                   const SizedBox(height: 12),
+                  CopyToRow(sourceVolume: _previewLots()),
+                  const SizedBox(height: 12),
                   _AdvancedParametersPanel(
                     expanded: _advancedExpanded,
                     onExpansionChanged: (expanded) => setState(() => _advancedExpanded = expanded),
                     commentController: _commentController,
-                    broadcast: _broadcast,
-                    onBroadcastChanged: flags.enableTradeCopierBroadcast ? (v) => setState(() => _broadcast = v) : null,
                     tpField: _PipsAndPriceField(
                       pipsController: _tpPipsController,
                       label: 'TP',
@@ -509,6 +508,28 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
         ],
       ),
     );
+  }
+
+  /// The lot size the ticket would send right now, for the Copy-to row's
+  /// per-account preview. Same sizing path as [_submit]; null until there
+  /// is a price and a valid stop.
+  double? _previewLots() {
+    final symbol = _symbol.trim();
+    if (symbol.isEmpty) return null;
+    final state = ref.read(dashboardProvider);
+    final symbolInfo = state.symbolInfoForSymbol(symbol);
+    final slPips = double.tryParse(_slPipsController.text.trim());
+    if (symbolInfo == null || slPips == null || slPips <= 0) return null;
+    final lots = _computeSizing(
+      mode: _sizeMode,
+      sizeValue: double.tryParse(_sizeController.text.trim()),
+      slPips: slPips,
+      symbolInfo: symbolInfo,
+      accountValue: state.equity ?? state.balance,
+      currency: state.currency,
+      remainingDrawdownPercent: state.remainingDrawdownPercentFor(symbol),
+    ).lots;
+    return lots != null && lots > 0 ? lots : null;
   }
 
   Future<void> _submit(OrderSide side) async {
@@ -574,6 +595,12 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
       return;
     }
 
+    // Copies are planned from the same lots, and confirmed account by
+    // account before anything is sent -- including the order here.
+    final copy = planCopyFor(ref, sourceVolume: lots, hasReferencePrice: true);
+    if (!await confirmCopyPlan(context, copy, title: '${side.wireValue} ${lots.toStringAsFixed(2)} $symbol')) return;
+    if (!mounted) return;
+
     setState(() => _submitting = true);
     final notifier = ref.read(dashboardProvider.notifier);
     final orderId = notifier.submitOrder(
@@ -583,8 +610,8 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
       stopLoss: stopLossPrice,
       takeProfit: takeProfitPrice,
       comment: _commentController.text.trim().isEmpty ? null : _commentController.text.trim(),
-      broadcast: _broadcast,
       price: side == OrderSide.buy ? tick.ask : tick.bid,
+      copy: copy,
     );
     if (!mounted) return;
     setState(() {
@@ -1608,16 +1635,12 @@ class _AdvancedParametersPanel extends StatelessWidget {
     required this.expanded,
     required this.onExpansionChanged,
     required this.commentController,
-    required this.broadcast,
-    required this.onBroadcastChanged,
     required this.tpField,
   });
 
   final bool expanded;
   final ValueChanged<bool> onExpansionChanged;
   final TextEditingController commentController;
-  final bool broadcast;
-  final ValueChanged<bool>? onBroadcastChanged;
 
   /// Built by the parent so it stays wired to the ticket's own TP controller
   /// and chosen direction.
@@ -1639,7 +1662,7 @@ class _AdvancedParametersPanel extends StatelessWidget {
           // indicators that don't exist anywhere in this app; the one after
           // it advertised "Strategies", which have since moved to the top of
           // the tab where they belong.
-          subtitle: const Text('Take Profit / Comment / Trade Copier'),
+          subtitle: const Text('Take Profit / Comment'),
           initiallyExpanded: expanded,
           onExpansionChanged: onExpansionChanged,
           children: [
@@ -1656,16 +1679,6 @@ class _AdvancedParametersPanel extends StatelessWidget {
                     controller: commentController,
                     decoration: const InputDecoration(labelText: 'Comment (optional)', isDense: true),
                   ),
-                  if (onBroadcastChanged != null) ...[
-                    const SizedBox(height: 8),
-                    SwitchListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      value: broadcast,
-                      onChanged: onBroadcastChanged,
-                      title: const Text('Broadcast to all accounts (Trade Copier)'),
-                    ),
-                  ],
                 ],
               ),
             ),

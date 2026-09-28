@@ -14,6 +14,7 @@ import '../../../core/utils/format_money.dart';
 import '../../../core/utils/grid_calculator.dart';
 import '../../../core/utils/price_points_converter.dart';
 import '../../../widgets/symbol_selector_widget.dart';
+import '../../copy_trade/copy_trade_ui.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
 import 'feature_info_icon.dart';
@@ -71,7 +72,6 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
 
   OrderSide _direction = OrderSide.buy;
   double _totalRiskPercent = 2.0;
-  bool _broadcast = false;
 
   /// Total cycles including the first. 1 is the historical one-shot deploy.
   int _gridCycles = 1;
@@ -494,7 +494,6 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   Widget build(BuildContext context) {
     final state = ref.watch(dashboardProvider);
     final notifier = ref.read(dashboardProvider.notifier);
-    final enableBroadcast = ref.watch(featureFlagsProvider.select((f) => f.enableTradeCopierBroadcast));
     final plan = _computeGridPlan(state.balance);
     final blockedByEmptyPlan = plan != null && plan.levels.isEmpty;
     final market = _liveMarket();
@@ -865,16 +864,8 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               label: '${_totalRiskPercent.toStringAsFixed(1)}%',
               onChanged: (value) => setState(() => _totalRiskPercent = value),
             ),
-            if (enableBroadcast) ...[
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Broadcast to all accounts (Trade Copier)'),
-                subtitle: const Text('Deploys this grid to every connected MT5 terminal simultaneously.'),
-                value: _broadcast,
-                onChanged: (value) => setState(() => _broadcast = value),
-              ),
-            ],
+            const SizedBox(height: 8),
+            CopyToRow(sourceRiskPercent: _totalRiskPercent),
             const SizedBox(height: 16),
             _GridSummaryCard(
               plan: plan,
@@ -1025,10 +1016,12 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       gridTrailGiveBackPercent: gridTrailGiveBackPercent,
       gridCycles: gridCycles,
       autoRecenter: _autoRecenter,
-      broadcast: _broadcast,
       lotSplitPercents: lotWeights,
     );
     if (confirmed != true || !context.mounted) return;
+    final copy = planCopyFor(ref, sourceRiskPercent: _totalRiskPercent);
+    if (!await confirmCopyPlan(context, copy, title: 'this grid')) return;
+    if (!context.mounted) return;
 
     setState(() => _submitting = true);
     final deployId = notifier.deployStrategyXGrid(
@@ -1048,8 +1041,8 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       gridCycles: gridCycles,
       autoRecenter: _autoRecenter ? true : null,
       trailingStop: _trailingStop,
-      broadcast: _broadcast,
       lotWeights: lotWeights,
+      copy: copy,
     );
     if (!context.mounted) return;
     setState(() => _submitting = false);
@@ -1091,7 +1084,6 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     double? gridTrailGiveBackPercent,
     int? gridCycles,
     required bool autoRecenter,
-    required bool broadcast,
     List<double>? lotSplitPercents,
   }) {
     return showDialog<bool>(
@@ -1131,14 +1123,6 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 child: Text(
                   'Auto-recycles up to $gridCycles times -- after banking a cycle the grid re-arms '
                   'itself at the new price without asking again.',
-                  style: TextStyle(color: Theme.of(dialogContext).colorScheme.error, fontWeight: FontWeight.bold),
-                ),
-              ),
-            if (broadcast)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  'Broadcasting to ALL connected accounts (Trade Copier).',
                   style: TextStyle(color: Theme.of(dialogContext).colorScheme.error, fontWeight: FontWeight.bold),
                 ),
               ),

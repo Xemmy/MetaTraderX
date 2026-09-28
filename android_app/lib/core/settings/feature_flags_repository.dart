@@ -21,7 +21,6 @@ class FeatureFlagsRepository {
   static const _showAlertsKey = 'feature_show_alerts';
   static const _showNewsKey = 'feature_show_news';
   static const _showMarketSessionsKey = 'feature_show_market_sessions';
-  static const _enableTradeCopierBroadcastKey = 'feature_enable_trade_copier_broadcast';
 
   Future<FeatureFlags> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -40,7 +39,6 @@ class FeatureFlagsRepository {
       showAlerts: prefs.getBool(_showAlertsKey) ?? defaults.showAlerts,
       showNews: prefs.getBool(_showNewsKey) ?? defaults.showNews,
       showMarketSessions: prefs.getBool(_showMarketSessionsKey) ?? defaults.showMarketSessions,
-      enableTradeCopierBroadcast: prefs.getBool(_enableTradeCopierBroadcastKey) ?? defaults.enableTradeCopierBroadcast,
     );
   }
 
@@ -59,6 +57,5 @@ class FeatureFlagsRepository {
     await prefs.setBool(_showAlertsKey, flags.showAlerts);
     await prefs.setBool(_showNewsKey, flags.showNews);
     await prefs.setBool(_showMarketSessionsKey, flags.showMarketSessions);
-    await prefs.setBool(_enableTradeCopierBroadcastKey, flags.enableTradeCopierBroadcast);
   }
 }

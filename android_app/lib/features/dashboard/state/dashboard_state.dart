@@ -24,6 +24,7 @@ import '../../../core/models/trade_update.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/models/blocked_action.dart';
 import '../../assistant/state/assistant_turn.dart';
+import 'copy_batch.dart';
 
 /// Sentinel used by [DashboardState.copyWith] to tell "no value passed,
 /// keep the current one" apart from "explicitly clear this to null".
@@ -39,10 +40,14 @@ const Object _unset = Object();
 /// status strip) has to reason about that itself from local "am I waiting
 /// on a submit right now" state, not from this class.
 class OrderFeedback {
-  const OrderFeedback({required this.success, required this.message});
+  const OrderFeedback({required this.success, required this.message, this.copyBatchId});
 
   final bool success;
   final String message;
+
+  /// Set when this feedback summarises a copied order, so the snackbar can
+  /// offer the per-account breakdown (see [DashboardState.copyBatches]).
+  final String? copyBatchId;
 }
 
 /// Live state shown across the app's tabs: connection health to
@@ -69,6 +74,8 @@ class DashboardState {
     this.lastOrderFeedback,
     this.assistantConversation = const [],
     this.isAssistantResponding = false,
+    this.staleAccountIds = const {},
+    this.copyBatches = const [],
   });
 
   static const List<double> riskPresets = [0.5, 1.0, 2.0];
@@ -122,6 +129,20 @@ class DashboardState {
   /// or error arrives. Buffered (v1): the whole answer lands at once, so
   /// this is a simple boolean, not a streaming progress state.
   final bool isAssistantResponding;
+
+  /// Accounts that have sent nothing for a while (DashboardNotifier's
+  /// watchdog). Shown as offline and never offered as copy targets.
+  final Set<String> staleAccountIds;
+
+  /// Recent copied orders, newest first, each with its per-account legs.
+  final List<CopyBatch> copyBatches;
+
+  CopyBatch? copyBatch(String id) {
+    for (final b in copyBatches) {
+      if (b.id == id) return b;
+    }
+    return null;
+  }
 
   AccountSnapshot get _selected => selectedAccountId == null ? const AccountSnapshot() : (accounts[selectedAccountId] ?? const AccountSnapshot());
 
@@ -317,6 +338,8 @@ class DashboardState {
     Object? lastOrderFeedback = _unset,
     List<AssistantTurn>? assistantConversation,
     bool? isAssistantResponding,
+    Set<String>? staleAccountIds,
+    List<CopyBatch>? copyBatches,
   }) {
     return DashboardState(
       connectionStatus: connectionStatus ?? this.connectionStatus,
@@ -331,6 +354,8 @@ class DashboardState {
           identical(lastOrderFeedback, _unset) ? this.lastOrderFeedback : lastOrderFeedback as OrderFeedback?,
       assistantConversation: assistantConversation ?? this.assistantConversation,
       isAssistantResponding: isAssistantResponding ?? this.isAssistantResponding,
+      staleAccountIds: staleAccountIds ?? this.staleAccountIds,
+      copyBatches: copyBatches ?? this.copyBatches,
     );
   }
 }

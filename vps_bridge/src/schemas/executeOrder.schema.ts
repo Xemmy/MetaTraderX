@@ -30,5 +30,16 @@ export const executeOrderSchema = {
     takeProfit: { type: "number", exclusiveMinimum: 0 },
     comment: { type: "string", maxLength: 256 },
     price: { type: "number", exclusiveMinimum: 0 },
+    /**
+     * Copy trade to a DIFFERENT broker: `stopLoss`/`takeProfit` were priced
+     * off the source account's feed and `price` is that feed's quote. The EA
+     * (3.30+) shifts both stops by (its own entry - `price`) so the stop
+     * DISTANCE -- and so the risk the lot was sized for -- survives a feed
+     * offset between brokers. Requires `price`; the EA refuses the order
+     * rather than send an un-shifted stop when either is missing. Because
+     * `price` is then a reference from another feed, not this terminal's
+     * quote, wsServer.ts skips the slippage guard for these orders.
+     */
+    reanchorStops: { type: "boolean" },
   },
 } as const;

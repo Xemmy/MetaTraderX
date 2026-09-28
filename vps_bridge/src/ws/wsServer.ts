@@ -523,6 +523,31 @@ export class WsRelayServer {
     this.lastEaConfigByAccount.delete(accountId);
   }
 
+  /**
+   * Drops the frames replayed to newly connecting apps for one account,
+   * called when its terminal disconnects.
+   *
+   * These used to outlive the terminal forever, so an app opened an hour
+   * after an EA went away still saw that account as live -- with a stale
+   * balance, stale positions, and (worse) as a valid copy-trade target. A
+   * terminal that reconnects re-sends every one of these on its own
+   * (ACCOUNT_INFO within a second, BASKET_STATUS on its next sweep), so
+   * nothing is lost by forgetting them.
+   *
+   * The EMERGENCY_HALT frame is deliberately KEPT: the lockout banner must
+   * survive a flapping link, and the kill-switch's latch lives in the EA,
+   * not in this cache. The guard-side telemetry (balance, tick, margin) is
+   * kept too -- it is only read for an account a command names, and a
+   * command to a disconnected terminal is refused at delivery anyway.
+   */
+  clearAccountReplayCaches(accountId: string): void {
+    this.lastAccountInfoByAccount.delete(accountId);
+    this.lastBasketStatusByAccount.delete(accountId);
+    this.lastAutoStrategyStatusByAccount.delete(accountId);
+    this.lastMarketRegimeByAccount.delete(accountId);
+    this.lastMtfStructureByAccount.delete(accountId);
+  }
+
   start(): void {
     this.httpsServer.listen(config.wss.port, () => {
       logger.info("WSS server listening", { port: config.wss.port });
@@ -1128,6 +1153,13 @@ export class WsRelayServer {
     /** Routing target, passed through to relay.ts untouched -- that file stays the sole authority on delivery. */
     const accountId = envelope.accountId;
     /**
+     * The command's own deployId/orderId, echoed on its ACK or ERROR along
+     * with `accountId`. A copy trade sends one envelope per target account,
+     * each with its own id, and this pair is the only way the app can tell
+     * which account's leg a given reply belongs to.
+     */
+    const correlationId = this.correlationIdFor(envelope.payload);
+    /**
      * Guard target: the same terminal relay.ts will deliver to, including
      * the single-terminal case where the app didn't name one. Used ONLY for
      * reading this account's cached telemetry in the pre-trade guards below.
@@ -1147,7 +1179,7 @@ export class WsRelayServer {
     // watch them do it.
     const scopeCheck = this.checkAccountScope(socket, accountId, broadcast);
     if (!scopeCheck.allowed) {
-      this.sendError(socket, "ACCOUNT_NOT_AUTHORIZED", scopeCheck.reason);
+      this.sendError(socket, "ACCOUNT_NOT_AUTHORIZED", scopeCheck.reason, correlationId, accountId);
       logger.warn("Rejected message: device is not authorized for this account", {
         clientId,
         type,
@@ -1281,7 +1313,7 @@ export class WsRelayServer {
         accountBalance,
       });
       if (!drawdownCheck.allowed) {
-        this.sendError(socket, "DRAWDOWN_LIMIT_EXCEEDED", drawdownCheck.reason);
+        this.sendError(socket, "DRAWDOWN_LIMIT_EXCEEDED", drawdownCheck.reason, correlationId, accountId);
         logger.warn("Rejected message: drawdown guard tripped", { clientId, type, reason: drawdownCheck.reason });
         return;
       }
@@ -1293,7 +1325,7 @@ export class WsRelayServer {
         realizedLossLast24h: guardAccountId ? this.dailyLossTracker.getRealizedLossLast24h(guardAccountId) : 0,
       });
       if (!dailyLossCheck.allowed) {
-        this.sendError(socket, "DAILY_LOSS_LIMIT_EXCEEDED", dailyLossCheck.reason);
+        this.sendError(socket, "DAILY_LOSS_LIMIT_EXCEEDED", dailyLossCheck.reason, correlationId, accountId);
         logger.warn("Rejected message: daily loss guard tripped", { clientId, type, reason: dailyLossCheck.reason });
         return;
       }
@@ -1307,7 +1339,7 @@ export class WsRelayServer {
       // by the EA anyway; rejecting here gives the trader the reason now.
       if (gridPayload.lotWeights !== undefined && gridPayload.lotWeights.length !== gridPayload.gridLevels) {
         const reason = `lotWeights has ${gridPayload.lotWeights.length} weight(s) but the grid has ${gridPayload.gridLevels} level(s)`;
-        this.sendError(socket, "INVALID_PAYLOAD", reason, gridPayload.deployId);
+        this.sendError(socket, "INVALID_PAYLOAD", reason, gridPayload.deployId, accountId);
         logger.warn("Rejected DEPLOY_STRATEGY_X: lotWeights length mismatch", { clientId, reason });
         return;
       }
@@ -1339,7 +1371,7 @@ export class WsRelayServer {
       // it -- those have no override path at all.
       const regimeOverridden = isOverridden("MARKET_REGIME_TRENDING", gridPayload.overrideGuard);
       if (!regimeCheck.allowed && !regimeOverridden) {
-        this.sendError(socket, "MARKET_REGIME_TRENDING", regimeCheck.reason, gridPayload.deployId);
+        this.sendError(socket, "MARKET_REGIME_TRENDING", regimeCheck.reason, gridPayload.deployId, accountId);
         logger.warn("Rejected DEPLOY_STRATEGY_X: market regime guard tripped", {
           clientId,
           reason: regimeCheck.reason,
@@ -1372,7 +1404,7 @@ export class WsRelayServer {
         accountBalance,
       });
       if (!riskCheck.allowed) {
-        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
+        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason, correlationId, accountId);
         logger.warn("Rejected DEPLOY_STRATEGY_X: grid risk guard tripped", {
           clientId,
           reason: riskCheck.reason,
@@ -1398,7 +1430,7 @@ export class WsRelayServer {
         lotWeights: gridPayload.lotWeights,
       });
       if (!marginCheck.allowed) {
-        this.sendError(socket, "MARGIN_REQUIREMENT_EXCEEDED", marginCheck.reason);
+        this.sendError(socket, "MARGIN_REQUIREMENT_EXCEEDED", marginCheck.reason, correlationId, accountId);
         logger.warn("Rejected DEPLOY_STRATEGY_X: free margin ratio guard tripped", {
           clientId,
           reason: marginCheck.reason,
@@ -1430,7 +1462,7 @@ export class WsRelayServer {
           accountBalance,
         });
         if (!riskCheck.allowed) {
-          this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason, modifyPayload.orderId);
+          this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason, modifyPayload.orderId, accountId);
           logger.warn("Rejected MODIFY_GRID: combined open+pending grid risk guard tripped", {
             clientId,
             orderId: modifyPayload.orderId,
@@ -1453,7 +1485,7 @@ export class WsRelayServer {
       if (guardAccountId) {
         const lossGuardCheck = this.zVwapLossGuard.checkAllowed(guardAccountId);
         if (!lossGuardCheck.allowed) {
-          this.sendError(socket, "ZVWAP_CONSECUTIVE_LOSS_LIMIT", lossGuardCheck.reason);
+          this.sendError(socket, "ZVWAP_CONSECUTIVE_LOSS_LIMIT", lossGuardCheck.reason, correlationId, accountId);
           logger.warn("Rejected DEPLOY_STRATEGY_Z_VWAP: consecutive-loss guard tripped", {
             clientId,
             reason: lossGuardCheck.reason,
@@ -1466,7 +1498,7 @@ export class WsRelayServer {
       // is generic over totalRiskPercent/accountBalance, not grid-specific).
       const riskCheck = checkGridRisk({ totalRiskPercent: zVwapPayload.totalRiskPercent, accountBalance });
       if (!riskCheck.allowed) {
-        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
+        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason, correlationId, accountId);
         logger.warn("Rejected DEPLOY_STRATEGY_Z_VWAP: risk guard tripped", { clientId, reason: riskCheck.reason });
         return;
       }
@@ -1489,13 +1521,17 @@ export class WsRelayServer {
       const symbolMeta = guardAccountId ? this.lastSymbolMetaByAccount.get(guardAccountId) : undefined;
       const tickMatchesSymbol = tick?.symbol === orderPayload.symbol;
       const slippageCheck = checkSlippage({
-        submittedPrice: orderPayload.price,
+        // A re-anchored copy leg's `price` is the SOURCE broker's quote, used
+        // by the EA as the reference its stops are shifted from -- comparing
+        // it against this broker's tick would measure the feed offset, not
+        // slippage, and refuse exactly the orders re-anchoring exists for.
+        submittedPrice: orderPayload.reanchorStops === true ? undefined : orderPayload.price,
         currentBid: tickMatchesSymbol ? tick?.bid : undefined,
         currentAsk: tickMatchesSymbol ? tick?.ask : undefined,
         pipSize: symbolMeta ? pipSizeFromDigits(symbolMeta.point, symbolMeta.digits) : undefined,
       });
       if (!slippageCheck.allowed) {
-        this.sendError(socket, "SLIPPAGE_EXCEEDED", slippageCheck.reason);
+        this.sendError(socket, "SLIPPAGE_EXCEEDED", slippageCheck.reason, correlationId, accountId);
         logger.warn("Rejected EXECUTE_ORDER: slippage guard tripped", { clientId, reason: slippageCheck.reason });
         return;
       }
@@ -1520,7 +1556,7 @@ export class WsRelayServer {
       : { delivered: false, reason: "Bridge has no EA relay wired up" };
 
     if (!delivery.delivered) {
-      this.sendError(socket, "TERMINAL_NOT_CONNECTED", delivery.reason, this.correlationIdFor(envelope.payload));
+      this.sendError(socket, "TERMINAL_NOT_CONNECTED", delivery.reason, correlationId, accountId);
       logger.warn("Command accepted by guards but not delivered to any terminal", {
         clientId,
         type,
@@ -1529,7 +1565,7 @@ export class WsRelayServer {
       return;
     }
 
-    this.sendAck(socket, type);
+    this.sendAck(socket, type, correlationId, accountId);
   }
 
   /**
@@ -1935,9 +1971,15 @@ export class WsRelayServer {
     return true;
   }
 
-  private sendAck(socket: WebSocket, type: MessageType): void {
+  /**
+   * `orderId`/`accountId` are the command's own correlation id and routing
+   * target, when it had them -- optional so an app that ignores them (every
+   * build before copy trading) parses the frame exactly as before. See the
+   * `correlationId` comment in handleMessage.
+   */
+  private sendAck(socket: WebSocket, type: MessageType, orderId?: string, accountId?: string): void {
     if (socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "ACK", ackType: type, timestamp: Date.now() }));
+      socket.send(JSON.stringify({ type: "ACK", ackType: type, orderId, accountId, timestamp: Date.now() }));
     }
   }
 
@@ -1948,9 +1990,9 @@ export class WsRelayServer {
    * one command is in flight. Required for the "Trade Anyway" retry to
    * resubmit the right payload.
    */
-  private sendError(socket: WebSocket, code: string, detail?: string, orderId?: string): void {
+  private sendError(socket: WebSocket, code: string, detail?: string, orderId?: string, accountId?: string): void {
     if (socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "ERROR", code, detail, orderId, timestamp: Date.now() }));
+      socket.send(JSON.stringify({ type: "ERROR", code, detail, orderId, accountId, timestamp: Date.now() }));
     }
   }
 

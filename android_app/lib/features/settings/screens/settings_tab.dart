@@ -12,6 +12,7 @@ import '../../../core/utils/ea_config_clamps.dart';
 import '../../../widgets/collapsible_section_card.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 import '../../main/state/selected_tab_provider.dart';
+import '../../copy_trade/copy_trade_ui.dart';
 import '../widgets/app_lock_section.dart';
 import '../widgets/ea_tuning_section.dart';
 import '../../onboarding/screens/setup_screen.dart';
@@ -64,6 +65,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         links.isEmpty &&
         !_eaTuningMatches(_query) &&
         !_appearanceMatches(_query) &&
+        !_copyTradingMatches(_query) &&
         !_appLockMatches(_query);
 
     return SafeArea(
@@ -142,6 +144,15 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                           forceExpanded: searching,
                           children: const [_ThemeModeTile()],
                         ),
+                      if (_copyTradingMatches(_query))
+                        CollapsibleSectionCard(
+                          accent: context.tokens.brand,
+                          icon: Icons.copy_all_outlined,
+                          title: 'Copy trading',
+                          subtitle: 'Copy orders to the accounts you pick, each at its own size',
+                          forceExpanded: searching,
+                          children: const [CopyTargetsEditor()],
+                        ),
                       if (_appLockMatches(_query))
                         CollapsibleSectionCard(
                           accent: context.tokens.brand,
@@ -205,6 +216,11 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   bool _appearanceMatches(String query) {
     if (query.isEmpty) return true;
     return 'appearance theme light dark system colour color display'.contains(query.toLowerCase());
+  }
+
+  bool _copyTradingMatches(String query) {
+    if (query.isEmpty) return true;
+    return 'copy trading copier accounts mirror multiplier lot size equity broadcast'.contains(query.toLowerCase());
   }
 
   bool _appLockMatches(String query) {

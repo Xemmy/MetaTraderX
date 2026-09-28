@@ -165,7 +165,7 @@ accordions, where a fully collapsed screen reads as a broken menu.
   listens to and mirrors back from `onPageChanged`; both directions compare
   before writing so the round trip settles instead of looping.
 - **Reset all to defaults** restores `const FeatureFlags()`, which means
-  Rescue Hedge and Trade Copier Broadcast go back *off* -- reset is the
+  Rescue Hedge and Profit Cycle go back *off* -- reset is the
   shipped state, not everything-on. It deliberately does not touch connection
   settings, presets or the watchlist. It also does not touch **EA Tuning**: a
   settings reset that silently retuned a live EA is exactly what CLAUDE.md's

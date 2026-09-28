@@ -11,6 +11,8 @@ sealed class BridgeInboundMessage {
       case 'ACK':
         return AckMessage(
           ackType: json['ackType'] as String?,
+          orderId: json['orderId'] as String?,
+          accountId: json['accountId'] as String?,
           timestamp: json['timestamp'] as int,
         );
       case 'ERROR':
@@ -18,6 +20,7 @@ sealed class BridgeInboundMessage {
           code: json['code'] as String? ?? 'UNKNOWN',
           detail: json['detail'] as String?,
           orderId: json['orderId'] as String?,
+          accountId: json['accountId'] as String?,
           timestamp: json['timestamp'] as int,
         );
       default:
@@ -36,14 +39,21 @@ sealed class BridgeInboundMessage {
 }
 
 class AckMessage extends BridgeInboundMessage {
-  const AckMessage({required this.ackType, required this.timestamp});
+  const AckMessage({required this.ackType, this.orderId, this.accountId, required this.timestamp});
 
   final String? ackType;
+
+  /// The acknowledged command's own deployId/orderId and routing target, as
+  /// echoed by vps_bridge 1.2+. They are what tie one copy-trade leg's ACK
+  /// to its account. Null from an older bridge, or for a command that has no
+  /// id of its own.
+  final String? orderId;
+  final String? accountId;
   final int timestamp;
 }
 
 class BridgeErrorMessage extends BridgeInboundMessage {
-  const BridgeErrorMessage({required this.code, this.detail, this.orderId, required this.timestamp});
+  const BridgeErrorMessage({required this.code, this.detail, this.orderId, this.accountId, required this.timestamp});
 
   final String code;
   final String? detail;
@@ -54,6 +64,11 @@ class BridgeErrorMessage extends BridgeInboundMessage {
   /// Anyway retry needs this to resubmit the right payload. Null against an
   /// older bridge that doesn't tag errors yet.
   final String? orderId;
+
+  /// The account the rejected command was routed to (vps_bridge 1.2+), so a
+  /// rejection of one copy-trade leg is filed under that account rather than
+  /// whichever one happens to be selected.
+  final String? accountId;
   final int timestamp;
 }
 

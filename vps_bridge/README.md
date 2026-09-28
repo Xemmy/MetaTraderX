@@ -321,12 +321,15 @@ Every message is a signed envelope:
   > together**. The cross-language reference vectors are pinned in both `test/hmac.test.ts` and
   > `android_app/test/hmac_signer_test.dart`.
 
-The bridge replies with `{"type":"ACK","ackType":"...","timestamp":...}` on success or
-`{"type":"ERROR","code":"...","detail":"...","timestamp":...}` on rejection (`INVALID_JSON`,
+The bridge replies with `{"type":"ACK","ackType":"...","orderId":"...","accountId":"...","timestamp":...}`
+on success or `{"type":"ERROR","code":"...","detail":"...","orderId":"...","accountId":"...","timestamp":...}`
+on rejection. `orderId` (the command's own `deployId`/`orderId`) and `accountId` (its routing target)
+are present whenever the command had them (bridge 1.2+); they are what let the app match each
+copy-trade leg's reply to its account (see *Copy trading* below). Codes: (`INVALID_JSON`,
 `INVALID_ENVELOPE`, `REPLAY_DETECTED`, `SIGNATURE_INVALID`, `INVALID_PAYLOAD`,
 `ACCOUNT_NOT_AUTHORIZED`, `DRAWDOWN_LIMIT_EXCEEDED`, `DAILY_LOSS_LIMIT_EXCEEDED`,
 `MARKET_REGIME_TRENDING`, `GRID_RISK_EXCEEDED`, `MARGIN_REQUIREMENT_EXCEEDED`,
-`ZVWAP_CONSECUTIVE_LOSS_LIMIT`, `TREND_REGIME_BLOCKED`, `SLIPPAGE_EXCEEDED`,
+`ZVWAP_CONSECUTIVE_LOSS_LIMIT`, `SLIPPAGE_EXCEEDED`,
 `TERMINAL_NOT_CONNECTED`, `ASSISTANT_UNAVAILABLE`, `ASSISTANT_PROVIDER_ERROR`). Every one of these
 `code`s always carries a `detail` a trader can
 actually read (`describeValidationFailure`/`describeVerifyFailure` in `src/ws/wsServer.ts` cover the
@@ -343,6 +346,34 @@ Language section.)
 
 The server pings each client every `HEARTBEAT_INTERVAL_MS` (default 3000ms) and terminates any
 connection that misses a pong.
+
+### Copy trading
+
+The app copies an order to other accounts by sending **one signed envelope per account**, each
+routed by `accountId` with its own `orderId`/`deployId` and its own size — not by setting
+`broadcast`. That is deliberate:
+
+- `EXECUTE_ORDER.volume` is a literal lot size on every EA, so a `broadcast` lands the source
+  account's lots on every account whatever its size. The app sizes each leg per account instead
+  (equity-proportional, same lot × multiplier, or a fixed lot); grid/VWAP deploys already size from
+  each EA's own balance, so their copies scale `totalRiskPercent` by a multiplier.
+- Every pre-trade guard (drawdown, daily loss, grid risk, free margin, regime, slippage) fails open
+  for a `broadcast`, because no single account's telemetry applies. A per-account leg is guarded
+  against its own account like any other command.
+- The ACK/ERROR `orderId` + `accountId` above let the app report one result per copied order.
+
+A leg bound for a **different broker** can set `EXECUTE_ORDER.reanchorStops` together with
+`price` (the source feed's quote): the EA (3.30+) shifts `stopLoss`/`takeProfit` by (its own entry −
+`price`) so the stop *distance* survives a feed offset, and refuses the order rather than send an
+un-shifted stop if it can't. Because `price` is then another feed's quote, the slippage guard is
+skipped for those legs.
+
+`broadcast` itself is still accepted (older app builds), with its original semantics.
+
+When a terminal disconnects, the bridge now drops the frames it replays to newly connecting apps for
+that account (`ACCOUNT_INFO`, `BASKET_STATUS`, `AUTO_STRATEGY_STATUS`, `MARKET_REGIME`,
+`MTF_STRUCTURE`), so an app opened later doesn't list a gone terminal as live — or offer it as a
+copy target. `EMERGENCY_HALT` is kept, so a lockout banner survives a flapping link.
 
 ### Message payloads
 

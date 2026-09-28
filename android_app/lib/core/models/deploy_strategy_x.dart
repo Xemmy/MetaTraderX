@@ -136,6 +136,32 @@ class DeployStrategyXPayload {
         overrideGuard: code,
       );
 
+  /// The same deploy for one copy-trade leg: its own [deployId] (so a reply
+  /// names exactly one account's leg) and that account's Risk %. Everything
+  /// else -- ladder, stops, split, cycle settings -- is copied as-is.
+  DeployStrategyXPayload forCopyLeg({required String deployId, required double totalRiskPercent}) =>
+      DeployStrategyXPayload(
+        deployId: deployId,
+        symbol: symbol,
+        direction: direction,
+        rangeStart: rangeStart,
+        rangeEnd: rangeEnd,
+        gridLevels: gridLevels,
+        outerSL: outerSL,
+        totalRiskPercent: totalRiskPercent,
+        tp1: tp1,
+        tp2: tp2,
+        tp3: tp3,
+        gridTpPercent: gridTpPercent,
+        gridTrailArmPercent: gridTrailArmPercent,
+        gridTrailGiveBackPercent: gridTrailGiveBackPercent,
+        gridCycles: gridCycles,
+        autoRecenter: autoRecenter,
+        trailingStop: trailingStop,
+        lotWeights: lotWeights,
+        overrideGuard: overrideGuard,
+      );
+
   Map<String, Object?> toJson() => {
         'deployId': deployId,
         'symbol': symbol,

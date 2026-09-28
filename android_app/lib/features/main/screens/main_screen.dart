@@ -12,6 +12,7 @@ import '../../activity/providers/chart_trading_provider.dart';
 import '../../activity/screens/activity_tab.dart';
 import '../../assistant/screens/assistant_tab.dart';
 import '../../activity/widgets/safety_lockout_banner.dart';
+import '../../copy_trade/copy_trade_ui.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/screens/dashboard_tab.dart';
 import '../../execution/screens/execution_tab.dart';
@@ -197,6 +198,17 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
           SnackBar(
             content: Text(feedback.message),
             backgroundColor: feedback.success ? context.tokens.positive : Theme.of(context).colorScheme.error,
+            // A copied order reports all its accounts in this one toast;
+            // the per-account breakdown is one tap away.
+            action: feedback.copyBatchId == null
+                ? null
+                : SnackBarAction(
+                    label: 'Details',
+                    onPressed: () {
+                      final batch = ref.read(dashboardProvider).copyBatch(feedback.copyBatchId!);
+                      if (batch != null) showCopyBatchDetails(context, batch);
+                    },
+                  ),
           ),
         );
       notifier.dismissOrderFeedback();

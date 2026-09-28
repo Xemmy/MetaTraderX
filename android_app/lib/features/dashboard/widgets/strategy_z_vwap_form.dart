@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/connection_status.dart';
-import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../widgets/symbol_selector_widget.dart';
+import '../../copy_trade/copy_trade_ui.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
 import 'feature_info_icon.dart';
@@ -41,7 +41,6 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
   /// is worse than an empty required field.
   String _symbol = '';
   double _totalRiskPercent = 1.0;
-  bool _broadcast = false;
   bool _warningAcknowledged = false;
   String? _symbolError;
   String? _submitError;
@@ -78,7 +77,6 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
   Widget build(BuildContext context) {
     final state = ref.watch(dashboardProvider);
     final notifier = ref.read(dashboardProvider.notifier);
-    final enableBroadcast = ref.watch(featureFlagsProvider.select((f) => f.enableTradeCopierBroadcast));
     final market = _liveMarket();
     final needsAcknowledgement = _isXauSymbol && !_warningAcknowledged;
 
@@ -161,16 +159,8 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
               label: '${_totalRiskPercent.toStringAsFixed(1)}%',
               onChanged: (value) => setState(() => _totalRiskPercent = value),
             ),
-            if (enableBroadcast) ...[
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Broadcast to all accounts (Trade Copier)'),
-                subtitle: const Text('Arms this scalp on every connected MT5 terminal simultaneously.'),
-                value: _broadcast,
-                onChanged: (value) => setState(() => _broadcast = value),
-              ),
-            ],
+            const SizedBox(height: 8),
+            CopyToRow(sourceRiskPercent: _totalRiskPercent),
             const SizedBox(height: 16),
             Card(
               child: Padding(
@@ -257,9 +247,11 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
       totalRiskPercent: _totalRiskPercent,
       atrMultiplier: atrMultiplier,
       timeExitCandles: timeExitCandles,
-      broadcast: _broadcast,
     );
     if (confirmed != true || !context.mounted) return;
+    final copy = planCopyFor(ref, sourceRiskPercent: _totalRiskPercent);
+    if (!await confirmCopyPlan(context, copy, title: 'this VWAP Fade')) return;
+    if (!context.mounted) return;
 
     setState(() => _submitting = true);
     final deployId = notifier.deployStrategyZVwap(
@@ -267,7 +259,7 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
       totalRiskPercent: _totalRiskPercent,
       atrMultiplier: atrMultiplier,
       timeExitCandles: timeExitCandles,
-      broadcast: _broadcast,
+      copy: copy,
     );
     if (!context.mounted) return;
     setState(() => _submitting = false);
@@ -283,7 +275,6 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
     required double totalRiskPercent,
     required double atrMultiplier,
     required int timeExitCandles,
-    required bool broadcast,
   }) {
     return showDialog<bool>(
       context: context,
@@ -297,14 +288,6 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
             Text('Total Risk: ${totalRiskPercent.toStringAsFixed(1)}%'),
             Text('ATR Multiplier: ${atrMultiplier.toStringAsFixed(2)}'),
             Text('Time Exit: $timeExitCandles candle(s)'),
-            if (broadcast)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  'Broadcasting to ALL connected accounts (Trade Copier).',
-                  style: TextStyle(color: Theme.of(dialogContext).colorScheme.error, fontWeight: FontWeight.bold),
-                ),
-              ),
           ],
         ),
         actions: [

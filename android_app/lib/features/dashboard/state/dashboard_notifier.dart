@@ -17,6 +17,7 @@ import '../../../core/models/bridge_inbound_message.dart';
 import '../../../core/models/broker_profile.dart';
 import '../../../core/models/broker_symbol.dart';
 import '../../../core/models/close_position.dart';
+import '../../../core/models/copy_trade.dart';
 import '../../../core/models/deploy_strategy_x.dart';
 import '../../../core/models/deploy_strategy_z_vwap.dart';
 import '../../../core/models/emergency_halt.dart';
@@ -53,6 +54,7 @@ import '../../../core/utils/assistant_context.dart';
 import '../../../core/utils/symbol_breakeven_calculator.dart';
 import '../../../core/utils/wire_labels.dart';
 import '../../assistant/state/assistant_turn.dart';
+import 'copy_batch.dart';
 import 'dashboard_state.dart';
 
 /// Bridges the raw WebSocketService streams into UI-friendly, multi-account
@@ -108,6 +110,8 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     _staleWatchdog = Timer.periodic(const Duration(seconds: 1), (_) {
       _checkTelemetryStaleness();
       _checkRiskReading();
+      _checkAccountStaleness();
+      _reportOverdueCopyBatches();
     });
   }
 
@@ -787,8 +791,8 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   ///
   /// Separate from [setGridRunMode] because deploying does not send
   /// SET_GRID_RUN_MODE at all -- `trailingStop` rides on the deploy payload.
-  void noteGridTrailArmedOnDeploy(String orderId) {
-    final accountId = state.selectedAccountId;
+  void noteGridTrailArmedOnDeploy(String orderId, {String? accountId}) {
+    accountId ??= state.selectedAccountId;
     if (accountId == null || orderId.isEmpty) return;
     _updateAccount(accountId, (s) {
       final ids = Set<String>.of(s.trailingOrderIds);
@@ -838,6 +842,27 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// than the last handful.
   final Map<String, DeployStrategyXPayload> _recentGridDeploys = {};
   static const int _maxRememberedDeploys = 10;
+
+  /// Which account each recent grid deploy was sent to. A copy trade sends
+  /// one deploy per account, and a rejection of one of them has to be filed
+  /// under THAT account (where Trade Anyway will resend it), not whichever
+  /// account happens to be selected.
+  final Map<String, String> _deployAccount = {};
+
+  /// Every leg of every in-flight copy batch, orderId -> batch id, so an
+  /// ACK/ERROR/TRADE_UPDATE naming a leg updates its batch.
+  final Map<String, String> _copyLegIndex = {};
+  static const int _maxCopyBatches = 5;
+
+  /// A batch that has not heard back from every leg by then is reported
+  /// with what is known (an older bridge doesn't tag ACKs with the leg's id).
+  static const Duration _copyBatchReportAfter = Duration(seconds: 8);
+
+  /// When each account last sent anything. An account is stale -- offline,
+  /// most likely -- once this is older than [_accountStaleAfter]; the EA
+  /// sends ACCOUNT_INFO every second while it is alive.
+  final Map<String, DateTime> _lastSeenByAccount = {};
+  static const Duration _accountStaleAfter = Duration(seconds: 12);
 
   /// Re-sends a rejected grid deploy with `overrideGuard` set to the guard
   /// that blocked it ("Trade Anyway"). Scoped by name: the bridge honours it
@@ -891,13 +916,15 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     return sent;
   }
 
-  /// Signs and sends an EXECUTE_ORDER envelope. `broadcast: true` (Trade
-  /// Copier mode, gated by the Settings tab's enableTradeCopierBroadcast
-  /// flag) fans this order out to every connected MT5 terminal instead of
-  /// routing it to the currently selected account. `volume` is a LITERAL
-  /// lot size on every EA (BridgeEA.mq5's HandleExecuteOrder never rescales
-  /// it), so a broadcast lands the same lots on every account whatever its
-  /// size. Returns the generated orderId so the
+  /// Signs and sends an EXECUTE_ORDER envelope to the selected account and,
+  /// when [copy] carries any sendable legs, one more to each copy target --
+  /// each with its own orderId and its own lot size (planned by
+  /// core/models/copy_trade.dart's buildCopyLegs). `volume` is a LITERAL lot
+  /// size on every EA, which is exactly why copies are sized here per
+  /// account rather than broadcast: one identical payload would land the
+  /// source account's lots everywhere. Each leg is routed by accountId, so
+  /// every bridge pre-trade guard runs against that leg's own account.
+  /// Returns the generated orderId so the
   /// caller can correlate it against later ACK/ERROR/TRADE_UPDATE
   /// messages, or null if there is no live connection.
   String? submitOrder({
@@ -907,8 +934,8 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     required double stopLoss,
     double? takeProfit,
     String? comment,
-    bool broadcast = false,
     double? price,
+    CopyPlan? copy,
   }) {
     final orderId = _nonceGenerator.generate();
     final payload = ExecuteOrderPayload(
@@ -921,23 +948,44 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       comment: comment,
       price: price,
     );
-    final sent = _webSocketService.sendExecuteOrder(
-      payload.toJson(),
-      accountId: broadcast ? null : state.selectedAccountId,
-      broadcast: broadcast,
-    );
+    final sourceAccountId = state.selectedAccountId;
+    final sent = _webSocketService.sendExecuteOrder(payload.toJson(), accountId: sourceAccountId);
     if (!sent) {
       state = state.copyWith(
         lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
       );
       return null;
     }
+    if (copy != null && copy.legs.isNotEmpty) {
+      _startCopyBatch(
+        title: '${side.wireValue} $symbol',
+        source: _sourceLeg(sourceAccountId, orderId, '${volume.toStringAsFixed(2)} lots'),
+        copy: copy,
+        send: (leg, legId) => _webSocketService.sendExecuteOrder(
+          ExecuteOrderPayload(
+            orderId: legId,
+            symbol: symbol,
+            side: side,
+            volume: leg.volume!,
+            stopLoss: stopLoss,
+            takeProfit: takeProfit,
+            comment: comment,
+            price: price,
+            // Re-anchoring needs the source price as its reference; the
+            // planner only asks for it when one was available.
+            reanchorStops: leg.reanchorStops && price != null,
+          ).toJson(),
+          accountId: leg.accountId,
+        ),
+        sizeOf: (leg) => '${leg.volume!.toStringAsFixed(2)} lots',
+      );
+    }
     return orderId;
   }
 
-  /// Signs and sends a DEPLOY_STRATEGY_X envelope. `broadcast: true` fans
-  /// the grid deploy out to every connected terminal, same as
-  /// [submitOrder]. Returns the generated deployId so the caller can
+  /// Signs and sends a DEPLOY_STRATEGY_X envelope to the selected account,
+  /// plus one per sendable leg of [copy] (each EA sizes its grid from its own
+  /// balance, so a copy only scales the Risk %). Returns the generated deployId so the caller can
   /// correlate it against later ACK/ERROR/TRADE_UPDATE messages, or null
   /// if there is no live connection.
   String? deployStrategyXGrid({
@@ -957,8 +1005,8 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     int? gridCycles,
     bool? autoRecenter,
     bool trailingStop = false,
-    bool broadcast = false,
     List<double>? lotWeights,
+    CopyPlan? copy,
   }) {
     final deployId = _nonceGenerator.generate();
     final payload = DeployStrategyXPayload(
@@ -981,15 +1029,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       autoRecenter: autoRecenter,
       lotWeights: lotWeights,
     );
-    _recentGridDeploys[deployId] = payload;
-    if (_recentGridDeploys.length > _maxRememberedDeploys) {
-      _recentGridDeploys.remove(_recentGridDeploys.keys.first);
-    }
-    final sent = _webSocketService.sendDeployStrategyX(
-      payload.toJson(),
-      accountId: broadcast ? null : state.selectedAccountId,
-      broadcast: broadcast,
-    );
+    final sourceAccountId = state.selectedAccountId;
+    _rememberGridDeploy(deployId, payload, sourceAccountId);
+    final sent = _webSocketService.sendDeployStrategyX(payload.toJson(), accountId: sourceAccountId);
     if (!sent) {
       state = state.copyWith(
         lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
@@ -998,25 +1040,46 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     }
     // A trail armed by the deploy payload is armed just as much as one armed
     // by the grid card's switch -- record it either way, or the card would
-    // show "off" for a grid that is in fact being trailed. Skipped for a
-    // broadcast deploy: it lands on every terminal, not the selected one, so
-    // there is no single account whose state this belongs to.
-    if (trailingStop && !broadcast) {
-      noteGridTrailArmedOnDeploy(deployId);
+    // show "off" for a grid that is in fact being trailed.
+    if (trailingStop) noteGridTrailArmedOnDeploy(deployId);
+    if (copy != null && copy.legs.isNotEmpty) {
+      _startCopyBatch(
+        title: 'Grid ${direction.wireValue} $symbol',
+        source: _sourceLeg(sourceAccountId, deployId, '${totalRiskPercent.toStringAsFixed(2)}% risk'),
+        copy: copy,
+        send: (leg, legId) {
+          final legPayload = payload.forCopyLeg(deployId: legId, totalRiskPercent: leg.riskPercent!);
+          _rememberGridDeploy(legId, legPayload, leg.accountId);
+          final legSent = _webSocketService.sendDeployStrategyX(legPayload.toJson(), accountId: leg.accountId);
+          if (legSent && trailingStop) noteGridTrailArmedOnDeploy(legId, accountId: leg.accountId);
+          return legSent;
+        },
+        sizeOf: (leg) => '${leg.riskPercent!.toStringAsFixed(2)}% risk',
+      );
     }
     return deployId;
   }
 
+  void _rememberGridDeploy(String deployId, DeployStrategyXPayload payload, String? accountId) {
+    _recentGridDeploys[deployId] = payload;
+    if (accountId != null) _deployAccount[deployId] = accountId;
+    while (_recentGridDeploys.length > _maxRememberedDeploys) {
+      final oldest = _recentGridDeploys.keys.first;
+      _recentGridDeploys.remove(oldest);
+      _deployAccount.remove(oldest);
+    }
+  }
+
   /// Signs and sends a DEPLOY_STRATEGY_Z_VWAP envelope (Strategy Z VWAP
-  /// scalp deploy). `broadcast: true` fans it out to every connected
-  /// terminal, same as [deployStrategyXGrid]. Returns the generated
-  /// deployId, or null if there is no live connection.
+  /// scalp deploy) to the selected account, plus one per sendable leg of
+  /// [copy], same as [deployStrategyXGrid]. Returns the generated deployId,
+  /// or null if there is no live connection.
   String? deployStrategyZVwap({
     required String symbol,
     required double totalRiskPercent,
     double? atrMultiplier,
     int? timeExitCandles,
-    bool broadcast = false,
+    CopyPlan? copy,
   }) {
     final deployId = _nonceGenerator.generate();
     final payload = DeployStrategyZVwapPayload(
@@ -1026,18 +1089,139 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       atrMultiplier: atrMultiplier,
       timeExitCandles: timeExitCandles,
     );
-    final sent = _webSocketService.sendDeployStrategyZVwap(
-      payload.toJson(),
-      accountId: broadcast ? null : state.selectedAccountId,
-      broadcast: broadcast,
-    );
+    final sourceAccountId = state.selectedAccountId;
+    final sent = _webSocketService.sendDeployStrategyZVwap(payload.toJson(), accountId: sourceAccountId);
     if (!sent) {
       state = state.copyWith(
         lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
       );
       return null;
     }
+    if (copy != null && copy.legs.isNotEmpty) {
+      _startCopyBatch(
+        title: 'VWAP Fade $symbol',
+        source: _sourceLeg(sourceAccountId, deployId, '${totalRiskPercent.toStringAsFixed(2)}% risk'),
+        copy: copy,
+        send: (leg, legId) => _webSocketService.sendDeployStrategyZVwap(
+          DeployStrategyZVwapPayload(
+            deployId: legId,
+            symbol: symbol,
+            totalRiskPercent: leg.riskPercent!,
+            atrMultiplier: atrMultiplier,
+            timeExitCandles: timeExitCandles,
+          ).toJson(),
+          accountId: leg.accountId,
+        ),
+        sizeOf: (leg) => '${leg.riskPercent!.toStringAsFixed(2)}% risk',
+      );
+    }
     return deployId;
+  }
+
+  // ---- Copy trading -------------------------------------------------------
+
+  CopyLegStatus _sourceLeg(String? accountId, String orderId, String size) {
+    final id = accountId ?? '';
+    return CopyLegStatus(
+      accountId: id,
+      label: state.accounts[id]?.displayLabel(id) ?? id,
+      orderId: orderId,
+      state: CopyLegState.sending,
+      size: size,
+      isSource: true,
+    );
+  }
+
+  /// Sends every sendable leg of [copy] through [send] (each with a fresh
+  /// id) and starts tracking the order + its copies as one batch, so the
+  /// trader gets one summary instead of a toast per account.
+  void _startCopyBatch({
+    required String title,
+    required CopyLegStatus source,
+    required CopyPlan copy,
+    required bool Function(CopyLeg leg, String legId) send,
+    required String Function(CopyLeg leg) sizeOf,
+  }) {
+    final batchId = _nonceGenerator.generate();
+    final legs = <CopyLegStatus>[source];
+    for (final leg in copy.legs) {
+      if (!leg.sendable) {
+        legs.add(CopyLegStatus(
+          accountId: leg.accountId,
+          label: leg.label,
+          orderId: '',
+          state: CopyLegState.skipped,
+          detail: leg.skipReason,
+        ));
+        continue;
+      }
+      final legId = _nonceGenerator.generate();
+      final sent = send(leg, legId);
+      legs.add(CopyLegStatus(
+        accountId: leg.accountId,
+        label: leg.label,
+        orderId: legId,
+        state: sent ? CopyLegState.sending : CopyLegState.failed,
+        size: sizeOf(leg),
+        detail: sent ? leg.note : 'Not sent -- the bridge connection dropped',
+      ));
+    }
+    for (final leg in legs) {
+      if (leg.orderId.isNotEmpty) _copyLegIndex[leg.orderId] = batchId;
+    }
+    final batch = CopyBatch(id: batchId, title: title, legs: legs, startedAt: DateTime.now());
+    final kept = [batch, ...state.copyBatches].take(_maxCopyBatches).toList();
+    // Forget the legs of batches that just fell off the end.
+    final keptIds = {for (final b in kept) b.id};
+    _copyLegIndex.removeWhere((_, id) => !keptIds.contains(id));
+    state = state.copyWith(copyBatches: kept);
+    _maybeReportCopyBatch(batchId);
+  }
+
+  /// Applies [update] to whichever batch leg carries [orderId]. Returns
+  /// whether one did -- i.e. whether this reply belongs to a copy batch.
+  bool _updateCopyLeg(String? orderId, CopyLegStatus Function(CopyLegStatus) update) {
+    if (orderId == null) return false;
+    final batchId = _copyLegIndex[orderId];
+    if (batchId == null) return false;
+    state = state.copyWith(
+      copyBatches: [for (final b in state.copyBatches) b.id == batchId ? b.updateLeg(orderId, update) : b],
+    );
+    _maybeReportCopyBatch(batchId);
+    return true;
+  }
+
+  void _maybeReportCopyBatch(String batchId, {bool force = false}) {
+    final batch = state.copyBatch(batchId);
+    if (batch == null || batch.reported) return;
+    if (!batch.allSettled && !force) return;
+    final sent = batch.sentLegs.length;
+    state = state.copyWith(
+      copyBatches: [for (final b in state.copyBatches) b.id == batchId ? b.copyWith(reported: true) : b],
+      lastOrderFeedback: OrderFeedback(
+        success: batch.succeededCount == sent,
+        message: batch.allSettled ? '${batch.title}: ${batch.summary}' : '${batch.title}: sent, still waiting on some accounts',
+        copyBatchId: batchId,
+      ),
+    );
+  }
+
+  void _reportOverdueCopyBatches() {
+    final now = DateTime.now();
+    for (final b in state.copyBatches) {
+      if (!b.reported && now.difference(b.startedAt) > _copyBatchReportAfter) {
+        _maybeReportCopyBatch(b.id, force: true);
+      }
+    }
+  }
+
+  void _checkAccountStaleness() {
+    final now = DateTime.now();
+    final stale = <String>{
+      for (final id in state.accounts.keys)
+        if (_lastSeenByAccount[id] == null || now.difference(_lastSeenByAccount[id]!) > _accountStaleAfter) id,
+    };
+    if (!setEquals(stale, state.staleAccountIds)) state = state.copyWith(staleAccountIds: stale);
   }
 
   /// Asks the bridge for a pre-trade market read on [symbol] plus a
@@ -1261,6 +1445,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
 
   void _handleMessage(BridgeInboundMessage message) {
     _lastTelemetryAt = DateTime.now();
+    if (message is BridgeBroadcastMessage && message.accountId != null) {
+      _lastSeenByAccount[message.accountId!] = _lastTelemetryAt!;
+    }
     switch (message) {
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.accountInfo:
         final info = AccountInfoPayload.fromJson(payload);
@@ -1322,6 +1509,13 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         final update = TradeUpdatePayload.fromJson(payload);
         final id = _resolveAccountId(accountId);
         final current = state.accounts[id] ?? const AccountSnapshot();
+        // A copy leg's own fill or refusal, for the batch's breakdown.
+        if (update.status == TradeStatus.filled || update.status == TradeStatus.rejected) {
+          _updateCopyLeg(
+            update.orderId,
+            (l) => l.copyWith(state: update.status == TradeStatus.filled ? CopyLegState.filled : CopyLegState.rejected),
+          );
+        }
         // Distance-Aware Grid Deployment Guard: a parked grid has no
         // positions and no pending orders, so this record is the only thing
         // that makes it visible anywhere in the app. A later FILLED on the
@@ -1605,6 +1799,13 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       // silently lose its confirmation, whereas a newly added control
       // message here just adds one extra toast that's easy to notice and
       // add to this set.
+      // One leg of a copied order: fold it into its batch instead of
+      // toasting it -- the batch reports once, for every account together.
+      case AckMessage(:final orderId) when _copyLegIndex.containsKey(orderId):
+        _updateCopyLeg(
+          orderId,
+          (l) => l.state == CopyLegState.sending ? l.copyWith(state: CopyLegState.delivered) : l,
+        );
       case AckMessage(ackType: final ackType) when _silentAckTypes.contains(ackType):
         break;
       case AckMessage(:final ackType):
@@ -1617,10 +1818,16 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       // BridgeErrorMessage arm below so they never fall through to it.
       case BridgeErrorMessage(:final code, :final detail) when code.startsWith('ASSISTANT_'):
         _completeLastAssistantTurn(error: humanGuardMessage(code, detail));
-      case BridgeErrorMessage(:final code, :final detail, :final orderId):
-        state = state.copyWith(
-          lastOrderFeedback: OrderFeedback(success: false, message: humanGuardMessage(code, detail)),
+      case BridgeErrorMessage(:final code, :final detail, :final orderId, accountId: final errorAccountId):
+        final inCopyBatch = _updateCopyLeg(
+          orderId,
+          (l) => l.copyWith(state: CopyLegState.failed, detail: humanGuardMessage(code, detail)),
         );
+        if (!inCopyBatch) {
+          state = state.copyWith(
+            lastOrderFeedback: OrderFeedback(success: false, message: humanGuardMessage(code, detail)),
+          );
+        }
         // Nothing reached an EA, so any Automation switch flipped
         // optimistically since the last EA broadcast is claiming a state no
         // EA holds. TERMINAL_NOT_CONNECTED means there is no terminal on
@@ -1641,7 +1848,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
             deployId: orderId,
             gridPayload: blockedPayload,
           );
-          final id = state.selectedAccountId;
+          // Filed under the account the deploy went to -- for a copy leg that
+          // is not the selected one, and Trade Anyway resends it there.
+          final id = _deployAccount[orderId] ?? errorAccountId ?? state.selectedAccountId;
           if (id != null) {
             _updateAccount(id, (s) => s.copyWith(blockedActions: [blocked, ...s.blockedActions].take(5).toList()));
           }

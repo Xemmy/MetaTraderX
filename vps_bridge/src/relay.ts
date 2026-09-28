@@ -199,6 +199,11 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
     // process, so a terminal that comes back has reverted to its compiled
     // inputs and the cached frame would report overrides no longer in force.
     wsServer.clearEaConfig(accountId);
+    // And the state frames replayed to newly connecting apps, so an app
+    // opened after this terminal went away doesn't list it as a live
+    // account (or offer it as a copy-trade target). See
+    // clearAccountReplayCaches for what is deliberately kept.
+    wsServer.clearAccountReplayCaches(accountId);
     // Critical-event notifier (notifications/criticalEventNotifier.ts):
     // worth paging for even if the app is closed. Fire-and-forget, same
     // reasoning as the EMERGENCY_HALT notification in wsServer.ts.

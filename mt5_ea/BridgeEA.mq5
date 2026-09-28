@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "3.20"
+#property version   "3.30"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -2578,6 +2578,55 @@ void HandleExecuteOrder(const string &payloadJson, long tMobileSentMs = -1, long
       LogError("BridgeEA: rejecting " + orderId + " - missing/invalid Stop Loss");
       SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
       return;
+   }
+
+   // Copy trade across brokers (EA 3.30+): the app priced stopLoss/takeProfit
+   // off the SOURCE account's feed, sent that feed's price as `price`, and
+   // set reanchorStops because this terminal is on a different broker whose
+   // quote for the same instrument can sit a few points -- or, for index
+   // cash vs futures and some GOLD feeds, a lot -- away. Shifting both stops
+   // by (our entry - their reference) keeps the trader's stop DISTANCE, and
+   // therefore the risk the lot size was computed for, instead of keeping an
+   // absolute price that could land inside the stops level or on the wrong
+   // side of entry here. Fails closed: no reference or no local quote means
+   // the order is refused, never sent with an un-shifted stop.
+   bool reanchorStops = false;
+   JsonExtractBool(payloadJson, "reanchorStops", reanchorStops);
+   if(reanchorStops)
+   {
+      double refPrice = 0;
+      MqlTick localTick;
+      if(!JsonExtractNumber(payloadJson, "price", refPrice) || refPrice <= 0)
+      {
+         LogError("BridgeEA: rejecting " + orderId + " - reanchorStops needs the source price");
+         SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
+         return;
+      }
+      if(!SymbolSelect(symbolName, true) || !SymbolInfoTick(symbolName, localTick))
+      {
+         LogError("BridgeEA: rejecting " + orderId + " - reanchorStops has no local quote for " + symbolName);
+         SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
+         return;
+      }
+      double localEntry = (side == "BUY") ? localTick.ask : localTick.bid;
+      double shift = localEntry - refPrice;
+      stopLoss = NormalizePrice(symbolName, stopLoss + shift);
+      if(hasTP)
+         takeProfit = NormalizePrice(symbolName, takeProfit + shift);
+      bool slOnRightSide = (side == "BUY") ? (stopLoss > 0 && stopLoss < localEntry) : (stopLoss > localEntry);
+      if(!slOnRightSide)
+      {
+         LogError(StringFormat("BridgeEA: rejecting %s - re-anchored stop %s is not on the %s side of entry %s",
+                               orderId, DoubleToString(stopLoss, (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS)),
+                               side == "BUY" ? "lower" : "upper",
+                               DoubleToString(localEntry, (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS))));
+         SendTradeUpdate(orderId, 0, "REJECTED", 0, 0);
+         return;
+      }
+      LogInfo(StringFormat("BridgeEA: %s stops re-anchored by %s to this broker's quote (source %s, here %s)",
+                           orderId, DoubleToString(shift, (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS)),
+                           DoubleToString(refPrice, (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS)),
+                           DoubleToString(localEntry, (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS))));
    }
 
    OpenTrancheGroup(orderId, symbolName, side, volumeField, stopLoss, hasTP, takeProfit, comment,

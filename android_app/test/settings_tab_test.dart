@@ -282,7 +282,6 @@ void main() {
       // The one that opens positions on its own must come back off too --
       // a reset that left it armed would be the worst possible default.
       expect(flags.showProfitCycle, isFalse);
-      expect(flags.enableTradeCopierBroadcast, isFalse);
     });
   });
 
@@ -300,8 +299,10 @@ void main() {
       // showMarketSessions -- which the Market Sessions card shipped without,
       // making it a Dynamic Visibility Engine regression of exactly the kind
       // docs/DESIGN_SYSTEM.md's rule 3 names. Both bumps are the failure this
-      // test exists to force.
-      expect(kFeatureFlagCatalog, hasLength(14));
+      // test exists to force. Down to 13 when the Trade Copier broadcast
+      // switch was replaced by per-account copy trading (Settings > Copy
+      // trading), which is not a visibility flag.
+      expect(kFeatureFlagCatalog, hasLength(13));
     });
 
     test('every descriptor is bound to a distinct flag', () {

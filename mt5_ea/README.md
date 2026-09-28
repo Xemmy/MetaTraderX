@@ -334,6 +334,12 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   (`lotWeightsCsv`, persisted in the grid-state snapshot) so dormant activation and every Scalp Grid
   recycle keep it. A count that doesn't match `gridLevels`, or a non-positive weight, rejects the
   deploy. Omitted = the historical equal-risk-per-level split.
+- `EXECUTE_ORDER.reanchorStops` (optional, EA 3.30+) — set by the app on a **copy-trade leg bound
+  for a different broker** than the one the stops were priced on, together with `price` (the source
+  feed's quote). `HandleExecuteOrder` shifts `stopLoss`/`takeProfit` by (this terminal's entry −
+  `price`), so the stop *distance* — and the risk the copied lot was sized for — survives a feed
+  offset between brokers. Fails closed: no `price`, no local quote, or a shifted stop that lands on
+  the wrong side of entry rejects the order rather than sending an un-shifted stop.
 - `CANCEL_PENDINGS` — `{}`. Cancels every pending order carrying one of this EA's magic numbers via
   `OrderSendAsync` (`TRADE_ACTION_REMOVE`). Never touches pending orders placed manually or by
   another EA.
