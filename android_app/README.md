@@ -124,6 +124,56 @@ resolved -- if that reads wrong, every session level is shifted by hours.
 
 Hidden by the `showStructureMap` visibility flag on the Settings tab.
 
+## Designs and customizable screens
+
+- **Designs** -- Settings › Appearance: Classic, Midnight, Carbon or Aurora,
+  each in light and dark. See [`docs/DESIGN_SYSTEM.md`](../docs/DESIGN_SYSTEM.md).
+- **Blocks** -- the **Customize** button in the AppBar (Dashboard and
+  Positions) adds, removes, reorders and resizes blocks (S = half-width tile,
+  M = compact, L = detailed). Layouts are saved per screen; *Reset* restores
+  the essentials.
+- **Accounts** -- every connected terminal is a row in a vertical list (the
+  Dashboard's Accounts block, or the account chip in the AppBar). Nothing is
+  scrolled sideways or hidden; tap a row to switch the app to that account.
+
+## Copy trading
+
+Settings › **Copy trading** turns it on and picks the accounts orders are
+copied to. The **Copy to** row on the manual ticket, the grid and VWAP forms
+and the chart overlay (*Copy to other accounts*) adjusts it per order.
+
+- The app sends **one signed order per target account** (never a broadcast),
+  so every bridge risk guard runs per account and each leg gets its own
+  orderId and its own ACK/ERROR.
+- Per-account sizing for manual orders: **Scale by equity** (default --
+  source lots × target equity / source equity × multiplier; only between
+  accounts in the same deposit currency, otherwise it falls back to same lot
+  and says so), **Same lot × multiplier**, or **Fixed lot**. Grid and VWAP
+  deploys copy the **Risk %** × multiplier -- each EA already sizes from its
+  own balance.
+- Left out, with the reason shown: terminals with no recent data, a second
+  EA instance on an already-copied login, the source's own login, and legs
+  that work out below 0.01 lot.
+- Cross-broker manual orders keep SL/TP **distance** (`reanchorStops`) when
+  *Keep stop distance across brokers* is on. Grid ranges are copied at their
+  absolute prices, so a cross-broker grid shows a warning.
+- The confirm dialog lists every leg; afterwards one
+  result ("Copied to 3 of 3 accounts") offers a **Details** view with each leg's status.
+
+## Grid lot split
+
+The grid form's **Lot split** decides how the grid's lots are shared across
+its levels (`DEPLOY_STRATEGY_X.lotWeights`, nearest price first). It never
+changes the total risk: the whole grid stopping out still costs exactly the
+Total Risk %.
+
+- **Quick load** presets set the level count and shares together: 50/50,
+  33/33/33, 25×4, 20×5, 50/30/20, 20/30/50, 40/30/20/10, 10/20/30/40.
+- **Modes** for any level count: Equal risk (default, the legacy behaviour),
+  Equal lots, More near price, More far from price, and Custom (a % per level,
+  up to 12 levels).
+- The preview shows lots and risk per level before you deploy.
+
 ## Settings tab
 
 Grouped by **which screen each option changes** -- sections named after the

@@ -2,7 +2,8 @@
 
 A data-dense trading client that has to stay readable at a glance, in a car
 park in daylight and in bed at midnight. Hence: two themes, both first-class,
-built from one set of semantic tokens.
+built from one set of semantic tokens -- and four **designs** layered on top,
+picked in Settings › Appearance.
 
 - **Implementation:** `android_app/lib/core/theme/`
 - **Visual reference:** [`design/metatraderx_dashboard_reference.jsx`](design/metatraderx_dashboard_reference.jsx) — React + Tailwind, with a working theme toggle
@@ -104,6 +105,29 @@ switch animate rather than snap.
 `context.tokens` falls back to the dark palette when no extension is
 registered, so a widget pumped bare in a test still renders.
 
+### Designs (`app_design.dart`)
+
+A design is a named pair of `AppTokens` (dark and light) plus an `AppShape`.
+Light/Dark/System still picks the brightness; the design picks the look.
+
+| Design | Look |
+|---|---|
+| **Classic** (default) | Obsidian and amber -- the original palette, byte-identical and pinned by `design_token_parity_test` |
+| **Midnight** | Deep navy, electric blue, glassy surfaces |
+| **Carbon** | True black, lime accent, tight corners -- the densest |
+| **Aurora** | Violet → teal gradient, soft rounded cards |
+
+- Stored under the `ui_design` SharedPreferences key (`design_providers.dart`).
+- Every hex value lives in `lib/core/theme/` (`no_raw_colors_test` enforces it).
+- `AppTokens` gained `onBrand` (text on a brand fill -- no more
+  `isDark ? black : white`), `brandAlt` and a nullable `heroGradient`.
+- `AppShape` is a second `ThemeExtension`, read via `context.shape`: card,
+  chip and hero radii. Cards, panels and block chrome use it rather than
+  hard-coded `BorderRadius`, so Carbon is square and Aurora is soft without
+  a single widget branching on the design.
+- Adding a design: add the enum value with its tokens and shape; the Settings
+  picker and `app_design_test`'s contrast loop pick it up automatically.
+
 ---
 
 ## 1b. Vocabulary — wire names vs trader-facing names
@@ -143,6 +167,26 @@ resets that preference for every existing user.
 
 ## 2. Screens
 
+### Blocks (`lib/core/layout/`, `lib/widgets/blocks/`)
+
+Dashboard and Positions are built from **blocks** the trader can add,
+remove, reorder and resize from the **Customize** button in the AppBar.
+
+- `BlockSpec` declares a block: id, title, icon, allowed sizes, default size,
+  default visibility. `BlockLayout` is the saved order/visibility/size, stored
+  per screen under `ui_layout_<screen>_v1`. Decoding is tolerant: unknown ids
+  are dropped, and a block added in a later release slots in after its
+  registry predecessor without disturbing the rest of a saved layout.
+- Sizes: **S** is a half-width tile -- two adjacent S blocks share a row;
+  **M** is full-width and compact; **L** is full-width and detailed.
+- `buildBlockSlivers` renders the layout into one `CustomScrollView`, so a
+  long list block (hand-opened positions) stays lazy. A tile that expands
+  (Emergency, Basket) renders its full-width detail below its row.
+- Defaults are **essentials only**; everything else is one tap away in the
+  sheet's *Add blocks* list. A block turned off by a Settings flag stays
+  listed but marked "Disabled in Settings".
+
+
 Five destinations. The centre one is a docked, glowing FAB rather than a bar
 item: **Execution is the only place in the nav that can open a position**, and
 elevating it says so.
@@ -163,11 +207,15 @@ recognise the glyphs, and the widget tests tap these by label.
 
 Answerable in one glance, without scrolling.
 
-1. Connection pill + latency
-2. Account hub rail — one card per connected MT5 terminal, and **only when two
-   or more are connected**. With one account there is no choice to make and the
-   AppBar dropdown can still switch; the rail was 108px restating what the hero
-   below already says.
+Default blocks, top to bottom (Exposure, Smart tip and Market sessions are
+opt-in):
+
+1. Connection pill + latency (carries the reconnect button)
+2. **Accounts** -- every connected terminal as a full-width row, stacked
+   vertically: all of them visible, nothing scrolled sideways or cut off.
+   Status dot (live / stale), name, equity, floating P&L, and a badge on
+   accounts that orders are copied to. Tap a row to switch the whole app to
+   it. The AppBar's compact account chip opens the same list in a sheet.
 3. **Hero:** equity, floating P&L in `pnl()` colour, then balance and session
    realized P&L as supporting figures, then the gradient equity sparkline
 4. **Ring:** drawdown used against its ceiling, headroom % in the middle
@@ -186,7 +234,7 @@ Answerable in one glance, without scrolling.
 Every figure appears exactly once. Balance and equity each used to render three
 times over (an account card, a ring legend, and a metrics panel) and the broker
 name three times including a titled card of its own — it is now carried by the
-AppBar dropdown label alone.
+Accounts block alone.
 
 Two honesty rules this screen exists to demonstrate:
 
@@ -215,6 +263,12 @@ legs. Search / filter / sort header; grouping by `orderId` preserved;
 swipe-to-close preserved; per-pair weighted-average panel; all ten confirmation
 dialogs preserved. Managed and hand-opened legs stay visually distinct — the EA
 does not own the latter, and no bulk action touches them.
+
+Blocks: **P&L summary**, **Exposure**, **Parked & blocked**, **Positions**
+and **Hand-opened** by default; **Emergency**, **Basket** and **Averages per
+pair** are opt-in. PANIC stays in the AppBar whatever the layout. The search /
+filter bar sits above whichever list block comes first. Size L on the
+Positions list opens every group card; on Hand-opened it opens every bucket.
 
 ### Execution — the ticket
 
