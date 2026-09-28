@@ -80,6 +80,14 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
       _keepAliveStopTimer?.cancel();
       _keepAliveStopTimer = null;
       ref.read(backgroundKeepAliveServiceProvider).stop();
+      // Force a fresh WSS connection rather than trusting whatever status
+      // the socket still reports -- see reconnectAfterResume's doc comment.
+      // Passive detection (ping/pong, onDone/onError) can't be trusted here:
+      // time spent backgrounded/suspended is exactly when a mobile socket is
+      // most likely to have silently died, which is why re-entering the app
+      // after a few minutes away could leave it stuck showing "Connected"
+      // while actually waiting on a socket that will never respond.
+      ref.read(dashboardProvider.notifier).reconnectAfterResume();
     }
   }
 

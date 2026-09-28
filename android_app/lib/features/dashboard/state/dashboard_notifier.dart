@@ -339,6 +339,12 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// gate here.
   void reconnectNow() => _webSocketService.reconnectNow();
 
+  /// Forces a fresh WSS connection regardless of the socket's current
+  /// (possibly stale) status. Plain passthrough -- see
+  /// [WebSocketService.reconnectAfterResume] for why the app-resumed hook
+  /// needs this instead of [reconnectNow].
+  void reconnectAfterResume() => _webSocketService.reconnectAfterResume();
+
   /// Sends a Q_ASSISTANT for [question] with a freshly-built, redacted
   /// context snapshot (core/utils/assistant_context.dart) of whatever the
   /// app currently knows about the selected account. Appends a pending

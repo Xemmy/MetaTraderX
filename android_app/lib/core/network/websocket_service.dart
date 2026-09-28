@@ -93,6 +93,28 @@ class WebSocketService {
     _openConnection();
   }
 
+  /// Tears down the current socket (whatever it reports) and forces a fresh
+  /// connection. For the app-resumed lifecycle hook (see main_screen.dart):
+  /// a socket left open while the app was backgrounded can go stale --
+  /// carrier NAT/idle timeout, the OS reclaiming the connection, or the
+  /// Dart isolate itself being suspended mid-heartbeat -- without ever
+  /// firing `onDone`/`onError` to tell us. Left alone, that leaves the
+  /// trader staring at a "Connected" badge that is actually a zombie, with
+  /// nothing flowing until some OS-level TCP timeout eventually surfaces
+  /// the drop (which can take far longer than the trader's patience).
+  /// Unlike [reconnectNow], this always tears down and reopens -- including
+  /// while `connected` or `connecting` -- since either state may itself be
+  /// the stale one. No-op after an explicit [disconnect].
+  void reconnectAfterResume() {
+    if (_manuallyClosed) return;
+    _reconnectTimer?.cancel();
+    _subscription?.cancel();
+    _channel?.sink.close();
+    _channel = null;
+    _reconnectDelay = AppConfig.initialReconnectDelay;
+    _openConnection();
+  }
+
   void disconnect() {
     _manuallyClosed = true;
     _reconnectTimer?.cancel();
