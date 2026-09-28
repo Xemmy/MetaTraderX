@@ -39,11 +39,11 @@ enum AppDesign {
   }
 
   AppShape get shape => switch (this) {
-        AppDesign.classic => AppShape.classic,
-        AppDesign.midnight => const AppShape(card: 18, chip: 12, hero: 24),
-        AppDesign.carbon => const AppShape(card: 6, chip: 4, hero: 8),
-        AppDesign.aurora => const AppShape(card: 24, chip: 16, hero: 28),
-      };
+    AppDesign.classic => AppShape.classic,
+    AppDesign.midnight => const AppShape(card: 18, chip: 12, hero: 24),
+    AppDesign.carbon => const AppShape(card: 6, chip: 4, hero: 8),
+    AppDesign.aurora => const AppShape(card: 24, chip: 16, hero: 28),
+  };
 }
 
 const _midnightDark = AppTokens(

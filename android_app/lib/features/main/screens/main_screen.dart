@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/background/background_keepalive_providers.dart';
+import '../../../core/layout/block_layout_providers.dart';
 import '../../../core/network/connection_status.dart';
+import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/settings/settings_providers.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
@@ -14,13 +16,15 @@ import '../../assistant/screens/assistant_tab.dart';
 import '../../activity/widgets/safety_lockout_banner.dart';
 import '../../copy_trade/copy_trade_ui.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
+import '../../dashboard/dashboard_blocks.dart';
 import '../../dashboard/screens/dashboard_tab.dart';
+import '../../dashboard/widgets/accounts_block.dart';
 import '../../execution/screens/execution_tab.dart';
 import '../../positions/screens/positions_tab.dart';
+import '../../../widgets/blocks/edit_layout_sheet.dart';
 import '../../../widgets/confirm_destructive_action.dart';
 import '../../settings/screens/settings_tab.dart';
 import '../state/selected_tab_provider.dart';
-import '../widgets/account_selector.dart';
 
 /// Main app scaffold: a [BottomAppBar] of four destinations around a docked,
 /// glowing FAB for Execution -- Dashboard, Positions, (Execution), Analytics,
@@ -158,6 +162,23 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
     ref.read(chartTradingControllerProvider).panicCloseAll();
   }
 
+  /// The block layout the current tab is built from, if it is one.
+  BlockScreenConfig? _customizableScreen() => switch (_index) {
+        kDashboardTabIndex => kDashboardScreen,
+        _ => null,
+      };
+
+  /// Blocks a Settings switch currently keeps off screen, with the reason,
+  /// so Customize can explain why an added block isn't showing.
+  Map<String, String> _unavailableBlocks(BlockScreenConfig screen) {
+    final flags = ref.read(featureFlagsProvider);
+    return {
+      if (screen == kDashboardScreen && !flags.showMarketSessions)
+        DashboardBlocks.sessions: 'Turned off in Settings (Market Sessions)',
+      if (screen == kDashboardScreen && !flags.showAlerts) DashboardBlocks.nudge: 'Turned off in Settings (Alerts)',
+    };
+  }
+
   void _onTabTapped(int index) {
     setState(() => _index = index);
     _syncSelectedTabProvider(index);
@@ -236,6 +257,15 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
             tooltip: 'PANIC: Close All Positions',
             onPressed: () => _confirmPanicCloseAll(context),
           ),
+          // The screens built from blocks get a Customize button: reorder,
+          // resize, hide and re-add blocks.
+          if (_customizableScreen() case final screen?)
+            IconButton(
+              key: const ValueKey('customize-screen'),
+              icon: const Icon(Icons.dashboard_customize_outlined),
+              tooltip: 'Customize this screen',
+              onPressed: () => showEditLayoutSheet(context, screen, unavailable: _unavailableBlocks(screen)),
+            ),
           // Settings left the bottom bar to make room for the Assistant.
           // This is the entry point README.md already documented ("Tap the
           // settings icon on the dashboard's app bar").
@@ -251,11 +281,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
               ),
             ),
           ),
-          AccountSelector(
-            accounts: state.sortedAccountEntries,
-            selectedAccountId: state.selectedAccountId,
-            onSelected: notifier.selectAccount,
-          ),
+          const AccountSwitcherButton(),
         ],
         bottom: haltStatus == null
             ? null

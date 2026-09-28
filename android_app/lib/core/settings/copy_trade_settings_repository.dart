@@ -32,7 +32,9 @@ class CopyTradeSettingsRepository {
   }
 }
 
-final copyTradeSettingsRepositoryProvider = Provider<CopyTradeSettingsRepository>((ref) => CopyTradeSettingsRepository());
+final copyTradeSettingsRepositoryProvider = Provider<CopyTradeSettingsRepository>(
+  (ref) => CopyTradeSettingsRepository(),
+);
 
 /// The live copy-trading setup. Same shape as themeModeProvider: starts at
 /// the default (copying off), loads the saved value asynchronously, and

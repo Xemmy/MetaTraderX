@@ -136,9 +136,9 @@ class GridLotSplit {
       GridLotSplit(mode: GridLotSplitMode.custom, customPercents: List<double>.of(preset.percents));
 
   Map<String, Object?> toJson() => {
-        'mode': mode.id,
-        if (mode == GridLotSplitMode.custom) 'customPercents': customPercents,
-      };
+    'mode': mode.id,
+    if (mode == GridLotSplitMode.custom) 'customPercents': customPercents,
+  };
 
   /// Tolerant of anything malformed -- falls back to the equal-risk default
   /// rather than failing a whole preset book load.
@@ -146,7 +146,12 @@ class GridLotSplit {
     if (json is! Map) return const GridLotSplit();
     final mode = GridLotSplitMode.fromId(json['mode'] as String?);
     final raw = json['customPercents'];
-    final percents = raw is List ? [for (final p in raw) if (p is num) p.toDouble()] : const <double>[];
+    final percents = raw is List
+        ? [
+            for (final p in raw)
+              if (p is num) p.toDouble(),
+          ]
+        : const <double>[];
     return GridLotSplit(mode: mode, customPercents: percents);
   }
 

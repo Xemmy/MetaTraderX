@@ -74,7 +74,8 @@ class GridLotSplitSection extends StatelessWidget {
                     'your Total Risk %. Shares are listed nearest to price first.\n\n'
                     'Equal risk (the default) gives every level the same money at risk, so levels closer to '
                     'the stop carry more lots. Equal lots gives every level the same size.',
-                example: '3 levels, 33/33/33: three equal lots. 50/30/20: half the size on the level that '
+                example:
+                    '3 levels, 33/33/33: three equal lots. 50/30/20: half the size on the level that '
                     'fills first, a fifth on the deepest one.',
               ),
             ],
@@ -224,8 +225,10 @@ class _CustomSplitEditor extends StatelessWidget {
           ],
         ),
         const SizedBox(height: AppSpacing.xs),
-        Text('L1 is nearest price. Total ${_fmt(total)} (shares are relative, so it need not be exactly 100).',
-            style: context.text.labelSmall),
+        Text(
+          'L1 is nearest price. Total ${_fmt(total)} (shares are relative, so it need not be exactly 100).',
+          style: context.text.labelSmall,
+        ),
       ],
     );
   }

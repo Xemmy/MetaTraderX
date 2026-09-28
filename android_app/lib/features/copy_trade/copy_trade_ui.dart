@@ -13,16 +13,16 @@ import '../dashboard/state/dashboard_state.dart';
 
 /// Every connected account, in the shape the copy planner needs.
 List<CopyAccount> copyAccountsFrom(DashboardState state) => [
-      for (final entry in state.sortedAccountEntries)
-        CopyAccount(
-          accountId: entry.key,
-          label: entry.value.displayLabel(entry.key),
-          equity: entry.value.equity,
-          currency: entry.value.currency,
-          broker: entry.value.brokerCompanyRaw,
-          stale: state.staleAccountIds.contains(entry.key),
-        ),
-    ];
+  for (final entry in state.sortedAccountEntries)
+    CopyAccount(
+      accountId: entry.key,
+      label: entry.value.displayLabel(entry.key),
+      equity: entry.value.equity,
+      currency: entry.value.currency,
+      broker: entry.value.brokerCompanyRaw,
+      stale: state.staleAccountIds.contains(entry.key),
+    ),
+];
 
 /// Plans the copies of an order about to be placed on the selected account,
 /// from the saved copy settings. Empty when copying is off or there is no
@@ -69,10 +69,16 @@ class CopyToRow extends ConsumerWidget {
     final settings = ref.watch(copyTradeSettingsProvider);
     // Watched so the preview follows equity and staleness as they move.
     ref.watch(dashboardProvider.select((s) => (s.selectedAccountId, s.staleAccountIds, s.accounts)));
-    final hasSize = (sourceVolume != null && sourceVolume! > 0) || (sourceRiskPercent != null && sourceRiskPercent! > 0);
+    final hasSize =
+        (sourceVolume != null && sourceVolume! > 0) || (sourceRiskPercent != null && sourceRiskPercent! > 0);
     final plan = !settings.enabled || !hasSize
         ? const CopyPlan([])
-        : planCopyFor(ref, sourceVolume: sourceVolume, sourceRiskPercent: sourceRiskPercent, maxRiskPercent: maxRiskPercent);
+        : planCopyFor(
+            ref,
+            sourceVolume: sourceVolume,
+            sourceRiskPercent: sourceRiskPercent,
+            maxRiskPercent: maxRiskPercent,
+          );
     final tokens = context.tokens;
     final sendable = plan.sendable;
 
@@ -103,8 +109,12 @@ class CopyToRow extends ConsumerWidget {
       child: InkWell(
         key: const ValueKey('copy-to-row'),
         borderRadius: context.shape.chipRadius,
-        onTap: () => showCopyTargetsSheet(context,
-            sourceVolume: sourceVolume, sourceRiskPercent: sourceRiskPercent, maxRiskPercent: maxRiskPercent),
+        onTap: () => showCopyTargetsSheet(
+          context,
+          sourceVolume: sourceVolume,
+          sourceRiskPercent: sourceRiskPercent,
+          maxRiskPercent: maxRiskPercent,
+        ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
           child: Row(
@@ -139,8 +149,8 @@ String _shortLabel(String label) => label.length <= 18 ? label : '${label.substr
 String _legSize(CopyLeg leg) => leg.volume != null
     ? '${leg.volume!.toStringAsFixed(2)} lots'
     : leg.riskPercent != null
-        ? '${leg.riskPercent!.toStringAsFixed(2)}%'
-        : '';
+    ? '${leg.riskPercent!.toStringAsFixed(2)}%'
+    : '';
 
 /// Opens the copy-targets editor as a bottom sheet. With a source size it
 /// also previews each account's copy for the order being placed.
@@ -191,7 +201,8 @@ class CopyTargetsEditor extends ConsumerWidget {
     final selected = state.selectedAccountId;
     final tokens = context.tokens;
 
-    final hasSize = (sourceVolume != null && sourceVolume! > 0) || (sourceRiskPercent != null && sourceRiskPercent! > 0);
+    final hasSize =
+        (sourceVolume != null && sourceVolume! > 0) || (sourceRiskPercent != null && sourceRiskPercent! > 0);
     final plan = settings.enabled && hasSize && selected != null
         ? buildCopyLegs(
             settings: settings,
@@ -217,9 +228,11 @@ class CopyTargetsEditor extends ConsumerWidget {
           key: const ValueKey('copy-master-switch'),
           contentPadding: EdgeInsets.zero,
           title: const Text('Copy trades to other accounts'),
-          subtitle: Text(settings.enabled
-              ? 'Every order you place is also sent to the accounts ticked below, each at its own size.'
-              : 'Off: orders go to the selected account only.'),
+          subtitle: Text(
+            settings.enabled
+                ? 'Every order you place is also sent to the accounts ticked below, each at its own size.'
+                : 'Off: orders go to the selected account only.',
+          ),
           value: settings.enabled,
           onChanged: notifier.setEnabled,
         ),
@@ -375,9 +388,11 @@ class _CopyAccountTile extends StatelessWidget {
             Text(
               preview!.sendable
                   ? 'This order: ${_legSize(preview!)}${preview!.reanchorStops ? ' · stops re-anchored' : ''}'
-                      '${preview!.note != null ? ' · ${preview!.note}' : ''}'
+                        '${preview!.note != null ? ' · ${preview!.note}' : ''}'
                   : 'Skipped: ${preview!.skipReason}',
-              style: context.text.labelMedium?.copyWith(color: preview!.sendable ? tokens.textPrimary : tokens.negative),
+              style: context.text.labelMedium?.copyWith(
+                color: preview!.sendable ? tokens.textPrimary : tokens.negative,
+              ),
             ),
           ],
         ],
@@ -480,18 +495,18 @@ Future<void> showCopyBatchDetails(BuildContext context, CopyBatch batch) {
     builder: (dialogContext) {
       final tokens = dialogContext.tokens;
       Color colorOf(CopyLegState s) => switch (s) {
-            CopyLegState.delivered || CopyLegState.filled => tokens.positive,
-            CopyLegState.failed || CopyLegState.rejected => tokens.negative,
-            CopyLegState.sending || CopyLegState.skipped => tokens.textSecondary,
-          };
+        CopyLegState.delivered || CopyLegState.filled => tokens.positive,
+        CopyLegState.failed || CopyLegState.rejected => tokens.negative,
+        CopyLegState.sending || CopyLegState.skipped => tokens.textSecondary,
+      };
       String nameOf(CopyLegState s) => switch (s) {
-            CopyLegState.sending => 'Waiting',
-            CopyLegState.delivered => 'Sent',
-            CopyLegState.failed => 'Refused',
-            CopyLegState.filled => 'Filled',
-            CopyLegState.rejected => 'Rejected',
-            CopyLegState.skipped => 'Skipped',
-          };
+        CopyLegState.sending => 'Waiting',
+        CopyLegState.delivered => 'Sent',
+        CopyLegState.failed => 'Refused',
+        CopyLegState.filled => 'Filled',
+        CopyLegState.rejected => 'Rejected',
+        CopyLegState.skipped => 'Skipped',
+      };
       return AlertDialog(
         title: Text(batch.title),
         content: Column(
@@ -508,7 +523,10 @@ Future<void> showCopyBatchDetails(BuildContext context, CopyBatch batch) {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('${leg.label}${leg.isSource ? ' (placed here)' : ''}', style: dialogContext.text.labelLarge),
+                          Text(
+                            '${leg.label}${leg.isSource ? ' (placed here)' : ''}',
+                            style: dialogContext.text.labelLarge,
+                          ),
                           if (leg.size != null) Text(leg.size!, style: dialogContext.text.bodySmall),
                           if (leg.detail != null) Text(leg.detail!, style: dialogContext.text.bodySmall),
                         ],

@@ -51,14 +51,14 @@ class CopyLegStatus {
   bool get succeeded => state == CopyLegState.delivered || state == CopyLegState.filled;
 
   CopyLegStatus copyWith({CopyLegState? state, String? detail}) => CopyLegStatus(
-        accountId: accountId,
-        label: label,
-        orderId: orderId,
-        state: state ?? this.state,
-        size: size,
-        detail: detail ?? this.detail,
-        isSource: isSource,
-      );
+    accountId: accountId,
+    label: label,
+    orderId: orderId,
+    state: state ?? this.state,
+    size: size,
+    detail: detail ?? this.detail,
+    isSource: isSource,
+  );
 }
 
 /// One order and all its copies, tracked together so the trader gets ONE
@@ -87,12 +87,12 @@ class CopyBatch {
   int get succeededCount => sentLegs.where((l) => l.succeeded).length;
 
   CopyBatch copyWith({List<CopyLegStatus>? legs, bool? reported}) => CopyBatch(
-        id: id,
-        title: title,
-        legs: legs ?? this.legs,
-        startedAt: startedAt,
-        reported: reported ?? this.reported,
-      );
+    id: id,
+    title: title,
+    legs: legs ?? this.legs,
+    startedAt: startedAt,
+    reported: reported ?? this.reported,
+  );
 
   CopyBatch updateLeg(String orderId, CopyLegStatus Function(CopyLegStatus) update) =>
       copyWith(legs: [for (final l in legs) l.orderId == orderId && orderId.isNotEmpty ? update(l) : l]);

@@ -81,19 +81,19 @@ void main() {
 
   group('calculateGridPlan with a lot split', () {
     GridPlan plan({List<double>? weights, OrderSide direction = OrderSide.buy}) => calculateGridPlan(
-          balance: 10000,
-          totalRiskPercent: 3,
-          rangeStart: 1.0900,
-          rangeEnd: 1.1000,
-          gridLevels: 3,
-          outerStopLoss: 1.0800,
-          tickValue: 1,
-          tickSize: 0.00001,
-          lotStep: 0.0001,
-          minLot: 0.0001,
-          lotWeights: weights,
-          direction: direction,
-        );
+      balance: 10000,
+      totalRiskPercent: 3,
+      rangeStart: 1.0900,
+      rangeEnd: 1.1000,
+      gridLevels: 3,
+      outerStopLoss: 1.0800,
+      tickValue: 1,
+      tickSize: 0.00001,
+      lotStep: 0.0001,
+      minLot: 0.0001,
+      lotWeights: weights,
+      direction: direction,
+    );
 
     double totalRisk(GridPlan p) => p.levels.fold<double>(0, (sum, l) => sum + (l.riskMoney ?? 0));
 
@@ -150,16 +150,16 @@ void main() {
 
   group('DeployStrategyXPayload.lotWeights', () {
     DeployStrategyXPayload payload({List<double>? w}) => DeployStrategyXPayload(
-          deployId: 'd',
-          symbol: 'EURUSD',
-          direction: OrderSide.buy,
-          rangeStart: 1.09,
-          rangeEnd: 1.10,
-          gridLevels: 3,
-          outerSL: 1.08,
-          totalRiskPercent: 2,
-          lotWeights: w,
-        );
+      deployId: 'd',
+      symbol: 'EURUSD',
+      direction: OrderSide.buy,
+      rangeStart: 1.09,
+      rangeEnd: 1.10,
+      gridLevels: 3,
+      outerSL: 1.08,
+      totalRiskPercent: 2,
+      lotWeights: w,
+    );
 
     test('omitted from the wire when unset (older EA builds keep the equal-risk split)', () {
       expect(payload().toJson().containsKey('lotWeights'), isFalse);
@@ -177,19 +177,21 @@ void main() {
   group('GridLotSplitSection', () {
     Future<List<Object>> pump(WidgetTester tester, GridLotSplit split, {int levels = 3}) async {
       final events = <Object>[];
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: GridLotSplitSection(
-              split: split,
-              levels: levels,
-              onModeChanged: events.add,
-              onPreset: events.add,
-              onCustomChanged: events.add,
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: GridLotSplitSection(
+                split: split,
+                levels: levels,
+                onModeChanged: events.add,
+                onPreset: events.add,
+                onCustomChanged: events.add,
+              ),
             ),
           ),
         ),
-      ));
+      );
       return events;
     }
 

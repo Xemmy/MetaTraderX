@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/layout/block_layout.dart';
+import '../../../core/layout/block_layout_providers.dart';
 import '../../../core/models/account_snapshot.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/market_regime.dart';
@@ -17,8 +19,11 @@ import '../../../widgets/charts/gradient_line_chart.dart';
 import '../../../widgets/charts/ring_progress_chart.dart';
 import '../../../widgets/charts/segmented_bar_chart.dart';
 import '../../../widgets/pnl_text.dart';
+import '../../../widgets/blocks/block_renderer.dart';
 import '../../../widgets/status_pill.dart';
 import '../providers/dashboard_providers.dart';
+import '../dashboard_blocks.dart';
+import '../widgets/accounts_block.dart';
 import '../widgets/connection_status_badge.dart';
 import '../widgets/feature_info_icon.dart';
 import '../widgets/market_sessions_card.dart';
@@ -46,6 +51,11 @@ import '../widgets/market_sessions_card.dart';
 /// Sections are separate [ConsumerWidget]s watching narrow `select`s rather
 /// than one widget watching the whole provider, so an inbound tick only
 /// rebuilds the block whose numbers actually moved.
+///
+/// Every section is a block (dashboard_blocks.dart): the trader can reorder,
+/// resize, hide and re-add them from the AppBar's Customize button. Out of
+/// the box only the essentials show -- connection, accounts, equity, risk,
+/// what is open, and automation.
 class DashboardTab extends ConsumerWidget {
   const DashboardTab({super.key});
 
@@ -54,49 +64,65 @@ class DashboardTab extends ConsumerWidget {
     final accountCount = ref.watch(dashboardProvider.select((s) => s.accounts.length));
     final showAlerts = ref.watch(featureFlagsProvider.select((f) => f.showAlerts));
     final showMarketSessions = ref.watch(featureFlagsProvider.select((f) => f.showMarketSessions));
+    final layout = ref.watch(blockLayoutProvider(kDashboardScreen));
+
+    // Nothing connected yet: say so once, in place of every block that would
+    // otherwise be a screen of dashes -- whatever the layout.
+    if (accountCount == 0) {
+      return SafeArea(
+        child: ListView(
+          padding: AppSpacing.pagePadding,
+          children: const [
+            _ConnectionHeader(),
+            AppSpacing.gapLg,
+            AppCard(child: _waitingForAccount),
+          ],
+        ),
+      );
+    }
+
+    final builders = <String, BlockBuilder>{
+      DashboardBlocks.connection: (_, size) => const BlockContent.box(_ConnectionHeader()),
+      // One account needs no list -- the hero already states its equity and
+      // the AppBar chip names it. The list earns its space only when there
+      // is a comparison to make.
+      DashboardBlocks.accounts: (_, size) =>
+          accountCount >= 2 ? BlockContent.box(_AccountsBlock(size: size)) : null,
+      DashboardBlocks.equity: (_, size) => BlockContent.box(_EquityHero(size: size)),
+      DashboardBlocks.risk: (_, size) => BlockContent.box(_RiskCard(size: size)),
+      DashboardBlocks.nudge: (_, size) => showAlerts ? const BlockContent.box(_SmartNudge()) : null,
+      DashboardBlocks.workingSet: (_, size) => BlockContent.box(_WorkingSetCard(size: size)),
+      DashboardBlocks.exposure: (_, size) => const BlockContent.box(_ExposureCard()),
+      // Market context rather than account state.
+      DashboardBlocks.sessions: (_, size) => showMarketSessions ? const BlockContent.box(MarketSessionsCard()) : null,
+      DashboardBlocks.automation: (_, size) => const BlockContent.box(_AutomationCard()),
+    };
 
     return SafeArea(
-      child: ListView(
-        padding: AppSpacing.pagePadding,
-        children: [
-          const _ConnectionHeader(),
-          AppSpacing.gapLg,
-          // Nothing connected yet: say so once, in place of every block below
-          // that would otherwise be a screen of dashes.
-          if (accountCount == 0)
-            const AppCard(child: _waitingForAccount)
-          else ...[
-            // One account needs no picker -- the hero below already states its
-            // equity, and the AppBar dropdown can still switch. The hub earns
-            // its 108px only when there is a comparison to make.
-            if (accountCount >= 2) ...[
-              const _AccountHub(),
-              AppSpacing.gapLg,
-            ],
-            const _EquityHero(),
-            AppSpacing.gapMd,
-            const _RiskCard(),
-            if (showAlerts) ...[
-              AppSpacing.gapMd,
-              const _SmartNudge(),
-            ],
-            AppSpacing.gapMd,
-            const _WorkingSetCard(),
-            AppSpacing.gapMd,
-            const _ExposureCard(),
-            // Market context rather than account state, so it sits after
-            // the position/exposure cards and before what the EA is armed
-            // to do unattended.
-            if (showMarketSessions) ...[
-              AppSpacing.gapMd,
-              const MarketSessionsCard(),
-            ],
-            AppSpacing.gapLg,
-            const _AutomationCard(),
-          ],
-          AppSpacing.gapXl,
-        ],
+      child: CustomScrollView(
+        slivers: buildBlockSlivers(context: context, layout: layout, builders: builders),
       ),
+    );
+  }
+}
+
+/// The accounts list as a Dashboard block, titled like the other cards.
+class _AccountsBlock extends StatelessWidget {
+  const _AccountsBlock({required this.size});
+
+  final BlockSize size;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: AppSpacing.xs, bottom: AppSpacing.sm),
+          child: Text('ACCOUNTS', style: context.text.labelSmall),
+        ),
+        AccountList(size: size),
+      ],
     );
   }
 }
@@ -116,8 +142,14 @@ class _ConnectionHeader extends ConsumerWidget {
     );
     final showLatency = ref.watch(featureFlagsProvider.select((f) => f.showNetworkLatency));
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    // Wraps rather than overflowing: on a phone the badge (with its
+    // Reconnect button while disconnected) plus the latency figure can be
+    // wider than the screen.
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: AppSpacing.sm,
+      runSpacing: AppSpacing.xs,
       children: [
         ConnectionStatusBadge(
           status: status,
@@ -134,114 +166,6 @@ class _ConnectionHeader extends ConsumerWidget {
   }
 }
 
-/// Scrollable row of per-account cards -- tap one to make it the active
-/// account for every other tab (Execution/Positions/Activity all read the
-/// same `selectedAccountId`).
-///
-/// Only rendered with two or more accounts; see [DashboardTab].
-class _AccountHub extends ConsumerWidget {
-  const _AccountHub();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final accounts = ref.watch(dashboardProvider.select((s) => s.accounts));
-    final selectedId = ref.watch(dashboardProvider.select((s) => s.selectedAccountId));
-    final entries = accounts.entries.toList()..sort((a, b) => a.key.compareTo(b.key));
-
-    return SizedBox(
-      height: 108,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: entries.length,
-        separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.sm),
-        itemBuilder: (context, index) {
-          final entry = entries[index];
-          return _AccountCard(
-            accountId: entry.key,
-            snapshot: entry.value,
-            selected: entry.key == selectedId,
-            onTap: () => ref.read(dashboardProvider.notifier).selectAccount(entry.key),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _AccountCard extends StatelessWidget {
-  const _AccountCard({required this.accountId, required this.snapshot, required this.selected, required this.onTap});
-
-  final String accountId;
-  final AccountSnapshot snapshot;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final ratio = snapshot.equityToBalancePercent;
-
-    return SizedBox(
-      width: 168,
-      child: Card(
-        shape: RoundedRectangleBorder(
-          borderRadius: context.shape.cardRadius,
-          side: BorderSide(
-            color: selected ? tokens.brand : tokens.border,
-            width: selected ? AppStroke.emphasis : AppStroke.hairline,
-          ),
-        ),
-        child: InkWell(
-          borderRadius: context.shape.cardRadius,
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  snapshot.displayLabel(accountId),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.text.labelLarge?.copyWith(color: selected ? tokens.brand : null),
-                ),
-                _AccountCardRow(label: 'Bal', value: snapshot.balance?.toStringAsFixed(2) ?? '--'),
-                _AccountCardRow(label: 'Eq', value: snapshot.equity?.toStringAsFixed(2) ?? '--'),
-                _AccountCardRow(label: 'Eq/Bal', value: ratio == null ? '--' : '${ratio.toStringAsFixed(0)}%'),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AccountCardRow extends StatelessWidget {
-  const _AccountCardRow({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(label, style: context.text.labelSmall),
-        Text(
-          value,
-          style: context.text.bodySmall?.copyWith(
-            color: context.tokens.textPrimary,
-            fontFeatures: AppTypography.numericFeatures,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 /// Equity, what is floating against it, what it started the session from, and
 /// the shape of the session so far.
 ///
@@ -250,7 +174,11 @@ class _AccountCardRow extends StatelessWidget {
 /// managed and hand-opened -- because a trader's exposure does not care which
 /// magic number opened a position.
 class _EquityHero extends ConsumerWidget {
-  const _EquityHero();
+  const _EquityHero({this.size = BlockSize.large});
+
+  /// Small: equity and floating only. Medium adds balance and realized.
+  /// Large adds the session curve.
+  final BlockSize size;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -261,15 +189,22 @@ class _EquityHero extends ConsumerWidget {
     final history = ref.watch(dashboardProvider.select((s) => s.equityHistory));
     final stats = SessionTradeStats.from(ref.watch(dashboardProvider.select((s) => s.recentTradeUpdates)));
 
-    return AppCard(
+    final small = size == BlockSize.small;
+    return _HeroSurface(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('EQUITY', style: context.text.labelSmall),
           const SizedBox(height: 2),
-          Text(
-            equity == null ? '--' : formatMoney(equity, currency),
-            style: context.text.displaySmall,
+          // Animated so a ticking equity eases rather than flickers.
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            child: Text(
+              equity == null ? '--' : formatMoney(equity, currency),
+              key: ValueKey(equity),
+              style: (small ? context.text.titleLarge : context.text.displaySmall)
+                  ?.copyWith(fontFeatures: AppTypography.numericFeatures),
+            ),
           ),
           if (floating != null) ...[
             const SizedBox(height: 2),
@@ -281,10 +216,11 @@ class _EquityHero extends ConsumerWidget {
                   style: context.text.titleSmall?.copyWith(fontFeatures: AppTypography.numericFeatures),
                 ),
                 const SizedBox(width: AppSpacing.sm),
-                Text('floating · all legs', style: context.text.labelMedium),
+                Flexible(child: Text(small ? 'floating' : 'floating · all legs', style: context.text.labelMedium)),
               ],
             ),
           ],
+          if (!small) ...[
           AppSpacing.gapMd,
           Row(
             children: [
@@ -306,7 +242,8 @@ class _EquityHero extends ConsumerWidget {
               ),
             ],
           ),
-          if (history.values.length >= 2) ...[
+          ],
+          if (size == BlockSize.large && history.values.length >= 2) ...[
             AppSpacing.gapMd,
             GradientLineChart(
               values: history.values,
@@ -319,6 +256,31 @@ class _EquityHero extends ConsumerWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// The hero's card: a plain [AppCard] in the classic design, or the design's
+/// own gradient when it has one ([AppTokens.heroGradient]).
+class _HeroSurface extends StatelessWidget {
+  const _HeroSurface({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final gradient = tokens.heroGradient;
+    if (gradient == null) return AppCard(child: child);
+    return Container(
+      padding: AppSpacing.cardPadding,
+      decoration: BoxDecoration(
+        gradient: gradient,
+        borderRadius: context.shape.heroRadius,
+        border: Border.all(color: tokens.strokeOf(tokens.brand)),
+        boxShadow: tokens.cardShadow,
+      ),
+      child: child,
     );
   }
 }
@@ -361,7 +323,11 @@ class _HeroFigure extends StatelessWidget {
 /// not MT5 margin level, so it sat near 100% permanently and the ring read as
 /// ~10% filled forever. It is now stated once, as itself, beside the ring.
 class _RiskCard extends ConsumerWidget {
-  const _RiskCard();
+  const _RiskCard({this.size = BlockSize.medium});
+
+  /// Small: the ring and drawdown used, as a half-width tile. Medium adds
+  /// equity/balance beside the ring.
+  final BlockSize size;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -386,6 +352,50 @@ class _RiskCard extends ConsumerWidget {
             : proportion >= 0.5
                 ? tokens.brand
                 : tokens.positive;
+
+    if (size == BlockSize.small) {
+      return AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: RingProgressChart(
+                size: 96,
+                stroke: 8,
+                rings: [
+                  RingSpec(
+                    value: known ? used : 0,
+                    max: known ? max : 100,
+                    color: drawdownColor,
+                    label: 'Drawdown used',
+                  ),
+                ],
+                center: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      known ? '${(max - used).toStringAsFixed(1)}%' : '--',
+                      style: context.text.titleMedium?.copyWith(fontFeatures: AppTypography.numericFeatures),
+                    ),
+                    Text('headroom', style: context.text.labelSmall),
+                  ],
+                ),
+              ),
+            ),
+            AppSpacing.gapSm,
+            _RiskLegend(
+              label: 'DRAWDOWN USED',
+              value: known ? '${used.toStringAsFixed(1)}% of ${max.toStringAsFixed(0)}%' : '--',
+              color: drawdownColor,
+            ),
+            if (!known) ...[
+              AppSpacing.gapXs,
+              Text('Waiting on the bridge for this account\'s risk read.', style: context.text.labelSmall),
+            ],
+          ],
+        ),
+      );
+    }
 
     return AppCard(
       child: Row(
@@ -473,7 +483,10 @@ class _RiskLegend extends StatelessWidget {
 /// separately everywhere else -- PANIC only ever reaches the EA's own, so a
 /// single merged number would overstate what "close everything" closes.
 class _WorkingSetCard extends ConsumerWidget {
-  const _WorkingSetCard();
+  const _WorkingSetCard({this.size = BlockSize.medium});
+
+  /// Small stacks the counts vertically for a half-width tile.
+  final BlockSize size;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -504,6 +517,19 @@ class _WorkingSetCard extends ConsumerWidget {
           AppSpacing.gapSm,
           if (managed == 0 && unmanaged == 0 && pending == 0)
             Text('Nothing open and nothing resting.', style: context.text.bodySmall)
+          else if (size == BlockSize.small)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _CountFigure(label: 'EA POSITIONS', value: '$managed'),
+                if (unmanaged > 0) ...[
+                  AppSpacing.gapSm,
+                  _CountFigure(label: 'HAND-OPENED', value: basket.unmanagedTruncated ? '$unmanaged+' : '$unmanaged'),
+                ],
+                AppSpacing.gapSm,
+                _CountFigure(label: 'PENDING', value: basket.pendingTruncated ? '$pending+' : '$pending'),
+              ],
+            )
           else
             Row(
               children: [
@@ -805,11 +831,14 @@ class _AutomationRow extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              // Wraps on a narrow phone rather than pushing the pill off
+              // the edge.
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: AppSpacing.xs,
                 children: [
-                  Flexible(child: Text(title, style: context.text.titleSmall)),
+                  Text(title, style: context.text.titleSmall),
                   info,
-                  const SizedBox(width: AppSpacing.xs),
                   StatusPill(label: status, accent: enabled ? tokens.positive : tokens.textSecondary),
                 ],
               ),

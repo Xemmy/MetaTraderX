@@ -52,19 +52,19 @@ class CopyTarget {
   static const maxMultiplier = 5.0;
 
   CopyTarget copyWith({bool? included, CopySizing? sizing, double? multiplier, double? fixedLot}) => CopyTarget(
-        accountId: accountId,
-        included: included ?? this.included,
-        sizing: sizing ?? this.sizing,
-        multiplier: multiplier ?? this.multiplier,
-        fixedLot: fixedLot ?? this.fixedLot,
-      );
+    accountId: accountId,
+    included: included ?? this.included,
+    sizing: sizing ?? this.sizing,
+    multiplier: multiplier ?? this.multiplier,
+    fixedLot: fixedLot ?? this.fixedLot,
+  );
 
   Map<String, Object?> toJson() => {
-        'included': included,
-        'sizing': sizing.name,
-        'multiplier': multiplier,
-        'fixedLot': fixedLot,
-      };
+    'included': included,
+    'sizing': sizing.name,
+    'multiplier': multiplier,
+    'fixedLot': fixedLot,
+  };
 
   factory CopyTarget.fromJson(String accountId, Object? json) {
     if (json is! Map) return CopyTarget(accountId: accountId);
@@ -95,11 +95,7 @@ class CopyTarget {
 /// targets. Persisted (copy_trade_settings_repository.dart), so the accounts
 /// picked once stay picked.
 class CopyTradeSettings {
-  const CopyTradeSettings({
-    this.enabled = false,
-    this.targets = const {},
-    this.matchStopsAcrossBrokers = true,
-  });
+  const CopyTradeSettings({this.enabled = false, this.targets = const {}, this.matchStopsAcrossBrokers = true});
 
   /// Master switch. Off, every order goes to the selected account only.
   final bool enabled;
@@ -114,8 +110,7 @@ class CopyTradeSettings {
 
   CopyTarget targetFor(String accountId) => targets[accountId] ?? CopyTarget(accountId: accountId);
 
-  CopyTradeSettings withTarget(CopyTarget target) =>
-      copyWith(targets: {...targets, target.accountId: target});
+  CopyTradeSettings withTarget(CopyTarget target) => copyWith(targets: {...targets, target.accountId: target});
 
   CopyTradeSettings copyWith({bool? enabled, Map<String, CopyTarget>? targets, bool? matchStopsAcrossBrokers}) =>
       CopyTradeSettings(
@@ -125,10 +120,10 @@ class CopyTradeSettings {
       );
 
   Map<String, Object?> toJson() => {
-        'enabled': enabled,
-        'matchStopsAcrossBrokers': matchStopsAcrossBrokers,
-        'targets': {for (final t in targets.values) t.accountId: t.toJson()},
-      };
+    'enabled': enabled,
+    'matchStopsAcrossBrokers': matchStopsAcrossBrokers,
+    'targets': {for (final t in targets.values) t.accountId: t.toJson()},
+  };
 
   /// Tolerant: anything malformed reads as "copy trading off".
   factory CopyTradeSettings.fromJson(Object? json) {
@@ -290,14 +285,16 @@ CopyPlan buildCopyLegs({
 
     if (sourceRiskPercent != null) {
       final risk = math.min(sourceRiskPercent * target.multiplier, maxRiskPercent);
-      legs.add(CopyLeg(
-        accountId: account.accountId,
-        label: account.label,
-        riskPercent: double.parse(risk.toStringAsFixed(2)),
-        note: sourceRiskPercent * target.multiplier > maxRiskPercent
-            ? 'Capped at the ${maxRiskPercent.toStringAsFixed(0)}% maximum'
-            : null,
-      ));
+      legs.add(
+        CopyLeg(
+          accountId: account.accountId,
+          label: account.label,
+          riskPercent: double.parse(risk.toStringAsFixed(2)),
+          note: sourceRiskPercent * target.multiplier > maxRiskPercent
+              ? 'Capped at the ${maxRiskPercent.toStringAsFixed(0)}% maximum'
+              : null,
+        ),
+      );
       continue;
     }
 
@@ -333,13 +330,15 @@ CopyPlan buildCopyLegs({
       continue;
     }
     final differentBroker = source?.broker != null && account.broker != null && source!.broker != account.broker;
-    legs.add(CopyLeg(
-      accountId: account.accountId,
-      label: account.label,
-      volume: double.parse(lots.toStringAsFixed(2)),
-      reanchorStops: settings.matchStopsAcrossBrokers && differentBroker && hasReferencePrice,
-      note: note,
-    ));
+    legs.add(
+      CopyLeg(
+        accountId: account.accountId,
+        label: account.label,
+        volume: double.parse(lots.toStringAsFixed(2)),
+        reanchorStops: settings.matchStopsAcrossBrokers && differentBroker && hasReferencePrice,
+        note: note,
+      ),
+    );
   }
   return CopyPlan(legs);
 }

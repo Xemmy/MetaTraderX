@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:android_app/core/layout/block_layout.dart';
 import 'package:android_app/core/models/bridge_inbound_message.dart';
 import 'package:android_app/core/models/message_type.dart';
 import 'package:android_app/core/network/connection_status.dart';
 import 'package:android_app/core/network/websocket_service.dart';
 import 'package:android_app/core/theme/app_tokens.dart';
+import 'package:android_app/features/dashboard/dashboard_blocks.dart';
 import 'package:android_app/features/dashboard/providers/dashboard_providers.dart';
 import 'package:android_app/features/dashboard/screens/dashboard_tab.dart';
 import 'package:android_app/widgets/charts/ring_progress_chart.dart';
@@ -257,22 +260,38 @@ void main() {
       fake.emitAccountInfo(accountId: 'acct-1');
       await tester.pumpAndSettle();
 
-      // The hub's per-card labels, not the hero's.
-      expect(find.text('Bal'), findsNothing);
-      expect(find.text('Eq'), findsNothing);
+      expect(find.byKey(const ValueKey('account-row-acct-1')), findsNothing);
       // The hero is what states this account's figures instead.
       expect(find.text('EQUITY'), findsOneWidget);
     });
 
-    testWidgets('two accounts: the hub appears, one card each', (tester) async {
+    testWidgets('two accounts: every account in one VERTICAL list, none cut off', (tester) async {
       await pump(tester);
       fake.emitAccountInfo(accountId: 'acct-1');
       fake.emitAccountInfo(accountId: 'acct-2', balance: 5000, equity: 5100);
       await tester.pumpAndSettle();
 
-      expect(find.text('Bal'), findsNWidgets(2));
-      expect(find.text('Eq'), findsNWidgets(2));
-      expect(find.text('Eq/Bal'), findsNWidgets(2));
+      final first = find.byKey(const ValueKey('account-row-acct-1'));
+      final second = find.byKey(const ValueKey('account-row-acct-2'));
+      expect(first, findsOneWidget);
+      expect(second, findsOneWidget);
+      // Stacked, full width -- not a horizontal strip that scrolls accounts
+      // off the edge.
+      expect(tester.getTopLeft(second).dy, greaterThan(tester.getBottomLeft(first).dy - 1));
+      expect(tester.getSize(first).width, tester.getSize(second).width);
+      expect(find.byType(ListView), findsNothing, reason: 'no nested scroller for the accounts');
+    });
+
+    testWidgets('tapping an account row selects it', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      fake.emitAccountInfo(accountId: 'acct-2', balance: 5000, equity: 5100);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('account-row-acct-2')));
+      await tester.pumpAndSettle();
+      expect(find.text('Showing on every tab'), findsOneWidget);
+      expect(find.text(r'$5,100.00'), findsWidgets);
     });
   });
 
@@ -431,7 +450,53 @@ void main() {
     });
   });
 
+  group('phone width', () {
+    testWidgets('the default layout fits a 360px phone with no overflow', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 2400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [webSocketServiceProvider.overrideWithValue(fake)],
+          child: const MaterialApp(home: Scaffold(body: DashboardTab())),
+        ),
+      );
+      fake.emitAccountInfo(accountId: 'acct-1');
+      fake.emitAccountInfo(accountId: 'acct-2', balance: 5000, equity: 5100);
+      fake.emitBasket(positions: [
+        _position(ticket: 1, symbol: 'AUDUSD'),
+        _position(ticket: 2, symbol: 'EURUSD', isManaged: false),
+      ]);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('EQUITY'), findsOneWidget);
+      expect(find.text('DRAWDOWN USED'), findsOneWidget);
+      expect(find.text('EA POSITIONS'), findsOneWidget);
+    });
+  });
+
   group('exposure by symbol', () {
+    // Exposure is an opt-in block (not one of the Dashboard's essentials),
+    // so these tests add it the way a trader would -- via a saved layout.
+    setUp(() {
+      final layout = BlockLayout.defaults(kDashboardScreen.specs);
+      SharedPreferences.setMockInitialValues({
+        'ui_layout_dashboard_v1': jsonEncode(
+          BlockLayout([
+            for (final e in layout.entries) e.id == DashboardBlocks.exposure ? e.copyWith(visible: true) : e,
+          ]).toJson(),
+        ),
+      });
+    });
+
+    testWidgets('is not on the Dashboard out of the box', (tester) async {
+      SharedPreferences.setMockInitialValues(const {});
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      await tester.pumpAndSettle();
+      expect(find.text('EXPOSURE BY SYMBOL'), findsNothing);
+    });
+
     testWidgets('warns that totals are a floor when the EA truncated its frame', (tester) async {
       await pump(tester);
       fake.emitAccountInfo(accountId: 'acct-1');

@@ -55,8 +55,9 @@ void main() {
 
     test('same lot x multiplier ignores account size', () {
       final plan = buildCopyLegs(
-        settings: settingsWith(
-            {'200': const CopyTarget(accountId: '200', included: true, sizing: CopySizing.sameLot, multiplier: 1.5)}),
+        settings: settingsWith({
+          '200': const CopyTarget(accountId: '200', included: true, sizing: CopySizing.sameLot, multiplier: 1.5),
+        }),
         sourceAccountId: '100',
         accounts: const [src, small],
         sourceVolume: 0.20,
@@ -66,8 +67,9 @@ void main() {
 
     test('fixed lot sends the fixed lot', () {
       final plan = buildCopyLegs(
-        settings: settingsWith(
-            {'200': const CopyTarget(accountId: '200', included: true, sizing: CopySizing.fixedLot, fixedLot: 0.07)}),
+        settings: settingsWith({
+          '200': const CopyTarget(accountId: '200', included: true, sizing: CopySizing.fixedLot, fixedLot: 0.07),
+        }),
         sourceAccountId: '100',
         accounts: const [src, small],
         sourceVolume: 1.0,
@@ -210,20 +212,22 @@ void main() {
       ws = _FakeWebSocketService();
       notifier = DashboardNotifier(ws);
       for (final id in ['100', '200']) {
-        ws.emitMessage(BridgeBroadcastMessage(
-          type: MessageType.accountInfo,
-          accountId: id,
-          timestamp: 0,
-          payload: {
-            'broker': 'BrokerA',
-            'accountId': id,
-            'balance': 10000,
-            'equity': 10000,
-            'currency': 'USD',
-            'leverage': 100,
-            'server': 's',
-          },
-        ));
+        ws.emitMessage(
+          BridgeBroadcastMessage(
+            type: MessageType.accountInfo,
+            accountId: id,
+            timestamp: 0,
+            payload: {
+              'broker': 'BrokerA',
+              'accountId': id,
+              'balance': 10000,
+              'equity': 10000,
+              'currency': 'USD',
+              'leverage': 100,
+              'server': 's',
+            },
+          ),
+        );
       }
       await Future<void>.delayed(Duration.zero);
       notifier.selectAccount('100');
@@ -236,29 +240,45 @@ void main() {
 
     CopyPlan planFor(String id, double volume) => CopyPlan([CopyLeg(accountId: id, label: id, volume: volume)]);
 
-    test('sends one envelope per account, each routed by accountId with its own orderId and size -- never a broadcast', () {
-      final orderId = notifier.submitOrder(
+    test(
+      'sends one envelope per account, each routed by accountId with its own orderId and size -- never a broadcast',
+      () {
+        final orderId = notifier.submitOrder(
+          symbol: 'EURUSD',
+          side: OrderSide.buy,
+          volume: 0.10,
+          stopLoss: 1.08,
+          copy: planFor('200', 0.05),
+        );
+        expect(orderId, isNotNull);
+        expect(ws.orders.length, 2);
+        expect(ws.orders.map((o) => o.accountId), ['100', '200']);
+        expect(ws.orders.every((o) => !o.broadcast), isTrue);
+        expect(ws.orders[0].payload['volume'], 0.10);
+        expect(ws.orders[1].payload['volume'], 0.05);
+        expect(ws.orders[0].payload['orderId'], isNot(ws.orders[1].payload['orderId']));
+      },
+    );
+
+    test('the batch reports ONE summary once every leg has been acknowledged', () async {
+      notifier.submitOrder(
         symbol: 'EURUSD',
         side: OrderSide.buy,
         volume: 0.10,
         stopLoss: 1.08,
         copy: planFor('200', 0.05),
       );
-      expect(orderId, isNotNull);
-      expect(ws.orders.length, 2);
-      expect(ws.orders.map((o) => o.accountId), ['100', '200']);
-      expect(ws.orders.every((o) => !o.broadcast), isTrue);
-      expect(ws.orders[0].payload['volume'], 0.10);
-      expect(ws.orders[1].payload['volume'], 0.05);
-      expect(ws.orders[0].payload['orderId'], isNot(ws.orders[1].payload['orderId']));
-    });
-
-    test('the batch reports ONE summary once every leg has been acknowledged', () async {
-      notifier.submitOrder(symbol: 'EURUSD', side: OrderSide.buy, volume: 0.10, stopLoss: 1.08, copy: planFor('200', 0.05));
       expect(notifier.state.lastOrderFeedback, isNull);
 
       for (final o in ws.orders) {
-        ws.emitMessage(AckMessage(ackType: 'EXECUTE_ORDER', orderId: o.payload['orderId'] as String, accountId: o.accountId, timestamp: 0));
+        ws.emitMessage(
+          AckMessage(
+            ackType: 'EXECUTE_ORDER',
+            orderId: o.payload['orderId'] as String,
+            accountId: o.accountId,
+            timestamp: 0,
+          ),
+        );
       }
       await Future<void>.delayed(Duration.zero);
 
@@ -271,17 +291,32 @@ void main() {
     });
 
     test('a guard refusing one leg is reported against that account, not as a separate toast', () async {
-      notifier.submitOrder(symbol: 'EURUSD', side: OrderSide.buy, volume: 0.10, stopLoss: 1.08, copy: planFor('200', 0.05));
+      notifier.submitOrder(
+        symbol: 'EURUSD',
+        side: OrderSide.buy,
+        volume: 0.10,
+        stopLoss: 1.08,
+        copy: planFor('200', 0.05),
+      );
       final source = ws.orders[0];
       final leg = ws.orders[1];
-      ws.emitMessage(AckMessage(ackType: 'EXECUTE_ORDER', orderId: source.payload['orderId'] as String, accountId: '100', timestamp: 0));
-      ws.emitMessage(BridgeErrorMessage(
-        code: 'DRAWDOWN_LIMIT_EXCEEDED',
-        detail: 'too deep',
-        orderId: leg.payload['orderId'] as String,
-        accountId: '200',
-        timestamp: 0,
-      ));
+      ws.emitMessage(
+        AckMessage(
+          ackType: 'EXECUTE_ORDER',
+          orderId: source.payload['orderId'] as String,
+          accountId: '100',
+          timestamp: 0,
+        ),
+      );
+      ws.emitMessage(
+        BridgeErrorMessage(
+          code: 'DRAWDOWN_LIMIT_EXCEEDED',
+          detail: 'too deep',
+          orderId: leg.payload['orderId'] as String,
+          accountId: '200',
+          timestamp: 0,
+        ),
+      );
       await Future<void>.delayed(Duration.zero);
 
       final feedback = notifier.state.lastOrderFeedback!;

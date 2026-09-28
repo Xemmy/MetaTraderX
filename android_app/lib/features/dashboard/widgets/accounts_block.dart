@@ -1,0 +1,269 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/layout/block_layout.dart';
+import '../../../core/models/account_snapshot.dart';
+import '../../../core/network/connection_status.dart';
+import '../../../core/settings/copy_trade_settings_repository.dart';
+import '../../../core/theme/app_spacing.dart';
+import '../../../core/theme/app_typography.dart';
+import '../../../core/theme/theme_context.dart';
+import '../../../core/utils/format_money.dart';
+import '../../../widgets/pnl_text.dart';
+import '../providers/dashboard_providers.dart';
+
+/// Every connected account as one full-width row each, stacked vertically --
+/// all of them visible at once, nothing scrolled sideways or cut off. Tap a
+/// row to make it the account every tab shows.
+///
+/// [size] medium: name, equity and floating P&L. Large adds balance,
+/// equity/balance and the broker. Shared by the Dashboard's Accounts block
+/// and the AppBar's account switcher sheet.
+class AccountList extends ConsumerWidget {
+  const AccountList({super.key, this.size = BlockSize.medium, this.onSelected});
+
+  final BlockSize size;
+
+  /// Called after a row is tapped and the selection changed (the switcher
+  /// sheet uses it to close itself).
+  final VoidCallback? onSelected;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final accounts = ref.watch(dashboardProvider.select((s) => s.sortedAccountEntries));
+    final selectedId = ref.watch(dashboardProvider.select((s) => s.selectedAccountId));
+    final stale = ref.watch(dashboardProvider.select((s) => s.staleAccountIds));
+    final copy = ref.watch(copyTradeSettingsProvider);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < accounts.length; i++) ...[
+          if (i > 0) const SizedBox(height: AppSpacing.sm),
+          AccountRow(
+            key: ValueKey('account-row-${accounts[i].key}'),
+            accountId: accounts[i].key,
+            snapshot: accounts[i].value,
+            selected: accounts[i].key == selectedId,
+            stale: stale.contains(accounts[i].key),
+            copyTarget: copy.enabled && accounts[i].key != selectedId && copy.targetFor(accounts[i].key).included,
+            detailed: size == BlockSize.large,
+            onTap: () {
+              ref.read(dashboardProvider.notifier).selectAccount(accounts[i].key);
+              onSelected?.call();
+            },
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class AccountRow extends StatelessWidget {
+  const AccountRow({
+    super.key,
+    required this.accountId,
+    required this.snapshot,
+    required this.selected,
+    required this.stale,
+    required this.copyTarget,
+    required this.detailed,
+    required this.onTap,
+  });
+
+  final String accountId;
+  final AccountSnapshot snapshot;
+  final bool selected;
+  final bool stale;
+
+  /// Orders placed on the selected account are copied here.
+  final bool copyTarget;
+  final bool detailed;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final floating = snapshot.basketStatus?.accountFloatingPnl;
+    final ratio = snapshot.equityToBalancePercent;
+    final radius = context.shape.cardRadius;
+
+    return Material(
+      color: selected ? tokens.fillOf(tokens.brand) : tokens.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius,
+        side: BorderSide(color: selected ? tokens.brand : tokens.border, width: selected ? 1.5 : 1),
+      ),
+      child: InkWell(
+        borderRadius: radius,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  _StatusDot(stale: stale),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      snapshot.displayLabel(accountId),
+                      style: context.text.labelLarge?.copyWith(color: selected ? tokens.brand : null),
+                    ),
+                  ),
+                  if (copyTarget) ...[
+                    Tooltip(
+                      message: 'Orders you place are copied here',
+                      child: Icon(Icons.copy_all_outlined, size: 16, color: tokens.brand),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                  ],
+                  Text(
+                    snapshot.equity == null ? '--' : formatMoney(snapshot.equity!, snapshot.currency),
+                    style: context.text.titleSmall?.copyWith(fontFeatures: AppTypography.numericFeatures),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Row(
+                children: [
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Text(
+                      stale
+                          ? 'No data recently -- terminal may be offline'
+                          : (selected ? 'Showing on every tab' : 'Tap to view'),
+                      style: context.text.labelSmall?.copyWith(color: stale ? tokens.negative : null),
+                    ),
+                  ),
+                  if (floating != null)
+                    PnlText(
+                      floating,
+                      currency: snapshot.currency,
+                      style: context.text.labelLarge?.copyWith(fontFeatures: AppTypography.numericFeatures),
+                    ),
+                ],
+              ),
+              if (detailed) ...[
+                const SizedBox(height: AppSpacing.sm),
+                Row(
+                  children: [
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: _Figure(
+                        label: 'Balance',
+                        value: snapshot.balance == null ? '--' : formatMoney(snapshot.balance!, snapshot.currency),
+                      ),
+                    ),
+                    Expanded(
+                      child: _Figure(
+                        label: 'Equity / balance',
+                        value: ratio == null ? '--' : '${ratio.toStringAsFixed(1)}%',
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Figure extends StatelessWidget {
+  const _Figure({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: context.text.labelSmall),
+        Text(value, style: context.text.bodyMedium?.copyWith(fontFeatures: AppTypography.numericFeatures)),
+      ],
+    );
+  }
+}
+
+class _StatusDot extends StatelessWidget {
+  const _StatusDot({required this.stale});
+
+  final bool stale;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Container(
+      width: 8,
+      height: 8,
+      decoration: BoxDecoration(shape: BoxShape.circle, color: stale ? tokens.negative : tokens.positive),
+    );
+  }
+}
+
+/// The AppBar's account control: a compact chip naming the selected account
+/// with a connection dot, opening the full vertical [AccountList] in a sheet.
+/// Replaces a dropdown that fought the title and the PANIC button for width
+/// and cut long broker names off.
+class AccountSwitcherButton extends ConsumerWidget {
+  const AccountSwitcherButton({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.tokens;
+    final (selected, count, status) = ref.watch(
+      dashboardProvider.select((s) => (s.selectedAccountId, s.accounts.length, s.connectionStatus)),
+    );
+    if (count == 0 || selected == null) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 12),
+        child: Center(child: Text('No accounts', style: TextStyle(fontSize: 12))),
+      );
+    }
+    final dotColor = switch (status) {
+      WebSocketConnectionStatus.connected => tokens.positive,
+      WebSocketConnectionStatus.connecting || WebSocketConnectionStatus.reconnecting => tokens.brand,
+      WebSocketConnectionStatus.disconnected => tokens.negative,
+    };
+    final login = selected.split(':').first;
+    final label = login.length > 10 ? '…${login.substring(login.length - 9)}' : login;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: ActionChip(
+        key: const ValueKey('account-switcher'),
+        tooltip: 'Switch account',
+        avatar: Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(shape: BoxShape.circle, color: dotColor),
+        ),
+        label: Text(count > 1 ? '$label  ·  $count' : label),
+        onPressed: () => showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          showDragHandle: true,
+          builder: (sheetContext) => SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.xl),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Accounts', style: sheetContext.text.titleLarge),
+                  const SizedBox(height: AppSpacing.md),
+                  AccountList(size: BlockSize.large, onSelected: () => Navigator.of(sheetContext).pop()),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
