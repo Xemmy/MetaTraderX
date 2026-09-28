@@ -68,20 +68,13 @@ function Write-Warn {
 # mt5_ea/ -- this script lives in mt5_ea/scripts/
 $eaRoot = Split-Path -Parent $PSScriptRoot
 $sourceFile = Join-Path $eaRoot "BridgeEA.mq5"
-# Keep in sync with install-ea.ps1's own list -- both exist to satisfy the
-# same "every #include must sit next to BridgeEA.mq5 in Experts\" constraint.
-$includeFiles = @(
-    (Join-Path $eaRoot "StrategyXGrid.mqh"),
-    (Join-Path $eaRoot "StrategyZ_VWAP.mqh"),
-    (Join-Path $eaRoot "StrategyEnvelopes.mqh"),
-    (Join-Path $eaRoot "StrategyTrend.mqh"),
-    (Join-Path $eaRoot "BasketManager.mqh"),
-    (Join-Path $eaRoot "RescueHedge.mqh"),
-    (Join-Path $eaRoot "ProfitCycle.mqh"),
-    (Join-Path $eaRoot "MarketRegimeAnalyzer.mqh"),
-    (Join-Path $eaRoot "MtfStructureAnalyzer.mqh"),
-    (Join-Path $eaRoot "ControlPanel.mqh")
-)
+# Every .mqh in mt5_ea/ -- same "every #include must sit next to
+# BridgeEA.mq5 in Experts\" constraint as install-ea.ps1. Globbed rather than
+# listed: a hand-kept list silently drifted from BridgeEA.mq5's #include
+# block before (it once omitted a header the EA included), and a missing
+# header fails the whole compile.
+$includeFiles = @(Get-ChildItem -Path $eaRoot -Filter "*.mqh" -File | ForEach-Object { $_.FullName })
+if ($includeFiles.Count -eq 0) { throw "No .mqh headers found next to BridgeEA.mq5 in $eaRoot." }
 foreach ($f in @($sourceFile) + $includeFiles) {
     if (-not (Test-Path $f)) { throw "Could not find $(Split-Path -Leaf $f) next to this script (expected at $f)." }
 }

@@ -7,10 +7,6 @@ export type MessageType =
   | "SET_GLOBAL_BREAKEVEN_TRAIL"
   | "DEPLOY_STRATEGY_X"
   | "DEPLOY_STRATEGY_Z_VWAP"
-  | "DEPLOY_STRATEGY_ENVELOPES"
-  | "DEPLOY_STRATEGY_TREND"
-  | "DEPLOY_STRATEGY_MARTINGALE"
-  | "DEPLOY_STRATEGY_DCA"
   | "CANCEL_PENDINGS"
   | "CLOSE_ALL"
   | "NUKE_ALL"
@@ -43,7 +39,6 @@ export type MessageType =
   | "START_PROFIT_CYCLE"
   | "STOP_PROFIT_CYCLE"
   | "Q_ASSISTANT"
-  | "PARSE_TRADE_TEXT"
   | "GET_NEWS"
   | "GET_TRADE_HISTORY"
   | "PING";
@@ -1095,137 +1090,6 @@ export interface DeployStrategyZVwapPayload {
   trailingStop?: boolean;
 }
 
-/**
- * Standing Moving Average Envelopes fade scalp deploy (see
- * mt5_ea/StrategyEnvelopes.mqh). Like DeployStrategyZVwapPayload this doesn't
- * describe a fixed set of legs -- it arms a per-symbol watcher on the EA
- * that keeps evaluating the entry signal on every closed candle until the
- * EA is restarted.
- */
-export interface DeployStrategyEnvelopesPayload {
-  deployId: string;
-  symbol: string;
-  totalRiskPercent: number;
-  /** Moving-average period the envelope bands are computed from; defaults to the EA's own InpEnvelopesDefaultMaPeriod when omitted. */
-  maPeriod?: number;
-  /** Band width as +/- this percent of the MA; defaults to the EA's own InpEnvelopesDefaultDeviationPercent when omitted. */
-  deviationPercent?: number;
-  /** Force-closes at market if still open after this many closed candles with no TP fill; defaults to the EA's own InpEnvelopesDefaultTimeExitCandles when omitted. */
-  timeExitCandles?: number;
-  /**
-   * Opt-in Chandelier ATR trailing stop for this deploy's positions (see
-   * mt5_ea's UpdateChandelierTrail). Armed per deploy, not per leg: a grid
-   * with one or two legs filled trails exactly those, immediately, without
-   * waiting for the rest of the ladder. ATR period/multiplier/timeframe are
-   * EA inputs rather than per-deploy fields.
-   */
-  trailingStop?: boolean;
-}
-
-/**
- * Standing Donchian breakout runner deploy (see mt5_ea/StrategyTrend.mqh).
- * Like DeployStrategyZVwapPayload/DeployStrategyEnvelopesPayload this arms a
- * per-symbol watcher on the EA rather than describing a fixed set of legs.
- *
- * The odd one out in this file: every other deploy type here is a
- * mean-reversion bet that price comes back, and is gated OFF by a TRENDING
- * regime. This one is the long-volatility complement and is gated off by a
- * RANGING one (risk/trendRiskGuard.ts). There is deliberately no
- * take-profit field -- see mt5_ea/StrategyTrend.mqh for why capping the
- * winner would invert the strategy's edge rather than tune it.
- */
-export interface DeployStrategyTrendPayload {
-  deployId: string;
-  symbol: string;
-  /** TOTAL risk across every pyramid unit -- the EA divides by maxUnits to size each one, so raising maxUnits never raises total exposure. */
-  totalRiskPercent: number;
-  /** Donchian lookback for the entry channel; defaults to the EA's own InpTrendDefaultEntryPeriod when omitted. */
-  entryPeriod?: number;
-  /** Donchian lookback for the opposite-side exit channel; defaults to the EA's own InpTrendDefaultExitPeriod, and is clamped to entryPeriod/2 by the EA if it isn't shorter than entryPeriod. */
-  exitPeriod?: number;
-  /** Hard stop distance in ATRs; defaults to the EA's own InpTrendDefaultAtrStopMultiple when omitted. */
-  atrStopMultiple?: number;
-  /** Extra distance beyond the channel edge, in ATRs, a close must clear for the breakout to count; defaults to the EA's own InpTrendDefaultBreakoutBufferAtr when omitted. */
-  breakoutBufferAtr?: number;
-  /** Pyramid unit cap, 1 = no adds; defaults to the EA's own InpTrendDefaultMaxUnits when omitted. */
-  maxUnits?: number;
-  /** ADX floor on the deploy's own symbol/timeframe for a breakout to be taken; defaults to the EA's own InpTrendDefaultMinAdx when omitted. */
-  minAdx?: number;
-  /**
-   * Opt-in Chandelier ATR trailing stop for this deploy's positions (see
-   * mt5_ea's UpdateChandelierTrail), through the same deployId-keyed
-   * registry every other strategy uses. Matters more here than anywhere
-   * else: with no take-profit, the trail is the mechanism that realizes a
-   * large open profit without capping the run that produced it.
-   */
-  trailingStop?: boolean;
-}
-
-/**
- * Bounded Martingale averaging ladder deploy (see
- * mt5_ea/StrategyAveragingLadder.mqh, IsMartingaleMagic band). A one-shot
- * manual deploy like DeployStrategyXPayload -- NOT a standing watcher like
- * DeployStrategyTrendPayload/ZVwapPayload/EnvelopesPayload.
- *
- * Deliberately NOT classic uncapped doubling: `lotMultiplier` is hard-capped
- * well under 2.0x, `maxSteps` hard-caps leg count, and `totalRiskPercent`
- * hard-caps total basket exposure via the same risk-budget cutoff Strategy X
- * Grid already uses. `slDistancePips` must be <= `stepDistancePips` so a
- * leg's own stop fires before the next, larger leg ever goes live --
- * enforced by the EA, not just documented. See
- * mt5_ea/StrategyAveragingLadder.mqh's header for how this reconciles with
- * docs/STRATEGY_PLAYBOOK.md's "grid is not martingale" stance and
- * RescueHedge.mqh's "never averages down" invariant.
- */
-export interface DeployStrategyMartingalePayload {
-  deployId: string;
-  symbol: string;
-  direction: "BUY" | "SELL";
-  entryPrice: number;
-  /** TOTAL risk across every leg -- half of Strategy X Grid's ceiling given multiplied sizing. */
-  totalRiskPercent: number;
-  /** Per-leg lot multiplier applied after each losing leg; capped well under classic doubling. */
-  lotMultiplier: number;
-  /** Total legs including the initial entry. */
-  maxSteps: number;
-  /** Price distance, in pips, between consecutive legs. */
-  stepDistancePips: number;
-  /** Every leg's own SL distance in pips; must be <= stepDistancePips. */
-  slDistancePips: number;
-  /** Distance, in pips, beyond the ladder's volume-weighted average open price that closes the whole ladder. */
-  takeProfitPips: number;
-  trailingStop?: boolean;
-}
-
-/**
- * Flat-step Dollar-Cost-Averaging ladder deploy (see
- * mt5_ea/StrategyAveragingLadder.mqh, IsDcaMagic band). A one-shot manual
- * deploy like DeployStrategyXPayload.
- *
- * Deliberately has NO lotMultiplier-equivalent field -- every leg is the
- * same size by construction; adding a multiplier would make this
- * DeployStrategyMartingalePayload instead. Unlike Martingale, there is no
- * constraint tying slDistancePips to stepDistancePips: multiple legs are
- * meant to be open simultaneously, averaging the position's entry down.
- */
-export interface DeployStrategyDcaPayload {
-  deployId: string;
-  symbol: string;
-  direction: "BUY" | "SELL";
-  entryPrice: number;
-  /** TOTAL risk across every leg, divided evenly across maxAdds. */
-  totalRiskPercent: number;
-  /** Total legs including the initial entry. */
-  maxAdds: number;
-  /** Price distance, in pips, between consecutive legs. */
-  stepDistancePips: number;
-  /** Every leg's own SL distance in pips. */
-  slDistancePips: number;
-  /** Distance, in pips, beyond the ladder's volume-weighted average open price that closes the whole ladder. */
-  takeProfitPips: number;
-  trailingStop?: boolean;
-}
-
 export interface CancelPendingsPayload {}
 
 export interface CloseAllPayload {}
@@ -2155,55 +2019,6 @@ export interface QAssistantPayload {
  */
 export interface AssistantResponsePayload {
   answer: string;
-}
-
-/**
- * App->bridge, answered directly by the bridge with TRADE_INTENT -- never
- * forwarded to the EA (relay.ts's forwardedToEa deliberately omits it),
- * same stance as QAssistantPayload. `text` is the trader's free-text
- * sentence, in any language; `context.availableSymbols` is this account's
- * real symbol list so the model picks from what exists rather than
- * inventing one. See docs/TEXT_TO_TRADES_PLAN.md.
- */
-export interface ParseTradeTextPayload {
-  text: string;
-  context: {
-    balance: number | null;
-    currency: string | null;
-    availableSymbols: string[];
-  };
-}
-
-/**
- * One symbol/side pair extracted from a trade-text sentence. `symbolText` is
- * what the trader actually typed, kept verbatim so an unresolved entry can
- * still be shown honestly; `symbolGuess` is the model's canonical guess and
- * is advisory only -- the app resolves the real broker symbol itself via
- * SymbolCatalog, never trusting this field directly (docs/
- * TEXT_TO_TRADES_PLAN.md's "safety invariants").
- */
-export interface TradeIntentTrade {
-  symbolText: string;
-  symbolGuess: string;
-  side: "BUY" | "SELL";
-}
-
-/**
- * Bridge->app reply to PARSE_TRADE_TEXT. Sent point-to-point to the
- * requesting socket only, never broadcast. Carries intent only -- symbols,
- * sides, and the risk expression -- and deliberately no price, lot size, or
- * stop: every number that reaches the wire as a DEPLOY_STRATEGY_X is
- * computed by existing, tested Dart code from this intent, never by the
- * model. `unresolved` lists phrases the model could not map to a symbol or
- * side; the app must show these, never guess them away.
- */
-export interface TradeIntentPayload {
-  trades: TradeIntentTrade[];
-  risk: { kind: "percent" | "money"; value: number };
-  riskScope: "perTrade" | "total";
-  currency?: string;
-  unresolved?: string[];
-  notes?: string;
 }
 
 /**

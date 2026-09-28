@@ -199,13 +199,12 @@ describe("withResolvedSymbol", () => {
   });
 
   it("maps the canonical id onto the broker spelling for the types that used to be skipped", () => {
-    // Regression for the six that were forwarded to the EA (or answered from
+    // Regression for the types that were forwarded to the EA (or answered from
     // a symbol-keyed cache) while absent from SYMBOL_BEARING_TYPES. Uses the
     // process-wide catalog because that is the one withResolvedSymbol reads.
     symbolCatalog.setSymbols("suffixed-broker", ["XAUUSDm", "EURUSDm"]);
     try {
       for (const type of [
-        "DEPLOY_STRATEGY_TREND",
         "SET_SYMBOL_BREAKEVEN_CLOSE",
         "REQUEST_STRUCTURE_ANALYSIS",
         "START_PROFIT_CYCLE",

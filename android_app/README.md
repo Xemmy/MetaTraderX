@@ -542,7 +542,7 @@ release key instead -- out of scope while distributing via GitHub Releases.
   dependency — safe to unit test and reuse from the auto-strategy engine
   later.
 - **Trailing stop on filled legs** (Grid form, and the same
-  `trailingStop` field on the VWAP Fade / Envelopes deploys) arms the EA's
+  `trailingStop` field on the VWAP Fade deploy) arms the EA's
   Chandelier ATR trail for that deploy's positions — see `mt5_ea/README.md`.
   Armed for the deploy as a whole, so one or two filled legs start trailing
   straight away instead of waiting for the full ladder. Carried through
@@ -838,7 +838,7 @@ release key instead -- out of scope while distributing via GitHub Releases.
     "Not EA-managed" section, since it's still EA-managed) grows the same
     Rescue button, the same arm dialog (`showRescueArmDialog`, shared
     between both card types), and the same live panel once armed. Grid,
-    Z VWAP, Envelopes, Trend and Profit Cycle legs never get one, opt-in or
+    Z VWAP and Profit Cycle legs never get one, opt-in or
     not -- see the eligibility note on `BasketPosition.isHedgeable`. The app
     never re-derives this itself: `rescueSlDistance`'s presence on a
     position (this section's or a tranche leg's) is the sole signal that

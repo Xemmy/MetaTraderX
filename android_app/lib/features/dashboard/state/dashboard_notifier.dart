@@ -17,8 +17,6 @@ import '../../../core/models/bridge_inbound_message.dart';
 import '../../../core/models/broker_profile.dart';
 import '../../../core/models/broker_symbol.dart';
 import '../../../core/models/close_position.dart';
-import '../../../core/models/deploy_strategy_dca.dart';
-import '../../../core/models/deploy_strategy_martingale.dart';
 import '../../../core/models/deploy_strategy_x.dart';
 import '../../../core/models/deploy_strategy_z_vwap.dart';
 import '../../../core/models/emergency_halt.dart';
@@ -307,9 +305,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   }
 
   /// Arms/disarms the EA's autonomous entry logic (Dashboard Auto-Strategy
-  /// toggle -- Distance-Aware Grid Deployment Guard activation, VWAP Fade
-  /// signal evaluation, the Envelopes and Trend evaluators, and the
-  /// Staggered/TWAP Execution Engine's slice queue; see BridgeEA.mq5's
+  /// toggle -- Distance-Aware Grid Deployment Guard activation and VWAP Fade
+  /// signal evaluation; switching it off also cancels any in-flight
+  /// Staggered/TWAP slice queue. See BridgeEA.mq5's
   /// `if(g_AutoStrategyActive)` block in OnTick). Updates state
   /// optimistically; the EA's own AUTO_STRATEGY_STATUS reply reconciles it
   /// and an undelivered command rolls it back, same pattern as
@@ -1027,94 +1025,6 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       timeExitCandles: timeExitCandles,
     );
     final sent = _webSocketService.sendDeployStrategyZVwap(
-      payload.toJson(),
-      accountId: broadcast ? null : state.selectedAccountId,
-      broadcast: broadcast,
-    );
-    if (!sent) {
-      state = state.copyWith(
-        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
-      );
-      return null;
-    }
-    return deployId;
-  }
-
-  /// Signs and sends a DEPLOY_STRATEGY_MARTINGALE envelope (bounded
-  /// Martingale averaging ladder deploy). `broadcast: true` fans it out to
-  /// every connected terminal, same as [deployStrategyXGrid]. Returns the
-  /// generated deployId, or null if there is no live connection.
-  String? deployStrategyMartingale({
-    required String symbol,
-    required String direction,
-    required double entryPrice,
-    required double totalRiskPercent,
-    required double lotMultiplier,
-    required int maxSteps,
-    required double stepDistancePips,
-    required double slDistancePips,
-    required double takeProfitPips,
-    bool trailingStop = false,
-    bool broadcast = false,
-  }) {
-    final deployId = _nonceGenerator.generate();
-    final payload = DeployStrategyMartingalePayload(
-      deployId: deployId,
-      symbol: symbol,
-      direction: direction,
-      entryPrice: entryPrice,
-      totalRiskPercent: totalRiskPercent,
-      lotMultiplier: lotMultiplier,
-      maxSteps: maxSteps,
-      stepDistancePips: stepDistancePips,
-      slDistancePips: slDistancePips,
-      takeProfitPips: takeProfitPips,
-      trailingStop: trailingStop,
-    );
-    final sent = _webSocketService.sendDeployStrategyMartingale(
-      payload.toJson(),
-      accountId: broadcast ? null : state.selectedAccountId,
-      broadcast: broadcast,
-    );
-    if (!sent) {
-      state = state.copyWith(
-        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
-      );
-      return null;
-    }
-    return deployId;
-  }
-
-  /// Signs and sends a DEPLOY_STRATEGY_DCA envelope (flat-step
-  /// Dollar-Cost-Averaging ladder deploy). `broadcast: true` fans it out to
-  /// every connected terminal, same as [deployStrategyXGrid]. Returns the
-  /// generated deployId, or null if there is no live connection.
-  String? deployStrategyDca({
-    required String symbol,
-    required String direction,
-    required double entryPrice,
-    required double totalRiskPercent,
-    required int maxAdds,
-    required double stepDistancePips,
-    required double slDistancePips,
-    required double takeProfitPips,
-    bool trailingStop = false,
-    bool broadcast = false,
-  }) {
-    final deployId = _nonceGenerator.generate();
-    final payload = DeployStrategyDcaPayload(
-      deployId: deployId,
-      symbol: symbol,
-      direction: direction,
-      entryPrice: entryPrice,
-      totalRiskPercent: totalRiskPercent,
-      maxAdds: maxAdds,
-      stepDistancePips: stepDistancePips,
-      slDistancePips: slDistancePips,
-      takeProfitPips: takeProfitPips,
-      trailingStop: trailingStop,
-    );
-    final sent = _webSocketService.sendDeployStrategyDca(
       payload.toJson(),
       accountId: broadcast ? null : state.selectedAccountId,
       broadcast: broadcast,

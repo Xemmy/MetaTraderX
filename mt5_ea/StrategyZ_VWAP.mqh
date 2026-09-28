@@ -53,10 +53,8 @@
 // Magic numbers: InpMagicBase + InpZVwapMagicOffset + deployIdx (one magic
 // per deploy, no per-level suffix needed since only one position is ever
 // open per deploy). InpZVwapMagicOffset must stay numerically above
-// InpDcaMagicOffset -- StrategyAveragingLadder.mqh's IsDcaMagic is bounded to
-// [InpDcaMagicOffset, InpZVwapMagicOffset) specifically so the two
-// sub-schemes can't misclassify each other's magics in shared sweeps
-// (RunnerIsolationUpdate, OnTradeTransaction dispatch, ResolveOrderIdForMagic).
+// MTX_RETIRED_MARTINGALE_MAGIC_OFFSET and below
+// MTX_RETIRED_ENVELOPES_MAGIC_OFFSET -- see MagicBands.mqh's band table.
 //
 // Relies on helpers already defined in BridgeEA.mq5: JsonExtract*,
 // SendTradeUpdate, CalculateLotSize, NormalizeVolume, NormalizePrice,
@@ -413,15 +411,14 @@ long MagicForZVwapDeploy(int deployIdx)
    return InpMagicBase + InpZVwapMagicOffset + deployIdx;
 }
 
-// Bounded above by InpEnvelopesMagicOffset (StrategyEnvelopes.mqh) so the
-// two sub-schemes can never misclassify each other's magics in shared
-// sweeps (RunnerIsolationUpdate, OnTradeTransaction dispatch,
-// ResolveOrderIdForMagic) -- see that file's header comment for why
-// InpEnvelopesMagicOffset must stay numerically above InpZVwapMagicOffset.
+// Bounded above by MTX_RETIRED_ENVELOPES_MAGIC_OFFSET so the VWAP band can
+// never misclassify a neighbouring band's magic in shared sweeps
+// (RunnerIsolationUpdate, OnTradeTransaction dispatch,
+// ResolveOrderIdForMagic) -- see MagicBands.mqh for the full band table.
 bool IsZVwapMagic(long magic)
 {
    long rel = magic - InpMagicBase;
-   return IsOurMagic(magic) && rel >= InpZVwapMagicOffset && rel < InpEnvelopesMagicOffset;
+   return IsOurMagic(magic) && rel >= InpZVwapMagicOffset && rel < MTX_RETIRED_ENVELOPES_MAGIC_OFFSET;
 }
 
 int ParseZVwapDeployIdx(long magic)

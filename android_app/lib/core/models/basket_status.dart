@@ -110,8 +110,8 @@ class BasketPosition {
   /// Null when this position cannot be rescued right now, which is why the
   /// EA omits the field rather than sending 0:
   ///  - it's EA-managed and not an app-opened tranche leg the EA has opted
-  ///    into adopting (InpRescueAdoptOwnTranche) -- grid, Z VWAP, Envelopes,
-  ///    Trend and Profit Cycle legs are never eligible, opt-in or not;
+  ///    into adopting (InpRescueAdoptOwnTranche) -- grid, Z VWAP and
+  ///    Profit Cycle legs are never eligible, opt-in or not;
   ///  - it's a foreign EA's position and adoption of those isn't opted into
   ///    (InpRescueAdoptForeignMagic);
   ///  - the EA build predates this field, in which case the arm dialog says

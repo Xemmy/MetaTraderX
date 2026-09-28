@@ -8,10 +8,6 @@ import { setGlobalBreakevenSchema } from "./setGlobalBreakeven.schema";
 import { setGlobalBreakevenTrailSchema } from "./setGlobalBreakevenTrail.schema";
 import { deployStrategyXSchema } from "./deployStrategyX.schema";
 import { deployStrategyZVwapSchema } from "./deployStrategyZVwap.schema";
-import { deployStrategyEnvelopesSchema } from "./deployStrategyEnvelopes.schema";
-import { deployStrategyTrendSchema } from "./deployStrategyTrend.schema";
-import { deployStrategyMartingaleSchema } from "./deployStrategyMartingale.schema";
-import { deployStrategyDcaSchema } from "./deployStrategyDca.schema";
 import { cancelPendingsSchema } from "./cancelPendings.schema";
 import { closeAllSchema } from "./closeAll.schema";
 import { nukeAllSchema } from "./nukeAll.schema";
@@ -44,7 +40,6 @@ import { enableAutoStrategySchema } from "./enableAutoStrategy.schema";
 import { disableAutoStrategySchema } from "./disableAutoStrategy.schema";
 import { subscribeSymbolsSchema } from "./subscribeSymbols.schema";
 import { qAssistantSchema } from "./qAssistant.schema";
-import { parseTradeTextSchema } from "./parseTradeText.schema";
 import { getNewsSchema } from "./getNews.schema";
 import { getTradeHistorySchema } from "./getTradeHistory.schema";
 import { pingSchema } from "./ping.schema";
@@ -70,10 +65,6 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   SET_GLOBAL_BREAKEVEN_TRAIL: ajv.compile(setGlobalBreakevenTrailSchema),
   DEPLOY_STRATEGY_X: ajv.compile(deployStrategyXSchema),
   DEPLOY_STRATEGY_Z_VWAP: ajv.compile(deployStrategyZVwapSchema),
-  DEPLOY_STRATEGY_ENVELOPES: ajv.compile(deployStrategyEnvelopesSchema),
-  DEPLOY_STRATEGY_TREND: ajv.compile(deployStrategyTrendSchema),
-  DEPLOY_STRATEGY_MARTINGALE: ajv.compile(deployStrategyMartingaleSchema),
-  DEPLOY_STRATEGY_DCA: ajv.compile(deployStrategyDcaSchema),
   CANCEL_PENDINGS: ajv.compile(cancelPendingsSchema),
   CLOSE_ALL: ajv.compile(closeAllSchema),
   NUKE_ALL: ajv.compile(nukeAllSchema),
@@ -106,7 +97,6 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   DISABLE_AUTO_STRATEGY: ajv.compile(disableAutoStrategySchema),
   SUBSCRIBE_SYMBOLS: ajv.compile(subscribeSymbolsSchema),
   Q_ASSISTANT: ajv.compile(qAssistantSchema),
-  PARSE_TRADE_TEXT: ajv.compile(parseTradeTextSchema),
   GET_NEWS: ajv.compile(getNewsSchema),
   GET_TRADE_HISTORY: ajv.compile(getTradeHistorySchema),
   PING: ajv.compile(pingSchema),

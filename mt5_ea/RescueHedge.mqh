@@ -187,7 +187,7 @@
 //+------------------------------------------------------------------+
 
 input group "=== Rescue Hedge ==="
-input int    InpRescueMagicOffset       = 1700000; // offset added to InpMagicBase; must stay above InpEnvelopesMagicOffset (see StrategyEnvelopes.mqh's band table)
+input int    InpRescueMagicOffset       = 1700000; // offset added to InpMagicBase; must stay above InpProfitCycleMagicOffset (see MagicBands.mqh's band table)
 input int    InpRescueMaxConcurrent     = 1000;    // how many rescues may run at once -- raised from 2 so hedging every manual position on a busy account (e.g. via "Hedge All") is never refused for hitting this ceiling
 input double InpRescueDefaultHedgeRatio = 1.0;     // hedge size as a fraction of the host's volume (1.0 = full freeze); hard-capped at 1.0
 input double InpRescueDefaultHedgeSlDistance = 15.0;    // LAST RESORT ONLY, and reached only when price AND spread are both unreadable. The real default is ATR-based (RescueDefaultHedgeSlDistance); when ATR isn't ready the fallback is percent-of-price / spread-multiple (RescueFallbackHedgeSlDistance). This flat figure is kept solely so the chain always ends in a number, because any constant here is tuned for one instrument and wrong everywhere else: $15 is outside XAUUSD's ordinary H1 noise but nothing against a five/six-figure BTC quote, where it landed inside the broker's real (unpublished) minimum stop distance and was rejected as INVALID_STOPS (10016) on every submit

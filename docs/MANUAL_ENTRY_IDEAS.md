@@ -21,7 +21,6 @@ different wire messages and have different capabilities.
 |---|---|---|---|
 | **Command Bar ticket** (Execution tab → Manual) | `android_app/lib/features/execution/screens/command_bar_screen.dart` (~1.7k lines) | `EXECUTE_ORDER` | The real order ticket: symbol, side, trade style, named SL/TP presets, risk%/lots sizer, live risk preview, comment, broadcast switch |
 | **Chart order overlay + floating trade bar** | `android_app/lib/features/activity/widgets/chart_order_overlay.dart`, `floating_trade_bar.dart` | `EXECUTE_ORDER` *or* `DEPLOY_STRATEGY_X` | Draggable SL/TP lines for a market order; draggable range lines for a grid |
-| **Text mode** (Execution tab → Text) | `android_app/lib/features/execution/widgets/trade_text_form.dart`, `vps_bridge/src/tradeText/` | `DEPLOY_STRATEGY_X` only | Explicitly *not* a manual-entry path — `docs/TEXT_TO_TRADES_PLAN.md` documents why a sentence cannot become an `EXECUTE_ORDER` (mandatory absolute-price SL) |
 
 ### What the wire can express today
 
@@ -471,8 +470,8 @@ that default.
 *Tiers: bridge + app · Effort M*
 
 **64. Manual basket entry.**
-One ticket, N symbols, equal risk each, one confirmation. Text mode proves the batch-confirm
-pattern for grids; manual entries have no form path to it.
+One ticket, N symbols, equal risk each, one confirmation. Manual entries have no form path to a
+batch today.
 *Tiers: app only · Effort M*
 
 **65. Dry-run mode.**

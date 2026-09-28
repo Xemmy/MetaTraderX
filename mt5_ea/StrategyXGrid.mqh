@@ -1095,12 +1095,11 @@ void ClearStaggeredQueues()
 //| wrong TP1 harvest, wrong cancel, wrong close. This was previously  |
 //| base-100 (level capped at 99 by InpMaxGridLevels=10); widening to  |
 //| base-1000 trades away gridId headroom for level headroom -- the    |
-//| [InpGridMagicOffset, InpMartingaleMagicOffset) band is 100000 wide |
-//| (narrowed from 400000 when the Martingale/DCA averaging-ladder     |
-//| bands were inserted directly above Grid -- see                    |
-//| StrategyAveragingLadder.mqh's header band table), so base-1000     |
-//| supports ~100 fresh grid deploys (++g_gridSeq) before gridId       |
-//| itself would overflow into Martingale's band, down from ~400 at    |
+//| [InpGridMagicOffset, MTX_RETIRED_MARTINGALE_MAGIC_OFFSET) band is  |
+//| 100000 wide (narrowed from 400000 when the since-retired ladder    |
+//| bands were inserted directly above Grid -- see MagicBands.mqh),    |
+//| so base-1000 supports ~100 fresh grid deploys (++g_gridSeq) before |
+//| gridId itself would overflow into the reserved band, down from ~400 at |
 //| the previous 400000-wide band and ~4000 at base-100. RecycleGrid   |
 //| reuses its gridId across cycles rather than incrementing, so this  |
 //| is deploy count, not cycle count. g_gridSeq is restored (not       |
@@ -1113,15 +1112,14 @@ long MagicForGridLevel(int gridId, int level)
    return InpMagicBase + InpGridMagicOffset + (long)gridId * 1000 + level;
 }
 
-// Bounded above by InpZVwapMagicOffset (StrategyZ_VWAP.mqh) so the two
-// sub-schemes can never misclassify each other's magics in shared sweeps
+// Bounded above by MTX_RETIRED_MARTINGALE_MAGIC_OFFSET so the grid band can
+// never misclassify a neighbouring band's magic in shared sweeps
 // (RunnerIsolationUpdate, OnTradeTransaction dispatch, ResolveOrderIdForMagic)
-// -- see that file's header comment for why InpZVwapMagicOffset must stay
-// numerically above InpGridMagicOffset.
+// -- see MagicBands.mqh for the full band table.
 bool IsGridMagic(long magic)
 {
    long rel = magic - InpMagicBase;
-   return IsOurMagic(magic) && rel >= InpGridMagicOffset && rel < InpMartingaleMagicOffset;
+   return IsOurMagic(magic) && rel >= InpGridMagicOffset && rel < MTX_RETIRED_MARTINGALE_MAGIC_OFFSET;
 }
 
 void ParseGridMagic(long magic, int &gridId, int &level)

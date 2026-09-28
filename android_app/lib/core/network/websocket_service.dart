@@ -148,30 +148,6 @@ class WebSocketService {
     return _sendSigned('DEPLOY_STRATEGY_Z_VWAP', payloadJson, accountId: accountId, broadcast: broadcast);
   }
 
-  /// Signs and sends a DEPLOY_STRATEGY_TREND envelope (Strategy Trend
-  /// Donchian breakout deploy). `broadcast: true` fans this deploy out to
-  /// every connected terminal (Trade Copier mode), same as
-  /// [sendExecuteOrder].
-  bool sendDeployStrategyTrend(Map<String, Object?> payloadJson, {String? accountId, bool broadcast = false}) {
-    return _sendSigned('DEPLOY_STRATEGY_TREND', payloadJson, accountId: accountId, broadcast: broadcast);
-  }
-
-  /// Signs and sends a DEPLOY_STRATEGY_MARTINGALE envelope (bounded
-  /// Martingale averaging ladder deploy). `broadcast: true` fans this deploy
-  /// out to every connected terminal (Trade Copier mode), same as
-  /// [sendExecuteOrder].
-  bool sendDeployStrategyMartingale(Map<String, Object?> payloadJson, {String? accountId, bool broadcast = false}) {
-    return _sendSigned('DEPLOY_STRATEGY_MARTINGALE', payloadJson, accountId: accountId, broadcast: broadcast);
-  }
-
-  /// Signs and sends a DEPLOY_STRATEGY_DCA envelope (flat-step
-  /// Dollar-Cost-Averaging ladder deploy). `broadcast: true` fans this
-  /// deploy out to every connected terminal (Trade Copier mode), same as
-  /// [sendExecuteOrder].
-  bool sendDeployStrategyDca(Map<String, Object?> payloadJson, {String? accountId, bool broadcast = false}) {
-    return _sendSigned('DEPLOY_STRATEGY_DCA', payloadJson, accountId: accountId, broadcast: broadcast);
-  }
-
   /// Signs and sends a CANCEL_PENDINGS envelope (no fields).
   bool sendCancelPendings({String? accountId}) =>
       _sendSigned('CANCEL_PENDINGS', const <String, Object?>{}, accountId: accountId);
@@ -339,22 +315,6 @@ class WebSocketService {
   /// has no provider configured or the call fails.
   bool sendAssistantQuestion(String question, Map<String, dynamic> context, {String? accountId}) {
     return _sendSigned('Q_ASSISTANT', {'question': question, 'context': context}, accountId: accountId);
-  }
-
-  /// Signs and sends a PARSE_TRADE_TEXT envelope (Text-to-Trades): asks the
-  /// bridge to extract trade intent -- symbols, sides, a risk expression --
-  /// from [text], which may be written in any language. Read-only and
-  /// answered by the bridge itself, from the same server-side LLM call
-  /// Q_ASSISTANT uses, never relayed to MT5 -- same "answered directly"
-  /// stance as [sendAssistantQuestion]. The reply arrives asynchronously as a
-  /// TRADE_INTENT message on [messages], or an ERROR
-  /// (`TRADE_TEXT_UNAVAILABLE`/`TRADE_TEXT_PROVIDER_ERROR`) if the bridge has
-  /// no provider configured, the call fails, or the model's answer didn't
-  /// parse. This never places anything on its own -- see
-  /// TradeTextNotifier.confirmBatch for the normal signed DEPLOY_STRATEGY_X
-  /// sends a trader's confirmation triggers.
-  bool sendParseTradeText(String text, Map<String, dynamic> context, {String? accountId}) {
-    return _sendSigned('PARSE_TRADE_TEXT', {'text': text, 'context': context}, accountId: accountId);
   }
 
   /// Signs and sends a REQUEST_STRUCTURE_ANALYSIS envelope: re-runs the

@@ -15,10 +15,6 @@ import type {
   AutoStrategyStatusPayload,
   AvailableSymbolsPayload,
   BasketStatusPayload,
-  DeployStrategyDcaPayload,
-  DeployStrategyEnvelopesPayload,
-  DeployStrategyMartingalePayload,
-  DeployStrategyTrendPayload,
   DeployStrategyXPayload,
   DeployStrategyZVwapPayload,
   EmergencyHaltPayload,
@@ -36,12 +32,10 @@ import type {
   MessageType,
   ModifyGridPayload,
   NewsFeedPayload,
-  ParseTradeTextPayload,
   QAssistantPayload,
   SymbolExposurePayload,
   SymbolInfoPayload,
   TickPayload,
-  TradeIntentPayload,
   TradeUpdatePayload,
 } from "../schemas/types";
 import { symbolCatalog, withResolvedSymbol } from "../utils/symbolMapper";
@@ -50,8 +44,6 @@ import { buildStructureSnapshot } from "../analysis/structureSnapshot";
 import { createAssistantProvider } from "../assistant/providerFactory";
 import { buildAssistantPrompt } from "../assistant/promptBuilder";
 import { LlmProviderError } from "../assistant/llmProvider";
-import { buildTradeTextPrompt } from "../tradeText/intentPromptBuilder";
-import { parseTradeIntent } from "../tradeText/intentParser";
 import { createNewsProvider } from "../news/providerFactory";
 import { NewsPoller } from "../news/newsPoller";
 import { newsCache } from "../news/newsCache";
@@ -70,7 +62,6 @@ import {
 } from "../risk/gridRiskGuard";
 import { TradeJournal, type TradeJournalEntry } from "../persistence/tradeJournal";
 import { criticalEventNotifier, buildEmergencyHaltMessage } from "../notifications/criticalEventNotifier";
-import { checkMarketRegimeForTrend } from "../risk/trendRiskGuard";
 import { checkGridModifyRisk, type GridLeg } from "../risk/gridModifyRiskGuard";
 import { checkSlippage, pipSizeFromDigits } from "../risk/slippageGuard";
 import { checkDrawdown } from "../risk/drawdownGuard";
@@ -395,13 +386,6 @@ export class WsRelayServer {
    * out every other paired device.
    */
   private readonly assistantRequestTimestampsByClient = new Map<string, number[]>();
-
-  /**
-   * Per-connection PARSE_TRADE_TEXT timestamps, same sliding-60s-window
-   * shape as assistantRequestTimestampsByClient but counted separately --
-   * see config.tradeText.maxRequestsPerMinutePerConnection.
-   */
-  private readonly tradeTextRequestTimestampsByClient = new Map<string, number[]>();
 
   /**
    * News feed (GET_NEWS). `null` when unconfigured (no NEWS_PROVIDER) --
@@ -1090,7 +1074,6 @@ export class WsRelayServer {
       // entry is never revisited after disconnect -- clear it rather than
       // let the map grow for the life of the process across reconnects.
       this.assistantRequestTimestampsByClient.delete(id);
-      this.tradeTextRequestTimestampsByClient.delete(id);
       this.newsRequestTimestampsByClient.delete(id);
       logger.info("Client disconnected", { clientId: id });
     });
@@ -1272,17 +1255,6 @@ export class WsRelayServer {
       return;
     }
 
-    // Text-to-Trades (docs/TEXT_TO_TRADES_PLAN.md): same stance as
-    // Q_ASSISTANT immediately above -- answered directly, before the risk
-    // guards below, because this places nothing on its own. It only ever
-    // returns TRADE_INTENT (symbols/sides/risk), which the app turns into
-    // normal signed DEPLOY_STRATEGY_X messages that go through every guard
-    // below in their own right when they arrive.
-    if (type === "PARSE_TRADE_TEXT") {
-      void this.handleTradeTextQuery(socket, clientId, envelope.payload as ParseTradeTextPayload, accountId);
-      return;
-    }
-
     // News feed (docs/NEWS_FEED_PLAN.md): same stance as GET_AVAILABLE_SYMBOLS
     // above -- answered directly from the bridge's own cache (here, the one
     // process-wide news/newsCache.ts snapshot, not an account-keyed one),
@@ -1302,11 +1274,7 @@ export class WsRelayServer {
     if (
       type === "EXECUTE_ORDER" ||
       type === "DEPLOY_STRATEGY_X" ||
-      type === "DEPLOY_STRATEGY_Z_VWAP" ||
-      type === "DEPLOY_STRATEGY_ENVELOPES" ||
-      type === "DEPLOY_STRATEGY_TREND" ||
-      type === "DEPLOY_STRATEGY_MARTINGALE" ||
-      type === "DEPLOY_STRATEGY_DCA"
+      type === "DEPLOY_STRATEGY_Z_VWAP"
     ) {
       const drawdownCheck = checkDrawdown({
         floatingPnl: guardAccountId ? this.lastFloatingPnlByAccount.get(guardAccountId) : undefined,
@@ -1494,90 +1462,6 @@ export class WsRelayServer {
       // Registered so a later TRADE_UPDATE CLOSED for this deployId can be
       // correlated back to this strategy/account by the loss guard above.
       if (guardAccountId) this.zVwapLossGuard.registerDeploy(zVwapPayload.deployId, guardAccountId);
-    }
-
-    if (type === "DEPLOY_STRATEGY_ENVELOPES") {
-      const envelopesPayload = envelope.payload as DeployStrategyEnvelopesPayload;
-
-      // Same account-risk ceiling DEPLOY_STRATEGY_X/DEPLOY_STRATEGY_Z_VWAP
-      // enforce (checkGridRisk is generic over totalRiskPercent/
-      // accountBalance, not grid-specific).
-      const riskCheck = checkGridRisk({ totalRiskPercent: envelopesPayload.totalRiskPercent, accountBalance });
-      if (!riskCheck.allowed) {
-        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
-        logger.warn("Rejected DEPLOY_STRATEGY_ENVELOPES: risk guard tripped", { clientId, reason: riskCheck.reason });
-        return;
-      }
-    }
-
-    if (type === "DEPLOY_STRATEGY_TREND") {
-      const trendPayload = envelope.payload as DeployStrategyTrendPayload;
-
-      // The mirror of DEPLOY_STRATEGY_X's regime gate above: that one pauses
-      // a mean-reversion deploy while the market trends, this one pauses a
-      // breakout deploy while it ranges. Only fires when the cached regime
-      // was measured on THIS deploy's symbol -- see trendRiskGuard.ts for
-      // why it fails open otherwise, and why the EA's own per-deploy ADX
-      // check remains the authoritative gate.
-      const cachedRegime = guardAccountId ? this.lastMarketRegimeByAccount.get(guardAccountId) : undefined;
-      const regimeCheck = checkMarketRegimeForTrend({
-        regime: cachedRegime?.regime,
-        adx: cachedRegime?.adx,
-        regimeSymbol: cachedRegime?.symbol,
-        symbol: trendPayload.symbol,
-      });
-      if (!regimeCheck.allowed) {
-        this.sendError(socket, "TREND_REGIME_BLOCKED", regimeCheck.reason);
-        logger.warn("Rejected DEPLOY_STRATEGY_TREND: regime guard tripped", { clientId, reason: regimeCheck.reason });
-        return;
-      }
-
-      // Same account-risk ceiling every other deploy type enforces
-      // (checkGridRisk is generic over totalRiskPercent/accountBalance, not
-      // grid-specific).
-      const riskCheck = checkGridRisk({ totalRiskPercent: trendPayload.totalRiskPercent, accountBalance });
-      if (!riskCheck.allowed) {
-        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
-        logger.warn("Rejected DEPLOY_STRATEGY_TREND: risk guard tripped", { clientId, reason: riskCheck.reason });
-        return;
-      }
-    }
-
-    if (type === "DEPLOY_STRATEGY_MARTINGALE") {
-      const martingalePayload = envelope.payload as DeployStrategyMartingalePayload;
-
-      // Deliberately no regime gate here, unlike Grid/Trend -- this is a
-      // one-shot manual deploy the trader arms explicitly (see
-      // deployStrategyMartingale.schema.ts's header).
-      //
-      // Same account-risk ceiling every other deploy type enforces
-      // (checkGridRisk is generic over totalRiskPercent/accountBalance, not
-      // grid-specific). The schema's own totalRiskPercent ceiling (10%,
-      // half of Grid's) is the primary defense against multiplied sizing;
-      // this is the same independent second layer every other strategy gets.
-      const riskCheck = checkGridRisk({ totalRiskPercent: martingalePayload.totalRiskPercent, accountBalance });
-      if (!riskCheck.allowed) {
-        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
-        logger.warn("Rejected DEPLOY_STRATEGY_MARTINGALE: risk guard tripped", { clientId, reason: riskCheck.reason });
-        return;
-      }
-    }
-
-    if (type === "DEPLOY_STRATEGY_DCA") {
-      const dcaPayload = envelope.payload as DeployStrategyDcaPayload;
-
-      // Deliberately no regime gate here, same reasoning as
-      // DEPLOY_STRATEGY_MARTINGALE above.
-      //
-      // Same account-risk ceiling every other deploy type enforces
-      // (checkGridRisk is generic over totalRiskPercent/accountBalance, not
-      // grid-specific).
-      const riskCheck = checkGridRisk({ totalRiskPercent: dcaPayload.totalRiskPercent, accountBalance });
-      if (!riskCheck.allowed) {
-        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason);
-        logger.warn("Rejected DEPLOY_STRATEGY_DCA: risk guard tripped", { clientId, reason: riskCheck.reason });
-        return;
-      }
     }
 
     if (type === "EXECUTE_ORDER") {
@@ -1826,99 +1710,6 @@ export class WsRelayServer {
 
     recent.push(now);
     this.assistantRequestTimestampsByClient.set(clientId, recent);
-    return true;
-  }
-
-  /**
-   * Answers a PARSE_TRADE_TEXT. Always sends exactly one reply --
-   * TRADE_INTENT on success, or an ERROR (never a thrown/unhandled
-   * rejection, since handleMessage calls this without awaiting it). Mirrors
-   * handleAssistantQuery in every respect but the prompt and the parse step:
-   * this reuses the same configured LlmProvider instance (same provider/
-   * key/model as Q_ASSISTANT -- see config.assistant), since both are a
-   * single-turn text completion and standing up a second provider config
-   * for the same underlying LLM would be pure duplication.
-   *
-   * The model's raw text answer is never sent to the app as-is: it must
-   * first parse as JSON and validate against TRADE_INTENT_MODEL_OUTPUT
-   * (intentParser.ts). Any failure there -- malformed JSON, a missing
-   * field, an invented field like a price -- becomes a clean
-   * TRADE_TEXT_PROVIDER_ERROR, never a partial or malformed TRADE_INTENT.
-   *
-   * Deliberately its own error codes (TRADE_TEXT_UNAVAILABLE/
-   * TRADE_TEXT_PROVIDER_ERROR), not ASSISTANT_UNAVAILABLE/
-   * ASSISTANT_PROVIDER_ERROR even though this reuses the Assistant's
-   * provider: the app's DashboardNotifier resolves any pending AssistantTurn
-   * on an ASSISTANT_* code (see dashboard_notifier.dart's
-   * `code.startsWith('ASSISTANT_')` arm), and a trader can have an Assistant
-   * question and a trade-text parse in flight at the same time -- sharing
-   * the code would let this reply resolve the wrong one.
-   */
-  private async handleTradeTextQuery(
-    socket: WebSocket,
-    clientId: string,
-    payload: ParseTradeTextPayload,
-    accountId: string | undefined
-  ): Promise<void> {
-    if (!this.assistantProvider) {
-      this.sendError(socket, "TRADE_TEXT_UNAVAILABLE", "The AI Assistant is not configured on this bridge.");
-      return;
-    }
-
-    if (!this.checkTradeTextRateLimit(clientId)) {
-      this.sendError(
-        socket,
-        "TRADE_TEXT_UNAVAILABLE",
-        `Too many requests -- wait a moment before trying again (max ${config.tradeText.maxRequestsPerMinutePerConnection}/minute).`
-      );
-      return;
-    }
-
-    const { system, userMessage } = buildTradeTextPrompt(payload.text, payload.context);
-
-    let answer: string;
-    try {
-      answer = await this.assistantProvider.complete(system, userMessage);
-    } catch (error) {
-      const detail = error instanceof LlmProviderError ? error.message : "The assistant could not parse that.";
-      this.sendError(socket, "TRADE_TEXT_PROVIDER_ERROR", detail);
-      logger.warn("PARSE_TRADE_TEXT provider call failed", { clientId, accountId, error });
-      return;
-    }
-
-    const parseResult = parseTradeIntent(answer);
-    if (!parseResult.ok) {
-      this.sendError(socket, "TRADE_TEXT_PROVIDER_ERROR", parseResult.error);
-      logger.warn("PARSE_TRADE_TEXT response failed to parse", { clientId, accountId, error: parseResult.error });
-      return;
-    }
-
-    if (socket.readyState === WebSocket.OPEN) {
-      socket.send(
-        JSON.stringify({
-          type: "TRADE_INTENT",
-          accountId,
-          payload: parseResult.intent satisfies TradeIntentPayload,
-          timestamp: Date.now(),
-        })
-      );
-    }
-    logger.debug("Answered PARSE_TRADE_TEXT", { clientId, accountId, textLength: payload.text.length });
-  }
-
-  /** Same sliding-60s-window shape as checkAssistantRateLimit, counted separately. */
-  private checkTradeTextRateLimit(clientId: string): boolean {
-    const now = Date.now();
-    const windowStart = now - 60_000;
-    const recent = (this.tradeTextRequestTimestampsByClient.get(clientId) ?? []).filter((ts) => ts > windowStart);
-
-    if (recent.length >= config.tradeText.maxRequestsPerMinutePerConnection) {
-      this.tradeTextRequestTimestampsByClient.set(clientId, recent);
-      return false;
-    }
-
-    recent.push(now);
-    this.tradeTextRequestTimestampsByClient.set(clientId, recent);
     return true;
   }
 

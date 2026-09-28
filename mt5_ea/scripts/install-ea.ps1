@@ -1,20 +1,13 @@
 <#
 .SYNOPSIS
-  Installs BridgeEA.mq5 (and its StrategyXGrid.mqh / StrategyZ_VWAP.mqh /
-  StrategyEnvelopes.mqh / StrategyTrend.mqh / BasketManager.mqh /
-  RescueHedge.mqh / ProfitCycle.mqh / MarketRegimeAnalyzer.mqh /
-  MtfStructureAnalyzer.mqh / ControlPanel.mqh
-  includes) into a MetaTrader 5 terminal's Experts folder, and optionally
+  Installs BridgeEA.mq5 (and every .mqh header next to it, which it
+  #includes) into a MetaTrader 5 terminal's Experts folder, and optionally
   compiles it via MetaEditor's command line.
 
 .DESCRIPTION
   Auto-detects installed MetaTrader 5 terminal data folders under
   %APPDATA%\MetaQuotes\Terminal\*\MQL5\Experts and copies BridgeEA.mq5 --
-  plus StrategyXGrid.mqh, StrategyZ_VWAP.mqh, StrategyEnvelopes.mqh,
-  StrategyTrend.mqh, BasketManager.mqh, RescueHedge.mqh, ProfitCycle.mqh,
-  MarketRegimeAnalyzer.mqh, MtfStructureAnalyzer.mqh and ControlPanel.mqh,
-  which it #includes and
-  will not compile without -- into the one you pick (or the only one found).
+  plus every .mqh header in mt5_ea/, which it #includes and will not compile without -- into the one you pick (or the only one found).
   Compilation still requires MetaEditor -- pass -MetaEditorPath to have this
   script invoke it for you, or leave it out and compile manually (open
   MetaEditor, find **BridgeEA.mq5** in the Navigator -- not the .mqh headers,
@@ -69,19 +62,10 @@ $sourceFile = Join-Path $eaRoot "BridgeEA.mq5"
 # fail. A missing include here is fatal to the whole compile pass and
 # manifests as a wall of unrelated-looking "undeclared identifier" errors in
 # whichever header WAS found, not just a "file not found" on the missing one
-# -- so keep this list in sync with BridgeEA.mq5's #include block.
-$includeFiles = @(
-    (Join-Path $eaRoot "StrategyXGrid.mqh"),
-    (Join-Path $eaRoot "StrategyZ_VWAP.mqh"),
-    (Join-Path $eaRoot "StrategyEnvelopes.mqh"),
-    (Join-Path $eaRoot "StrategyTrend.mqh"),
-    (Join-Path $eaRoot "BasketManager.mqh"),
-    (Join-Path $eaRoot "RescueHedge.mqh"),
-    (Join-Path $eaRoot "ProfitCycle.mqh"),
-    (Join-Path $eaRoot "MarketRegimeAnalyzer.mqh"),
-    (Join-Path $eaRoot "MtfStructureAnalyzer.mqh"),
-    (Join-Path $eaRoot "ControlPanel.mqh")
-)
+# -- so every .mqh in mt5_ea/ is copied (globbed, not hand-listed, since a
+# hand-kept list drifted from BridgeEA.mq5's #include block before).
+$includeFiles = @(Get-ChildItem -Path $eaRoot -Filter "*.mqh" -File | ForEach-Object { $_.FullName })
+if ($includeFiles.Count -eq 0) { throw "No .mqh headers found next to BridgeEA.mq5 in $eaRoot." }
 
 if (-not (Test-Path $sourceFile)) {
     throw "Could not find BridgeEA.mq5 next to this script (expected at $sourceFile)."

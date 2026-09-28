@@ -17,7 +17,7 @@ vps_bridge  <--TCP (127.0.0.1:5555, loopback, newline-JSON)-->  BridgeEA.mq5  <-
 
 Auto-detects your MetaTrader 5 terminal's data folder (asks you to pick if more than one is
 installed) and copies `BridgeEA.mq5` plus every `.mqh` header it `#include`s -- `StrategyXGrid.mqh`,
-`StrategyZ_VWAP.mqh`, `StrategyEnvelopes.mqh`, `StrategyTrend.mqh`, `BasketManager.mqh`,
+`StrategyZ_VWAP.mqh`, `MagicBands.mqh`, `BasketManager.mqh`,
 `RescueHedge.mqh`, `ProfitCycle.mqh`, `MarketRegimeAnalyzer.mqh`, `MtfStructureAnalyzer.mqh` and
 `ControlPanel.mqh` (the compile fails without every one of them sitting alongside `BridgeEA.mq5`) --
 into its `MQL5/Experts/` folder. Pass
@@ -69,7 +69,7 @@ preload.
 ### Manual steps (or what the script above automates)
 
 1. Copy `BridgeEA.mq5` and every `.mqh` file in this directory (`StrategyXGrid.mqh`,
-   `StrategyZ_VWAP.mqh`, `StrategyEnvelopes.mqh`, `StrategyTrend.mqh`, `BasketManager.mqh`,
+   `StrategyZ_VWAP.mqh`, `MagicBands.mqh`, `BasketManager.mqh`,
    `RescueHedge.mqh`, `ProfitCycle.mqh`, `MarketRegimeAnalyzer.mqh`, `MtfStructureAnalyzer.mqh`,
    `ControlPanel.mqh`) into `MQL5/Experts/` in your terminal's data folder, then compile
    **`BridgeEA.mq5`** in MetaEditor (not any `.mqh` file -- see above).
@@ -147,26 +147,6 @@ are all no-ops there instead of retrying a connection that can never succeed.
    Chandelier trailing, FIBL, `GlobalBreakevenManager`, the Basket & Execution Control Tools --
    against positions you open manually in Visual Mode, without any synthesized orders competing
    for the same account.
-
-4. Set input **`InpTesterArmTrend = true`** to backtest **Strategy Trend** standalone. Unlike the
-   `EXECUTE_ORDER` harness above this needs no synthesized per-bar trigger and does not require
-   `InpTesterAutoTrade` — Strategy Trend is a standing watcher that drives itself off closed
-   candles, so `OnInit` simply arms it once on the tester's own symbol with the same payload the
-   bridge would have sent, and the real `HandleDeployStrategyTrend` → `StrategyTrendUpdate` path
-   is what gets measured.
-   - `InpTesterTrendRiskPercent` (default `1.0`) — `totalRiskPercent` for the armed deploy.
-   - `InpTesterTrendTrailingStop` (default `true`) — arms the Chandelier trail. Leave it on: with
-     no take-profit, the trail is what realizes the tail the strategy's edge lives in, so a run
-     with it off measures a materially different (and much worse) system.
-   - Every other parameter comes from the `InpTrend*` inputs, which means **the Strategy Tester's
-     optimizer can sweep them directly** (`InpTrendDefaultEntryPeriod`,
-     `InpTrendDefaultAtrStopMultiple`, `InpTrendDefaultBreakoutBufferAtr`, `InpTrendDefaultMinAdx`,
-     `InpTrendDefaultMaxUnits`, `InpTrendTimeframe`, …).
-   - Give it **years**, not weeks. A trend follower's return is a small number of large winners
-     inside a long tail of small losses; a sample that doesn't span several trend episodes will
-     misrepresent it in either direction. Optimize on one period and confirm on a later one you
-     didn't fit to — the parameters most likely to top an optimization table are the ones most
-     likely to be overfit.
 
 Strategy X Grid (`DEPLOY_STRATEGY_X`) has no equivalent synthesized trigger in this harness (it
 has no natural "every N bars" cadence of its own) -- exercise it in Visual Mode by placing pending
@@ -319,7 +299,7 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   "1% of account balance" and multi-tranche-split into grossly oversized positions. Removed, not
   defaulted off: a per-terminal input whose saved value can silently drift from what the wire
   protocol means is the hazard, not just its default.) Strategy deploys that genuinely want
-  risk-percent sizing (`DEPLOY_STRATEGY_X`/`ENVELOPES`/`TREND`/Grid) carry their own explicit
+  risk-percent sizing (`DEPLOY_STRATEGY_X`/`_Z_VWAP`) carry their own explicit
   `riskPercent`/`totalRiskPercent` field instead — unaffected by this. `InpMaxLotCap` (default 30.0,
   0 = unlimited) remains the hard position-size ceiling; a tranche leg whose share of it exceeds the
   broker's own `SYMBOL_VOLUME_MAX` is split into further same-magic orders (`SplitVolumeForBroker`)
@@ -346,13 +326,6 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   `rangeStart`, `rangeEnd`, `gridLevels`, `outerSL`, `totalRiskPercent`, plus optional `tp1`/`tp2`/
   `tp3`). Handled by `StrategyXGrid.mqh` (see below); `outerSL` is required, same "no SL, no order"
   rule as `EXECUTE_ORDER`, and must clear the entire range on the side implied by `direction`.
-- `DEPLOY_STRATEGY_TREND` — matches `deployStrategyTrend.schema.ts` (`deployId`, `symbol`,
-  `totalRiskPercent`, plus optional `entryPeriod`/`exitPeriod`/`atrStopMultiple`/
-  `breakoutBufferAtr`/`maxUnits`/`minAdx`/`trailingStop`). Handled by `StrategyTrend.mqh` (see
-  below). Arms a standing per-symbol Donchian breakout watcher rather than placing legs. Every
-  unit carries an ATR-derived stop (same "no SL, no order" rule); **there is deliberately no
-  take-profit field** — see the Strategy Trend entry under Trading model for why adding one
-  inverts the strategy's edge rather than tuning it.
 - `CANCEL_PENDINGS` — `{}`. Cancels every pending order carrying one of this EA's magic numbers via
   `OrderSendAsync` (`TRADE_ACTION_REMOVE`). Never touches pending orders placed manually or by
   another EA.
@@ -561,7 +534,7 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   `SYMBOL_TRADE_STOPS_LEVEL` are skipped rather than submitted, and every failure logs
   `res.retcode` alongside `GetLastError()` so an invalid stop is distinguishable from a
   `SYMBOL_TRADE_FREEZE_LEVEL` refusal.
-- **`trailingStop`** (optional, on `DEPLOY_STRATEGY_X` / `_Z_VWAP` / `_ENVELOPES`) — arms the
+- **`trailingStop`** (optional, on `DEPLOY_STRATEGY_X` / `_Z_VWAP`) — arms the
   **Chandelier ATR trailing stop** for that deploy's positions. Same maths the C-Runner tranche
   has always used (`ApplyChandelierTrailToTicket`: `highest_high - ATR x InpChandelierATRMult`
   for a BUY, mirrored for a SELL), ratcheting one way only so a stop never loosens.
@@ -896,7 +869,7 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
 - **Position-size cap**: `InpMaxLotCap` is enforced locally regardless of the risk-derived size
   (CLAUDE.md hard limit). `0` means unlimited on **every** sizing path -- `ApplyLotCap` is the one
   place the cap is applied (EXECUTE_ORDER tranches, Strategy X Grid legs and `MODIFY_GRID` resizes,
-  Trend, Z VWAP, Envelopes, the Martingale/DCA ladder). Before that helper existed only the
+  Z VWAP). Before that helper existed only the
   EXECUTE_ORDER path honoured `0`; every strategy module did a bare `MathMin(lots, 0)`, so the
   documented "unlimited" setting silently zeroed their lot sizes and each one logged "below broker
   minimum" and never traded.
@@ -911,9 +884,8 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   ratchet, the Global Basket Breakeven sweep -- which re-runs every `InpChandelierCheckSec` while
   the basket sits above its threshold -- kept widening the C-Runner's Chandelier-trailed stop back
   out to breakeven, undoing the trail each time it tightened.
-- **Standing-watcher stops scale with the instrument**: Strategy Z VWAP and Strategy Envelopes
-  place their stop at `MAX(InpZVwapHardSLPips / InpEnvelopesHardSLPips, ATR x
-  InpZVwapSlAtrMult / InpEnvelopesSlAtrMult)`. The pip figure alone went through `PipSize()`,
+- **Standing-watcher stops scale with the instrument**: Strategy Z VWAP places its stop
+  at `MAX(InpZVwapHardSLPips, ATR x InpZVwapSlAtrMult)`. The pip figure alone went through `PipSize()`,
   which reads "15 pips" as `$0.15` on a 2- or 3-digit XAUUSD quote -- inside the spread, so every
   scalp on Z VWAP's own headline instrument was stopped out on entry, and because lots are sized
   from that distance each of those scalps was also oversized. Set the multiplier to `0` to get the
@@ -978,10 +950,10 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   `[0, 999]`; `InpMaxGridLevels` must never be raised past 999 without widening this encoding
   first, or a level ≥1000 overflows into the next `gridId`'s digit position and gets decoded as a
   *different* grid's leg (wrong TP1 harvest, wrong cancel, wrong close). This trades away `gridId`
-  headroom for `level` headroom: the `[InpGridMagicOffset, InpMartingaleMagicOffset)` band is 100000
-  wide (narrowed from 400000 when the Martingale/DCA averaging-ladder bands were inserted directly
+  headroom for `level` headroom: the `[InpGridMagicOffset, 600000)` band is 100000
+  wide (narrowed from 400000 when the since-retired averaging-ladder bands were inserted directly
   above Grid), so base-1000 supports ~100 fresh grid deploys (`++g_gridSeq`) per EA session before
-  `gridId` itself would collide with Martingale's band — down from ~400 at the previous 400000-wide
+  `gridId` itself would collide with the reserved band above it — down from ~400 at the previous 400000-wide
   band and ~4000 at the old base-100 encoding.
   `RecycleGrid` reuses its deploy's `gridId` across cycles rather than incrementing it, so this is
   a *deploy* count, not a cycle count, and resets on every EA restart — not a realistic ceiling for
@@ -1140,96 +1112,6 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   `{"type":"GRID_CYCLE","payload":{"deployId","gridId","cycle","cyclesTotal","reason":"TARGET"|"TRAIL",
   "realizedProfit","peakProfit","cyclesRemaining","timestamp"}}`. Fired for every completed cycle
   including the last one, so a finished Scalp Grid announces itself rather than going quiet.
-- **Strategy Trend** (`StrategyTrend.mqh`, `#include`d into `BridgeEA.mq5`): `DEPLOY_STRATEGY_TREND`
-  arms a standing per-symbol Donchian-channel breakout runner. Like Z VWAP and Envelopes (and unlike
-  the grid's fixed set of legs) it keeps evaluating its signal on every closed `InpTrendTimeframe`
-  candle until the EA restarts.
-
-  **Why it exists.** Every other strategy here is short-volatility and negatively skewed: Strategy X
-  Grid, Z VWAP, Envelopes and the Profit Cycle ladder all bet that price comes *back*. They win often
-  and small and lose rarely and large, and they share one failure mode — a sustained directional
-  move. That is the whole reason `MarketRegimeAnalyzer.mqh` exists and why
-  `gridRiskGuard.ts`'s `checkMarketRegimeForGrid` pauses grid deployment on a `TRENDING` verdict.
-
-  **Phase 4a addition:** `MARKET_REGIME` now also carries a `direction` field (`"UP"|"DOWN"|"FLAT"`),
-  the signed SMA slope's sign -- independent of the `TRENDING`/`RANGING` verdict above, which stays
-  driven purely by ADX + unsigned slope magnitude so no existing consumer's behaviour changes. And
-  `MarketRegimeAnalyzer` is no longer only the attached-chart instance (`g_regimeAnalyzer`): one more
-  instance now runs per `SUBSCRIBE_SYMBOLS` watchlist entry (`g_watchedRegimeAnalyzers` in
-  `BridgeEA.mq5`, rebuilt alongside `g_watchedSymbols` in `HandleSubscribeSymbols`, updated from
-  `OnTimer`'s `UpdateWatchedSymbolRegimes`), mirroring `ProfitCycle.mqh`'s per-symbol M5 handle cache
-  and its release-on-replace discipline. Feeds the Flutter app's trend-flip alert
-  (`android_app/lib/core/utils/alert_evaluator.dart`).
-  Before this module a `TRENDING` verdict was purely a *brake*: the grid stood down and nothing took
-  its place. This strategy is the other side of that same signal — positively skewed, losing often
-  and small and winning rarely and large. It is not "a better strategy"; it is the one whose worst
-  case is the others' worst case inverted, which is what makes running them together worth more than
-  running either alone.
-
-  **Entry**, once per closed candle, on the bar that just closed (shift 1), never the forming bar.
-  The channel is the highest high / lowest low over the `entryPeriod` bars **ending just before the
-  signal bar** (shifts `2 .. entryPeriod+1`). Excluding the signal bar is not cosmetic: a window
-  starting at shift 1 would contain the signal bar's own high, making "broke the channel high" true
-  on essentially every new local high — the standard Donchian off-by-one, and a materially worse
-  strategy. Then `BUY` when `close(1) > channelHigh + breakoutBufferAtr * ATR`, `SELL` when
-  `close(1) < channelLow - breakoutBufferAtr * ATR`. Two deliberate departures from the textbook
-  1980s rule, both because its edge has visibly decayed as more participants fade it: the trigger is
-  **close-based, not intrabar-high-based** (an intrabar touch of an obvious N-bar extreme is the most
-  stop-hunted price on the chart), and the **ATR buffer** keeps the trigger off the round, universally
-  watched channel level itself. Both make it slightly worse in a clean trend and materially better in
-  the chop that produces most of its losing trades.
-
-  **Regime gate.** A breakout is only taken when `ADX(InpTrendAdxPeriod)` on the *deploy's own*
-  symbol/timeframe is at or above `minAdx` — the exact inverse of the grid's dormant-activation check
-  (`adx < InpRegimeAdxTrendThreshold`), so the two families are structurally prevented from both
-  being live on one instrument in one regime. `g_regimeAnalyzer` is deliberately **not** reused, for
-  the same reason Profit Cycle doesn't reuse it: it is one instance bound to the attached chart
-  symbol on `PERIOD_CURRENT`, while a deploy targets whatever symbol it names. Per-deploy `iATR`/
-  `iADX` handles on the deploy's own symbol/timeframe back every reading here.
-
-  **Sizing is volatility targeting.** Per unit, risk is `totalRiskPercent / maxUnits`, converted to
-  lots by `CalculateLotSize` against the ATR-derived stop *distance*. Because that distance is itself
-  a multiple of ATR, lot size comes out inversely proportional to current volatility — a volatile
-  symbol gets fewer lots, a quiet one more, and money at risk per unit is the same fraction of the
-  account either way. That is simultaneously the Turtle "N unit" and the standard volatility-targeting
-  construction; no separate scaling step is needed or wanted.
-
-  **No take-profit, deliberately** — there is no TP field in the schema, the payload, or this module,
-  and a later reader will be tempted to "fix" that. A trend follower's entire expectancy lives in the
-  right tail: the per-trade hit rate is typically well under 50%, and profitability comes from a few
-  trades running many multiples of their initial risk. A fixed target truncates exactly that tail
-  while leaving the full left tail intact, converting a positive-skew system into a negative-skew one
-  with a worse edge than the mean-reversion strategies it was added to complement. Adding a TP here
-  does not make it safer; it removes the reason to run it. Exits are therefore trailing and
-  signal-based: the opposite `exitPeriod` Donchian break (closes every unit at market, no ATR buffer
-  — a late exit is paid out of open profit, so being fractionally early is the cheaper error), the
-  opt-in **Chandelier trail** via the same `deployId`-keyed registry every other strategy uses, and
-  the hard ATR stop every unit always carries. The first and third are unconditional; the trail is
-  what actually lets a winner run past where the channel exit would have handed back a large open
-  profit, which is why `trailingStop: true` matters more here than anywhere else.
-
-  **Pyramiding** is optional (`maxUnits`, default `1` = off). Each add needs a further
-  `InpTrendPyramidSpacingAtr * ATR_at_entry` of favourable movement from the last unit's entry.
-  On every add, **all** open units' stops move to `atrStopMultiple * ATR_at_entry` behind the newest
-  entry: without that, four units at two ATR each would carry roughly eight ATR of aggregate risk;
-  with it, aggregate risk stays near the single-unit figure and the earlier units sit at or past
-  breakeven by the time the last is added. `MoveTrendStopsTo` only ever *tightens*, so a re-add can
-  never widen risk. `ATR_at_entry` is captured once at the first unit's entry and frozen for that
-  position's whole life — a live ATR would let a mid-trend volatility spike retroactively widen an
-  already-open unit's stop. Because risk is split across the unit budget rather than added per unit,
-  **raising `maxUnits` never raises total exposure.**
-
-  **Cooldown.** After a deploy goes flat, `InpTrendCooldownCandles` closed candles must pass before a
-  new signal is accepted. Failed breakouts cluster — the bar that stops out a long is very often
-  followed within a bar or two by another close back above the same channel high — and without the
-  cooldown the strategy re-enters the identical failing trade repeatedly through a chop episode,
-  which is where its losing streaks come from.
-
-  **Bridge-side gate**: `risk/trendRiskGuard.ts`'s `checkMarketRegimeForTrend` is the mirror of the
-  grid's regime guard and rejects a deploy only when the cached `MARKET_REGIME` says `RANGING` *for
-  that exact symbol*. It fails open otherwise (no reading yet, `TRENDING`, or a reading for a
-  different symbol), because the cached regime is measured on the EA's attached chart symbol and
-  says nothing about any other instrument — the EA's own per-deploy ADX check remains authoritative.
 - **Basket & Execution Control Tools** (`BasketManager.mqh`, `#include`d into `BridgeEA.mq5`):
   one-shot commands (`CANCEL_PENDINGS`, `CLOSE_ALL`, `NUKE_ALL`, `SCALE_OUT`, `MODIFY_SL_TP`) and
   standing rules evaluated on the same `OnTimer` cadence as `GlobalBreakevenManager`
@@ -1318,7 +1200,7 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   each other, and both act only on a position the trader explicitly adopted by arming a Rescue Hedge
   on it -- a hand-opened position (magic 0) always, another EA's position when
   `InpRescueAdoptForeignMagic` is on, or this EA's OWN app-opened tranche leg (EXECUTE_ORDER A/B/C)
-  when `InpRescueAdoptOwnTranche` is on. Grid/Z-VWAP/Envelopes/Trend/Profit-Cycle legs are never
+  when `InpRescueAdoptOwnTranche` is on. Grid/Z-VWAP/Profit-Cycle legs are never
   adoptable regardless of any flag -- see the Rescue Hedge section below for why. Every gate is
   asserted inside the function rather than trusted to callers:
 
@@ -1360,53 +1242,6 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   `REDUCE_POSITION_RESULT` broadcast reporting what actually happened: `{ ticket, percent, status,
   timestamp }`, where `status` is one of `SUBMITTED` / `BELOW_MINIMUM` / `SUBMIT_FAILED` /
   `NOT_FOUND` / `REFUSED_SCOPE`.
-- **Strategy Averaging Ladder** (`StrategyAveragingLadder.mqh`, `#include`d into `BridgeEA.mq5`):
-  `DEPLOY_STRATEGY_MARTINGALE` / `DEPLOY_STRATEGY_DCA`. Two one-shot manual deploys sharing one
-  engine -- like Strategy X Grid's fixed set of legs, **not** a standing per-symbol watcher like
-  Strategy Trend/Z VWAP/Envelopes. The trader picks a symbol, direction and entry price; the EA
-  pre-places a whole ladder of legs against that direction (level 0 at market if within one spread,
-  the rest as resting `BUY_LIMIT`/`SELL_LIMIT` orders at `entryPrice ∓ level*stepDistancePips`) and
-  manages it to completion: either the ladder's volume-weighted average open price clears
-  `takeProfitPips` in the profitable direction (closing every open leg and cancelling every
-  resting pending order at once), or every filled leg eventually stops out on its own mandatory SL
-  and any never-reached deeper pendings are cancelled once the ladder goes flat.
-
-  The two commands differ in exactly two respects, both parsed by their own thin entry point
-  (`HandleDeployStrategyMartingale`/`HandleDeployStrategyDca`) before handing off to the shared
-  `PlaceLadderLevels`/`LadderFastUpdate`/`HandleLadderDealTransaction` machinery:
-    - **Sizing.** DCA splits `totalRiskPercent` flat across `maxAdds` legs (every leg the same lot
-      size, by construction — the schema has no multiplier field at all). Martingale splits
-      `totalRiskPercent` across `maxSteps` legs and then scales each by `lotMultiplier^level`,
-      still passed through the same risk-budget cutoff `PlaceGridLevels` uses (a level whose
-      placement would breach `totalRiskPercent` is simply never placed).
-    - **Ordering rule.** Martingale additionally requires `slDistancePips <= stepDistancePips`
-      (rejected outright otherwise), which is what makes "after each LOSING leg" structurally true:
-      a leg's own stop is guaranteed to fire at or before price reaches the next, larger level, so
-      the bigger leg is never live at the same time as the smaller one it follows. DCA has no such
-      constraint — several flat-sized legs are meant to be open simultaneously, averaging the
-      position's entry down as price moves against it.
-
-  Neither strategy reads `g_regimeAnalyzer` or gates on market regime at all: both are fully manual,
-  trader-initiated deploys, and the trader takes full responsibility for when they arm one.
-
-  **On "isn't this the martingale this repo said it doesn't do?"** — `docs/STRATEGY_PLAYBOOK.md`'s
-  "this repo's grid is not martingale (lots do not double)" is unchanged: Strategy X Grid still
-  never multiplies lots, still lives in its own file and magic band. `DEPLOY_STRATEGY_MARTINGALE` is
-  a separate, opt-in, clearly-labeled higher-risk strategy in its own module, never a default and
-  never a modification of Grid's behavior, made a *bounded* exception rather than a repeal of that
-  stance by four independent ceilings: `lotMultiplier` capped at 3.0 (well under classic doubling),
-  `maxSteps`/`maxAdds` capped at 10/15, `totalRiskPercent` capped at 10%/20% and enforced by the same
-  risk-budget cutoff Grid uses, and a mandatory stop loss on every leg (this EA has no stop-less
-  order path anywhere). Similarly, `RescueHedge.mqh`'s "the EA never averages down" is scoped to
-  Rescue's own G2 invariant (a rescue's hedge side is *derived* from the host, never supplied) — it
-  says nothing about a different subsystem opening new, explicit, individually-stopped legs the
-  trader configured and named by command.
-
-  Magic numbers: `InpMagicBase + (InpMartingaleMagicOffset|InpDcaMagicOffset) + ladderId*1000 +
-  level`, mirroring Strategy X Grid's own base-1000 per-deploy encoding. Both bands were inserted
-  directly above Grid's (see the magic-number bands bullet below) since Martingale/DCA are
-  structurally closest to Grid among the existing strategies — multiple legs per deploy, one
-  `deployId` per ladder.
 - **Rescue Hedge** (`RescueHedge.mqh`, `RESCUE_HEDGE` / `RESCUE_STATUS` / `RESCUE_REJECTED`): freezes
   a losing position with an opposite-side hedge, then lets the existing Chandelier trail harvest that
   hedge -- as it profits its stop follows, and a bounce banks it -- until banked profit plus both
@@ -1440,7 +1275,7 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   **`InpRescueAdoptOwnTranche` (default off): rescuing this EA's own app-opened tranche legs.**
   `RescueCheckAdoptable`'s blanket `IsOurMagic` refusal has one narrow, opt-in carve-out: an
   EXECUTE_ORDER tranche leg (`IsTrancheMagic`, `magic - InpMagicBase < InpGridMagicOffset`), and
-  nothing else EA-owned. Grid, Z VWAP, Envelopes, Trend and Profit Cycle legs stay refused
+  nothing else EA-owned. Grid, Z VWAP and Profit Cycle legs stay refused
   unconditionally, because they already run their own independent protection (TP1/2/3 ladders,
   Chandelier trail, give-back lock, zone re-arm) -- a second, independent hedge state machine on the
   same ticket is exactly the "two systems fighting over one position" scenario the refusal message
@@ -1737,30 +1572,24 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
 
   All three apply **live** under the governing invariant above: none opens or closes anything, they
   only decide whether a future sweep moves a stop.
-- **Magic-number bands**, all relative to `InpMagicBase`, each bounded above by the next so shared
-  sweeps can never misclassify one scheme's magics as another's:
-  `[0, InpGridMagicOffset)` tranche groups · `[InpGridMagicOffset, InpMartingaleMagicOffset)` grid legs ·
-  `[InpMartingaleMagicOffset, InpDcaMagicOffset)` Martingale averaging-ladder legs ·
-  `[InpDcaMagicOffset, InpZVwapMagicOffset)` DCA averaging-ladder legs ·
-  `[InpZVwapMagicOffset, InpEnvelopesMagicOffset)` Z VWAP ·
-  `[InpEnvelopesMagicOffset, InpTrendMagicOffset)` Envelopes ·
-  `[InpTrendMagicOffset, InpProfitCycleMagicOffset)` Strategy Trend ·
+- **Magic-number bands** (canonical table in `MagicBands.mqh`), all relative to `InpMagicBase`,
+  each bounded above by the next so shared sweeps can never misclassify one scheme's magics as
+  another's:
+  `[0, InpGridMagicOffset)` tranche groups ·
+  `[InpGridMagicOffset, 600000)` grid legs ·
+  `[600000, InpZVwapMagicOffset)` reserved (retired Martingale/DCA ladders) ·
+  `[InpZVwapMagicOffset, 1300000)` VWAP Fade ·
+  `[1300000, InpProfitCycleMagicOffset)` reserved (retired Envelopes and Trend) ·
   `[InpProfitCycleMagicOffset, InpRescueMagicOffset)` Profit Cycle scalp legs ·
   `[InpRescueMagicOffset, InpKillSwitchHedgeMagicOffset)` Rescue Hedge legs ·
   `InpKillSwitchHedgeMagicOffset` exactly (one magic, and `IsOurMagic`'s upper bound) the equity
-  kill-switch's emergency freeze hedges (`MagicForKillSwitchHedge`, `CheckEquityKillSwitch`). `IsEnvelopesMagic` used to be open-ended, which
-  was correct only while Envelopes owned the top band -- adding the rescue band above it required
-  bounding that test, or every rescue magic would have been misrouted as an Envelopes position.
-  The same applied again when the Profit Cycle band was inserted between the two, again when
-  the Strategy Trend band was inserted directly above Envelopes (`IsEnvelopesMagic`'s upper bound
-  moved from `InpProfitCycleMagicOffset` to `InpTrendMagicOffset`, or every Trend position would
-  have been misrouted as an Envelopes one), again when the kill-switch band was added above
-  Rescue's (`IsRescueMagic` gained the same upper bound, at `InpKillSwitchHedgeMagicOffset`, or a
-  kill-switch hedge's own fills would have been misrouted into Rescue's `OnTradeTransaction`
-  handling), and again when the Martingale/DCA averaging-ladder bands
-  (`StrategyAveragingLadder.mqh`) were inserted directly above Grid (`IsGridMagic`'s upper bound
-  moved from `InpZVwapMagicOffset` to `InpMartingaleMagicOffset`, or every Martingale/DCA leg would
-  have been misrouted as a Grid one). **A new band goes BETWEEN two existing ones, never on top**:
+  kill-switch's emergency freeze hedges (`MagicForKillSwitchHedge`, `CheckEquityKillSwitch`).
+  The two reserved bands belonged to strategies the app never had a way to deploy, which were
+  removed in EA 3.00. Their offsets live on as constants (`MTX_RETIRED_*_MAGIC_OFFSET`) because
+  `IsGridMagic` and `IsZVwapMagic` are bounded by them, and a leg a retired strategy left open still
+  reads as EA-owned (`IsRetiredStrategyMagic` keeps the decoders from misreading it as a tranche
+  group) -- it keeps its broker-side SL/TP and is still covered by CLOSE_ALL/NUKE_ALL and the
+  kill-switch. **A new band goes into a reserved gap or BETWEEN two existing ones, never on top**:
   nothing above the kill-switch hedge magic is this EA's (`IsOurMagic` is bounded there), so a band
   appended above it would be invisible to every ownership test. `OnTradeTransaction`'s
   dispatch tests the narrower Profit Cycle band before Rescue's for the same reason.

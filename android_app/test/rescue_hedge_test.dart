@@ -280,7 +280,7 @@ void main() {
     });
 
     test('a managed position without rescueSlDistance is NOT hedgeable', () {
-      // The default case for every grid/Z-VWAP/Envelopes/Trend/Profit-Cycle
+      // The default case for every grid/Z-VWAP/Profit-Cycle
       // leg, and for a tranche leg when InpRescueAdoptOwnTranche is off.
       final position = BasketPosition.fromJson({
         'ticket': 11,

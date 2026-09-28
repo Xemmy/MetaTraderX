@@ -25,10 +25,6 @@ const Map<String, String> _ackLabels = {
   'SET_GLOBAL_BREAKEVEN_TRAIL': 'Breakeven trail setting updated',
   'DEPLOY_STRATEGY_X': 'Grid deployed',
   'DEPLOY_STRATEGY_Z_VWAP': 'VWAP Fade deployed',
-  'DEPLOY_STRATEGY_ENVELOPES': 'Envelopes strategy deployed',
-  'DEPLOY_STRATEGY_TREND': 'Trend strategy deployed',
-  'DEPLOY_STRATEGY_MARTINGALE': 'Martingale ladder deployed',
-  'DEPLOY_STRATEGY_DCA': 'DCA ladder deployed',
   'CANCEL_PENDINGS': 'Pending orders cancelled',
   'CLOSE_ALL': 'All positions closed',
   'NUKE_ALL': 'Closed everything',
@@ -80,8 +76,6 @@ const Map<String, String> _guardLabels = {
   'INVALID_PAYLOAD': 'Message was rejected',
   'ASSISTANT_UNAVAILABLE': 'Assistant is unavailable',
   'ASSISTANT_PROVIDER_ERROR': 'Assistant could not answer',
-  'TRADE_TEXT_UNAVAILABLE': 'Text-to-Trades is unavailable',
-  'TRADE_TEXT_PROVIDER_ERROR': 'Could not parse that sentence',
 };
 
 /// `SOME_WIRE_TOKEN` -> `Some wire token`. Used only as the deny-list

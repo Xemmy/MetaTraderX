@@ -112,8 +112,7 @@ small relative to the daily limit above.
 
 ## What this preset deliberately does not touch
 
-Strategy-specific tuning (Strategy X Grid, Z-VWAP, Envelopes, Trend, Averaging
-Ladder/Martingale, the Multi-Timeframe Structure engine, Market Regime detection) is left
+Strategy-specific tuning (Strategy X Grid, Z-VWAP, the Multi-Timeframe Structure engine, Market Regime detection) is left
 at `BridgeEA.mq5`'s compiled defaults. None of those strategies trade on their own --
 each is armed by an explicit `DEPLOY_STRATEGY_*` command from the app, so their own risk
 parameters (`totalRiskPercent`, `outerSL`, etc.) are set per-deploy at that point, not by

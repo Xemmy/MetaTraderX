@@ -64,8 +64,7 @@
 //                 trailing stop layered on top of the lock above),
 //                 DEPLOY_STRATEGY_X (price-range grid, see StrategyXGrid.mqh),
 //                 DEPLOY_STRATEGY_Z_VWAP (standing XAUUSD VWAP-fade scalp, see
-//                 StrategyZ_VWAP.mqh), DEPLOY_STRATEGY_ENVELOPES (standing
-//                 MA-envelope fade scalp, see StrategyEnvelopes.mqh),
+//                 StrategyZ_VWAP.mqh),
 //                 ENABLE_AUTO_STRATEGY / DISABLE_AUTO_STRATEGY
 //                 (Dashboard Auto-Strategy toggle: arms/disarms every
 //                 autonomous entry-triggering call in OnTick, including the
@@ -182,14 +181,12 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "2.21"
+#property version   "3.00"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
+#include "MagicBands.mqh"
 #include "StrategyXGrid.mqh"
 #include "StrategyZ_VWAP.mqh"
-#include "StrategyEnvelopes.mqh"
-#include "StrategyTrend.mqh"
-#include "StrategyAveragingLadder.mqh"
 #include "BasketManager.mqh"
 #include "RescueHedge.mqh"
 #include "ProfitCycle.mqh"
@@ -385,9 +382,6 @@ input ENUM_TESTER_SIDE InpTesterSide  = TESTER_SIDE_ALTERNATE; // side for synth
 input double InpTesterRiskPercent     = 1.0;                // risk % for synthesized tester orders, resolved to a literal lot size at synthesis time (see TesterDriverOnTick) before being sent as EXECUTE_ORDER.volume
 input double InpTesterSLPips          = 20.0;               // stop-loss distance (pips) for synthesized tester orders
 input double InpTesterTPPips          = 40.0;               // take-profit distance (pips) for synthesized tester orders
-input bool   InpTesterArmTrend        = false;              // arm Strategy Trend on the tester's own symbol at OnInit (standalone: needs no bridge and no InpTesterAutoTrade)
-input double InpTesterTrendRiskPercent = 1.0;               // totalRiskPercent for the tester-armed Strategy Trend deploy
-input bool   InpTesterTrendTrailingStop = true;             // arm the Chandelier trail on the tester-armed Strategy Trend deploy (recommended: it is what realizes the tail this strategy lives on)
 
 //--- lightweight logging gate -------------------------------------------------
 // Routine/high-frequency diagnostics -- failed async submits, SL/TP modify
@@ -1035,27 +1029,6 @@ int OnInit()
       PrintFormat("BridgeEA: Strategy Tester detected - live bridge connection skipped. InpTesterAutoTrade=%s",
                   InpTesterAutoTrade ? "true (synthesizing orders every " + IntegerToString(InpTesterOrderEveryNBars) + " bars)" : "false (no synthesized trades)");
 
-      // Strategy Trend needs no per-bar synthesized trigger the way
-      // InpTesterAutoTrade's EXECUTE_ORDER stream does -- it is a standing
-      // watcher that drives itself off closed candles once armed. All the
-      // tester has to do is arm it once, with the same payload the bridge
-      // would have delivered, so the real HandleDeployStrategyTrend ->
-      // StrategyTrendUpdate path is what gets measured.
-      //
-      // This exists because a trend follower CANNOT be evaluated from a
-      // handful of trades: its edge is a small number of large winners
-      // inside a long tail of small losses, so a sample that doesn't span
-      // multiple trend episodes will misrepresent it in either direction.
-      // Being able to run it over years of history before it sees real
-      // money is the difference between a tested strategy and a guess.
-      if(InpTesterArmTrend)
-      {
-         string testerPayload = StringFormat(
-            "{\"deployId\":\"tester-trend\",\"symbol\":\"%s\",\"totalRiskPercent\":%s,\"trailingStop\":%s}",
-            JsonEscape(_Symbol), DoubleToString(InpTesterTrendRiskPercent, 2),
-            InpTesterTrendTrailingStop ? "true" : "false");
-         HandleDeployStrategyTrend(testerPayload);
-      }
    }
    else if(ConnectBridge())
    {
@@ -1157,17 +1130,6 @@ void OnTick()
       // Cheap when nothing is deployed.
       StrategyZVwapUpdate();
 
-      // Strategy Envelopes: evaluates the MA-envelope fade entry/time-exit
-      // signals once per closed candle for every armed deploy (see
-      // StrategyEnvelopes.mqh). Cheap when nothing is deployed.
-      StrategyEnvelopesUpdate();
-
-      // Strategy Trend: evaluates the Donchian breakout entry, the pyramid
-      // add, and the opposite-channel exit once per closed candle for every
-      // armed deploy (see StrategyTrend.mqh). This is the only entry-taking
-      // strategy here that WANTS the trending regime the others stand down
-      // for. Cheap when nothing is deployed.
-      StrategyTrendUpdate();
 
       if(IsTesterMode() && InpTesterAutoTrade)
          TesterDriverOnTick();
@@ -1220,11 +1182,6 @@ void OnTick()
    // reasoning: a loss limit noticed a timer tick late is a loss limit
    // that let one more scalp through.
    ProfitCycleFastUpdate();
-   // Averaging Ladder (Martingale/DCA) average-price take-profit check, same
-   // tick-rate reasoning: a one-shot manual deploy needs its exit checked as
-   // promptly as an autonomous one. Settlement/retry stays in OnTimer
-   // (LadderCloseSweepUpdate), same split as GridProfitFastUpdate/GridProfitUpdate.
-   LadderFastUpdate();
 
    if(IsTesterMode())
       return; // no live bridge to push a quote to -- see this file's header comment
@@ -1274,7 +1231,6 @@ void OnTimer()
       GridProfitUpdate();           // per-grid Scalp Grid profit cycle: target, give-back lock, recycle (StrategyXGrid.mqh)
       RescueHedgeUpdate();          // Rescue Hedge settlement: fill timeouts, flatten retries, terminal resync (RescueHedge.mqh)
       ProfitCycleUpdate();          // Profit Cycle: notices a target that vanished on a symbol OnTick never fires for (ProfitCycle.mqh)
-      LadderCloseSweepUpdate();     // Averaging Ladder (Martingale/DCA) closing-phase retry-until-empty + timeout (StrategyAveragingLadder.mqh)
 
       // Periodic grid-state snapshot (StrategyXGrid.mqh) -- safety net for an
       // unclean crash between now and the next OnDeinit save; skipped
@@ -1738,33 +1694,15 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
       return;
    }
 
-   if(IsTrendMagic(magic))
-   {
-      HandleTrendDealTransaction(magic, trans.deal);
+   // A leg a retired strategy (Martingale/DCA ladder, Envelopes, Trend) left
+   // open: nothing manages it any more, and letting it fall through to the
+   // tranche decode below would misread it as a tranche group.
+   if(IsRetiredStrategyMagic(magic))
       return;
-   }
-
-   if(IsEnvelopesMagic(magic))
-   {
-      HandleEnvelopesDealTransaction(magic, trans.deal);
-      return;
-   }
 
    if(IsZVwapMagic(magic))
    {
       HandleZVwapDealTransaction(magic, trans.deal);
-      return;
-   }
-
-   if(IsDcaMagic(magic))
-   {
-      HandleLadderDealTransaction(magic, trans.deal, false);
-      return;
-   }
-
-   if(IsMartingaleMagic(magic))
-   {
-      HandleLadderDealTransaction(magic, trans.deal, true);
       return;
    }
 
@@ -2181,46 +2119,6 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleDeployStrategyZVwap(payload);
-   }
-   else if(type == "DEPLOY_STRATEGY_ENVELOPES")
-   {
-      string payload;
-      if(!JsonExtractObject(line, "payload", payload))
-      {
-         Print("BridgeEA: DEPLOY_STRATEGY_ENVELOPES missing payload object: ", line);
-         return;
-      }
-      HandleDeployStrategyEnvelopes(payload);
-   }
-   else if(type == "DEPLOY_STRATEGY_TREND")
-   {
-      string payload;
-      if(!JsonExtractObject(line, "payload", payload))
-      {
-         Print("BridgeEA: DEPLOY_STRATEGY_TREND missing payload object: ", line);
-         return;
-      }
-      HandleDeployStrategyTrend(payload);
-   }
-   else if(type == "DEPLOY_STRATEGY_MARTINGALE")
-   {
-      string payload;
-      if(!JsonExtractObject(line, "payload", payload))
-      {
-         Print("BridgeEA: DEPLOY_STRATEGY_MARTINGALE missing payload object: ", line);
-         return;
-      }
-      HandleDeployStrategyMartingale(payload);
-   }
-   else if(type == "DEPLOY_STRATEGY_DCA")
-   {
-      string payload;
-      if(!JsonExtractObject(line, "payload", payload))
-      {
-         Print("BridgeEA: DEPLOY_STRATEGY_DCA missing payload object: ", line);
-         return;
-      }
-      HandleDeployStrategyDca(payload);
    }
    else if(type == "CANCEL_PENDINGS")
    {
@@ -3004,8 +2902,7 @@ int LockAllWinningLegsToBreakeven(int &outOfScope, string symbolFilter = "")
       // RATCHET -- never loosen. A leg can already be carrying a TIGHTER
       // stop than its own breakeven: the Chandelier trail moves the C-Runner
       // (and any deploy armed with trailingStop) toward price every
-      // InpChandelierCheckSec, Strategy Trend re-anchors its pyramid stops,
-      // and a trader may have dragged a stop by hand. Writing breakeven
+      // InpChandelierCheckSec, and a trader may have dragged a stop by hand. Writing breakeven
       // unconditionally here WIDENED such a stop back out to breakeven --
       // and because GlobalBreakevenManager::Update re-runs this sweep on
       // every timer pass while the basket is above its threshold, it did so
@@ -3421,8 +3318,8 @@ double CalculateLotSize(string symbol, double riskPercent, double slDistancePric
 //| input's own comment and docs/DRAWDOWN_AND_LOTCAP_PLAN.md).         |
 //|                                                                    |
 //| OpenTrancheGroup already special-cased 0, but every strategy module |
-//| (Strategy X Grid, Trend, Z VWAP, Envelopes, the Martingale/DCA     |
-//| ladder, MODIFY_GRID's leg resize) did a bare MathMin(lots,          |
+//| (Strategy X Grid, Z VWAP, MODIFY_GRID's leg resize, and the since- |
+//| retired strategies) did a bare MathMin(lots,                        |
 //| InpMaxLotCap) -- so setting the cap to its documented "unlimited"  |
 //| value silently zeroed every one of their lot sizes, and each        |
 //| strategy then logged "below broker minimum" and never traded again. |
@@ -3471,7 +3368,7 @@ double NormalizeVolume(string symbol, double vol)
 //| Deliberately its own function rather than a change to              |
 //| NormalizeVolume: that one is shared by ~15 call sites across every  |
 //| strategy module (position closes, Rescue Hedge, Strategy X Grid,   |
-//| Z-VWAP, Envelopes, Trend, Profit Cycle) that this plan does not     |
+//| Z-VWAP, Profit Cycle) that this plan does not                      |
 //| touch and whose single-order truncation behaviour is unchanged.    |
 //| This is scoped to OpenTrancheGroup's EXECUTE_ORDER tranche legs     |
 //| only -- the one path InpMaxLotCap's 5.0 -> 30.0/unlimited change    |
@@ -3679,7 +3576,7 @@ void ParseMagic(long magic, int &groupId, int &trancheIdx)
    trancheIdx = (int)(rel % 10);
 }
 
-// Bounded on BOTH sides. The band table (see StrategyEnvelopes.mqh's header)
+// Bounded on BOTH sides. The band table (see MagicBands.mqh)
 // ends at the kill-switch hedge magic, InpMagicBase +
 // InpKillSwitchHedgeMagicOffset, and nothing this EA opens ever carries a
 // magic above it. This test used to be open-ended (`magic >= InpMagicBase`),
@@ -3738,7 +3635,7 @@ string BasketScopeName()
 }
 
 // True only for a tranche-group magic (EXECUTE_ORDER's A/B/C legs), never
-// for grid/Z-VWAP/Envelopes/Trend/Profit-Cycle/Rescue/kill-switch bands --
+// for grid/Z-VWAP/retired/Profit-Cycle/Rescue/kill-switch bands --
 // mirrors IsGridMagic's own rel-offset pattern (StrategyXGrid.mqh). Used by
 // RescueHedge.mqh's InpRescueAdoptOwnTranche carve-out to allow adopting an
 // app-opened tranche leg without loosening IsOurMagic's blanket refusal for
@@ -3807,19 +3704,10 @@ string ResolveOrderIdForMagic(long magic, string &label)
       label = "Rescue";
       return (ri >= 0) ? g_rescues[ri].rescueId : "";
    }
-   if(IsTrendMagic(magic))
+   if(IsRetiredStrategyMagic(magic))
    {
-      int trIdx = ParseTrendDeployIdx(magic);
-      int ti = FindTrendDeployByIdx(trIdx);
-      label = "TREND";
-      return (ti >= 0) ? g_trendDeploys[ti].deployId : "";
-   }
-   if(IsEnvelopesMagic(magic))
-   {
-      int envIdx = ParseEnvelopesDeployIdx(magic);
-      int ei = FindEnvelopesDeployByIdx(envIdx);
-      label = "ENVELOPES";
-      return (ei >= 0) ? g_envelopesDeploys[ei].deployId : "";
+      label = "Retired";
+      return "";
    }
    if(IsZVwapMagic(magic))
    {
@@ -3835,22 +3723,6 @@ string ResolveOrderIdForMagic(long magic, string &label)
       int gi = FindGridDeploy(gridId);
       label = StringFormat("Grid-L%d", level);
       return (gi >= 0) ? g_gridDeploys[gi].deployId : "";
-   }
-   if(IsMartingaleMagic(magic))
-   {
-      int ladderId, level;
-      ParseLadderMagic(magic, true, ladderId, level);
-      int li = FindLadderDeployById(ladderId, true);
-      label = StringFormat("Martingale-L%d", level);
-      return (li >= 0) ? g_ladderDeploys[li].deployId : "";
-   }
-   if(IsDcaMagic(magic))
-   {
-      int ladderId, level;
-      ParseLadderMagic(magic, false, ladderId, level);
-      int li = FindLadderDeployById(ladderId, false);
-      label = StringFormat("DCA-L%d", level);
-      return (li >= 0) ? g_ladderDeploys[li].deployId : "";
    }
    int groupId, trancheIdx;
    ParseMagic(magic, groupId, trancheIdx);
@@ -4448,8 +4320,8 @@ void SendBasketStatus()
       // (RescueCheckAdoptable's own eligibility test, mirrored here rather
       // than re-derived differently) -- those are the only positions the
       // Rescue button is offered on, and there is no reason to spend the
-      // ATR read on ones that can never be adopted (grid/Z-VWAP/Envelopes/
-      // Trend/Profit-Cycle legs stay excluded regardless of the flag).
+      // ATR read on ones that can never be adopted (grid/Z-VWAP/retired-band/
+      // Profit-Cycle legs stay excluded regardless of the flag).
       // Omitted (not zeroed) when ineligible so the app can tell "not
       // applicable" from a real number -- the same reason `sl` is a real
       // value rather than a flag.

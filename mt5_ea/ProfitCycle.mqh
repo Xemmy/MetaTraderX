@@ -61,8 +61,8 @@
 //
 // Magic band: InpMagicBase + InpProfitCycleMagicOffset + slotIdx, one
 // magic per CYCLE SLOT (a slot's scalps are told apart by ticket). The
-// band sits between Envelopes and Rescue -- see StrategyEnvelopes.mqh's
-// band table, which is the canonical listing and was updated with it.
+// band sits between the retired Envelopes/Trend band and Rescue -- see
+// MagicBands.mqh's band table, which is the canonical listing.
 //
 // Relies on helpers defined in BridgeEA.mq5 / BasketManager.mqh:
 // IsOurMagic, IsHedgingAccount, AccountMarginModeName, NormalizeVolume,
@@ -76,7 +76,7 @@
 #define PROFIT_CYCLE_MQH
 
 input group "=== Profit Cycle (Scalp & Shave) ==="
-input int    InpProfitCycleMagicOffset    = 1500000; // offset added to InpMagicBase; must stay above InpTrendMagicOffset and below InpRescueMagicOffset (see StrategyEnvelopes.mqh's band table)
+input int    InpProfitCycleMagicOffset    = 1500000; // offset added to InpMagicBase; must stay above MTX_RETIRED_ENVELOPES_MAGIC_OFFSET + 100000 and below InpRescueMagicOffset (see MagicBands.mqh's band table)
 input double InpProfitCycleReinvestRatio  = 0.80;    // fraction of each scalp's realized profit spent shaving the loser; the rest is kept as equity buffer
 input double InpProfitCycleAdxMax         = 25.0;    // block NEW scalp entries when ADX(M5,14) is above this -- range-scalping cannot work in a trend
 input double InpProfitCycleAtrGridMult    = 1.5;     // scalp ladder spacing as a multiple of ATR(M5,14)
