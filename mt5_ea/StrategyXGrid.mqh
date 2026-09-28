@@ -292,8 +292,8 @@
 // PipsToPoints, PipSize, RecordPendingEntrySubmit,
 // TakePendingEntryLatency, TakePendingCloseLatency, EALog (InpProductionMode-
 // gated diagnostic logging), and g_AutoStrategyActive (Dashboard
-// Auto-Strategy toggle -- StaggeredQueueUpdate is only called while it's
-// true, see BridgeEA.mq5's OnTick). MQL5 resolves calls
+// Auto-Strategy toggle -- gates DormantGridUpdate; StaggeredQueueUpdate runs
+// ungated, see BridgeEA.mq5's OnTick). MQL5 resolves calls
 // across the whole compiled module, so declaration order between this file
 // and BridgeEA.mq5 does not matter.
 //
@@ -1009,8 +1009,8 @@ bool SubmitStaggerSlice(int qi)
 }
 
 //+------------------------------------------------------------------+
-//| Staggered queue sweep, called every OnTick (gated behind           |
-//| g_AutoStrategyActive by BridgeEA.mq5). Fires the next due slice of  |
+//| Staggered queue sweep, called every OnTick (NOT gated by           |
+//| g_AutoStrategyActive -- see BridgeEA.mq5's OnTick). Fires the next due slice of  |
 //| every active queue after re-verifying Safety Guard 1 (market regime |
 //| still valid) and Safety Guard 2 (price hasn't slipped past          |
 //| InpStaggerMaxSlippagePips from Slice #1's price) -- see this file's |

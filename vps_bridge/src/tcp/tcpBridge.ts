@@ -129,10 +129,11 @@ export class TcpBridgeServer {
   }
 
   /**
-   * Trade Copier broadcast mode: dispatch the same payload to every
-   * authenticated terminal simultaneously. Each EA recalculates its own
-   * lot size from its own local account balance, so this is safe across
-   * accounts of differing sizes.
+   * Dispatches the same payload to every authenticated terminal
+   * simultaneously. Nothing here rescales the payload per account:
+   * EXECUTE_ORDER.volume is a literal lot size on every EA, so only
+   * risk-percent payloads (the strategy deploys) land at a size appropriate
+   * to each account.
    */
   broadcastToAll(message: unknown): number {
     let sent = 0;

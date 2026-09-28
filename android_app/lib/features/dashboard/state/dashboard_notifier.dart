@@ -896,9 +896,10 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// Signs and sends an EXECUTE_ORDER envelope. `broadcast: true` (Trade
   /// Copier mode, gated by the Settings tab's enableTradeCopierBroadcast
   /// flag) fans this order out to every connected MT5 terminal instead of
-  /// routing it to the currently selected account -- each EA recalculates
-  /// its own lot size from its own local balance, so this is safe across
-  /// accounts of differing sizes. Returns the generated orderId so the
+  /// routing it to the currently selected account. `volume` is a LITERAL
+  /// lot size on every EA (BridgeEA.mq5's HandleExecuteOrder never rescales
+  /// it), so a broadcast lands the same lots on every account whatever its
+  /// size. Returns the generated orderId so the
   /// caller can correlate it against later ACK/ERROR/TRADE_UPDATE
   /// messages, or null if there is no live connection.
   String? submitOrder({

@@ -182,7 +182,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "2.20"
+#property version   "2.21"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "StrategyXGrid.mqh"
@@ -710,10 +710,11 @@ void DisarmTrailingForDeploy(const string &deployId)
 
 //--- Dashboard Auto-Strategy toggle -------------------------------------------
 // Gates every autonomous entry-triggering call in OnTick (Distance-Aware Grid
-// Deployment Guard activation, Strategy Z VWAP signal evaluation, the
-// Staggered/TWAP Execution Engine's slice queue, and the Strategy Tester
-// harness's synthesized orders) -- see OnTick below and
-// StrategyXGrid.mqh's ClearStaggeredQueues. Does NOT gate manually-triggered
+// Deployment Guard activation, Strategy Z VWAP signal evaluation, and the
+// Strategy Tester harness's synthesized orders) -- see OnTick below.
+// Switching it off also cancels any in-flight Staggered/TWAP slice queue
+// (StrategyXGrid.mqh's ClearStaggeredQueues), though the queue itself runs
+// ungated. Does NOT gate manually-triggered
 // commands (EXECUTE_ORDER, DEPLOY_STRATEGY_X, DEPLOY_STRATEGY_Z_VWAP arriving
 // from the bridge) -- those are explicit trader actions, not autonomous entry
 // logic.
@@ -1139,9 +1140,8 @@ void OnTick()
 
    // Dashboard Auto-Strategy toggle: every autonomous entry-triggering call
    // below is gated behind it -- while off, dormant grids stay dormant,
-   // Strategy Z VWAP stops evaluating new entries, the Staggered/TWAP
-   // queue stops firing slices, and the tester harness stops synthesizing
-   // orders. Manually-triggered commands (EXECUTE_ORDER, DEPLOY_STRATEGY_X,
+   // Strategy Z VWAP stops evaluating new entries, and the tester harness
+   // stops synthesizing orders. Manually-triggered commands (EXECUTE_ORDER, DEPLOY_STRATEGY_X,
    // DEPLOY_STRATEGY_Z_VWAP) are unaffected -- they're handled from
    // HandleIncomingMessage, not from here.
    if(g_AutoStrategyActive)
@@ -1169,14 +1169,22 @@ void OnTick()
       // for. Cheap when nothing is deployed.
       StrategyTrendUpdate();
 
-      // Staggered / TWAP Execution Engine: drips out any queued market
-      // slices due this tick (see StrategyXGrid.mqh's StaggeredQueueUpdate).
-      // Cheap when no queue is active.
-      StaggeredQueueUpdate();
-
       if(IsTesterMode() && InpTesterAutoTrade)
          TesterDriverOnTick();
    }
+
+   // Staggered / TWAP Execution Engine: drips out any queued market slices
+   // due this tick (see StrategyXGrid.mqh's StaggeredQueueUpdate). Cheap when
+   // no queue is active.
+   //
+   // Deliberately OUTSIDE the g_AutoStrategyActive block above. A queue only
+   // exists because the trader deployed a grid by hand, so its slices are
+   // the rest of an explicit order, not an autonomous entry -- gating them
+   // left an at-market grid leg filled at 1 of InpSliceCount slices whenever
+   // Auto-Strategy was off (its default). Switching Auto-Strategy off still
+   // cancels every in-flight queue (HandleSetAutoStrategy ->
+   // ClearStaggeredQueues), so the emergency-stop behaviour is unchanged.
+   StaggeredQueueUpdate();
 
    // MODIFY_GRID leg resizes: re-places any leg whose cancellation the
    // server has now confirmed (see StrategyXGrid.mqh's GridResizeQueueUpdate).

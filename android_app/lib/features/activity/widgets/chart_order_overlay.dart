@@ -357,6 +357,14 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
     setState(() => _submitError = null);
 
     final breakdown = _marketBreakdown(market, draft, ref.read(dashboardProvider).balance, ref.read(dashboardProvider).symbolInfo);
+    // EXECUTE_ORDER.volume is a literal lot size on the EA side. Without a
+    // sized breakdown there is no lot figure to send -- refuse rather than
+    // fall back to anything else (this used to send the risk PERCENT as the
+    // volume, so a 1% draft went out as 1.00 lot).
+    if (breakdown == null || breakdown.lotSize <= 0) {
+      setState(() => _submitError = 'Cannot size this order yet -- waiting for balance and symbol info.');
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -368,11 +376,10 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
             Text('${draft.side.wireValue} ${widget.symbol}'),
             Text('Stop loss: ${draft.stopLoss!.toStringAsFixed(market.digits)}'),
             Text('Take profit: ${draft.takeProfit == null ? '--' : draft.takeProfit!.toStringAsFixed(market.digits)}'),
-            if (breakdown != null)
-              Text(
-                'Lot size: ${breakdown.lotSize.toStringAsFixed(2)} '
-                '(~${formatMoney(breakdown.cashAtRisk, ref.read(dashboardProvider).currency)} at risk)',
-              ),
+            Text(
+              'Lot size: ${breakdown.lotSize.toStringAsFixed(2)} '
+              '(~${formatMoney(breakdown.cashAtRisk, ref.read(dashboardProvider).currency)} at risk)',
+            ),
           ],
         ),
         actions: [
@@ -387,7 +394,7 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
     final orderId = notifier.submitOrder(
       symbol: widget.symbol,
       side: draft.side,
-      volume: draft.riskPercent,
+      volume: breakdown.lotSize,
       stopLoss: draft.stopLoss!,
       takeProfit: draft.takeProfit,
       broadcast: draft.broadcast,

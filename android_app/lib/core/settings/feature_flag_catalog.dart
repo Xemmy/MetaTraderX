@@ -125,17 +125,15 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
     infoExplanation:
         'Off, an order goes only to the account currently selected at the top of the screen.\n\n'
         'On, the Execution ticket gains a "Broadcast to all accounts" switch. With that switch '
-        'set, one order is fanned out to every connected MT5 terminal at once. Each EA '
-        'recalculates the lot size from its OWN account balance, so the same command lands at a '
-        'size appropriate to each account rather than copying a lot figure that would be reckless '
-        'on the smaller ones.\n\n'
+        'set, one order is fanned out to every connected MT5 terminal at once. A manual order '
+        'lands at the SAME lot size on every account; grid and VWAP deploys are sized from each '
+        "account's own balance.\n\n"
         'This setting only reveals the switch. Nothing broadcasts until you also turn the switch '
         'on for a given order.',
-    infoExample: 'Risk 1%, three accounts connected:\n'
-        '  10,000 balance -> 0.10 lots\n'
-        '   5,000 balance -> 0.05 lots\n'
-        '   2,000 balance -> 0.02 lots\n'
-        'One tap, three correctly-sized orders.',
+    infoExample: 'Grid at 1% risk, three accounts connected:\n'
+        '  10,000 balance -> 100 at risk\n'
+        '   5,000 balance ->  50 at risk\n'
+        '   2,000 balance ->  20 at risk',
   ),
 
   // ---- Positions ----
