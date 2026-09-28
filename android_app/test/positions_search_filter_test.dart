@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:android_app/core/layout/block_layout.dart';
 import 'package:android_app/core/models/bridge_inbound_message.dart';
 import 'package:android_app/core/models/message_type.dart';
 import 'package:android_app/core/network/connection_status.dart';
 import 'package:android_app/core/network/websocket_service.dart';
 import 'package:android_app/features/dashboard/providers/dashboard_providers.dart';
+import 'package:android_app/features/positions/positions_blocks.dart';
 import 'package:android_app/features/positions/screens/positions_tab.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -304,6 +307,32 @@ void main() {
   // collapse independently -- see positions_tab.dart's `PanelToggleHeader`
   // row. Both start collapsed, and opening one must not disturb the other.
   group('Emergency / Basket Control headers', () {
+    // Both are opt-in blocks (not among the Positions essentials), added the
+    // way a trader would -- through a saved layout.
+    setUp(() {
+      final layout = BlockLayout.defaults(kPositionsScreen.specs);
+      SharedPreferences.setMockInitialValues({
+        'ui_layout_positions_v1': jsonEncode(
+          BlockLayout([
+            for (final e in layout.entries)
+              e.id == PositionsBlocks.emergency || e.id == PositionsBlocks.basket ? e.copyWith(visible: true) : e,
+          ]).toJson(),
+        ),
+      });
+    });
+
+    testWidgets('are not on the Positions screen out of the box', (tester) async {
+      SharedPreferences.setMockInitialValues(const {});
+      await pump(tester);
+      expect(find.text('Emergency'), findsNothing);
+      expect(find.text('Basket'), findsNothing);
+    });
+
+    testWidgets('added, they share one row as half-width tiles', (tester) async {
+      await pump(tester);
+      expect(tester.getTopLeft(find.text('Emergency')).dy, tester.getTopLeft(find.text('Basket')).dy);
+    });
+
     testWidgets('both start collapsed, with their bodies hidden', (
       tester,
     ) async {

@@ -3,6 +3,7 @@ import 'package:android_app/core/layout/block_layout_providers.dart';
 import 'package:android_app/features/dashboard/dashboard_blocks.dart';
 import 'package:android_app/widgets/blocks/block_renderer.dart';
 import 'package:android_app/widgets/blocks/edit_layout_sheet.dart';
+import 'package:android_app/features/positions/positions_blocks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -240,5 +241,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('Customize Dashboard'), findsOneWidget);
+  });
+
+  testWidgets('the Positions Customize sheet fits a 360px phone', (tester) async {
+    SharedPreferences.setMockInitialValues(const {});
+    await tester.binding.setSurfaceSize(const Size(360, 780));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => showEditLayoutSheet(context, kPositionsScreen),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Customize Positions'), findsOneWidget);
   });
 }

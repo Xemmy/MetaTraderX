@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/layout/block_layout.dart';
+import '../../../core/layout/block_layout_providers.dart';
 import '../../../core/models/alert_rule.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/execute_order.dart';
@@ -15,15 +17,19 @@ import '../../../core/utils/price_format.dart';
 import '../../../core/utils/symbol_breakeven_calculator.dart';
 import '../../activity/widgets/alerts_panel.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
+import '../../dashboard/state/dashboard_notifier.dart';
 import '../../dashboard/state/dashboard_state.dart';
 import '../../dashboard/widgets/emergency_actions_panel.dart';
 import '../../dashboard/widgets/emergency_panel.dart';
 import '../../main/state/selected_tab_provider.dart';
+import '../../../widgets/blocks/block_renderer.dart';
 import '../../../widgets/panel_toggle_header.dart';
+import '../positions_blocks.dart';
 import '../widgets/blocked_action_card.dart';
 import '../widgets/exposure_strip.dart';
 import '../widgets/pair_averages_section.dart';
 import '../widgets/position_group_card.dart';
+import '../widgets/positions_summary_tile.dart';
 import '../widgets/sheets/edit_sheet_row.dart';
 import '../widgets/sheets/modify_sl_tp_sheet.dart';
 import '../widgets/sheets/scale_in_sheet.dart';
@@ -65,9 +71,7 @@ Future<void> _editSideSlTp(
   String symbol,
   OrderSide side,
 ) async {
-  final legs = positions
-      .where((p) => p.symbol == symbol && p.direction == side)
-      .toList();
+  final legs = positions.where((p) => p.symbol == symbol && p.direction == side).toList();
   if (legs.isEmpty) return;
   final sideLabel = side == OrderSide.buy ? 'BUY' : 'SELL';
 
@@ -76,21 +80,14 @@ Future<void> _editSideSlTp(
     isScrollControlled: true,
     builder: (sheetContext) => Consumer(
       builder: (_, innerRef, __) => ModifySlTpSheet(
-        title:
-            '$symbol · $sideLabel · ${legs.length} position${legs.length == 1 ? '' : 's'}',
-        subtitle:
-            'Applies to every $sideLabel on $symbol, leaving the other side alone.',
+        title: '$symbol · $sideLabel · ${legs.length} position${legs.length == 1 ? '' : 's'}',
+        subtitle: 'Applies to every $sideLabel on $symbol, leaving the other side alone.',
         showPipsFields: innerRef.watch(featureFlagsProvider).showPipsFields,
         infoRows: [
-          EditSheetRow(
-            label: 'Average entry',
-            value: formatQuoteDistance(weightedAverageEntry(legs) ?? 0),
-          ),
+          EditSheetRow(label: 'Average entry', value: formatQuoteDistance(weightedAverageEntry(legs) ?? 0)),
           EditSheetRow(
             label: 'Total volume',
-            value: legs
-                .fold<double>(0, (sum, p) => sum + (p.volume ?? 0))
-                .toStringAsFixed(2),
+            value: legs.fold<double>(0, (sum, p) => sum + (p.volume ?? 0)).toStringAsFixed(2),
           ),
         ],
       ),
@@ -129,9 +126,7 @@ Future<void> _editTpLadder(
   OrderSide side,
   TpLadderStatus? currentStatus,
 ) async {
-  final legs = positions
-      .where((p) => p.symbol == symbol && p.direction == side)
-      .toList();
+  final legs = positions.where((p) => p.symbol == symbol && p.direction == side).toList();
   if (legs.isEmpty) return;
   final sideLabel = side == OrderSide.buy ? 'BUY' : 'SELL';
   final unfired = (currentStatus?.levels ?? const [])
@@ -149,15 +144,10 @@ Future<void> _editTpLadder(
         showPipsFields: innerRef.watch(featureFlagsProvider).showPipsFields,
         initialLevels: unfired,
         infoRows: [
-          EditSheetRow(
-            label: 'Average entry',
-            value: formatQuoteDistance(weightedAverageEntry(legs) ?? 0),
-          ),
+          EditSheetRow(label: 'Average entry', value: formatQuoteDistance(weightedAverageEntry(legs) ?? 0)),
           EditSheetRow(
             label: 'Total volume',
-            value: legs
-                .fold<double>(0, (sum, p) => sum + (p.volume ?? 0))
-                .toStringAsFixed(2),
+            value: legs.fold<double>(0, (sum, p) => sum + (p.volume ?? 0)).toStringAsFixed(2),
           ),
         ],
       ),
@@ -168,12 +158,7 @@ Future<void> _editTpLadder(
   ref
       .read(dashboardProvider.notifier)
       .setTpLadder(
-        TpLadderPayload(
-          ticket: legs.first.ticket,
-          direction: side,
-          mode: result.mode,
-          levels: result.levels,
-        ),
+        TpLadderPayload(ticket: legs.first.ticket, direction: side, mode: result.mode, levels: result.levels),
       );
 }
 
@@ -256,11 +241,7 @@ Future<void> _openCloseAtProfitSheet(
 }
 
 /// The Lock SL @ BE equivalent of [_openCloseAtProfitSheet].
-Future<void> _openLockSlBeSheet(
-  BuildContext context,
-  String symbol, {
-  required bool commandable,
-}) {
+Future<void> _openLockSlBeSheet(BuildContext context, String symbol, {required bool commandable}) {
   return showBreakevenControlSheet(
     context,
     title: 'Move $symbol SL to breakeven',
@@ -274,11 +255,8 @@ Future<void> _openLockSlBeSheet(
           outOfScope: !commandable,
           status: state.basketStatus?.symbolBreakevenLockFor(symbol),
           intendedArmed: state.symbolBreakevenLockIntent.contains(symbol),
-          onSetArmed: (armed, {thresholdMoney}) => notifier.setSymbolBreakevenLock(
-            symbol: symbol,
-            enabled: armed,
-            thresholdMoney: thresholdMoney,
-          ),
+          onSetArmed: (armed, {thresholdMoney}) =>
+              notifier.setSymbolBreakevenLock(symbol: symbol, enabled: armed, thresholdMoney: thresholdMoney),
         );
       },
     ),
@@ -342,16 +320,12 @@ bool _matchesSearch(
   final q = query.toLowerCase();
   if (groupKey != null && groupKey.toLowerCase().contains(q)) return true;
   for (final p in positions) {
-    if (p.symbol.toLowerCase().contains(q) ||
-        p.ticket.toString().contains(q) ||
-        p.tranche.toLowerCase().contains(q)) {
+    if (p.symbol.toLowerCase().contains(q) || p.ticket.toString().contains(q) || p.tranche.toLowerCase().contains(q)) {
       return true;
     }
   }
   for (final o in pendingOrders) {
-    if (o.symbol.toLowerCase().contains(q) ||
-        o.ticket.toString().contains(q) ||
-        o.tranche.toLowerCase().contains(q)) {
+    if (o.symbol.toLowerCase().contains(q) || o.ticket.toString().contains(q) || o.tranche.toLowerCase().contains(q)) {
       return true;
     }
   }
@@ -405,7 +379,9 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
 
   /// Hand-opened positions are grouped by symbol + side, and a group of two
   /// or more starts collapsed to one line -- 54 hand-opened legs used to be
-  /// 54 full cards to scroll past. Keys are [_unmanagedBucketKey].
+  /// 54 full cards to scroll past. Holds the buckets the trader has toggled
+  /// AWAY from their default (collapsed at size M, open at size L). Keys are
+  /// [_unmanagedBucketKey].
   final Set<String> _expandedUnmanaged = <String>{};
 
   @override
@@ -419,17 +395,20 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
     final state = ref.watch(dashboardProvider);
     final notifier = ref.read(dashboardProvider.notifier);
     final flags = ref.watch(featureFlagsProvider);
+    final layout = ref.watch(blockLayoutProvider(kPositionsScreen));
+    // L on the positions list opens every grid card; L on the hand-opened
+    // list opens every symbol bucket. M keeps both collapsed to one line.
+    final positionsSize = layout.entryFor(PositionsBlocks.positions)?.size ?? BlockSize.medium;
+    final handOpenedSize = layout.entryFor(PositionsBlocks.handOpened)?.size ?? BlockSize.medium;
+    final bucketsOpenByDefault = handOpenedSize == BlockSize.large;
     final positions = state.basketStatus?.positions ?? const <BasketPosition>[];
-    final pendingOrders =
-        state.basketStatus?.pendingOrders ?? const <PendingOrder>[];
-    final connected =
-        state.connectionStatus == WebSocketConnectionStatus.connected;
+    final pendingOrders = state.basketStatus?.pendingOrders ?? const <PendingOrder>[];
+    final connected = state.connectionStatus == WebSocketConnectionStatus.connected;
 
     // What the EA will actually let a basket command touch right now. Every
     // confirmation dialog below is phrased from this, so none of them can
     // promise "every position" while the EA means something narrower.
-    final basketScope =
-        state.basketStatus?.basketScope ?? BasketCommandScope.eaOnly;
+    final basketScope = state.basketStatus?.basketScope ?? BasketCommandScope.eaOnly;
 
     // Positions and resting orders are grouped together under the same key,
     // so one grid is one card showing its complete state. That matters most
@@ -447,35 +426,19 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
     // not where the positions live.
     final managedPositions = positions.where((p) => p.isManaged).toList();
     final unmanagedPositions = positions.where((p) => !p.isManaged).toList();
-    final combinedOverlapPositions = positionsWithBothManagedAndHandOpened(
-      managedPositions,
-      unmanagedPositions,
-    );
+    final combinedOverlapPositions = positionsWithBothManagedAndHandOpened(managedPositions, unmanagedPositions);
 
     final grouped = <String, List<BasketPosition>>{};
     for (final position in managedPositions) {
-      grouped
-          .putIfAbsent(
-            position.orderId.isEmpty ? position.symbol : position.orderId,
-            () => [],
-          )
-          .add(position);
+      grouped.putIfAbsent(position.orderId.isEmpty ? position.symbol : position.orderId, () => []).add(position);
     }
     final pendingGrouped = <String, List<PendingOrder>>{};
     for (final order in pendingOrders) {
-      pendingGrouped
-          .putIfAbsent(
-            order.orderId.isEmpty ? order.symbol : order.orderId,
-            () => [],
-          )
-          .add(order);
+      pendingGrouped.putIfAbsent(order.orderId.isEmpty ? order.symbol : order.orderId, () => []).add(order);
     }
     // Position groups first, in their existing order, then any group that
     // exists purely as resting orders.
-    final groupKeys = <String>[
-      ...grouped.keys,
-      ...pendingGrouped.keys.where((key) => !grouped.containsKey(key)),
-    ];
+    final groupKeys = <String>[...grouped.keys, ...pendingGrouped.keys.where((key) => !grouped.containsKey(key))];
 
     // Phase 7b: search narrows by symbol/ticket/tranche, the filter chips
     // narrow by open vs pending-only vs unmanaged. Both apply only to the
@@ -498,12 +461,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
         case _PositionsFilter.all:
           break;
       }
-      return _matchesSearch(
-        query,
-        positions: groupPositions,
-        pendingOrders: groupPending,
-        groupKey: key,
-      );
+      return _matchesSearch(query, positions: groupPositions, pendingOrders: groupPending, groupKey: key);
     }).toList();
     // The sliders icon's sort choice, applied after filtering so it never
     // changes which cards are visible -- only the order they render in.
@@ -514,12 +472,9 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
         return pnlB.compareTo(pnlA);
       });
     }
-    final filteredUnmanagedPositions =
-        _filter == _PositionsFilter.open || _filter == _PositionsFilter.pending
+    final filteredUnmanagedPositions = _filter == _PositionsFilter.open || _filter == _PositionsFilter.pending
         ? const <BasketPosition>[]
-        : unmanagedPositions
-              .where((p) => _matchesSearch(query, positions: [p]))
-              .toList();
+        : unmanagedPositions.where((p) => _matchesSearch(query, positions: [p])).toList();
 
     // Hand-opened positions, bucketed by symbol + side in first-seen order.
     final unmanagedBuckets = <String, List<BasketPosition>>{};
@@ -537,594 +492,541 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
         continue;
       }
       unmanagedItems.add(entry.key);
-      if (query.isNotEmpty || _expandedUnmanaged.contains(entry.key)) {
+      if (query.isNotEmpty || bucketsOpenByDefault != _expandedUnmanaged.contains(entry.key)) {
         unmanagedItems.addAll(entry.value);
       }
     }
     final pairCount = positions.map((p) => p.symbol).toSet().length;
-    final hasAverages =
-        managedPositions.isNotEmpty || unmanagedPositions.isNotEmpty;
+    final hasAverages = managedPositions.isNotEmpty || unmanagedPositions.isNotEmpty;
 
-    return SafeArea(
-      // CustomScrollView + slivers rather than one flat ListView: everything
-      // above the hand-opened cards is bounded by grid/order counts an
-      // account can only grow so large, but InpMaxUnmanagedReported alone can
-      // put hundreds of unmanaged cards on screen, and a plain ListView
-      // builds every child eagerly on every BASKET_STATUS tick (every
-      // second). Only that last section needs to be a SliverList.builder;
-      // the rest stays exactly as it was, just moved into one SliverList so
-      // it shares the same scroll position and physics as the lazy part.
-      child: CustomScrollView(
-        slivers: [
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(
-              12,
-              12,
-              12,
-              filteredUnmanagedPositions.isEmpty ? 12 : 0,
-            ),
-            sliver: SliverList(
-              delegate: SliverChildListDelegate([
-          // Total BUY / SELL / NET lots per symbol across every position --
-          // EA grids, hand-opened trades and rescue hedges together -- so a
-          // hedged book reads as hedged without adding up three panels.
-          ExposureStrip(
-            positions: positions,
-            currency: state.currency,
-            isHedged: (ticket) => state.rescueForTicket(ticket) != null,
-            onTapSymbol: (symbol) {
-              _searchController.text = symbol;
-              setState(() {
-                _query = symbol;
-                _searchExpanded = true;
-              });
-            },
+    // The search/filter bar narrows BOTH the positions list and the
+    // hand-opened list, so it sits above whichever of the two comes first on
+    // screen -- never inside only one of them, or hiding that one would
+    // leave a filter applied with no way to change it.
+    final visibleIds = [for (final e in layout.visibleEntries) e.id];
+    final positionsIdx = visibleIds.indexOf(PositionsBlocks.positions);
+    final handOpenedIdx = visibleIds.indexOf(PositionsBlocks.handOpened);
+    final filterBarOn = positionsIdx >= 0 && (handOpenedIdx < 0 || positionsIdx < handOpenedIdx)
+        ? PositionsBlocks.positions
+        : (handOpenedIdx >= 0 ? PositionsBlocks.handOpened : null);
+    final showFilterBar = positions.isNotEmpty || pendingOrders.isNotEmpty;
+
+    // Total BUY / SELL / NET lots per symbol across every position --
+    // EA grids, hand-opened trades and rescue hedges together -- so a
+    // hedged book reads as hedged without adding up three panels.
+    final exposureStrip = ExposureStrip(
+      positions: positions,
+      currency: state.currency,
+      isHedged: (ticket) => state.rescueForTicket(ticket) != null,
+      onTapSymbol: (symbol) {
+        _searchController.text = symbol;
+        setState(() {
+          _query = symbol;
+          _searchExpanded = true;
+        });
+      },
+    );
+
+    final alertWidgets = <Widget>[
+      // Pending & Blocked: parked grids and refused commands. Deliberately
+      // first -- a dormant grid has no positions and no pending orders, so
+      // it appears nowhere in the groups below and would otherwise be
+      // completely invisible.
+      for (final pending in state.pendingDeploys.values)
+        BlockedActionCard.forPending(
+          pending: pending,
+          onDismiss: () => notifier.dismissPendingDeploy(pending.deployId),
+          onTradeAnyway: connected ? () => notifier.activateDormantGrid(pending.deployId) : null,
+        ),
+      for (final blocked in state.blockedActions)
+        BlockedActionCard.forBlocked(
+          blocked: blocked,
+          onDismiss: () => notifier.dismissBlockedAction(blocked),
+          onTradeAnyway: connected ? () => notifier.retryWithOverride(blocked) : null,
+        ),
+    ];
+
+    final averagesWidgets = <Widget>[
+      // What each pair actually cost, across every fill. Sits above the
+      // per-deploy cards deliberately: a trader thinks in pairs, while
+      // the cards below are keyed by grid deploy, so two grids on XAUUSD
+      // would otherwise never show one XAUUSD average.
+      if (hasAverages) ...[
+        PanelToggleHeader(
+          accent: context.tokens.brand,
+          icon: Icons.functions,
+          title: 'Averages per pair',
+          collapsedHint: '$pairCount pair${pairCount == 1 ? '' : 's'} · entry, SL/TP, close at profit',
+          expanded: _averagesExpanded,
+          onTap: () => setState(() => _averagesExpanded = !_averagesExpanded),
+        ),
+        const SizedBox(height: 10),
+      ],
+      if (_averagesExpanded && managedPositions.isNotEmpty) ...[
+        PairAveragesSection(
+          currency: state.currency,
+          positions: managedPositions,
+          title: 'Average entry per pair — EA-managed',
+          enabled: connected,
+          onModifySide: (symbol, side) => _editSideSlTp(context, ref, managedPositions, symbol, side),
+          onModifyTpLadder: (symbol, side) => _editTpLadder(
+            context,
+            ref,
+            managedPositions,
+            symbol,
+            side,
+            state.basketStatus?.tpLadderFor(symbol, side),
           ),
-          // Pending & Blocked: parked grids and refused commands. Deliberately
-          // first -- a dormant grid has no positions and no pending orders, so
-          // it appears nowhere in the groups below and would otherwise be
-          // completely invisible.
-          for (final pending in state.pendingDeploys.values)
-            BlockedActionCard.forPending(
-              pending: pending,
-              onDismiss: () => notifier.dismissPendingDeploy(pending.deployId),
-              onTradeAnyway: connected
-                  ? () => notifier.activateDormantGrid(pending.deployId)
-                  : null,
-            ),
-          for (final blocked in state.blockedActions)
-            BlockedActionCard.forBlocked(
-              blocked: blocked,
-              onDismiss: () => notifier.dismissBlockedAction(blocked),
-              onTradeAnyway: connected
-                  ? () => notifier.retryWithOverride(blocked)
-                  : null,
-            ),
-          if (flags.showEmergencyNukeButtons) ...[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          tpLadderStatusFor: (symbol, side) => state.basketStatus?.tpLadderFor(symbol, side),
+          onSetSymbolBreakevenClose: (symbol, armed, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) =>
+              notifier.setSymbolBreakevenClose(
+                symbol: symbol,
+                enabled: armed,
+                targetProfitMoney: targetProfitMoney,
+                flatFloor: flatFloor,
+                spreadMult: spreadMult,
+                pctOfPrice: pctOfPrice,
+              ),
+          symbolBreakevenCloseStatus: (symbol) => state.basketStatus?.symbolBreakevenCloseFor(symbol),
+          symbolBreakevenIntent: state.symbolBreakevenIntent,
+          symbolBreakevenDefaults: state.eaConfig?.symbolBreakevenDefaults,
+          onSetSymbolBreakevenLock: (symbol, armed, {thresholdMoney}) =>
+              notifier.setSymbolBreakevenLock(symbol: symbol, enabled: armed, thresholdMoney: thresholdMoney),
+          symbolBreakevenLockStatus: (symbol) => state.basketStatus?.symbolBreakevenLockFor(symbol),
+          symbolBreakevenLockIntent: state.symbolBreakevenLockIntent,
+          symbolInfoForSymbol: state.symbolInfoForSymbol,
+          // A PRICE distance, matching what the EA's own
+          // ComputeSymbolCloseBuffer reads from live bid/ask -- not the
+          // broker's integer SYMBOL_SPREAD, which some crypto/CFD symbols
+          // leave stuck at 0. Falls back to spreadPoints x point when no
+          // tick is cached, and to null when neither is available, which
+          // makes the preview show no figure rather than a wrong one.
+          spreadForSymbol: (symbol) {
+            final tick = state.tickForSymbol(symbol);
+            if (tick != null && tick.ask > 0 && tick.bid > 0) {
+              return tick.ask - tick.bid;
+            }
+            final info = state.symbolInfoForSymbol(symbol);
+            if (info != null && info.point > 0 && info.spreadPoints > 0) {
+              return info.spreadPoints * info.point;
+            }
+            return null;
+          },
+          onQuickAddAlert: flags.showAlerts
+              ? (side) =>
+                    showAddAlertSheet(context, ref, initialSymbol: side.symbol, initialKind: AlertRuleKind.pnlThreshold)
+              : null,
+        ),
+        const SizedBox(height: 10),
+      ],
+      if (_averagesExpanded && unmanagedPositions.isNotEmpty) ...[
+        // Kept separate rather than pooled with the managed ones: their
+        // provenance is different information from whether a command can
+        // reach them (see the comment above `unmanagedPositions`), and
+        // totalFloatingPnl excludes them everywhere else too. SL/TP and
+        // breakeven-close controls DO appear here, same as on the
+        // per-ticket unmanaged cards below -- gated by symbolCommandable,
+        // not unconditionally omitted, since the EA's Basket Command
+        // Scope can be widened to cover hand-opened trades.
+        PairAveragesSection(
+          currency: state.currency,
+          positions: unmanagedPositions,
+          title: 'Average entry per pair — hand-opened',
+          enabled: connected,
+          onModifySide: (symbol, side) => _editSideSlTp(context, ref, unmanagedPositions, symbol, side),
+          onModifyTpLadder: (symbol, side) => _editTpLadder(
+            context,
+            ref,
+            unmanagedPositions,
+            symbol,
+            side,
+            state.basketStatus?.tpLadderFor(symbol, side),
+          ),
+          tpLadderStatusFor: (symbol, side) => state.basketStatus?.tpLadderFor(symbol, side),
+          onSetSymbolBreakevenClose: (symbol, armed, {targetProfitMoney, flatFloor, spreadMult, pctOfPrice}) =>
+              notifier.setSymbolBreakevenClose(
+                symbol: symbol,
+                enabled: armed,
+                targetProfitMoney: targetProfitMoney,
+                flatFloor: flatFloor,
+                spreadMult: spreadMult,
+                pctOfPrice: pctOfPrice,
+              ),
+          symbolBreakevenCloseStatus: (symbol) => state.basketStatus?.symbolBreakevenCloseFor(symbol),
+          symbolBreakevenIntent: state.symbolBreakevenIntent,
+          symbolBreakevenDefaults: state.eaConfig?.symbolBreakevenDefaults,
+          onSetSymbolBreakevenLock: (symbol, armed, {thresholdMoney}) =>
+              notifier.setSymbolBreakevenLock(symbol: symbol, enabled: armed, thresholdMoney: thresholdMoney),
+          symbolBreakevenLockStatus: (symbol) => state.basketStatus?.symbolBreakevenLockFor(symbol),
+          symbolBreakevenLockIntent: state.symbolBreakevenLockIntent,
+          symbolInfoForSymbol: state.symbolInfoForSymbol,
+          spreadForSymbol: (symbol) {
+            final tick = state.tickForSymbol(symbol);
+            if (tick != null && tick.ask > 0 && tick.bid > 0) {
+              return tick.ask - tick.bid;
+            }
+            final info = state.symbolInfoForSymbol(symbol);
+            if (info != null && info.point > 0 && info.spreadPoints > 0) {
+              return info.spreadPoints * info.point;
+            }
+            return null;
+          },
+          // At least one leg on the symbol must be commandable right now
+          // -- IsCommandableMagic in BasketManager.mqh -- or MODIFY_SL_TP
+          // and SET_SYMBOL_BREAKEVEN_CLOSE would arm/submit and then
+          // silently touch nothing.
+          symbolCommandable: (symbol) =>
+              unmanagedPositions.any((p) => p.symbol == symbol && (state.basketStatus?.canCommand(p) ?? false)),
+          onQuickAddAlert: flags.showAlerts
+              ? (side) =>
+                    showAddAlertSheet(context, ref, initialSymbol: side.symbol, initialKind: AlertRuleKind.pnlThreshold)
+              : null,
+        ),
+        const SizedBox(height: 10),
+      ],
+      if (_averagesExpanded && combinedOverlapPositions.isNotEmpty) ...[
+        // Only for pairs where a managed AND a hand-opened leg genuinely
+        // coexist (see positionsWithBothManagedAndHandOpened) -- read-only
+        // by design. Wiring the same action callbacks as the two sections
+        // above would let one command reach a mix of legs the EA's Basket
+        // Command Scope may only partially cover.
+        PairAveragesSection(
+          currency: state.currency,
+          positions: combinedOverlapPositions,
+          title: 'Average entry per pair — combined (matching sides only)',
+          enabled: connected,
+          symbolInfoForSymbol: state.symbolInfoForSymbol,
+          spreadForSymbol: (symbol) {
+            final tick = state.tickForSymbol(symbol);
+            if (tick != null && tick.ask > 0 && tick.bid > 0) {
+              return tick.ask - tick.bid;
+            }
+            final info = state.symbolInfoForSymbol(symbol);
+            if (info != null && info.point > 0 && info.spreadPoints > 0) {
+              return info.spreadPoints * info.point;
+            }
+            return null;
+          },
+        ),
+        const SizedBox(height: 10),
+      ],
+    ];
+
+    final positionsWidgets = <Widget>[
+      if (showFilterBar && filterBarOn == PositionsBlocks.positions) ...[
+        _buildFilterBar(context),
+        const SizedBox(height: 10),
+      ],
+      if (positions.isEmpty && pendingOrders.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 24),
+          child: Center(child: Text('No open positions or pending orders.')),
+        )
+      else if (filteredGroupKeys.isEmpty && filteredUnmanagedPositions.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 24),
+          child: Center(
+            child: Column(
               children: [
-                Expanded(
-                  child: PanelToggleHeader(
-                    accent: context.tokens.negative,
-                    icon: Icons.warning_amber_rounded,
-                    title: 'Emergency',
-                    collapsedHint: '5 actions',
-                    expanded: _emergencyExpanded,
-                    onTap: () => setState(
-                      () => _emergencyExpanded = !_emergencyExpanded,
-                    ),
-                  ),
+                Text(
+                  _query.isEmpty ? 'Nothing matches this filter.' : 'Nothing matches "$_query".',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                  textAlign: TextAlign.center,
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: PanelToggleHeader(
-                    accent: context.tokens.brand,
-                    icon: Icons.tune,
-                    title: 'Basket',
-                    collapsedHint: state.basketTargetEnabled
-                        ? 'Target armed +${state.basketTargetMoney?.toStringAsFixed(0) ?? '?'}'
-                        : '3 controls',
-                    expanded: _basketExpanded,
-                    onTap: () =>
-                        setState(() => _basketExpanded = !_basketExpanded),
-                  ),
-                ),
+                const SizedBox(height: 8),
+                TextButton(onPressed: _clearFilters, child: const Text('Clear search & filter')),
               ],
             ),
-            if (_emergencyExpanded) ...[
-              const SizedBox(height: 10),
-              EmergencyPanel(
-                expanded: true,
-                connected: connected,
-                lockoutActive: state.emergencyHalt != null,
-                basketScope: basketScope,
-                onCloseAll: notifier.closeAllPositions,
-                onNukeAll: notifier.nukeAll,
-                onReverseAll: notifier.reverseAllPositions,
-                onPanicBreakeven: notifier.panicBreakeven,
-                onResetSafetyLockout: notifier.resetSafetyLockout,
-                lastLockoutReset: state.lastLockoutReset,
-              ),
-            ],
-            if (_basketExpanded) ...[
-              const SizedBox(height: 10),
-              _accentPanel(
-                context,
-                accent: context.tokens.brand,
-                child: EmergencyActionsPanel(
-                  connected: connected,
-                  basketScope: basketScope,
-                  basketTargetEnabled: state.basketTargetEnabled,
-                  basketTargetMoney: state.basketTargetMoney,
-                  basketEquityTrailEnabled: state.basketEquityTrailEnabled,
-                  basketEquityTrailMoney: state.basketEquityTrailMoney,
-                  timeExitEnabled: state.timeExitEnabled,
-                  timeExitMaxMinutes: state.timeExitMaxMinutes,
-                  onCancelPendings: notifier.cancelPendings,
-                  onScaleOut: notifier.scaleOut,
-                  onSetBasketTarget: (enabled, targetMoney) =>
-                      notifier.setBasketTarget(
-                        enabled: enabled,
-                        targetMoney: targetMoney,
-                      ),
-                  onSetBasketEquityTrail: (enabled, trailMoney) =>
-                      notifier.setBasketEquityTrail(
-                        enabled: enabled,
-                        trailMoney: trailMoney,
-                      ),
-                  onSetTimeExitRule: (enabled, maxMinutesOpen) =>
-                      notifier.setTimeExitRule(
-                        enabled: enabled,
-                        maxMinutesOpen: maxMinutesOpen,
-                      ),
-                  onModifyAccountSlTp: (mode, sl, tp) => notifier.modifySlTp(
-                    ModifySlTpPayload(mode: mode, sl: sl, tp: tp),
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-          ],
-          // What each pair actually cost, across every fill. Sits above the
-          // per-deploy cards deliberately: a trader thinks in pairs, while
-          // the cards below are keyed by grid deploy, so two grids on XAUUSD
-          // would otherwise never show one XAUUSD average.
-          if (hasAverages) ...[
-            PanelToggleHeader(
-              accent: context.tokens.brand,
-              icon: Icons.functions,
-              title: 'Averages per pair',
-              collapsedHint: '$pairCount pair${pairCount == 1 ? '' : 's'} · entry, SL/TP, close at profit',
-              expanded: _averagesExpanded,
-              onTap: () =>
-                  setState(() => _averagesExpanded = !_averagesExpanded),
+          ),
+        )
+      else
+        for (final key in filteredGroupKeys)
+          PositionGroupCard(
+            groupKey: key,
+            positions: grouped[key] ?? const [],
+            pendingOrders: pendingGrouped[key] ?? const [],
+            symbolInfo: state.symbolInfoForSymbol(
+              (grouped[key]?.isNotEmpty ?? false) ? grouped[key]!.first.symbol : pendingGrouped[key]!.first.symbol,
             ),
-            const SizedBox(height: 10),
-          ],
-          if (_averagesExpanded && managedPositions.isNotEmpty) ...[
-            PairAveragesSection(
-              currency: state.currency,
-              positions: managedPositions,
-              title: 'Average entry per pair — EA-managed',
-              enabled: connected,
-              onModifySide: (symbol, side) =>
-                  _editSideSlTp(context, ref, managedPositions, symbol, side),
-              onModifyTpLadder: (symbol, side) => _editTpLadder(
-                context,
-                ref,
-                managedPositions,
-                symbol,
-                side,
-                state.basketStatus?.tpLadderFor(symbol, side),
-              ),
-              tpLadderStatusFor: (symbol, side) =>
-                  state.basketStatus?.tpLadderFor(symbol, side),
-              onSetSymbolBreakevenClose:
-                  (
-                    symbol,
-                    armed, {
-                    targetProfitMoney,
-                    flatFloor,
-                    spreadMult,
-                    pctOfPrice,
-                  }) => notifier.setSymbolBreakevenClose(
-                    symbol: symbol,
-                    enabled: armed,
-                    targetProfitMoney: targetProfitMoney,
-                    flatFloor: flatFloor,
-                    spreadMult: spreadMult,
-                    pctOfPrice: pctOfPrice,
-                  ),
-              symbolBreakevenCloseStatus: (symbol) =>
-                  state.basketStatus?.symbolBreakevenCloseFor(symbol),
-              symbolBreakevenIntent: state.symbolBreakevenIntent,
-              symbolBreakevenDefaults: state.eaConfig?.symbolBreakevenDefaults,
-              onSetSymbolBreakevenLock: (symbol, armed, {thresholdMoney}) =>
-                  notifier.setSymbolBreakevenLock(
-                    symbol: symbol,
-                    enabled: armed,
-                    thresholdMoney: thresholdMoney,
-                  ),
-              symbolBreakevenLockStatus: (symbol) =>
-                  state.basketStatus?.symbolBreakevenLockFor(symbol),
-              symbolBreakevenLockIntent: state.symbolBreakevenLockIntent,
-              symbolInfoForSymbol: state.symbolInfoForSymbol,
-              // A PRICE distance, matching what the EA's own
-              // ComputeSymbolCloseBuffer reads from live bid/ask -- not the
-              // broker's integer SYMBOL_SPREAD, which some crypto/CFD symbols
-              // leave stuck at 0. Falls back to spreadPoints x point when no
-              // tick is cached, and to null when neither is available, which
-              // makes the preview show no figure rather than a wrong one.
-              spreadForSymbol: (symbol) {
-                final tick = state.tickForSymbol(symbol);
-                if (tick != null && tick.ask > 0 && tick.bid > 0) {
-                  return tick.ask - tick.bid;
-                }
-                final info = state.symbolInfoForSymbol(symbol);
-                if (info != null && info.point > 0 && info.spreadPoints > 0) {
-                  return info.spreadPoints * info.point;
-                }
-                return null;
-              },
-              onQuickAddAlert: flags.showAlerts
-                  ? (side) => showAddAlertSheet(
-                      context,
-                      ref,
-                      initialSymbol: side.symbol,
-                      initialKind: AlertRuleKind.pnlThreshold,
-                    )
-                  : null,
+            currency: state.currency,
+            collapseSignal: _collapseGeneration,
+            initiallyExpanded: _flatView || positionsSize == BlockSize.large,
+            onClose: notifier.closePosition,
+            onModify: notifier.modifySlTp,
+            runnerIsolationArmed: state.runnerIsolationOrderIds.contains(key),
+            onSetRunnerIsolation: (orderId, enabled) => notifier.setRunnerIsolation(orderId: orderId, enabled: enabled),
+            letItRunArmed: state.letItRunOrderIds.contains(key),
+            // SET_GRID_RUN_MODE always carries both flags, so each switch
+            // passes the OTHER one's current value through unchanged.
+            // "Let it run" used to send its own value as `trailingStop`,
+            // which armed the ATR trail as an invisible side effect --
+            // the trail would then re-price the grid's stops every few
+            // seconds with nothing in the UI saying so, and no way off.
+            onSetLetItRun: (orderId, letItRun) => notifier.setGridRunMode(
+              orderId: orderId,
+              letItRun: letItRun,
+              trailingStop: state.trailingOrderIds.contains(orderId),
             ),
-            const SizedBox(height: 10),
-          ],
-          if (_averagesExpanded && unmanagedPositions.isNotEmpty) ...[
-            // Kept separate rather than pooled with the managed ones: their
-            // provenance is different information from whether a command can
-            // reach them (see the comment above `unmanagedPositions`), and
-            // totalFloatingPnl excludes them everywhere else too. SL/TP and
-            // breakeven-close controls DO appear here, same as on the
-            // per-ticket unmanaged cards below -- gated by symbolCommandable,
-            // not unconditionally omitted, since the EA's Basket Command
-            // Scope can be widened to cover hand-opened trades.
-            PairAveragesSection(
-              currency: state.currency,
-              positions: unmanagedPositions,
-              title: 'Average entry per pair — hand-opened',
-              enabled: connected,
-              onModifySide: (symbol, side) =>
-                  _editSideSlTp(context, ref, unmanagedPositions, symbol, side),
-              onModifyTpLadder: (symbol, side) => _editTpLadder(
-                context,
-                ref,
-                unmanagedPositions,
-                symbol,
-                side,
-                state.basketStatus?.tpLadderFor(symbol, side),
-              ),
-              tpLadderStatusFor: (symbol, side) =>
-                  state.basketStatus?.tpLadderFor(symbol, side),
-              onSetSymbolBreakevenClose:
-                  (
-                    symbol,
-                    armed, {
-                    targetProfitMoney,
-                    flatFloor,
-                    spreadMult,
-                    pctOfPrice,
-                  }) => notifier.setSymbolBreakevenClose(
-                    symbol: symbol,
-                    enabled: armed,
-                    targetProfitMoney: targetProfitMoney,
-                    flatFloor: flatFloor,
-                    spreadMult: spreadMult,
-                    pctOfPrice: pctOfPrice,
-                  ),
-              symbolBreakevenCloseStatus: (symbol) =>
-                  state.basketStatus?.symbolBreakevenCloseFor(symbol),
-              symbolBreakevenIntent: state.symbolBreakevenIntent,
-              symbolBreakevenDefaults: state.eaConfig?.symbolBreakevenDefaults,
-              onSetSymbolBreakevenLock: (symbol, armed, {thresholdMoney}) =>
-                  notifier.setSymbolBreakevenLock(
-                    symbol: symbol,
-                    enabled: armed,
-                    thresholdMoney: thresholdMoney,
-                  ),
-              symbolBreakevenLockStatus: (symbol) =>
-                  state.basketStatus?.symbolBreakevenLockFor(symbol),
-              symbolBreakevenLockIntent: state.symbolBreakevenLockIntent,
-              symbolInfoForSymbol: state.symbolInfoForSymbol,
-              spreadForSymbol: (symbol) {
-                final tick = state.tickForSymbol(symbol);
-                if (tick != null && tick.ask > 0 && tick.bid > 0) {
-                  return tick.ask - tick.bid;
-                }
-                final info = state.symbolInfoForSymbol(symbol);
-                if (info != null && info.point > 0 && info.spreadPoints > 0) {
-                  return info.spreadPoints * info.point;
-                }
-                return null;
-              },
-              // At least one leg on the symbol must be commandable right now
-              // -- IsCommandableMagic in BasketManager.mqh -- or MODIFY_SL_TP
-              // and SET_SYMBOL_BREAKEVEN_CLOSE would arm/submit and then
-              // silently touch nothing.
-              symbolCommandable: (symbol) => unmanagedPositions.any(
-                (p) =>
-                    p.symbol == symbol &&
-                    (state.basketStatus?.canCommand(p) ?? false),
-              ),
-              onQuickAddAlert: flags.showAlerts
-                  ? (side) => showAddAlertSheet(
-                      context,
-                      ref,
-                      initialSymbol: side.symbol,
-                      initialKind: AlertRuleKind.pnlThreshold,
-                    )
-                  : null,
+            trailingArmed: state.trailingOrderIds.contains(key),
+            onSetTrailing: (orderId, enabled) => notifier.setGridRunMode(
+              orderId: orderId,
+              letItRun: state.letItRunOrderIds.contains(orderId),
+              trailingStop: enabled,
             ),
-            const SizedBox(height: 10),
-          ],
-          if (_averagesExpanded && combinedOverlapPositions.isNotEmpty) ...[
-            // Only for pairs where a managed AND a hand-opened leg genuinely
-            // coexist (see positionsWithBothManagedAndHandOpened) -- read-only
-            // by design. Wiring the same action callbacks as the two sections
-            // above would let one command reach a mix of legs the EA's Basket
-            // Command Scope may only partially cover.
-            PairAveragesSection(
-              currency: state.currency,
-              positions: combinedOverlapPositions,
-              title: 'Average entry per pair — combined (matching sides only)',
-              enabled: connected,
-              symbolInfoForSymbol: state.symbolInfoForSymbol,
-              spreadForSymbol: (symbol) {
-                final tick = state.tickForSymbol(symbol);
-                if (tick != null && tick.ask > 0 && tick.bid > 0) {
-                  return tick.ask - tick.bid;
-                }
-                final info = state.symbolInfoForSymbol(symbol);
-                if (info != null && info.point > 0 && info.spreadPoints > 0) {
-                  return info.spreadPoints * info.point;
-                }
-                return null;
-              },
+            onScaleIn: (symbol, side, volume, stopLoss) => notifier.submitOrder(
+              symbol: symbol,
+              side: side,
+              volume: volume,
+              stopLoss: stopLoss,
+              comment: 'scale-in',
             ),
-            const SizedBox(height: 10),
-          ],
-          if (positions.isNotEmpty || pendingOrders.isNotEmpty) ...[
-            _buildFilterBar(context),
-            const SizedBox(height: 10),
-          ],
-          if (positions.isEmpty && pendingOrders.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(
-                child: Text('No open positions or pending orders.'),
-              ),
-            )
-          else if (filteredGroupKeys.isEmpty &&
-              filteredUnmanagedPositions.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 24),
-              child: Center(
-                child: Column(
-                  children: [
-                    Text(
-                      _query.isEmpty
-                          ? 'Nothing matches this filter.'
-                          : 'Nothing matches "$_query".',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 8),
-                    TextButton(
-                      onPressed: _clearFilters,
-                      child: const Text('Clear search & filter'),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          else
-            for (final key in filteredGroupKeys)
-              PositionGroupCard(
-                groupKey: key,
-                positions: grouped[key] ?? const [],
-                pendingOrders: pendingGrouped[key] ?? const [],
-                symbolInfo: state.symbolInfoForSymbol(
-                  (grouped[key]?.isNotEmpty ?? false)
-                      ? grouped[key]!.first.symbol
-                      : pendingGrouped[key]!.first.symbol,
-                ),
-                currency: state.currency,
-                collapseSignal: _collapseGeneration,
-                initiallyExpanded: _flatView,
-                onClose: notifier.closePosition,
-                onModify: notifier.modifySlTp,
-                runnerIsolationArmed: state.runnerIsolationOrderIds.contains(
-                  key,
-                ),
-                onSetRunnerIsolation: (orderId, enabled) => notifier
-                    .setRunnerIsolation(orderId: orderId, enabled: enabled),
-                letItRunArmed: state.letItRunOrderIds.contains(key),
-                // SET_GRID_RUN_MODE always carries both flags, so each switch
-                // passes the OTHER one's current value through unchanged.
-                // "Let it run" used to send its own value as `trailingStop`,
-                // which armed the ATR trail as an invisible side effect --
-                // the trail would then re-price the grid's stops every few
-                // seconds with nothing in the UI saying so, and no way off.
-                onSetLetItRun: (orderId, letItRun) => notifier.setGridRunMode(
-                  orderId: orderId,
-                  letItRun: letItRun,
-                  trailingStop: state.trailingOrderIds.contains(orderId),
-                ),
-                trailingArmed: state.trailingOrderIds.contains(key),
-                onSetTrailing: (orderId, enabled) => notifier.setGridRunMode(
-                  orderId: orderId,
-                  letItRun: state.letItRunOrderIds.contains(orderId),
-                  trailingStop: enabled,
-                ),
-                onScaleIn: (symbol, side, volume, stopLoss) =>
-                    notifier.submitOrder(
-                      symbol: symbol,
-                      side: side,
-                      volume: volume,
-                      stopLoss: stopLoss,
-                      comment: 'scale-in',
-                    ),
-                onResetZone: (orderId) =>
-                    notifier.resetZone(ResetZonePayload(orderId: orderId)),
-                onModifyGrid: notifier.modifyGrid,
-                rescueForTicket: state.rescueForTicket,
+            onResetZone: (orderId) => notifier.resetZone(ResetZonePayload(orderId: orderId)),
+            onModifyGrid: notifier.modifyGrid,
+            rescueForTicket: state.rescueForTicket,
+            canHedge: state.canHedge,
+            hedgeUnavailableReason: hedgeUnavailableReasonFor(state.marginMode),
+            showRescue: flags.showRescueHedge,
+            enabled: connected,
+            onArmRescue: (ticket, target, hedgeSl, deleverage) => notifier.armRescue(
+              ticket: ticket,
+              netTargetMoney: target,
+              hedgeSlDistance: hedgeSl,
+              deleverage: deleverage ? true : null,
+            ),
+            onEndRescue: (ticket, mode) => notifier.endRescue(ticket: ticket, mode: mode),
+            eaRescueConfig: state.eaConfig?.effective,
+            lastRescueRejection: state.lastRescueRejection,
+            lastRescueEnded: state.lastRescueEnded,
+            gridZoneStatus: state.gridZoneForDeploy(key),
+            onOpenCloseAtProfit: (symbol) =>
+                _openCloseAtProfitSheet(context, managedPositions, symbol, commandable: true),
+            onOpenLockSlBe: (symbol) => _openLockSlBeSheet(context, symbol, commandable: true),
+          ),
+    ];
+
+    final handOpenedSlivers = <Widget>[
+      if (showFilterBar && filterBarOn == PositionsBlocks.handOpened)
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+          sliver: SliverToBoxAdapter(child: _buildFilterBar(context)),
+        ),
+      // Split from the SliverList above so a big hand-opened count only
+      // costs what is actually on screen: SliverList.builder asks for an
+      // UnmanagedPositionCard on demand as the user scrolls, rather than
+      // building all of them up front on every BASKET_STATUS tick like
+      // the eager list above does (see the comment on CustomScrollView).
+      if (filteredUnmanagedPositions.isNotEmpty)
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
+              UnmanagedSectionHeader(
+                count: filteredUnmanagedPositions.length,
+                truncated: state.basketStatus?.unmanagedTruncated ?? false,
+                // Scoped to what search/filter actually leaves visible below --
+                // "Hedge All" must never act on a position the filter is
+                // currently hiding from view.
+                eligiblePositions: filteredUnmanagedPositions
+                    .where((p) => p.isHandOpened && state.rescueForTicket(p.ticket) == null)
+                    .toList(),
                 canHedge: state.canHedge,
-                hedgeUnavailableReason: hedgeUnavailableReasonFor(
-                  state.marginMode,
-                ),
+                hedgeUnavailableReason: hedgeUnavailableReasonFor(state.marginMode),
                 showRescue: flags.showRescueHedge,
                 enabled: connected,
-                onArmRescue: (ticket, target, hedgeSl, deleverage) =>
-                    notifier.armRescue(
-                      ticket: ticket,
-                      netTargetMoney: target,
-                      hedgeSlDistance: hedgeSl,
-                      deleverage: deleverage ? true : null,
-                    ),
-                onEndRescue: (ticket, mode) =>
-                    notifier.endRescue(ticket: ticket, mode: mode),
+                onHedgeAll: (tickets) => notifier.armAllRescues(tickets: tickets),
+              ),
+            ]),
+          ),
+        ),
+      if (filteredUnmanagedPositions.isNotEmpty)
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          sliver: SliverList.builder(
+            itemCount: unmanagedItems.length,
+            itemBuilder: (context, index) {
+              final item = unmanagedItems[index];
+              if (item is String) {
+                final bucket = unmanagedBuckets[item]!;
+                return UnmanagedBucketHeader(
+                  key: ValueKey('unmanaged-bucket-$item'),
+                  positions: bucket,
+                  currency: state.currency,
+                  expanded: query.isNotEmpty || bucketsOpenByDefault != _expandedUnmanaged.contains(item),
+                  hedgedCount: bucket.where((p) => state.rescueForTicket(p.ticket) != null).length,
+                  onTap: () => setState(() {
+                    if (!_expandedUnmanaged.remove(item)) {
+                      _expandedUnmanaged.add(item);
+                    }
+                  }),
+                );
+              }
+              final position = item as BasketPosition;
+              return UnmanagedPositionCard(
+                position: position,
+                rescue: state.rescueForTicket(position.ticket),
+                profitCycle: state.profitCycleForTicket(position.ticket),
+                canHedge: state.canHedge,
+                hedgeUnavailableReason: hedgeUnavailableReasonFor(state.marginMode),
+                showRescue: flags.showRescueHedge,
+                showProfitCycle: flags.showProfitCycle,
+                enabled: connected,
+                // Asked of the status frame, not inferred from isManaged: the
+                // EA is the only authority on which magics its commands reach.
+                commandable: state.basketStatus?.canCommand(position) ?? false,
+                showPipsFields: flags.showPipsFields,
+                onClose: notifier.closePosition,
+                onModify: notifier.modifySlTp,
+                onReduce: (ticket, percent) => notifier.reducePosition(ticket: ticket, percent: percent),
+                onArmRescue: (ticket, target, hedgeSl, deleverage) => notifier.armRescue(
+                  ticket: ticket,
+                  netTargetMoney: target,
+                  hedgeSlDistance: hedgeSl,
+                  // Only ever sent as an explicit true: leaving it null on
+                  // the "off" path means the EA applies its own configured
+                  // default, which is how every other omitted field behaves.
+                  deleverage: deleverage ? true : null,
+                ),
+                onEndRescue: (ticket, mode) => notifier.endRescue(ticket: ticket, mode: mode),
+                onStartProfitCycle: (ticket, symbol) => notifier.startProfitCycle(ticket: ticket, symbol: symbol),
+                onStopProfitCycle: (ticket) => notifier.stopProfitCycle(ticket: ticket),
                 eaRescueConfig: state.eaConfig?.effective,
                 lastRescueRejection: state.lastRescueRejection,
                 lastRescueEnded: state.lastRescueEnded,
-                gridZoneStatus: state.gridZoneForDeploy(key),
-                onOpenCloseAtProfit: (symbol) =>
-                    _openCloseAtProfitSheet(context, managedPositions, symbol, commandable: true),
-                onOpenLockSlBe: (symbol) => _openLockSlBeSheet(context, symbol, commandable: true),
-              ),
-              ]),
-            ),
+                lastProfitCycleRejection: state.lastProfitCycleRejection,
+                lastProfitCycleEnded: state.lastProfitCycleEnded,
+                symbolInfo: state.symbolInfoForSymbol(position.symbol),
+                currency: state.currency,
+                onNewTranche: () => _scaleInFromUnmanaged(context, ref, position),
+                onOpenCloseAtProfit: () => _openCloseAtProfitSheet(
+                  context,
+                  unmanagedPositions,
+                  position.symbol,
+                  commandable: state.basketStatus?.canCommand(position) ?? false,
+                ),
+                onOpenLockSlBe: () => _openLockSlBeSheet(
+                  context,
+                  position.symbol,
+                  commandable: state.basketStatus?.canCommand(position) ?? false,
+                ),
+              );
+            },
           ),
-          // Split from the SliverList above so a big hand-opened count only
-          // costs what is actually on screen: SliverList.builder asks for an
-          // UnmanagedPositionCard on demand as the user scrolls, rather than
-          // building all of them up front on every BASKET_STATUS tick like
-          // the eager list above does (see the comment on CustomScrollView).
-          if (filteredUnmanagedPositions.isNotEmpty)
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-              sliver: SliverList(
-                delegate: SliverChildListDelegate([
-                  UnmanagedSectionHeader(
-                    count: filteredUnmanagedPositions.length,
-                    truncated: state.basketStatus?.unmanagedTruncated ?? false,
-                    // Scoped to what search/filter actually leaves visible below --
-                    // "Hedge All" must never act on a position the filter is
-                    // currently hiding from view.
-                    eligiblePositions: filteredUnmanagedPositions
-                        .where(
-                          (p) =>
-                              p.isHandOpened &&
-                              state.rescueForTicket(p.ticket) == null,
-                        )
-                        .toList(),
-                    canHedge: state.canHedge,
-                    hedgeUnavailableReason: hedgeUnavailableReasonFor(
-                      state.marginMode,
-                    ),
-                    showRescue: flags.showRescueHedge,
-                    enabled: connected,
-                    onHedgeAll: (tickets) =>
-                        notifier.armAllRescues(tickets: tickets),
-                  ),
-                ]),
+        ),
+    ];
+
+    final builders = <String, BlockBuilder>{
+      PositionsBlocks.summary: (_, size) => BlockContent.box(
+        PositionsSummaryTile(
+          positions: positions,
+          pendingCount: pendingOrders.length,
+          currency: state.currency,
+          compact: size == BlockSize.small,
+        ),
+      ),
+      PositionsBlocks.exposure: (_, size) => positions.isEmpty ? null : BlockContent.box(exposureStrip),
+      // Parked grids and refused commands. A dormant grid has no positions
+      // and no pending orders, so this block is the only place it shows.
+      PositionsBlocks.alerts: (_, size) =>
+          alertWidgets.isEmpty ? null : BlockContent.box(Column(children: alertWidgets)),
+      PositionsBlocks.emergency: (_, size) => !flags.showEmergencyNukeButtons
+          ? null
+          : BlockContent.box(
+              PanelToggleHeader(
+                accent: context.tokens.negative,
+                icon: Icons.warning_amber_rounded,
+                title: 'Emergency',
+                collapsedHint: '5 actions',
+                expanded: _emergencyExpanded,
+                onTap: () => setState(() => _emergencyExpanded = !_emergencyExpanded),
               ),
+              detail: _emergencyExpanded
+                  ? EmergencyPanel(
+                      expanded: true,
+                      connected: connected,
+                      lockoutActive: state.emergencyHalt != null,
+                      basketScope: basketScope,
+                      onCloseAll: notifier.closeAllPositions,
+                      onNukeAll: notifier.nukeAll,
+                      onReverseAll: notifier.reverseAllPositions,
+                      onPanicBreakeven: notifier.panicBreakeven,
+                      onResetSafetyLockout: notifier.resetSafetyLockout,
+                      lastLockoutReset: state.lastLockoutReset,
+                    )
+                  : null,
             ),
-          if (filteredUnmanagedPositions.isNotEmpty)
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              sliver: SliverList.builder(
-                itemCount: unmanagedItems.length,
-                itemBuilder: (context, index) {
-                  final item = unmanagedItems[index];
-                  if (item is String) {
-                    final bucket = unmanagedBuckets[item]!;
-                    return UnmanagedBucketHeader(
-                      key: ValueKey('unmanaged-bucket-$item'),
-                      positions: bucket,
-                      currency: state.currency,
-                      expanded: query.isNotEmpty ||
-                          _expandedUnmanaged.contains(item),
-                      hedgedCount: bucket
-                          .where((p) => state.rescueForTicket(p.ticket) != null)
-                          .length,
-                      onTap: () => setState(() {
-                        if (!_expandedUnmanaged.remove(item)) {
-                          _expandedUnmanaged.add(item);
-                        }
-                      }),
-                    );
-                  }
-                  final position = item as BasketPosition;
-                  return UnmanagedPositionCard(
-                    position: position,
-                    rescue: state.rescueForTicket(position.ticket),
-                    profitCycle: state.profitCycleForTicket(position.ticket),
-                    canHedge: state.canHedge,
-                    hedgeUnavailableReason: hedgeUnavailableReasonFor(
-                      state.marginMode,
-                    ),
-                    showRescue: flags.showRescueHedge,
-                    showProfitCycle: flags.showProfitCycle,
-                    enabled: connected,
-                    // Asked of the status frame, not inferred from isManaged: the
-                    // EA is the only authority on which magics its commands reach.
-                    commandable:
-                        state.basketStatus?.canCommand(position) ?? false,
-                    showPipsFields: flags.showPipsFields,
-                    onClose: notifier.closePosition,
-                    onModify: notifier.modifySlTp,
-                    onReduce: (ticket, percent) => notifier.reducePosition(
-                      ticket: ticket,
-                      percent: percent,
-                    ),
-                    onArmRescue: (ticket, target, hedgeSl, deleverage) =>
-                        notifier.armRescue(
-                          ticket: ticket,
-                          netTargetMoney: target,
-                          hedgeSlDistance: hedgeSl,
-                          // Only ever sent as an explicit true: leaving it null on
-                          // the "off" path means the EA applies its own configured
-                          // default, which is how every other omitted field behaves.
-                          deleverage: deleverage ? true : null,
-                        ),
-                    onEndRescue: (ticket, mode) =>
-                        notifier.endRescue(ticket: ticket, mode: mode),
-                    onStartProfitCycle: (ticket, symbol) => notifier
-                        .startProfitCycle(ticket: ticket, symbol: symbol),
-                    onStopProfitCycle: (ticket) =>
-                        notifier.stopProfitCycle(ticket: ticket),
-                    eaRescueConfig: state.eaConfig?.effective,
-                    lastRescueRejection: state.lastRescueRejection,
-                    lastRescueEnded: state.lastRescueEnded,
-                    lastProfitCycleRejection: state.lastProfitCycleRejection,
-                    lastProfitCycleEnded: state.lastProfitCycleEnded,
-                    symbolInfo: state.symbolInfoForSymbol(position.symbol),
-                    currency: state.currency,
-                    onNewTranche: () => _scaleInFromUnmanaged(context, ref, position),
-                    onOpenCloseAtProfit: () => _openCloseAtProfitSheet(
-                      context,
-                      unmanagedPositions,
-                      position.symbol,
-                      commandable: state.basketStatus?.canCommand(position) ?? false,
-                    ),
-                    onOpenLockSlBe: () => _openLockSlBeSheet(
-                      context,
-                      position.symbol,
-                      commandable: state.basketStatus?.canCommand(position) ?? false,
-                    ),
-                  );
-                },
+      PositionsBlocks.basket: (_, size) => !flags.showEmergencyNukeButtons
+          ? null
+          : BlockContent.box(
+              PanelToggleHeader(
+                accent: context.tokens.brand,
+                icon: Icons.tune,
+                title: 'Basket',
+                collapsedHint: state.basketTargetEnabled
+                    ? 'Target armed +${state.basketTargetMoney?.toStringAsFixed(0) ?? '?'}'
+                    : '3 controls',
+                expanded: _basketExpanded,
+                onTap: () => setState(() => _basketExpanded = !_basketExpanded),
               ),
+              detail: _basketExpanded ? _basketPanel(context, state, notifier, connected, basketScope) : null,
             ),
-        ],
+      PositionsBlocks.averages: (_, size) =>
+          averagesWidgets.isEmpty ? null : BlockContent.box(Column(children: averagesWidgets)),
+      PositionsBlocks.positions: (_, size) =>
+          BlockContent.box(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: positionsWidgets)),
+      PositionsBlocks.handOpened: (_, size) =>
+          handOpenedSlivers.isEmpty ? null : BlockContent.slivers(handOpenedSlivers),
+    };
+
+    return SafeArea(
+      // CustomScrollView + slivers rather than one flat ListView: everything
+      // but the hand-opened cards is bounded by grid/order counts an account
+      // can only grow so large, but InpMaxUnmanagedReported alone can put
+      // hundreds of unmanaged cards on screen, and a plain ListView builds
+      // every child eagerly on every BASKET_STATUS tick (every second). The
+      // hand-opened block therefore contributes lazy slivers of its own;
+      // every other block is a box, and the blocks are arranged -- ordered,
+      // sized, shown or hidden -- by the trader (see positions_blocks.dart).
+      child: CustomScrollView(
+        slivers: buildBlockSlivers(
+          context: context,
+          layout: layout,
+          builders: builders,
+          padding: const EdgeInsets.all(12),
+          gap: 10,
+        ),
+      ),
+    );
+  }
+
+  /// Basket Control's body -- standing rules and account-wide SL/TP.
+  Widget _basketPanel(
+    BuildContext context,
+    DashboardState state,
+    DashboardNotifier notifier,
+    bool connected,
+    BasketCommandScope basketScope,
+  ) {
+    return _accentPanel(
+      context,
+      accent: context.tokens.brand,
+      child: EmergencyActionsPanel(
+        connected: connected,
+        basketScope: basketScope,
+        basketTargetEnabled: state.basketTargetEnabled,
+        basketTargetMoney: state.basketTargetMoney,
+        basketEquityTrailEnabled: state.basketEquityTrailEnabled,
+        basketEquityTrailMoney: state.basketEquityTrailMoney,
+        timeExitEnabled: state.timeExitEnabled,
+        timeExitMaxMinutes: state.timeExitMaxMinutes,
+        onCancelPendings: notifier.cancelPendings,
+        onScaleOut: notifier.scaleOut,
+        onSetBasketTarget: (enabled, targetMoney) =>
+            notifier.setBasketTarget(enabled: enabled, targetMoney: targetMoney),
+        onSetBasketEquityTrail: (enabled, trailMoney) =>
+            notifier.setBasketEquityTrail(enabled: enabled, trailMoney: trailMoney),
+        onSetTimeExitRule: (enabled, maxMinutesOpen) =>
+            notifier.setTimeExitRule(enabled: enabled, maxMinutesOpen: maxMinutesOpen),
+        onModifyAccountSlTp: (mode, sl, tp) => notifier.modifySlTp(ModifySlTpPayload(mode: mode, sl: sl, tp: tp)),
       ),
     );
   }
@@ -1132,11 +1034,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
   /// Same fill/border derivation `ColorAccentExpansionPanel` uses, so Basket
   /// Control's body reads as the same family of card once expanded --
   /// without pulling in `ExpansionTile`, whose header this replaced.
-  Widget _accentPanel(
-    BuildContext context, {
-    required Color accent,
-    required Widget child,
-  }) {
+  Widget _accentPanel(BuildContext context, {required Color accent, required Widget child}) {
     final theme = Theme.of(context);
     final tokens = context.tokens;
     final isDark = theme.brightness == Brightness.dark;
@@ -1238,11 +1136,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               tooltip: _flatView ? 'Collapse groups by default' : 'Expand groups by default',
               onPressed: () => setState(() => _flatView = !_flatView),
             ),
-            IconButton(
-              icon: const Icon(Icons.tune),
-              tooltip: 'Sort',
-              onPressed: () => _showSortSheet(context),
-            ),
+            IconButton(icon: const Icon(Icons.tune), tooltip: 'Sort', onPressed: () => _showSortSheet(context)),
             IconButton(
               icon: const Icon(Icons.unfold_less),
               tooltip: 'Collapse all groups',

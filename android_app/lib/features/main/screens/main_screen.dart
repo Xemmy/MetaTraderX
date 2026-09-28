@@ -20,6 +20,7 @@ import '../../dashboard/dashboard_blocks.dart';
 import '../../dashboard/screens/dashboard_tab.dart';
 import '../../dashboard/widgets/accounts_block.dart';
 import '../../execution/screens/execution_tab.dart';
+import '../../positions/positions_blocks.dart';
 import '../../positions/screens/positions_tab.dart';
 import '../../../widgets/blocks/edit_layout_sheet.dart';
 import '../../../widgets/confirm_destructive_action.dart';
@@ -53,13 +54,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
   Timer? _keepAliveStopTimer;
 
   /// Index order, not visual order -- see [kExecutionTabIndex].
-  static const _tabs = [
-    DashboardTab(),
-    ExecutionTab(),
-    PositionsTab(),
-    ActivityTab(),
-    AssistantTab(),
-  ];
+  static const _tabs = [DashboardTab(), ExecutionTab(), PositionsTab(), ActivityTab(), AssistantTab()];
 
   static const _titles = ['Dashboard', 'Execution', 'Positions', 'Analytics', 'Assistant'];
 
@@ -126,7 +121,8 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
 
     final String body;
     if (basket == null) {
-      body = 'The EA has not reported its positions yet, so this cannot say what is open. '
+      body =
+          'The EA has not reported its positions yet, so this cannot say what is open. '
           'Sending it closes every position and cancels every pending order this EA owns.';
     } else {
       final positions = basket.managedPositions.length;
@@ -135,7 +131,8 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         // Deliberately still sendable. This reading can be stale, and refusing
         // to fire on a stale zero is precisely the failure a panic button
         // exists to avoid.
-        body = 'The EA last reported nothing open. Sending it anyway is harmless — it closes '
+        body =
+            'The EA last reported nothing open. Sending it anyway is harmless — it closes '
             'whatever is actually there, which is what matters if that reading is out of date.';
       } else {
         final parts = <String>[
@@ -146,9 +143,10 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
                 '${basket.totalFloatingPnl.toStringAsFixed(2)})',
         ];
         final unmanaged = basket.unmanagedPositions.length;
-        body = 'This ${parts.join(' and ')}.'
+        body =
+            'This ${parts.join(' and ')}.'
             '${unmanaged > 0 ? '\n\nYour $unmanaged hand-opened position${unmanaged == 1 ? ' is' : 's are'} '
-                'not touched — the EA does not own ${unmanaged == 1 ? 'it' : 'them'}.' : ''}';
+                      'not touched — the EA does not own ${unmanaged == 1 ? 'it' : 'them'}.' : ''}';
       }
     }
 
@@ -164,9 +162,10 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
 
   /// The block layout the current tab is built from, if it is one.
   BlockScreenConfig? _customizableScreen() => switch (_index) {
-        kDashboardTabIndex => kDashboardScreen,
-        _ => null,
-      };
+    kDashboardTabIndex => kDashboardScreen,
+    kPositionsTabIndex => kPositionsScreen,
+    _ => null,
+  };
 
   /// Blocks a Settings switch currently keeps off screen, with the reason,
   /// so Customize can explain why an added block isn't showing.
@@ -176,6 +175,10 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
       if (screen == kDashboardScreen && !flags.showMarketSessions)
         DashboardBlocks.sessions: 'Turned off in Settings (Market Sessions)',
       if (screen == kDashboardScreen && !flags.showAlerts) DashboardBlocks.nudge: 'Turned off in Settings (Alerts)',
+      if (screen == kPositionsScreen && !flags.showEmergencyNukeButtons) ...{
+        PositionsBlocks.emergency: 'Turned off in Settings (Emergency buttons)',
+        PositionsBlocks.basket: 'Turned off in Settings (Emergency buttons)',
+      },
     };
   }
 
@@ -374,10 +377,7 @@ class _ExecutionFab extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     return Container(
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        boxShadow: tokens.glow(tokens.brand),
-      ),
+      decoration: BoxDecoration(shape: BoxShape.circle, boxShadow: tokens.glow(tokens.brand)),
       child: FloatingActionButton(
         onPressed: onPressed,
         tooltip: 'Execution',
