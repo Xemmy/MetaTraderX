@@ -89,6 +89,54 @@ export interface GridMarginCheckInput {
   freeMargin?: number;
   leverage?: number;
   symbolMeta?: GridMarginSymbolMeta;
+  /** Needed only with `lotWeights`, to know which edge of the range is nearest market. */
+  direction?: "BUY" | "SELL";
+  /** DEPLOY_STRATEGY_X.lotWeights -- see gridLevelRiskShares below. */
+  lotWeights?: number[];
+}
+
+/**
+ * How much of `totalRiskMoney` each level carries, given the per-level
+ * money-at-risk-per-lot figures. Mirrors StrategyXGrid.mqh's PlaceGridLevels:
+ *
+ *   - no weights: equal RISK per level (the historical split);
+ *   - weights: lots_i = K * w_i with K chosen so sum(lots_i * moneyPerLot_i)
+ *     equals totalRiskMoney, i.e. the same total budget re-shaped by lot
+ *     share. `weightsByLevel` is already mapped from the wire's
+ *     nearest-market-first order onto ascending level index.
+ *
+ * Returns lots per level (0 for a level the EA would skip), or undefined
+ * when the weights can't be applied (so callers fall back to failing open).
+ */
+export function gridLevelLots(
+  moneyPerLotByLevel: number[],
+  totalRiskMoney: number,
+  weightsByLevel?: number[]
+): number[] | undefined {
+  const n = moneyPerLotByLevel.length;
+  if (!weightsByLevel) {
+    const riskPerLevel = totalRiskMoney / n;
+    return moneyPerLotByLevel.map((m) => (m > 0 ? riskPerLevel / m : 0));
+  }
+  if (weightsByLevel.length !== n) return undefined;
+  let weightedMoney = 0;
+  for (let i = 0; i < n; i++) {
+    if (moneyPerLotByLevel[i] > 0) weightedMoney += weightsByLevel[i] * moneyPerLotByLevel[i];
+  }
+  if (weightedMoney <= 0) return undefined;
+  const k = totalRiskMoney / weightedMoney;
+  return moneyPerLotByLevel.map((m, i) => (m > 0 ? k * weightsByLevel[i] : 0));
+}
+
+/**
+ * Maps DEPLOY_STRATEGY_X.lotWeights (index 0 = the level nearest market)
+ * onto ascending level index (level 0 = the range's LOW edge), the order
+ * the EA and every loop here walk the ladder in. A BUY grid's nearest level
+ * is the top of its range, so its weights are reversed; a SELL grid's is
+ * the bottom, so they already line up.
+ */
+export function lotWeightsByLevel(lotWeights: number[], direction: "BUY" | "SELL"): number[] {
+  return direction === "BUY" ? [...lotWeights].reverse() : [...lotWeights];
 }
 
 /**
@@ -98,11 +146,10 @@ export interface GridMarginCheckInput {
  * total in reserve ("Reject deployment payloads if Free Margin Ratio <
  * 300%").
  *
- * Mirrors the EA's own per-level equal-dollar-risk sizing exactly
- * (StrategyXGrid.mqh's HandleDeployStrategyX / BridgeEA.mq5's
- * CalculateLotSize): riskPerLevel = totalRiskPercent / gridLevels, lots =
- * (balance * riskPerLevel / 100) / ((slDistance / tickSize) * tickValue),
- * then converts each level's lots to a standard margin-required figure
+ * Mirrors the EA's own per-level sizing (StrategyXGrid.mqh's
+ * PlaceGridLevels, via gridLevelLots above): equal dollar risk per level by
+ * default, or the trader's `lotWeights` split scaled to the same total
+ * budget, then converts each level's lots to a standard margin-required figure
  * (lots * contractSize * price / leverage) and sums across every level.
  * This is an estimate, not an exact replica: it doesn't apply the EA's own
  * InpMaxLotCap clamp or broker lot-step rounding, both of which only ever
@@ -123,6 +170,8 @@ export function checkGridMarginRequirement({
   freeMargin,
   leverage,
   symbolMeta,
+  direction,
+  lotWeights,
 }: GridMarginCheckInput): GridRiskCheckResult {
   if (
     accountBalance === undefined ||
@@ -145,17 +194,30 @@ export function checkGridMarginRequirement({
   const lo = Math.min(rangeStart, rangeEnd);
   const hi = Math.max(rangeStart, rangeEnd);
   const step = (hi - lo) / (gridLevels - 1);
-  const riskMoneyPerLevel = accountBalance * (totalRiskPercent / gridLevels / 100);
+  const totalRiskMoney = accountBalance * (totalRiskPercent / 100);
+
+  const levelPrices: number[] = [];
+  const moneyPerLotByLevel: number[] = [];
+  for (let level = 0; level < gridLevels; level++) {
+    const levelPrice = lo + step * level;
+    levelPrices.push(levelPrice);
+    // outerSL coinciding with a level gives 0 here -- the EA skips that
+    // level too, see StrategyXGrid.mqh.
+    moneyPerLotByLevel.push((Math.abs(levelPrice - outerSL) / tickSize) * tickValue);
+  }
+
+  // A weighted split without a direction can't be placed on the ladder;
+  // fall back to the equal-risk estimate rather than guessing.
+  const weights =
+    lotWeights && direction ? lotWeightsByLevel(lotWeights, direction) : undefined;
+  const lotsByLevel = gridLevelLots(moneyPerLotByLevel, totalRiskMoney, weights);
+  if (!lotsByLevel) {
+    return { allowed: true };
+  }
 
   let totalMarginRequired = 0;
   for (let level = 0; level < gridLevels; level++) {
-    const levelPrice = lo + step * level;
-    const slDistance = Math.abs(levelPrice - outerSL);
-    if (slDistance <= 0) continue; // outerSL coincides with this level -- EA skips it too, see StrategyXGrid.mqh
-    const moneyPerLot = (slDistance / tickSize) * tickValue;
-    if (moneyPerLot <= 0) continue;
-    const lots = riskMoneyPerLevel / moneyPerLot;
-    totalMarginRequired += (lots * contractSize * levelPrice) / leverage;
+    totalMarginRequired += (lotsByLevel[level] * contractSize * levelPrices[level]) / leverage;
   }
 
   if (totalMarginRequired <= 0) {

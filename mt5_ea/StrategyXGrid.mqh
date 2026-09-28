@@ -400,6 +400,15 @@ struct GridDeployInfo
    double cycleSlOffset;      // |outerSL - far edge|, i.e. how far past the ladder the shared stop sits
    double cycleRiskPercent;   // totalRiskPercent, replayed into PlaceGridLevels each cycle
 
+   // Lot split across the ladder (DEPLOY_STRATEGY_X.lotWeights), stored as
+   // the comma-joined weights exactly as sent -- nearest-market level first
+   // -- and re-read by PlaceGridLevels on every placement (immediate deploy,
+   // dormant activation, each recycle), so a 33/33/33 grid stays 33/33/33
+   // for its whole life. A string rather than a double[] member so the
+   // struct stays trivially copyable and persists as one JSON field. ""
+   // means the historical equal-risk split.
+   string lotWeightsCsv;
+
    // Cycle-close state machine. closingCycle is set ONLY by
    // BeginGridCycleClose, which is the entire mechanism keeping a stop-out
    // sweep, a manual CLOSE_ALL/NUKE_ALL, or the equity kill-switch from ever
@@ -575,6 +584,35 @@ void HandleDeployStrategyX(const string &payloadJson)
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
+   // Optional lot split: one positive weight per level, nearest-market
+   // first. Validated here, before anything is registered, so a malformed
+   // split can never silently fall back to a DIFFERENT split than the one
+   // the trader confirmed -- it is refused instead.
+   string lotWeightsCsv = "";
+   if(StringFind(payloadJson, "\"lotWeights\"") >= 0)
+   {
+      double lotWeights[];
+      if(!JsonExtractNumberArray(payloadJson, "lotWeights", lotWeights) || ArraySize(lotWeights) != gridLevels)
+      {
+         LogError(StringFormat("BridgeEA: rejecting grid deploy %s - lotWeights must hold exactly one number per level (%d)",
+                               deployId, gridLevels));
+         SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+         return;
+      }
+      for(int w = 0; w < gridLevels; w++)
+      {
+         if(lotWeights[w] <= 0)
+         {
+            LogError(StringFormat("BridgeEA: rejecting grid deploy %s - lotWeights[%d] must be positive", deployId, w));
+            SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+            return;
+         }
+         if(w > 0)
+            lotWeightsCsv += ",";
+         lotWeightsCsv += DoubleToString(lotWeights[w], 6);
+      }
+   }
+
    if(rangeEnd == rangeStart)
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - rangeStart/rangeEnd identical");
@@ -736,6 +774,7 @@ void HandleDeployStrategyX(const string &payloadJson)
 
    RegisterGridDeploy(gridId, deployId, symbolName, gridLevels, hasTp1 ? tp1 : 0, hasTp2 ? tp2 : 0, hasTp3 ? tp3 : 0,
                        isBuySide, outerSL);
+   g_gridDeploys[FindGridDeploy(gridId)].lotWeightsCsv = lotWeightsCsv;
    ArmGridProfitCycle(FindGridDeploy(gridId), gridTpPercent, gridTrailArmPercent, gridTrailGiveBackPercent,
                        gridCycles, autoRecenter, lo, hi, outerSL, isBuySide, totalRiskPercent);
 
@@ -754,6 +793,29 @@ void HandleDeployStrategyX(const string &payloadJson)
                     tp1, tp2, tp3, hasTp1, hasTp2, hasTp3, tick);
 }
 
+// Parses a GridDeployInfo.lotWeightsCsv (nearest-market level first) into
+// one weight per ASCENDING level index, the order PlaceGridLevels walks the
+// ladder in. A BUY grid's nearest level is the top of its range (level
+// gridLevels-1), a SELL grid's is the bottom (level 0) -- the same mapping
+// InpLotMultiplier's levelsFromMarket uses. False on any count mismatch or
+// non-positive weight.
+bool GridLotWeightsByLevel(const string csv, int gridLevels, bool isBuySide, double &out[])
+{
+   string parts[];
+   if(StringSplit(csv, ',', parts) != gridLevels)
+      return false;
+   ArrayResize(out, gridLevels);
+   for(int i = 0; i < gridLevels; i++)
+   {
+      double w = StringToDouble(parts[i]);
+      if(w <= 0)
+         return false;
+      int level = isBuySide ? (gridLevels - 1 - i) : i;
+      out[level] = w;
+   }
+   return true;
+}
+
 //+------------------------------------------------------------------+
 //| Builds and submits every level of a grid -- shared by an          |
 //| immediately-active deploy (called straight from                  |
@@ -768,7 +830,8 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
 {
    double step = (hi - lo) / (gridLevels - 1);
 
-   // Even split of the requested total account risk across every level.
+   // Even split of the requested total account risk across every level --
+   // the default, used unless this grid carries a lot split (below).
    double riskPerLevel = totalRiskPercent / gridLevels;
 
    double minVol = SymbolInfoDouble(symbolName, SYMBOL_VOLUME_MIN);
@@ -786,6 +849,41 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
    double committedRiskMoney = 0;
    int riskCutoffSkips = 0;
 
+   // Lot split (DEPLOY_STRATEGY_X.lotWeights): lots_i = K * w_i, with K
+   // chosen so the whole ladder stopping out at outerSL loses exactly
+   // riskBudgetMoney -- the SAME budget the equal-risk split spends, just
+   // re-shaped by lot share. The risk-budget cutoff below still applies to
+   // the rounded lots, so a split can never over-risk the account.
+   // InpLotMultiplier is ignored when a split is present: the trader's
+   // explicit shape wins over the EA-wide geometric scale.
+   int gi = FindGridDeploy(gridId);
+   double weightByLevel[];
+   bool useLotWeights = gi >= 0 && StringLen(g_gridDeploys[gi].lotWeightsCsv) > 0
+                        && GridLotWeightsByLevel(g_gridDeploys[gi].lotWeightsCsv, gridLevels, isBuySide, weightByLevel);
+   if(gi >= 0 && StringLen(g_gridDeploys[gi].lotWeightsCsv) > 0 && !useLotWeights)
+      LogError(StringFormat("BridgeEA: grid deploy %s - stored lot split '%s' does not fit %d level(s); using the equal-risk split instead (same total risk)",
+                            deployId, g_gridDeploys[gi].lotWeightsCsv, gridLevels));
+   double lotWeightScale = 0;
+   if(useLotWeights)
+   {
+      double weightedMoney = 0;
+      if(tickValue > 0 && tickSize > 0)
+         for(int wl = 0; wl < gridLevels; wl++)
+         {
+            double wlDistance = MathAbs(NormalizePrice(symbolName, lo + step * wl) - outerSL);
+            if(wlDistance > 0)
+               weightedMoney += weightByLevel[wl] * MoneyPerLotAtDistance(wlDistance, tickValue, tickSize);
+         }
+      if(weightedMoney > 0)
+         lotWeightScale = riskBudgetMoney / weightedMoney;
+      else
+      {
+         useLotWeights = false; // no tick value to size against -- CalculateLotSize's own fallback path applies
+         LogError(StringFormat("BridgeEA: grid deploy %s - cannot size the lot split (no tick value for %s); using the equal-risk split",
+                               deployId, symbolName));
+      }
+   }
+
    for(int level = 0; level < gridLevels; level++)
    {
       double levelPrice = NormalizePrice(symbolName, lo + step * level);
@@ -794,8 +892,9 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
       if(slDistance <= 0)
          continue; // outerSL coincides with this level -- can't size risk, skip it
 
-      double rawLots = CalculateLotSize(symbolName, riskPerLevel, slDistance);
-      if(InpLotMultiplier != 1.0)
+      double rawLots = useLotWeights ? lotWeightScale * weightByLevel[level]
+                                     : CalculateLotSize(symbolName, riskPerLevel, slDistance);
+      if(!useLotWeights && InpLotMultiplier != 1.0)
       {
          // Exponent must count away from the level nearest market, not away
          // from lo. lo is the near-market edge for a SELL grid (level 0 sits
@@ -1314,6 +1413,7 @@ void RegisterGridDeploy(int gridId, string deployId, string symbolName, int grid
    g_gridDeploys[n].outerSL       = outerSL;
    g_gridDeploys[n].isDormant = false;
    g_gridDeploys[n].dormantTriggerWarned = false;
+   g_gridDeploys[n].lotWeightsCsv = ""; // equal-risk split unless HandleDeployStrategyX / restore sets one
 
    // Scalp Grid profit cycle: every field explicitly off, so a deploy that
    // carries none of the new payload fields is byte-for-byte the old
@@ -1483,7 +1583,7 @@ string BuildGridDeployJson(int gi)
       "\"tpPercent\":%s,\"trailArmPercent\":%s,\"trailGiveBackPct\":%s,"
       "\"peakProfit\":%s,\"trailArmed\":%s,\"giveBackSuspended\":%s,"
       "\"cyclesRemaining\":%d,\"cyclesDone\":%d,\"cyclesTotal\":%d,\"autoRecenter\":%s,"
-      "\"cycleWidth\":%s,\"cycleSlOffset\":%s,\"cycleRiskPercent\":%s,"
+      "\"cycleWidth\":%s,\"cycleSlOffset\":%s,\"cycleRiskPercent\":%s,\"lotWeights\":\"%s\","
       "\"levels\":[%s]}",
       g_gridDeploys[gi].gridId,
       JsonEscape(g_gridDeploys[gi].deployId),
@@ -1514,6 +1614,7 @@ string BuildGridDeployJson(int gi)
       DoubleToString(g_gridDeploys[gi].cycleWidth, 8),
       DoubleToString(g_gridDeploys[gi].cycleSlOffset, 8),
       DoubleToString(g_gridDeploys[gi].cycleRiskPercent, 8),
+      JsonEscape(g_gridDeploys[gi].lotWeightsCsv),
       levelsJson);
 }
 
@@ -1700,6 +1801,12 @@ void RestoreGridDeployFromJson(const string &obj)
    g_gridDeploys[gi].cycleWidth        = cycleWidth;
    g_gridDeploys[gi].cycleSlOffset     = cycleSlOffset;
    g_gridDeploys[gi].cycleRiskPercent  = cycleRiskPercent;
+
+   // Absent in a snapshot written before the lot split existed -- "" keeps
+   // that grid on the equal-risk split it was deployed with.
+   string lotWeightsCsv = "";
+   JsonExtractString(obj, "lotWeights", lotWeightsCsv);
+   g_gridDeploys[gi].lotWeightsCsv = lotWeightsCsv;
 
    // Recomputes cycleTargetMoney/cycleArmMoney against the CURRENT balance
    // and resets peakProfit/trailArmed/giveBackFloorLogged -- then peakProfit/

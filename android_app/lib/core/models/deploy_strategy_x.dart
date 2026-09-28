@@ -32,6 +32,7 @@ class DeployStrategyXPayload {
     this.autoRecenter,
     this.overrideGuard,
     this.trailingStop = false,
+    this.lotWeights,
   });
 
   final String deployId;
@@ -101,6 +102,17 @@ class DeployStrategyXPayload {
   /// period/multiplier/timeframe are EA inputs, not per-deploy fields.
   final bool trailingStop;
 
+  /// Lot split across the ladder: one relative weight per level, NEAREST
+  /// MARKET FIRST (the top of a BUY grid's range, the bottom of a SELL
+  /// grid's). `[1, 1]` is 50/50, `[1, 1, 1]` is 33/33/33, `[50, 30, 20]`
+  /// front-loads the level nearest price. See core/models/grid_lot_split.dart
+  /// for the presets that build these.
+  ///
+  /// Shapes where the risk goes, never how much: the EA scales the weights
+  /// so the whole ladder stopping out at [outerSL] still costs exactly
+  /// [totalRiskPercent]. Null keeps the historical equal-RISK split, which
+  /// is also what an EA older than 3.20 does with any value here.
+  final List<double>? lotWeights;
 
   DeployStrategyXPayload withOverrideGuard(String code) => DeployStrategyXPayload(
         deployId: deployId,
@@ -120,6 +132,7 @@ class DeployStrategyXPayload {
         gridCycles: gridCycles,
         autoRecenter: autoRecenter,
         trailingStop: trailingStop,
+        lotWeights: lotWeights,
         overrideGuard: code,
       );
 
@@ -142,5 +155,6 @@ class DeployStrategyXPayload {
         if (autoRecenter != null) 'autoRecenter': autoRecenter,
         if (trailingStop) 'trailingStop': true,
         if (overrideGuard != null) 'overrideGuard': overrideGuard,
+        if (lotWeights != null) 'lotWeights': lotWeights,
       };
 }

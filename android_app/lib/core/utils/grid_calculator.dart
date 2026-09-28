@@ -5,7 +5,7 @@ import 'risk_calculator.dart';
 
 /// One leg of a Strategy X grid plan.
 class GridLevelPlan {
-  const GridLevelPlan({required this.index, required this.price, required this.lots});
+  const GridLevelPlan({required this.index, required this.price, required this.lots, this.riskMoney});
 
   /// Original 0-based level index within the full requested grid, i.e.
   /// before levels that landed below the broker's minimum lot were dropped
@@ -15,13 +15,20 @@ class GridLevelPlan {
   final int index;
   final double price;
   final double lots;
+
+  /// What this leg loses if it stops out at the grid's outer SL. Equal
+  /// across levels under the default equal-risk split; uneven under a lot
+  /// split, which is the point of showing it.
+  final double? riskMoney;
 }
 
 /// Preview of what a DEPLOY_STRATEGY_X deploy will actually place, computed
 /// with the exact same formula as the EA (StrategyXGrid.mqh's
-/// HandleDeployStrategyX): equal dollar risk per level, not equal lots --
-/// each level's distance to the single shared [outerStopLoss] differs, so
-/// an even lot split would give each level a different actual risk.
+/// PlaceGridLevels). By default that is equal dollar risk per level, not
+/// equal lots -- each level's distance to the single shared [outerStopLoss]
+/// differs, so an even lot split would give each level a different actual
+/// risk. With a lot split (`lotWeights`) the lots follow the weights instead
+/// and the SAME total risk is re-shaped across the levels.
 class GridPlan {
   const GridPlan({
     required this.levels,
@@ -186,6 +193,10 @@ GridPlan calculateGridPlan({
   double lotStep = 0.01,
   double minLot = 0.01,
   double maxLot = 100.0,
+  // DEPLOY_STRATEGY_X.lotWeights, nearest-market level first, plus the side
+  // needed to know which end of the range that is. Both or neither.
+  List<double>? lotWeights,
+  OrderSide? direction,
 }) {
   if (balance <= 0) throw ArgumentError.value(balance, 'balance', 'must be positive');
   if (totalRiskPercent <= 0) throw ArgumentError.value(totalRiskPercent, 'totalRiskPercent', 'must be positive');
@@ -199,26 +210,32 @@ GridPlan calculateGridPlan({
   final totalRiskMoney = balance * (totalRiskPercent / 100);
   final riskPerLevelMoney = totalRiskMoney / gridLevels;
 
+  final moneyPerLotByLevel = [
+    for (var i = 0; i < gridLevels; i++) ((lo + step * i - outerStopLoss).abs() / tickSize) * tickValue,
+  ];
+  final weightsByLevel = lotWeights == null || direction == null
+      ? null
+      : lotWeightsByLevel(lotWeights, direction, gridLevels);
+  final rawLotsByLevel = gridLevelRawLots(moneyPerLotByLevel, totalRiskMoney, weightsByLevel);
+
   final levels = <GridLevelPlan>[];
   var skipped = 0;
 
   for (var i = 0; i < gridLevels; i++) {
     final levelPrice = lo + step * i;
-    final slDistance = (levelPrice - outerStopLoss).abs();
-    if (slDistance <= 0) {
+    final moneyPerLot = moneyPerLotByLevel[i];
+    if (moneyPerLot <= 0) {
       skipped++;
       continue;
     }
 
-    final moneyPerLot = (slDistance / tickSize) * tickValue;
-    final rawLots = moneyPerLot > 0 ? riskPerLevelMoney / moneyPerLot : 0.0;
-    final steppedLots = RiskCalculator.floorToStep(math.min(rawLots, maxLot), lotStep);
+    final steppedLots = RiskCalculator.floorToStep(math.min(rawLotsByLevel[i], maxLot), lotStep);
     if (steppedLots < minLot) {
       skipped++;
       continue;
     }
 
-    levels.add(GridLevelPlan(index: i, price: levelPrice, lots: steppedLots));
+    levels.add(GridLevelPlan(index: i, price: levelPrice, lots: steppedLots, riskMoney: steppedLots * moneyPerLot));
   }
 
   final totalLots = levels.fold<double>(0, (sum, level) => sum + level.lots);
@@ -230,6 +247,35 @@ GridPlan calculateGridPlan({
     riskPerLevelMoney: riskPerLevelMoney,
     skippedLevels: skipped,
   );
+}
+
+/// Maps DEPLOY_STRATEGY_X.lotWeights (nearest-market level first) onto
+/// ascending level index (level 0 = the range's LOW edge). A BUY grid's
+/// nearest level is the top of its range, so its weights reverse; a SELL
+/// grid's is the bottom. Mirrors StrategyXGrid.mqh's GridLotWeightsByLevel
+/// and vps_bridge's lotWeightsByLevel. Null when the count doesn't match.
+List<double>? lotWeightsByLevel(List<double> lotWeights, OrderSide direction, int gridLevels) {
+  if (lotWeights.length != gridLevels) return null;
+  return direction == OrderSide.buy ? lotWeights.reversed.toList() : List<double>.of(lotWeights);
+}
+
+/// Unrounded lots per level. Without weights: equal money at risk per level
+/// (the EA's default). With weights: `lots_i = K * w_i`, K chosen so the
+/// whole ladder stopping out still costs [totalRiskMoney]. A level with no
+/// stop distance gets 0 (the EA skips it).
+List<double> gridLevelRawLots(List<double> moneyPerLotByLevel, double totalRiskMoney, List<double>? weightsByLevel) {
+  final n = moneyPerLotByLevel.length;
+  if (weightsByLevel == null || weightsByLevel.length != n) {
+    final riskPerLevel = totalRiskMoney / n;
+    return [for (final m in moneyPerLotByLevel) m > 0 ? riskPerLevel / m : 0.0];
+  }
+  var weightedMoney = 0.0;
+  for (var i = 0; i < n; i++) {
+    if (moneyPerLotByLevel[i] > 0) weightedMoney += weightsByLevel[i] * moneyPerLotByLevel[i];
+  }
+  if (weightedMoney <= 0) return List<double>.filled(n, 0);
+  final k = totalRiskMoney / weightedMoney;
+  return [for (var i = 0; i < n; i++) moneyPerLotByLevel[i] > 0 ? k * weightsByLevel[i] : 0.0];
 }
 
 /// Splits `[0, gridLevels)` into thirds by index, last bucket absorbing any

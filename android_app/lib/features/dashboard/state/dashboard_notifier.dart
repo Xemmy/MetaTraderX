@@ -958,6 +958,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     bool? autoRecenter,
     bool trailingStop = false,
     bool broadcast = false,
+    List<double>? lotWeights,
   }) {
     final deployId = _nonceGenerator.generate();
     final payload = DeployStrategyXPayload(
@@ -978,6 +979,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       gridTrailGiveBackPercent: gridTrailGiveBackPercent,
       gridCycles: gridCycles,
       autoRecenter: autoRecenter,
+      lotWeights: lotWeights,
     );
     _recentGridDeploys[deployId] = payload;
     if (_recentGridDeploys.length > _maxRememberedDeploys) {

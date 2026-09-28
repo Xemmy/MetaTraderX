@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "3.10"
+#property version   "3.20"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -4894,6 +4894,71 @@ bool JsonExtractObjectArray(const string json, const string key, string &out[])
       int n = ArraySize(out);
       ArrayResize(out, n + 1);
       out[n] = StringSubstr(json, start, i - start);
+   }
+   return true;
+}
+
+// Top-level array of plain numbers, e.g. DEPLOY_STRATEGY_X's "lotWeights":
+// [50,30,20]. JsonExtractStringArray only collects quoted values, so it
+// cannot read one. Returns false when the key is absent, the value is not an
+// array, or any element fails to parse as a number -- callers treat a
+// partially-read array as no array at all rather than guess at the rest.
+bool JsonExtractNumberArray(const string json, const string key, double &out[])
+{
+   ArrayResize(out, 0);
+
+   string pattern = "\"" + key + "\"";
+   int pos = StringFind(json, pattern);
+   if(pos < 0)
+      return false;
+   int colon = StringFind(json, ":", pos + StringLen(pattern));
+   if(colon < 0)
+      return false;
+
+   int len = StringLen(json);
+   int i = colon + 1;
+   while(i < len && (StringGetCharacter(json, i) == ' ' || StringGetCharacter(json, i) == '\t'
+                     || StringGetCharacter(json, i) == '\n' || StringGetCharacter(json, i) == '\r'))
+      i++;
+   if(i >= len || StringGetCharacter(json, i) != '[')
+      return false;
+   int close = StringFind(json, "]", i);
+   if(close < 0)
+      return false;
+
+   string body = StringSubstr(json, i + 1, close - i - 1);
+   StringTrimLeft(body);
+   StringTrimRight(body);
+   if(StringLen(body) == 0)
+      return true; // an empty array is a valid, empty result
+
+   string parts[];
+   int count = StringSplit(body, ',', parts);
+   if(count <= 0)
+      return false;
+   ArrayResize(out, count);
+   for(int k = 0; k < count; k++)
+   {
+      string token = parts[k];
+      StringTrimLeft(token);
+      StringTrimRight(token);
+      if(StringLen(token) == 0)
+      {
+         ArrayResize(out, 0);
+         return false;
+      }
+      // StringToDouble returns 0 for garbage, so check the characters first.
+      for(int c = 0; c < StringLen(token); c++)
+      {
+         ushort ch = StringGetCharacter(token, c);
+         bool numeric = (ch >= '0' && ch <= '9') || ch == '.' || ch == '-' || ch == '+' || ch == 'e' || ch == 'E';
+         if(!numeric)
+         {
+            ArrayResize(out, 0);
+            return false;
+         }
+      }
+      out[k] = StringToDouble(token);
    }
    return true;
 }

@@ -1302,6 +1302,16 @@ export class WsRelayServer {
     if (type === "DEPLOY_STRATEGY_X") {
       const gridPayload = envelope.payload as DeployStrategyXPayload;
 
+      // lotWeights carries one weight per level, which JSON Schema can't
+      // cross-check against gridLevels. A mismatched array would be refused
+      // by the EA anyway; rejecting here gives the trader the reason now.
+      if (gridPayload.lotWeights !== undefined && gridPayload.lotWeights.length !== gridPayload.gridLevels) {
+        const reason = `lotWeights has ${gridPayload.lotWeights.length} weight(s) but the grid has ${gridPayload.gridLevels} level(s)`;
+        this.sendError(socket, "INVALID_PAYLOAD", reason, gridPayload.deployId);
+        logger.warn("Rejected DEPLOY_STRATEGY_X: lotWeights length mismatch", { clientId, reason });
+        return;
+      }
+
       // Phase 13 Smart Market Regime Detection: pause automated grid
       // deployment/expansion while the EA's most recently broadcast regime
       // for this account is Trending AND the requested range overlaps the
@@ -1384,6 +1394,8 @@ export class WsRelayServer {
         freeMargin: guardAccountId ? this.lastFreeMarginByAccount.get(guardAccountId) : undefined,
         leverage: guardAccountId ? this.lastLeverageByAccount.get(guardAccountId) : undefined,
         symbolMeta: guardAccountId ? this.lastSymbolMetaByAccount.get(guardAccountId) : undefined,
+        direction: gridPayload.direction,
+        lotWeights: gridPayload.lotWeights,
       });
       if (!marginCheck.allowed) {
         this.sendError(socket, "MARGIN_REQUIREMENT_EXCEEDED", marginCheck.reason);

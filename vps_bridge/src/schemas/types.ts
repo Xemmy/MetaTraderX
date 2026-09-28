@@ -917,6 +917,14 @@ export interface DeployStrategyXPayload {
    * EA inputs rather than per-deploy fields.
    */
   trailingStop?: boolean;
+  /**
+   * Relative lot share per level, index 0 = the level nearest market (see
+   * deployStrategyX.schema.ts). The EA rescales it so the whole ladder
+   * stopping out still costs exactly `totalRiskPercent`. Optional because
+   * omitted means the legacy equal-risk split, and an EA older than 3.20
+   * ignores the field.
+   */
+  lotWeights?: number[];
 }
 
 /**

@@ -140,5 +140,32 @@ export const deployStrategyXSchema = {
      * ATR period/multiplier/timeframe are EA inputs, not per-deploy.
      */
     trailingStop: { type: "boolean" },
+    /**
+     * Lot split across the ladder: one relative weight per level, index 0 =
+     * the level NEAREST current market (the range's top edge for a BUY grid,
+     * its bottom edge for a SELL grid), running outward. Weights are shares,
+     * not lots: [1, 1] is a 50/50 split, [1, 1, 1] is 33/33/33, [50, 30, 20]
+     * front-loads the near level.
+     *
+     * The split never changes how much is risked, only where: the EA scales
+     * the weights so that every leg stopping out at `outerSL` together loses
+     * exactly `totalRiskPercent` of balance, the same budget the default
+     * split spends, and its existing risk-budget cutoff still skips any leg
+     * that would breach it after lot-step rounding.
+     *
+     * Omitted means the historical equal-RISK split (each level risks the
+     * same money, so levels nearer the stop carry more lots) -- which is also
+     * why this is optional: an EA build older than 3.20 ignores it.
+     *
+     * Length must equal `gridLevels`; JSON Schema can't compare the two, so
+     * wsServer.ts enforces that before the deploy is forwarded. The 100
+     * ceiling is a usability bound on a relative weight, not a safety limit.
+     */
+    lotWeights: {
+      type: "array",
+      minItems: 2,
+      maxItems: 500,
+      items: { type: "number", exclusiveMinimum: 0, maximum: 100 },
+    },
   },
 } as const;

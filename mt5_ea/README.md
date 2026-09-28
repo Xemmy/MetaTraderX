@@ -326,6 +326,14 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   `rangeStart`, `rangeEnd`, `gridLevels`, `outerSL`, `totalRiskPercent`, plus optional `tp1`/`tp2`/
   `tp3`). Handled by `StrategyXGrid.mqh` (see below); `outerSL` is required, same "no SL, no order"
   rule as `EXECUTE_ORDER`, and must clear the entire range on the side implied by `direction`.
+  Optional `lotWeights` (EA 3.20+) sets the **lot split**: one positive relative weight per level,
+  nearest-market level first (`[1,1,1]` = 33/33/33, `[50,30,20]` = front-loaded). `PlaceGridLevels`
+  sizes `lots_i = K * w_i` with `K` chosen so the whole ladder stopping out at `outerSL` still loses
+  exactly `totalRiskPercent` of balance, then applies the usual lot cap, lot-step rounding and
+  risk-budget cutoff; `InpLotMultiplier` is ignored for that grid. The split is stored on the grid
+  (`lotWeightsCsv`, persisted in the grid-state snapshot) so dormant activation and every Scalp Grid
+  recycle keep it. A count that doesn't match `gridLevels`, or a non-positive weight, rejects the
+  deploy. Omitted = the historical equal-risk-per-level split.
 - `CANCEL_PENDINGS` — `{}`. Cancels every pending order carrying one of this EA's magic numbers via
   `OrderSendAsync` (`TRADE_ACTION_REMOVE`). Never touches pending orders placed manually or by
   another EA.

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/broker_symbol.dart';
 import '../../../core/models/execute_order.dart';
+import '../../../core/models/grid_lot_split.dart';
 import '../../../core/models/symbol_category.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
@@ -16,6 +17,7 @@ import '../../../widgets/symbol_selector_widget.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
 import 'feature_info_icon.dart';
+import 'grid_lot_split_section.dart';
 import 'grid_preset_editor_sheet.dart';
 import 'market_preview.dart';
 import 'quick_offset_chips.dart';
@@ -75,6 +77,11 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   int _gridCycles = 1;
   bool _autoRecenter = false;
   bool _trailingStop = false;
+
+  /// How lots are shared across the levels (DEPLOY_STRATEGY_X.lotWeights).
+  /// Equal risk is the historical default and sends nothing.
+  GridLotSplit _lotSplit = const GridLotSplit();
+  int _lotSplitGeneration = 0;
 
   /// Off by default: the Scalp Grid preset otherwise armed Grid Cycle
   /// silently as a side effect of a button whose label only promises the
@@ -408,10 +415,41 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
         lotStep: specs.lotStep,
         minLot: specs.minLot,
         maxLot: specs.maxLot,
+        lotWeights: _lotSplit.weightsFor(levels),
+        direction: _direction,
       );
     } catch (_) {
       return null;
     }
+  }
+
+  /// A preset fixes the level count as well as the shares, so "33/33/33"
+  /// turns the form into a three-level grid in one tap.
+  void _applyLotSplitPreset(GridLotSplitPreset preset) {
+    setState(() {
+      _lotSplitGeneration++;
+      _lotSplit = GridLotSplit.fromPreset(preset);
+      _gridLevelsController.text = preset.levels.toString();
+    });
+  }
+
+  void _setLotSplitMode(GridLotSplitMode mode) {
+    setState(() {
+      _lotSplitGeneration++;
+      final levels = _gridLevels ?? 0;
+      // Switching to Custom seeds an even split for the current ladder, so
+      // there is always something sensible to edit.
+      if (mode == GridLotSplitMode.custom &&
+          (_lotSplit.mode != GridLotSplitMode.custom || _lotSplit.customPercents.length != levels) &&
+          levels >= 2) {
+        _lotSplit = GridLotSplit(
+          mode: mode,
+          customPercents: List<double>.filled(levels, double.parse((100 / levels).toStringAsFixed(2))),
+        );
+      } else {
+        _lotSplit = _lotSplit.copyWith(mode: mode);
+      }
+    });
   }
 
   /// Validates one TP1/TP2/TP3 field ([bucket] 0/1/2) -- blank is valid
@@ -574,6 +612,16 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 if (parsed == null || parsed < 2 || parsed > 500) return 'Must be a whole number between 2 and 500';
                 return null;
               },
+            ),
+            const SizedBox(height: 12),
+            GridLotSplitSection(
+              split: _lotSplit,
+              generation: _lotSplitGeneration,
+              levels: _gridLevels,
+              onModeChanged: _setLotSplitMode,
+              onPreset: _applyLotSplitPreset,
+              onCustomChanged: (percents) =>
+                  setState(() => _lotSplit = _lotSplit.copyWith(customPercents: percents)),
             ),
             const SizedBox(height: 16),
             TextFormField(
@@ -942,6 +990,15 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     final tp2 = _tp2;
     final tp3 = _tp3;
 
+    // A custom split that no longer fits the ladder (levels edited after it
+    // was set) is refused here rather than silently sent as something else.
+    final splitError = _lotSplit.validate(gridLevels);
+    if (splitError != null) {
+      setState(() => _submitError = splitError);
+      return;
+    }
+    final lotWeights = _lotSplit.weightsFor(gridLevels);
+
     final gridTpPercent = _gridTpPercent;
     final gridTrailArmPercent = _gridTrailArmPercent;
     final gridTrailGiveBackPercent = _gridTrailGiveBackPercent;
@@ -969,6 +1026,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       gridCycles: gridCycles,
       autoRecenter: _autoRecenter,
       broadcast: _broadcast,
+      lotSplitPercents: lotWeights,
     );
     if (confirmed != true || !context.mounted) return;
 
@@ -991,6 +1049,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       autoRecenter: _autoRecenter ? true : null,
       trailingStop: _trailingStop,
       broadcast: _broadcast,
+      lotWeights: lotWeights,
     );
     if (!context.mounted) return;
     setState(() => _submitting = false);
@@ -1033,6 +1092,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     int? gridCycles,
     required bool autoRecenter,
     required bool broadcast,
+    List<double>? lotSplitPercents,
   }) {
     return showDialog<bool>(
       context: context,
@@ -1047,6 +1107,11 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
             Text('Grid Levels: $gridLevels'),
             Text('Outer SL: $outerSL'),
             Text('Total Risk: ${totalRiskPercent.toStringAsFixed(1)}%'),
+            Text(
+              lotSplitPercents == null
+                  ? 'Lot split: equal risk per level'
+                  : 'Lot split (nearest price first): ${formatLotSplit(lotSplitPercents)}',
+            ),
             if (tp1 != null) Text('TP1: $tp1'),
             if (tp2 != null) Text('TP2: $tp2'),
             if (tp3 != null) Text('TP3: $tp3'),
@@ -1170,7 +1235,11 @@ class _GridSummaryCard extends StatelessWidget {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(level.price.toStringAsFixed(5)),
-                            Text('${level.lots.toStringAsFixed(2)} Lots'),
+                            Text(
+                              level.riskMoney == null
+                                  ? '${level.lots.toStringAsFixed(2)} Lots'
+                                  : '${level.lots.toStringAsFixed(2)} Lots · ${formatMoney(level.riskMoney!, currency)} risk',
+                            ),
                           ],
                         ),
                       ),
