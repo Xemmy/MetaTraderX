@@ -1387,22 +1387,25 @@ class _ExpandableSection extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
-      child: Theme(
-        data: theme.copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          initiallyExpanded: initiallyExpanded,
-          title: Row(
-            children: [
-              Flexible(child: Text(title, style: theme.textTheme.titleSmall)),
-              if (badge != null) ...[const SizedBox(width: 8), badge!],
-              if (info != null) info!,
-            ],
-          ),
-          subtitle: Text(subtitle, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
-          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          expandedCrossAxisAlignment: CrossAxisAlignment.start,
-          children: children,
+      child: ExpansionTile(
+        // No raw color literal here (see no_raw_colors_test.dart): a
+        // borderless shape hides the default divider line ExpansionTile
+        // draws around its children during the expand animation, same
+        // visual effect as overriding dividerColor without touching Colors.
+        shape: const RoundedRectangleBorder(side: BorderSide.none),
+        collapsedShape: const RoundedRectangleBorder(side: BorderSide.none),
+        initiallyExpanded: initiallyExpanded,
+        title: Row(
+          children: [
+            Flexible(child: Text(title, style: theme.textTheme.titleSmall)),
+            if (badge != null) ...[const SizedBox(width: 8), badge!],
+            if (info != null) info!,
+          ],
         ),
+        subtitle: Text(subtitle, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: children,
       ),
     );
   }
