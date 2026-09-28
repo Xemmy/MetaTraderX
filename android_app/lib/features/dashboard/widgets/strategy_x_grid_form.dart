@@ -613,14 +613,21 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               },
             ),
             const SizedBox(height: 12),
-            GridLotSplitSection(
-              split: _lotSplit,
-              generation: _lotSplitGeneration,
-              levels: _gridLevels,
-              onModeChanged: _setLotSplitMode,
-              onPreset: _applyLotSplitPreset,
-              onCustomChanged: (percents) =>
-                  setState(() => _lotSplit = _lotSplit.copyWith(customPercents: percents)),
+            _ExpandableSection(
+              title: 'Lot split',
+              subtitle: _lotSplit.mode.label,
+              children: [
+                GridLotSplitSection(
+                  split: _lotSplit,
+                  generation: _lotSplitGeneration,
+                  levels: _gridLevels,
+                  showHeader: false,
+                  onModeChanged: _setLotSplitMode,
+                  onPreset: _applyLotSplitPreset,
+                  onCustomChanged: (percents) =>
+                      setState(() => _lotSplit = _lotSplit.copyWith(customPercents: percents)),
+                ),
+              ],
             ),
             const SizedBox(height: 16),
             TextFormField(
@@ -650,209 +657,218 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               ),
             ],
             const SizedBox(height: 24),
-            Row(
-              children: [
-                Text('Take-Profit Ladder (optional)', style: Theme.of(context).textTheme.titleMedium),
-                const FeatureInfoIcon(
-                  title: 'Take-Profit Ladder (TP1/TP2/TP3)',
-                  explanation:
-                      'Splits the grid\'s levels into thirds by price -- the closest third to Range '
-                      'Start gets TP1, the middle third TP2, the furthest third TP3 -- and gives '
-                      'every leg in a bucket that bucket\'s price as its own take-profit. Leave a '
-                      'field blank to leave that third of the grid running with no fixed take-profit '
-                      '(a runner), same as before this feature existed. The first time a TP1 leg '
-                      'actually fills at its take-profit (not a stop-out, not a manual close), the EA '
-                      'automatically moves every other still-open, currently-winning leg of this same '
-                      'grid to its own breakeven, and closes the worst-performing legs of this grid '
-                      '(ranked by floating P&L per lot) -- the percentage is set on the EA '
-                      '(InpGridTP1ClosePct, default 50%). This never touches any other grid or account.',
-                  example: 'A 9-level BUY grid: levels 0-2 target TP1, 3-5 target TP2, 6-8 target TP3. '
-                      'Price rises and fills a TP1 leg. The EA immediately moves every other winning '
-                      'leg\'s stop to its own breakeven, and force-closes the worst 50% of the '
-                      'remaining legs (by floating P&L per lot) -- leaving the rest to run toward '
-                      'TP2/TP3 with reduced risk.',
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            if (market != null && _rangeStart != null && _rangeEnd != null && _outerSl != null) ...[
-              QuickOffsetChips(
-                label: 'Auto-fill TP1/TP2/TP3 from risk:reward (off Outer SL risk)',
-                offsets: _riskRewardRatios,
-                chipLabelBuilder: (ratio) => '1:${ratio.toStringAsFixed(0)}',
-                onSelected: (ratio) => _applyRiskRewardTps(ratio, market),
+            _ExpandableSection(
+              title: 'Take-Profit Ladder',
+              subtitle: [_tp1, _tp2, _tp3].where((tp) => tp != null).isEmpty
+                  ? 'Optional -- off (legs run with no fixed take-profit)'
+                  : 'Set: ${[
+                      if (_tp1 != null) 'TP1',
+                      if (_tp2 != null) 'TP2',
+                      if (_tp3 != null) 'TP3',
+                    ].join(', ')}',
+              info: const FeatureInfoIcon(
+                title: 'Take-Profit Ladder (TP1/TP2/TP3)',
+                explanation:
+                    'Splits the grid\'s levels into thirds by price -- the closest third to Range '
+                    'Start gets TP1, the middle third TP2, the furthest third TP3 -- and gives '
+                    'every leg in a bucket that bucket\'s price as its own take-profit. Leave a '
+                    'field blank to leave that third of the grid running with no fixed take-profit '
+                    '(a runner), same as before this feature existed. The first time a TP1 leg '
+                    'actually fills at its take-profit (not a stop-out, not a manual close), the EA '
+                    'automatically moves every other still-open, currently-winning leg of this same '
+                    'grid to its own breakeven, and closes the worst-performing legs of this grid '
+                    '(ranked by floating P&L per lot) -- the percentage is set on the EA '
+                    '(InpGridTP1ClosePct, default 50%). This never touches any other grid or account.',
+                example: 'A 9-level BUY grid: levels 0-2 target TP1, 3-5 target TP2, 6-8 target TP3. '
+                    'Price rises and fills a TP1 leg. The EA immediately moves every other winning '
+                    'leg\'s stop to its own breakeven, and force-closes the worst 50% of the '
+                    'remaining legs (by floating P&L per lot) -- leaving the rest to run toward '
+                    'TP2/TP3 with reduced risk.',
               ),
-              const SizedBox(height: 8),
-            ],
-            Row(
               children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _tp1Controller,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'TP1 (price)'),
-                    validator: (value) => _validateTp(value, 0),
+                if (market != null && _rangeStart != null && _rangeEnd != null && _outerSl != null) ...[
+                  QuickOffsetChips(
+                    label: 'Auto-fill TP1/TP2/TP3 from risk:reward (off Outer SL risk)',
+                    offsets: _riskRewardRatios,
+                    chipLabelBuilder: (ratio) => '1:${ratio.toStringAsFixed(0)}',
+                    onSelected: (ratio) => _applyRiskRewardTps(ratio, market),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextFormField(
-                    controller: _tp2Controller,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'TP2 (price)'),
-                    validator: (value) => _validateTp(value, 1),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextFormField(
-                    controller: _tp3Controller,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'TP3 (price)'),
-                    validator: (value) => _validateTp(value, 2),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-            Row(
-              children: [
-                Text('Grid Cycle (optional)', style: Theme.of(context).textTheme.titleMedium),
-                if (_hasCycleExit) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.errorContainer,
-                      borderRadius: BorderRadius.circular(999),
+                  const SizedBox(height: 8),
+                ],
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _tp1Controller,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'TP1 (price)'),
+                        validator: (value) => _validateTp(value, 0),
+                      ),
                     ),
-                    child: Text(
-                      'ARMED',
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: Theme.of(context).colorScheme.onErrorContainer,
-                            fontWeight: FontWeight.w700,
-                          ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _tp2Controller,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'TP2 (price)'),
+                        validator: (value) => _validateTp(value, 1),
+                      ),
                     ),
-                  ),
-                ],
-                const FeatureInfoIcon(
-                  title: 'Grid Cycle',
-                  explanation:
-                      'Exits on what the grid is worth as a whole, rather than on each leg\'s own '
-                      'take-profit price. Target % closes every leg of THIS grid once its combined '
-                      'floating profit reaches that percent of your balance -- so a cycle can bank a '
-                      'net win even while some legs are still red. Give-back arms once the grid has '
-                      'been up by the arm %, then closes it if it hands back that percent of its best '
-                      'moment. Both are scoped to this one grid: no other grid and no other account is '
-                      'ever touched. Cycles is how many times the grid re-arms itself after banking, '
-                      'and it only ever re-arms after one of these two exits -- legs stopping out, a '
-                      'manual close, or the equity kill-switch all end the grid for good. Leave the '
-                      'fields blank to deploy exactly as before.',
-                  example: 'Balance 10,000, Target 0.25%, Give-back arm 0.15% / 40%, Cycles 3. The grid '
-                      'closes as soon as it is up \$25. If it only ever reaches \$18 and then slips '
-                      'back to \$10.80 (40% off that peak), the give-back lock banks the \$10.80 '
-                      'instead of waiting. Either way the grid re-arms at the new price, up to 3 '
-                      'cycles total.',
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _tp3Controller,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'TP3 (price)'),
+                        validator: (value) => _validateTp(value, 2),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Row(
+            const SizedBox(height: 16),
+            _ExpandableSection(
+              key: ValueKey('grid-cycle-section-$_hasCycleExit'),
+              title: 'Grid Cycle & Advanced',
+              subtitle: _hasCycleExit
+                  ? 'Armed -- banks the grid\'s combined profit and re-arms'
+                  : 'Optional -- off (deploys as a one-shot grid)',
+              badge: _hasCycleExit
+                  ? Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.errorContainer,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        'ARMED',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              color: Theme.of(context).colorScheme.onErrorContainer,
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                    )
+                  : null,
+              info: const FeatureInfoIcon(
+                title: 'Grid Cycle',
+                explanation:
+                    'Exits on what the grid is worth as a whole, rather than on each leg\'s own '
+                    'take-profit price. Target % closes every leg of THIS grid once its combined '
+                    'floating profit reaches that percent of your balance -- so a cycle can bank a '
+                    'net win even while some legs are still red. Give-back arms once the grid has '
+                    'been up by the arm %, then closes it if it hands back that percent of its best '
+                    'moment. Both are scoped to this one grid: no other grid and no other account is '
+                    'ever touched. Cycles is how many times the grid re-arms itself after banking, '
+                    'and it only ever re-arms after one of these two exits -- legs stopping out, a '
+                    'manual close, or the equity kill-switch all end the grid for good. Leave the '
+                    'fields blank to deploy exactly as before.',
+                example: 'Balance 10,000, Target 0.25%, Give-back arm 0.15% / 40%, Cycles 3. The grid '
+                    'closes as soon as it is up \$25. If it only ever reaches \$18 and then slips '
+                    'back to \$10.80 (40% off that peak), the give-back lock banks the \$10.80 '
+                    'instead of waiting. Either way the grid re-arms at the new price, up to 3 '
+                    'cycles total.',
+              ),
+              initiallyExpanded: _hasCycleExit,
               children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _gridTpPercentController,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Target %', helperText: 'of balance'),
-                    validator: (value) => _validateOptionalPercent(value, 'Target %', max: 5),
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _gridTpPercentController,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'Target %', helperText: 'of balance'),
+                        validator: (value) => _validateOptionalPercent(value, 'Target %', max: 5),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _gridTrailArmPercentController,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'Give-back arm %', helperText: 'of balance'),
+                        validator: (value) => _validateOptionalPercent(value, 'Give-back arm %', max: 5),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _gridTrailGiveBackPercentController,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'Give-back %', helperText: 'of peak'),
+                        validator: _validateGiveBackPercent,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextFormField(
-                    controller: _gridTrailArmPercentController,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Give-back arm %', helperText: 'of balance'),
-                    validator: (value) => _validateOptionalPercent(value, 'Give-back arm %', max: 5),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextFormField(
-                    controller: _gridTrailGiveBackPercentController,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'Give-back %', helperText: 'of peak'),
-                    validator: _validateGiveBackPercent,
-                  ),
-                ),
-              ],
-            ),
-            if (_targetMoneyEstimate(state.balance) != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                'Target is about ${formatMoney(_targetMoneyEstimate(state.balance)!, state.currency)} at the current '
-                'balance -- an estimate; the EA re-reads your balance at the start of every cycle.',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
-              ),
-            ],
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: Text('Cycles: $_gridCycles${_gridCycles == 1 ? ' (one-shot)' : ''}'),
-                ),
-                IconButton(
-                  onPressed: _gridCycles > 1 ? () => setState(() => _gridCycles--) : null,
-                  icon: const Icon(Icons.remove_circle_outline),
-                  tooltip: 'Fewer cycles',
-                ),
-                IconButton(
-                  onPressed: _gridCycles < 10 ? () => setState(() => _gridCycles++) : null,
-                  icon: const Icon(Icons.add_circle_outline),
-                  tooltip: 'More cycles',
-                ),
-              ],
-            ),
-            // Both of these carried a three-line paragraph as a permanent
-            // subtitle, which is most of a screen for two switches. The full
-            // explanation moved into the info icon this form already uses
-            // everywhere else -- there when it is wanted, not underfoot.
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Row(
-                children: [
-                  const Flexible(child: Text('Trailing stop on filled legs')),
-                  const FeatureInfoIcon(
-                    title: 'Trailing stop on filled legs',
-                    explanation:
-                        'Each leg that fills gets a Chandelier ATR trailing stop that only ever tightens. '
-                        'Armed for the whole grid, so one or two filled legs start trailing immediately '
-                        'without waiting for the rest of the ladder.',
-                    example: 'Three of eight legs have filled. All three are already trailing; the five '
-                        'unfilled legs are unaffected until they fill.',
+                if (_targetMoneyEstimate(state.balance) != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Target is about ${formatMoney(_targetMoneyEstimate(state.balance)!, state.currency)} at the current '
+                    'balance -- an estimate; the EA re-reads your balance at the start of every cycle.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
                   ),
                 ],
-              ),
-              value: _trailingStop,
-              onChanged: (value) => setState(() => _trailingStop = value),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Row(
-                children: [
-                  const Flexible(child: Text('Re-anchor ladder at deploy')),
-                  const FeatureInfoIcon(
-                    title: 'Re-anchor ladder at deploy',
-                    explanation:
-                        'The EA slides the whole ladder onto the live price when it deploys, and again at '
-                        'each cycle. Width and stop distance stay exactly as set here.',
-                    example: 'You set the ladder while EURUSD was 1.0850 but deploy at 1.0900 -- the rungs '
-                        'move up with the market instead of sitting 50 pips away.',
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('Cycles: $_gridCycles${_gridCycles == 1 ? ' (one-shot)' : ''}'),
+                    ),
+                    IconButton(
+                      onPressed: _gridCycles > 1 ? () => setState(() => _gridCycles--) : null,
+                      icon: const Icon(Icons.remove_circle_outline),
+                      tooltip: 'Fewer cycles',
+                    ),
+                    IconButton(
+                      onPressed: _gridCycles < 10 ? () => setState(() => _gridCycles++) : null,
+                      icon: const Icon(Icons.add_circle_outline),
+                      tooltip: 'More cycles',
+                    ),
+                  ],
+                ),
+                // Both of these carried a three-line paragraph as a permanent
+                // subtitle, which is most of a screen for two switches. The full
+                // explanation moved into the info icon this form already uses
+                // everywhere else -- there when it is wanted, not underfoot.
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Row(
+                    children: [
+                      const Flexible(child: Text('Trailing stop on filled legs')),
+                      const FeatureInfoIcon(
+                        title: 'Trailing stop on filled legs',
+                        explanation:
+                            'Each leg that fills gets a Chandelier ATR trailing stop that only ever tightens. '
+                            'Armed for the whole grid, so one or two filled legs start trailing immediately '
+                            'without waiting for the rest of the ladder.',
+                        example: 'Three of eight legs have filled. All three are already trailing; the five '
+                            'unfilled legs are unaffected until they fill.',
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              value: _autoRecenter,
-              onChanged: (value) => setState(() => _autoRecenter = value),
+                  value: _trailingStop,
+                  onChanged: (value) => setState(() => _trailingStop = value),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Row(
+                    children: [
+                      const Flexible(child: Text('Re-anchor ladder at deploy')),
+                      const FeatureInfoIcon(
+                        title: 'Re-anchor ladder at deploy',
+                        explanation:
+                            'The EA slides the whole ladder onto the live price when it deploys, and again at '
+                            'each cycle. Width and stop distance stay exactly as set here.',
+                        example: 'You set the ladder while EURUSD was 1.0850 but deploy at 1.0900 -- the rungs '
+                            'move up with the market instead of sitting 50 pips away.',
+                      ),
+                    ],
+                  ),
+                  value: _autoRecenter,
+                  onChanged: (value) => setState(() => _autoRecenter = value),
+                ),
+              ],
             ),
             const SizedBox(height: 16),
             Text('Total Risk: ${_totalRiskPercent.toStringAsFixed(1)}%', style: Theme.of(context).textTheme.titleMedium),
@@ -1337,6 +1353,57 @@ class _ScalpPresetButton extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// A collapsed-by-default card for an optional/advanced part of the form --
+/// the ladder shape (Lot split), the Take-Profit Ladder, and Grid Cycle plus
+/// its two switches. Collapsed, it still shows a one-line summary (and an
+/// ARMED [badge] where relevant) so nothing important is hidden, only the
+/// controls for it -- the same fields, same validators, same everything, just
+/// not all on screen by default the way the pre-collapse form had them.
+class _ExpandableSection extends StatelessWidget {
+  const _ExpandableSection({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.children,
+    this.badge,
+    this.info,
+    this.initiallyExpanded = false,
+  });
+
+  final String title;
+  final String subtitle;
+  final Widget? badge;
+  final Widget? info;
+  final bool initiallyExpanded;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Theme(
+        data: theme.copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          initiallyExpanded: initiallyExpanded,
+          title: Row(
+            children: [
+              Flexible(child: Text(title, style: theme.textTheme.titleSmall)),
+              if (badge != null) ...[const SizedBox(width: 8), badge!],
+              if (info != null) info!,
+            ],
+          ),
+          subtitle: Text(subtitle, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          children: children,
+        ),
+      ),
     );
   }
 }

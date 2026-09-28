@@ -27,9 +27,14 @@ class GridLotSplitSection extends StatelessWidget {
     required this.onPreset,
     required this.onCustomChanged,
     this.generation = 0,
+    this.showHeader = true,
   });
 
   final GridLotSplit split;
+
+  /// False when an enclosing widget (e.g. a collapsible section) already
+  /// renders its own "Lot split" title, so this doesn't repeat it.
+  final bool showHeader;
 
   /// Bumped by the form whenever the split is replaced wholesale (a preset,
   /// a mode switch) so the Custom fields re-seed from the new shares instead
@@ -52,35 +57,39 @@ class GridLotSplitSection extends StatelessWidget {
     final error = levelCount == null ? null : split.validate(levelCount);
 
     return Container(
-      padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: tokens.surfaceRaised,
-        borderRadius: context.shape.chipRadius,
-        border: Border.all(color: tokens.border),
-      ),
+      padding: showHeader ? const EdgeInsets.all(AppSpacing.md) : EdgeInsets.zero,
+      decoration: showHeader
+          ? BoxDecoration(
+              color: tokens.surfaceRaised,
+              borderRadius: context.shape.chipRadius,
+              border: Border.all(color: tokens.border),
+            )
+          : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(Icons.stacked_bar_chart, size: 18, color: tokens.brand),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(child: Text('Lot split', style: context.text.titleSmall)),
-              const FeatureInfoIcon(
-                title: 'Lot split',
-                explanation:
-                    'Decides how the grid\'s lots are shared across its levels. It never changes how much '
-                    'you risk: whatever the split, the whole grid stopping out at the Outer SL costs exactly '
-                    'your Total Risk %. Shares are listed nearest to price first.\n\n'
-                    'Equal risk (the default) gives every level the same money at risk, so levels closer to '
-                    'the stop carry more lots. Equal lots gives every level the same size.',
-                example:
-                    '3 levels, 33/33/33: three equal lots. 50/30/20: half the size on the level that '
-                    'fills first, a fifth on the deepest one.',
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.sm),
+          if (showHeader) ...[
+            Row(
+              children: [
+                Icon(Icons.stacked_bar_chart, size: 18, color: tokens.brand),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(child: Text('Lot split', style: context.text.titleSmall)),
+                const FeatureInfoIcon(
+                  title: 'Lot split',
+                  explanation:
+                      'Decides how the grid\'s lots are shared across its levels. It never changes how much '
+                      'you risk: whatever the split, the whole grid stopping out at the Outer SL costs exactly '
+                      'your Total Risk %. Shares are listed nearest to price first.\n\n'
+                      'Equal risk (the default) gives every level the same money at risk, so levels closer to '
+                      'the stop carry more lots. Equal lots gives every level the same size.',
+                  example:
+                      '3 levels, 33/33/33: three equal lots. 50/30/20: half the size on the level that '
+                      'fills first, a fifth on the deepest one.',
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+          ],
           Text('Quick load', style: context.text.labelMedium),
           const SizedBox(height: AppSpacing.xs),
           Wrap(
