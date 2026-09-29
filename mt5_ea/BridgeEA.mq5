@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "3.40"
+#property version   "3.50"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -354,11 +354,25 @@ input double InpChandelierATRMult   = 3.0;
 input int    InpChandelierLookback  = 22;
 input int    InpChandelierCheckSec  = 5;             // wall-clock cadence for trail recompute
 
+// Which locked legs Trail Past Breakeven moves. ALL = every leg the lock
+// has reached (the original behaviour). HALF = only the OLDEST ceil(n/2)
+// locked legs of each symbol+direction group; the newer ones stay parked at
+// their fee-inclusive breakeven with room to run. Oldest-first rather than
+// most-profitable-first so the trailed set is stable across sweeps instead of
+// legs flipping in and out as prices move. Wire names "ALL"/"HALF" -- see
+// BETrailCoverageName/HandleSetGlobalBreakevenTrail.
+enum ENUM_BE_TRAIL_COVERAGE
+{
+   BE_TRAIL_ALL,   // trail every locked leg
+   BE_TRAIL_HALF   // trail the oldest half of each symbol+direction's locked legs
+};
+
 input group "=== Global Basket Breakeven ==="
 input bool   InpGlobalBEEnabledDefault  = false;      // initial state; toggle at runtime via SET_GLOBAL_BREAKEVEN
 input double InpGlobalBEThresholdMoney  = 50.0;        // total basket floating profit (account currency) that arms the lock
 input bool   InpGlobalBETrailEnabledDefault = false;  // initial state; toggle at runtime via SET_GLOBAL_BREAKEVEN_TRAIL -- extends the lock above into a fee-inclusive trailing stop once a leg reaches its own breakeven; has no effect while the lock itself is off/unarmed
 input double InpGlobalBETrailStepPips       = 5.0;    // minimum SL improvement (pips) required before a trail update is actually sent -- the throttle that keeps this from looking hyperactive to the LP
+input ENUM_BE_TRAIL_COVERAGE InpGlobalBETrailCoverage = BE_TRAIL_ALL; // initial coverage; change at runtime via SET_GLOBAL_BREAKEVEN_TRAIL's `coverage`
 
 input group "=== Basket Status Broadcast ==="
 input int    InpBasketStatusIntervalSec = 1;          // wall-clock cadence for BASKET_STATUS (only sent while positions are open) -- feeds the app's Cumulative Risk Engine, so this stays at CLAUDE.md's "every second" cadence
@@ -744,15 +758,18 @@ private:
    bool   m_locked;   // true once winners have been locked for the current arming cycle
    bool   m_trailEnabled;
    double m_trailStepPips;
+   ENUM_BE_TRAIL_COVERAGE m_trailCoverage;
 
 public:
-   void Init(bool enabledDefault, double thresholdMoney, bool trailEnabledDefault, double trailStepPips)
+   void Init(bool enabledDefault, double thresholdMoney, bool trailEnabledDefault, double trailStepPips,
+             ENUM_BE_TRAIL_COVERAGE trailCoverage)
    {
       m_enabled = enabledDefault;
       m_thresholdMoney = thresholdMoney;
       m_locked = false;
       m_trailEnabled = trailEnabledDefault;
       m_trailStepPips = trailStepPips;
+      m_trailCoverage = trailCoverage;
    }
 
    void SetEnabled(bool enabled)
@@ -786,6 +803,11 @@ public:
    void SetTrailStepPips(double stepPips) { m_trailStepPips = stepPips; }
    bool IsTrailEnabled() const { return m_trailEnabled; }
    double TrailStepPips() const { return m_trailStepPips; }
+   // Same no-re-arm reasoning: narrowing to HALF just stops trailing the newer
+   // legs from the next sweep on -- a stop already tightened stays where it
+   // is (nothing here ever loosens an SL).
+   void SetTrailCoverage(ENUM_BE_TRAIL_COVERAGE coverage) { m_trailCoverage = coverage; }
+   ENUM_BE_TRAIL_COVERAGE TrailCoverage() const { return m_trailCoverage; }
 
    // Lets a ticket freed from rescue adoption (RescueFinish) get an
    // immediate re-check instead of waiting for a fresh threshold crossing --
@@ -848,7 +870,7 @@ private:
    void TrailLockedLegsToBreakeven()
    {
       int outOfScope = 0;
-      TrailBreakevenLockedLegsToCurrentPrice(m_trailStepPips, outOfScope);
+      TrailBreakevenLockedLegsToCurrentPrice(m_trailStepPips, m_trailCoverage, outOfScope);
    }
 };
 
@@ -1004,7 +1026,8 @@ int OnInit()
    g_mtfStructure.Init(_Symbol);
    // Clamped global, not the raw input -- SET_EA_CONFIG can move the threshold
    // after this, and the manager must read the same number EA_CONFIG reports.
-   g_globalBE.Init(InpGlobalBEEnabledDefault, g_globalBEThresholdMoney, InpGlobalBETrailEnabledDefault, g_globalBETrailStepPips);
+   g_globalBE.Init(InpGlobalBEEnabledDefault, g_globalBEThresholdMoney, InpGlobalBETrailEnabledDefault, g_globalBETrailStepPips,
+                   InpGlobalBETrailCoverage);
    g_basketTarget.Init(InpBasketTargetEnabledDefault, InpBasketTargetMoneyDefault);
    g_basketEquityTrail.Init(InpBasketEquityTrailEnabledDefault, InpBasketEquityTrailMoneyDefault);
    g_timeExit.Init(InpTimeExitEnabledDefault, InpTimeExitMaxMinutesDefault);
@@ -2463,8 +2486,31 @@ void HandleSetGlobalBreakevenTrail(const string &payloadJson)
       g_globalBE.SetTrailStepPips(clamped);
    }
 
-   LogInfo(StringFormat("BridgeEA: Global Basket Breakeven Trail %s (stepPips %.2f)",
-               enabled ? "ENABLED" : "disabled", g_globalBE.TrailStepPips()));
+   // Optional, same "omitted = unchanged" rule as stepPips. An unrecognised
+   // value is logged and ignored rather than guessed at -- the rest of the
+   // command (enabled/stepPips) has already been applied and stays applied.
+   string coverage;
+   if(JsonExtractString(payloadJson, "coverage", coverage))
+   {
+      if(coverage == "ALL")
+         g_globalBE.SetTrailCoverage(BE_TRAIL_ALL);
+      else if(coverage == "HALF")
+         g_globalBE.SetTrailCoverage(BE_TRAIL_HALF);
+      else
+         LogError("BridgeEA: SET_GLOBAL_BREAKEVEN_TRAIL unknown coverage ignored: " + payloadJson);
+   }
+
+   LogInfo(StringFormat("BridgeEA: Global Basket Breakeven Trail %s (stepPips %.2f, coverage %s)",
+               enabled ? "ENABLED" : "disabled", g_globalBE.TrailStepPips(),
+               BETrailCoverageName(g_globalBE.TrailCoverage())));
+}
+
+// Wire name for ENUM_BE_TRAIL_COVERAGE -- the exact strings the
+// SET_GLOBAL_BREAKEVEN_TRAIL schema's `coverage` enum and BASKET_STATUS's
+// `breakevenTrailCoverage` use.
+string BETrailCoverageName(ENUM_BE_TRAIL_COVERAGE coverage)
+{
+   return (coverage == BE_TRAIL_HALF) ? "HALF" : "ALL";
 }
 
 //+------------------------------------------------------------------+
@@ -2981,10 +3027,26 @@ int LockAllWinningLegsToBreakeven(int &outOfScope, string symbolFilter = "")
 // Only ever acts on a leg whose current SL has ALREADY reached that leg's own
 // entry-anchored fee-inclusive breakeven (ComputeFeeInclusiveBreakeven) -- it
 // extends the lock, it never races ahead of it or substitutes for it.
-int TrailBreakevenLockedLegsToCurrentPrice(double stepPips, int &outOfScope)
+//
+// `coverage` (Trail Past Breakeven's All/Half option): BE_TRAIL_ALL trails
+// every such leg, exactly as before the option existed. BE_TRAIL_HALF first
+// collects the locked legs, then trails only the oldest ceil(n/2) of each
+// symbol+direction group (see IsInTrailedHalf); the rest keep their breakeven
+// stop untouched. A single locked leg in a group is still trailed.
+int TrailBreakevenLockedLegsToCurrentPrice(double stepPips, ENUM_BE_TRAIL_COVERAGE coverage, int &outOfScope)
 {
    int trailed = 0;
    outOfScope = 0;
+
+   // Pass 1: every leg that is in scope and already locked at (or past) its
+   // own breakeven. Recorded with its group key and open time so HALF can
+   // rank it; ALL uses the same list and simply trails all of it.
+   ulong    lockedTickets[];
+   string   lockedSymbols[];
+   long     lockedTypes[];
+   long     lockedTimes[];
+   int      lockedCount = 0;
+
    int totalPositions = PositionsTotal();
    for(int i = 0; i < totalPositions; i++)
    {
@@ -3013,11 +3075,42 @@ int TrailBreakevenLockedLegsToCurrentPrice(double stepPips, int &outOfScope)
       if(entryBE <= 0)
          continue;
 
-      string symbol = PositionGetString(POSITION_SYMBOL);
-      long   type    = PositionGetInteger(POSITION_TYPE);
-
+      // ComputeFeeInclusiveBreakeven reselects via the ticket, so the
+      // position properties below still belong to this leg.
+      long type = PositionGetInteger(POSITION_TYPE);
       bool reachedOwnBreakeven = (type == POSITION_TYPE_BUY) ? (curSL >= entryBE) : (curSL <= entryBE);
       if(!reachedOwnBreakeven)
+         continue;
+
+      ArrayResize(lockedTickets, lockedCount + 1);
+      ArrayResize(lockedSymbols, lockedCount + 1);
+      ArrayResize(lockedTypes,   lockedCount + 1);
+      ArrayResize(lockedTimes,   lockedCount + 1);
+      lockedTickets[lockedCount] = ticket;
+      lockedSymbols[lockedCount] = PositionGetString(POSITION_SYMBOL);
+      lockedTypes[lockedCount]   = type;
+      lockedTimes[lockedCount]   = PositionGetInteger(POSITION_TIME_MSC);
+      lockedCount++;
+   }
+
+   // Pass 2: trail the selected legs.
+   for(int k = 0; k < lockedCount; k++)
+   {
+      if(coverage == BE_TRAIL_HALF
+         && !IsInTrailedHalf(k, lockedTickets, lockedSymbols, lockedTypes, lockedTimes, lockedCount))
+         continue; // newer half -- stays parked at its breakeven lock
+
+      ulong ticket = lockedTickets[k];
+      // Pass 1 ran before any modify this sweep, but reselect anyway: the
+      // position may have closed in between, and the live SL is what the
+      // step gate must compare against.
+      if(!PositionSelectByTicket(ticket))
+         continue;
+
+      string symbol = lockedSymbols[k];
+      long   type   = lockedTypes[k];
+      double curSL  = PositionGetDouble(POSITION_SL);
+      if(curSL == 0)
          continue;
 
       double candidate = ComputeFeeInclusiveTrailStop(ticket);
@@ -3042,6 +3135,28 @@ int TrailBreakevenLockedLegsToCurrentPrice(double stepPips, int &outOfScope)
       trailed++;
    }
    return trailed;
+}
+
+// BE_TRAIL_HALF's selection rule for entry `idx` of the locked-leg arrays
+// built by TrailBreakevenLockedLegsToCurrentPrice: true when it is among the
+// oldest ceil(n/2) legs sharing its symbol AND direction. Ordered by open
+// time (ms), ticket as the tiebreak so two fills in the same millisecond still
+// rank deterministically. O(n^2) over locked legs only, which is a handful in
+// practice and runs on the timer, not per tick.
+bool IsInTrailedHalf(int idx, const ulong &tickets[], const string &symbols[],
+                     const long &types[], const long &times[], int count)
+{
+   int groupSize = 0;
+   int olderCount = 0;
+   for(int j = 0; j < count; j++)
+   {
+      if(symbols[j] != symbols[idx] || types[j] != types[idx])
+         continue;
+      groupSize++;
+      if(times[j] < times[idx] || (times[j] == times[idx] && tickets[j] < tickets[idx]))
+         olderCount++;
+   }
+   return olderCount < (groupSize + 1) / 2;
 }
 
 double GetPositionCommission(ulong positionId)
@@ -4622,7 +4737,7 @@ void SendBasketStatus()
    }
 
    string payload = StringFormat(
-      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"basketScope\":\"%s\",\"basketScopeFloatingPnl\":%s,\"breakevenThresholdMoney\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"breakevenTrailEnabled\":%s,\"breakevenTrailStepPips\":%s,\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"symbolBreakevenLock\":[%s],\"tpLadders\":[%s],\"netExposure\":[%s],\"killSwitch\":%s,\"timestamp\":%d}",
+      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"basketScope\":\"%s\",\"basketScopeFloatingPnl\":%s,\"breakevenThresholdMoney\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"breakevenTrailEnabled\":%s,\"breakevenTrailStepPips\":%s,\"breakevenTrailCoverage\":\"%s\",\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"symbolBreakevenLock\":[%s],\"tpLadders\":[%s],\"netExposure\":[%s],\"killSwitch\":%s,\"timestamp\":%d}",
       DoubleToString(ourFloating, 2),
       DoubleToString(unmanagedPnl, 2),
       DoubleToString(ourFloating + unmanagedPnl, 2),
@@ -4635,6 +4750,7 @@ void SendBasketStatus()
       g_globalBE.IsLocked() ? "true" : "false",
       g_globalBE.IsTrailEnabled() ? "true" : "false",
       DoubleToString(g_globalBE.TrailStepPips(), 2),
+      BETrailCoverageName(g_globalBE.TrailCoverage()),
       positionsJson,
       pendingJson,
       pendingTruncated ? "true" : "false",

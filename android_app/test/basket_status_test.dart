@@ -1,4 +1,5 @@
 import 'package:android_app/core/models/basket_status.dart';
+import 'package:android_app/core/models/set_global_breakeven_trail.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -508,6 +509,27 @@ void _basketScopeTests() {
     test('carries the breakeven threshold so the UI can say what it is waiting for', () {
       expect(payloadWith({'breakevenThresholdMoney': 50.0}).breakevenThresholdMoney, 50.0);
       expect(payloadWith({}).breakevenThresholdMoney, isNull);
+    });
+  });
+
+  group('BasketStatusPayload.breakevenTrailCoverage', () {
+    BasketStatusPayload payloadWith(Map<String, dynamic> extra) => BasketStatusPayload.fromJson({
+          'totalFloatingPnl': 10.0,
+          'breakevenEnabled': true,
+          'breakevenLocked': false,
+          'positions': const [],
+          'timestamp': 1,
+          ...extra,
+        });
+
+    test('parses HALF and ALL', () {
+      expect(payloadWith({'breakevenTrailCoverage': 'HALF'}).breakevenTrailCoverage, BreakevenTrailCoverage.half);
+      expect(payloadWith({'breakevenTrailCoverage': 'ALL'}).breakevenTrailCoverage, BreakevenTrailCoverage.all);
+    });
+
+    test('an older EA without the field, or an unknown value, reads as ALL', () {
+      expect(payloadWith({}).breakevenTrailCoverage, BreakevenTrailCoverage.all);
+      expect(payloadWith({'breakevenTrailCoverage': 'QUARTER'}).breakevenTrailCoverage, BreakevenTrailCoverage.all);
     });
   });
 }

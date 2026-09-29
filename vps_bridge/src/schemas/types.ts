@@ -715,6 +715,13 @@ export interface BasketStatusPayload {
    * while `breakevenTrailEnabled` is false.
    */
   breakevenTrailStepPips?: number;
+  /**
+   * Which locked legs the trail applies to (see
+   * setGlobalBreakevenTrail.schema.ts's `coverage`). Absent on EA builds
+   * older than the coverage option, which always trailed every leg --
+   * equivalent to "ALL".
+   */
+  breakevenTrailCoverage?: BreakevenTrailCoverage;
   positions: unknown[];
   /**
    * Working/pending orders this EA owns (see [PendingOrderPayload]).
@@ -855,7 +862,11 @@ export interface SetGlobalBreakevenPayload {
 export interface SetGlobalBreakevenTrailPayload {
   enabled: boolean;
   stepPips?: number;
+  coverage?: BreakevenTrailCoverage;
 }
+
+/** Which locked legs Trail Past Breakeven moves -- see setGlobalBreakevenTrail.schema.ts. */
+export type BreakevenTrailCoverage = "ALL" | "HALF";
 
 export interface DeployStrategyXPayload {
   deployId: string;

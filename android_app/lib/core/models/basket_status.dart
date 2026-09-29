@@ -1,5 +1,6 @@
 import 'execute_order.dart';
 import 'tp_ladder.dart';
+import 'set_global_breakeven_trail.dart';
 
 /// One open position in the EA's basket, as reported by BASKET_STATUS.
 class BasketPosition {
@@ -553,6 +554,7 @@ class BasketStatusPayload {
     this.breakevenThresholdMoney,
     this.breakevenTrailEnabled = false,
     this.breakevenTrailStepPips,
+    this.breakevenTrailCoverage = BreakevenTrailCoverage.all,
     this.netExposure = const [],
     this.killSwitch,
   });
@@ -590,6 +592,7 @@ class BasketStatusPayload {
       // same as the feature simply not existing yet.
       breakevenTrailEnabled: json['breakevenTrailEnabled'] as bool? ?? false,
       breakevenTrailStepPips: (json['breakevenTrailStepPips'] as num?)?.toDouble(),
+      breakevenTrailCoverage: BreakevenTrailCoverage.fromWire(json['breakevenTrailCoverage'] as String?),
       // Absent entirely against an EA build older than Symbol Breakeven
       // Auto-Close -- an empty list, exactly what "nothing armed" looks like.
       symbolBreakevenClose: symBECloseJson is List
@@ -719,6 +722,10 @@ class BasketStatusPayload {
   /// requires before sending another modify. Null against an older EA build,
   /// or while [breakevenTrailEnabled] is false.
   final double? breakevenTrailStepPips;
+
+  /// Which locked legs the trail moves. [BreakevenTrailCoverage.all] against
+  /// an EA build older than the option -- which is what such a build does.
+  final BreakevenTrailCoverage breakevenTrailCoverage;
 
   /// The basket profit figure the breakeven/target/trail features are really
   /// comparing against their thresholds, falling back to [totalFloatingPnl]

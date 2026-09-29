@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:android_app/core/layout/block_layout.dart';
 import 'package:android_app/core/models/bridge_inbound_message.dart';
 import 'package:android_app/core/models/message_type.dart';
+import 'package:android_app/core/models/set_global_breakeven_trail.dart';
 import 'package:android_app/core/network/connection_status.dart';
 import 'package:android_app/core/network/websocket_service.dart';
 import 'package:android_app/core/theme/app_tokens.dart';
@@ -49,6 +50,7 @@ class _FakeWebSocketService extends WebSocketService {
   /// the Automation switches were previously only asserted to *render*, so
   /// nothing pinned that flipping one actually puts a command on the wire.
   final automationCommands = <String>[];
+  final trailPayloads = <Map<String, Object?>>[];
 
   @override
   bool sendGetRegimeSnapshot(Map<String, Object?> payloadJson, {String? accountId}) {
@@ -71,6 +73,13 @@ class _FakeWebSocketService extends WebSocketService {
   @override
   bool sendSetGlobalBreakeven(Map<String, Object?> payloadJson, {String? accountId}) {
     automationCommands.add('SET_GLOBAL_BREAKEVEN');
+    return true;
+  }
+
+  @override
+  bool sendSetGlobalBreakevenTrail(Map<String, Object?> payloadJson, {String? accountId}) {
+    automationCommands.add('SET_GLOBAL_BREAKEVEN_TRAIL');
+    trailPayloads.add(payloadJson);
     return true;
   }
 
@@ -103,6 +112,7 @@ class _FakeWebSocketService extends WebSocketService {
     String accountId = 'acct-1',
     List<Object> positions = const [],
     bool unmanagedTruncated = false,
+    Map<String, Object?> extra = const {},
   }) {
     _msgs.add(
       BridgeBroadcastMessage(
@@ -116,6 +126,7 @@ class _FakeWebSocketService extends WebSocketService {
           'positions': positions,
           'unmanagedTruncated': unmanagedTruncated,
           'pendingOrders': const [],
+          ...extra,
         },
         accountId: accountId,
         timestamp: 1735689600000,
@@ -653,6 +664,69 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.widgetList<Switch>(find.byType(Switch)).last.value, isTrue);
+    });
+
+    group('trail coverage (All legs / Half)', () {
+      SegmentedButton<BreakevenTrailCoverage> selector(WidgetTester tester) =>
+          tester.widget<SegmentedButton<BreakevenTrailCoverage>>(find.byKey(const Key('breakevenTrailCoverage')));
+
+      testWidgets('defaults to All legs and is inert until the trail is armed', (tester) async {
+        await pump(tester);
+        fake.emitConnected();
+        fake.emitAccountInfo(accountId: 'acct-1');
+        await tester.pumpAndSettle();
+
+        expect(find.text('All legs'), findsOneWidget);
+        expect(find.text('Half'), findsOneWidget);
+        expect(selector(tester).selected, {BreakevenTrailCoverage.all});
+        expect(selector(tester).onSelectionChanged, isNull, reason: 'breakeven and trail are both off');
+
+        // Breakeven on, trail still off: still inert.
+        fake.emitBasket(extra: {'breakevenEnabled': true});
+        await tester.pumpAndSettle();
+        expect(selector(tester).onSelectionChanged, isNull, reason: 'the trail itself is off');
+
+        fake.emitBasket(extra: {'breakevenEnabled': true, 'breakevenTrailEnabled': true});
+        await tester.pumpAndSettle();
+        expect(selector(tester).onSelectionChanged, isNotNull);
+      });
+
+      testWidgets('choosing Half sends coverage without disarming the trail', (tester) async {
+        await pump(tester);
+        fake.emitConnected();
+        fake.emitAccountInfo(accountId: 'acct-1');
+        fake.emitBasket(extra: {'breakevenEnabled': true, 'breakevenTrailEnabled': true});
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Half'));
+        await tester.pumpAndSettle();
+
+        expect(fake.trailPayloads, [
+          {'enabled': true, 'coverage': 'HALF'},
+        ]);
+        expect(selector(tester).selected, {BreakevenTrailCoverage.half});
+        expect(find.textContaining('oldest half of each pair'), findsOneWidget);
+      });
+
+      testWidgets('the EA reporting its coverage wins over the optimistic pick', (tester) async {
+        await pump(tester);
+        fake.emitConnected();
+        fake.emitAccountInfo(accountId: 'acct-1');
+        fake.emitBasket(extra: {'breakevenEnabled': true, 'breakevenTrailEnabled': true});
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Half'));
+        await tester.pumpAndSettle();
+        expect(selector(tester).selected, {BreakevenTrailCoverage.half});
+
+        fake.emitBasket(extra: {
+          'breakevenEnabled': true,
+          'breakevenTrailEnabled': true,
+          'breakevenTrailCoverage': 'ALL',
+        });
+        await tester.pumpAndSettle();
+        expect(selector(tester).selected, {BreakevenTrailCoverage.all});
+      });
     });
   });
 }

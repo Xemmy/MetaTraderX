@@ -25,5 +25,17 @@ export const setGlobalBreakevenTrailSchema = {
      * ceiling, not a safety one.
      */
     stepPips: { type: "number", exclusiveMinimum: 0, maximum: 1000 },
+    /**
+     * Which locked legs the trail applies to. "ALL" trails every leg the
+     * breakeven lock has reached (the original behaviour). "HALF" trails only
+     * the OLDEST ceil(n/2) locked legs of each symbol+direction group; the
+     * newer ones stay parked at their fee-inclusive breakeven with room to
+     * run. Oldest-first (not most-profitable-first) so membership is stable
+     * across sweeps instead of legs flipping in and out as prices move.
+     * Optional: omitted leaves the EA's current coverage unchanged, same as
+     * stepPips. A closed enum, not a percentage -- the EA only implements
+     * these two rules.
+     */
+    coverage: { type: "string", enum: ["ALL", "HALF"] },
   },
 } as const;

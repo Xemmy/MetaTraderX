@@ -16,6 +16,7 @@ import 'regime_history.dart';
 import 'rescue_ended.dart';
 import 'rescue_status.dart';
 import 'reset_zone.dart';
+import 'set_global_breakeven_trail.dart';
 import 'strategy_recommendation.dart';
 import 'symbol_exposure.dart';
 import 'symbol_info.dart';
@@ -50,6 +51,7 @@ class AccountSnapshot {
     this.basketStatus,
     this.globalBreakevenEnabled = false,
     this.globalBreakevenTrailEnabled = false,
+    this.globalBreakevenTrailCoverage = BreakevenTrailCoverage.all,
     this.basketTargetEnabled = false,
     this.basketTargetMoney,
     this.basketEquityTrailEnabled = false,
@@ -256,6 +258,11 @@ class AccountSnapshot {
   /// Breakeven (SET_GLOBAL_BREAKEVEN_TRAIL). Same optimistic-then-reconciled
   /// pattern as [globalBreakevenEnabled]/[BasketStatusPayload.breakevenTrailEnabled].
   final bool globalBreakevenTrailEnabled;
+
+  /// Trail Past Breakeven's All/Half option -- same optimistic-then-reconciled
+  /// pattern as [globalBreakevenTrailEnabled], reconciled from
+  /// [BasketStatusPayload.breakevenTrailCoverage].
+  final BreakevenTrailCoverage globalBreakevenTrailCoverage;
   final bool basketTargetEnabled;
   final double? basketTargetMoney;
   final bool basketEquityTrailEnabled;
@@ -461,6 +468,7 @@ class AccountSnapshot {
     BasketStatusPayload? basketStatus,
     bool? globalBreakevenEnabled,
     bool? globalBreakevenTrailEnabled,
+    BreakevenTrailCoverage? globalBreakevenTrailCoverage,
     bool? basketTargetEnabled,
     Object? basketTargetMoney = _unset,
     bool? basketEquityTrailEnabled,
@@ -517,6 +525,7 @@ class AccountSnapshot {
       basketStatus: basketStatus ?? this.basketStatus,
       globalBreakevenEnabled: globalBreakevenEnabled ?? this.globalBreakevenEnabled,
       globalBreakevenTrailEnabled: globalBreakevenTrailEnabled ?? this.globalBreakevenTrailEnabled,
+      globalBreakevenTrailCoverage: globalBreakevenTrailCoverage ?? this.globalBreakevenTrailCoverage,
       basketTargetEnabled: basketTargetEnabled ?? this.basketTargetEnabled,
       basketTargetMoney: identical(basketTargetMoney, _unset) ? this.basketTargetMoney : basketTargetMoney as double?,
       basketEquityTrailEnabled: basketEquityTrailEnabled ?? this.basketEquityTrailEnabled,

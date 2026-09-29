@@ -6,6 +6,7 @@ import '../../../core/layout/block_layout_providers.dart';
 import '../../../core/models/account_snapshot.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/market_regime.dart';
+import '../../../core/models/set_global_breakeven_trail.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -714,6 +715,7 @@ class _AutomationCard extends ConsumerWidget {
     final breakevenLocked = ref.watch(dashboardProvider.select((s) => s.basketStatus?.breakevenLocked ?? false));
     final breakevenTrailEnabled = ref.watch(dashboardProvider.select((s) => s.globalBreakevenTrailEnabled));
     final breakevenTrailStepPips = ref.watch(dashboardProvider.select((s) => s.globalBreakevenTrailStepPips));
+    final breakevenTrailCoverage = ref.watch(dashboardProvider.select((s) => s.globalBreakevenTrailCoverage));
     // The SCOPE-AWARE figure, not totalFloatingPnl: this row is about Global
     // Basket Breakeven, and that feature arms on the profit across the
     // positions its sweep can actually reach. Showing the narrower number here
@@ -774,13 +776,35 @@ class _AutomationCard extends ConsumerWidget {
             // be explained, not left to look broken.
             detail: !breakevenEnabled
                 ? 'Turn on Global Basket Breakeven first -- this only trails a leg that has already locked.'
-                : breakevenTrailStepPips == null
-                    ? 'Keeps tightening each locked leg\'s stop as price runs further, in fixed pip steps.'
-                    : 'Moves a locked leg\'s stop again every '
-                        '${breakevenTrailStepPips % 1 == 0 ? breakevenTrailStepPips.toStringAsFixed(0) : breakevenTrailStepPips.toStringAsFixed(1)} '
-                        'pips of further favorable movement.',
+                : (breakevenTrailStepPips == null
+                        ? 'Keeps tightening each locked leg\'s stop as price runs further, in fixed pip steps.'
+                        : 'Moves a locked leg\'s stop again every '
+                            '${breakevenTrailStepPips % 1 == 0 ? breakevenTrailStepPips.toStringAsFixed(0) : breakevenTrailStepPips.toStringAsFixed(1)} '
+                            'pips of further favorable movement.') +
+                    (breakevenTrailCoverage == BreakevenTrailCoverage.half
+                        ? ' Only the oldest half of each pair\'s locked legs trail; the rest stay at breakeven.'
+                        : ''),
             enabled: breakevenTrailEnabled,
             onChanged: connected && breakevenEnabled ? notifier.setGlobalBreakevenTrail : null,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          // All/Half coverage. Only operable while the trail itself is
+          // armed: changing it re-sends the trail's current `enabled`, and a
+          // selector that silently did nothing while the trail is off would
+          // read as broken.
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SegmentedButton<BreakevenTrailCoverage>(
+              key: const Key('breakevenTrailCoverage'),
+              segments: const [
+                ButtonSegment(value: BreakevenTrailCoverage.all, label: Text('All legs')),
+                ButtonSegment(value: BreakevenTrailCoverage.half, label: Text('Half')),
+              ],
+              selected: {breakevenTrailCoverage},
+              onSelectionChanged: connected && breakevenEnabled && breakevenTrailEnabled
+                  ? (s) => notifier.setGlobalBreakevenTrailCoverage(s.first)
+                  : null,
+            ),
           ),
           const Divider(height: AppSpacing.xl),
           _AutomationRow(
@@ -883,14 +907,20 @@ const _breakevenTrailExplanation =
     'far enough to clear a full step -- never continuously. That keeps the number '
     'of stop modifications low on purpose, so it does not read as hyperactive '
     'stop-loss churn to your broker or liquidity provider. It never widens a stop, '
-    'and it never touches a leg that has not reached its own breakeven yet.';
+    'and it never touches a leg that has not reached its own breakeven yet.\n\n'
+    'All legs / Half: "All legs" trails every locked leg. "Half" trails only the '
+    'oldest half (rounded up) of each pair\'s locked buys and, separately, its '
+    'locked sells; the newer ones keep their breakeven stop and have room to run. '
+    'Oldest first, so the same legs stay in the trailed half as prices move.';
 
 const _breakevenTrailExample =
     'Step size 5 pips. A leg locks to breakeven at 1.1000. Price runs to 1.1006 -- '
     'more than one step past 1.1000 -- so the stop moves to roughly 1.1005 (one '
     'step, fee-inclusive offset applied). Price then drifts between 1.1005 and '
     '1.1008 without clearing another full 5-pip step: the stop does not move '
-    'again until it does.';
+    'again until it does.\n\n'
+    'With "Half": four EURUSD buys are locked. The two opened first trail as above; '
+    'the two newer ones stay at their own breakeven.';
 
 const _autoStrategyExplanation =
     'This is the ONE Auto-Strategy control -- a single account-wide master switch '

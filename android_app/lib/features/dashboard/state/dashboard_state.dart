@@ -16,6 +16,7 @@ import '../../../core/models/regime_history.dart';
 import '../../../core/models/rescue_ended.dart';
 import '../../../core/models/rescue_status.dart';
 import '../../../core/models/reset_zone.dart';
+import '../../../core/models/set_global_breakeven_trail.dart';
 import '../../../core/models/strategy_recommendation.dart';
 import '../../../core/models/symbol_exposure.dart';
 import '../../../core/models/symbol_info.dart';
@@ -228,6 +229,7 @@ class DashboardState {
   BasketStatusPayload? get basketStatus => _selected.basketStatus;
   bool get globalBreakevenEnabled => _selected.globalBreakevenEnabled;
   bool get globalBreakevenTrailEnabled => _selected.globalBreakevenTrailEnabled;
+  BreakevenTrailCoverage get globalBreakevenTrailCoverage => _selected.globalBreakevenTrailCoverage;
   double? get globalBreakevenTrailStepPips => _selected.basketStatus?.breakevenTrailStepPips;
   bool get basketTargetEnabled => _selected.basketTargetEnabled;
   double? get basketTargetMoney => _selected.basketTargetMoney;

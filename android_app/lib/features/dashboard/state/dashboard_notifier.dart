@@ -147,7 +147,13 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// the moment a real EA broadcast reconciles the state, since from then on
   /// the broadcast is the authority and an unrelated later undelivered
   /// command must not roll back a value the EA has since confirmed.
-  ({String accountId, bool autoStrategyActive, bool globalBreakevenEnabled, bool globalBreakevenTrailEnabled})? _automationRevert;
+  ({
+    String accountId,
+    bool autoStrategyActive,
+    bool globalBreakevenEnabled,
+    bool globalBreakevenTrailEnabled,
+    BreakevenTrailCoverage globalBreakevenTrailCoverage,
+  })? _automationRevert;
 
   /// Captures the pre-toggle Automation state for [_automationRevert].
   /// `accountId` is null only when no account has been selected yet, in
@@ -164,6 +170,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       autoStrategyActive: snapshot.autoStrategyActive,
       globalBreakevenEnabled: snapshot.globalBreakevenEnabled,
       globalBreakevenTrailEnabled: snapshot.globalBreakevenTrailEnabled,
+      globalBreakevenTrailCoverage: snapshot.globalBreakevenTrailCoverage,
     );
   }
 
@@ -306,6 +313,26 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     }
     _rememberAutomationState(accountId);
     if (accountId != null) _updateAccount(accountId, (s) => s.copyWith(globalBreakevenTrailEnabled: enabled));
+  }
+
+  /// Switches Trail Past Breakeven between trailing every locked leg and only
+  /// the oldest half of each pair's. Re-sends the CURRENT `enabled` (the
+  /// schema requires it) so changing coverage never arms or disarms the
+  /// trail as a side effect; `stepPips` is omitted so the EA keeps its own.
+  void setGlobalBreakevenTrailCoverage(BreakevenTrailCoverage coverage) {
+    final accountId = state.selectedAccountId;
+    final sent = _webSocketService.sendSetGlobalBreakevenTrail(
+      SetGlobalBreakevenTrailPayload(enabled: state.globalBreakevenTrailEnabled, coverage: coverage).toJson(),
+      accountId: accountId,
+    );
+    if (!sent) {
+      state = state.copyWith(
+        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
+      );
+      return;
+    }
+    _rememberAutomationState(accountId);
+    if (accountId != null) _updateAccount(accountId, (s) => s.copyWith(globalBreakevenTrailCoverage: coverage));
   }
 
   /// Arms/disarms the EA's autonomous entry logic (Dashboard Auto-Strategy
@@ -1574,6 +1601,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
             basketStatus: basketStatus,
             globalBreakevenEnabled: basketStatus.breakevenEnabled,
             globalBreakevenTrailEnabled: basketStatus.breakevenTrailEnabled,
+            globalBreakevenTrailCoverage: basketStatus.breakevenTrailCoverage,
             symbolBreakevenIntent: pruneSymbolBreakevenIntent(
               intent: s.symbolBreakevenIntent,
               eaArmedSymbols: armedSymbols,
@@ -1900,6 +1928,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         autoStrategyActive: revert.autoStrategyActive,
         globalBreakevenEnabled: revert.globalBreakevenEnabled,
         globalBreakevenTrailEnabled: revert.globalBreakevenTrailEnabled,
+        globalBreakevenTrailCoverage: revert.globalBreakevenTrailCoverage,
       ),
     );
   }

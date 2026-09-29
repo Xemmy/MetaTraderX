@@ -41,6 +41,15 @@ describe("SET_GLOBAL_BREAKEVEN_TRAIL", () => {
     expect(ok({ enabled: true, stepPips: 1000.1 })).toBe(false);
   });
 
+  it("coverage is optional and limited to ALL/HALF", () => {
+    expect(ok({ enabled: true, coverage: "ALL" })).toBe(true);
+    expect(ok({ enabled: true, coverage: "HALF" })).toBe(true);
+    expect(ok({ enabled: false, stepPips: 5, coverage: "HALF" })).toBe(true);
+    expect(ok({ enabled: true, coverage: "half" })).toBe(false);
+    expect(ok({ enabled: true, coverage: "QUARTER" })).toBe(false);
+    expect(ok({ enabled: true, coverage: 50 })).toBe(false);
+  });
+
   it("rejects unknown properties", () => {
     expect(ok({ enabled: true, stepPips: 5, thresholdMoney: 20 })).toBe(false);
   });
