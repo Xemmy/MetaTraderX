@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "3.50"
+#property version   "3.51"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -946,7 +946,7 @@ int OnInit()
       LogWarn(StringFormat("BridgeEA: WARNING - drawdown ceiling %.2f%% is outside the allowed 0-or-%.0f-%.0f%% range; enforcing %.2f%% instead.",
                   InpMaxAccountDrawdownPercent, kMinDrawdownPercent, kMaxDrawdownPercentCeiling, g_maxDrawdownPercent));
    else if(g_maxDrawdownPercent == 0.0)
-      LogWarn(StringFormat("BridgeEA: equity kill-switch DISABLED (ceiling set to 0) -- no autonomous drawdown protection is active."));
+      LogWarn("BridgeEA: equity kill-switch DISABLED (ceiling set to 0) -- no autonomous drawdown protection is active.");
    else
       LogInfo(StringFormat("BridgeEA: equity kill-switch ceiling set to %.2f%% of peak equity.", g_maxDrawdownPercent));
    g_maxDrawdownPercentSeed = g_maxDrawdownPercent;
