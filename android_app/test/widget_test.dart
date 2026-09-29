@@ -142,7 +142,15 @@ void main() {
     // than below-the-fold text.
     expect(find.text('Market Watch', skipOffstage: false), findsOneWidget);
 
-    // Settings left the bar for the Assistant, and opens as a pushed route
+    // Market fills the fifth slot; the Assistant is hidden unless enabled in
+    // Settings (showAssistant defaults off).
+    expect(find.text('Assistant', skipOffstage: false), findsNothing);
+    await tester.tap(find.text('Market'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Market'), findsOneWidget);
+    expect(find.text('Charts', skipOffstage: false), findsOneWidget);
+
+    // Settings left the bar for a fifth tab, and opens as a pushed route
     // from the AppBar gear -- the entry point README.md already documented.
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();

@@ -20,6 +20,7 @@ import '../../dashboard/dashboard_blocks.dart';
 import '../../dashboard/screens/dashboard_tab.dart';
 import '../../dashboard/widgets/accounts_block.dart';
 import '../../execution/screens/execution_tab.dart';
+import '../../market/screens/market_tab.dart';
 import '../../positions/positions_blocks.dart';
 import '../../positions/screens/positions_tab.dart';
 import '../../../widgets/blocks/edit_layout_sheet.dart';
@@ -29,7 +30,7 @@ import '../state/selected_tab_provider.dart';
 
 /// Main app scaffold: a [BottomAppBar] of four destinations around a docked,
 /// glowing FAB for Execution -- Dashboard, Positions, (Execution), Analytics,
-/// Assistant -- backed by a PageController for state-preserved navigation,
+/// Market (Assistant if enabled in Settings) -- backed by a PageController for state-preserved navigation,
 /// plus the PANIC button, a Settings route and the global Multi-Account
 /// Selector in the AppBar.
 ///
@@ -54,9 +55,9 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
   Timer? _keepAliveStopTimer;
 
   /// Index order, not visual order -- see [kExecutionTabIndex].
-  static const _tabs = [DashboardTab(), ExecutionTab(), PositionsTab(), ActivityTab(), AssistantTab()];
+  static const _baseTabs = [DashboardTab(), ExecutionTab(), PositionsTab(), ActivityTab()];
 
-  static const _titles = ['Dashboard', 'Execution', 'Positions', 'Analytics', 'Assistant'];
+  static const _baseTitles = ['Dashboard', 'Execution', 'Positions', 'Analytics'];
 
   @override
   void initState() {
@@ -211,6 +212,10 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
     final state = ref.watch(dashboardProvider);
     final notifier = ref.read(dashboardProvider.notifier);
     final haltStatus = ref.watch(emergencyHaltStatusProvider);
+    final showAssistant = ref.watch(featureFlagsProvider.select((f) => f.showAssistant));
+    // The fifth slot is the Assistant only when opted into; otherwise Market.
+    final tabs = [..._baseTabs, showAssistant ? const AssistantTab() : const MarketTab()];
+    final titles = [..._baseTitles, showAssistant ? 'Assistant' : 'Market'];
 
     // A descendant (the Settings tab's cross-link tiles) asking to be taken
     // to another tab. jumpToPage rather than animateToPage: the user has
@@ -248,7 +253,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_titles[_index]),
+        title: Text(titles[_index]),
         actions: [
           // Phase RISK: PANIC: CLOSE ALL POSITIONS -- always visible and
           // always ENABLED (deliberately not gated on `haltStatus`/
@@ -277,7 +282,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
               tooltip: 'Customize this screen',
               onPressed: () => showEditLayoutSheet(context, screen, unavailable: _unavailableBlocks(screen)),
             ),
-          // Settings left the bottom bar to make room for the Assistant.
+          // Settings left the bottom bar to make room for a fifth tab.
           // This is the entry point README.md already documented ("Tap the
           // settings icon on the dashboard's app bar").
           IconButton(
@@ -315,7 +320,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
           setState(() => _index = index);
           _syncSelectedTabProvider(index);
         },
-        children: _tabs,
+        children: tabs,
       ),
       // BottomAppBar + centerDocked rather than a hand-rolled Stack: the
       // notch and the FAB stay in agreement, and the Scaffold keeps
@@ -357,10 +362,10 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
               onTap: _onTabTapped,
             ),
             _NavItem(
-              index: kAssistantTabIndex,
+              index: kMarketTabIndex,
               current: _index,
-              icon: Icons.auto_awesome_outlined,
-              label: 'Assistant',
+              icon: showAssistant ? Icons.auto_awesome_outlined : Icons.public,
+              label: showAssistant ? 'Assistant' : 'Market',
               onTap: _onTabTapped,
             ),
           ],

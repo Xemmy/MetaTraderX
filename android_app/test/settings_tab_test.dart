@@ -319,8 +319,8 @@ void main() {
       // docs/DESIGN_SYSTEM.md's rule 3 names. Both bumps are the failure this
       // test exists to force. Down to 13 when the Trade Copier broadcast
       // switch was replaced by per-account copy trading (Settings > Copy
-      // trading), which is not a visibility flag.
-      expect(kFeatureFlagCatalog, hasLength(13));
+      // trading), which is not a visibility flag. Back up to 14 for showAssistant.
+      expect(kFeatureFlagCatalog, hasLength(14));
     });
 
     test('every descriptor is bound to a distinct flag', () {

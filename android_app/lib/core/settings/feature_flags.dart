@@ -18,6 +18,7 @@ class FeatureFlags {
     this.showAlerts = true,
     this.showNews = true,
     this.showMarketSessions = true,
+    this.showAssistant = false,
   });
 
   /// Execution tab: the Price <-> Points calculator card.
@@ -94,6 +95,12 @@ class FeatureFlags {
   /// changes because of it.
   final bool showNews;
 
+  /// Bottom bar: the AI Assistant tab. Defaults OFF -- it needs an LLM key
+  /// configured on the bridge (ASSISTANT_LLM_API_KEY), so without one the tab
+  /// is dead weight. When off the slot shows the Market tab instead. The
+  /// wire handling stays in place either way.
+  final bool showAssistant;
+
   FeatureFlags copyWith({
     bool? showPricePointsCalc,
     bool? showStrategyXMode,
@@ -108,6 +115,7 @@ class FeatureFlags {
     bool? showAlerts,
     bool? showNews,
     bool? showMarketSessions,
+    bool? showAssistant,
   }) {
     return FeatureFlags(
       showPricePointsCalc: showPricePointsCalc ?? this.showPricePointsCalc,
@@ -123,6 +131,7 @@ class FeatureFlags {
       showAlerts: showAlerts ?? this.showAlerts,
       showNews: showNews ?? this.showNews,
       showMarketSessions: showMarketSessions ?? this.showMarketSessions,
+      showAssistant: showAssistant ?? this.showAssistant,
     );
   }
 }

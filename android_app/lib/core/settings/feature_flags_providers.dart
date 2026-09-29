@@ -40,6 +40,7 @@ class FeatureFlagsNotifier extends StateNotifier<FeatureFlags> {
   void setShowAlerts(bool value) => _update(state.copyWith(showAlerts: value));
   void setShowNews(bool value) => _update(state.copyWith(showNews: value));
   void setShowMarketSessions(bool value) => _update(state.copyWith(showMarketSessions: value));
+  void setShowAssistant(bool value) => _update(state.copyWith(showAssistant: value));
 
   /// Restores every flag to its shipped default, including the two that
   /// deliberately ship OFF (showRescueHedge, showProfitCycle) --

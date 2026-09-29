@@ -251,6 +251,18 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
         'Nothing about what reaches the broker changes either way -- the wire always carries '
         'absolute prices. This is purely how much the ticket asks you to read.',
   ),
+  FeatureFlagDescriptor(
+    id: 'show_assistant',
+    title: 'AI Assistant',
+    subtitle: 'Show the Assistant tab in the bottom bar in place of Market. Off by default.',
+    section: SettingsSection.everywhere,
+    read: _readAssistant,
+    write: _writeAssistant,
+    infoExplanation:
+        'The Assistant answers questions about your account using an LLM configured on the bridge '
+        '(ASSISTANT_LLM_API_KEY and related variables). Without that key it replies that it is '
+        'unavailable, so leave this off until the bridge is set up.',
+  ),
 ];
 
 /// The catalogue grouped by section, in section-declaration order, skipping
@@ -305,3 +317,6 @@ void _writeNetworkLatency(FeatureFlagsNotifier n, bool v) => n.setShowNetworkLat
 
 bool _readPipsFields(FeatureFlags f) => f.showPipsFields;
 void _writePipsFields(FeatureFlagsNotifier n, bool v) => n.setShowPipsFields(v);
+
+bool _readAssistant(FeatureFlags f) => f.showAssistant;
+void _writeAssistant(FeatureFlagsNotifier n, bool v) => n.setShowAssistant(v);

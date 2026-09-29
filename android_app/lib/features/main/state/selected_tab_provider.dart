@@ -35,6 +35,10 @@ const int kPositionsTabIndex = 2;
 /// because that is still what the tab and its feature directory are called.
 const int kActivityTabIndex = 3;
 
-/// Was Settings, which has moved to a pushed route behind the AppBar's gear
-/// icon -- the entry point `README.md` already told people to use.
-const int kAssistantTabIndex = 4;
+/// The fifth slot: Market by default, or the Assistant when the
+/// `showAssistant` flag is on. Both share this index, so a flag flip never
+/// renumbers anything.
+const int kMarketTabIndex = 4;
+
+/// Alias of [kMarketTabIndex] -- the Assistant occupies the same slot.
+const int kAssistantTabIndex = kMarketTabIndex;
