@@ -199,6 +199,16 @@ function stripUndelimitedSuffix(upper: string): string {
   return upper;
 }
 
+/**
+ * Whether an already-normalized id names a real instrument rather than an
+ * arbitrary word. Exported for the Telegram signal parser
+ * (signals/signalTextParser.ts), which must tell "EURJPY" in a message apart
+ * from any other six-letter token before treating it as a symbol.
+ */
+export function isRecognizedInstrumentId(canonical: string): boolean {
+  return isRecognizedRoot(canonical);
+}
+
 /** A 6-character pair of known currency/metal codes, or an explicitly listed non-FX root. */
 function isRecognizedRoot(value: string): boolean {
   if (INSTRUMENT_ROOTS.has(value)) return true;

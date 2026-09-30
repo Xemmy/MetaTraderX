@@ -16,6 +16,7 @@ Android app  <--WSS/TLS + HMAC-SHA256-->  vps_bridge  <--TCP (loopback, newline-
 | `vps_bridge/` | Node.js/TypeScript relay: WSS ↔ TCP, HMAC verification, heartbeats | [vps_bridge/README.md](vps_bridge/README.md) |
 | `android_app/` | Flutter app: selectable designs, customizable Dashboard/Positions blocks, a vertical account list, selective copy trading with per-account sizing, grid lot splits (50/50, 33/33/33, ...) | [android_app/README.md](android_app/README.md) |
 | `docs/` | Strategy playbook: what each strategy's evidence base is, how to deploy and backtest it, and what to expect | [docs/STRATEGY_PLAYBOOK.md](docs/STRATEGY_PLAYBOOK.md) |
+| `docs/TELEGRAM_SIGNALS_PLAN.md` | Telegram signal copier (in progress): the Arabic/English word list the keyword parser reads signals with, and the build plan for reading channels and trading them on demo | [docs/TELEGRAM_SIGNALS_PLAN.md](docs/TELEGRAM_SIGNALS_PLAN.md) |
 | `docs/design/` | Design system: the four designs × light/dark token architecture, blocks, the five-screen breakdown, and a React reference you can open and flip between light and dark | [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) |
 
 ## Setup, step by step
