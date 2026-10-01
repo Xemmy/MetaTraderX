@@ -2205,6 +2205,20 @@ void SendEaConfig(const string requestId, const string notes)
       DoubleToString(g_globalBEThresholdMoneySeed, 2),
       globalBESettable, globalBEBounds);
 
+   // Manual Risk Guard (ManualRiskGuard.mqh). `enabled` is settable without a
+   // bounds entry, same as every other bool here.
+   string manualRiskBounds = StringFormat(
+      "{\"riskPercent\":{\"min\":%s,\"max\":%s}}",
+      DoubleToString(kManualRiskMinPercent, 2), DoubleToString(kManualRiskMaxPercent, 2));
+   string manualRiskSettable = "[\"enabled\",\"riskPercent\"]";
+   string manualRiskJson = StringFormat(
+      "{\"effective\":{\"enabled\":%s,\"riskPercent\":%s},"
+      "\"seed\":{\"enabled\":%s,\"riskPercent\":%s},"
+      "\"settable\":%s,\"bounds\":%s}",
+      g_manualRiskEnabled ? "true" : "false", DoubleToString(g_manualRiskPercent, 2),
+      g_manualRiskEnabledSeed ? "true" : "false", DoubleToString(g_manualRiskPercentSeed, 2),
+      manualRiskSettable, manualRiskBounds);
+
    // The three terms of Symbol Breakeven Auto-Close's trigger buffer
    // (ComputeSymbolCloseBuffer in BasketManager.mqh). Reported so the app can
    // show what a symbol would have to clear BEFORE it is armed, rather than
@@ -2228,6 +2242,7 @@ void SendEaConfig(const string requestId, const string notes)
       "\"gridBreakeven\":%s,"
       "\"basketScope\":%s,"
       "\"globalBreakeven\":%s,"
+      "\"manualRiskGuard\":%s,"
       "\"symbolBreakevenDefaults\":%s,"
       "\"activeRescues\":%d,\"persisted\":true%s%s,\"timestamp\":%d}",
       BuildEaRescueConfigJson(false), BuildEaRescueConfigJson(true), settable, bounds,
@@ -2235,6 +2250,7 @@ void SendEaConfig(const string requestId, const string notes)
       gridBreakevenJson,
       basketScopeJson,
       globalBreakevenJson,
+      manualRiskJson,
       symbolBEDefaultsJson,
       CountActiveRescues(), requestIdField, notesField, EpochMillis());
 
@@ -2262,9 +2278,11 @@ void HandleSetEaConfig(const string &payloadJson)
    bool haveBasketScope = JsonExtractObject(payloadJson, "basketScope", basketScopeJson);
    string globalBreakevenJson = "";
    bool haveGlobalBreakeven = JsonExtractObject(payloadJson, "globalBreakeven", globalBreakevenJson);
-   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven)
+   string manualRiskJson = "";
+   bool haveManualRisk = JsonExtractObject(payloadJson, "manualRiskGuard", manualRiskJson);
+   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven && !haveManualRisk)
    {
-      LogError("BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch, gridBreakeven, basketScope or globalBreakeven object: " + payloadJson);
+      LogError("BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch, gridBreakeven, basketScope, globalBreakeven or manualRiskGuard object: " + payloadJson);
       return;
    }
 
@@ -2388,6 +2406,30 @@ void HandleSetEaConfig(const string &payloadJson)
       }
       LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - globalBreakeven.thresholdMoney %.2f (enabled %s)",
                   g_globalBEThresholdMoney, g_globalBE.IsEnabled() ? "true" : "false"));
+   }
+
+   // manualRiskGuard: the one group whose change acts on open positions
+   // straight away -- enabling (or a new percent) sweeps at once and writes
+   // stop losses to hand-opened positions, including a near-price stop on a
+   // group already over budget. Still SL-only: it never opens or closes a
+   // position (ManualRiskGuard.mqh). The app confirms this before sending.
+   if(haveManualRisk)
+   {
+      bool   enabled = g_manualRiskEnabled;
+      double pct     = g_manualRiskPercent;
+      bool   b = false;
+      double v = 0;
+      if(JsonExtractBool(manualRiskJson, "enabled", b))
+         enabled = b;
+      if(JsonExtractNumber(manualRiskJson, "riskPercent", v))
+      {
+         pct = ManualRiskClampPercent(v);
+         if(pct != v)
+            notes += StringFormat("manualRiskGuard.riskPercent %.2f clamped to %.2f; ", v, pct);
+      }
+      ManualRiskGuardApply(enabled, pct);
+      LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - manualRiskGuard enabled %s, riskPercent %.2f",
+                  g_manualRiskEnabled ? "true" : "false", g_manualRiskPercent));
    }
 
    if(!haveRescue)
@@ -2553,7 +2595,8 @@ string BuildEaConfigStateJson()
       "\"killSwitch\":{\"maxDrawdownPercent\":%s,\"preferHedgeOnTrip\":%s},"
       "\"gridBreakeven\":{\"enabled\":%s,\"triggerPoints\":%s,\"triggerMoney\":%s},"
       "\"basketScope\":{\"includeManual\":%s,\"includeForeign\":%s},"
-      "\"globalBreakeven\":{\"thresholdMoney\":%s}}",
+      "\"globalBreakeven\":{\"thresholdMoney\":%s},"
+      "\"manualRiskGuard\":{\"enabled\":%s,\"riskPercent\":%s}}",
       kEaConfigStateSchemaVersion,
       g_rescueMaxConcurrent, DoubleToString(g_rescueDefaultHedgeRatio, 8),
       DoubleToString(g_rescueDefaultHedgeSlDistance, 8),
@@ -2565,7 +2608,8 @@ string BuildEaConfigStateJson()
       g_gridBEEnabled ? "true" : "false", DoubleToString(g_gridBETriggerPoints, 8),
       DoubleToString(g_gridBETriggerMoney, 8),
       g_manageManualPositions ? "true" : "false", g_manageForeignPositions ? "true" : "false",
-      DoubleToString(g_globalBEThresholdMoney, 8));
+      DoubleToString(g_globalBEThresholdMoney, 8),
+      g_manualRiskEnabled ? "true" : "false", DoubleToString(g_manualRiskPercent, 8));
 }
 
 // Called after every accepted SET_EA_CONFIG, so the file on disk always
@@ -2646,7 +2690,9 @@ void RestoreEaConfigState()
    bool haveGridBreakeven   = JsonExtractObject(json, "gridBreakeven", gridBreakevenJson);
    bool haveBasketScope     = JsonExtractObject(json, "basketScope", basketScopeJson);
    bool haveGlobalBreakeven = JsonExtractObject(json, "globalBreakeven", globalBreakevenJson);
-   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven)
+   string manualRiskJson = "";
+   bool haveManualRisk = JsonExtractObject(json, "manualRiskGuard", manualRiskJson);
+   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven && !haveManualRisk)
    {
       LogWarn(StringFormat("BridgeEA: WARNING - EA_CONFIG snapshot %s has no readable group; running with Inputs-seeded defaults", filename));
       return;
@@ -2737,6 +2783,18 @@ void RestoreEaConfigState()
       }
    }
 
+   // Restored without a sweep: OnInit runs this before the bridge handshake,
+   // and the first OnTimer pass sweeps (g_manualRiskDirty starts true).
+   if(haveManualRisk)
+   {
+      bool b = false;
+      if(JsonExtractBool(manualRiskJson, "enabled", b))
+         g_manualRiskEnabled = b;
+      double v = 0;
+      if(JsonExtractNumber(manualRiskJson, "riskPercent", v))
+         g_manualRiskPercent = ManualRiskClampPercent(v);
+   }
+
    // Diff every restored field against the Inputs-clamped seed and say so
    // loudly wherever they disagree -- see this file's header comment.
    string diffs = "";
@@ -2760,6 +2818,8 @@ void RestoreEaConfigState()
    EaConfigNoteDiffB(diffs, overrideCount, "basketScope.includeManual", g_manageManualPositions, g_manageManualPositionsSeed);
    EaConfigNoteDiffB(diffs, overrideCount, "basketScope.includeForeign", g_manageForeignPositions, g_manageForeignPositionsSeed);
    EaConfigNoteDiffD(diffs, overrideCount, "globalBreakeven.thresholdMoney", g_globalBEThresholdMoney, g_globalBEThresholdMoneySeed);
+   EaConfigNoteDiffB(diffs, overrideCount, "manualRiskGuard.enabled", g_manualRiskEnabled, g_manualRiskEnabledSeed);
+   EaConfigNoteDiffD(diffs, overrideCount, "manualRiskGuard.riskPercent", g_manualRiskPercent, g_manualRiskPercentSeed);
 
    if(overrideCount > 0)
    {

@@ -377,3 +377,40 @@ describe("SET_EA_CONFIG globalBreakeven", () => {
     ).toBe(true);
   });
 });
+
+const manualRiskGuardOk = (manualRiskGuard: Record<string, unknown>) =>
+  validatePayloadForType("SET_EA_CONFIG", { manualRiskGuard }).valid;
+
+describe("SET_EA_CONFIG manualRiskGuard", () => {
+  it("stands alone, and takes each field on its own", () => {
+    expect(manualRiskGuardOk({ enabled: true })).toBe(true);
+    expect(manualRiskGuardOk({ riskPercent: 1 })).toBe(true);
+    expect(manualRiskGuardOk({ enabled: false, riskPercent: 2.5 })).toBe(true);
+  });
+
+  it("bounds riskPercent to [0.1, 10]", () => {
+    expect(manualRiskGuardOk({ riskPercent: 0.1 })).toBe(true);
+    expect(manualRiskGuardOk({ riskPercent: 10 })).toBe(true);
+    expect(manualRiskGuardOk({ riskPercent: 0.09 })).toBe(false);
+    expect(manualRiskGuardOk({ riskPercent: 0 })).toBe(false);
+    expect(manualRiskGuardOk({ riskPercent: 10.01 })).toBe(false);
+  });
+
+  it("rejects an empty object and unknown properties", () => {
+    expect(manualRiskGuardOk({})).toBe(false);
+    // No per-symbol override and no TP: the guard writes one stop per group
+    // and nothing else, by the shape of the message.
+    expect(manualRiskGuardOk({ enabled: true, takeProfit: 10 })).toBe(false);
+    expect(manualRiskGuardOk({ enabled: true, symbol: "XAUUSD" })).toBe(false);
+  });
+
+  it("can travel with other groups in one envelope", () => {
+    expect(
+      validatePayloadForType("SET_EA_CONFIG", {
+        requestId: "mrg-1",
+        manualRiskGuard: { enabled: true, riskPercent: 1 },
+        killSwitch: { maxDrawdownPercent: 50 },
+      }).valid,
+    ).toBe(true);
+  });
+});

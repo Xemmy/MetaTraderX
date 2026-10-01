@@ -86,6 +86,7 @@ export const setEaConfigSchema = {
     { required: ["gridBreakeven"] },
     { required: ["basketScope"] },
     { required: ["globalBreakeven"] },
+    { required: ["manualRiskGuard"] },
   ],
   properties: {
     /** Echoed back on the answering EA_CONFIG so the app can settle this specific write. */
@@ -164,6 +165,41 @@ export const setEaConfigSchema = {
          * sitting at a loss, which is not what "once profit crosses X" means.
          */
         thresholdMoney: { type: "number", exclusiveMinimum: 0, maximum: 1000000 },
+      },
+    },
+    /**
+     * Manual Risk Guard (mt5_ea/ManualRiskGuard.mqh): the EA sets the stop
+     * loss of positions opened BY HAND (magic 0) so each symbol + side group
+     * risks at most `riskPercent` of balance. Every hand-opened position in a
+     * group shares one SL, recomputed when lots are added or closed, so adding
+     * 0.50 to a 0.01 tightens the stop on both.
+     *
+     * The one deliberate exception to this message's "a tuning change may
+     * only REFUSE a future action" invariant: turning it on writes stops on
+     * open positions straight away, and a group already losing more than its
+     * budget gets an SL at the closest level the broker allows -- which will
+     * likely stop it out. It is still SL-only: it never opens or closes a
+     * position itself, and never touches a TP. The app puts a confirmation in
+     * front of enabling it that says exactly this.
+     *
+     * A stop the trader tightens by hand is kept; one loosened past the budget
+     * is pulled back. This EA's own positions, other EAs' positions and legs
+     * adopted by a live rescue are never touched.
+     */
+    manualRiskGuard: {
+      type: "object",
+      additionalProperties: false,
+      minProperties: 1,
+      properties: {
+        /** Master switch. False -- the default -- leaves hand-opened positions exactly as the trader placed them. */
+        enabled: { type: "boolean" },
+        /**
+         * Budget per symbol + side, percent of ACCOUNT_BALANCE. Re-clamped
+         * EA-side to [0.1, 10]: below 0.1 the stop sits inside the spread on
+         * any real size, and above 10 a single hand trade could take a tenth
+         * of the account -- that is the kill-switch's job, not a stop's.
+         */
+        riskPercent: { type: "number", minimum: 0.1, maximum: 10 },
       },
     },
     /**

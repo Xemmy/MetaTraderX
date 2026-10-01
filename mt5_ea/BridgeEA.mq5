@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "3.51"
+#property version   "3.60"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -190,6 +190,7 @@
 #include "StrategyZ_VWAP.mqh"
 #include "BasketManager.mqh"
 #include "RescueHedge.mqh"
+#include "ManualRiskGuard.mqh"
 #include "ProfitCycle.mqh"
 #include "MarketRegimeAnalyzer.mqh"
 #include "MtfStructureAnalyzer.mqh"
@@ -373,6 +374,16 @@ input double InpGlobalBEThresholdMoney  = 50.0;        // total basket floating 
 input bool   InpGlobalBETrailEnabledDefault = false;  // initial state; toggle at runtime via SET_GLOBAL_BREAKEVEN_TRAIL -- extends the lock above into a fee-inclusive trailing stop once a leg reaches its own breakeven; has no effect while the lock itself is off/unarmed
 input double InpGlobalBETrailStepPips       = 5.0;    // minimum SL improvement (pips) required before a trail update is actually sent -- the throttle that keeps this from looking hyperactive to the LP
 input ENUM_BE_TRAIL_COVERAGE InpGlobalBETrailCoverage = BE_TRAIL_ALL; // initial coverage; change at runtime via SET_GLOBAL_BREAKEVEN_TRAIL's `coverage`
+
+input group "=== Manual Risk Guard ==="
+// Automatic SL on positions opened BY HAND (magic 0): every hand-opened
+// position on one symbol + side shares one stop, placed so the group risks
+// this percent of balance (ManualRiskGuard.mqh). Both are only the seed --
+// the app's Settings -> EA Tuning changes them at runtime (SET_EA_CONFIG's
+// `manualRiskGuard` group) and the change is persisted like every other
+// EA_CONFIG override.
+input bool   InpManualRiskGuardEnabled = false;        // set the SL of hand-opened positions automatically
+input double InpManualRiskGuardPercent = 1.0;          // risk per symbol + side, percent of balance (clamped to 0.1-10)
 
 input group "=== Basket Status Broadcast ==="
 input int    InpBasketStatusIntervalSec = 1;          // wall-clock cadence for BASKET_STATUS (only sent while positions are open) -- feeds the app's Cumulative Risk Engine, so this stays at CLAUDE.md's "every second" cadence
@@ -979,6 +990,18 @@ int OnInit()
                   InpGlobalBEThresholdMoney, g_globalBEThresholdMoney));
    g_globalBEThresholdMoneySeed = g_globalBEThresholdMoney;
 
+   // Manual Risk Guard (ManualRiskGuard.mqh): seeded here, before
+   // RestoreEaConfigState below can overwrite it with a persisted override.
+   // No sweep yet -- g_manualRiskDirty starts true, so the first OnTimer pass
+   // does it once everything else is initialised.
+   g_manualRiskEnabled = InpManualRiskGuardEnabled;
+   g_manualRiskPercent = ManualRiskClampPercent(InpManualRiskGuardPercent);
+   if(g_manualRiskPercent != InpManualRiskGuardPercent)
+      LogWarn(StringFormat("BridgeEA: InpManualRiskGuardPercent %.2f clamped to %.2f",
+                  InpManualRiskGuardPercent, g_manualRiskPercent));
+   g_manualRiskEnabledSeed = g_manualRiskEnabled;
+   g_manualRiskPercentSeed = g_manualRiskPercent;
+
    g_globalBETrailStepPips = InpGlobalBETrailStepPips;
    if(g_globalBETrailStepPips < kGlobalBETrailMinStepPips)
       g_globalBETrailStepPips = kGlobalBETrailMinStepPips;
@@ -1213,6 +1236,11 @@ void OnTimer()
    // AccountInfoDouble reads and a comparison), and the function latches on
    // g_emergencyHalt so running it from both places cannot double-fire.
    CheckEquityKillSwitch();
+
+   // Manual Risk Guard: stops on hand-opened positions. Self-throttled (once
+   // a second while something changed, every 5 s otherwise) and a no-op
+   // while disabled -- see ManualRiskGuardOnTimer.
+   ManualRiskGuardOnTimer();
 
    if(!IsTesterMode())
    {
@@ -1654,6 +1682,14 @@ void ReportRejectedRequest(const MqlTradeRequest &request, const MqlTradeResult 
 
 void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request, const MqlTradeResult &result)
 {
+   // Manual Risk Guard: any deal (a hand trade opened, added to or closed)
+   // or position change (the trader dragging a stop) may move a group's
+   // shared SL. Only a flag -- the sweep runs from OnTimer, and it is set
+   // before every early return below because those all filter to THIS EA's
+   // magics, while the guard cares about magic 0.
+   if(trans.type == TRADE_TRANSACTION_DEAL_ADD || trans.type == TRADE_TRANSACTION_POSITION)
+      ManualRiskGuardMarkDirty();
+
    // A broker REFUSAL never produces a deal, so it would never reach the
    // DEAL_ADD path below and the app would hear nothing at all: the bridge
    // has already ACKed the command, and the trader is left unable to tell a
@@ -4646,6 +4682,11 @@ void SendBasketStatus()
    string netExposureJson = BuildSymbolNetExposureJson(exposureAgg, g_peakEquity, g_maxDrawdownPercent, currentEquity);
    string killSwitchJson  = BuildKillSwitchStatusJson(g_peakEquity, g_maxDrawdownPercent, currentEquity);
 
+   // Manual Risk Guard's per-group view (ManualRiskGuard.mqh), only while it
+   // is enabled -- absent, not empty, when off, so the app can tell "off"
+   // apart from "on with nothing hand-opened".
+   string manualRiskJson = g_manualRiskEnabled ? ",\"manualRiskGroups\":[" + BuildManualRiskGroupsJson() + "]" : "";
+
    // Symbol Breakeven Auto-Close: only the CURRENTLY ARMED symbols, same
    // "only what's live now" convention as positions/pendingOrders above --
    // once a symbol fires (one-shot) or is disarmed it drops out of the very
@@ -4737,7 +4778,7 @@ void SendBasketStatus()
    }
 
    string payload = StringFormat(
-      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"basketScope\":\"%s\",\"basketScopeFloatingPnl\":%s,\"breakevenThresholdMoney\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"breakevenTrailEnabled\":%s,\"breakevenTrailStepPips\":%s,\"breakevenTrailCoverage\":\"%s\",\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"symbolBreakevenLock\":[%s],\"tpLadders\":[%s],\"netExposure\":[%s],\"killSwitch\":%s,\"timestamp\":%d}",
+      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"basketScope\":\"%s\",\"basketScopeFloatingPnl\":%s,\"breakevenThresholdMoney\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"breakevenTrailEnabled\":%s,\"breakevenTrailStepPips\":%s,\"breakevenTrailCoverage\":\"%s\",\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"symbolBreakevenLock\":[%s],\"tpLadders\":[%s],\"netExposure\":[%s],\"killSwitch\":%s%s,\"timestamp\":%d}",
       DoubleToString(ourFloating, 2),
       DoubleToString(unmanagedPnl, 2),
       DoubleToString(ourFloating + unmanagedPnl, 2),
@@ -4759,6 +4800,7 @@ void SendBasketStatus()
       tpLaddersJson,
       netExposureJson,
       killSwitchJson,
+      manualRiskJson,
       EpochMillis());
 
    SendLine(BuildEnvelope("BASKET_STATUS", payload));

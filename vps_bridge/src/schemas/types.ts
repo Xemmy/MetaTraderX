@@ -747,7 +747,44 @@ export interface BasketStatusPayload {
    * against an EA build older than this field.
    */
   killSwitch?: KillSwitchLiveStatus;
+  /**
+   * Manual Risk Guard's live view of each hand-opened symbol + side group --
+   * see [ManualRiskGroupStatus]. Present only while the guard is enabled;
+   * absent on older EA builds. Display only: no bridge guard reads it.
+   */
+  manualRiskGroups?: ManualRiskGroupStatus[];
   timestamp: number;
+}
+
+/**
+ * One symbol + side group of hand-opened positions under the Manual Risk
+ * Guard (mt5_ea/ManualRiskGuard.mqh). Every position in the group shares
+ * one stop `sl`, placed so the group's total loss at that stop is
+ * `budgetMoney` (percent of balance), commission and swap excluded.
+ */
+export interface ManualRiskGroupStatus {
+  symbol: string;
+  side: "BUY" | "SELL";
+  /** Total lots across the group. */
+  volume: number;
+  /** Volume-weighted average open price. */
+  avgEntry: number;
+  /** The stop the guard is placing (0 when it could not compute one -- see `state`). */
+  sl: number;
+  /** Loss in account currency if every position in the group stops out at `sl`. */
+  riskMoney: number;
+  /** `riskPercent` of balance -- what `riskMoney` is held to. */
+  budgetMoney: number;
+  /**
+   *   OK           every position carries `sl` (or a tighter one the trader set).
+   *   OVER_BUDGET  the group was already losing more than the budget, so `sl`
+   *                sits at the closest level the broker allows and `riskMoney`
+   *                exceeds `budgetMoney`.
+   *   PENDING      a stop modify is in flight.
+   *   ERROR        no stop could be computed or written; `note` says why.
+   */
+  state: "OK" | "OVER_BUDGET" | "PENDING" | "ERROR";
+  note?: string;
 }
 
 /**
@@ -1512,6 +1549,13 @@ export interface EaKillSwitchConfigValues {
   preferHedgeOnTrip: boolean;
 }
 
+/** Manual Risk Guard's runtime state (mt5_ea/ManualRiskGuard.mqh). */
+export interface EaManualRiskGuardConfigValues {
+  enabled: boolean;
+  /** Budget per symbol + side group, percent of balance. */
+  riskPercent: number;
+}
+
 /**
  * The three terms of Symbol Breakeven Auto-Close's trigger buffer
  * (BasketManager.mqh's ComputeSymbolCloseBuffer, which returns
@@ -1604,6 +1648,17 @@ export interface EaConfigPayload {
     bounds: Record<string, EaConfigBound>;
   };
   /**
+   * Manual Risk Guard (automatic SL on hand-opened positions), same
+   * effective/seed/settable/bounds shape. Optional: an EA build older than the
+   * feature omits it, and the app reads that as "this EA can't do it yet".
+   */
+  manualRiskGuard?: {
+    effective: EaManualRiskGuardConfigValues;
+    seed: EaManualRiskGuardConfigValues;
+    settable: string[];
+    bounds: Record<string, EaConfigBound>;
+  };
+  /**
    * Symbol Breakeven Auto-Close's buffer terms. Deliberately NOT the
    * effective/seed shape the groups above use: all three are compile/restart
    * inputs with no SET_EA_CONFIG path, so there is no override for a seed to
@@ -1676,6 +1731,10 @@ export interface SetEaConfigPayload {
   };
   globalBreakeven?: {
     thresholdMoney?: number;
+  };
+  manualRiskGuard?: {
+    enabled?: boolean;
+    riskPercent?: number;
   };
 }
 

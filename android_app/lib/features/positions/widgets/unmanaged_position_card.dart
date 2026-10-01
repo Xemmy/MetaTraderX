@@ -388,9 +388,15 @@ class UnmanagedPositionCard extends StatelessWidget {
     this.onNewTranche,
     this.onOpenCloseAtProfit,
     this.onOpenLockSlBe,
+    this.manualRiskGroup,
   });
 
   final BasketPosition position;
+
+  /// The Manual Risk Guard group this hand-opened position belongs to, or
+  /// null when the guard is off or not covering it. Drives the small chip
+  /// saying whose stop this is -- see [manualRiskChipLabel].
+  final ManualRiskGroupStatus? manualRiskGroup;
 
   /// Whether the EA's current Basket Command Scope covers this ticket.
   final bool commandable;
@@ -495,6 +501,7 @@ class UnmanagedPositionCard extends StatelessWidget {
                   InfoChip(label: 'Floating ${position.floatingPnl.toStringAsFixed(2)}'),
                   InfoChip(label: 'Net ${net.toStringAsFixed(2)}'),
                   if (position.magic != null) InfoChip(label: 'Magic ${position.magic}'),
+                  if (manualRiskChipLabel(position, manualRiskGroup) case final label?) InfoChip(label: label),
                 ],
                 onOpenChart: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(builder: (_) => TradingViewChartScreen(symbol: position.symbol)),
@@ -896,4 +903,20 @@ class UnmanagedPositionCard extends StatelessWidget {
     );
     if (confirmed == true) onStopProfitCycle(position.ticket);
   }
+}
+
+/// The chip a hand-opened position shows under the Manual Risk Guard, or null
+/// when the guard isn't covering it. Says whose stop is in force: the
+/// guard's shared group stop, or a tighter one the trader set themselves
+/// (which the guard keeps).
+String? manualRiskChipLabel(BasketPosition position, ManualRiskGroupStatus? group) {
+  if (group == null || !position.isHandOpened) return null;
+  if (group.state == ManualRiskGroupState.overBudget) return 'Risk guard: over budget';
+  if (group.state == ManualRiskGroupState.error) return 'Risk guard: SL not set';
+  final sl = position.sl;
+  if (sl == null || group.sl <= 0) return 'Risk guard: setting SL';
+  // Half a smallest-price-step of tolerance, the same idea as the EA's
+  // half-tick comparison; prices here are at most 5 decimals.
+  if ((sl - group.sl).abs() < 0.000005) return 'SL by risk guard';
+  return 'Your SL kept (risk guard)';
 }

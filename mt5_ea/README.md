@@ -775,6 +775,63 @@ touched from `OnInit`.
 chart — the same limitation `MARKET_REGIME` already has. The bridge answers a request for any other
 symbol with "unavailable" rather than another instrument's levels.
 
+## Manual Risk Guard
+
+`ManualRiskGuard.mqh`. Sets the stop loss on positions you open **by hand** (magic 0, from MT5 desktop
+or phone) so each **symbol + side** risks at most a set percent of balance. Off by default
+(`InpManualRiskGuardEnabled`). Turn it on and set the percent (0.1–10, `InpManualRiskGuardPercent`)
+from the app's Settings → EA Tuning, which sends `SET_EA_CONFIG`'s `manualRiskGuard` group. The
+change is saved like every other `EA_CONFIG` override.
+
+**One shared stop per group.** All hand-opened positions on one symbol and side share a stop `S`:
+
+```
+V = total lots          avg = volume-weighted open price
+R = balance × pct / 100 k   = money per 1.0 price move per lot (TICK_VALUE_LOSS / TICK_SIZE)
+BUY  S = avg − R / (k·V)        SELL  S = avg + R / (k·V)
+```
+
+Because `avg` is volume-weighted, the group loses exactly `R` if `S` is hit. `S` is rounded to the
+tick on the tighter side, so the loss is ≤ `R`. Commission and swap are not included.
+
+Example: $10,000 balance, 1% (R = $100), gold (1 lot = $100 per $1):
+
+| You open | Lots | Avg | SL |
+|---|---|---|---|
+| BUY 0.01 @ 2350.00 | 0.01 | 2350.00 | 2250.00 |
+| + BUY 0.50 @ 2355.00 | 0.51 | 2354.90 | 2352.95 on both (loss at SL $99.55) |
+| close the 0.50 | 0.01 | 2350.00 | back to 2250.00 |
+
+**Per position:**
+- No SL, or an SL looser than `S` → set to `S`.
+- A tighter SL **you** set → kept.
+- A tighter SL **the guard** set → moved to `S`; that is how it widens back after a partial close.
+  The guard remembers its own stops in a terminal global variable per ticket
+  (`MTX_MRG_<login>_<ticket>`), so this survives an EA restart.
+- **Over budget:** if `S` would be behind the price, or inside the broker's stops/freeze level, the
+  SL goes at the closest allowed level. The trade will likely stop out at a loss above the budget.
+  The group is reported `OVER_BUDGET`, and from then on its stop is only ever tightened, never walked
+  down after a falling price.
+
+**When it runs:** every deal or position change marks it dirty (`OnTradeTransaction`). `OnTimer`
+sweeps at most once a second while dirty, and every 5 s regardless. An unconfirmed modify is re-sent
+after 5 s. Enabling it, or changing the percent, sweeps immediately.
+
+**Scope:** only magic-0 positions. Not this EA's trades, not other EAs' trades, and not a position
+adopted by a live Rescue Hedge (the rescue owns that stop). It only ever writes stop losses: it never
+opens or closes a position and never touches a take profit. Turning it off leaves the stops it
+wrote where they are.
+
+**Interactions:**
+- Breakeven features that tighten a manual stop (Global BE, Panic BE) are respected, because the
+  guard didn't write that stop.
+- An app `MODIFY_SL_TP` that loosens a manual stop past the budget is pulled back. That is the rule
+  being enforced.
+
+**Reported:** `BASKET_STATUS.manualRiskGroups` while enabled (one entry per group: lots, avg entry,
+SL, risk and budget in money, state `OK` / `OVER_BUDGET` / `PENDING` / `ERROR`).
+`EA_CONFIG.manualRiskGuard` reports `effective` / `seed` / `settable` / `bounds`.
+
 ## Disconnect Watchdog
 
 Separate from `ConnectBridge`/`TryReconnect`'s own socket-level reconnect loop (which only fires
@@ -1498,9 +1555,10 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   and after every accepted write, echoing the write's `requestId` -- the app settles a change on that
   confirmation, never optimistically.
 
-  `SET_EA_CONFIG` carries five sibling groups: `rescue` (above), `killSwitch`
-  (`maxDrawdownPercent`, `preferHedgeOnTrip`), `gridBreakeven`, `basketScope` and `globalBreakeven`
-  (all below). A write may target any one of them alone.
+  `SET_EA_CONFIG` carries six sibling groups: `rescue` (above), `killSwitch`
+  (`maxDrawdownPercent`, `preferHedgeOnTrip`), `gridBreakeven`, `basketScope`, `globalBreakeven`
+  (all below) and `manualRiskGuard` (see [Manual Risk Guard](#manual-risk-guard)). A write may
+  target any one of them alone.
 - **Basket Command Scope** (`basketScope` on `SET_EA_CONFIG`, `IsCommandableMagic` in
   `BridgeEA.mq5`) -- which positions a basket **command** may write to.
 

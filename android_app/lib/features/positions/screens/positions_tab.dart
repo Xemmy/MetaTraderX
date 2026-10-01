@@ -898,6 +898,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 lastProfitCycleRejection: state.lastProfitCycleRejection,
                 lastProfitCycleEnded: state.lastProfitCycleEnded,
                 symbolInfo: state.symbolInfoForSymbol(position.symbol),
+                manualRiskGroup: state.basketStatus?.manualRiskGroupFor(position.symbol, position.direction),
                 currency: state.currency,
                 onNewTranche: () => _scaleInFromUnmanaged(context, ref, position),
                 onOpenCloseAtProfit: () => _openCloseAtProfitSheet(

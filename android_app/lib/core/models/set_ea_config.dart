@@ -38,6 +38,8 @@ class SetEaConfigPayload {
     this.basketScopeIncludeManual,
     this.basketScopeIncludeForeign,
     this.globalBreakevenThresholdMoney,
+    this.manualRiskGuardEnabled,
+    this.manualRiskGuardPercent,
   });
 
   /// Echoed back on the answering EA_CONFIG, so a pending write settles on
@@ -99,16 +101,26 @@ class SetEaConfigPayload {
   /// sweep permanently, and the schema rejects it.
   final double? globalBreakevenThresholdMoney;
 
+  /// Manual Risk Guard: automatic SL on hand-opened positions
+  /// (mt5_ea/ManualRiskGuard.mqh). Turning it on sets stops on open positions
+  /// straight away, so the Settings card confirms before sending true.
+  final bool? manualRiskGuardEnabled;
+
+  /// Risk per symbol + side, percent of balance. The schema bounds it to
+  /// [0.1, 10] and the EA re-clamps regardless.
+  final double? manualRiskGuardPercent;
+
   /// Whether this carries any change at all. The schema sets
   /// `minProperties: 1` on each of the `rescue`, `killSwitch`,
-  /// `gridBreakeven`, `basketScope` and `globalBreakeven` objects, so an
+  /// `gridBreakeven`, `basketScope`, `globalBreakeven` and `manualRiskGuard` objects, so an
   /// update with none populated is refused rather than treated as a no-op read.
   bool get isEmpty =>
       _rescue().isEmpty &&
       _killSwitch().isEmpty &&
       _gridBreakeven().isEmpty &&
       _basketScope().isEmpty &&
-      _globalBreakeven().isEmpty;
+      _globalBreakeven().isEmpty &&
+      _manualRiskGuard().isEmpty;
 
   Map<String, Object?> _rescue() => {
         if (maxConcurrent != null) 'maxConcurrent': maxConcurrent,
@@ -146,6 +158,11 @@ class SetEaConfigPayload {
           'thresholdMoney': globalBreakevenThresholdMoney,
       };
 
+  Map<String, Object?> _manualRiskGuard() => {
+        if (manualRiskGuardEnabled != null) 'enabled': manualRiskGuardEnabled,
+        if (manualRiskGuardPercent != null) 'riskPercent': manualRiskGuardPercent,
+      };
+
   Map<String, Object?> toJson() => {
         if (requestId != null) 'requestId': requestId,
         if (_rescue().isNotEmpty) 'rescue': _rescue(),
@@ -153,7 +170,21 @@ class SetEaConfigPayload {
         if (_gridBreakeven().isNotEmpty) 'gridBreakeven': _gridBreakeven(),
         if (_basketScope().isNotEmpty) 'basketScope': _basketScope(),
         if (_globalBreakeven().isNotEmpty) 'globalBreakeven': _globalBreakeven(),
+        if (_manualRiskGuard().isNotEmpty) 'manualRiskGuard': _manualRiskGuard(),
       };
+
+  /// Builds a manualRiskGuard-only payload: its own Settings card, its own
+  /// draft, same reasoning as [killSwitch].
+  static SetEaConfigPayload manualRiskGuard({
+    String? requestId,
+    bool? enabled,
+    double? riskPercent,
+  }) =>
+      SetEaConfigPayload(
+        requestId: requestId,
+        manualRiskGuardEnabled: enabled,
+        manualRiskGuardPercent: riskPercent,
+      );
 
   /// Builds a basketScope-only payload, same reasoning as [killSwitch] and
   /// [gridBreakeven]: its own Settings section, its own draft.

@@ -480,6 +480,101 @@ class KillSwitchLiveStatus {
   final double maxDrawdownPercent;
 }
 
+/// Where one Manual Risk Guard group stands -- see [ManualRiskGroupStatus.state].
+enum ManualRiskGroupState {
+  /// Every position carries the group's stop (or a tighter one the trader set).
+  ok('OK'),
+
+  /// The group was already losing more than the budget, so the stop sits at
+  /// the closest level the broker allows and the risk exceeds the budget.
+  overBudget('OVER_BUDGET'),
+
+  /// A stop change is on its way to the broker.
+  pending('PENDING'),
+
+  /// No stop could be computed or written; [ManualRiskGroupStatus.note] says why.
+  error('ERROR');
+
+  const ManualRiskGroupState(this.wireValue);
+
+  final String wireValue;
+
+  /// An unknown state from a newer EA reads as [error] -- the cautious
+  /// reading, since the app cannot vouch for a stop it doesn't understand.
+  static ManualRiskGroupState fromWire(String? wire) {
+    for (final state in ManualRiskGroupState.values) {
+      if (state.wireValue == wire) return state;
+    }
+    return ManualRiskGroupState.error;
+  }
+}
+
+/// One symbol + side group of hand-opened positions under the Manual Risk
+/// Guard (mt5_ea/ManualRiskGuard.mqh), from BASKET_STATUS's
+/// `manualRiskGroups`. Every position in the group shares one stop [sl],
+/// placed so the group's total loss at it is [budgetMoney].
+class ManualRiskGroupStatus {
+  const ManualRiskGroupStatus({
+    required this.symbol,
+    required this.side,
+    required this.volume,
+    required this.avgEntry,
+    required this.sl,
+    required this.riskMoney,
+    required this.budgetMoney,
+    required this.state,
+    this.note,
+  });
+
+  /// Null when an entry is malformed -- the list skips it rather than failing
+  /// the whole BASKET_STATUS frame over one display row.
+  static ManualRiskGroupStatus? fromJson(Map<String, dynamic> json) {
+    final symbol = json['symbol'];
+    final side = json['side'] == 'BUY'
+        ? OrderSide.buy
+        : json['side'] == 'SELL'
+            ? OrderSide.sell
+            : null;
+    final volume = (json['volume'] as num?)?.toDouble();
+    final avgEntry = (json['avgEntry'] as num?)?.toDouble();
+    final sl = (json['sl'] as num?)?.toDouble();
+    final riskMoney = (json['riskMoney'] as num?)?.toDouble();
+    final budgetMoney = (json['budgetMoney'] as num?)?.toDouble();
+    if (symbol is! String || side == null || volume == null || avgEntry == null || sl == null) return null;
+    return ManualRiskGroupStatus(
+      symbol: symbol,
+      side: side,
+      volume: volume,
+      avgEntry: avgEntry,
+      sl: sl,
+      riskMoney: riskMoney ?? 0,
+      budgetMoney: budgetMoney ?? 0,
+      state: ManualRiskGroupState.fromWire(json['state'] as String?),
+      note: json['note'] as String?,
+    );
+  }
+
+  final String symbol;
+  final OrderSide side;
+
+  /// Total lots across the group.
+  final double volume;
+
+  /// Volume-weighted average open price.
+  final double avgEntry;
+
+  /// The shared stop. 0 when none could be computed -- see [state].
+  final double sl;
+
+  /// Loss in account currency if every position stops out at its stop.
+  final double riskMoney;
+
+  /// The budget (percent of balance) [riskMoney] is held to.
+  final double budgetMoney;
+  final ManualRiskGroupState state;
+  final String? note;
+}
+
 /// Which positions a basket COMMAND may write to, as reported by the EA's
 /// `basketScope` field (BridgeEA.mq5's `IsCommandableMagic`).
 ///
@@ -557,6 +652,7 @@ class BasketStatusPayload {
     this.breakevenTrailCoverage = BreakevenTrailCoverage.all,
     this.netExposure = const [],
     this.killSwitch,
+    this.manualRiskGroups,
   });
 
   factory BasketStatusPayload.fromJson(Map<String, dynamic> json) {
@@ -567,6 +663,7 @@ class BasketStatusPayload {
     final tpLaddersJson = json['tpLadders'];
     final netExposureJson = json['netExposure'];
     final killSwitchJson = json['killSwitch'];
+    final manualRiskJson = json['manualRiskGroups'];
     return BasketStatusPayload(
       totalFloatingPnl: (json['totalFloatingPnl'] as num).toDouble(),
       breakevenEnabled: json['breakevenEnabled'] as bool,
@@ -621,6 +718,15 @@ class BasketStatusPayload {
       // never a guessed/zeroed snapshot.
       killSwitch: killSwitchJson is Map
           ? KillSwitchLiveStatus.fromJson((killSwitchJson).cast<String, dynamic>())
+          : null,
+      // Present only while the Manual Risk Guard is enabled. Null (not empty)
+      // otherwise, so "off" stays distinguishable from "on, nothing open".
+      manualRiskGroups: manualRiskJson is List
+          ? manualRiskJson
+              .whereType<Map>()
+              .map((g) => ManualRiskGroupStatus.fromJson(g.cast<String, dynamic>()))
+              .whereType<ManualRiskGroupStatus>()
+              .toList()
           : null,
       timestamp: json['timestamp'] as int,
     );
@@ -750,6 +856,21 @@ class BasketStatusPayload {
   /// Live pre-trip drawdown snapshot -- see [KillSwitchLiveStatus]. Null
   /// against an EA build older than this field.
   final KillSwitchLiveStatus? killSwitch;
+
+  /// Manual Risk Guard groups (see [ManualRiskGroupStatus]). Null while the
+  /// guard is off, or against an EA build older than the feature.
+  final List<ManualRiskGroupStatus>? manualRiskGroups;
+
+  /// The group a hand-opened position belongs to, or null if the guard is off
+  /// or isn't covering it.
+  ManualRiskGroupStatus? manualRiskGroupFor(String symbol, OrderSide? side) {
+    final groups = manualRiskGroups;
+    if (groups == null || side == null) return null;
+    for (final group in groups) {
+      if (group.symbol == symbol && group.side == side) return group;
+    }
+    return null;
+  }
 
   /// Every position the EA opened itself.
   List<BasketPosition> get managedPositions => positions.where((p) => p.isManaged).toList();

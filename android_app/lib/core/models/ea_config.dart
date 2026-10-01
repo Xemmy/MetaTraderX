@@ -302,6 +302,28 @@ class EaGlobalBreakevenConfigValues {
   }
 }
 
+/// Mirrors the `manualRiskGuard` group of an EA_CONFIG broadcast: automatic
+/// SL on positions opened by hand (mt5_ea/ManualRiskGuard.mqh).
+class EaManualRiskGuardConfigValues {
+  const EaManualRiskGuardConfigValues({required this.enabled, required this.riskPercent});
+
+  final bool enabled;
+
+  /// Budget per symbol + side, percent of balance.
+  final double riskPercent;
+
+  static EaManualRiskGuardConfigValues? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final enabled = json['enabled'];
+    final riskPercent = (json['riskPercent'] as num?)?.toDouble();
+    // Both are needed: showing "on" without the percent it enforces, or a
+    // percent without knowing whether it is enforced, would be a confident
+    // half-truth. Missing means "not reported".
+    if (enabled is! bool || riskPercent == null || riskPercent <= 0) return null;
+    return EaManualRiskGuardConfigValues(enabled: enabled, riskPercent: riskPercent);
+  }
+}
+
 /// Mirrors the `symbolBreakevenDefaults` group of an EA_CONFIG broadcast: the
 /// three terms of Symbol Breakeven Auto-Close's trigger buffer
 /// (BasketManager.mqh's ComputeSymbolCloseBuffer, `max(flatFloor, spreadCost,
@@ -375,6 +397,10 @@ class EaConfigPayload {
     this.globalBreakevenSeed,
     this.globalBreakevenSettable = const [],
     this.globalBreakevenBounds = const {},
+    this.manualRiskGuardEffective,
+    this.manualRiskGuardSeed,
+    this.manualRiskGuardSettable = const [],
+    this.manualRiskGuardBounds = const {},
     this.symbolBreakevenDefaults,
   });
 
@@ -435,6 +461,16 @@ class EaConfigPayload {
   final Map<String, EaConfigBound> globalBreakevenBounds;
 
   bool isGlobalBreakevenSettable(String key) => globalBreakevenSettable.contains(key);
+
+  /// Manual Risk Guard's runtime state. Null on an EA build that predates the
+  /// feature -- the Settings card then says the EA needs updating rather than
+  /// showing a confident "off".
+  final EaManualRiskGuardConfigValues? manualRiskGuardEffective;
+  final EaManualRiskGuardConfigValues? manualRiskGuardSeed;
+  final List<String> manualRiskGuardSettable;
+  final Map<String, EaConfigBound> manualRiskGuardBounds;
+
+  bool isManualRiskGuardSettable(String key) => manualRiskGuardSettable.contains(key);
 
   /// Symbol Breakeven Auto-Close's buffer terms. Null on an EA build that
   /// predates the group, in which case the app must show no figure at all
@@ -559,6 +595,27 @@ class EaConfigPayload {
       }
     }
 
+    final manualRiskGuard = json['manualRiskGuard'];
+    EaManualRiskGuardConfigValues? manualRiskGuardEffective;
+    EaManualRiskGuardConfigValues? manualRiskGuardSeed;
+    var manualRiskGuardSettable = const <String>[];
+    var manualRiskGuardBounds = const <String, EaConfigBound>{};
+    if (manualRiskGuard is Map) {
+      manualRiskGuardEffective = EaManualRiskGuardConfigValues.fromJson(manualRiskGuard['effective']);
+      manualRiskGuardSeed = EaManualRiskGuardConfigValues.fromJson(manualRiskGuard['seed']);
+      manualRiskGuardSettable =
+          (manualRiskGuard['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+      final rawManualRiskGuardBounds = manualRiskGuard['bounds'];
+      if (rawManualRiskGuardBounds is Map) {
+        final parsed = <String, EaConfigBound>{};
+        rawManualRiskGuardBounds.forEach((key, value) {
+          final bound = EaConfigBound.fromJson(value);
+          if (bound != null) parsed[key.toString()] = bound;
+        });
+        manualRiskGuardBounds = parsed;
+      }
+    }
+
     final symbolBreakevenDefaultsGroup = json['symbolBreakevenDefaults'];
     EaSymbolBreakevenDefaults? symbolBreakevenDefaults;
     if (symbolBreakevenDefaultsGroup is Map) {
@@ -593,6 +650,10 @@ class EaConfigPayload {
       globalBreakevenSeed: globalBreakevenSeed,
       globalBreakevenSettable: globalBreakevenSettable,
       globalBreakevenBounds: globalBreakevenBounds,
+      manualRiskGuardEffective: manualRiskGuardEffective,
+      manualRiskGuardSeed: manualRiskGuardSeed,
+      manualRiskGuardSettable: manualRiskGuardSettable,
+      manualRiskGuardBounds: manualRiskGuardBounds,
       symbolBreakevenDefaults: symbolBreakevenDefaults,
     );
   }
