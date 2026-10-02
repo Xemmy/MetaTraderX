@@ -42,11 +42,14 @@
 #include "Logging.mqh"
 
 // Hard bounds for the risk budget, applied to the input in OnInit, to every
-// SET_EA_CONFIG write and to a restored snapshot. Below 0.1% the stop sits
-// inside the spread on any real size; above 10% one hand trade could take a
-// tenth of the account, which is the equity kill-switch's job, not a stop's.
-const double kManualRiskMinPercent = 0.1;
-const double kManualRiskMaxPercent = 10.0;
+// SET_EA_CONFIG write and to a restored snapshot. Deliberately wide: the
+// trader picks the budget. A tiny one lands inside the spread and is handled
+// as OVER_BUDGET (stop at the closest allowed level); a BUY budget larger
+// than the group can lose even at a zero price is reported as ERROR with no
+// stop written. 100% is the ceiling -- one pair losing the whole balance.
+// The app puts an extra confirmation in front of anything above 25%.
+const double kManualRiskMinPercent = 0.01;
+const double kManualRiskMaxPercent = 100.0;
 
 // Sweep cadence: at most once a second while something changed (a deal, a
 // position SL edit), and a full backstop sweep every 5 s regardless.

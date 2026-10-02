@@ -389,6 +389,7 @@ class UnmanagedPositionCard extends StatelessWidget {
     this.onOpenCloseAtProfit,
     this.onOpenLockSlBe,
     this.manualRiskGroup,
+    this.netExposure,
   });
 
   final BasketPosition position;
@@ -397,6 +398,11 @@ class UnmanagedPositionCard extends StatelessWidget {
   /// null when the guard is off or not covering it. Drives the small chip
   /// saying whose stop this is -- see [manualRiskChipLabel].
   final ManualRiskGroupStatus? manualRiskGroup;
+
+  /// This symbol's net exposure across every open position, or null when the
+  /// EA hasn't reported one. Drives the account wipe-out chip -- see
+  /// [accountWipeoutChipLabel].
+  final SymbolNetExposure? netExposure;
 
   /// Whether the EA's current Basket Command Scope covers this ticket.
   final bool commandable;
@@ -502,6 +508,8 @@ class UnmanagedPositionCard extends StatelessWidget {
                   InfoChip(label: 'Net ${net.toStringAsFixed(2)}'),
                   if (position.magic != null) InfoChip(label: 'Magic ${position.magic}'),
                   if (manualRiskChipLabel(position, manualRiskGroup) case final label?) InfoChip(label: label),
+                  if (accountWipeoutChipLabel(position, netExposure, digits: symbolInfo?.digits) case final label?)
+                    InfoChip(label: label),
                 ],
                 onOpenChart: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(builder: (_) => TradingViewChartScreen(symbol: position.symbol)),
@@ -919,4 +927,23 @@ String? manualRiskChipLabel(BasketPosition position, ManualRiskGroupStatus? grou
   // half-tick comparison; prices here are at most 5 decimals.
   if ((sl - group.sl).abs() < 0.000005) return 'SL by risk guard';
   return 'Your SL kept (risk guard)';
+}
+
+/// The "max SL before the whole account is at risk" chip: the price at which
+/// this symbol alone moving would take equity to zero
+/// ([SymbolNetExposure.accountWipeoutPrice], net of every position on the
+/// symbol). Null when the EA didn't report one, or when [position] is on the
+/// opposite side of the symbol's net exposure -- for it that price is in its
+/// profit direction, so it is no stop at all.
+String? accountWipeoutChipLabel(BasketPosition position, SymbolNetExposure? exposure, {int? digits}) {
+  final price = exposure?.accountWipeoutPrice;
+  final side = position.direction;
+  if (exposure == null || price == null || side == null) return null;
+  final sameSide = switch (exposure.netSide) {
+    NetExposureSide.buy => side == OrderSide.buy,
+    NetExposureSide.sell => side == OrderSide.sell,
+    NetExposureSide.flat => false,
+  };
+  if (!sameSide) return null;
+  return 'Account wipe-out SL ≈ ${price.toStringAsFixed(digits ?? 5)}';
 }

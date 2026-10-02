@@ -779,7 +779,7 @@ symbol with "unavailable" rather than another instrument's levels.
 
 `ManualRiskGuard.mqh`. Sets the stop loss on positions you open **by hand** (magic 0, from MT5 desktop
 or phone) so each **symbol + side** risks at most a set percent of balance. Off by default
-(`InpManualRiskGuardEnabled`). Turn it on and set the percent (0.1–10, `InpManualRiskGuardPercent`)
+(`InpManualRiskGuardEnabled`). Turn it on and set the percent (0.01–100, `InpManualRiskGuardPercent`)
 from the app's Settings → EA Tuning, which sends `SET_EA_CONFIG`'s `manualRiskGuard` group. The
 change is saved like every other `EA_CONFIG` override.
 

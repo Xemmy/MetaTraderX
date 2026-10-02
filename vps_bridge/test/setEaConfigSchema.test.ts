@@ -388,12 +388,13 @@ describe("SET_EA_CONFIG manualRiskGuard", () => {
     expect(manualRiskGuardOk({ enabled: false, riskPercent: 2.5 })).toBe(true);
   });
 
-  it("bounds riskPercent to [0.1, 10]", () => {
-    expect(manualRiskGuardOk({ riskPercent: 0.1 })).toBe(true);
-    expect(manualRiskGuardOk({ riskPercent: 10 })).toBe(true);
-    expect(manualRiskGuardOk({ riskPercent: 0.09 })).toBe(false);
+  it("bounds riskPercent to [0.01, 100]", () => {
+    expect(manualRiskGuardOk({ riskPercent: 0.01 })).toBe(true);
+    expect(manualRiskGuardOk({ riskPercent: 25 })).toBe(true);
+    expect(manualRiskGuardOk({ riskPercent: 100 })).toBe(true);
+    expect(manualRiskGuardOk({ riskPercent: 0.009 })).toBe(false);
     expect(manualRiskGuardOk({ riskPercent: 0 })).toBe(false);
-    expect(manualRiskGuardOk({ riskPercent: 10.01 })).toBe(false);
+    expect(manualRiskGuardOk({ riskPercent: 100.01 })).toBe(false);
   });
 
   it("rejects an empty object and unknown properties", () => {

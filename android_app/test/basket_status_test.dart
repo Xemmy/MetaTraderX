@@ -279,6 +279,7 @@ void main() {
             'breakevenPrice': 1.10234,
             'lockedPnl': null,
             'killSwitchTriggerPrice': 1.05,
+            'accountWipeoutPrice': 0.98765,
           },
         ],
         'timestamp': 1700000000000,
@@ -292,6 +293,7 @@ void main() {
       expect(exposure.breakevenPrice, 1.10234);
       expect(exposure.lockedPnl, isNull);
       expect(exposure.killSwitchTriggerPrice, 1.05);
+      expect(exposure.accountWipeoutPrice, 0.98765);
       expect(exposure.isFullyHedged, isFalse);
       expect(payload.netExposureFor('XAUUSD'), isNull);
     });
@@ -322,6 +324,8 @@ void main() {
       expect(exposure.breakevenPrice, isNull);
       expect(exposure.lockedPnl, 12.5);
       expect(exposure.killSwitchTriggerPrice, isNull);
+      // Absent (EA builds before 3.70) parses as null, same as an explicit null.
+      expect(exposure.accountWipeoutPrice, isNull);
     });
 
     test('defaults to empty when absent, for older EA builds', () {

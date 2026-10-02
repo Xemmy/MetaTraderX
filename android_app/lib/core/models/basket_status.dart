@@ -395,6 +395,7 @@ class SymbolNetExposure {
     this.breakevenPrice,
     this.lockedPnl,
     this.killSwitchTriggerPrice,
+    this.accountWipeoutPrice,
   });
 
   factory SymbolNetExposure.fromJson(Map<String, dynamic> json) {
@@ -408,6 +409,7 @@ class SymbolNetExposure {
       breakevenPrice: (json['breakevenPrice'] as num?)?.toDouble(),
       lockedPnl: (json['lockedPnl'] as num?)?.toDouble(),
       killSwitchTriggerPrice: (json['killSwitchTriggerPrice'] as num?)?.toDouble(),
+      accountWipeoutPrice: (json['accountWipeoutPrice'] as num?)?.toDouble(),
     );
   }
 
@@ -436,6 +438,14 @@ class SymbolNetExposure {
   /// cost stays put. Null when [netLots] is 0 or the kill-switch is
   /// disabled.
   final double? killSwitchTriggerPrice;
+
+  /// Approximate price at which this symbol alone moving would take equity
+  /// to zero -- the widest stop the net position could have before it risks
+  /// the whole account. Every other symbol and cost held still; the broker's
+  /// stop-out closes positions before it. Null when [netLots] is 0, equity
+  /// is not positive, the symbol has no tick value, or on EA builds before
+  /// 3.70.
+  final double? accountWipeoutPrice;
 
   /// True when this symbol's exposure is fully hedged -- [breakevenPrice] is
   /// meaningless here, [lockedPnl] is the number that matters instead.

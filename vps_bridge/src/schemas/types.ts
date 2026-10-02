@@ -625,6 +625,18 @@ export interface SymbolNetExposure {
    * guard on its own) or the kill-switch is disabled.
    */
   killSwitchTriggerPrice: number | null;
+  /**
+   * Approximate price at which THIS symbol alone moving would take equity
+   * to zero -- the widest stop the net position could have before it risks
+   * the whole account. Same simplification as `killSwitchTriggerPrice`
+   * (every other symbol and cost held still), computed from the live quote
+   * and current equity with the loss-side tick value, so it is right for
+   * cross and non-USD-quoted symbols too. The broker's stop-out closes
+   * positions BEFORE this price is reached. Null when `netLots` is 0, equity
+   * is not positive, the symbol has no tick value, or (net long) the price
+   * would be at or below zero. Absent on EA builds before 3.70.
+   */
+  accountWipeoutPrice?: number | null;
 }
 
 /**

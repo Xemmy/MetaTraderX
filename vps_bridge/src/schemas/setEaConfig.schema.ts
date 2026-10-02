@@ -195,11 +195,12 @@ export const setEaConfigSchema = {
         enabled: { type: "boolean" },
         /**
          * Budget per symbol + side, percent of ACCOUNT_BALANCE. Re-clamped
-         * EA-side to [0.1, 10]: below 0.1 the stop sits inside the spread on
-         * any real size, and above 10 a single hand trade could take a tenth
-         * of the account -- that is the kill-switch's job, not a stop's.
+         * EA-side to [0.01, 100]. Deliberately wide -- the trader chooses: a
+         * tiny budget that lands inside the spread is reported OVER_BUDGET,
+         * and 100 means one pair may lose the whole balance. The app asks for
+         * an extra acknowledgement above 25.
          */
-        riskPercent: { type: "number", minimum: 0.1, maximum: 10 },
+        riskPercent: { type: "number", minimum: 0.01, maximum: 100 },
       },
     },
     /**

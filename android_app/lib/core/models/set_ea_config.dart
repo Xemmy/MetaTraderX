@@ -107,7 +107,7 @@ class SetEaConfigPayload {
   final bool? manualRiskGuardEnabled;
 
   /// Risk per symbol + side, percent of balance. The schema bounds it to
-  /// [0.1, 10] and the EA re-clamps regardless.
+  /// [0.01, 100] and the EA re-clamps regardless.
   final double? manualRiskGuardPercent;
 
   /// Whether this carries any change at all. The schema sets

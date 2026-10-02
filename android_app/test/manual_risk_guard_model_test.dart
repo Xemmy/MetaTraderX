@@ -191,6 +191,38 @@ void main() {
     });
   });
 
+  group('account wipe-out chip', () {
+    SymbolNetExposure exposure({required String netSide, double? wipeout = 2100.55}) => SymbolNetExposure.fromJson({
+          'symbol': 'XAUUSD',
+          'buyLots': netSide == 'SELL' ? 0.0 : 1.0,
+          'sellLots': netSide == 'BUY' ? 0.0 : 1.0,
+          'netLots': netSide == 'BUY' ? 1.0 : netSide == 'SELL' ? -1.0 : 0.0,
+          'netSide': netSide,
+          'currentPrice': 2350.0,
+          'breakevenPrice': null,
+          'lockedPnl': null,
+          'killSwitchTriggerPrice': null,
+          'accountWipeoutPrice': wipeout,
+        });
+    BasketPosition position({String direction = 'BUY'}) =>
+        BasketPosition.fromJson(_position(ticket: 9, direction: direction));
+
+    test('shows the wipe-out price on the side of the net exposure', () {
+      expect(accountWipeoutChipLabel(position(), exposure(netSide: 'BUY'), digits: 2), 'Account wipe-out SL ≈ 2100.55');
+      expect(
+        accountWipeoutChipLabel(position(direction: 'SELL'), exposure(netSide: 'SELL', wipeout: 2600.1), digits: 2),
+        'Account wipe-out SL ≈ 2600.10',
+      );
+    });
+
+    test('nothing on the opposite side, when flat, or when not reported', () {
+      expect(accountWipeoutChipLabel(position(direction: 'SELL'), exposure(netSide: 'BUY')), isNull);
+      expect(accountWipeoutChipLabel(position(), exposure(netSide: 'FLAT')), isNull);
+      expect(accountWipeoutChipLabel(position(), exposure(netSide: 'BUY', wipeout: null)), isNull);
+      expect(accountWipeoutChipLabel(position(), null), isNull);
+    });
+  });
+
   group('previewManualRiskGroups', () {
     test('groups hand-opened positions by symbol and side, skipping EA and foreign trades', () {
       final positions = [

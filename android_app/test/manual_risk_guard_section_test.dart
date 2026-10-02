@@ -76,7 +76,7 @@ Map<String, dynamic> _guard({bool enabled = false, double percent = 1.0}) => {
       'seed': {'enabled': false, 'riskPercent': 1.0},
       'settable': ['enabled', 'riskPercent'],
       'bounds': {
-        'riskPercent': {'min': 0.1, 'max': 10},
+        'riskPercent': {'min': 0.01, 'max': 100},
       },
     };
 
@@ -183,16 +183,44 @@ void main() {
 
     await tester.tap(find.byTooltip('Edit risk percent'));
     await settle(tester);
-    await tester.enterText(find.byKey(const ValueKey('manual-risk-percent-field')), '25');
+    await tester.enterText(find.byKey(const ValueKey('manual-risk-percent-field')), '150');
     await tester.tap(find.text('Set'));
     await settle(tester);
-    expect(find.textContaining('Must be between 0.1 and 10.0'), findsOneWidget);
+    expect(find.textContaining('Must be between 0.01 and 100.00'), findsOneWidget);
 
     await tester.enterText(find.byKey(const ValueKey('manual-risk-percent-field')), '2');
     await tester.tap(find.text('Set'));
     await settle(tester);
     expect(find.textContaining('2.00%'), findsOneWidget);
     expect(find.text('1 change pending'), findsOneWidget);
+    disposeContainer();
+  });
+
+  testWidgets('a percent above 25 warns and needs an explicit acknowledgement to apply', (tester) async {
+    await pump(tester);
+    fake.connect_();
+    fake.emitEaConfig(manualRiskGuard: _guard(enabled: true));
+    await settle(tester);
+
+    await tester.tap(find.byTooltip('Edit risk percent'));
+    await settle(tester);
+    await tester.enterText(find.byKey(const ValueKey('manual-risk-percent-field')), '60');
+    await tester.tap(find.text('Set'));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('manual-risk-high-warning')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('manual-risk-apply')));
+    await settle(tester);
+    final confirm = find.byKey(const ValueKey('manual-risk-confirm'));
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+
+    await tester.tap(find.byKey(const ValueKey('manual-risk-high-ack')));
+    await settle(tester);
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
+    await tester.tap(confirm);
+    await settle(tester);
+    expect(fake.sent, hasLength(1));
+    expect(fake.sent.single['manualRiskGuard'], {'riskPercent': 60.0});
     disposeContainer();
   });
 }

@@ -65,6 +65,17 @@ void main() {
     expect(gold(legs, pct: 2)!.stopLoss, 1980.00);
   });
 
+  test('the full 0.01% - 100% range', () {
+    const legs = [ManualRiskLeg(volume: 0.10, openPrice: 2000)];
+    // 0.01% of 10,000 = 1.00 -> 0.10 away on 0.10 lot of gold.
+    expect(gold(legs, pct: 0.01)!.stopLoss, 1999.90);
+    // 100% = the whole balance -> 1000 away.
+    expect(gold(legs, pct: 100)!.stopLoss, 1000.00);
+    expect(gold(legs, side: OrderSide.sell, pct: 100)!.stopLoss, 3000.00);
+    // 0.01 lot cannot lose 10,000 even at a zero price: no stop.
+    expect(gold(const [ManualRiskLeg(volume: 0.01, openPrice: 2000)], pct: 100), isNull);
+  });
+
   test('an FX pair with a fractional tick', () {
     // EURUSD: tick 0.00001, tick value 1.0 per lot -> 100,000 per 1.0 move.
     final result = ManualRiskSlCalculator.compute(

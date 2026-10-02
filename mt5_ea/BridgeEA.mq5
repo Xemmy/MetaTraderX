@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "3.60"
+#property version   "3.70"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -383,7 +383,7 @@ input group "=== Manual Risk Guard ==="
 // `manualRiskGuard` group) and the change is persisted like every other
 // EA_CONFIG override.
 input bool   InpManualRiskGuardEnabled = false;        // set the SL of hand-opened positions automatically
-input double InpManualRiskGuardPercent = 1.0;          // risk per symbol + side, percent of balance (clamped to 0.1-10)
+input double InpManualRiskGuardPercent = 1.0;          // risk per symbol + side, percent of balance (clamped to 0.01-100)
 
 input group "=== Basket Status Broadcast ==="
 input int    InpBasketStatusIntervalSec = 1;          // wall-clock cadence for BASKET_STATUS (only sent while positions are open) -- feeds the app's Cumulative Risk Engine, so this stays at CLAUDE.md's "every second" cadence

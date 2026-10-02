@@ -93,6 +93,10 @@ List<ManualRiskGroupView> previewManualRiskGroups({
   return views;
 }
 
+/// Above this percent the card warns in red and Apply needs an explicit
+/// "I understand" before it can be confirmed. The EA accepts up to 100.
+const double kManualRiskHighPercent = 25;
+
 /// Looks up a symbol's tick value/size, as [DashboardState.symbolInfoForSymbol] does.
 typedef SymbolInfoLookup = ({double tickValue, double tickSize})? Function(String symbol);
 
@@ -174,8 +178,8 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
     final readOnly = !connected || config.manualRiskGuardSettable.isEmpty;
     final fieldsEnabled = !readOnly && _pendingRequestId == null;
     final bound = config.manualRiskGuardBounds['riskPercent'];
-    final minPercent = bound?.min ?? 0.1;
-    final maxPercent = bound?.max ?? 10;
+    final minPercent = bound?.min ?? 0.01;
+    final maxPercent = bound?.max ?? 100;
     final shownEnabled = _draftEnabled ?? effective.enabled;
     final shownPercent = _draftPercent ?? effective.riskPercent;
     final balance = state.balance;
@@ -244,7 +248,18 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
           key: const ValueKey('manual-risk-percent'),
           contentPadding: EdgeInsets.zero,
           title: const Text('Risk per pair & direction'),
-          subtitle: Text(_percentLine(shownPercent, balance, currency)),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(_percentLine(shownPercent, balance, currency)),
+              if (shownPercent > kManualRiskHighPercent)
+                Text(
+                  _highRiskLine(shownPercent, balance, currency),
+                  key: const ValueKey('manual-risk-high-warning'),
+                  style: TextStyle(color: context.tokens.negative, fontWeight: FontWeight.w600),
+                ),
+            ],
+          ),
           trailing: IconButton(
             tooltip: 'Edit risk percent',
             icon: const Icon(Icons.edit_outlined),
@@ -366,6 +381,11 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
     return '$pct  ≈ ${formatMoney(balance * percent / 100, currency)} of ${formatMoney(balance, currency)} balance';
   }
 
+  String _highRiskLine(double percent, double? balance, String? currency) {
+    final money = balance == null || balance <= 0 ? '' : ' (≈ ${formatMoney(balance * percent / 100, currency)})';
+    return 'High risk: one pair and direction can lose ${percent.toStringAsFixed(2)}% of your balance$money.';
+  }
+
   Future<void> _editPercent(double minPercent, double maxPercent, double liveValue) async {
     final controller = TextEditingController(text: (_draftPercent ?? liveValue).toStringAsFixed(2));
     final result = await showDialog<double>(
@@ -392,7 +412,7 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
                   decoration: InputDecoration(
                     labelText: 'Value',
                     suffixText: '%',
-                    helperText: 'Allowed: ${minPercent.toStringAsFixed(1)} – ${maxPercent.toStringAsFixed(1)}',
+                    helperText: 'Allowed: ${minPercent.toStringAsFixed(2)} – ${maxPercent.toStringAsFixed(2)}',
                     errorText: error,
                   ),
                 ),
@@ -409,7 +429,7 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
                   }
                   if (parsed < minPercent || parsed > maxPercent) {
                     setDialogState(() => error =
-                        'Must be between ${minPercent.toStringAsFixed(1)} and ${maxPercent.toStringAsFixed(1)}');
+                        'Must be between ${minPercent.toStringAsFixed(2)} and ${maxPercent.toStringAsFixed(2)}');
                     return;
                   }
                   Navigator.of(dialogContext).pop(parsed);
@@ -433,10 +453,13 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
     final turningOff = _draftEnabled == false;
     final willBeOn = _draftEnabled ?? effective.enabled;
     final percent = _draftPercent ?? effective.riskPercent;
+    final highRisk = willBeOn && percent > kManualRiskHighPercent;
+    final balance = ref.read(dashboardProvider).balance;
+    var acknowledged = false;
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) {
+      builder: (dialogContext) => StatefulBuilder(builder: (dialogContext, setDialogState) {
         final textTheme = Theme.of(dialogContext).textTheme;
         return AlertDialog(
           title: Text(turningOff ? 'Turn off the Manual Risk Guard?' : 'Apply the Manual Risk Guard?'),
@@ -455,6 +478,22 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
                           'as your broker allows, and will most likely close soon.',
                   style: textTheme.bodySmall,
                 ),
+                if (highRisk) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    _highRiskLine(percent, balance, currency),
+                    style: textTheme.bodySmall?.copyWith(color: dialogContext.tokens.negative, fontWeight: FontWeight.w600),
+                  ),
+                  CheckboxListTile(
+                    key: const ValueKey('manual-risk-high-ack'),
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    dense: true,
+                    value: acknowledged,
+                    onChanged: (value) => setDialogState(() => acknowledged = value ?? false),
+                    title: const Text('I understand this much of my balance is at risk'),
+                  ),
+                ],
                 if (willBeOn && groups.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   for (final group in groups)
@@ -470,12 +509,12 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
             TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
             FilledButton(
               key: const ValueKey('manual-risk-confirm'),
-              onPressed: () => Navigator.of(dialogContext).pop(true),
+              onPressed: highRisk && !acknowledged ? null : () => Navigator.of(dialogContext).pop(true),
               child: Text(turningOff ? 'Turn off' : 'Apply'),
             ),
           ],
         );
-      },
+      }),
     );
     if (confirmed != true || !mounted) return;
 

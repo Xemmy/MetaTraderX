@@ -311,6 +311,15 @@ void AccumulateSymbolExposure(SymbolNetExposureAgg &agg[], string symbol, bool i
 // alone moving would push equity down to the kill-switch floor -- assuming
 // every other open symbol and cost stays put, which is exactly the
 // simplification the word "approximately" in the UI copy exists to flag.
+//
+// "accountWipeoutPrice" is the same idea with the floor at zero equity: the
+// price at which this symbol alone moving would lose the whole of the current
+// equity -- the widest stop the net position could carry before it risks the
+// entire account. It uses the loss-side tick value (money per 1.0 price move
+// per lot) rather than contract size, so it is right on cross and non-USD
+// quoted symbols. Long side moves from the bid, short from the ask, since
+// those are the prices that close each side. The broker's stop-out closes
+// positions before this price, which the app says alongside it.
 string BuildSymbolNetExposureJson(SymbolNetExposureAgg &agg[], double peakEquity,
                                    double maxDrawdownPercent, double currentEquity)
 {
@@ -360,13 +369,31 @@ string BuildSymbolNetExposureJson(SymbolNetExposureAgg &agg[], double peakEquity
          triggerField = StringFormat(",\"killSwitchTriggerPrice\":%s", DoubleToString(triggerPrice, digits));
       }
 
+      string wipeoutField = ",\"accountWipeoutPrice\":null";
+      if(MathAbs(netLots) > 1e-6 && currentEquity > 0.0)
+      {
+         double tickSize  = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE);
+         double tickValue = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE_LOSS);
+         if(tickValue <= 0.0)
+            tickValue = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE);
+         double fromPrice = (netLots > 0.0) ? SymbolInfoDouble(symbol, SYMBOL_BID) : SymbolInfoDouble(symbol, SYMBOL_ASK);
+         if(tickSize > 0.0 && tickValue > 0.0 && fromPrice > 0.0)
+         {
+            double k    = tickValue / tickSize;
+            double move = currentEquity / (k * MathAbs(netLots));
+            double wipeoutPrice = (netLots > 0.0) ? (fromPrice - move) : (fromPrice + move);
+            if(wipeoutPrice > 0.0)
+               wipeoutField = StringFormat(",\"accountWipeoutPrice\":%s", DoubleToString(wipeoutPrice, digits));
+         }
+      }
+
       if(i > 0)
          json += ",";
       json += StringFormat(
-         "{\"symbol\":\"%s\",\"buyLots\":%s,\"sellLots\":%s,\"netLots\":%s,\"netSide\":\"%s\",\"currentPrice\":%s,%s%s%s}",
+         "{\"symbol\":\"%s\",\"buyLots\":%s,\"sellLots\":%s,\"netLots\":%s,\"netSide\":\"%s\",\"currentPrice\":%s,%s%s%s%s}",
          JsonEscape(symbol), DoubleToString(buyLots, 2), DoubleToString(sellLots, 2),
          DoubleToString(netLots, 2), netSide, DoubleToString(currentPrice, digits),
-         breakevenField, lockedPnlField, triggerField);
+         breakevenField, lockedPnlField, triggerField, wipeoutField);
    }
    return json;
 }
