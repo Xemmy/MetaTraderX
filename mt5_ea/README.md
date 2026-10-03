@@ -819,8 +819,9 @@ after 5 s. Enabling it, or changing the percent, sweeps immediately.
 
 **Scope:** only magic-0 positions. Not this EA's trades, not other EAs' trades, and not a position
 adopted by a live Rescue Hedge (the rescue owns that stop). It only ever writes stop losses: it never
-opens or closes a position and never touches a take profit. Turning it off leaves the stops it
-wrote where they are.
+opens or closes a position and never chooses a take profit (an SL modify re-sends whatever TP is
+there, or the one the [Manual TP Guard](#manual-tp-guard) has in flight). Turning it off leaves
+the stops it wrote where they are.
 
 **Interactions:**
 - Breakeven features that tighten a manual stop (Global BE, Panic BE) are respected, because the
@@ -831,6 +832,60 @@ wrote where they are.
 **Reported:** `BASKET_STATUS.manualRiskGroups` while enabled (one entry per group: lots, avg entry,
 SL, risk and budget in money, state `OK` / `OVER_BUDGET` / `PENDING` / `ERROR`).
 `EA_CONFIG.manualRiskGuard` reports `effective` / `seed` / `settable` / `bounds`.
+
+## Manual TP Guard
+
+`ManualTpGuard.mqh`. The take-profit counterpart of the [Manual Risk Guard](#manual-risk-guard):
+sets the TP on positions you open **by hand** (magic 0). Off by default (`InpManualTpGuardEnabled`).
+Pick the mode and value from the app's Settings → EA Tuning, which sends `SET_EA_CONFIG`'s
+`manualTpGuard` group (`enabled`, `mode` `PIPS`/`MONEY`, `pips` 0.1–10000, `money` 0.01–1,000,000).
+Seeds: `InpManualTpGuardMode`, `InpManualTpGuardPips`, `InpManualTpGuardMoney`. Both values are kept,
+so switching mode loses neither. Saved like every other `EA_CONFIG` override.
+
+**One shared TP per group**, measured from the volume-weighted average entry:
+
+```
+V = total lots          avg = volume-weighted open price
+k = money per 1.0 price move per lot (TICK_VALUE_PROFIT / TICK_SIZE)
+PIPS   BUY T = avg + X·pip            SELL T = avg − X·pip        (pip = PipSize())
+MONEY  BUY T = avg + M / (k·V)        SELL T = avg − M / (k·V)
+```
+
+In `MONEY` mode the whole group makes exactly `M` at `T`, so adding lots pulls `T` closer and
+closing lots pushes it back out. `T` is rounded to the tick on the far side, so profit ≥ target.
+Commission and swap are not included. `pip` follows `PipSize()`'s forex convention (10 points on a
+3/5-digit quote, 1 point otherwise).
+
+Example: $20 target, gold (1 lot = $100 per $1):
+
+| You open | Lots | Avg | TP |
+|---|---|---|---|
+| BUY 0.10 @ 2350.00 | 0.10 | 2350.00 | 2352.00 |
+| + BUY 0.10 @ 2340.00 | 0.20 | 2345.00 | 2346.00 on both |
+
+**Per position:**
+- No TP → set to `T`.
+- A TP **the guard** set → moved to `T` whenever `T` moves. Its own TPs are remembered in a
+  terminal global variable per ticket (`MTX_MTG_<login>_<ticket>`), so this survives a restart.
+- A TP **you** set → always kept. Deleting it hands the trade back to the guard.
+- **Beyond price:** if `T` is already behind the price, or inside the broker's stops/freeze level,
+  nothing is written (a TP next to the price would just close the trade). The group is reported
+  `BEYOND_PRICE` and retried on every sweep.
+
+**When it runs:** same cadence as the Manual Risk Guard, right after it in `OnTimer`.
+
+**Scope:** only magic-0 positions; not this EA's trades, other EAs' trades or rescue-adopted legs.
+It only ever writes take profits: it never opens or closes a position and never changes a stop.
+Turning it off leaves the TPs it wrote where they are.
+
+**Shared ticket with the risk guard:** an SL/TP modify always carries both values, and the field
+not being changed is filled from the position's current value. When one guard has a modify still
+in flight, the other guard's request carries that in-flight value, so neither puts back a stale SL
+or TP (`ManualRiskPendingSl` / `ManualTpPendingTp`).
+
+**Reported:** `BASKET_STATUS.manualTpGroups` while enabled (one entry per group: lots, avg entry,
+TP, profit at TP, count of positions keeping your own TP, state `OK` / `PENDING` / `BEYOND_PRICE` /
+`ERROR`). `EA_CONFIG.manualTpGuard` reports `effective` / `seed` / `settable` / `bounds`.
 
 ## Disconnect Watchdog
 
@@ -1555,10 +1610,10 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   and after every accepted write, echoing the write's `requestId` -- the app settles a change on that
   confirmation, never optimistically.
 
-  `SET_EA_CONFIG` carries six sibling groups: `rescue` (above), `killSwitch`
+  `SET_EA_CONFIG` carries seven sibling groups: `rescue` (above), `killSwitch`
   (`maxDrawdownPercent`, `preferHedgeOnTrip`), `gridBreakeven`, `basketScope`, `globalBreakeven`
-  (all below) and `manualRiskGuard` (see [Manual Risk Guard](#manual-risk-guard)). A write may
-  target any one of them alone.
+  (all below), `manualRiskGuard` (see [Manual Risk Guard](#manual-risk-guard)) and `manualTpGuard`
+  (see [Manual TP Guard](#manual-tp-guard)). A write may target any one of them alone.
 - **Basket Command Scope** (`basketScope` on `SET_EA_CONFIG`, `IsCommandableMagic` in
   `BridgeEA.mq5`) -- which positions a basket **command** may write to.
 

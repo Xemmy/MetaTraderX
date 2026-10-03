@@ -16,6 +16,8 @@
 /// them -- which can only ever refuse a further hedge, never close one.
 library;
 
+import 'ea_config.dart' show ManualTpMode;
+
 class SetEaConfigPayload {
   const SetEaConfigPayload({
     this.requestId,
@@ -40,6 +42,10 @@ class SetEaConfigPayload {
     this.globalBreakevenThresholdMoney,
     this.manualRiskGuardEnabled,
     this.manualRiskGuardPercent,
+    this.manualTpGuardEnabled,
+    this.manualTpGuardMode,
+    this.manualTpGuardPips,
+    this.manualTpGuardMoney,
   });
 
   /// Echoed back on the answering EA_CONFIG, so a pending write settles on
@@ -110,9 +116,23 @@ class SetEaConfigPayload {
   /// [0.01, 100] and the EA re-clamps regardless.
   final double? manualRiskGuardPercent;
 
+  /// Manual TP Guard: automatic TP on hand-opened positions
+  /// (mt5_ea/ManualTpGuard.mqh). Like the risk guard, turning it on writes to
+  /// open positions straight away, so the Settings card confirms first.
+  final bool? manualTpGuardEnabled;
+
+  /// Which of [manualTpGuardPips] / [manualTpGuardMoney] sets the TP.
+  final ManualTpMode? manualTpGuardMode;
+
+  /// Pips from the average entry; schema bounds [0.1, 10000], EA re-clamps.
+  final double? manualTpGuardPips;
+
+  /// Group profit, account currency; schema bounds [0.01, 1000000], EA re-clamps.
+  final double? manualTpGuardMoney;
+
   /// Whether this carries any change at all. The schema sets
   /// `minProperties: 1` on each of the `rescue`, `killSwitch`,
-  /// `gridBreakeven`, `basketScope`, `globalBreakeven` and `manualRiskGuard` objects, so an
+  /// `gridBreakeven`, `basketScope`, `globalBreakeven`, `manualRiskGuard` and `manualTpGuard` objects, so an
   /// update with none populated is refused rather than treated as a no-op read.
   bool get isEmpty =>
       _rescue().isEmpty &&
@@ -120,7 +140,8 @@ class SetEaConfigPayload {
       _gridBreakeven().isEmpty &&
       _basketScope().isEmpty &&
       _globalBreakeven().isEmpty &&
-      _manualRiskGuard().isEmpty;
+      _manualRiskGuard().isEmpty &&
+      _manualTpGuard().isEmpty;
 
   Map<String, Object?> _rescue() => {
         if (maxConcurrent != null) 'maxConcurrent': maxConcurrent,
@@ -163,6 +184,13 @@ class SetEaConfigPayload {
         if (manualRiskGuardPercent != null) 'riskPercent': manualRiskGuardPercent,
       };
 
+  Map<String, Object?> _manualTpGuard() => {
+        if (manualTpGuardEnabled != null) 'enabled': manualTpGuardEnabled,
+        if (manualTpGuardMode != null) 'mode': manualTpGuardMode!.wireValue,
+        if (manualTpGuardPips != null) 'pips': manualTpGuardPips,
+        if (manualTpGuardMoney != null) 'money': manualTpGuardMoney,
+      };
+
   Map<String, Object?> toJson() => {
         if (requestId != null) 'requestId': requestId,
         if (_rescue().isNotEmpty) 'rescue': _rescue(),
@@ -171,7 +199,25 @@ class SetEaConfigPayload {
         if (_basketScope().isNotEmpty) 'basketScope': _basketScope(),
         if (_globalBreakeven().isNotEmpty) 'globalBreakeven': _globalBreakeven(),
         if (_manualRiskGuard().isNotEmpty) 'manualRiskGuard': _manualRiskGuard(),
+        if (_manualTpGuard().isNotEmpty) 'manualTpGuard': _manualTpGuard(),
       };
+
+  /// Builds a manualTpGuard-only payload: its own Settings card, its own
+  /// draft, same reasoning as [manualRiskGuard].
+  static SetEaConfigPayload manualTpGuard({
+    String? requestId,
+    bool? enabled,
+    ManualTpMode? mode,
+    double? pips,
+    double? money,
+  }) =>
+      SetEaConfigPayload(
+        requestId: requestId,
+        manualTpGuardEnabled: enabled,
+        manualTpGuardMode: mode,
+        manualTpGuardPips: pips,
+        manualTpGuardMoney: money,
+      );
 
   /// Builds a manualRiskGuard-only payload: its own Settings card, its own
   /// draft, same reasoning as [killSwitch].

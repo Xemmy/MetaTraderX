@@ -389,6 +389,7 @@ class UnmanagedPositionCard extends StatelessWidget {
     this.onOpenCloseAtProfit,
     this.onOpenLockSlBe,
     this.manualRiskGroup,
+    this.manualTpGroup,
     this.netExposure,
   });
 
@@ -398,6 +399,10 @@ class UnmanagedPositionCard extends StatelessWidget {
   /// null when the guard is off or not covering it. Drives the small chip
   /// saying whose stop this is -- see [manualRiskChipLabel].
   final ManualRiskGroupStatus? manualRiskGroup;
+
+  /// The Manual TP Guard group this hand-opened position belongs to, or null
+  /// when that guard is off -- see [manualTpChipLabel].
+  final ManualTpGroupStatus? manualTpGroup;
 
   /// This symbol's net exposure across every open position, or null when the
   /// EA hasn't reported one. Drives the account wipe-out chip -- see
@@ -508,6 +513,7 @@ class UnmanagedPositionCard extends StatelessWidget {
                   InfoChip(label: 'Net ${net.toStringAsFixed(2)}'),
                   if (position.magic != null) InfoChip(label: 'Magic ${position.magic}'),
                   if (manualRiskChipLabel(position, manualRiskGroup) case final label?) InfoChip(label: label),
+                  if (manualTpChipLabel(position, manualTpGroup) case final label?) InfoChip(label: label),
                   if (accountWipeoutChipLabel(position, netExposure, digits: symbolInfo?.digits) case final label?)
                     InfoChip(label: label),
                 ],
@@ -927,6 +933,22 @@ String? manualRiskChipLabel(BasketPosition position, ManualRiskGroupStatus? grou
   // half-tick comparison; prices here are at most 5 decimals.
   if ((sl - group.sl).abs() < 0.000005) return 'SL by risk guard';
   return 'Your SL kept (risk guard)';
+}
+
+/// The chip a hand-opened position shows under the Manual TP Guard, or null
+/// when the guard isn't covering it. Says whose TP is in force: the guard's
+/// shared group TP, or one the trader set (which the guard always keeps).
+String? manualTpChipLabel(BasketPosition position, ManualTpGroupStatus? group) {
+  if (group == null || !position.isHandOpened) return null;
+  final tp = position.tp;
+  final hasTp = tp != null && tp > 0;
+  // Half a smallest-price-step of tolerance, same as [manualRiskChipLabel].
+  if (hasTp && group.tp > 0 && (tp - group.tp).abs() < 0.000005) return 'TP by TP guard';
+  if (group.state == ManualTpGroupState.pending) return 'TP guard: setting TP';
+  if (hasTp) return 'Your TP kept (TP guard)';
+  if (group.state == ManualTpGroupState.beyondPrice) return 'TP guard: past target';
+  if (group.state == ManualTpGroupState.error) return 'TP guard: TP not set';
+  return 'TP guard: setting TP';
 }
 
 /// The "max SL before the whole account is at risk" chip: the price at which

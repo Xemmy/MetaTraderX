@@ -585,6 +585,98 @@ class ManualRiskGroupStatus {
   final String? note;
 }
 
+/// Where one Manual TP Guard group stands -- see [ManualTpGroupStatus.state].
+enum ManualTpGroupState {
+  /// Every position carries the group's TP, or a TP the trader set.
+  ok('OK'),
+
+  /// A TP change is on its way to the broker.
+  pending('PENDING'),
+
+  /// Price is already past the target (or inside the broker's stops level of
+  /// it), so no TP is written -- one next to the price would close the trade.
+  /// The EA retries on every sweep.
+  beyondPrice('BEYOND_PRICE'),
+
+  /// No TP could be computed or written; [ManualTpGroupStatus.note] says why.
+  error('ERROR');
+
+  const ManualTpGroupState(this.wireValue);
+
+  final String wireValue;
+
+  /// An unknown state from a newer EA reads as [error], same cautious stance
+  /// as [ManualRiskGroupState.fromWire].
+  static ManualTpGroupState fromWire(String? wire) {
+    for (final state in ManualTpGroupState.values) {
+      if (state.wireValue == wire) return state;
+    }
+    return ManualTpGroupState.error;
+  }
+}
+
+/// One symbol + side group of hand-opened positions under the Manual TP
+/// Guard (mt5_ea/ManualTpGuard.mqh), from BASKET_STATUS's `manualTpGroups`.
+/// Every position without a trader-set TP shares one take profit [tp].
+class ManualTpGroupStatus {
+  const ManualTpGroupStatus({
+    required this.symbol,
+    required this.side,
+    required this.volume,
+    required this.avgEntry,
+    required this.tp,
+    required this.targetMoney,
+    required this.traderTpCount,
+    required this.state,
+    this.note,
+  });
+
+  /// Null when an entry is malformed -- skipped, same as the risk groups.
+  static ManualTpGroupStatus? fromJson(Map<String, dynamic> json) {
+    final symbol = json['symbol'];
+    final side = json['side'] == 'BUY'
+        ? OrderSide.buy
+        : json['side'] == 'SELL'
+            ? OrderSide.sell
+            : null;
+    final volume = (json['volume'] as num?)?.toDouble();
+    final avgEntry = (json['avgEntry'] as num?)?.toDouble();
+    final tp = (json['tp'] as num?)?.toDouble();
+    if (symbol is! String || side == null || volume == null || avgEntry == null || tp == null) return null;
+    return ManualTpGroupStatus(
+      symbol: symbol,
+      side: side,
+      volume: volume,
+      avgEntry: avgEntry,
+      tp: tp,
+      targetMoney: (json['targetMoney'] as num?)?.toDouble() ?? 0,
+      traderTpCount: (json['traderTpCount'] as num?)?.toInt() ?? 0,
+      state: ManualTpGroupState.fromWire(json['state'] as String?),
+      note: json['note'] as String?,
+    );
+  }
+
+  final String symbol;
+  final OrderSide side;
+
+  /// Total lots across the group.
+  final double volume;
+
+  /// Volume-weighted average open price.
+  final double avgEntry;
+
+  /// The shared take profit. 0 when none could be computed -- see [state].
+  final double tp;
+
+  /// Group profit in account currency if every position closes at [tp].
+  final double targetMoney;
+
+  /// Positions in the group keeping a TP the trader set by hand.
+  final int traderTpCount;
+  final ManualTpGroupState state;
+  final String? note;
+}
+
 /// Which positions a basket COMMAND may write to, as reported by the EA's
 /// `basketScope` field (BridgeEA.mq5's `IsCommandableMagic`).
 ///
@@ -663,6 +755,7 @@ class BasketStatusPayload {
     this.netExposure = const [],
     this.killSwitch,
     this.manualRiskGroups,
+    this.manualTpGroups,
   });
 
   factory BasketStatusPayload.fromJson(Map<String, dynamic> json) {
@@ -674,6 +767,7 @@ class BasketStatusPayload {
     final netExposureJson = json['netExposure'];
     final killSwitchJson = json['killSwitch'];
     final manualRiskJson = json['manualRiskGroups'];
+    final manualTpJson = json['manualTpGroups'];
     return BasketStatusPayload(
       totalFloatingPnl: (json['totalFloatingPnl'] as num).toDouble(),
       breakevenEnabled: json['breakevenEnabled'] as bool,
@@ -736,6 +830,14 @@ class BasketStatusPayload {
               .whereType<Map>()
               .map((g) => ManualRiskGroupStatus.fromJson(g.cast<String, dynamic>()))
               .whereType<ManualRiskGroupStatus>()
+              .toList()
+          : null,
+      // Same "null = off" rule for the Manual TP Guard.
+      manualTpGroups: manualTpJson is List
+          ? manualTpJson
+              .whereType<Map>()
+              .map((g) => ManualTpGroupStatus.fromJson(g.cast<String, dynamic>()))
+              .whereType<ManualTpGroupStatus>()
               .toList()
           : null,
       timestamp: json['timestamp'] as int,
@@ -875,6 +977,20 @@ class BasketStatusPayload {
   /// or isn't covering it.
   ManualRiskGroupStatus? manualRiskGroupFor(String symbol, OrderSide? side) {
     final groups = manualRiskGroups;
+    if (groups == null || side == null) return null;
+    for (final group in groups) {
+      if (group.symbol == symbol && group.side == side) return group;
+    }
+    return null;
+  }
+
+  /// Manual TP Guard groups (see [ManualTpGroupStatus]). Null while the
+  /// guard is off, or against an EA build older than the feature.
+  final List<ManualTpGroupStatus>? manualTpGroups;
+
+  /// The TP guard group a hand-opened position belongs to, or null.
+  ManualTpGroupStatus? manualTpGroupFor(String symbol, OrderSide? side) {
+    final groups = manualTpGroups;
     if (groups == null || side == null) return null;
     for (final group in groups) {
       if (group.symbol == symbol && group.side == side) return group;

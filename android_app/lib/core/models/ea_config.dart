@@ -324,6 +324,66 @@ class EaManualRiskGuardConfigValues {
   }
 }
 
+/// How the Manual TP Guard places its take profit -- the wire's `mode`.
+enum ManualTpMode {
+  /// X pips from the group's volume-weighted average entry.
+  pips('PIPS'),
+
+  /// Where the whole group's profit equals a fixed amount of account currency.
+  money('MONEY');
+
+  const ManualTpMode(this.wireValue);
+
+  final String wireValue;
+
+  /// Null for anything the app doesn't know, so the caller can treat the
+  /// group as "not reported" rather than guess a mode.
+  static ManualTpMode? fromWire(Object? wire) {
+    for (final mode in ManualTpMode.values) {
+      if (mode.wireValue == wire) return mode;
+    }
+    return null;
+  }
+}
+
+/// Mirrors the `manualTpGuard` group of an EA_CONFIG broadcast: automatic
+/// TP on positions opened by hand (mt5_ea/ManualTpGuard.mqh).
+class EaManualTpGuardConfigValues {
+  const EaManualTpGuardConfigValues({
+    required this.enabled,
+    required this.mode,
+    required this.pips,
+    required this.money,
+  });
+
+  final bool enabled;
+  final ManualTpMode mode;
+
+  /// Pip distance from the average entry. Kept even while [mode] is money.
+  final double pips;
+
+  /// Group profit target, account currency. Kept even while [mode] is pips.
+  final double money;
+
+  /// The value [mode] puts in force.
+  double get activeValue => mode == ManualTpMode.money ? money : pips;
+
+  static EaManualTpGuardConfigValues? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final enabled = json['enabled'];
+    final mode = ManualTpMode.fromWire(json['mode']);
+    final pips = (json['pips'] as num?)?.toDouble();
+    final money = (json['money'] as num?)?.toDouble();
+    // All four are needed, same reasoning as the risk guard: a mode without
+    // its value, or a value without knowing whether it is enforced, is a
+    // confident half-truth. Missing or unknown means "not reported".
+    if (enabled is! bool || mode == null || pips == null || pips <= 0 || money == null || money <= 0) {
+      return null;
+    }
+    return EaManualTpGuardConfigValues(enabled: enabled, mode: mode, pips: pips, money: money);
+  }
+}
+
 /// Mirrors the `symbolBreakevenDefaults` group of an EA_CONFIG broadcast: the
 /// three terms of Symbol Breakeven Auto-Close's trigger buffer
 /// (BasketManager.mqh's ComputeSymbolCloseBuffer, `max(flatFloor, spreadCost,
@@ -401,6 +461,10 @@ class EaConfigPayload {
     this.manualRiskGuardSeed,
     this.manualRiskGuardSettable = const [],
     this.manualRiskGuardBounds = const {},
+    this.manualTpGuardEffective,
+    this.manualTpGuardSeed,
+    this.manualTpGuardSettable = const [],
+    this.manualTpGuardBounds = const {},
     this.symbolBreakevenDefaults,
   });
 
@@ -471,6 +535,15 @@ class EaConfigPayload {
   final Map<String, EaConfigBound> manualRiskGuardBounds;
 
   bool isManualRiskGuardSettable(String key) => manualRiskGuardSettable.contains(key);
+
+  /// Manual TP Guard's runtime state. Null on an EA build that predates the
+  /// feature -- same "EA needs updating" reading as the risk guard.
+  final EaManualTpGuardConfigValues? manualTpGuardEffective;
+  final EaManualTpGuardConfigValues? manualTpGuardSeed;
+  final List<String> manualTpGuardSettable;
+  final Map<String, EaConfigBound> manualTpGuardBounds;
+
+  bool isManualTpGuardSettable(String key) => manualTpGuardSettable.contains(key);
 
   /// Symbol Breakeven Auto-Close's buffer terms. Null on an EA build that
   /// predates the group, in which case the app must show no figure at all
@@ -616,6 +689,27 @@ class EaConfigPayload {
       }
     }
 
+    final manualTpGuard = json['manualTpGuard'];
+    EaManualTpGuardConfigValues? manualTpGuardEffective;
+    EaManualTpGuardConfigValues? manualTpGuardSeed;
+    var manualTpGuardSettable = const <String>[];
+    var manualTpGuardBounds = const <String, EaConfigBound>{};
+    if (manualTpGuard is Map) {
+      manualTpGuardEffective = EaManualTpGuardConfigValues.fromJson(manualTpGuard['effective']);
+      manualTpGuardSeed = EaManualTpGuardConfigValues.fromJson(manualTpGuard['seed']);
+      manualTpGuardSettable =
+          (manualTpGuard['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+      final rawManualTpGuardBounds = manualTpGuard['bounds'];
+      if (rawManualTpGuardBounds is Map) {
+        final parsed = <String, EaConfigBound>{};
+        rawManualTpGuardBounds.forEach((key, value) {
+          final bound = EaConfigBound.fromJson(value);
+          if (bound != null) parsed[key.toString()] = bound;
+        });
+        manualTpGuardBounds = parsed;
+      }
+    }
+
     final symbolBreakevenDefaultsGroup = json['symbolBreakevenDefaults'];
     EaSymbolBreakevenDefaults? symbolBreakevenDefaults;
     if (symbolBreakevenDefaultsGroup is Map) {
@@ -654,6 +748,10 @@ class EaConfigPayload {
       manualRiskGuardSeed: manualRiskGuardSeed,
       manualRiskGuardSettable: manualRiskGuardSettable,
       manualRiskGuardBounds: manualRiskGuardBounds,
+      manualTpGuardEffective: manualTpGuardEffective,
+      manualTpGuardSeed: manualTpGuardSeed,
+      manualTpGuardSettable: manualTpGuardSettable,
+      manualTpGuardBounds: manualTpGuardBounds,
       symbolBreakevenDefaults: symbolBreakevenDefaults,
     );
   }

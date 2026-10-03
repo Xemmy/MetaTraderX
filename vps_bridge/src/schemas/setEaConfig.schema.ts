@@ -87,6 +87,7 @@ export const setEaConfigSchema = {
     { required: ["basketScope"] },
     { required: ["globalBreakeven"] },
     { required: ["manualRiskGuard"] },
+    { required: ["manualTpGuard"] },
   ],
   properties: {
     /** Echoed back on the answering EA_CONFIG so the app can settle this specific write. */
@@ -201,6 +202,44 @@ export const setEaConfigSchema = {
          * an extra acknowledgement above 25.
          */
         riskPercent: { type: "number", minimum: 0.01, maximum: 100 },
+      },
+    },
+    /**
+     * Manual TP Guard (mt5_ea/ManualTpGuard.mqh): the take-profit counterpart
+     * of `manualRiskGuard`. The EA sets the TP of positions opened BY HAND
+     * (magic 0); every hand-opened position in a symbol + side group shares
+     * one TP, measured from the group's volume-weighted average entry:
+     *
+     *   PIPS   TP = avg +/- pips * pip size
+     *   MONEY  TP where the whole group's profit equals `money` (account
+     *          currency, commission and swap excluded)
+     *
+     * Like `manualRiskGuard`, enabling it writes to open positions at once.
+     * It is TP-only: it never opens or closes a position and never writes an
+     * SL. A TP the trader set by hand is always kept -- the EA only fills an
+     * empty TP and moves TPs it wrote itself. A group already past its target
+     * gets no TP (reported BEYOND_PRICE) rather than one next to the price,
+     * which would amount to closing it.
+     *
+     * `pips` and `money` are both kept EA-side; `mode` picks which one is in
+     * force, so switching modes does not lose the other value.
+     */
+    manualTpGuard: {
+      type: "object",
+      additionalProperties: false,
+      minProperties: 1,
+      properties: {
+        /** Master switch. False -- the default -- leaves hand-opened TPs exactly as the trader placed them. */
+        enabled: { type: "boolean" },
+        mode: { type: "string", enum: ["PIPS", "MONEY"] },
+        /**
+         * Pip distance from the average entry. Re-clamped EA-side to
+         * [0.1, 10000]: the ceiling is a usability bound, not a safety one --
+         * a TP can only ever close a trade in profit.
+         */
+        pips: { type: "number", minimum: 0.1, maximum: 10000 },
+        /** Group profit target in account currency. Re-clamped EA-side to [0.01, 1000000]. */
+        money: { type: "number", minimum: 0.01, maximum: 1000000 },
       },
     },
     /**

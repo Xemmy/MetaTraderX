@@ -130,6 +130,17 @@ int ManualRiskFindPending(ulong ticket)
    return -1;
 }
 
+// The stop this module has in flight on a ticket, if any. ManualTpGuard.mqh
+// reads it so its TP modify does not revert an SL that has not landed yet.
+bool ManualRiskPendingSl(ulong ticket, double &sl)
+{
+   int i = ManualRiskFindPending(ticket);
+   if(i < 0)
+      return false;
+   sl = g_manualRiskPending[i].sl;
+   return true;
+}
+
 void ManualRiskRemovePendingAt(int idx)
 {
    int last = ArraySize(g_manualRiskPending) - 1;
@@ -401,7 +412,13 @@ void ManualRiskGuardSweep()
             continue;
          }
 
-         ModifyStopLossAsync(ticket, S);
+         // Carry the Manual TP Guard's in-flight TP, if any, so this request
+         // does not put the position's stale TP back (ManualTpGuard.mqh).
+         double pendingTp = 0;
+         if(ManualTpPendingTp(ticket, pendingTp))
+            ModifySlTpAsync(ticket, S, true, pendingTp, true);
+         else
+            ModifyStopLossAsync(ticket, S);
          GlobalVariableSet(var, S);
          if(pi < 0)
          {

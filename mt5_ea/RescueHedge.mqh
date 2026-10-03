@@ -2219,6 +2219,23 @@ void SendEaConfig(const string requestId, const string notes)
       g_manualRiskEnabledSeed ? "true" : "false", DoubleToString(g_manualRiskPercentSeed, 2),
       manualRiskSettable, manualRiskBounds);
 
+   // Manual TP Guard (ManualTpGuard.mqh). `enabled` and `mode` are settable
+   // without a bounds entry, like every other non-number here.
+   string manualTpBounds = StringFormat(
+      "{\"pips\":{\"min\":%s,\"max\":%s},\"money\":{\"min\":%s,\"max\":%s}}",
+      DoubleToString(kManualTpMinPips, 2), DoubleToString(kManualTpMaxPips, 2),
+      DoubleToString(kManualTpMinMoney, 2), DoubleToString(kManualTpMaxMoney, 2));
+   string manualTpSettable = "[\"enabled\",\"mode\",\"pips\",\"money\"]";
+   string manualTpJson = StringFormat(
+      "{\"effective\":{\"enabled\":%s,\"mode\":\"%s\",\"pips\":%s,\"money\":%s},"
+      "\"seed\":{\"enabled\":%s,\"mode\":\"%s\",\"pips\":%s,\"money\":%s},"
+      "\"settable\":%s,\"bounds\":%s}",
+      g_manualTpEnabled ? "true" : "false", ManualTpModeName(g_manualTpMode),
+      DoubleToString(g_manualTpPips, 2), DoubleToString(g_manualTpMoney, 2),
+      g_manualTpEnabledSeed ? "true" : "false", ManualTpModeName(g_manualTpModeSeed),
+      DoubleToString(g_manualTpPipsSeed, 2), DoubleToString(g_manualTpMoneySeed, 2),
+      manualTpSettable, manualTpBounds);
+
    // The three terms of Symbol Breakeven Auto-Close's trigger buffer
    // (ComputeSymbolCloseBuffer in BasketManager.mqh). Reported so the app can
    // show what a symbol would have to clear BEFORE it is armed, rather than
@@ -2243,6 +2260,7 @@ void SendEaConfig(const string requestId, const string notes)
       "\"basketScope\":%s,"
       "\"globalBreakeven\":%s,"
       "\"manualRiskGuard\":%s,"
+      "\"manualTpGuard\":%s,"
       "\"symbolBreakevenDefaults\":%s,"
       "\"activeRescues\":%d,\"persisted\":true%s%s,\"timestamp\":%d}",
       BuildEaRescueConfigJson(false), BuildEaRescueConfigJson(true), settable, bounds,
@@ -2251,6 +2269,7 @@ void SendEaConfig(const string requestId, const string notes)
       basketScopeJson,
       globalBreakevenJson,
       manualRiskJson,
+      manualTpJson,
       symbolBEDefaultsJson,
       CountActiveRescues(), requestIdField, notesField, EpochMillis());
 
@@ -2280,9 +2299,11 @@ void HandleSetEaConfig(const string &payloadJson)
    bool haveGlobalBreakeven = JsonExtractObject(payloadJson, "globalBreakeven", globalBreakevenJson);
    string manualRiskJson = "";
    bool haveManualRisk = JsonExtractObject(payloadJson, "manualRiskGuard", manualRiskJson);
-   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven && !haveManualRisk)
+   string manualTpJson = "";
+   bool haveManualTp = JsonExtractObject(payloadJson, "manualTpGuard", manualTpJson);
+   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven && !haveManualRisk && !haveManualTp)
    {
-      LogError("BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch, gridBreakeven, basketScope, globalBreakeven or manualRiskGuard object: " + payloadJson);
+      LogError("BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch, gridBreakeven, basketScope, globalBreakeven, manualRiskGuard or manualTpGuard object: " + payloadJson);
       return;
    }
 
@@ -2430,6 +2451,48 @@ void HandleSetEaConfig(const string &payloadJson)
       ManualRiskGuardApply(enabled, pct);
       LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - manualRiskGuard enabled %s, riskPercent %.2f",
                   g_manualRiskEnabled ? "true" : "false", g_manualRiskPercent));
+   }
+
+   // manualTpGuard: like manualRiskGuard, acts on open positions at once --
+   // enabling (or a new mode/value) sweeps and writes take profits to
+   // hand-opened positions that have none (or carry one this guard wrote).
+   // TP-only, and a TP the trader set is never touched (ManualTpGuard.mqh).
+   // An unknown mode is refused with a note and the rest of the group still
+   // applies; the schema already rejects it, this is the EA's own check.
+   if(haveManualTp)
+   {
+      bool                enabled = g_manualTpEnabled;
+      ENUM_MANUAL_TP_MODE mode    = g_manualTpMode;
+      double              pips    = g_manualTpPips;
+      double              money   = g_manualTpMoney;
+      bool   b = false;
+      double v = 0;
+      string m = "";
+      if(JsonExtractBool(manualTpJson, "enabled", b))
+         enabled = b;
+      if(JsonExtractString(manualTpJson, "mode", m))
+      {
+         ENUM_MANUAL_TP_MODE parsed = MANUAL_TP_PIPS;
+         if(ManualTpModeFromName(m, parsed))
+            mode = parsed;
+         else
+            notes += StringFormat("manualTpGuard.mode '%s' unknown - kept %s; ", m, ManualTpModeName(mode));
+      }
+      if(JsonExtractNumber(manualTpJson, "pips", v))
+      {
+         pips = ManualTpClampPips(v);
+         if(pips != v)
+            notes += StringFormat("manualTpGuard.pips %.2f clamped to %.2f; ", v, pips);
+      }
+      if(JsonExtractNumber(manualTpJson, "money", v))
+      {
+         money = ManualTpClampMoney(v);
+         if(money != v)
+            notes += StringFormat("manualTpGuard.money %.2f clamped to %.2f; ", v, money);
+      }
+      ManualTpGuardApply(enabled, mode, pips, money);
+      LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - manualTpGuard enabled %s, mode %s, pips %.2f, money %.2f",
+                  g_manualTpEnabled ? "true" : "false", ManualTpModeName(g_manualTpMode), g_manualTpPips, g_manualTpMoney));
    }
 
    if(!haveRescue)
@@ -2596,7 +2659,8 @@ string BuildEaConfigStateJson()
       "\"gridBreakeven\":{\"enabled\":%s,\"triggerPoints\":%s,\"triggerMoney\":%s},"
       "\"basketScope\":{\"includeManual\":%s,\"includeForeign\":%s},"
       "\"globalBreakeven\":{\"thresholdMoney\":%s},"
-      "\"manualRiskGuard\":{\"enabled\":%s,\"riskPercent\":%s}}",
+      "\"manualRiskGuard\":{\"enabled\":%s,\"riskPercent\":%s},"
+      "\"manualTpGuard\":{\"enabled\":%s,\"mode\":\"%s\",\"pips\":%s,\"money\":%s}}",
       kEaConfigStateSchemaVersion,
       g_rescueMaxConcurrent, DoubleToString(g_rescueDefaultHedgeRatio, 8),
       DoubleToString(g_rescueDefaultHedgeSlDistance, 8),
@@ -2609,7 +2673,9 @@ string BuildEaConfigStateJson()
       DoubleToString(g_gridBETriggerMoney, 8),
       g_manageManualPositions ? "true" : "false", g_manageForeignPositions ? "true" : "false",
       DoubleToString(g_globalBEThresholdMoney, 8),
-      g_manualRiskEnabled ? "true" : "false", DoubleToString(g_manualRiskPercent, 8));
+      g_manualRiskEnabled ? "true" : "false", DoubleToString(g_manualRiskPercent, 8),
+      g_manualTpEnabled ? "true" : "false", ManualTpModeName(g_manualTpMode),
+      DoubleToString(g_manualTpPips, 8), DoubleToString(g_manualTpMoney, 8));
 }
 
 // Called after every accepted SET_EA_CONFIG, so the file on disk always
@@ -2692,7 +2758,9 @@ void RestoreEaConfigState()
    bool haveGlobalBreakeven = JsonExtractObject(json, "globalBreakeven", globalBreakevenJson);
    string manualRiskJson = "";
    bool haveManualRisk = JsonExtractObject(json, "manualRiskGuard", manualRiskJson);
-   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven && !haveManualRisk)
+   string manualTpJson = "";
+   bool haveManualTp = JsonExtractObject(json, "manualTpGuard", manualTpJson);
+   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven && !haveManualRisk && !haveManualTp)
    {
       LogWarn(StringFormat("BridgeEA: WARNING - EA_CONFIG snapshot %s has no readable group; running with Inputs-seeded defaults", filename));
       return;
@@ -2795,6 +2863,23 @@ void RestoreEaConfigState()
          g_manualRiskPercent = ManualRiskClampPercent(v);
    }
 
+   // Same: restored without a sweep, g_manualTpDirty starts true.
+   if(haveManualTp)
+   {
+      bool b = false;
+      if(JsonExtractBool(manualTpJson, "enabled", b))
+         g_manualTpEnabled = b;
+      string m = "";
+      ENUM_MANUAL_TP_MODE parsed = MANUAL_TP_PIPS;
+      if(JsonExtractString(manualTpJson, "mode", m) && ManualTpModeFromName(m, parsed))
+         g_manualTpMode = parsed;
+      double v = 0;
+      if(JsonExtractNumber(manualTpJson, "pips", v))
+         g_manualTpPips = ManualTpClampPips(v);
+      if(JsonExtractNumber(manualTpJson, "money", v))
+         g_manualTpMoney = ManualTpClampMoney(v);
+   }
+
    // Diff every restored field against the Inputs-clamped seed and say so
    // loudly wherever they disagree -- see this file's header comment.
    string diffs = "";
@@ -2820,6 +2905,10 @@ void RestoreEaConfigState()
    EaConfigNoteDiffD(diffs, overrideCount, "globalBreakeven.thresholdMoney", g_globalBEThresholdMoney, g_globalBEThresholdMoneySeed);
    EaConfigNoteDiffB(diffs, overrideCount, "manualRiskGuard.enabled", g_manualRiskEnabled, g_manualRiskEnabledSeed);
    EaConfigNoteDiffD(diffs, overrideCount, "manualRiskGuard.riskPercent", g_manualRiskPercent, g_manualRiskPercentSeed);
+   EaConfigNoteDiffB(diffs, overrideCount, "manualTpGuard.enabled", g_manualTpEnabled, g_manualTpEnabledSeed);
+   EaConfigNoteDiffI(diffs, overrideCount, "manualTpGuard.mode", (int)g_manualTpMode, (int)g_manualTpModeSeed);
+   EaConfigNoteDiffD(diffs, overrideCount, "manualTpGuard.pips", g_manualTpPips, g_manualTpPipsSeed);
+   EaConfigNoteDiffD(diffs, overrideCount, "manualTpGuard.money", g_manualTpMoney, g_manualTpMoneySeed);
 
    if(overrideCount > 0)
    {

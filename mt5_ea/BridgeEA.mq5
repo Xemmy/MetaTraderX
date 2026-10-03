@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "3.70"
+#property version   "3.80"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -191,6 +191,7 @@
 #include "BasketManager.mqh"
 #include "RescueHedge.mqh"
 #include "ManualRiskGuard.mqh"
+#include "ManualTpGuard.mqh"
 #include "ProfitCycle.mqh"
 #include "MarketRegimeAnalyzer.mqh"
 #include "MtfStructureAnalyzer.mqh"
@@ -384,6 +385,18 @@ input group "=== Manual Risk Guard ==="
 // EA_CONFIG override.
 input bool   InpManualRiskGuardEnabled = false;        // set the SL of hand-opened positions automatically
 input double InpManualRiskGuardPercent = 1.0;          // risk per symbol + side, percent of balance (clamped to 0.01-100)
+
+input group "=== Manual TP Guard ==="
+// Automatic TP on positions opened BY HAND (magic 0): every hand-opened
+// position on one symbol + side without a TP of the trader's own shares one
+// take profit, X pips from the average entry or where the group makes $X
+// (ManualTpGuard.mqh). Seeds only -- the app's Settings -> EA Tuning changes
+// them at runtime (SET_EA_CONFIG's `manualTpGuard` group), persisted like
+// every other EA_CONFIG override.
+input bool                InpManualTpGuardEnabled = false;          // set the TP of hand-opened positions automatically
+input ENUM_MANUAL_TP_MODE InpManualTpGuardMode    = MANUAL_TP_PIPS; // TP as pips from the average entry, or as group profit
+input double              InpManualTpGuardPips    = 20.0;           // pips from the average entry (clamped to 0.1-10000)
+input double              InpManualTpGuardMoney   = 10.0;           // group profit, account currency (clamped to 0.01-1000000)
 
 input group "=== Basket Status Broadcast ==="
 input int    InpBasketStatusIntervalSec = 1;          // wall-clock cadence for BASKET_STATUS (only sent while positions are open) -- feeds the app's Cumulative Risk Engine, so this stays at CLAUDE.md's "every second" cadence
@@ -1002,6 +1015,23 @@ int OnInit()
    g_manualRiskEnabledSeed = g_manualRiskEnabled;
    g_manualRiskPercentSeed = g_manualRiskPercent;
 
+   // Manual TP Guard (ManualTpGuard.mqh): same seeding as the risk guard
+   // above -- RestoreEaConfigState may override, the first OnTimer sweeps.
+   g_manualTpEnabled = InpManualTpGuardEnabled;
+   g_manualTpMode    = InpManualTpGuardMode;
+   g_manualTpPips    = ManualTpClampPips(InpManualTpGuardPips);
+   g_manualTpMoney   = ManualTpClampMoney(InpManualTpGuardMoney);
+   if(g_manualTpPips != InpManualTpGuardPips)
+      LogWarn(StringFormat("BridgeEA: InpManualTpGuardPips %.2f clamped to %.2f",
+                  InpManualTpGuardPips, g_manualTpPips));
+   if(g_manualTpMoney != InpManualTpGuardMoney)
+      LogWarn(StringFormat("BridgeEA: InpManualTpGuardMoney %.2f clamped to %.2f",
+                  InpManualTpGuardMoney, g_manualTpMoney));
+   g_manualTpEnabledSeed = g_manualTpEnabled;
+   g_manualTpModeSeed    = g_manualTpMode;
+   g_manualTpPipsSeed    = g_manualTpPips;
+   g_manualTpMoneySeed   = g_manualTpMoney;
+
    g_globalBETrailStepPips = InpGlobalBETrailStepPips;
    if(g_globalBETrailStepPips < kGlobalBETrailMinStepPips)
       g_globalBETrailStepPips = kGlobalBETrailMinStepPips;
@@ -1241,6 +1271,10 @@ void OnTimer()
    // a second while something changed, every 5 s otherwise) and a no-op
    // while disabled -- see ManualRiskGuardOnTimer.
    ManualRiskGuardOnTimer();
+   // Manual TP Guard: take profits on the same positions, same cadence.
+   // After the risk guard on purpose -- an SL it just sent is in its pending
+   // table, which a TP write carries along (see ManualTpGuard.mqh's header).
+   ManualTpGuardOnTimer();
 
    if(!IsTesterMode())
    {
@@ -1688,7 +1722,10 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
    // before every early return below because those all filter to THIS EA's
    // magics, while the guard cares about magic 0.
    if(trans.type == TRADE_TRANSACTION_DEAL_ADD || trans.type == TRADE_TRANSACTION_POSITION)
+   {
       ManualRiskGuardMarkDirty();
+      ManualTpGuardMarkDirty();
+   }
 
    // A broker REFUSAL never produces a deal, so it would never reach the
    // DEAL_ADD path below and the app would hear nothing at all: the bridge
@@ -4686,6 +4723,10 @@ void SendBasketStatus()
    // is enabled -- absent, not empty, when off, so the app can tell "off"
    // apart from "on with nothing hand-opened".
    string manualRiskJson = g_manualRiskEnabled ? ",\"manualRiskGroups\":[" + BuildManualRiskGroupsJson() + "]" : "";
+   // Manual TP Guard's per-group view (ManualTpGuard.mqh), same absent-when-
+   // off rule. Rides in the same format slot as manualRiskGroups.
+   if(g_manualTpEnabled)
+      manualRiskJson += ",\"manualTpGroups\":[" + BuildManualTpGroupsJson() + "]";
 
    // Symbol Breakeven Auto-Close: only the CURRENTLY ARMED symbols, same
    // "only what's live now" convention as positions/pendingOrders above --

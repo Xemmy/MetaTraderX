@@ -19,6 +19,7 @@ import '../../copy_trade/copy_trade_ui.dart';
 import '../widgets/app_lock_section.dart';
 import '../widgets/ea_tuning_section.dart';
 import '../widgets/manual_risk_guard_section.dart';
+import '../widgets/manual_tp_guard_section.dart';
 import '../../onboarding/screens/setup_screen.dart';
 
 /// Settings tab: every option the app exposes, grouped by **which screen it
@@ -187,6 +188,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                             BasketScopeTuningSection(),
                             Divider(height: 24),
                             ManualRiskGuardSection(),
+                            Divider(height: 24),
+                            ManualTpGuardSection(),
                           ],
                         ),
                       if (links.isNotEmpty)

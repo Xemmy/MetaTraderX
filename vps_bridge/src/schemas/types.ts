@@ -765,7 +765,47 @@ export interface BasketStatusPayload {
    * absent on older EA builds. Display only: no bridge guard reads it.
    */
   manualRiskGroups?: ManualRiskGroupStatus[];
+  /**
+   * Manual TP Guard's live view of each hand-opened symbol + side group --
+   * see [ManualTpGroupStatus]. Present only while the guard is enabled;
+   * absent on older EA builds. Display only: no bridge guard reads it.
+   */
+  manualTpGroups?: ManualTpGroupStatus[];
   timestamp: number;
+}
+
+/**
+ * One symbol + side group of hand-opened positions under the Manual TP
+ * Guard (mt5_ea/ManualTpGuard.mqh). Every position in the group without a
+ * trader-set TP shares one take profit `tp`, measured from `avgEntry`.
+ */
+export interface ManualTpGroupStatus {
+  symbol: string;
+  side: "BUY" | "SELL";
+  /** Total lots across the group. */
+  volume: number;
+  /** Volume-weighted average open price. */
+  avgEntry: number;
+  /** The TP the guard targets (0 when it could not compute one -- see `state`). */
+  tp: number;
+  /**
+   * Group profit in account currency if every position closes at `tp`,
+   * commission and swap excluded. In MONEY mode this is the target (or a
+   * hair above it, from rounding to the tick).
+   */
+  targetMoney: number;
+  /** Positions in the group keeping a TP the trader set by hand. */
+  traderTpCount: number;
+  /**
+   *   OK            every position carries `tp`, or the trader's own TP.
+   *   PENDING       a TP modify is in flight.
+   *   BEYOND_PRICE  price is already past `tp` (or inside the broker's stops
+   *                 level of it), so no TP is written -- one next to the
+   *                 price would close the trade. Retried on every sweep.
+   *   ERROR         no TP could be computed or written; `note` says why.
+   */
+  state: "OK" | "PENDING" | "BEYOND_PRICE" | "ERROR";
+  note?: string;
 }
 
 /**
@@ -1568,6 +1608,17 @@ export interface EaManualRiskGuardConfigValues {
   riskPercent: number;
 }
 
+/** Manual TP Guard's runtime state (mt5_ea/ManualTpGuard.mqh). */
+export interface EaManualTpGuardConfigValues {
+  enabled: boolean;
+  /** Which of `pips` / `money` sets the TP. Both are kept so a mode switch loses neither. */
+  mode: "PIPS" | "MONEY";
+  /** Pip distance from the group's average entry. */
+  pips: number;
+  /** Group profit target, account currency. */
+  money: number;
+}
+
 /**
  * The three terms of Symbol Breakeven Auto-Close's trigger buffer
  * (BasketManager.mqh's ComputeSymbolCloseBuffer, which returns
@@ -1671,6 +1722,16 @@ export interface EaConfigPayload {
     bounds: Record<string, EaConfigBound>;
   };
   /**
+   * Manual TP Guard (automatic TP on hand-opened positions), same shape and
+   * the same "absent = this EA can't do it yet" reading as `manualRiskGuard`.
+   */
+  manualTpGuard?: {
+    effective: EaManualTpGuardConfigValues;
+    seed: EaManualTpGuardConfigValues;
+    settable: string[];
+    bounds: Record<string, EaConfigBound>;
+  };
+  /**
    * Symbol Breakeven Auto-Close's buffer terms. Deliberately NOT the
    * effective/seed shape the groups above use: all three are compile/restart
    * inputs with no SET_EA_CONFIG path, so there is no override for a seed to
@@ -1747,6 +1808,12 @@ export interface SetEaConfigPayload {
   manualRiskGuard?: {
     enabled?: boolean;
     riskPercent?: number;
+  };
+  manualTpGuard?: {
+    enabled?: boolean;
+    mode?: "PIPS" | "MONEY";
+    pips?: number;
+    money?: number;
   };
 }
 

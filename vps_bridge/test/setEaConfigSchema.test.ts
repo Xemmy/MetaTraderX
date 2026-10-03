@@ -415,3 +415,53 @@ describe("SET_EA_CONFIG manualRiskGuard", () => {
     ).toBe(true);
   });
 });
+
+const manualTpGuardOk = (manualTpGuard: Record<string, unknown>) =>
+  validatePayloadForType("SET_EA_CONFIG", { manualTpGuard }).valid;
+
+describe("SET_EA_CONFIG manualTpGuard", () => {
+  it("stands alone, and takes each field on its own", () => {
+    expect(manualTpGuardOk({ enabled: true })).toBe(true);
+    expect(manualTpGuardOk({ mode: "PIPS" })).toBe(true);
+    expect(manualTpGuardOk({ mode: "MONEY", money: 25 })).toBe(true);
+    expect(manualTpGuardOk({ enabled: true, mode: "PIPS", pips: 20, money: 10 })).toBe(true);
+  });
+
+  it("accepts only the two modes", () => {
+    expect(manualTpGuardOk({ mode: "PERCENT" })).toBe(false);
+    expect(manualTpGuardOk({ mode: "pips" })).toBe(false);
+  });
+
+  it("bounds pips to [0.1, 10000] -- a usability ceiling, not a safety one", () => {
+    expect(manualTpGuardOk({ pips: 0.1 })).toBe(true);
+    expect(manualTpGuardOk({ pips: 10000 })).toBe(true);
+    expect(manualTpGuardOk({ pips: 0.09 })).toBe(false);
+    expect(manualTpGuardOk({ pips: 0 })).toBe(false);
+    expect(manualTpGuardOk({ pips: 10000.1 })).toBe(false);
+  });
+
+  it("bounds money to [0.01, 1000000]", () => {
+    expect(manualTpGuardOk({ money: 0.01 })).toBe(true);
+    expect(manualTpGuardOk({ money: 1000000 })).toBe(true);
+    expect(manualTpGuardOk({ money: 0 })).toBe(false);
+    expect(manualTpGuardOk({ money: -5 })).toBe(false);
+    expect(manualTpGuardOk({ money: 1000000.01 })).toBe(false);
+  });
+
+  it("rejects an empty object and unknown properties", () => {
+    expect(manualTpGuardOk({})).toBe(false);
+    // TP-only by the shape of the message: no stop loss rides along.
+    expect(manualTpGuardOk({ enabled: true, sl: 10 })).toBe(false);
+    expect(manualTpGuardOk({ enabled: true, symbol: "XAUUSD" })).toBe(false);
+  });
+
+  it("can travel with the risk guard in one envelope", () => {
+    expect(
+      validatePayloadForType("SET_EA_CONFIG", {
+        requestId: "mtg-1",
+        manualRiskGuard: { enabled: true, riskPercent: 1 },
+        manualTpGuard: { enabled: true, mode: "MONEY", money: 50 },
+      }).valid,
+    ).toBe(true);
+  });
+});
