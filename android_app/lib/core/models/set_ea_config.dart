@@ -17,6 +17,7 @@
 library;
 
 import 'ea_config.dart' show ManualTpMode;
+import 'set_global_breakeven_trail.dart' show BreakevenTrailCoverage;
 
 class SetEaConfigPayload {
   const SetEaConfigPayload({
@@ -40,6 +41,10 @@ class SetEaConfigPayload {
     this.basketScopeIncludeManual,
     this.basketScopeIncludeForeign,
     this.globalBreakevenThresholdMoney,
+    this.globalBreakevenTrailEnabled,
+    this.globalBreakevenTrailStepPips,
+    this.globalBreakevenTrailDistancePips,
+    this.globalBreakevenTrailCoverage,
     this.manualRiskGuardEnabled,
     this.manualRiskGuardPercent,
     this.manualTpGuardEnabled,
@@ -107,6 +112,22 @@ class SetEaConfigPayload {
   /// sweep permanently, and the schema rejects it.
   final double? globalBreakevenThresholdMoney;
 
+  /// Trail Past Breakeven's switch. Same EA state the Dashboard's quick
+  /// toggle (SET_GLOBAL_BREAKEVEN_TRAIL) writes; this one is what the
+  /// Settings card sends, confirmed by EA_CONFIG.
+  final bool? globalBreakevenTrailEnabled;
+
+  /// Minimum stop improvement, in pips, before the trail moves again. Schema
+  /// bounds (0, 1000]; the EA re-clamps to [0.1, 1000].
+  final double? globalBreakevenTrailStepPips;
+
+  /// Extra pips between price and the trailed stop. 0 is meaningful -- the
+  /// original tight trail -- so it is only omitted when null, never when zero.
+  /// Schema bounds [0, 10000].
+  final double? globalBreakevenTrailDistancePips;
+
+  final BreakevenTrailCoverage? globalBreakevenTrailCoverage;
+
   /// Manual Risk Guard: automatic SL on hand-opened positions
   /// (mt5_ea/ManualRiskGuard.mqh). Turning it on sets stops on open positions
   /// straight away, so the Settings card confirms before sending true.
@@ -132,14 +153,16 @@ class SetEaConfigPayload {
 
   /// Whether this carries any change at all. The schema sets
   /// `minProperties: 1` on each of the `rescue`, `killSwitch`,
-  /// `gridBreakeven`, `basketScope`, `globalBreakeven`, `manualRiskGuard` and `manualTpGuard` objects, so an
-  /// update with none populated is refused rather than treated as a no-op read.
+  /// `gridBreakeven`, `basketScope`, `globalBreakeven`, `globalBreakevenTrail`,
+  /// `manualRiskGuard` and `manualTpGuard` objects, so an update with none
+  /// populated is refused rather than treated as a no-op read.
   bool get isEmpty =>
       _rescue().isEmpty &&
       _killSwitch().isEmpty &&
       _gridBreakeven().isEmpty &&
       _basketScope().isEmpty &&
       _globalBreakeven().isEmpty &&
+      _globalBreakevenTrail().isEmpty &&
       _manualRiskGuard().isEmpty &&
       _manualTpGuard().isEmpty;
 
@@ -179,6 +202,13 @@ class SetEaConfigPayload {
           'thresholdMoney': globalBreakevenThresholdMoney,
       };
 
+  Map<String, Object?> _globalBreakevenTrail() => {
+        if (globalBreakevenTrailEnabled != null) 'enabled': globalBreakevenTrailEnabled,
+        if (globalBreakevenTrailStepPips != null) 'stepPips': globalBreakevenTrailStepPips,
+        if (globalBreakevenTrailDistancePips != null) 'distancePips': globalBreakevenTrailDistancePips,
+        if (globalBreakevenTrailCoverage != null) 'coverage': globalBreakevenTrailCoverage!.wireValue,
+      };
+
   Map<String, Object?> _manualRiskGuard() => {
         if (manualRiskGuardEnabled != null) 'enabled': manualRiskGuardEnabled,
         if (manualRiskGuardPercent != null) 'riskPercent': manualRiskGuardPercent,
@@ -198,9 +228,29 @@ class SetEaConfigPayload {
         if (_gridBreakeven().isNotEmpty) 'gridBreakeven': _gridBreakeven(),
         if (_basketScope().isNotEmpty) 'basketScope': _basketScope(),
         if (_globalBreakeven().isNotEmpty) 'globalBreakeven': _globalBreakeven(),
+        if (_globalBreakevenTrail().isNotEmpty) 'globalBreakevenTrail': _globalBreakevenTrail(),
         if (_manualRiskGuard().isNotEmpty) 'manualRiskGuard': _manualRiskGuard(),
         if (_manualTpGuard().isNotEmpty) 'manualTpGuard': _manualTpGuard(),
       };
+
+  /// Builds a globalBreakevenTrail-only payload: the Trail Past Breakeven
+  /// card's own draft, same reasoning as [manualTpGuard]. Unlike
+  /// [globalBreakeven], the switch rides here -- the trail's on/off is part of
+  /// what the EA persists for this group.
+  static SetEaConfigPayload globalBreakevenTrail({
+    String? requestId,
+    bool? enabled,
+    double? stepPips,
+    double? distancePips,
+    BreakevenTrailCoverage? coverage,
+  }) =>
+      SetEaConfigPayload(
+        requestId: requestId,
+        globalBreakevenTrailEnabled: enabled,
+        globalBreakevenTrailStepPips: stepPips,
+        globalBreakevenTrailDistancePips: distancePips,
+        globalBreakevenTrailCoverage: coverage,
+      );
 
   /// Builds a manualTpGuard-only payload: its own Settings card, its own
   /// draft, same reasoning as [manualRiskGuard].

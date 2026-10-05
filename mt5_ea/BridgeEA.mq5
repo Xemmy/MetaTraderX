@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "3.80"
+#property version   "3.90"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -372,9 +372,15 @@ enum ENUM_BE_TRAIL_COVERAGE
 input group "=== Global Basket Breakeven ==="
 input bool   InpGlobalBEEnabledDefault  = false;      // initial state; toggle at runtime via SET_GLOBAL_BREAKEVEN
 input double InpGlobalBEThresholdMoney  = 50.0;        // total basket floating profit (account currency) that arms the lock
-input bool   InpGlobalBETrailEnabledDefault = false;  // initial state; toggle at runtime via SET_GLOBAL_BREAKEVEN_TRAIL -- extends the lock above into a fee-inclusive trailing stop once a leg reaches its own breakeven; has no effect while the lock itself is off/unarmed
-input double InpGlobalBETrailStepPips       = 5.0;    // minimum SL improvement (pips) required before a trail update is actually sent -- the throttle that keeps this from looking hyperactive to the LP
-input ENUM_BE_TRAIL_COVERAGE InpGlobalBETrailCoverage = BE_TRAIL_ALL; // initial coverage; change at runtime via SET_GLOBAL_BREAKEVEN_TRAIL's `coverage`
+// Trail Past Breakeven. All four are SEEDS only: the app changes them at
+// runtime -- Settings -> EA Tuning (SET_EA_CONFIG's `globalBreakevenTrail`
+// group) or the Dashboard's quick toggle (SET_GLOBAL_BREAKEVEN_TRAIL) -- and
+// the EA persists the change like every other EA_CONFIG override, so after a
+// restart these only apply until RestoreEaConfigState finds a saved value.
+input bool   InpGlobalBETrailEnabledDefault = false;  // trail on/off -- extends the lock above into a fee-inclusive trailing stop once a leg reaches its own breakeven; has no effect while the lock itself is off/unarmed
+input double InpGlobalBETrailStepPips       = 5.0;    // minimum SL improvement (pips) required before a trail update is actually sent -- the throttle that keeps this from looking hyperactive to the LP (clamped to 0.1-1000)
+input double InpGlobalBETrailDistancePips   = 0.0;    // extra room (pips) between price and the trailed stop, on top of the fee offset; 0 = hug price, the original behaviour (clamped to 0-10000)
+input ENUM_BE_TRAIL_COVERAGE InpGlobalBETrailCoverage = BE_TRAIL_ALL; // which locked legs trail: all, or the oldest half of each symbol+direction
 
 input group "=== Manual Risk Guard ==="
 // Automatic SL on positions opened BY HAND (magic 0): every hand-opened
@@ -598,12 +604,24 @@ double g_globalBEThresholdMoneySeed = 50.0;
 const double kGlobalBEMinThreshold = 0.01;
 const double kGlobalBEMaxThreshold = 1000000.0;
 
-// The enforced Global Basket Breakeven Trail step size: seeded from
-// InpGlobalBETrailStepPips, clamped into [kGlobalBETrailMinStepPips,
-// kGlobalBETrailMaxStepPips], and settable at runtime via
-// SET_GLOBAL_BREAKEVEN_TRAIL.
-double g_globalBETrailStepPips     = 5.0;
-double g_globalBETrailStepPipsSeed = 5.0;
+// Trail Past Breakeven's settings (the Global Basket Breakeven Trail). Seeded
+// from the InpGlobalBETrail* inputs in OnInit (clamped), possibly overwritten
+// by RestoreEaConfigState with a persisted override, then handed to
+// g_globalBE.Init. After that, every change goes through GlobalBETrailApply,
+// which keeps these and g_globalBE in step -- whether it came from
+// SET_EA_CONFIG's `globalBreakevenTrail` group or SET_GLOBAL_BREAKEVEN_TRAIL.
+// Readers that report the LIVE value (BASKET_STATUS, EA_CONFIG, the snapshot)
+// ask g_globalBE, the thing the sweep actually uses. The *Seed copies are the
+// Inputs-clamped values EA_CONFIG reports as `seed` and RestoreEaConfigState
+// diffs against.
+bool   g_globalBETrailEnabled          = false;
+bool   g_globalBETrailEnabledSeed      = false;
+double g_globalBETrailStepPips         = 5.0;
+double g_globalBETrailStepPipsSeed     = 5.0;
+double g_globalBETrailDistancePips     = 0.0;
+double g_globalBETrailDistancePipsSeed = 0.0;
+ENUM_BE_TRAIL_COVERAGE g_globalBETrailCoverage     = BE_TRAIL_ALL;
+ENUM_BE_TRAIL_COVERAGE g_globalBETrailCoverageSeed = BE_TRAIL_ALL;
 
 // Same "usability bound, not safety bound" reasoning as kGlobalBEMin/MaxThreshold:
 // this only ever decides how CHUNKY a trailing SL update is, never whether one
@@ -612,6 +630,34 @@ double g_globalBETrailStepPipsSeed = 5.0;
 // behavior this feature exists to avoid.
 const double kGlobalBETrailMinStepPips = 0.1;
 const double kGlobalBETrailMaxStepPips = 1000.0;
+
+// The trail's distance behind price. 0 is a real setting -- the original
+// hug-the-price trail -- so the floor is 0, not a positive epsilon. The
+// ceiling is a usability bound, not a safety one: a larger distance only waits
+// for price to run further before the next tightening, and can never loosen a
+// stop, because TrailBreakevenLockedLegsToCurrentPrice's step gate only ever
+// moves a stop forward. Pip sizes differ enormously across symbols, hence the
+// wide range -- the same ceiling as the Manual TP Guard's pip distance.
+const double kGlobalBETrailMinDistancePips = 0.0;
+const double kGlobalBETrailMaxDistancePips = 10000.0;
+
+double GlobalBETrailClampStep(double stepPips)
+{
+   if(stepPips < kGlobalBETrailMinStepPips)
+      return kGlobalBETrailMinStepPips;
+   if(stepPips > kGlobalBETrailMaxStepPips)
+      return kGlobalBETrailMaxStepPips;
+   return stepPips;
+}
+
+double GlobalBETrailClampDistance(double distancePips)
+{
+   if(distancePips < kGlobalBETrailMinDistancePips)
+      return kGlobalBETrailMinDistancePips;
+   if(distancePips > kGlobalBETrailMaxDistancePips)
+      return kGlobalBETrailMaxDistancePips;
+   return distancePips;
+}
 
 // Host tickets the kill-switch has frozen with an opposite-side hedge rather
 // than closed. SweepResidualHaltExposure must never try to flatten these --
@@ -782,17 +828,19 @@ private:
    bool   m_locked;   // true once winners have been locked for the current arming cycle
    bool   m_trailEnabled;
    double m_trailStepPips;
+   double m_trailDistancePips;
    ENUM_BE_TRAIL_COVERAGE m_trailCoverage;
 
 public:
    void Init(bool enabledDefault, double thresholdMoney, bool trailEnabledDefault, double trailStepPips,
-             ENUM_BE_TRAIL_COVERAGE trailCoverage)
+             double trailDistancePips, ENUM_BE_TRAIL_COVERAGE trailCoverage)
    {
       m_enabled = enabledDefault;
       m_thresholdMoney = thresholdMoney;
       m_locked = false;
       m_trailEnabled = trailEnabledDefault;
       m_trailStepPips = trailStepPips;
+      m_trailDistancePips = trailDistancePips;
       m_trailCoverage = trailCoverage;
    }
 
@@ -832,6 +880,11 @@ public:
    // is (nothing here ever loosens an SL).
    void SetTrailCoverage(ENUM_BE_TRAIL_COVERAGE coverage) { m_trailCoverage = coverage; }
    ENUM_BE_TRAIL_COVERAGE TrailCoverage() const { return m_trailCoverage; }
+   // Same again: a wider distance only changes where the NEXT move lands, and
+   // the step gate still has to be beaten first, so a stop that already moved
+   // closer is never pulled back.
+   void SetTrailDistancePips(double distancePips) { m_trailDistancePips = distancePips; }
+   double TrailDistancePips() const { return m_trailDistancePips; }
 
    // Lets a ticket freed from rescue adoption (RescueFinish) get an
    // immediate re-check instead of waiting for a fresh threshold crossing --
@@ -894,11 +947,31 @@ private:
    void TrailLockedLegsToBreakeven()
    {
       int outOfScope = 0;
-      TrailBreakevenLockedLegsToCurrentPrice(m_trailStepPips, m_trailCoverage, outOfScope);
+      TrailBreakevenLockedLegsToCurrentPrice(m_trailStepPips, m_trailDistancePips, m_trailCoverage, outOfScope);
    }
 };
 
 GlobalBreakevenManager g_globalBE;
+
+// The ONE writer of Trail Past Breakeven's settings after OnInit, shared by
+// SET_EA_CONFIG's `globalBreakevenTrail` group (GlobalBETrailApplyConfigGroup)
+// and SET_GLOBAL_BREAKEVEN_TRAIL, so the g_globalBETrail* globals and
+// g_globalBE can never disagree. Never call g_globalBE.SetTrail* directly:
+// EA_CONFIG, the persisted snapshot and BASKET_STATUS all report g_globalBE,
+// and only this keeps the globals RestoreEaConfigState diffs in step with it.
+// The caller clamps (GlobalBETrailClampStep/Distance) and persists; this only
+// stores. No re-arm -- see GlobalBreakevenManager's SetTrail* comments.
+void GlobalBETrailApply(bool enabled, double stepPips, double distancePips, ENUM_BE_TRAIL_COVERAGE coverage)
+{
+   g_globalBETrailEnabled      = enabled;
+   g_globalBETrailStepPips     = stepPips;
+   g_globalBETrailDistancePips = distancePips;
+   g_globalBETrailCoverage     = coverage;
+   g_globalBE.SetTrailEnabled(enabled);
+   g_globalBE.SetTrailStepPips(stepPips);
+   g_globalBE.SetTrailDistancePips(distancePips);
+   g_globalBE.SetTrailCoverage(coverage);
+}
 
 // Phase 13 Smart Market Regime Detection (see MarketRegimeAnalyzer.mqh).
 MarketRegimeAnalyzer g_regimeAnalyzer;
@@ -1032,15 +1105,22 @@ int OnInit()
    g_manualTpPipsSeed    = g_manualTpPips;
    g_manualTpMoneySeed   = g_manualTpMoney;
 
-   g_globalBETrailStepPips = InpGlobalBETrailStepPips;
-   if(g_globalBETrailStepPips < kGlobalBETrailMinStepPips)
-      g_globalBETrailStepPips = kGlobalBETrailMinStepPips;
-   if(g_globalBETrailStepPips > kGlobalBETrailMaxStepPips)
-      g_globalBETrailStepPips = kGlobalBETrailMaxStepPips;
+   // Trail Past Breakeven: same seeding again -- RestoreEaConfigState below
+   // may override any of the four, and g_globalBE.Init reads the result.
+   g_globalBETrailEnabled = InpGlobalBETrailEnabledDefault;
+   g_globalBETrailStepPips = GlobalBETrailClampStep(InpGlobalBETrailStepPips);
    if(g_globalBETrailStepPips != InpGlobalBETrailStepPips)
       LogWarn(StringFormat("BridgeEA: InpGlobalBETrailStepPips %.2f clamped to %.2f",
                   InpGlobalBETrailStepPips, g_globalBETrailStepPips));
-   g_globalBETrailStepPipsSeed = g_globalBETrailStepPips;
+   g_globalBETrailDistancePips = GlobalBETrailClampDistance(InpGlobalBETrailDistancePips);
+   if(g_globalBETrailDistancePips != InpGlobalBETrailDistancePips)
+      LogWarn(StringFormat("BridgeEA: InpGlobalBETrailDistancePips %.2f clamped to %.2f",
+                  InpGlobalBETrailDistancePips, g_globalBETrailDistancePips));
+   g_globalBETrailCoverage = InpGlobalBETrailCoverage;
+   g_globalBETrailEnabledSeed      = g_globalBETrailEnabled;
+   g_globalBETrailStepPipsSeed     = g_globalBETrailStepPips;
+   g_globalBETrailDistancePipsSeed = g_globalBETrailDistancePips;
+   g_globalBETrailCoverageSeed     = g_globalBETrailCoverage;
 
    // Same arrangement for the Rescue Hedge tuning: inputs seed mutable
    // globals that SET_EA_CONFIG can override at runtime, clamped into const
@@ -1056,8 +1136,9 @@ int OnInit()
    // Restore any SET_EA_CONFIG overrides persisted before this restart
    // (RescueHedge.mqh), overwriting the Inputs-seeded globals just set above.
    // Deliberately before g_globalBE.Init() below, so a restored
-   // globalBreakeven.thresholdMoney takes effect immediately rather than
-   // waiting for the next SET_EA_CONFIG.
+   // globalBreakeven.thresholdMoney -- and the restored Trail Past Breakeven
+   // settings -- take effect immediately rather than waiting for the next
+   // SET_EA_CONFIG.
    if(!IsTesterMode())
       RestoreEaConfigState();
 
@@ -1077,10 +1158,12 @@ int OnInit()
 
    g_regimeAnalyzer.Init(_Symbol);
    g_mtfStructure.Init(_Symbol);
-   // Clamped global, not the raw input -- SET_EA_CONFIG can move the threshold
-   // after this, and the manager must read the same number EA_CONFIG reports.
-   g_globalBE.Init(InpGlobalBEEnabledDefault, g_globalBEThresholdMoney, InpGlobalBETrailEnabledDefault, g_globalBETrailStepPips,
-                   InpGlobalBETrailCoverage);
+   // Clamped globals, not the raw inputs -- SET_EA_CONFIG can move the threshold
+   // and the trail settings after this, a restored snapshot may already have,
+   // and the manager must read the same numbers EA_CONFIG reports. The base
+   // lock's on/off is still the input: SET_GLOBAL_BREAKEVEN is session-only.
+   g_globalBE.Init(InpGlobalBEEnabledDefault, g_globalBEThresholdMoney, g_globalBETrailEnabled, g_globalBETrailStepPips,
+                   g_globalBETrailDistancePips, g_globalBETrailCoverage);
    g_basketTarget.Init(InpBasketTargetEnabledDefault, InpBasketTargetMoneyDefault);
    g_basketEquityTrail.Init(InpBasketEquityTrailEnabledDefault, InpBasketEquityTrailMoneyDefault);
    g_timeExit.Init(InpTimeExitEnabledDefault, InpTimeExitMaxMinutesDefault);
@@ -2534,9 +2617,16 @@ void HandleSetGlobalBreakeven(const string &payloadJson)
 // Arms/disarms the fee-inclusive trailing stop layered on top of Global
 // Basket Breakeven -- see GlobalBreakevenManager's header and
 // TrailBreakevenLockedLegsToCurrentPrice. `enabled` here is a SEPARATE switch
-// from SET_GLOBAL_BREAKEVEN's own `enabled`; `stepPips` is optional and, when
-// omitted, leaves the EA's current step size (Inputs-seeded default, or
-// whatever a prior call last set) unchanged.
+// from SET_GLOBAL_BREAKEVEN's own `enabled`; `stepPips` and `coverage` are
+// optional and, when omitted, leave the EA's current value unchanged. The
+// distance is not on this command at all (only SET_EA_CONFIG's
+// `globalBreakevenTrail` group sets it), so it is always kept.
+//
+// This is the Dashboard's quick toggle, and it writes the same state that
+// group does -- so it persists and answers with an EA_CONFIG exactly like the
+// group. Without that, the snapshot on disk would still hold whatever Settings
+// last saved and a restart would quietly undo this toggle: re-arming a trail
+// the trader had just switched off.
 void HandleSetGlobalBreakevenTrail(const string &payloadJson)
 {
    bool enabled;
@@ -2545,45 +2635,128 @@ void HandleSetGlobalBreakevenTrail(const string &payloadJson)
       LogError("BridgeEA: SET_GLOBAL_BREAKEVEN_TRAIL missing enabled flag: " + payloadJson);
       return;
    }
-   g_globalBE.SetTrailEnabled(enabled);
 
-   double stepPips = 0;
-   if(JsonExtractNumber(payloadJson, "stepPips", stepPips))
+   string notes = "";
+   double stepPips = g_globalBE.TrailStepPips();
+   double v = 0;
+   if(JsonExtractNumber(payloadJson, "stepPips", v))
    {
-      double clamped = stepPips;
-      if(clamped < kGlobalBETrailMinStepPips)
-         clamped = kGlobalBETrailMinStepPips;
-      if(clamped > kGlobalBETrailMaxStepPips)
-         clamped = kGlobalBETrailMaxStepPips;
-      g_globalBETrailStepPips = clamped;
-      g_globalBE.SetTrailStepPips(clamped);
+      stepPips = GlobalBETrailClampStep(v);
+      if(stepPips != v)
+         notes += StringFormat("globalBreakevenTrail.stepPips %.2f clamped to %.2f; ", v, stepPips);
    }
 
    // Optional, same "omitted = unchanged" rule as stepPips. An unrecognised
    // value is logged and ignored rather than guessed at -- the rest of the
-   // command (enabled/stepPips) has already been applied and stays applied.
-   string coverage;
-   if(JsonExtractString(payloadJson, "coverage", coverage))
+   // command (enabled/stepPips) still applies.
+   ENUM_BE_TRAIL_COVERAGE coverage = g_globalBE.TrailCoverage();
+   string coverageName = "";
+   if(JsonExtractString(payloadJson, "coverage", coverageName) && !BETrailCoverageFromName(coverageName, coverage))
    {
-      if(coverage == "ALL")
-         g_globalBE.SetTrailCoverage(BE_TRAIL_ALL);
-      else if(coverage == "HALF")
-         g_globalBE.SetTrailCoverage(BE_TRAIL_HALF);
-      else
-         LogError("BridgeEA: SET_GLOBAL_BREAKEVEN_TRAIL unknown coverage ignored: " + payloadJson);
+      LogError("BridgeEA: SET_GLOBAL_BREAKEVEN_TRAIL unknown coverage ignored: " + payloadJson);
+      notes += StringFormat("globalBreakevenTrail.coverage '%s' unknown - kept %s; ", coverageName, BETrailCoverageName(coverage));
    }
 
-   LogInfo(StringFormat("BridgeEA: Global Basket Breakeven Trail %s (stepPips %.2f, coverage %s)",
-               enabled ? "ENABLED" : "disabled", g_globalBE.TrailStepPips(),
+   GlobalBETrailApply(enabled, stepPips, g_globalBE.TrailDistancePips(), coverage);
+
+   LogInfo(StringFormat("BridgeEA: Global Basket Breakeven Trail %s (stepPips %.2f, distancePips %.2f, coverage %s)",
+               enabled ? "ENABLED" : "disabled", g_globalBE.TrailStepPips(), g_globalBE.TrailDistancePips(),
                BETrailCoverageName(g_globalBE.TrailCoverage())));
+
+   if(!IsTesterMode())
+      PersistEaConfigState();
+   SendEaConfig("", notes);
 }
 
-// Wire name for ENUM_BE_TRAIL_COVERAGE -- the exact strings the
-// SET_GLOBAL_BREAKEVEN_TRAIL schema's `coverage` enum and BASKET_STATUS's
-// `breakevenTrailCoverage` use.
+// Wire name for ENUM_BE_TRAIL_COVERAGE -- the exact strings the `coverage`
+// enums of SET_GLOBAL_BREAKEVEN_TRAIL and SET_EA_CONFIG's
+// `globalBreakevenTrail` group, EA_CONFIG, the persisted snapshot and
+// BASKET_STATUS's `breakevenTrailCoverage` all use.
 string BETrailCoverageName(ENUM_BE_TRAIL_COVERAGE coverage)
 {
    return (coverage == BE_TRAIL_HALF) ? "HALF" : "ALL";
+}
+
+// The inverse, for the same two strings. Returns false -- leaving `out`
+// untouched -- for anything else, so the caller keeps its current coverage
+// rather than guessing: an unknown value is a newer app or a hand-edited
+// snapshot, never something to round to the nearest rule.
+bool BETrailCoverageFromName(const string name, ENUM_BE_TRAIL_COVERAGE &out)
+{
+   if(name == "ALL")
+   {
+      out = BE_TRAIL_ALL;
+      return true;
+   }
+   if(name == "HALF")
+   {
+      out = BE_TRAIL_HALF;
+      return true;
+   }
+   return false;
+}
+
+// SET_EA_CONFIG's `globalBreakevenTrail` group, called from HandleSetEaConfig
+// (RescueHedge.mqh) -- which persists and answers with EA_CONFIG afterwards,
+// like every group. Kept here rather than inline there so every
+// ENUM_BE_TRAIL_COVERAGE local stays in the file that declares the type.
+//
+// Starts from the live values, so an omitted field stays exactly as it was.
+// Numbers are clamped with a note naming anything not honoured verbatim; an
+// unknown coverage is refused with a note and the rest of the group still
+// applies (the schema already rejects it -- this is the EA's own check).
+void GlobalBETrailApplyConfigGroup(const string &groupJson, string &notes)
+{
+   bool                   enabled  = g_globalBE.IsTrailEnabled();
+   double                 step     = g_globalBE.TrailStepPips();
+   double                 distance = g_globalBE.TrailDistancePips();
+   ENUM_BE_TRAIL_COVERAGE coverage = g_globalBE.TrailCoverage();
+   bool   b = false;
+   double v = 0;
+   string c = "";
+   if(JsonExtractBool(groupJson, "enabled", b))
+      enabled = b;
+   if(JsonExtractNumber(groupJson, "stepPips", v))
+   {
+      step = GlobalBETrailClampStep(v);
+      if(step != v)
+         notes += StringFormat("globalBreakevenTrail.stepPips %.2f clamped to %.2f; ", v, step);
+   }
+   if(JsonExtractNumber(groupJson, "distancePips", v))
+   {
+      distance = GlobalBETrailClampDistance(v);
+      if(distance != v)
+         notes += StringFormat("globalBreakevenTrail.distancePips %.2f clamped to %.2f; ", v, distance);
+   }
+   if(JsonExtractString(groupJson, "coverage", c) && !BETrailCoverageFromName(c, coverage))
+      notes += StringFormat("globalBreakevenTrail.coverage '%s' unknown - kept %s; ", c, BETrailCoverageName(coverage));
+
+   GlobalBETrailApply(enabled, step, distance, coverage);
+   LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - globalBreakevenTrail enabled %s, stepPips %.2f, distancePips %.2f, coverage %s (Global Basket Breakeven %s)",
+               g_globalBE.IsTrailEnabled() ? "true" : "false", g_globalBE.TrailStepPips(), g_globalBE.TrailDistancePips(),
+               BETrailCoverageName(g_globalBE.TrailCoverage()), g_globalBE.IsEnabled() ? "on" : "off"));
+}
+
+// RestoreEaConfigState's half (RescueHedge.mqh): a saved `globalBreakevenTrail`
+// group into the g_globalBETrail* globals, BEFORE g_globalBE.Init reads them,
+// so a restored trail is live from the first sweep. Same clamps as a live
+// write -- a file on disk is exactly as untrusted as a frame off the wire. An
+// unknown coverage (a hand-edited file) keeps the Inputs value rather than
+// guessing.
+void GlobalBETrailRestoreGroup(const string &groupJson)
+{
+   bool b = false;
+   if(JsonExtractBool(groupJson, "enabled", b))
+      g_globalBETrailEnabled = b;
+   double v = 0;
+   if(JsonExtractNumber(groupJson, "stepPips", v))
+      g_globalBETrailStepPips = GlobalBETrailClampStep(v);
+   if(JsonExtractNumber(groupJson, "distancePips", v))
+      g_globalBETrailDistancePips = GlobalBETrailClampDistance(v);
+   string c = "";
+   ENUM_BE_TRAIL_COVERAGE parsed = g_globalBETrailCoverage;
+   if(JsonExtractString(groupJson, "coverage", c) && BETrailCoverageFromName(c, parsed))
+      g_globalBETrailCoverage = parsed;
 }
 
 //+------------------------------------------------------------------+
@@ -2975,10 +3148,16 @@ double ComputeFeeInclusiveBreakeven(ulong ticket)
 // tightening the stop as price runs further, instead of the lock's "compute
 // once, get ~the same number forever" behavior.
 //
+// `distancePips` (Trail Past Breakeven's distance) is extra room on top of
+// that offset, so the stop sits further behind price. Added HERE rather than
+// inside ComputeFeeInclusiveOffset, which ComputeFeeInclusiveBreakeven shares:
+// the breakeven lock itself must stay exactly fee-inclusive. 0 is the
+// original stop, hugging price.
+//
 // Recomputed live every sweep, same as the lock -- no cached/frozen offset
 // and no new per-ticket state; the step gate the caller applies already
 // absorbs any noise from a drifting spread/swap/commission reading.
-double ComputeFeeInclusiveTrailStop(ulong ticket)
+double ComputeFeeInclusiveTrailStop(ulong ticket, double distancePips)
 {
    string symbol; long type;
    double totalOffset = ComputeFeeInclusiveOffset(ticket, symbol, type);
@@ -2989,7 +3168,14 @@ double ComputeFeeInclusiveTrailStop(ulong ticket)
    if(!SymbolInfoTick(symbol, tick))
       return 0;
 
-   double stop = (type == POSITION_TYPE_BUY) ? (tick.bid - totalOffset) : (tick.ask + totalOffset);
+   // Fail closed: a distance that cannot be converted to price is skipped
+   // (0 = "no candidate", the caller's existing skip), never silently read as
+   // 0 -- that would trail TIGHTER than the trader asked for.
+   double pip = PipSize(symbol);
+   if(distancePips > 0 && pip <= 0)
+      return 0;
+   double room = totalOffset + MathMax(distancePips, 0.0) * pip;
+   double stop = (type == POSITION_TYPE_BUY) ? (tick.bid - room) : (tick.ask + room);
    return NormalizePrice(symbol, stop);
 }
 
@@ -3106,7 +3292,12 @@ int LockAllWinningLegsToBreakeven(int &outOfScope, string symbolFilter = "")
 // collects the locked legs, then trails only the oldest ceil(n/2) of each
 // symbol+direction group (see IsInTrailedHalf); the rest keep their breakeven
 // stop untouched. A single locked leg in a group is still trailed.
-int TrailBreakevenLockedLegsToCurrentPrice(double stepPips, ENUM_BE_TRAIL_COVERAGE coverage, int &outOfScope)
+//
+// `distancePips` (Trail Past Breakeven's distance) only moves WHERE the
+// candidate stop lands (ComputeFeeInclusiveTrailStop); the step gate below is
+// unchanged, so a larger distance can only delay the next move -- it can never
+// pull back a stop that already moved closer.
+int TrailBreakevenLockedLegsToCurrentPrice(double stepPips, double distancePips, ENUM_BE_TRAIL_COVERAGE coverage, int &outOfScope)
 {
    int trailed = 0;
    outOfScope = 0;
@@ -3186,7 +3377,7 @@ int TrailBreakevenLockedLegsToCurrentPrice(double stepPips, ENUM_BE_TRAIL_COVERA
       if(curSL == 0)
          continue;
 
-      double candidate = ComputeFeeInclusiveTrailStop(ticket);
+      double candidate = ComputeFeeInclusiveTrailStop(ticket, distancePips);
       if(candidate <= 0)
          continue;
 

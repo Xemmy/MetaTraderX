@@ -465,3 +465,58 @@ describe("SET_EA_CONFIG manualTpGuard", () => {
     ).toBe(true);
   });
 });
+
+const globalBreakevenTrailOk = (globalBreakevenTrail: Record<string, unknown>) =>
+  validatePayloadForType("SET_EA_CONFIG", { globalBreakevenTrail }).valid;
+
+describe("SET_EA_CONFIG globalBreakevenTrail", () => {
+  it("stands alone, and takes each field on its own", () => {
+    expect(globalBreakevenTrailOk({ enabled: true })).toBe(true);
+    expect(globalBreakevenTrailOk({ stepPips: 5 })).toBe(true);
+    expect(globalBreakevenTrailOk({ distancePips: 10 })).toBe(true);
+    expect(globalBreakevenTrailOk({ coverage: "HALF" })).toBe(true);
+    expect(
+      globalBreakevenTrailOk({ enabled: false, stepPips: 2.5, distancePips: 0, coverage: "ALL" }),
+    ).toBe(true);
+  });
+
+  it("bounds stepPips to (0, 1000], the same as SET_GLOBAL_BREAKEVEN_TRAIL", () => {
+    expect(globalBreakevenTrailOk({ stepPips: 0.1 })).toBe(true);
+    expect(globalBreakevenTrailOk({ stepPips: 1000 })).toBe(true);
+    // A step of 0 would collapse the throttle to "every sweep, any
+    // improvement" -- the hyperactive churn the step exists to prevent.
+    expect(globalBreakevenTrailOk({ stepPips: 0 })).toBe(false);
+    expect(globalBreakevenTrailOk({ stepPips: -1 })).toBe(false);
+    expect(globalBreakevenTrailOk({ stepPips: 1000.01 })).toBe(false);
+  });
+
+  it("bounds distancePips to [0, 10000] -- 0 is the original tight trail, 10000 a usability ceiling", () => {
+    expect(globalBreakevenTrailOk({ distancePips: 0 })).toBe(true);
+    expect(globalBreakevenTrailOk({ distancePips: 10000 })).toBe(true);
+    expect(globalBreakevenTrailOk({ distancePips: -0.1 })).toBe(false);
+    expect(globalBreakevenTrailOk({ distancePips: 10000.1 })).toBe(false);
+  });
+
+  it("accepts only the two coverage rules the EA implements", () => {
+    expect(globalBreakevenTrailOk({ coverage: "QUARTER" })).toBe(false);
+    expect(globalBreakevenTrailOk({ coverage: "half" })).toBe(false);
+  });
+
+  it("rejects an empty object and unknown properties", () => {
+    expect(globalBreakevenTrailOk({})).toBe(false);
+    // The base lock's threshold stays in `globalBreakeven`, so one field
+    // never has two homes to drift between.
+    expect(globalBreakevenTrailOk({ enabled: true, thresholdMoney: 50 })).toBe(false);
+    expect(globalBreakevenTrailOk({ enabled: true, symbol: "XAUUSD" })).toBe(false);
+  });
+
+  it("can travel with the breakeven threshold in one envelope", () => {
+    expect(
+      validatePayloadForType("SET_EA_CONFIG", {
+        requestId: "bet-1",
+        globalBreakeven: { thresholdMoney: 25 },
+        globalBreakevenTrail: { enabled: true, stepPips: 5, distancePips: 15, coverage: "HALF" },
+      }).valid,
+    ).toBe(true);
+  });
+});

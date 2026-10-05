@@ -69,7 +69,8 @@
  *
  * The `rescue` nesting leaves room for a future `envelopes` group without
  * minting a second message type -- `gridBreakeven` below was the first group
- * added that way, then `basketScope` and `globalBreakeven`.
+ * added that way, then `basketScope`, `globalBreakeven`, `manualRiskGuard`,
+ * `manualTpGuard` and `globalBreakevenTrail`.
  */
 export const setEaConfigSchema = {
   $id: "SET_EA_CONFIG",
@@ -88,6 +89,7 @@ export const setEaConfigSchema = {
     { required: ["globalBreakeven"] },
     { required: ["manualRiskGuard"] },
     { required: ["manualTpGuard"] },
+    { required: ["globalBreakevenTrail"] },
   ],
   properties: {
     /** Echoed back on the answering EA_CONFIG so the app can settle this specific write. */
@@ -166,6 +168,51 @@ export const setEaConfigSchema = {
          * sitting at a loss, which is not what "once profit crosses X" means.
          */
         thresholdMoney: { type: "number", exclusiveMinimum: 0, maximum: 1000000 },
+      },
+    },
+    /**
+     * Trail Past Breakeven (BridgeEA.mq5's GlobalBreakevenManager trail): once
+     * Global Basket Breakeven has locked a leg at its own fee-inclusive
+     * breakeven, keep tightening that stop as price runs further. The same
+     * switch, step and coverage SET_GLOBAL_BREAKEVEN_TRAIL carries -- that
+     * command stays for the Dashboard's quick toggle -- plus `distancePips`,
+     * which only this group sets. Both write the same EA state, and the EA
+     * persists after either, so a restart never brings back a value the other
+     * path has since replaced.
+     *
+     * Can only ever TIGHTEN a stop on a leg the breakeven lock already reached:
+     * it never opens or closes a position, never loosens a stop, and does
+     * nothing while Global Basket Breakeven itself is off (that switch stays on
+     * SET_GLOBAL_BREAKEVEN and is not persisted). So every field applies live
+     * from the next sweep.
+     */
+    globalBreakevenTrail: {
+      type: "object",
+      additionalProperties: false,
+      minProperties: 1,
+      properties: {
+        /** Master switch. False -- the default -- leaves locked legs parked at their breakeven stop. */
+        enabled: { type: "boolean" },
+        /**
+         * Minimum SL improvement, in pips, before a trail update is sent -- the
+         * throttle that keeps the trail from reading as hyperactive stop churn
+         * to a broker/LP. Same bound as SET_GLOBAL_BREAKEVEN_TRAIL's
+         * `stepPips`; re-clamped EA-side to [0.1, 1000]. 1000 is a usability
+         * ceiling, not a safety one.
+         */
+        stepPips: { type: "number", exclusiveMinimum: 0, maximum: 1000 },
+        /**
+         * Extra room, in pips, between the current price and the trailed stop,
+         * on top of the fee-inclusive offset (spread + commission + swap +
+         * buffer). 0 -- the default -- is the original behaviour: the stop
+         * hugs price. A larger value only DELAYS the next move, because a move
+         * still has to beat the current stop by a full step, so raising it
+         * never loosens a stop that already moved. 10000 is a usability
+         * ceiling, not a safety one (pip size varies hugely across symbols).
+         */
+        distancePips: { type: "number", minimum: 0, maximum: 10000 },
+        /** Which locked legs trail -- see setGlobalBreakevenTrail.schema.ts's `coverage`. */
+        coverage: { type: "string", enum: ["ALL", "HALF"] },
       },
     },
     /**

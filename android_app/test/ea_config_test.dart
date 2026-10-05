@@ -1,5 +1,6 @@
 import 'package:android_app/core/models/ea_config.dart';
 import 'package:android_app/core/models/set_ea_config.dart';
+import 'package:android_app/core/models/set_global_breakeven_trail.dart';
 import 'package:android_app/core/utils/ea_config_clamps.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -74,6 +75,7 @@ Map<String, dynamic> frame({
 
 void main() {
   basketScopeConfigTests();
+  globalBreakevenTrailConfigTests();
 
   group('EaConfigPayload.fromJson', () {
     test('parses a full frame', () {
@@ -655,6 +657,107 @@ void basketScopeConfigTests() {
       expect(json.containsKey('rescue'), isFalse);
       expect(json.containsKey('killSwitch'), isFalse);
       expect(json.containsKey('gridBreakeven'), isFalse);
+    });
+  });
+}
+
+/// The `globalBreakevenTrail` group of an EA_CONFIG frame, in the shape
+/// RescueHedge.mqh's SendEaConfig emits it.
+Map<String, dynamic> trailFrame({
+  Map<String, dynamic>? effective,
+  Map<String, dynamic>? seed,
+  bool withTrail = true,
+}) =>
+    {
+      ...frame(),
+      if (withTrail)
+        'globalBreakevenTrail': {
+          'effective':
+              effective ?? {'enabled': true, 'stepPips': 5.0, 'distancePips': 12.5, 'coverage': 'HALF'},
+          'seed': seed ?? {'enabled': false, 'stepPips': 5.0, 'distancePips': 0.0, 'coverage': 'ALL'},
+          'settable': ['enabled', 'stepPips', 'distancePips', 'coverage'],
+          'bounds': {
+            'stepPips': {'min': 0.1, 'max': 1000},
+            'distancePips': {'min': 0, 'max': 10000},
+          },
+        },
+    };
+
+void globalBreakevenTrailConfigTests() {
+  group('EaConfigPayload globalBreakevenTrail', () {
+    test('parses effective, seed, settable and bounds', () {
+      final config = EaConfigPayload.fromJson(trailFrame())!;
+      final effective = config.globalBreakevenTrailEffective!;
+      expect(effective.enabled, isTrue);
+      expect(effective.stepPips, 5.0);
+      expect(effective.distancePips, 12.5);
+      expect(effective.coverage, BreakevenTrailCoverage.half);
+      expect(config.globalBreakevenTrailSeed!.enabled, isFalse);
+      expect(config.globalBreakevenTrailSeed!.coverage, BreakevenTrailCoverage.all);
+      expect(config.isGlobalBreakevenTrailSettable('distancePips'), isTrue);
+      expect(config.globalBreakevenTrailBounds['stepPips']!.min, 0.1);
+      expect(config.globalBreakevenTrailBounds['distancePips']!.max, 10000);
+    });
+
+    test('a distance of 0 is a real value -- the original tight trail', () {
+      final config = EaConfigPayload.fromJson(
+        trailFrame(effective: {'enabled': false, 'stepPips': 5, 'distancePips': 0, 'coverage': 'ALL'}),
+      )!;
+      expect(config.globalBreakevenTrailEffective!.distancePips, 0);
+    });
+
+    test('an older EA omitting the group leaves the trail unreported', () {
+      final config = EaConfigPayload.fromJson(trailFrame(withTrail: false))!;
+      expect(config.globalBreakevenTrailEffective, isNull);
+      expect(config.globalBreakevenTrailSettable, isEmpty);
+    });
+
+    test('a malformed group reads as not reported rather than as a guess', () {
+      // An unknown coverage is NOT read as "all" here, unlike BASKET_STATUS's
+      // absent field: this group always names its coverage, so an unknown
+      // one means something is wrong.
+      for (final bad in [
+        {'enabled': true, 'stepPips': 5, 'distancePips': 0, 'coverage': 'QUARTER'},
+        {'enabled': true, 'stepPips': 0, 'distancePips': 0, 'coverage': 'ALL'},
+        {'enabled': true, 'stepPips': 5, 'distancePips': -1, 'coverage': 'ALL'},
+        {'stepPips': 5, 'distancePips': 0, 'coverage': 'ALL'},
+      ]) {
+        expect(EaConfigPayload.fromJson(trailFrame(effective: bad))!.globalBreakevenTrailEffective, isNull,
+            reason: '$bad');
+      }
+    });
+  });
+
+  group('SetEaConfigPayload.globalBreakevenTrail', () {
+    test('sends only the fields given, under its own group', () {
+      expect(
+        SetEaConfigPayload.globalBreakevenTrail(requestId: 'bet-1', distancePips: 20).toJson(),
+        {
+          'requestId': 'bet-1',
+          'globalBreakevenTrail': {'distancePips': 20.0},
+        },
+      );
+      expect(
+        SetEaConfigPayload.globalBreakevenTrail(
+          enabled: true,
+          stepPips: 2.5,
+          coverage: BreakevenTrailCoverage.half,
+        ).toJson(),
+        {
+          'globalBreakevenTrail': {'enabled': true, 'stepPips': 2.5, 'coverage': 'HALF'},
+        },
+      );
+    });
+
+    test('a distance of 0 is sent, not dropped -- it turns the extra room off', () {
+      final json = SetEaConfigPayload.globalBreakevenTrail(distancePips: 0).toJson();
+      expect(json['globalBreakevenTrail'], {'distancePips': 0.0});
+    });
+
+    test('an all-null trail payload is empty; any one field is not', () {
+      expect(SetEaConfigPayload.globalBreakevenTrail(requestId: 'bet-1').isEmpty, isTrue);
+      expect(SetEaConfigPayload.globalBreakevenTrail(enabled: false).isEmpty, isFalse);
+      expect(SetEaConfigPayload.globalBreakevenTrail(coverage: BreakevenTrailCoverage.all).isEmpty, isFalse);
     });
   });
 }

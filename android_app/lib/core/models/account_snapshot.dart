@@ -256,12 +256,15 @@ class AccountSnapshot {
 
   /// Mirrors the fee-inclusive trailing stop layered on top of Global Basket
   /// Breakeven (SET_GLOBAL_BREAKEVEN_TRAIL). Same optimistic-then-reconciled
-  /// pattern as [globalBreakevenEnabled]/[BasketStatusPayload.breakevenTrailEnabled].
+  /// pattern as [globalBreakevenEnabled]/[BasketStatusPayload.breakevenTrailEnabled],
+  /// and also reconciled from EA_CONFIG's `globalBreakevenTrail` group -- the
+  /// Settings card writes this too, and EA_CONFIG still arrives while nothing
+  /// is open and BASKET_STATUS has gone quiet.
   final bool globalBreakevenTrailEnabled;
 
   /// Trail Past Breakeven's All/Half option -- same optimistic-then-reconciled
   /// pattern as [globalBreakevenTrailEnabled], reconciled from
-  /// [BasketStatusPayload.breakevenTrailCoverage].
+  /// [BasketStatusPayload.breakevenTrailCoverage] and EA_CONFIG alike.
   final BreakevenTrailCoverage globalBreakevenTrailCoverage;
   final bool basketTargetEnabled;
   final double? basketTargetMoney;

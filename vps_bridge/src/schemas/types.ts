@@ -723,8 +723,9 @@ export interface BasketStatusPayload {
   breakevenTrailEnabled?: boolean;
   /**
    * The trail's current step size in pips -- the minimum SL improvement
-   * required before it sends another modify. Absent on older EA builds, or
-   * while `breakevenTrailEnabled` is false.
+   * required before it sends another modify. Absent only on EA builds older
+   * than the trail feature; every build that has the trail reports it,
+   * whether or not the trail is armed.
    */
   breakevenTrailStepPips?: number;
   /**
@@ -1588,6 +1589,21 @@ export interface EaGlobalBreakevenConfigValues {
 }
 
 /**
+ * Trail Past Breakeven's runtime state (BridgeEA.mq5's GlobalBreakevenManager
+ * trail). Unlike `globalBreakeven`, the switch IS here: the trail's on/off is
+ * persisted with the rest of this group, and SET_GLOBAL_BREAKEVEN_TRAIL (the
+ * Dashboard's quick toggle) writes the same state.
+ */
+export interface EaGlobalBreakevenTrailConfigValues {
+  enabled: boolean;
+  /** Minimum SL improvement, in pips, before the trail moves a stop again. */
+  stepPips: number;
+  /** Extra pips between price and the trailed stop, on top of the fee offset. 0 = the original tight trail. */
+  distancePips: number;
+  coverage: BreakevenTrailCoverage;
+}
+
+/**
  * The account-level equity kill-switch's runtime state (BridgeEA.mq5's
  * CheckEquityKillSwitch).
  */
@@ -1711,6 +1727,18 @@ export interface EaConfigPayload {
     bounds: Record<string, EaConfigBound>;
   };
   /**
+   * Trail Past Breakeven, same shape. Optional: an EA build older than 3.90
+   * omits it, and the app reads that as "this EA can't keep trail settings
+   * yet" -- its Dashboard toggle still works through SET_GLOBAL_BREAKEVEN_TRAIL.
+   * `stepPips` and `distancePips` carry bounds; `enabled` and `coverage` do not.
+   */
+  globalBreakevenTrail?: {
+    effective: EaGlobalBreakevenTrailConfigValues;
+    seed: EaGlobalBreakevenTrailConfigValues;
+    settable: string[];
+    bounds: Record<string, EaConfigBound>;
+  };
+  /**
    * Manual Risk Guard (automatic SL on hand-opened positions), same
    * effective/seed/settable/bounds shape. Optional: an EA build older than the
    * feature omits it, and the app reads that as "this EA can't do it yet".
@@ -1804,6 +1832,12 @@ export interface SetEaConfigPayload {
   };
   globalBreakeven?: {
     thresholdMoney?: number;
+  };
+  globalBreakevenTrail?: {
+    enabled?: boolean;
+    stepPips?: number;
+    distancePips?: number;
+    coverage?: BreakevenTrailCoverage;
   };
   manualRiskGuard?: {
     enabled?: boolean;

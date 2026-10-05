@@ -25,6 +25,7 @@ import '../../../widgets/status_pill.dart';
 import '../providers/dashboard_providers.dart';
 import '../dashboard_blocks.dart';
 import '../widgets/accounts_block.dart';
+import '../widgets/breakeven_trail_copy.dart';
 import '../widgets/connection_status_badge.dart';
 import '../widgets/feature_info_icon.dart';
 import '../widgets/market_sessions_card.dart';
@@ -716,6 +717,8 @@ class _AutomationCard extends ConsumerWidget {
     final breakevenTrailEnabled = ref.watch(dashboardProvider.select((s) => s.globalBreakevenTrailEnabled));
     final breakevenTrailStepPips = ref.watch(dashboardProvider.select((s) => s.globalBreakevenTrailStepPips));
     final breakevenTrailCoverage = ref.watch(dashboardProvider.select((s) => s.globalBreakevenTrailCoverage));
+    final breakevenTrailDistancePips =
+        ref.watch(dashboardProvider.select((s) => s.globalBreakevenTrailDistancePips));
     // The SCOPE-AWARE figure, not totalFloatingPnl: this row is about Global
     // Basket Breakeven, and that feature arms on the profit across the
     // positions its sweep can actually reach. Showing the narrower number here
@@ -731,6 +734,20 @@ class _AutomationCard extends ConsumerWidget {
     );
     final autoStrategy = ref.watch(dashboardProvider.select((s) => s.autoStrategyActive));
     final notifier = ref.read(dashboardProvider.notifier);
+
+    // The trail row's detail line, one clause per setting so it only names
+    // what is actually in force -- a distance of 0 and "All legs" are the
+    // original trail and need no mention.
+    final trailStepLine = breakevenTrailStepPips == null
+        ? 'Keeps tightening each locked leg\'s stop as price runs further, in fixed pip steps.'
+        : 'Moves a locked leg\'s stop again every ${_trailPips(breakevenTrailStepPips)} pips of further '
+            'favorable movement.';
+    final trailDistanceLine = breakevenTrailDistancePips != null && breakevenTrailDistancePips > 0
+        ? ' Kept ${_trailPips(breakevenTrailDistancePips)} pips (plus fees) behind price.'
+        : '';
+    final trailCoverageLine = breakevenTrailCoverage == BreakevenTrailCoverage.half
+        ? ' Only the oldest half of each pair\'s locked legs trail; the rest stay at breakeven.'
+        : '';
 
     return AppSectionCard(
       title: 'Automation',
@@ -762,8 +779,8 @@ class _AutomationCard extends ConsumerWidget {
             title: 'Trail Past Breakeven',
             info: const FeatureInfoIcon(
               title: 'Trail Past Breakeven',
-              explanation: _breakevenTrailExplanation,
-              example: _breakevenTrailExample,
+              explanation: kBreakevenTrailExplanation,
+              example: kBreakevenTrailExample,
             ),
             status: !breakevenEnabled
                 ? 'Needs Breakeven'
@@ -776,14 +793,7 @@ class _AutomationCard extends ConsumerWidget {
             // be explained, not left to look broken.
             detail: !breakevenEnabled
                 ? 'Turn on Global Basket Breakeven first -- this only trails a leg that has already locked.'
-                : (breakevenTrailStepPips == null
-                        ? 'Keeps tightening each locked leg\'s stop as price runs further, in fixed pip steps.'
-                        : 'Moves a locked leg\'s stop again every '
-                            '${breakevenTrailStepPips % 1 == 0 ? breakevenTrailStepPips.toStringAsFixed(0) : breakevenTrailStepPips.toStringAsFixed(1)} '
-                            'pips of further favorable movement.') +
-                    (breakevenTrailCoverage == BreakevenTrailCoverage.half
-                        ? ' Only the oldest half of each pair\'s locked legs trail; the rest stay at breakeven.'
-                        : ''),
+                : '$trailStepLine$trailDistanceLine$trailCoverageLine Step and distance: Settings > EA Tuning.',
             enabled: breakevenTrailEnabled,
             onChanged: connected && breakevenEnabled ? notifier.setGlobalBreakevenTrail : null,
           ),
@@ -878,6 +888,9 @@ class _AutomationRow extends StatelessWidget {
   }
 }
 
+/// A whole pip count without a trailing ".0", otherwise one decimal.
+String _trailPips(double pips) => pips % 1 == 0 ? pips.toStringAsFixed(0) : pips.toStringAsFixed(1);
+
 // Explainer copy for the Automation rows' info icons. Held at file scope so
 // the widget tree above stays readable -- these used to sit inline in the
 // build method, where ~50 lines of prose separated one switch from the next.
@@ -897,30 +910,8 @@ const _breakevenExample =
     'alone. If total profit later drops below \$25 (half of \$50), the lock re-arms '
     'and can trigger again on the next crossing.';
 
-const _breakevenTrailExplanation =
-    'Extends Global Basket Breakeven: once a leg\'s stop has already been locked '
-    'to its own fee-inclusive breakeven, this keeps tightening that same stop as '
-    'price continues to run in its favor, using the identical fee-inclusive offset '
-    '(spread + commission + swap + buffer) but measured from the current price '
-    'instead of the entry price.\n\n'
-    'It only ever moves the stop in whole pip steps, and only once price has moved '
-    'far enough to clear a full step -- never continuously. That keeps the number '
-    'of stop modifications low on purpose, so it does not read as hyperactive '
-    'stop-loss churn to your broker or liquidity provider. It never widens a stop, '
-    'and it never touches a leg that has not reached its own breakeven yet.\n\n'
-    'All legs / Half: "All legs" trails every locked leg. "Half" trails only the '
-    'oldest half (rounded up) of each pair\'s locked buys and, separately, its '
-    'locked sells; the newer ones keep their breakeven stop and have room to run. '
-    'Oldest first, so the same legs stay in the trailed half as prices move.';
-
-const _breakevenTrailExample =
-    'Step size 5 pips. A leg locks to breakeven at 1.1000. Price runs to 1.1006 -- '
-    'more than one step past 1.1000 -- so the stop moves to roughly 1.1005 (one '
-    'step, fee-inclusive offset applied). Price then drifts between 1.1005 and '
-    '1.1008 without clearing another full 5-pip step: the stop does not move '
-    'again until it does.\n\n'
-    'With "Half": four EURUSD buys are locked. The two opened first trail as above; '
-    'the two newer ones stay at their own breakeven.';
+// Trail Past Breakeven's explainer is shared with its Settings card -- see
+// breakeven_trail_copy.dart.
 
 const _autoStrategyExplanation =
     'This is the ONE Auto-Strategy control -- a single account-wide master switch '

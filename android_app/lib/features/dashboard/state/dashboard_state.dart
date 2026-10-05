@@ -230,7 +230,15 @@ class DashboardState {
   bool get globalBreakevenEnabled => _selected.globalBreakevenEnabled;
   bool get globalBreakevenTrailEnabled => _selected.globalBreakevenTrailEnabled;
   BreakevenTrailCoverage get globalBreakevenTrailCoverage => _selected.globalBreakevenTrailCoverage;
-  double? get globalBreakevenTrailStepPips => _selected.basketStatus?.breakevenTrailStepPips;
+  /// EA_CONFIG first: from EA 3.90 it is re-sent after every trail write,
+  /// while BASKET_STATUS goes quiet whenever nothing is open. An older EA has
+  /// no trail group there, so BASKET_STATUS is the fallback.
+  double? get globalBreakevenTrailStepPips =>
+      _selected.eaConfig?.globalBreakevenTrailEffective?.stepPips ?? _selected.basketStatus?.breakevenTrailStepPips;
+
+  /// Only EA_CONFIG carries the distance. Null on an EA older than 3.90,
+  /// which runs the original trail -- the same as a distance of 0.
+  double? get globalBreakevenTrailDistancePips => _selected.eaConfig?.globalBreakevenTrailEffective?.distancePips;
   bool get basketTargetEnabled => _selected.basketTargetEnabled;
   double? get basketTargetMoney => _selected.basketTargetMoney;
   bool get basketEquityTrailEnabled => _selected.basketEquityTrailEnabled;

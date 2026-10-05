@@ -17,6 +17,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/design_providers.dart';
 import '../../copy_trade/copy_trade_ui.dart';
 import '../widgets/app_lock_section.dart';
+import '../widgets/breakeven_trail_section.dart';
 import '../widgets/ea_tuning_section.dart';
 import '../widgets/manual_risk_guard_section.dart';
 import '../widgets/manual_tp_guard_section.dart';
@@ -173,7 +174,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                           icon: Icons.memory,
                           title: 'EA Tuning',
                           subtitle:
-                              'Rescue Hedge, kill switch, grid breakeven, basket scope and manual risk guard, inside the EA itself',
+                              'Rescue Hedge, kill switch, grid breakeven, basket scope, breakeven trail and manual '
+                              'risk/TP guards, inside the EA itself',
                           // Starts collapsed even though it is the newest
                           // section: it is the only one that writes to a
                           // live EA, so it should be opened deliberately.
@@ -186,6 +188,10 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                             GridBreakevenTuningSection(),
                             Divider(height: 24),
                             BasketScopeTuningSection(),
+                            Divider(height: 24),
+                            // Right after the basket scope card, which holds the
+                            // Global Breakeven threshold this trail builds on.
+                            BreakevenTrailSection(),
                             Divider(height: 24),
                             ManualRiskGuardSection(),
                             Divider(height: 24),
@@ -242,7 +248,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     final q = query.toLowerCase();
     if ('ea tuning rescue hedge kill switch drawdown grid breakeven stop loss trigger points '
             'basket scope manual hand-opened foreign global breakeven threshold '
-            'manual risk guard sl automatic stop loss risk percent balance'
+            'manual risk guard sl automatic stop loss risk percent balance '
+            'trail past breakeven trailing step distance pips coverage half all legs'
         .contains(q)) {
       return true;
     }

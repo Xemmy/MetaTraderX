@@ -144,6 +144,19 @@ void main() {
       disposeContainer();
     });
 
+    testWidgets('finds the Trail Past Breakeven card by its settings, not only its name', (tester) async {
+      // "distance" and "step" appear nowhere in the other EA Tuning cards'
+      // labels, so the section's keyword list has to carry them.
+      await pump(tester);
+      expect(find.text('Trail Past Breakeven'), findsNothing);
+
+      await tester.enterText(find.byType(TextField), 'distance');
+      await settle(tester);
+
+      expect(find.text('Trail Past Breakeven'), findsOneWidget);
+      disposeContainer();
+    });
+
     testWidgets('hides sections with no match', (tester) async {
       await pump(tester);
 

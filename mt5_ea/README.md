@@ -322,8 +322,12 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   (pips, clamped to `[0.1, 1000]`) is optional; omitted, the EA keeps its current step size
   (`InpGlobalBETrailStepPips`, or whatever a prior call last set). `coverage` (`"ALL"` |
   `"HALF"`) is optional the same way (seeded from `InpGlobalBETrailCoverage`); an unrecognised
-  value is logged and ignored. Session-only, same as `SET_GLOBAL_BREAKEVEN`: resets to
-  `InpGlobalBETrailEnabledDefault`/`InpGlobalBETrailCoverage` on EA restart.
+  value is logged and ignored. The trail's distance is not on this command -- it is kept as is;
+  only `SET_EA_CONFIG`'s `globalBreakevenTrail` group sets it. This is the app's Dashboard quick
+  toggle; it writes the same state as that group, so since 3.90 it is **persisted** like it: the
+  EA saves the EA_CONFIG snapshot after it and answers with an `EA_CONFIG` (no `requestId`). That
+  way a restart can never restore an older value Settings saved over the trader's latest toggle.
+  (Unlike `SET_GLOBAL_BREAKEVEN`, which stays session-only.)
 - `DEPLOY_STRATEGY_X` — matches `deployStrategyX.schema.ts` (`deployId`, `symbol`, `direction`,
   `rangeStart`, `rangeEnd`, `gridLevels`, `outerSL`, `totalRiskPercent`, plus optional `tp1`/`tp2`/
   `tp3`). Handled by `StrategyXGrid.mqh` (see below); `outerSL` is required, same "no SL, no order"
@@ -1076,7 +1080,16 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   symbol+direction group (by open time, ticket as tiebreak) and leaves the newer ones parked at
   their breakeven stop with room to run. Oldest-first keeps the trailed set stable between
   sweeps; switching back to `ALL` starts trailing the rest from the next sweep, and switching
-  to `HALF` never loosens a stop that was already tightened.
+  to `HALF` never loosens a stop that was already tightened. **Distance**
+  (`InpGlobalBETrailDistancePips`/`distancePips`, default `0`): extra pips between the current
+  price and the trailed stop, on top of the fee-inclusive offset -- added in
+  `ComputeFeeInclusiveTrailStop` only, so the breakeven lock itself stays exactly fee-inclusive.
+  `0` is the original stop, hugging price. With a step `S` and distance `D`, a buy's stop is
+  first moved off its breakeven `B` once `bid >= B + offset + D + S`, and lands `offset + D`
+  behind price. A move still has to beat the current stop by a full step, so raising the
+  distance only delays the next move; it never pulls back a stop that already moved closer.
+  All four settings are tunable from the app (Settings -> EA Tuning, `SET_EA_CONFIG`'s
+  `globalBreakevenTrail` group -- see below) and persisted.
 - **Strategy X Grid** (`StrategyXGrid.mqh`, `#include`d into `BridgeEA.mq5`): `DEPLOY_STRATEGY_X`
   splits `[rangeStart, rangeEnd]` into `gridLevels` evenly spaced legs, all on the side given by
   the required `direction` field (every leg `BUY`, or every leg `SELL` -- never mixed), and
@@ -1610,10 +1623,11 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   and after every accepted write, echoing the write's `requestId` -- the app settles a change on that
   confirmation, never optimistically.
 
-  `SET_EA_CONFIG` carries seven sibling groups: `rescue` (above), `killSwitch`
-  (`maxDrawdownPercent`, `preferHedgeOnTrip`), `gridBreakeven`, `basketScope`, `globalBreakeven`
-  (all below), `manualRiskGuard` (see [Manual Risk Guard](#manual-risk-guard)) and `manualTpGuard`
-  (see [Manual TP Guard](#manual-tp-guard)). A write may target any one of them alone.
+  `SET_EA_CONFIG` carries eight sibling groups: `rescue` (above), `killSwitch`
+  (`maxDrawdownPercent`, `preferHedgeOnTrip`), `gridBreakeven`, `basketScope`, `globalBreakeven`,
+  `globalBreakevenTrail` (all below), `manualRiskGuard` (see [Manual Risk Guard](#manual-risk-guard))
+  and `manualTpGuard` (see [Manual TP Guard](#manual-tp-guard)). A write may target any one of them
+  alone.
 - **Basket Command Scope** (`basketScope` on `SET_EA_CONFIG`, `IsCommandableMagic` in
   `BridgeEA.mq5`) -- which positions a basket **command** may write to.
 
@@ -1682,6 +1696,31 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   carries it as `breakevenThresholdMoney` for the same reason. A write re-arms the lock, since the
   latch was decided against the old number. Must be `> 0`: a threshold of 0 would arm the sweep
   permanently, including on a basket sitting at a loss.
+- **Trail Past Breakeven** (`globalBreakevenTrail` on `SET_EA_CONFIG`, `GlobalBreakevenManager`'s
+  trail -- see **Global Basket Breakeven Trail** under [Trading model](#trading-model) for the
+  mechanics) -- the app's Settings -> EA Tuning card for the trail.
+
+  | field | input | default | clamped to |
+  |---|---|---|---|
+  | `enabled` | `InpGlobalBETrailEnabledDefault` | `false` | -- |
+  | `stepPips` | `InpGlobalBETrailStepPips` | `5` | `[0.1, 1000]` |
+  | `distancePips` | `InpGlobalBETrailDistancePips` | `0` | `[0, 10000]` |
+  | `coverage` | `InpGlobalBETrailCoverage` | `"ALL"` | `"ALL"` / `"HALF"` |
+
+  Unlike `globalBreakeven`, the switch lives here too: the Dashboard's quick toggle
+  (`SET_GLOBAL_BREAKEVEN_TRAIL`) writes the same state through the same `GlobalBETrailApply`, and
+  both paths persist and answer with `EA_CONFIG`, so neither can leave a stale value in the
+  snapshot for a restart to bring back. All four apply live from the next sweep and can only ever
+  tighten the stop of a leg the breakeven lock already reached -- nothing here opens, closes or
+  loosens anything -- and none of them does anything while Global Basket Breakeven itself is off
+  (that switch stays on `SET_GLOBAL_BREAKEVEN`, session-only). An unknown `coverage` is refused
+  with a note and the rest of the group still applies.
+
+  Two consequences of persisting the trail but not the base lock's switch: after a restart a
+  restored "trail on" waits, inert, until Global Basket Breakeven is switched on again (or
+  `InpGlobalBEEnabledDefault` is `true`); and a Dashboard trail toggle that differs from the
+  Inputs is an override like any other, so it counts towards the "restored N override(s)"
+  warning and chart banner on the next start.
 - **Grid Breakeven Lock** (`gridBreakeven` on `SET_EA_CONFIG`, `GridBreakevenUpdate` in
   `StrategyXGrid.mqh`) -- moves a **grid leg's** stop to **that leg's own** fee-inclusive breakeven
   (`ComputeFeeInclusiveBreakeven`: entry + spread + commission + swap + `InpFIBL_BufferPips`) once

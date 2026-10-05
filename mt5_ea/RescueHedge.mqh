@@ -2205,6 +2205,25 @@ void SendEaConfig(const string requestId, const string notes)
       DoubleToString(g_globalBEThresholdMoneySeed, 2),
       globalBESettable, globalBEBounds);
 
+   // Trail Past Breakeven (GlobalBreakevenManager's trail). `effective` reads
+   // g_globalBE -- what the sweep actually uses, the same source BASKET_STATUS
+   // reports -- and `seed` the Inputs-clamped copies. `enabled` and `coverage`
+   // are settable without a bounds entry, like every other non-number here.
+   string globalBETrailBounds = StringFormat(
+      "{\"stepPips\":{\"min\":%s,\"max\":%s},\"distancePips\":{\"min\":%s,\"max\":%s}}",
+      DoubleToString(kGlobalBETrailMinStepPips, 2), DoubleToString(kGlobalBETrailMaxStepPips, 2),
+      DoubleToString(kGlobalBETrailMinDistancePips, 2), DoubleToString(kGlobalBETrailMaxDistancePips, 2));
+   string globalBETrailSettable = "[\"enabled\",\"stepPips\",\"distancePips\",\"coverage\"]";
+   string globalBETrailJson = StringFormat(
+      "{\"effective\":{\"enabled\":%s,\"stepPips\":%s,\"distancePips\":%s,\"coverage\":\"%s\"},"
+      "\"seed\":{\"enabled\":%s,\"stepPips\":%s,\"distancePips\":%s,\"coverage\":\"%s\"},"
+      "\"settable\":%s,\"bounds\":%s}",
+      g_globalBE.IsTrailEnabled() ? "true" : "false", DoubleToString(g_globalBE.TrailStepPips(), 2),
+      DoubleToString(g_globalBE.TrailDistancePips(), 2), BETrailCoverageName(g_globalBE.TrailCoverage()),
+      g_globalBETrailEnabledSeed ? "true" : "false", DoubleToString(g_globalBETrailStepPipsSeed, 2),
+      DoubleToString(g_globalBETrailDistancePipsSeed, 2), BETrailCoverageName(g_globalBETrailCoverageSeed),
+      globalBETrailSettable, globalBETrailBounds);
+
    // Manual Risk Guard (ManualRiskGuard.mqh). `enabled` is settable without a
    // bounds entry, same as every other bool here.
    string manualRiskBounds = StringFormat(
@@ -2259,6 +2278,7 @@ void SendEaConfig(const string requestId, const string notes)
       "\"gridBreakeven\":%s,"
       "\"basketScope\":%s,"
       "\"globalBreakeven\":%s,"
+      "\"globalBreakevenTrail\":%s,"
       "\"manualRiskGuard\":%s,"
       "\"manualTpGuard\":%s,"
       "\"symbolBreakevenDefaults\":%s,"
@@ -2268,6 +2288,7 @@ void SendEaConfig(const string requestId, const string notes)
       gridBreakevenJson,
       basketScopeJson,
       globalBreakevenJson,
+      globalBETrailJson,
       manualRiskJson,
       manualTpJson,
       symbolBEDefaultsJson,
@@ -2301,9 +2322,14 @@ void HandleSetEaConfig(const string &payloadJson)
    bool haveManualRisk = JsonExtractObject(payloadJson, "manualRiskGuard", manualRiskJson);
    string manualTpJson = "";
    bool haveManualTp = JsonExtractObject(payloadJson, "manualTpGuard", manualTpJson);
-   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven && !haveManualRisk && !haveManualTp)
+   // The key search matches the full quoted name, so "globalBreakeven" above
+   // never picks up this group and this never picks up that one.
+   string globalBETrailJson = "";
+   bool haveGlobalBETrail = JsonExtractObject(payloadJson, "globalBreakevenTrail", globalBETrailJson);
+   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven && !haveManualRisk && !haveManualTp
+      && !haveGlobalBETrail)
    {
-      LogError("BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch, gridBreakeven, basketScope, globalBreakeven, manualRiskGuard or manualTpGuard object: " + payloadJson);
+      LogError("BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch, gridBreakeven, basketScope, globalBreakeven, manualRiskGuard, manualTpGuard or globalBreakevenTrail object: " + payloadJson);
       return;
    }
 
@@ -2495,6 +2521,14 @@ void HandleSetEaConfig(const string &payloadJson)
                   g_manualTpEnabled ? "true" : "false", ManualTpModeName(g_manualTpMode), g_manualTpPips, g_manualTpMoney));
    }
 
+   // globalBreakevenTrail (Trail Past Breakeven): only ever TIGHTENS the stop
+   // of a leg the breakeven lock already reached, from the next sweep on --
+   // never opens or closes anything, never loosens a stop -- so all four apply
+   // live. Parsed by BridgeEA.mq5's GlobalBETrailApplyConfigGroup, beside the
+   // trail's other helpers and the enum it parses into.
+   if(haveGlobalBETrail)
+      GlobalBETrailApplyConfigGroup(globalBETrailJson, notes);
+
    if(!haveRescue)
    {
       if(!IsTesterMode())
@@ -2633,7 +2667,9 @@ void HandleSetEaConfig(const string &payloadJson)
 //| ownership boundary StrategyXGrid.mqh's GridStateFilename() uses,   |
 //| so multiple terminals/EAs on one machine never clobber each        |
 //| other's snapshot. PersistEaConfigState() writes it after every     |
-//| accepted SET_EA_CONFIG (both call sites above); RestoreEaConfigState|
+//| accepted SET_EA_CONFIG (both call sites above) and after           |
+//| SET_GLOBAL_BREAKEVEN_TRAIL (BridgeEA.mq5), which writes the        |
+//| globalBreakevenTrail group's state; RestoreEaConfigState           |
 //| reads it back once in OnInit. See this file's header comment for   |
 //| the Inputs-dialog-honesty tradeoff this trades into, and how the   |
 //| diff-and-warn below answers it.                                    |
@@ -2660,7 +2696,8 @@ string BuildEaConfigStateJson()
       "\"basketScope\":{\"includeManual\":%s,\"includeForeign\":%s},"
       "\"globalBreakeven\":{\"thresholdMoney\":%s},"
       "\"manualRiskGuard\":{\"enabled\":%s,\"riskPercent\":%s},"
-      "\"manualTpGuard\":{\"enabled\":%s,\"mode\":\"%s\",\"pips\":%s,\"money\":%s}}",
+      "\"manualTpGuard\":{\"enabled\":%s,\"mode\":\"%s\",\"pips\":%s,\"money\":%s},"
+      "\"globalBreakevenTrail\":{\"enabled\":%s,\"stepPips\":%s,\"distancePips\":%s,\"coverage\":\"%s\"}}",
       kEaConfigStateSchemaVersion,
       g_rescueMaxConcurrent, DoubleToString(g_rescueDefaultHedgeRatio, 8),
       DoubleToString(g_rescueDefaultHedgeSlDistance, 8),
@@ -2675,11 +2712,15 @@ string BuildEaConfigStateJson()
       DoubleToString(g_globalBEThresholdMoney, 8),
       g_manualRiskEnabled ? "true" : "false", DoubleToString(g_manualRiskPercent, 8),
       g_manualTpEnabled ? "true" : "false", ManualTpModeName(g_manualTpMode),
-      DoubleToString(g_manualTpPips, 8), DoubleToString(g_manualTpMoney, 8));
+      DoubleToString(g_manualTpPips, 8), DoubleToString(g_manualTpMoney, 8),
+      g_globalBE.IsTrailEnabled() ? "true" : "false", DoubleToString(g_globalBE.TrailStepPips(), 8),
+      DoubleToString(g_globalBE.TrailDistancePips(), 8), BETrailCoverageName(g_globalBE.TrailCoverage()));
 }
 
-// Called after every accepted SET_EA_CONFIG, so the file on disk always
-// matches whatever EA_CONFIG last confirmed to the app.
+// Called after every accepted SET_EA_CONFIG -- and after
+// SET_GLOBAL_BREAKEVEN_TRAIL, the Dashboard's write of the
+// globalBreakevenTrail group's state -- so the file on disk always matches
+// whatever EA_CONFIG last confirmed to the app.
 void PersistEaConfigState()
 {
    string filename = EaConfigStateFilename();
@@ -2723,11 +2764,11 @@ void EaConfigNoteDiffB(string &diffs, int &count, string label, bool effective, 
 //+------------------------------------------------------------------+
 //| Called once from OnInit, AFTER RescueInitConfig()/                |
 //| GridBreakevenInitConfig() and the killSwitch/basketScope/          |
-//| globalBreakeven seeding in BridgeEA.mq5 have all run -- so every   |
-//| g_*Seed already holds the Inputs-clamped value this compares       |
+//| globalBreakeven/trail seeding in BridgeEA.mq5 have all run -- so   |
+//| every g_*Seed already holds the Inputs-clamped value this compares |
 //| against, and BEFORE g_globalBE.Init() reads g_globalBEThresholdMoney|
-//| so a restored threshold takes effect immediately rather than on    |
-//| the next SET_EA_CONFIG.                                            |
+//| and the g_globalBETrail* globals, so a restored threshold or trail |
+//| setting takes effect immediately rather than on the next write.    |
 //|                                                                    |
 //| Applies the SAME clamps HandleSetEaConfig uses for every field,    |
 //| because a snapshot written by an older, less strict build (or      |
@@ -2760,7 +2801,10 @@ void RestoreEaConfigState()
    bool haveManualRisk = JsonExtractObject(json, "manualRiskGuard", manualRiskJson);
    string manualTpJson = "";
    bool haveManualTp = JsonExtractObject(json, "manualTpGuard", manualTpJson);
-   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven && !haveManualRisk && !haveManualTp)
+   string globalBETrailJson = "";
+   bool haveGlobalBETrail = JsonExtractObject(json, "globalBreakevenTrail", globalBETrailJson);
+   if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven && !haveManualRisk && !haveManualTp
+      && !haveGlobalBETrail)
    {
       LogWarn(StringFormat("BridgeEA: WARNING - EA_CONFIG snapshot %s has no readable group; running with Inputs-seeded defaults", filename));
       return;
@@ -2880,6 +2924,12 @@ void RestoreEaConfigState()
          g_manualTpMoney = ManualTpClampMoney(v);
    }
 
+   // Trail Past Breakeven: into the globals g_globalBE.Init reads straight
+   // after this returns, so a restored trail is live from the first sweep
+   // (BridgeEA.mq5's GlobalBETrailRestoreGroup, same clamps as a live write).
+   if(haveGlobalBETrail)
+      GlobalBETrailRestoreGroup(globalBETrailJson);
+
    // Diff every restored field against the Inputs-clamped seed and say so
    // loudly wherever they disagree -- see this file's header comment.
    string diffs = "";
@@ -2909,6 +2959,10 @@ void RestoreEaConfigState()
    EaConfigNoteDiffI(diffs, overrideCount, "manualTpGuard.mode", (int)g_manualTpMode, (int)g_manualTpModeSeed);
    EaConfigNoteDiffD(diffs, overrideCount, "manualTpGuard.pips", g_manualTpPips, g_manualTpPipsSeed);
    EaConfigNoteDiffD(diffs, overrideCount, "manualTpGuard.money", g_manualTpMoney, g_manualTpMoneySeed);
+   EaConfigNoteDiffB(diffs, overrideCount, "globalBreakevenTrail.enabled", g_globalBETrailEnabled, g_globalBETrailEnabledSeed);
+   EaConfigNoteDiffD(diffs, overrideCount, "globalBreakevenTrail.stepPips", g_globalBETrailStepPips, g_globalBETrailStepPipsSeed);
+   EaConfigNoteDiffD(diffs, overrideCount, "globalBreakevenTrail.distancePips", g_globalBETrailDistancePips, g_globalBETrailDistancePipsSeed);
+   EaConfigNoteDiffI(diffs, overrideCount, "globalBreakevenTrail.coverage", (int)g_globalBETrailCoverage, (int)g_globalBETrailCoverageSeed);
 
    if(overrideCount > 0)
    {

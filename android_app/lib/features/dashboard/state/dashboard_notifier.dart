@@ -298,7 +298,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// Arms/disarms the fee-inclusive trailing stop layered on top of Global
   /// Basket Breakeven. Same optimistic-update-then-reconcile pattern as
   /// [setGlobalBreakeven]: has no visible effect until the base lock is also
-  /// on and has actually locked a leg.
+  /// on and has actually locked a leg. An EA from 3.90 also persists it and
+  /// answers with an EA_CONFIG, which reconciles it even while nothing is
+  /// open; every other trail setting is the Settings card's (SET_EA_CONFIG).
   void setGlobalBreakevenTrail(bool enabled, {double? stepPips}) {
     final accountId = state.selectedAccountId;
     final sent = _webSocketService.sendSetGlobalBreakevenTrail(
@@ -1672,7 +1674,37 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // the EA last said it was running rather than what we asked for.
         final config = EaConfigPayload.fromJson(payload);
         if (config != null) {
-          _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(eaConfig: config));
+          final configAccountId = _resolveAccountId(accountId);
+          // Trail Past Breakeven's switch and coverage also live in this
+          // frame, and it is the only confirmation the Dashboard's trail row
+          // gets while nothing is open: BASKET_STATUS goes quiet then. So a
+          // change from Settings, or a Dashboard toggle the EA answered, shows
+          // on the Dashboard straight away.
+          final trail = config.globalBreakevenTrailEffective;
+          _updateAccount(
+            configAccountId,
+            (s) => s.copyWith(
+              eaConfig: config,
+              globalBreakevenTrailEnabled: trail?.enabled,
+              globalBreakevenTrailCoverage: trail?.coverage,
+            ),
+          );
+          // That EA has spoken about the trail, so its trail state is
+          // confirmed rather than assumed: a later, unrelated
+          // TERMINAL_NOT_CONNECTED must not roll it back. Only the trail
+          // fields are replaced -- this frame says nothing about Auto-Strategy
+          // or the base lock, whose optimistic values may still need undoing
+          // -- and only for the account that answered.
+          final revert = _automationRevert;
+          if (trail != null && revert != null && revert.accountId == configAccountId) {
+            _automationRevert = (
+              accountId: revert.accountId,
+              autoStrategyActive: revert.autoStrategyActive,
+              globalBreakevenEnabled: revert.globalBreakevenEnabled,
+              globalBreakevenTrailEnabled: trail.enabled,
+              globalBreakevenTrailCoverage: trail.coverage,
+            );
+          }
         }
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.rescueRejected:
         // Surfaced rather than swallowed: the app's own hedging gate can

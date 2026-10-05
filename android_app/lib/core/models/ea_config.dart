@@ -9,6 +9,8 @@
 /// rather than throw -- the section still has something honest to show.
 library;
 
+import 'set_global_breakeven_trail.dart';
+
 /// The inclusive bound the EA re-clamps one field against.
 ///
 /// Carried on the wire rather than hardcoded app-side so validation tracks
@@ -302,6 +304,67 @@ class EaGlobalBreakevenConfigValues {
   }
 }
 
+/// Mirrors the `globalBreakevenTrail` group of an EA_CONFIG broadcast: Trail
+/// Past Breakeven, the trailing stop layered on top of Global Basket
+/// Breakeven's lock.
+///
+/// Unlike [EaGlobalBreakevenConfigValues], the on/off switch IS here: the
+/// trail's switch is persisted with the rest of the group, and the Dashboard's
+/// quick toggle (SET_GLOBAL_BREAKEVEN_TRAIL) writes the same EA state.
+class EaGlobalBreakevenTrailConfigValues {
+  const EaGlobalBreakevenTrailConfigValues({
+    required this.enabled,
+    required this.stepPips,
+    required this.distancePips,
+    required this.coverage,
+  });
+
+  final bool enabled;
+
+  /// Minimum stop improvement, in pips, before the trail moves a stop again.
+  final double stepPips;
+
+  /// Extra pips between price and the trailed stop, on top of the
+  /// fee-inclusive offset. 0 is the original trail, hugging price.
+  final double distancePips;
+
+  final BreakevenTrailCoverage coverage;
+
+  static EaGlobalBreakevenTrailConfigValues? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final enabled = json['enabled'];
+    final stepPips = (json['stepPips'] as num?)?.toDouble();
+    final distancePips = (json['distancePips'] as num?)?.toDouble();
+    final wireCoverage = json['coverage'];
+    // Exact match only. BreakevenTrailCoverage.fromWire reads anything
+    // unknown as "all" because that is what an EA without the field does --
+    // but this group always names its coverage, so an unknown one means
+    // something is wrong, not "all".
+    BreakevenTrailCoverage? coverage;
+    for (final c in BreakevenTrailCoverage.values) {
+      if (c.wireValue == wireCoverage) coverage = c;
+    }
+    // All four are needed, same reasoning as the guards: a switch without the
+    // step it trails by, or a step without knowing whether it is in force, is
+    // a confident half-truth. A step is never 0 (the EA floors it at 0.1); a
+    // distance of 0 is real. Missing or malformed means "not reported".
+    if (enabled is! bool ||
+        stepPips == null ||
+        stepPips <= 0 ||
+        distancePips == null ||
+        distancePips < 0 ||
+        coverage == null) {
+      return null;
+    }
+    return EaGlobalBreakevenTrailConfigValues(
+      enabled: enabled,
+      stepPips: stepPips,
+      distancePips: distancePips,
+      coverage: coverage,
+    );
+  }
+}
+
 /// Mirrors the `manualRiskGuard` group of an EA_CONFIG broadcast: automatic
 /// SL on positions opened by hand (mt5_ea/ManualRiskGuard.mqh).
 class EaManualRiskGuardConfigValues {
@@ -457,6 +520,10 @@ class EaConfigPayload {
     this.globalBreakevenSeed,
     this.globalBreakevenSettable = const [],
     this.globalBreakevenBounds = const {},
+    this.globalBreakevenTrailEffective,
+    this.globalBreakevenTrailSeed,
+    this.globalBreakevenTrailSettable = const [],
+    this.globalBreakevenTrailBounds = const {},
     this.manualRiskGuardEffective,
     this.manualRiskGuardSeed,
     this.manualRiskGuardSettable = const [],
@@ -525,6 +592,16 @@ class EaConfigPayload {
   final Map<String, EaConfigBound> globalBreakevenBounds;
 
   bool isGlobalBreakevenSettable(String key) => globalBreakevenSettable.contains(key);
+
+  /// Trail Past Breakeven's runtime state. Null on an EA build older than
+  /// 3.90 -- the Settings card then says the EA needs updating, while the
+  /// Dashboard's quick toggle keeps working through SET_GLOBAL_BREAKEVEN_TRAIL.
+  final EaGlobalBreakevenTrailConfigValues? globalBreakevenTrailEffective;
+  final EaGlobalBreakevenTrailConfigValues? globalBreakevenTrailSeed;
+  final List<String> globalBreakevenTrailSettable;
+  final Map<String, EaConfigBound> globalBreakevenTrailBounds;
+
+  bool isGlobalBreakevenTrailSettable(String key) => globalBreakevenTrailSettable.contains(key);
 
   /// Manual Risk Guard's runtime state. Null on an EA build that predates the
   /// feature -- the Settings card then says the EA needs updating rather than
@@ -668,6 +745,27 @@ class EaConfigPayload {
       }
     }
 
+    final globalBreakevenTrail = json['globalBreakevenTrail'];
+    EaGlobalBreakevenTrailConfigValues? globalBreakevenTrailEffective;
+    EaGlobalBreakevenTrailConfigValues? globalBreakevenTrailSeed;
+    var globalBreakevenTrailSettable = const <String>[];
+    var globalBreakevenTrailBounds = const <String, EaConfigBound>{};
+    if (globalBreakevenTrail is Map) {
+      globalBreakevenTrailEffective = EaGlobalBreakevenTrailConfigValues.fromJson(globalBreakevenTrail['effective']);
+      globalBreakevenTrailSeed = EaGlobalBreakevenTrailConfigValues.fromJson(globalBreakevenTrail['seed']);
+      globalBreakevenTrailSettable =
+          (globalBreakevenTrail['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+      final rawGlobalBreakevenTrailBounds = globalBreakevenTrail['bounds'];
+      if (rawGlobalBreakevenTrailBounds is Map) {
+        final parsed = <String, EaConfigBound>{};
+        rawGlobalBreakevenTrailBounds.forEach((key, value) {
+          final bound = EaConfigBound.fromJson(value);
+          if (bound != null) parsed[key.toString()] = bound;
+        });
+        globalBreakevenTrailBounds = parsed;
+      }
+    }
+
     final manualRiskGuard = json['manualRiskGuard'];
     EaManualRiskGuardConfigValues? manualRiskGuardEffective;
     EaManualRiskGuardConfigValues? manualRiskGuardSeed;
@@ -744,6 +842,10 @@ class EaConfigPayload {
       globalBreakevenSeed: globalBreakevenSeed,
       globalBreakevenSettable: globalBreakevenSettable,
       globalBreakevenBounds: globalBreakevenBounds,
+      globalBreakevenTrailEffective: globalBreakevenTrailEffective,
+      globalBreakevenTrailSeed: globalBreakevenTrailSeed,
+      globalBreakevenTrailSettable: globalBreakevenTrailSettable,
+      globalBreakevenTrailBounds: globalBreakevenTrailBounds,
       manualRiskGuardEffective: manualRiskGuardEffective,
       manualRiskGuardSeed: manualRiskGuardSeed,
       manualRiskGuardSettable: manualRiskGuardSettable,

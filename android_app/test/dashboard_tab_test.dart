@@ -193,6 +193,35 @@ class _FakeWebSocketService extends WebSocketService {
     );
   }
 
+  /// An EA_CONFIG frame, optionally carrying the `globalBreakevenTrail` group
+  /// (EA 3.90+). `rescue` is required or the app drops the whole frame.
+  void emitEaConfig({Map<String, Object?>? trail, String accountId = 'acct-1'}) {
+    const rescue = {
+      'maxConcurrent': 3,
+      'defaultHedgeRatio': 1.0,
+      'defaultHedgeSlDistance': 15.0,
+      'defaultHarvest': 25.0,
+      'rehedgeUsd': 7.5,
+      'maxCyclesCeiling': 10,
+      'maxHedgesCeiling': 12,
+      'maxLossMoney': 50.0,
+    };
+    _msgs.add(
+      BridgeBroadcastMessage(
+        type: MessageType.eaConfig,
+        payload: {
+          'rescue': {'effective': rescue, 'seed': rescue, 'settable': <String>[], 'bounds': {}},
+          if (trail != null) 'globalBreakevenTrail': trail,
+          'activeRescues': 0,
+          'persisted': true,
+          'timestamp': 1735689600000,
+        },
+        accountId: accountId,
+        timestamp: 1735689600000,
+      ),
+    );
+  }
+
   /// The bridge's answer when a command passed every guard but reached no
   /// MT5 terminal (`wsServer.ts`'s TERMINAL_NOT_CONNECTED).
   void emitTerminalNotConnected() {
@@ -212,6 +241,23 @@ class _FakeWebSocketService extends WebSocketService {
     await _latency.close();
   }
 }
+
+/// EA_CONFIG's `globalBreakevenTrail` group, as RescueHedge.mqh emits it.
+Map<String, Object?> _trailGroup({
+  bool enabled = true,
+  double step = 5,
+  double distance = 0,
+  String coverage = 'ALL',
+}) =>
+    {
+      'effective': {'enabled': enabled, 'stepPips': step, 'distancePips': distance, 'coverage': coverage},
+      'seed': {'enabled': false, 'stepPips': 5, 'distancePips': 0, 'coverage': 'ALL'},
+      'settable': ['enabled', 'stepPips', 'distancePips', 'coverage'],
+      'bounds': {
+        'stepPips': {'min': 0.1, 'max': 1000},
+        'distancePips': {'min': 0, 'max': 10000},
+      },
+    };
 
 Map<String, Object?> _position({required int ticket, required String symbol, bool isManaged = true}) => {
       'ticket': ticket,
@@ -726,6 +772,105 @@ void main() {
         });
         await tester.pumpAndSettle();
         expect(selector(tester).selected, {BreakevenTrailCoverage.all});
+      });
+    });
+
+    // From EA 3.90 the trail is also written from Settings (SET_EA_CONFIG),
+    // and EA_CONFIG is the one frame that still arrives while nothing is open
+    // -- BASKET_STATUS goes quiet then. The Dashboard row must follow it, or
+    // its All/Half tap would re-send a stale on/off that the EA now saves.
+    group('trail state from EA_CONFIG', () {
+      Switch trailSwitch(WidgetTester tester) => tester.widgetList<Switch>(find.byType(Switch)).toList()[1];
+      SegmentedButton<BreakevenTrailCoverage> selector(WidgetTester tester) =>
+          tester.widget<SegmentedButton<BreakevenTrailCoverage>>(find.byKey(const Key('breakevenTrailCoverage')));
+
+      testWidgets('a Settings change shows on the Dashboard without a BASKET_STATUS', (tester) async {
+        await pump(tester);
+        fake.emitConnected();
+        fake.emitAccountInfo(accountId: 'acct-1');
+        fake.emitBasket(extra: {'breakevenEnabled': true});
+        await tester.pumpAndSettle();
+        expect(trailSwitch(tester).value, isFalse);
+
+        fake.emitEaConfig(trail: _trailGroup(enabled: true, coverage: 'HALF'));
+        await tester.pumpAndSettle();
+
+        expect(trailSwitch(tester).value, isTrue);
+        expect(selector(tester).selected, {BreakevenTrailCoverage.half});
+        // ...so an All/Half tap now re-sends the trail's REAL on/off.
+        await tester.tap(find.text('All legs'));
+        await tester.pumpAndSettle();
+        expect(fake.trailPayloads.single, {'enabled': true, 'coverage': 'ALL'});
+      });
+
+      testWidgets('a frame from an older EA, without the group, leaves the trail alone', (tester) async {
+        await pump(tester);
+        fake.emitConnected();
+        fake.emitAccountInfo(accountId: 'acct-1');
+        fake.emitBasket(extra: {'breakevenEnabled': true, 'breakevenTrailEnabled': true});
+        await tester.pumpAndSettle();
+
+        fake.emitEaConfig();
+        await tester.pumpAndSettle();
+        expect(trailSwitch(tester).value, isTrue);
+      });
+
+      testWidgets('a trail toggle the EA confirmed survives a later undelivered command', (tester) async {
+        await pump(tester);
+        fake.emitConnected();
+        fake.emitAccountInfo(accountId: 'acct-1');
+        fake.emitBasket(extra: {'breakevenEnabled': true});
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byType(Switch).at(1));
+        await tester.pumpAndSettle();
+        expect(fake.automationCommands, ['SET_GLOBAL_BREAKEVEN_TRAIL']);
+        // The EA (3.90) answers the toggle with an EA_CONFIG: confirmed.
+        fake.emitEaConfig(trail: _trailGroup(enabled: true));
+        await tester.pumpAndSettle();
+
+        fake.emitTerminalNotConnected();
+        await tester.pumpAndSettle();
+        expect(trailSwitch(tester).value, isTrue, reason: 'the EA confirmed and saved it');
+      });
+
+      testWidgets('it says nothing about Auto-Strategy: an undelivered toggle there still rolls back', (tester) async {
+        await pump(tester);
+        fake.emitConnected();
+        fake.emitAccountInfo(accountId: 'acct-1');
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byType(Switch).last);
+        await tester.pumpAndSettle();
+        expect(tester.widgetList<Switch>(find.byType(Switch)).last.value, isTrue);
+
+        // An EA_CONFIG from the same account (another client's Settings
+        // write, say) confirms only the trail.
+        fake.emitEaConfig(trail: _trailGroup(enabled: false));
+        await tester.pumpAndSettle();
+
+        fake.emitTerminalNotConnected();
+        await tester.pumpAndSettle();
+        expect(tester.widgetList<Switch>(find.byType(Switch)).last.value, isFalse);
+      });
+
+      testWidgets('the row names the step and distance the EA reports, and where to change them', (tester) async {
+        await pump(tester);
+        fake.emitConnected();
+        fake.emitAccountInfo(accountId: 'acct-1');
+        // BASKET_STATUS's step is the older source; EA_CONFIG's wins.
+        fake.emitBasket(extra: {'breakevenEnabled': true, 'breakevenTrailEnabled': true, 'breakevenTrailStepPips': 5});
+        fake.emitEaConfig(trail: _trailGroup(step: 7.5, distance: 15));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('every 7.5 pips of further favorable movement'), findsOneWidget);
+        expect(find.textContaining('Kept 15 pips (plus fees) behind price.'), findsOneWidget);
+        expect(find.textContaining('Step and distance: Settings > EA Tuning.'), findsOneWidget);
+
+        // A distance of 0 is the original trail and is not mentioned.
+        fake.emitEaConfig(trail: _trailGroup(step: 7.5));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('behind price'), findsNothing);
       });
     });
   });

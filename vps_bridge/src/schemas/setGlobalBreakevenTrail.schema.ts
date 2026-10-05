@@ -4,9 +4,16 @@
  * leg's SL once that leg has already reached its own fee-inclusive breakeven
  * under the existing threshold-armed lock -- it extends that lock, never
  * bypasses or replaces it. `enabled` here is a SEPARATE, independently
- * toggleable switch from SET_GLOBAL_BREAKEVEN's own `enabled`, and -- like
- * that one -- is session-only (reset to InpGlobalBETrailEnabledDefault on EA
- * restart), not part of SET_EA_CONFIG's persisted snapshot.
+ * toggleable switch from SET_GLOBAL_BREAKEVEN's own `enabled`.
+ *
+ * This is the Dashboard's quick toggle. The same state is also settable
+ * through SET_EA_CONFIG's `globalBreakevenTrail` group (Settings -> EA
+ * Tuning), which additionally carries `distancePips` -- deliberately not
+ * added here, so this command's shape is unchanged for older app builds.
+ * From EA 3.90 the trail is no longer session-only: the EA persists its
+ * state into the EA_CONFIG snapshot after this command as well and answers
+ * with an EA_CONFIG, so a restart restores what the trader last set from
+ * either screen. An older EA still resets it to the Inputs on restart.
  */
 export const setGlobalBreakevenTrailSchema = {
   $id: "SET_GLOBAL_BREAKEVEN_TRAIL",
