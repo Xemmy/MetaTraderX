@@ -1,11 +1,14 @@
+import '../utils/symbol_normalizer.dart';
+
 /// One instrument as the connected MT5 terminal actually carries it.
 ///
 /// [broker] is the exact Market Watch spelling -- the string that must go on
 /// the wire, since MQL5's `SymbolSelect` is literal and case-sensitive.
 /// [canonical] is its broker-independent id, computed bridge-side
-/// (vps_bridge/src/utils/symbolMapper.ts) so the normalization rules exist in
-/// exactly one place rather than being reimplemented here: `XAUUSDm`,
-/// `XAUUSD.a` and `GOLD` all canonicalize to `XAUUSD`.
+/// (vps_bridge/src/utils/symbolMapper.ts): `XAUUSDm`, `XAUUSD.a` and `GOLD`
+/// all canonicalize to `XAUUSD`. The app only needs the same rules to
+/// canonicalize a *typed* symbol (utils/symbol_normalizer.dart, a mirror kept
+/// honest by shared test vectors).
 class BrokerSymbol {
   const BrokerSymbol({required this.broker, required this.canonical});
 
@@ -117,7 +120,13 @@ class SymbolCatalog {
     // Market Watch (`XAUUSD` alongside `XAUUSD.raw`). Same tie-break the
     // bridge uses -- plainest spelling first, then lexicographic -- so both
     // sides land on the same variant.
-    final canonicalMatches = symbols.where((s) => s.canonical.toUpperCase() == upper).toList();
+    // The typed symbol is canonicalized too (US100.cash -> NAS100), exactly as
+    // the bridge does, so the check agrees with where the order will land.
+    final wantedCanonical = normalizeSymbolId(wanted);
+    final canonicalMatches = symbols.where((s) {
+      final c = s.canonical.toUpperCase();
+      return c == upper || (wantedCanonical.isNotEmpty && c == wantedCanonical);
+    }).toList();
     if (canonicalMatches.isEmpty) return null;
     canonicalMatches.sort((a, b) {
       final byLength = a.broker.length.compareTo(b.broker.length);

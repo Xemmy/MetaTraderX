@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   normalizeSymbolId,
@@ -217,5 +219,14 @@ describe("withResolvedSymbol", () => {
     } finally {
       symbolCatalog.clear("suffixed-broker");
     }
+  });
+});
+
+describe("normalizeSymbolId shared vectors (mirrored by the Flutter app)", () => {
+  const vectors = JSON.parse(
+    readFileSync(join(__dirname, "fixtures", "symbol_normalize_vectors.json"), "utf8"),
+  ) as { input: string; canonical: string }[];
+  it.each(vectors)("$input -> $canonical", ({ input, canonical }) => {
+    expect(normalizeSymbolId(input)).toBe(canonical);
   });
 });

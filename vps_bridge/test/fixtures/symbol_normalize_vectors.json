@@ -1,0 +1,21 @@
+[
+  { "input": "EURUSD", "canonical": "EURUSD" },
+  { "input": "  eurusd  ", "canonical": "EURUSD" },
+  { "input": "XAUUSD.m", "canonical": "XAUUSD" },
+  { "input": "EURUSD_i", "canonical": "EURUSD" },
+  { "input": "EURUSD-ECN", "canonical": "EURUSD" },
+  { "input": "#EURUSD", "canonical": "EURUSD" },
+  { "input": "XAUUSDm", "canonical": "XAUUSD" },
+  { "input": "EURUSDpro", "canonical": "EURUSD" },
+  { "input": "GBPJPYmicro", "canonical": "GBPJPY" },
+  { "input": "NAS100m", "canonical": "NAS100" },
+  { "input": "US30.cash", "canonical": "US30" },
+  { "input": "US100.cash", "canonical": "NAS100" },
+  { "input": "USTEC", "canonical": "NAS100" },
+  { "input": "GOLD", "canonical": "XAUUSD" },
+  { "input": "GOLD.m", "canonical": "XAUUSD" },
+  { "input": "SILVER", "canonical": "XAGUSD" },
+  { "input": "PLATINUM", "canonical": "XPTUSD" },
+  { "input": "GER30", "canonical": "GER40" },
+  { "input": "BTCUSDm", "canonical": "BTCUSD" }
+]
