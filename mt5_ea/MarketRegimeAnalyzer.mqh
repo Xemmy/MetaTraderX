@@ -225,12 +225,20 @@ public:
          return false;
       double atr = atrBuf[0];
 
+      // A symbol just added to Market Watch (SUBSCRIBE_SYMBOLS) can report a
+      // 0 point until the terminal syncs its spec. Dividing by it is MQL5's
+      // critical "zero divide" error, which unloads the whole EA and drops
+      // the bridge connection -- so no reading this pass, retry next one.
+      double pip = PipSize(m_symbol);
+      if(pip <= 0)
+         return false;
+
       int smaBarsNeeded = InpRegimeSmaSlopeBars + 1;
       double smaBuf[];
       ArraySetAsSeries(smaBuf, true);
       if(CopyBuffer(m_smaHandle, 0, 0, smaBarsNeeded, smaBuf) < smaBarsNeeded)
          return false;
-      double signedSlopePips = (smaBuf[0] - smaBuf[smaBarsNeeded - 1]) / PipSize(m_symbol);
+      double signedSlopePips = (smaBuf[0] - smaBuf[smaBarsNeeded - 1]) / pip;
       double smaSlopePips = MathAbs(signedSlopePips);
 
       // HTF confirmation: only ever narrows a TRENDING verdict back toward
@@ -243,7 +251,7 @@ public:
          ArraySetAsSeries(htfBuf, true);
          if(CopyBuffer(m_htfSmaHandle, 0, 0, smaBarsNeeded, htfBuf) >= smaBarsNeeded)
          {
-            double htfSlopePips = MathAbs(htfBuf[0] - htfBuf[smaBarsNeeded - 1]) / PipSize(m_symbol);
+            double htfSlopePips = MathAbs(htfBuf[0] - htfBuf[smaBarsNeeded - 1]) / pip;
             htfConfirms = (htfSlopePips >= InpRegimeSmaSlopeMinPips * 0.5);
          }
       }

@@ -1142,7 +1142,12 @@ void StaggeredQueueUpdate()
       // from Slice #1's price.
       bool   isBuySide     = (g_staggerQueues[i].orderType == ORDER_TYPE_BUY);
       double currentPrice  = isBuySide ? tick.ask : tick.bid;
-      double driftPips     = MathAbs(currentPrice - g_staggerQueues[i].firstSlicePrice) / PipSize(symbolName);
+      // Zero point (spec not synced) would be a critical zero divide that
+      // unloads the EA; hold this slice and re-check on the next pass.
+      double pipSize       = PipSize(symbolName);
+      if(pipSize <= 0)
+         continue;
+      double driftPips     = MathAbs(currentPrice - g_staggerQueues[i].firstSlicePrice) / pipSize;
       if(driftPips > InpStaggerMaxSlippagePips)
       {
          LogWarn(StringFormat("BridgeEA: staggered execution for grid %d level %d (%s) cancelled - price drifted %.1f pips past Slice #1",
