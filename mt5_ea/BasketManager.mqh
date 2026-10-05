@@ -1476,7 +1476,7 @@ void HandleReverseAll(const string &payloadJson)
       long   type        = PositionGetInteger(POSITION_TYPE);
       double volume      = PositionGetDouble(POSITION_VOLUME);
       double openPrice  = PositionGetDouble(POSITION_PRICE_OPEN);
-      double curSL       = PositionGetDouble(POSITION_SL);
+      double curSL       = PositionEffectiveSL(ticket);   // virtual stop included (VirtualSlTp.mqh)
 
       if(curSL <= 0)
       {

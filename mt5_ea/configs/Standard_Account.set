@@ -43,6 +43,12 @@ InpAutoStrategyActiveDefault=false
 ; positions you opened by hand in the terminal.
 InpManageManualPositions=false
 
+; === Virtual SL/TP ===
+; Off, same as the compiled default: SL/TP stay on the broker's server (and so
+; survive a terminal/VPS outage). The FTMO preset turns this on to keep levels
+; off the chart and reduce modify traffic -- see FTMO_Challenge.md.
+InpVirtualSlTpEnabled=false
+
 ; === Basket & Execution Control ===
 ; Left at the shipped defaults (all off at startup) -- arm Basket Target /
 ; Basket Equity Trail / Time Exit from the app per position/session as you

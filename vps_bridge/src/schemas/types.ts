@@ -743,6 +743,15 @@ export interface BasketStatusPayload {
    * equivalent to "ALL".
    */
   breakevenTrailCoverage?: BreakevenTrailCoverage;
+  /**
+   * Open positions. Untyped on the bridge (the app owns the shape); `sl`/`tp`
+   * are the EFFECTIVE stop/take-profit -- the EA's virtual level when one is
+   * held (see `VirtualSlTpConfigValues`), else the broker's -- so every
+   * consumer of these numbers keeps working unchanged. Two optional booleans,
+   * `slVirtual` / `tpVirtual`, say which field is virtual (held by the EA, not
+   * on the chart or at the broker). Absent on an EA build older than the
+   * feature, which reads as false: the level, if any, is the broker's.
+   */
   positions: unknown[];
   /**
    * Working/pending orders this EA owns (see [PendingOrderPayload]).
@@ -1644,6 +1653,26 @@ export interface EaManualTpGuardConfigValues {
 }
 
 /**
+ * Virtual SL/TP's runtime state (mt5_ea/VirtualSlTp.mqh). While `enabled`, the
+ * stop loss / take profit of hand-opened positions and of app-placed tranche
+ * legs is held inside the EA instead of on the broker's server: nothing shows
+ * on the MT5 chart, and every trail / breakeven / guard move is a memory write
+ * rather than a trade-server modify request. The EA closes the position itself
+ * when price reaches the level.
+ *
+ * Only the CREATION of new virtual levels follows `enabled`. A level already
+ * held keeps being enforced after the switch goes off, so turning it off never
+ * strips protection from an open trade.
+ *
+ * The trade-off the app must say plainly: with no broker-side stop, a position
+ * has no stop at all while the MT5 terminal / VPS is down, and a virtual stop
+ * fills at market (slippage can exceed a resting broker stop's in a gap).
+ */
+export interface VirtualSlTpConfigValues {
+  enabled: boolean;
+}
+
+/**
  * The three terms of Symbol Breakeven Auto-Close's trigger buffer
  * (BasketManager.mqh's ComputeSymbolCloseBuffer, which returns
  * `max(flatFloor, spreadCost, pctCost)`).
@@ -1768,6 +1797,17 @@ export interface EaConfigPayload {
     bounds: Record<string, EaConfigBound>;
   };
   /**
+   * Virtual SL/TP (see [VirtualSlTpConfigValues]), same effective/seed shape
+   * and the same "absent = this EA can't do it yet" reading as
+   * `manualTpGuard`. Never carries bounds: the only field is a switch.
+   */
+  virtualSlTp?: {
+    effective: VirtualSlTpConfigValues;
+    seed: VirtualSlTpConfigValues;
+    settable: string[];
+    bounds: Record<string, EaConfigBound>;
+  };
+  /**
    * Symbol Breakeven Auto-Close's buffer terms. Deliberately NOT the
    * effective/seed shape the groups above use: all three are compile/restart
    * inputs with no SET_EA_CONFIG path, so there is no override for a seed to
@@ -1856,6 +1896,9 @@ export interface SetEaConfigPayload {
     mode?: "PIPS" | "MONEY";
     pips?: number;
     money?: number;
+  };
+  virtualSlTp?: {
+    enabled?: boolean;
   };
 }
 

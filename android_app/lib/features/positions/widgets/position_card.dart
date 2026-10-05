@@ -119,6 +119,8 @@ class PositionCard extends StatelessWidget {
           current: position.currentPrice,
           sl: position.sl,
           tp: position.tp,
+          slVirtual: position.slVirtual,
+          tpVirtual: position.tpVirtual,
           volume: position.volume,
           tickValue: symbolInfo?.tickValue,
           tickSize: symbolInfo?.tickSize,
@@ -256,6 +258,8 @@ class _StatStrip extends StatelessWidget {
     required this.current,
     required this.sl,
     required this.tp,
+    this.slVirtual = false,
+    this.tpVirtual = false,
     required this.volume,
     required this.tickValue,
     required this.tickSize,
@@ -270,6 +274,12 @@ class _StatStrip extends StatelessWidget {
   final double? current;
   final double? sl;
   final double? tp;
+
+  /// The level is the EA's own virtual one (mt5_ea/VirtualSlTp.mqh): not on
+  /// the MT5 chart, enforced by the EA while it runs. Said in the label so the
+  /// trader can tell it from a broker-side stop at a glance.
+  final bool slVirtual;
+  final bool tpVirtual;
   final double? volume;
   final double? tickValue;
   final double? tickSize;
@@ -310,14 +320,14 @@ class _StatStrip extends StatelessWidget {
             _Cell(label: 'Now', value: current == null ? null : _price(current!)),
             divider(),
             _Cell(
-              label: 'SL',
+              label: slVirtual ? 'SL · virtual' : 'SL',
               value: sl == null ? null : _price(sl!),
               sub: slUsd == null ? null : '-${formatMoney(slUsd, currency)}',
               subColor: tokens.negative,
             ),
             divider(),
             _Cell(
-              label: 'TP',
+              label: tpVirtual ? 'TP · virtual' : 'TP',
               value: tp == null ? null : _price(tp!),
               sub: tpUsd == null ? null : '+${formatMoney(tpUsd, currency)}',
               subColor: tokens.positive,

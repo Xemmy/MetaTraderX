@@ -110,6 +110,31 @@ app; same reasoning, tightened from the shipped 50.0. Profit Cycle is explicitly
 unattended scalping (`ProfitCycle.mqh`'s own header), so its own worst case needs to stay
 small relative to the daily limit above.
 
+## Virtual SL/TP (`InpVirtualSlTpEnabled=true`)
+
+The one line in this preset that changes *where* stops live. With it on, the SL/TP of hand-opened
+positions and of app-placed (`EXECUTE_ORDER`) legs are held **inside the EA** rather than sent to
+the broker, so nothing is drawn on the MT5 chart and the trail / breakeven / FIBL / Manual Risk and
+TP Guard adjustments stop being trade-server modify requests -- the repeated-modify pattern that
+reads as hyperactive trading. The levels are shown and edited in the app (Positions, with a
+"virtual" marker); the EA compares them with the live quote every 100 ms and closes the position
+itself when one is reached. Grid, Rescue and kill-switch legs are not affected and keep their
+broker-side stops. Full mechanics: `mt5_ea/README.md`, "Virtual SL/TP".
+
+**The trade-off you are accepting:**
+
+- **No broker-side stop.** If the MT5 terminal or the VPS is down, a position has no stop at all;
+  the EA's own equity kill-switch is down with it. Run on a stable VPS and keep the app's
+  connection alert on.
+- **Market-close fills.** A virtual stop is a market order sent when price touches the level, so
+  in a gap or a fast move it can fill worse than a resting broker stop would.
+- **Positions that already have a broker SL/TP** keep it until you edit a level on them.
+- Switching the feature off later does **not** hand open positions' levels back to the broker --
+  levels already held stay enforced by the EA until the position closes.
+
+If you want the broker to hold the stops (for outage protection) set `InpVirtualSlTpEnabled=false`
+here, or turn it off from the app's Settings -> EA Tuning.
+
 ## What this preset deliberately does not touch
 
 Strategy-specific tuning (Strategy X Grid, Z-VWAP, the Multi-Timeframe Structure engine, Market Regime detection) is left

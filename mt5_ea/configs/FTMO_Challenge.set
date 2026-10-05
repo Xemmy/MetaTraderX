@@ -44,6 +44,20 @@ InpKillSwitchIncludesManual=true
 ; you (or an explicit app command) asked for.
 InpAutoStrategyActiveDefault=false
 
+; === Virtual SL/TP ===
+; Keep the SL/TP of hand-opened positions and app-placed orders INSIDE the EA
+; (VirtualSlTp.mqh) instead of on the broker's server: nothing is drawn on the
+; MT5 chart, and the trail / breakeven / guard moves stop being trade-server
+; modify requests -- the "hyperactive trading" footprint. The EA watches the
+; quote and closes the position itself when a level is reached; levels are
+; shown and edited in the app. Grid/rescue/kill-switch legs are unaffected.
+;
+; TRADE-OFF, read before enabling: with no broker-side stop a position has NO
+; stop while this terminal or the VPS is down, and a virtual stop fills at
+; market (a gap can cost more than a resting stop would). Run the terminal on
+; a stable VPS. Levels already held keep being enforced if this is turned off.
+InpVirtualSlTpEnabled=true
+
 ; === Basket Command Scope ===
 ; Lets basket-wide app commands (Close All / NUKE_ALL / global breakeven /
 ; MODIFY_SL_TP's "everything" scope) also reach positions you opened by hand

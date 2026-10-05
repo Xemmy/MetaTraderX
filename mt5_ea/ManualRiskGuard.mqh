@@ -277,7 +277,7 @@ void ManualRiskGuardSweep()
       tickets[n] = ticket;
       groupOf[n] = g;
       openOf[n]  = open;
-      slOf[n]    = PositionGetDouble(POSITION_SL);
+      slOf[n]    = PositionEffectiveSL(ticket);   // the virtual stop when VirtualSlTp.mqh holds one
       volOf[n]   = vol;
       n++;
    }

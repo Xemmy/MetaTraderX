@@ -466,6 +466,40 @@ describe("SET_EA_CONFIG manualTpGuard", () => {
   });
 });
 
+const virtualSlTpOk = (virtualSlTp: Record<string, unknown>) =>
+  validatePayloadForType("SET_EA_CONFIG", { virtualSlTp }).valid;
+
+describe("SET_EA_CONFIG virtualSlTp", () => {
+  it("stands alone with just the switch, either way", () => {
+    expect(virtualSlTpOk({ enabled: true })).toBe(true);
+    expect(virtualSlTpOk({ enabled: false })).toBe(true);
+  });
+
+  it("only takes a real boolean for the switch", () => {
+    expect(virtualSlTpOk({ enabled: "true" })).toBe(false);
+    expect(virtualSlTpOk({ enabled: 1 })).toBe(false);
+    expect(virtualSlTpOk({ enabled: null })).toBe(false);
+  });
+
+  it("rejects an empty object and unknown properties", () => {
+    expect(virtualSlTpOk({})).toBe(false);
+    // No level rides on this message: levels are set by MODIFY_SL_TP / EXECUTE_ORDER.
+    expect(virtualSlTpOk({ enabled: true, sl: 10 })).toBe(false);
+    expect(virtualSlTpOk({ enabled: true, scope: "ALL" })).toBe(false);
+  });
+
+  it("can travel with the manual guards in one envelope", () => {
+    expect(
+      validatePayloadForType("SET_EA_CONFIG", {
+        requestId: "vsl-1",
+        manualRiskGuard: { enabled: true, riskPercent: 1 },
+        manualTpGuard: { enabled: true, mode: "PIPS", pips: 20 },
+        virtualSlTp: { enabled: true },
+      }).valid,
+    ).toBe(true);
+  });
+});
+
 const globalBreakevenTrailOk = (globalBreakevenTrail: Record<string, unknown>) =>
   validatePayloadForType("SET_EA_CONFIG", { globalBreakevenTrail }).valid;
 

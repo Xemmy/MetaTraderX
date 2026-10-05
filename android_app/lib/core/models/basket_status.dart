@@ -21,6 +21,8 @@ class BasketPosition {
     this.isManaged = true,
     this.magic,
     this.rescueSlDistance,
+    this.slVirtual = false,
+    this.tpVirtual = false,
   });
 
   factory BasketPosition.fromJson(Map<String, dynamic> json) {
@@ -54,6 +56,11 @@ class BasketPosition {
       isManaged: json['isManaged'] as bool? ?? true,
       magic: (json['magic'] as num?)?.toInt(),
       rescueSlDistance: (json['rescueSlDistance'] as num?)?.toDouble(),
+      // Absent -> false: an EA build older than Virtual SL/TP only ever
+      // reported the broker's own level, so "not virtual" is the true reading
+      // there, not a guess.
+      slVirtual: json['slVirtual'] == true,
+      tpVirtual: json['tpVirtual'] == true,
     );
   }
 
@@ -71,6 +78,13 @@ class BasketPosition {
   /// Null when unset (MT5 reports an unset stop as price 0).
   final double? sl;
   final double? tp;
+
+  /// True when [sl] / [tp] is the EA's own virtual level (mt5_ea/VirtualSlTp.mqh)
+  /// rather than one the broker holds: not drawn on the MT5 chart, and
+  /// enforced only while the EA is running. [sl] / [tp] still carry the
+  /// effective level either way, so every consumer of them is unchanged.
+  final bool slVirtual;
+  final bool tpVirtual;
 
   /// Position side and lot size. Null when talking to an EA older than
   /// these BASKET_STATUS fields -- the Scale In button (which needs the

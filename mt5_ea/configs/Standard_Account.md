@@ -45,6 +45,11 @@ breakeven. Adjust the threshold to your typical position size, or set the enable
 back to `false` if you'd rather arm it manually per session the same way the FTMO preset
 does.
 
+`InpVirtualSlTpEnabled=false` (shipped default, unlike the FTMO preset's `true`). SL/TP stay on
+the broker's server, so a stop still works if the terminal or VPS goes down. Turn it on from the
+app's Settings -> EA Tuning if you would rather keep levels off the chart -- see "Virtual SL/TP" in
+`mt5_ea/README.md` for the trade-offs.
+
 ## What stays the same as the FTMO preset, and why
 
 `InpKillSwitchPreferHedge=true` -- on trip, freeze via an opposite-side hedge rather than

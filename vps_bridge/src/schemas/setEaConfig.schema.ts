@@ -70,7 +70,7 @@
  * The `rescue` nesting leaves room for a future `envelopes` group without
  * minting a second message type -- `gridBreakeven` below was the first group
  * added that way, then `basketScope`, `globalBreakeven`, `manualRiskGuard`,
- * `manualTpGuard` and `globalBreakevenTrail`.
+ * `manualTpGuard`, `globalBreakevenTrail` and `virtualSlTp`.
  */
 export const setEaConfigSchema = {
   $id: "SET_EA_CONFIG",
@@ -90,6 +90,7 @@ export const setEaConfigSchema = {
     { required: ["manualRiskGuard"] },
     { required: ["manualTpGuard"] },
     { required: ["globalBreakevenTrail"] },
+    { required: ["virtualSlTp"] },
   ],
   properties: {
     /** Echoed back on the answering EA_CONFIG so the app can settle this specific write. */
@@ -287,6 +288,35 @@ export const setEaConfigSchema = {
         pips: { type: "number", minimum: 0.1, maximum: 10000 },
         /** Group profit target in account currency. Re-clamped EA-side to [0.01, 1000000]. */
         money: { type: "number", minimum: 0.01, maximum: 1000000 },
+      },
+    },
+    /**
+     * Virtual SL/TP (mt5_ea/VirtualSlTp.mqh): the stop loss and take profit of
+     * positions opened BY HAND (magic 0) and of app-placed EXECUTE_ORDER legs
+     * are held inside the EA rather than sent to the broker. Nothing shows on
+     * the MT5 chart, trail / breakeven / guard moves stop generating trade-
+     * server modify requests, and the EA closes the position itself the moment
+     * price reaches a level. Grid, Z-VWAP, Profit Cycle, Rescue and kill-switch
+     * hedge legs are out of scope and keep their broker-side stops.
+     *
+     * `enabled` only governs whether NEW virtual levels are created. A level
+     * already held keeps being enforced after it is switched off, so turning
+     * it off can never strip protection from a trade that is open; it does not
+     * move existing virtual levels back to the broker either.
+     *
+     * Costs the app must say out loud when enabling: with no broker-side stop
+     * a position is unprotected while the MT5 terminal or VPS is down, and a
+     * virtual stop fills at market, so a gap can cost more than a resting
+     * broker stop would. Positions that already carry a broker SL/TP are left
+     * exactly as they are until a level on them is edited.
+     */
+    virtualSlTp: {
+      type: "object",
+      additionalProperties: false,
+      minProperties: 1,
+      properties: {
+        /** Master switch for creating virtual levels. False -- the default -- keeps SL/TP broker-side. */
+        enabled: { type: "boolean" },
       },
     },
     /**

@@ -514,6 +514,7 @@ class UnmanagedPositionCard extends StatelessWidget {
                   if (position.magic != null) InfoChip(label: 'Magic ${position.magic}'),
                   if (manualRiskChipLabel(position, manualRiskGroup) case final label?) InfoChip(label: label),
                   if (manualTpChipLabel(position, manualTpGroup) case final label?) InfoChip(label: label),
+                  if (virtualLevelsChipLabel(position) case final label?) InfoChip(label: label),
                   if (accountWipeoutChipLabel(position, netExposure, digits: symbolInfo?.digits) case final label?)
                     InfoChip(label: label),
                 ],
@@ -949,6 +950,17 @@ String? manualTpChipLabel(BasketPosition position, ManualTpGroupStatus? group) {
   if (group.state == ManualTpGroupState.beyondPrice) return 'TP guard: past target';
   if (group.state == ManualTpGroupState.error) return 'TP guard: TP not set';
   return 'TP guard: setting TP';
+}
+
+/// The chip a position shows while the EA holds its SL and/or TP itself
+/// (mt5_ea/VirtualSlTp.mqh) rather than the broker: nothing is on the MT5
+/// chart, and the level is enforced only while the EA is running. Null when
+/// both levels are broker-side (or unset).
+String? virtualLevelsChipLabel(BasketPosition position) {
+  if (position.slVirtual && position.tpVirtual) return 'Virtual SL + TP';
+  if (position.slVirtual) return 'Virtual SL';
+  if (position.tpVirtual) return 'Virtual TP';
+  return null;
 }
 
 /// The "max SL before the whole account is at risk" chip: the price at which

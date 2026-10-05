@@ -21,6 +21,7 @@ import '../widgets/breakeven_trail_section.dart';
 import '../widgets/ea_tuning_section.dart';
 import '../widgets/manual_risk_guard_section.dart';
 import '../widgets/manual_tp_guard_section.dart';
+import '../widgets/virtual_sl_tp_section.dart';
 import '../../onboarding/screens/setup_screen.dart';
 
 /// Settings tab: every option the app exposes, grouped by **which screen it
@@ -175,7 +176,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                           title: 'EA Tuning',
                           subtitle:
                               'Rescue Hedge, kill switch, grid breakeven, basket scope, breakeven trail and manual '
-                              'risk/TP guards, inside the EA itself',
+                              'risk/TP guards and virtual SL/TP, inside the EA itself',
                           // Starts collapsed even though it is the newest
                           // section: it is the only one that writes to a
                           // live EA, so it should be opened deliberately.
@@ -196,6 +197,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                             ManualRiskGuardSection(),
                             Divider(height: 24),
                             ManualTpGuardSection(),
+                            Divider(height: 24),
+                            VirtualSlTpSection(),
                           ],
                         ),
                       if (links.isNotEmpty)
@@ -249,7 +252,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     if ('ea tuning rescue hedge kill switch drawdown grid breakeven stop loss trigger points '
             'basket scope manual hand-opened foreign global breakeven threshold '
             'manual risk guard sl automatic stop loss risk percent balance '
-            'trail past breakeven trailing step distance pips coverage half all legs'
+            'trail past breakeven trailing step distance pips coverage half all legs '
+            'virtual sl tp hidden chart broker take profit'
         .contains(q)) {
       return true;
     }

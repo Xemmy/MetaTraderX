@@ -891,6 +891,62 @@ or TP (`ManualRiskPendingSl` / `ManualTpPendingTp`).
 TP, profit at TP, count of positions keeping your own TP, state `OK` / `PENDING` / `BEYOND_PRICE` /
 `ERROR`). `EA_CONFIG.manualTpGuard` reports `effective` / `seed` / `settable` / `bounds`.
 
+## Virtual SL/TP
+
+`VirtualSlTp.mqh`. Keeps the SL/TP of a position **inside the EA** instead of on the broker's
+server: nothing is drawn on the MT5 chart, and the trail / breakeven / FIBL / Manual Risk and TP
+Guard moves stop being trade-server modify requests (the "hyperactive trading" footprint). The EA
+watches the live quote itself and closes the position when a level is reached. Off by default
+(`InpVirtualSlTpEnabled`); `configs/FTMO_Challenge.set` turns it on. The app's Settings → EA Tuning
+sends `SET_EA_CONFIG`'s `virtualSlTp` group (`enabled`); saved like every other `EA_CONFIG`
+override and reported in `EA_CONFIG.virtualSlTp` (`effective` / `seed`).
+
+**Scope:** positions opened by hand (magic 0) and the A/B/C legs of an app `EXECUTE_ORDER`
+(`IsTrancheMagic`). Grid, Z-VWAP, Profit Cycle, Rescue and kill-switch legs keep their broker-side
+stops -- the rescue and kill-switch hedges exist to be a stop that survives the EA.
+
+**How it fits in.** `ModifySlTpAsync` is the one place a position's SL/TP reaches the broker; it
+asks `VirtualSlTpRoute` first, so every caller (the app's `MODIFY_SL_TP`, both manual guards, FIBL,
+Global Breakeven and its trail, Chandelier on the runner) becomes virtual untouched. The real
+broker write is `BrokerModifySlTpAsync`. Code that *reads* a stop to decide something uses
+`PositionEffectiveSL/TP` (virtual level if held, else the broker's). A new app order goes out with
+no SL/TP; `SendTrancheAsync` registers the levels by the leg's magic and the entry deal binds them
+to the new position (`VirtualSlTpBindFill`, with a timer fallback). `EXECUTE_ORDER` still requires
+a `stopLoss` -- it sizes the lots -- it just is not sent to the broker.
+
+**Enforcement.** `VirtualSlTpCheck` runs from `OnTimer` (100 ms, every symbol) and `OnTick`. A BUY
+is tested on the bid and a SELL on the ask -- the side the close fills on. A hit calls
+`ClosePositionAsync`, re-sent every 2 s while the level is still touched and the position still
+open. A virtual take profit on tranche A still arms FIBL (`VirtualClosedByTp`; the close carries
+no `DEAL_REASON_TP`). No usable quote → nothing is done.
+
+**The switch only gates creating levels.** A level already held keeps being enforced after the
+switch goes off, and a position that holds one keeps routing its edits here, so switching it off
+never strips protection from an open trade. Levels live in terminal GlobalVariables per ticket
+(`MTX_VSL_<login>_<ticket>`, `MTX_VTP_<login>_<ticket>`) and are restored in `OnInit`.
+
+**Existing broker SL/TP:** a position that already carries one keeps it until a level on it is
+edited; that edit holds the new level here and clears the broker's copy so two stops never coexist.
+
+**Costs -- read before relying on it:**
+- With no broker-side stop a position has **no stop at all while the MT5 terminal or the VPS is
+  down**. The equity kill-switch also needs the running EA, so it is no substitute.
+- A virtual stop closes at market: in a gap or a fast move it can fill worse than a resting broker
+  stop would have.
+- The manual guards' broker stops-level checks still apply to the levels they compute (they are
+  conservative for a virtual level, not wrong).
+
+**Reported:** `BASKET_STATUS.positions[].sl` / `.tp` carry the **effective** level, plus optional
+`slVirtual` / `tpVirtual` booleans (present only when true). An EA build older than the feature
+sends neither, which reads as broker-side.
+
+**Demo checklist (no MQL5 compiler in CI -- desk-check plus this):** load `FTMO_Challenge.set` →
+open a trade by hand and confirm the chart shows no SL/TP lines and the app shows the levels with
+the virtual marker → set SL/TP from the app → move price to a level and confirm the EA closes and
+`TRADE_UPDATE CLOSED` reaches the app → restart the EA mid-trade and confirm the levels come back →
+switch the feature off and confirm existing levels still fire → on a tranche order confirm a
+virtual TP1 arms FIBL on B/C.
+
 ## Disconnect Watchdog
 
 Separate from `ConnectBridge`/`TryReconnect`'s own socket-level reconnect loop (which only fires
@@ -1623,11 +1679,11 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   and after every accepted write, echoing the write's `requestId` -- the app settles a change on that
   confirmation, never optimistically.
 
-  `SET_EA_CONFIG` carries eight sibling groups: `rescue` (above), `killSwitch`
+  `SET_EA_CONFIG` carries nine sibling groups: `rescue` (above), `killSwitch`
   (`maxDrawdownPercent`, `preferHedgeOnTrip`), `gridBreakeven`, `basketScope`, `globalBreakeven`,
-  `globalBreakevenTrail` (all below), `manualRiskGuard` (see [Manual Risk Guard](#manual-risk-guard))
-  and `manualTpGuard` (see [Manual TP Guard](#manual-tp-guard)). A write may target any one of them
-  alone.
+  `globalBreakevenTrail` (all below), `manualRiskGuard` (see [Manual Risk Guard](#manual-risk-guard)),
+  `manualTpGuard` (see [Manual TP Guard](#manual-tp-guard)) and `virtualSlTp` (see
+  [Virtual SL/TP](#virtual-sltp)). A write may target any one of them alone.
 - **Basket Command Scope** (`basketScope` on `SET_EA_CONFIG`, `IsCommandableMagic` in
   `BridgeEA.mq5`) -- which positions a basket **command** may write to.
 

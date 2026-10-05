@@ -51,6 +51,7 @@ class SetEaConfigPayload {
     this.manualTpGuardMode,
     this.manualTpGuardPips,
     this.manualTpGuardMoney,
+    this.virtualSlTpEnabled,
   });
 
   /// Echoed back on the answering EA_CONFIG, so a pending write settles on
@@ -151,10 +152,16 @@ class SetEaConfigPayload {
   /// Group profit, account currency; schema bounds [0.01, 1000000], EA re-clamps.
   final double? manualTpGuardMoney;
 
+  /// Virtual SL/TP master switch (`virtualSlTp.enabled`): whether NEW
+  /// positions get their SL/TP held inside the EA instead of at the broker.
+  /// Levels already held stay enforced either way -- turning it off never
+  /// strips protection from an open trade.
+  final bool? virtualSlTpEnabled;
+
   /// Whether this carries any change at all. The schema sets
   /// `minProperties: 1` on each of the `rescue`, `killSwitch`,
   /// `gridBreakeven`, `basketScope`, `globalBreakeven`, `globalBreakevenTrail`,
-  /// `manualRiskGuard` and `manualTpGuard` objects, so an update with none
+  /// `manualRiskGuard`, `manualTpGuard` and `virtualSlTp` objects, so an update with none
   /// populated is refused rather than treated as a no-op read.
   bool get isEmpty =>
       _rescue().isEmpty &&
@@ -164,7 +171,8 @@ class SetEaConfigPayload {
       _globalBreakeven().isEmpty &&
       _globalBreakevenTrail().isEmpty &&
       _manualRiskGuard().isEmpty &&
-      _manualTpGuard().isEmpty;
+      _manualTpGuard().isEmpty &&
+      _virtualSlTp().isEmpty;
 
   Map<String, Object?> _rescue() => {
         if (maxConcurrent != null) 'maxConcurrent': maxConcurrent,
@@ -221,6 +229,10 @@ class SetEaConfigPayload {
         if (manualTpGuardMoney != null) 'money': manualTpGuardMoney,
       };
 
+  Map<String, Object?> _virtualSlTp() => {
+        if (virtualSlTpEnabled != null) 'enabled': virtualSlTpEnabled,
+      };
+
   Map<String, Object?> toJson() => {
         if (requestId != null) 'requestId': requestId,
         if (_rescue().isNotEmpty) 'rescue': _rescue(),
@@ -231,7 +243,19 @@ class SetEaConfigPayload {
         if (_globalBreakevenTrail().isNotEmpty) 'globalBreakevenTrail': _globalBreakevenTrail(),
         if (_manualRiskGuard().isNotEmpty) 'manualRiskGuard': _manualRiskGuard(),
         if (_manualTpGuard().isNotEmpty) 'manualTpGuard': _manualTpGuard(),
+        if (_virtualSlTp().isNotEmpty) 'virtualSlTp': _virtualSlTp(),
       };
+
+  /// Builds a virtualSlTp-only payload: its own Settings card and switch,
+  /// same reasoning as [manualTpGuard].
+  static SetEaConfigPayload virtualSlTp({
+    String? requestId,
+    required bool enabled,
+  }) =>
+      SetEaConfigPayload(
+        requestId: requestId,
+        virtualSlTpEnabled: enabled,
+      );
 
   /// Builds a globalBreakevenTrail-only payload: the Trail Past Breakeven
   /// card's own draft, same reasoning as [manualTpGuard]. Unlike

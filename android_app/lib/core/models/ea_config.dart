@@ -447,6 +447,24 @@ class EaManualTpGuardConfigValues {
   }
 }
 
+/// Mirrors the `virtualSlTp` group of an EA_CONFIG broadcast: whether the EA
+/// holds the SL/TP of new hand-opened / app-placed positions itself instead of
+/// at the broker (mt5_ea/VirtualSlTp.mqh). The switch only gates creating new
+/// levels; a level already held stays enforced after it goes off.
+class EaVirtualSlTpConfigValues {
+  const EaVirtualSlTpConfigValues({required this.enabled});
+
+  final bool enabled;
+
+  static EaVirtualSlTpConfigValues? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final enabled = json['enabled'];
+    // Missing or non-boolean means "not reported", never a guessed false.
+    if (enabled is! bool) return null;
+    return EaVirtualSlTpConfigValues(enabled: enabled);
+  }
+}
+
 /// Mirrors the `symbolBreakevenDefaults` group of an EA_CONFIG broadcast: the
 /// three terms of Symbol Breakeven Auto-Close's trigger buffer
 /// (BasketManager.mqh's ComputeSymbolCloseBuffer, `max(flatFloor, spreadCost,
@@ -532,6 +550,9 @@ class EaConfigPayload {
     this.manualTpGuardSeed,
     this.manualTpGuardSettable = const [],
     this.manualTpGuardBounds = const {},
+    this.virtualSlTpEffective,
+    this.virtualSlTpSeed,
+    this.virtualSlTpSettable = const [],
     this.symbolBreakevenDefaults,
   });
 
@@ -621,6 +642,14 @@ class EaConfigPayload {
   final Map<String, EaConfigBound> manualTpGuardBounds;
 
   bool isManualTpGuardSettable(String key) => manualTpGuardSettable.contains(key);
+
+  /// Null against an EA build older than Virtual SL/TP: not reported, which
+  /// the app must not read as "off".
+  final EaVirtualSlTpConfigValues? virtualSlTpEffective;
+  final EaVirtualSlTpConfigValues? virtualSlTpSeed;
+  final List<String> virtualSlTpSettable;
+
+  bool isVirtualSlTpSettable(String key) => virtualSlTpSettable.contains(key);
 
   /// Symbol Breakeven Auto-Close's buffer terms. Null on an EA build that
   /// predates the group, in which case the app must show no figure at all
@@ -808,6 +837,17 @@ class EaConfigPayload {
       }
     }
 
+    final virtualSlTp = json['virtualSlTp'];
+    EaVirtualSlTpConfigValues? virtualSlTpEffective;
+    EaVirtualSlTpConfigValues? virtualSlTpSeed;
+    var virtualSlTpSettable = const <String>[];
+    if (virtualSlTp is Map) {
+      virtualSlTpEffective = EaVirtualSlTpConfigValues.fromJson(virtualSlTp['effective']);
+      virtualSlTpSeed = EaVirtualSlTpConfigValues.fromJson(virtualSlTp['seed']);
+      virtualSlTpSettable =
+          (virtualSlTp['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+    }
+
     final symbolBreakevenDefaultsGroup = json['symbolBreakevenDefaults'];
     EaSymbolBreakevenDefaults? symbolBreakevenDefaults;
     if (symbolBreakevenDefaultsGroup is Map) {
@@ -854,6 +894,9 @@ class EaConfigPayload {
       manualTpGuardSeed: manualTpGuardSeed,
       manualTpGuardSettable: manualTpGuardSettable,
       manualTpGuardBounds: manualTpGuardBounds,
+      virtualSlTpEffective: virtualSlTpEffective,
+      virtualSlTpSeed: virtualSlTpSeed,
+      virtualSlTpSettable: virtualSlTpSettable,
       symbolBreakevenDefaults: symbolBreakevenDefaults,
     );
   }

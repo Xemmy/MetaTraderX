@@ -312,7 +312,7 @@ void ManualTpGuardSweep()
       ArrayResize(tpOf, n + 1);
       tickets[n] = ticket;
       groupOf[n] = g;
-      tpOf[n]    = PositionGetDouble(POSITION_TP);
+      tpOf[n]    = PositionEffectiveTP(ticket);   // the virtual TP when VirtualSlTp.mqh holds one
       n++;
    }
 

@@ -181,11 +181,12 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "3.91"
+#property version   "3.92"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
 #include "MagicBands.mqh"
+#include "VirtualSlTp.mqh"
 #include "StrategyXGrid.mqh"
 #include "StrategyZ_VWAP.mqh"
 #include "BasketManager.mqh"
@@ -403,6 +404,19 @@ input bool                InpManualTpGuardEnabled = false;          // set the T
 input ENUM_MANUAL_TP_MODE InpManualTpGuardMode    = MANUAL_TP_PIPS; // TP as pips from the average entry, or as group profit
 input double              InpManualTpGuardPips    = 20.0;           // pips from the average entry (clamped to 0.1-10000)
 input double              InpManualTpGuardMoney   = 10.0;           // group profit, account currency (clamped to 0.01-1000000)
+
+input group "=== Virtual SL/TP ==="
+// Keep the SL/TP of hand-opened positions and of app-placed (EXECUTE_ORDER)
+// legs INSIDE the EA instead of on the broker's server (VirtualSlTp.mqh): no
+// line on the MT5 chart, and trail / breakeven / guard moves stop being
+// trade-server modify requests -- the EA closes the position itself when
+// price reaches a level. Grid / Z-VWAP / Profit Cycle / Rescue / kill-switch
+// legs keep their broker-side stops. Seed only -- the app's Settings -> EA
+// Tuning changes it at runtime (SET_EA_CONFIG's `virtualSlTp` group),
+// persisted like every other EA_CONFIG override. Levels already held stay
+// enforced if this is later switched off. NOTE: with no broker-side stop a
+// position is unprotected while this terminal / the VPS is down.
+input bool   InpVirtualSlTpEnabled = false;            // hold SL/TP in the EA, not at the broker
 
 input group "=== Basket Status Broadcast ==="
 input int    InpBasketStatusIntervalSec = 1;          // wall-clock cadence for BASKET_STATUS (only sent while positions are open) -- feeds the app's Cumulative Risk Engine, so this stays at CLAUDE.md's "every second" cadence
@@ -1105,6 +1119,13 @@ int OnInit()
    g_manualTpPipsSeed    = g_manualTpPips;
    g_manualTpMoneySeed   = g_manualTpMoney;
 
+   // Virtual SL/TP (VirtualSlTp.mqh): seeded like the guards above;
+   // RestoreEaConfigState may override the switch. The levels themselves are
+   // restored from terminal GlobalVariables further down, once the open
+   // positions are known to be readable.
+   g_virtualSlTpEnabled     = InpVirtualSlTpEnabled;
+   g_virtualSlTpEnabledSeed = g_virtualSlTpEnabled;
+
    // Trail Past Breakeven: same seeding again -- RestoreEaConfigState below
    // may override any of the four, and g_globalBE.Init reads the result.
    g_globalBETrailEnabled = InpGlobalBETrailEnabledDefault;
@@ -1141,6 +1162,11 @@ int OnInit()
    // SET_EA_CONFIG.
    if(!IsTesterMode())
       RestoreEaConfigState();
+
+   // Re-arm every virtual stop / take profit that was held before this
+   // restart. Regardless of the switch's current value: a level that exists
+   // is enforced (VirtualSlTp.mqh header).
+   VirtualSlTpRestore();
 
    // Restore any grid ladder/cycle state persisted before this restart
    // (StrategyXGrid.mqh), reconciled against whatever grid-magic
@@ -1235,6 +1261,11 @@ void OnDeinit(const int reason)
 void OnTick()
 {
    CheckEquityKillSwitch();
+
+   // Virtual SL/TP at quote rate for the chart symbol (OnTimer covers every
+   // symbol at 100 ms). Before the unchanged-quote early return below: a level
+   // is a price test, and re-testing a price that did not move is harmless.
+   VirtualSlTpCheck();
 
    // Phase 13: cheap on every tick (one TimeCurrent() comparison) except
    // the tick a fresh M1 candle closes or InpRegimeBroadcastSeconds
@@ -1350,6 +1381,13 @@ void OnTimer()
    // g_emergencyHalt so running it from both places cannot double-fire.
    CheckEquityKillSwitch();
 
+   // Virtual SL/TP: every held level against the live quote, on EVERY symbol
+   // (OnTick only fires for the chart's own). Right after the kill-switch and
+   // before the guards, so a level that was just reached is acted on before
+   // anything below can re-write it. A no-op with nothing held.
+   VirtualSlTpBindPending();
+   VirtualSlTpCheck();
+
    // Manual Risk Guard: stops on hand-opened positions. Self-throttled (once
    // a second while something changed, every 5 s otherwise) and a no-op
    // while disabled -- see ManualRiskGuardOnTimer.
@@ -1371,6 +1409,7 @@ void OnTimer()
    if(now - g_lastChandelierCheckTick >= (uint)(InpChandelierCheckSec * 1000))
    {
       g_lastChandelierCheckTick = now;
+      VirtualSlTpPruneVars();       // drops virtual-level GlobalVariables whose position is gone (VirtualSlTp.mqh)
       UpdateChandelierTrail();      // (A) autonomous runner closure via ATR trail
       g_globalBE.Update();
       g_basketTarget.Update();
@@ -1895,6 +1934,10 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
 
    if(entry == DEAL_ENTRY_IN)
    {
+      // Virtual SL/TP: give the new position the levels its order registered.
+      // Before anything else in this branch, so the level is held from the
+      // first moment the position exists.
+      VirtualSlTpBindFill(positionId, magic);
       AddTranche(groupId, trancheIdx, positionId);
       long latency = TakePendingEntryLatency(magic, GetTickCount());
 
@@ -1931,7 +1974,10 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
       }
 
       // FIBL trigger: tranche A (Scalp/TP1) hit its take-profit.
-      if(trancheIdx == 0 && reason == DEAL_REASON_TP)
+      // A virtual take profit is a market close sent by this EA, so it carries
+      // DEAL_REASON_EXPERT, not DEAL_REASON_TP -- VirtualClosedByTp is how
+      // tranche A's TP still arms FIBL when its level is held in the EA.
+      if(trancheIdx == 0 && (reason == DEAL_REASON_TP || VirtualClosedByTp(positionId)))
          ArmFIBL(groupId);
 
       if(!stillOpen)
@@ -3043,11 +3089,23 @@ bool SendTrancheAsync(int groupId, int trancheIdx, string symbolName, ENUM_ORDER
    req.volume       = lots;
    req.type         = type;
    req.price        = (type == ORDER_TYPE_BUY) ? SymbolInfoDouble(symbolName, SYMBOL_ASK) : SymbolInfoDouble(symbolName, SYMBOL_BID);
-   req.sl           = NormalizePrice(symbolName, sl);
-   if(tp > 0)
-      req.tp = NormalizePrice(symbolName, tp);
-   req.deviation    = PipsToPoints(symbolName, InpSlippagePips);
    req.magic        = (ulong)MagicForTranche(groupId, trancheIdx);
+   // Virtual SL/TP (VirtualSlTp.mqh): the order goes out with no stop and no
+   // take profit, and the levels are held here until the entry deal binds
+   // them to the new position. A missing stop (sl <= 0) is never made
+   // virtual -- that would be a position nothing watches.
+   if(g_virtualSlTpEnabled && sl > 0)
+   {
+      VirtualSlTpRegisterEntry((long)req.magic, NormalizePrice(symbolName, sl),
+                               tp > 0 ? NormalizePrice(symbolName, tp) : 0.0);
+   }
+   else
+   {
+      req.sl           = NormalizePrice(symbolName, sl);
+      if(tp > 0)
+         req.tp = NormalizePrice(symbolName, tp);
+   }
+   req.deviation    = PipsToPoints(symbolName, InpSlippagePips);
    string tag       = label + (StringLen(userComment) > 0 ? (":" + userComment) : "");
    req.comment      = StringSubstr(tag, 0, MathMin(31, StringLen(tag)));
    req.type_filling = GetFillingMode(symbolName);
@@ -3257,7 +3315,7 @@ int LockAllWinningLegsToBreakeven(int &outOfScope, string symbolFilter = "")
       // every timer pass while the basket is above its threshold, it did so
       // every 5 seconds, undoing the trail each time it tightened. Same
       // test GridBreakevenUpdate (StrategyXGrid.mqh) already applies.
-      double curSL = PositionGetDouble(POSITION_SL);
+      double curSL = PositionEffectiveSL(ticket);
       bool improves = (curSL == 0) || ((type == POSITION_TYPE_BUY) ? (be > curSL) : (be < curSL));
       if(!improves)
          continue;
@@ -3331,7 +3389,7 @@ int TrailBreakevenLockedLegsToCurrentPrice(double stepPips, double distancePips,
          // carve-out as LockAllWinningLegsToBreakeven.
          continue;
 
-      double curSL = PositionGetDouble(POSITION_SL);
+      double curSL = PositionEffectiveSL(ticket);
       if(curSL == 0)
          continue; // not locked yet -- LockAllWinningLegsToBreakeven owns getting it there first
 
@@ -3373,7 +3431,7 @@ int TrailBreakevenLockedLegsToCurrentPrice(double stepPips, double distancePips,
 
       string symbol = lockedSymbols[k];
       long   type   = lockedTypes[k];
-      double curSL  = PositionGetDouble(POSITION_SL);
+      double curSL  = PositionEffectiveSL(ticket);
       if(curSL == 0)
          continue;
 
@@ -3443,6 +3501,23 @@ double GetPositionCommission(ulong positionId)
 // MODIFY_SL_TP (BasketManager.mqh) and via the [ModifyStopLossAsync]
 // SL-only wrapper below by FIBL/Chandelier/GlobalBreakevenManager.
 void ModifySlTpAsync(ulong ticket, double newSL, bool setSL, double newTP, bool setTP)
+{
+   if(!PositionSelectByTicket(ticket) || (!setSL && !setTP))
+      return;
+
+   // Virtual SL/TP (VirtualSlTp.mqh): an in-scope position's levels are held
+   // in the EA and never reach the broker. True means fully handled here.
+   if(VirtualSlTpRoute(ticket, newSL, setSL, newTP, setTP))
+      return;
+
+   BrokerModifySlTpAsync(ticket, newSL, setSL, newTP, setTP);
+}
+
+// The broker write itself (TRADE_ACTION_SLTP). Everything that wants a level
+// on a position goes through ModifySlTpAsync above; this is also what the
+// virtual-level router calls to clear a broker value that has just become
+// virtual.
+void BrokerModifySlTpAsync(ulong ticket, double newSL, bool setSL, double newTP, bool setTP)
 {
    if(!PositionSelectByTicket(ticket) || (!setSL && !setTP))
       return;
@@ -3590,7 +3665,7 @@ void ApplyChandelierTrailToTicket(ulong ticket)
 
    string symbol = PositionGetString(POSITION_SYMBOL);
    long   type    = PositionGetInteger(POSITION_TYPE);
-   double curSL   = PositionGetDouble(POSITION_SL);
+   double curSL   = PositionEffectiveSL(ticket);
 
    int atrHandle = GetOrCreateATRHandle(symbol);
    if(atrHandle == INVALID_HANDLE)
@@ -4724,8 +4799,13 @@ void SendBasketStatus()
       double floatingPnl = PositionGetDouble(POSITION_PROFIT);
       double swap          = PositionGetDouble(POSITION_SWAP);
       double commission    = GetPositionCommission(ticket);
-      double sl              = PositionGetDouble(POSITION_SL);
-      double tp              = PositionGetDouble(POSITION_TP);
+      // The EFFECTIVE stop / take profit: the EA's virtual level when one is
+      // held (VirtualSlTp.mqh), else the broker's, so the bridge's and the
+      // app's risk math keeps working on a position the broker holds no
+      // stop for. `slVirtual` / `tpVirtual` (appended via rescueSlField) say
+      // which field that is.
+      double sl              = PositionEffectiveSL(ticket);
+      double tp              = PositionEffectiveTP(ticket);
       double openPrice      = PositionGetDouble(POSITION_PRICE_OPEN);
       double currentPrice  = PositionGetDouble(POSITION_PRICE_CURRENT);
 
@@ -4756,6 +4836,8 @@ void SendBasketStatus()
       if(!managed || (IsTrancheMagic(magic) && InpRescueAdoptOwnTranche))
          rescueSlField = StringFormat(",\"rescueSlDistance\":%s",
                                       DoubleToString(RescueDefaultHedgeSlDistance(symbol), digits));
+      // Optional trailing fields share this slot: absent = broker-side.
+      rescueSlField += VirtualFlagsJson(ticket);
 
       if(ourCount > 0)
          positionsJson += ",";

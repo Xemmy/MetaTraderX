@@ -2255,6 +2255,13 @@ void SendEaConfig(const string requestId, const string notes)
       DoubleToString(g_manualTpPipsSeed, 2), DoubleToString(g_manualTpMoneySeed, 2),
       manualTpSettable, manualTpBounds);
 
+   // Virtual SL/TP (VirtualSlTp.mqh). A single switch: settable, no bounds.
+   string virtualSlTpJson = StringFormat(
+      "{\"effective\":{\"enabled\":%s},\"seed\":{\"enabled\":%s},"
+      "\"settable\":[\"enabled\"],\"bounds\":{}}",
+      g_virtualSlTpEnabled ? "true" : "false",
+      g_virtualSlTpEnabledSeed ? "true" : "false");
+
    // The three terms of Symbol Breakeven Auto-Close's trigger buffer
    // (ComputeSymbolCloseBuffer in BasketManager.mqh). Reported so the app can
    // show what a symbol would have to clear BEFORE it is armed, rather than
@@ -2281,6 +2288,7 @@ void SendEaConfig(const string requestId, const string notes)
       "\"globalBreakevenTrail\":%s,"
       "\"manualRiskGuard\":%s,"
       "\"manualTpGuard\":%s,"
+      "\"virtualSlTp\":%s,"
       "\"symbolBreakevenDefaults\":%s,"
       "\"activeRescues\":%d,\"persisted\":true%s%s,\"timestamp\":%d}",
       BuildEaRescueConfigJson(false), BuildEaRescueConfigJson(true), settable, bounds,
@@ -2291,6 +2299,7 @@ void SendEaConfig(const string requestId, const string notes)
       globalBETrailJson,
       manualRiskJson,
       manualTpJson,
+      virtualSlTpJson,
       symbolBEDefaultsJson,
       CountActiveRescues(), requestIdField, notesField, EpochMillis());
 
@@ -2322,14 +2331,16 @@ void HandleSetEaConfig(const string &payloadJson)
    bool haveManualRisk = JsonExtractObject(payloadJson, "manualRiskGuard", manualRiskJson);
    string manualTpJson = "";
    bool haveManualTp = JsonExtractObject(payloadJson, "manualTpGuard", manualTpJson);
+   string virtualSlTpJson = "";
+   bool haveVirtualSlTp = JsonExtractObject(payloadJson, "virtualSlTp", virtualSlTpJson);
    // The key search matches the full quoted name, so "globalBreakeven" above
    // never picks up this group and this never picks up that one.
    string globalBETrailJson = "";
    bool haveGlobalBETrail = JsonExtractObject(payloadJson, "globalBreakevenTrail", globalBETrailJson);
    if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven && !haveManualRisk && !haveManualTp
-      && !haveGlobalBETrail)
+      && !haveGlobalBETrail && !haveVirtualSlTp)
    {
-      LogError("BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch, gridBreakeven, basketScope, globalBreakeven, manualRiskGuard, manualTpGuard or globalBreakevenTrail object: " + payloadJson);
+      LogError("BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch, gridBreakeven, basketScope, globalBreakeven, manualRiskGuard, manualTpGuard, globalBreakevenTrail or virtualSlTp object: " + payloadJson);
       return;
    }
 
@@ -2521,6 +2532,19 @@ void HandleSetEaConfig(const string &payloadJson)
                   g_manualTpEnabled ? "true" : "false", ManualTpModeName(g_manualTpMode), g_manualTpPips, g_manualTpMoney));
    }
 
+   // virtualSlTp: only gates whether NEW positions get their SL/TP held in the
+   // EA instead of at the broker. It never moves, opens or closes anything
+   // already open, and a level already held stays enforced either way
+   // (VirtualSlTp.mqh), so there is nothing to sweep and nothing to clamp.
+   if(haveVirtualSlTp)
+   {
+      bool b = false;
+      if(JsonExtractBool(virtualSlTpJson, "enabled", b))
+         VirtualSlTpApply(b);
+      LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - virtualSlTp enabled %s",
+                  g_virtualSlTpEnabled ? "true" : "false"));
+   }
+
    // globalBreakevenTrail (Trail Past Breakeven): only ever TIGHTENS the stop
    // of a leg the breakeven lock already reached, from the next sweep on --
    // never opens or closes anything, never loosens a stop -- so all four apply
@@ -2697,6 +2721,7 @@ string BuildEaConfigStateJson()
       "\"globalBreakeven\":{\"thresholdMoney\":%s},"
       "\"manualRiskGuard\":{\"enabled\":%s,\"riskPercent\":%s},"
       "\"manualTpGuard\":{\"enabled\":%s,\"mode\":\"%s\",\"pips\":%s,\"money\":%s},"
+      "\"virtualSlTp\":{\"enabled\":%s},"
       "\"globalBreakevenTrail\":{\"enabled\":%s,\"stepPips\":%s,\"distancePips\":%s,\"coverage\":\"%s\"}}",
       kEaConfigStateSchemaVersion,
       g_rescueMaxConcurrent, DoubleToString(g_rescueDefaultHedgeRatio, 8),
@@ -2713,6 +2738,7 @@ string BuildEaConfigStateJson()
       g_manualRiskEnabled ? "true" : "false", DoubleToString(g_manualRiskPercent, 8),
       g_manualTpEnabled ? "true" : "false", ManualTpModeName(g_manualTpMode),
       DoubleToString(g_manualTpPips, 8), DoubleToString(g_manualTpMoney, 8),
+      g_virtualSlTpEnabled ? "true" : "false",
       g_globalBE.IsTrailEnabled() ? "true" : "false", DoubleToString(g_globalBE.TrailStepPips(), 8),
       DoubleToString(g_globalBE.TrailDistancePips(), 8), BETrailCoverageName(g_globalBE.TrailCoverage()));
 }
@@ -2801,10 +2827,12 @@ void RestoreEaConfigState()
    bool haveManualRisk = JsonExtractObject(json, "manualRiskGuard", manualRiskJson);
    string manualTpJson = "";
    bool haveManualTp = JsonExtractObject(json, "manualTpGuard", manualTpJson);
+   string virtualSlTpJson = "";
+   bool haveVirtualSlTp = JsonExtractObject(json, "virtualSlTp", virtualSlTpJson);
    string globalBETrailJson = "";
    bool haveGlobalBETrail = JsonExtractObject(json, "globalBreakevenTrail", globalBETrailJson);
    if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven && !haveManualRisk && !haveManualTp
-      && !haveGlobalBETrail)
+      && !haveGlobalBETrail && !haveVirtualSlTp)
    {
       LogWarn(StringFormat("BridgeEA: WARNING - EA_CONFIG snapshot %s has no readable group; running with Inputs-seeded defaults", filename));
       return;
@@ -2924,6 +2952,16 @@ void RestoreEaConfigState()
          g_manualTpMoney = ManualTpClampMoney(v);
    }
 
+   // Virtual SL/TP switch. An older snapshot has no such group and leaves the
+   // Inputs-seeded value alone. Levels already held are restored separately
+   // (VirtualSlTpRestore) and are not governed by this switch.
+   if(haveVirtualSlTp)
+   {
+      bool b = false;
+      if(JsonExtractBool(virtualSlTpJson, "enabled", b))
+         g_virtualSlTpEnabled = b;
+   }
+
    // Trail Past Breakeven: into the globals g_globalBE.Init reads straight
    // after this returns, so a restored trail is live from the first sweep
    // (BridgeEA.mq5's GlobalBETrailRestoreGroup, same clamps as a live write).
@@ -2959,6 +2997,7 @@ void RestoreEaConfigState()
    EaConfigNoteDiffI(diffs, overrideCount, "manualTpGuard.mode", (int)g_manualTpMode, (int)g_manualTpModeSeed);
    EaConfigNoteDiffD(diffs, overrideCount, "manualTpGuard.pips", g_manualTpPips, g_manualTpPipsSeed);
    EaConfigNoteDiffD(diffs, overrideCount, "manualTpGuard.money", g_manualTpMoney, g_manualTpMoneySeed);
+   EaConfigNoteDiffB(diffs, overrideCount, "virtualSlTp.enabled", g_virtualSlTpEnabled, g_virtualSlTpEnabledSeed);
    EaConfigNoteDiffB(diffs, overrideCount, "globalBreakevenTrail.enabled", g_globalBETrailEnabled, g_globalBETrailEnabledSeed);
    EaConfigNoteDiffD(diffs, overrideCount, "globalBreakevenTrail.stepPips", g_globalBETrailStepPips, g_globalBETrailStepPipsSeed);
    EaConfigNoteDiffD(diffs, overrideCount, "globalBreakevenTrail.distancePips", g_globalBETrailDistancePips, g_globalBETrailDistancePipsSeed);
