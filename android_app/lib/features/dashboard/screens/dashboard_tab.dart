@@ -5,6 +5,8 @@ import '../../../core/layout/block_layout.dart';
 import '../../../core/layout/block_layout_providers.dart';
 import '../../../core/models/account_snapshot.dart';
 import '../../../core/models/basket_status.dart';
+import '../../../core/models/ea_config.dart';
+import '../../../core/models/set_ea_config.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/models/set_global_breakeven_trail.dart';
 import '../../../core/network/connection_status.dart';
@@ -25,6 +27,13 @@ import '../../../widgets/status_pill.dart';
 import '../providers/dashboard_providers.dart';
 import '../dashboard_blocks.dart';
 import '../widgets/accounts_block.dart';
+import '../../settings/widgets/breakeven_trail_section.dart';
+import '../../settings/widgets/ea_tuning_section.dart';
+import '../../settings/widgets/manual_tp_guard_section.dart';
+import '../widgets/automation_edit_sheet.dart';
+import '../widgets/bank_partial_card.dart';
+import '../widgets/live_monitor_card.dart';
+import '../widgets/quick_trade_card.dart';
 import '../widgets/breakeven_trail_copy.dart';
 import '../widgets/connection_status_badge.dart';
 import '../widgets/feature_info_icon.dart';
@@ -97,6 +106,9 @@ class DashboardTab extends ConsumerWidget {
       DashboardBlocks.exposure: (_, size) => const BlockContent.box(_ExposureCard()),
       // Market context rather than account state.
       DashboardBlocks.sessions: (_, size) => showMarketSessions ? const BlockContent.box(MarketSessionsCard()) : null,
+      DashboardBlocks.liveMonitor: (_, size) => const BlockContent.box(LiveMonitorCard()),
+      DashboardBlocks.quickTrade: (_, size) => const BlockContent.box(QuickTradeCard()),
+      DashboardBlocks.bankPartial: (_, size) => const BlockContent.box(BankPartialCard()),
       DashboardBlocks.automation: (_, size) => const BlockContent.box(_AutomationCard()),
     };
 
@@ -773,6 +785,11 @@ class _AutomationCard extends ConsumerWidget {
                         '${basketScope.describeTargets} — now ${formatMoney(basketPnl, currency)}',
             enabled: breakevenEnabled,
             onChanged: connected ? notifier.setGlobalBreakeven : null,
+            onEdit: () => showAutomationEditSheet(
+              context,
+              title: 'Global Basket Breakeven',
+              child: const BasketScopeTuningSection(),
+            ),
           ),
           const Divider(height: AppSpacing.xl),
           _AutomationRow(
@@ -793,9 +810,14 @@ class _AutomationCard extends ConsumerWidget {
             // be explained, not left to look broken.
             detail: !breakevenEnabled
                 ? 'Turn on Global Basket Breakeven first -- this only trails a leg that has already locked.'
-                : '$trailStepLine$trailDistanceLine$trailCoverageLine Step and distance: Settings > EA Tuning.',
+                : '$trailStepLine$trailDistanceLine$trailCoverageLine Step and distance: tap Edit.',
             enabled: breakevenTrailEnabled,
             onChanged: connected && breakevenEnabled ? notifier.setGlobalBreakevenTrail : null,
+            onEdit: () => showAutomationEditSheet(
+              context,
+              title: 'Trail Past Breakeven',
+              child: const BreakevenTrailSection(),
+            ),
           ),
           const SizedBox(height: AppSpacing.sm),
           // All/Half coverage. Only operable while the trail itself is
@@ -817,6 +839,8 @@ class _AutomationCard extends ConsumerWidget {
             ),
           ),
           const Divider(height: AppSpacing.xl),
+          const _ManualTpGuardRow(),
+          const Divider(height: AppSpacing.xl),
           _AutomationRow(
             title: 'Auto-Strategy',
             info: const FeatureInfoIcon(
@@ -830,12 +854,131 @@ class _AutomationCard extends ConsumerWidget {
                 : 'Dormant grids and standing VWAP Fade deploys stay paused. Manual orders are unaffected.',
             enabled: autoStrategy,
             onChanged: connected ? notifier.setAutoStrategy : null,
+            // Nothing to tune: the row is a gate over grid and VWAP Fade
+            // deploys, whose parameters live on the Execution tab.
+            editLabel: 'Info',
+            onEdit: () => showAutomationEditSheet(
+              context,
+              title: 'Auto-Strategy',
+              child: Text(
+                '$_autoStrategyExplanation\n\nAuto-Strategy has no settings of its own. Grid and VWAP Fade '
+                'parameters are set on the Execution tab.',
+                style: context.text.bodyMedium,
+              ),
+            ),
           ),
         ],
       ),
     );
   }
 }
+
+/// Manual TP Guard row: arm/disarm here, tune in the edit sheet (the same
+/// [ManualTpGuardSection] Settings shows). Status is only ever what the EA
+/// last reported: there is no optimistic flip, the switch follows the
+/// EA_CONFIG echo.
+class _ManualTpGuardRow extends ConsumerWidget {
+  const _ManualTpGuardRow();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final connected = ref.watch(
+      dashboardProvider.select((s) => s.connectionStatus == WebSocketConnectionStatus.connected),
+    );
+    final config = ref.watch(dashboardProvider.select((s) => s.eaConfig));
+    final groups = ref.watch(dashboardProvider.select((s) => s.basketStatus?.manualTpGroups));
+    final currency = ref.watch(dashboardProvider.select((s) => s.currency));
+    final effective = config?.manualTpGuardEffective;
+    final enabled = effective?.enabled ?? false;
+    final settable = connected && config != null && config.isManualTpGuardSettable('enabled');
+
+    final String status;
+    final String detail;
+    if (effective == null) {
+      status = connected ? 'Waiting for EA' : 'Offline';
+      detail = 'The EA reports this guard once it is connected. Needs EA 3.80 or later.';
+    } else if (!enabled) {
+      status = 'Off';
+      detail = 'Positions you open by hand keep whatever TP you set.';
+    } else {
+      final set = groups?.where((g) => g.state == ManualTpGroupState.ok).length ?? 0;
+      final total = groups?.length ?? 0;
+      status = 'Armed';
+      final target = effective.mode == ManualTpMode.money
+          ? formatMoney(effective.money, currency)
+          : '${_trailPips(effective.pips)} pips';
+      detail = total == 0
+          ? 'Sets a $target TP on hand-opened trades. No hand-opened trades right now.'
+          : 'Sets a $target TP on hand-opened trades. TP set on $set of $total pair groups.';
+    }
+
+    return _AutomationRow(
+      title: 'Manual TP Guard',
+      info: const FeatureInfoIcon(
+        title: 'Manual TP Guard',
+        explanation: _manualTpGuardExplanation,
+        example: _manualTpGuardExample,
+      ),
+      status: status,
+      detail: detail,
+      enabled: enabled,
+      onChanged: settable ? (value) => _confirmAndSend(context, ref, value, effective, currency) : null,
+      onEdit: () => showAutomationEditSheet(
+        context,
+        title: 'Manual TP Guard',
+        child: const ManualTpGuardSection(),
+      ),
+    );
+  }
+
+  Future<void> _confirmAndSend(
+    BuildContext context,
+    WidgetRef ref,
+    bool turnOn,
+    EaManualTpGuardConfigValues? effective,
+    String? currency,
+  ) async {
+    if (effective == null) return;
+    final target = effective.mode == ManualTpMode.money
+        ? formatMoney(effective.money, currency)
+        : '${_trailPips(effective.pips)} pips';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(turnOn ? 'Turn on the Manual TP Guard?' : 'Turn off the Manual TP Guard?'),
+        content: Text(
+          turnOn
+              ? 'The EA will set a $target take profit on hand-opened positions that have none. '
+                  'TPs you set yourself are kept. Change the distance with Edit.'
+              : 'The EA stops setting take profits on hand-opened positions. TPs it already set stay on the trades.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(
+            key: const Key('manualTpGuardConfirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(turnOn ? 'Turn on' : 'Turn off'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    // Only `enabled` changes: the mode and values the EA runs stay as they are.
+    ref.read(dashboardProvider.notifier).setEaConfig(
+          SetEaConfigPayload.manualTpGuard(
+            requestId: 'mtg-${DateTime.now().microsecondsSinceEpoch}',
+            enabled: turnOn,
+          ),
+        );
+  }
+}
+
+const _manualTpGuardExplanation =
+    'Automatically sets a take profit on positions you open by hand, at a fixed pip distance or a money '
+    'target per pair and direction. A TP you set yourself is never changed. The EA does the work, so '
+    'this only takes effect while it is connected.';
+const _manualTpGuardExample =
+    'Guard on at 20 pips: you buy EURUSD by hand with no TP, and the EA sets the TP 20 pips above your average entry.';
 
 /// One switch row: name, state pill, one line of what it currently means.
 class _AutomationRow extends StatelessWidget {
@@ -846,7 +989,13 @@ class _AutomationRow extends StatelessWidget {
     required this.detail,
     required this.enabled,
     required this.onChanged,
+    this.onEdit,
+    this.editLabel = 'Edit',
   });
+
+  /// Opens this feature's settings in place. Null for a row with none.
+  final VoidCallback? onEdit;
+  final String editLabel;
 
   final String title;
   final Widget info;
@@ -878,6 +1027,18 @@ class _AutomationRow extends StatelessWidget {
               ),
               AppSpacing.gapXs,
               Text(detail, style: context.text.bodySmall),
+              if (onEdit != null)
+                TextButton(
+                  key: Key('automationEdit-$title'),
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(48, 36),
+                    alignment: Alignment.centerLeft,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: onEdit,
+                  child: Text(editLabel),
+                ),
             ],
           ),
         ),

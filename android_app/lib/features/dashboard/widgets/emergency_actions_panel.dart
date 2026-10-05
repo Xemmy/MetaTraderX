@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/modify_sl_tp.dart';
+import '../../../core/utils/scale_out_percent.dart';
 import '../../../widgets/confirm_destructive_action.dart';
 import 'feature_info_icon.dart';
 
@@ -330,8 +331,8 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
   }
 
   void _submitScaleOut(BuildContext context) {
-    final percent = double.tryParse(_scaleOutController.text);
-    if (percent == null || percent <= 0 || percent > 100) {
+    final percent = parseScaleOutPercent(_scaleOutController.text);
+    if (percent == null) {
       setState(() => _scaleOutError = 'Enter 1-100');
       return;
     }

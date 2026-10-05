@@ -14,6 +14,9 @@ abstract final class DashboardBlocks {
   static const exposure = 'exposure';
   static const sessions = 'sessions';
   static const automation = 'automation';
+  static const liveMonitor = 'live_monitor';
+  static const quickTrade = 'quick_trade';
+  static const bankPartial = 'bank_partial';
 }
 
 /// Every block the Dashboard can show, in default order. Out of the box only
@@ -81,6 +84,24 @@ const kDashboardScreen = BlockScreenConfig(
       description: 'Which trading sessions are open',
       icon: Icons.public,
       defaultVisible: false,
+    ),
+    BlockSpec(
+      id: DashboardBlocks.liveMonitor,
+      title: 'Live monitor',
+      description: 'VWAP against price and the open legs by tranche (read-only)',
+      icon: Icons.monitor_heart_outlined,
+    ),
+    BlockSpec(
+      id: DashboardBlocks.quickTrade,
+      title: 'Quick trade',
+      description: 'Market Buy / Sell with a required stop loss',
+      icon: Icons.bolt,
+    ),
+    BlockSpec(
+      id: DashboardBlocks.bankPartial,
+      title: 'Bank partial',
+      description: 'Scale Out 25 / 50 / 75% of every open position',
+      icon: Icons.savings_outlined,
     ),
     BlockSpec(
       id: DashboardBlocks.automation,

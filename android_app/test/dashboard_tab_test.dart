@@ -83,6 +83,22 @@ class _FakeWebSocketService extends WebSocketService {
     return true;
   }
 
+  /// Every SET_EA_CONFIG and SCALE_OUT this screen sent.
+  final eaConfigPayloads = <Map<String, Object?>>[];
+  final scaleOutPayloads = <Map<String, Object?>>[];
+
+  @override
+  bool sendSetEaConfig(Map<String, Object?> payloadJson, {String? accountId}) {
+    eaConfigPayloads.add(payloadJson);
+    return true;
+  }
+
+  @override
+  bool sendScaleOut(Map<String, Object?> payloadJson, {String? accountId}) {
+    scaleOutPayloads.add(payloadJson);
+    return true;
+  }
+
   void emitConnected() => _status.add(WebSocketConnectionStatus.connected);
 
   void emitAccountInfo({
@@ -195,7 +211,7 @@ class _FakeWebSocketService extends WebSocketService {
 
   /// An EA_CONFIG frame, optionally carrying the `globalBreakevenTrail` group
   /// (EA 3.90+). `rescue` is required or the app drops the whole frame.
-  void emitEaConfig({Map<String, Object?>? trail, String accountId = 'acct-1'}) {
+  void emitEaConfig({Map<String, Object?>? trail, Map<String, Object?>? manualTpGuard, String accountId = 'acct-1'}) {
     const rescue = {
       'maxConcurrent': 3,
       'defaultHedgeRatio': 1.0,
@@ -212,6 +228,7 @@ class _FakeWebSocketService extends WebSocketService {
         payload: {
           'rescue': {'effective': rescue, 'seed': rescue, 'settable': <String>[], 'bounds': {}},
           if (trail != null) 'globalBreakevenTrail': trail,
+          if (manualTpGuard != null) 'manualTpGuard': manualTpGuard,
           'activeRescues': 0,
           'persisted': true,
           'timestamp': 1735689600000,
@@ -256,6 +273,17 @@ Map<String, Object?> _trailGroup({
       'bounds': {
         'stepPips': {'min': 0.1, 'max': 1000},
         'distancePips': {'min': 0, 'max': 10000},
+      },
+    };
+
+/// EA_CONFIG's `manualTpGuard` group (mt5_ea/ManualTpGuard.mqh).
+Map<String, Object?> _tpGuardGroup({bool enabled = true, String mode = 'PIPS', double pips = 20, double money = 50}) => {
+      'effective': {'enabled': enabled, 'mode': mode, 'pips': pips, 'money': money},
+      'seed': {'enabled': false, 'mode': 'PIPS', 'pips': 20, 'money': 50},
+      'settable': ['enabled', 'mode', 'pips', 'money'],
+      'bounds': {
+        'pips': {'min': 1, 'max': 1000},
+        'money': {'min': 1, 'max': 100000},
       },
     };
 
@@ -594,7 +622,7 @@ void main() {
   });
 
   group('automation', () {
-    testWidgets('all three switches live in one card and are disabled while disconnected', (tester) async {
+    testWidgets('all four switches live in one card and are disabled while disconnected', (tester) async {
       await pump(tester);
       fake.emitAccountInfo(accountId: 'acct-1');
       await tester.pumpAndSettle();
@@ -602,10 +630,11 @@ void main() {
       expect(find.text('Automation'), findsOneWidget);
       expect(find.text('Global Basket Breakeven'), findsOneWidget);
       expect(find.text('Trail Past Breakeven'), findsOneWidget);
+      expect(find.text('Manual TP Guard'), findsOneWidget);
       expect(find.text('Auto-Strategy'), findsOneWidget);
 
       final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
-      expect(switches, hasLength(3));
+      expect(switches, hasLength(4));
       for (final s in switches) {
         expect(s.onChanged, isNull, reason: 'nothing to arm without a connection');
         expect(s.value, isFalse);
@@ -619,16 +648,21 @@ void main() {
       await tester.pumpAndSettle();
 
       // Order matches the card: Global Basket Breakeven, Trail Past
-      // Breakeven, Auto-Strategy.
+      // Breakeven, Manual TP Guard, Auto-Strategy.
       final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
-      expect(switches, hasLength(3));
+      expect(switches, hasLength(4));
       expect(switches[0].onChanged, isNotNull);
       expect(
         switches[1].onChanged,
         isNull,
         reason: 'the trail only extends an already-armed breakeven lock, which is still off here',
       );
-      expect(switches[2].onChanged, isNotNull);
+      expect(
+        switches[2].onChanged,
+        isNull,
+        reason: 'the TP Guard is only operable once the EA has reported it in an EA_CONFIG',
+      );
+      expect(switches[3].onChanged, isNotNull);
     });
 
     // The card rendering was covered; the card *doing* anything was not.
@@ -865,13 +899,168 @@ void main() {
 
         expect(find.textContaining('every 7.5 pips of further favorable movement'), findsOneWidget);
         expect(find.textContaining('Kept 15 pips (plus fees) behind price.'), findsOneWidget);
-        expect(find.textContaining('Step and distance: Settings > EA Tuning.'), findsOneWidget);
+        expect(find.textContaining('Step and distance: tap Edit.'), findsOneWidget);
 
         // A distance of 0 is the original trail and is not mentioned.
         fake.emitEaConfig(trail: _trailGroup(step: 7.5));
         await tester.pumpAndSettle();
         expect(find.textContaining('behind price'), findsNothing);
       });
+    });
+  });
+
+  group('manual TP guard row', () {
+    testWidgets('shows what the EA reports and sends only `enabled` after a confirm', (tester) async {
+      await pump(tester);
+      fake.emitConnected();
+      fake.emitAccountInfo(accountId: 'acct-1');
+      fake.emitEaConfig(manualTpGuard: _tpGuardGroup(enabled: false));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('keep whatever TP you set'), findsOneWidget);
+      final tpSwitch = find.byType(Switch).at(2);
+      expect(tester.widget<Switch>(tpSwitch).onChanged, isNotNull);
+
+      await tester.tap(tpSwitch);
+      await tester.pumpAndSettle();
+      expect(fake.eaConfigPayloads, isEmpty, reason: 'nothing is sent before the confirm');
+
+      await tester.tap(find.byKey(const Key('manualTpGuardConfirm')));
+      await tester.pumpAndSettle();
+      expect(fake.eaConfigPayloads, hasLength(1));
+      expect(fake.eaConfigPayloads.single['manualTpGuard'], {'enabled': true});
+      expect(
+        tester.widget<Switch>(tpSwitch).value,
+        isFalse,
+        reason: 'no optimistic flip: the switch follows the EA_CONFIG echo',
+      );
+
+      fake.emitEaConfig(manualTpGuard: _tpGuardGroup(enabled: true, pips: 20));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(tpSwitch).value, isTrue);
+      expect(find.textContaining('20 pips TP'), findsOneWidget);
+    });
+
+    testWidgets('cancelling the confirm sends nothing', (tester) async {
+      await pump(tester);
+      fake.emitConnected();
+      fake.emitAccountInfo(accountId: 'acct-1');
+      fake.emitEaConfig(manualTpGuard: _tpGuardGroup(enabled: false));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(Switch).at(2));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(fake.eaConfigPayloads, isEmpty);
+    });
+  });
+
+  group('automation edit', () {
+    testWidgets('Edit opens that feature\'s own settings in a sheet', (tester) async {
+      await pump(tester);
+      fake.emitConnected();
+      fake.emitAccountInfo(accountId: 'acct-1');
+      fake.emitEaConfig(trail: _trailGroup(), manualTpGuard: _tpGuardGroup());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('automationEdit-Manual TP Guard')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('automationEditSheet')), findsOneWidget);
+    });
+
+    testWidgets('Auto-Strategy offers Info, not Edit: it has nothing to tune', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('automationEdit-Auto-Strategy')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('no settings of its own'), findsOneWidget);
+    });
+  });
+
+  group('bank partial', () {
+    testWidgets('defaults to 50% and sends SCALE_OUT only after a confirm', (tester) async {
+      await pump(tester);
+      fake.emitConnected();
+      fake.emitAccountInfo(accountId: 'acct-1');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('bankPartialSubmit')));
+      await tester.pumpAndSettle();
+      expect(fake.scaleOutPayloads, isEmpty);
+
+      await tester.tap(find.text('Scale Out').last);
+      await tester.pumpAndSettle();
+      expect(fake.scaleOutPayloads.single['percent'], 50);
+    });
+
+    testWidgets('a chosen preset is what gets sent, and disconnected disables the button', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(find.byKey(const Key('bankPartialSubmit'))).onPressed, isNull);
+
+      fake.emitConnected();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('75%'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('bankPartialSubmit')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Scale Out').last);
+      await tester.pumpAndSettle();
+      expect(fake.scaleOutPayloads.single['percent'], 75);
+    });
+  });
+
+  group('live monitor', () {
+    testWidgets('groups open legs by tranche with their P&L; VWAP is a dash until known', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      fake.emitBasket(positions: [
+        {..._position(ticket: 1, symbol: 'XAUUSD'), 'tranche': 'A-Scalp', 'floatingPnl': 10.0},
+        {..._position(ticket: 2, symbol: 'XAUUSD'), 'tranche': 'A-Scalp', 'floatingPnl': 5.0},
+        {..._position(ticket: 3, symbol: 'XAUUSD'), 'tranche': 'C-Runner', 'floatingPnl': 20.0},
+      ]);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('liveMonitorTranche-A')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('liveMonitorTranche-A')), matching: find.text('2 legs')), findsOneWidget);
+      expect(find.byKey(const Key('liveMonitorTranche-B')), findsNothing);
+      expect(find.descendant(of: find.byKey(const Key('liveMonitorTranche-C')), matching: find.text('1 leg')), findsOneWidget);
+      expect(find.text('VWAP —'), findsOneWidget);
+    });
+
+    testWidgets('says so when no EA positions are open', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      fake.emitBasket();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('liveMonitorEmpty')), findsOneWidget);
+    });
+  });
+
+  group('quick trade', () {
+    testWidgets('refuses an order with no stop loss and sends nothing', (tester) async {
+      await pump(tester);
+      fake.emitConnected();
+      fake.emitAccountInfo(accountId: 'acct-1');
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('quickTradeBuy')));
+      await tester.tap(find.byKey(const Key('quickTradeBuy')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('quickTradeError')), findsOneWidget);
+      expect(find.byKey(const Key('quickTradeConfirm')), findsNothing, reason: 'no confirm for an invalid order');
+    });
+
+    testWidgets('Buy and Sell are disabled while disconnected', (tester) async {
+      await pump(tester);
+      fake.emitAccountInfo(accountId: 'acct-1');
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(find.byKey(const Key('quickTradeBuy'))).onPressed, isNull);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('quickTradeSell'))).onPressed, isNull);
     });
   });
 }
