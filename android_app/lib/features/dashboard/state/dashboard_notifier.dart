@@ -1267,6 +1267,26 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         if (_lastSeenByAccount[id] == null || now.difference(_lastSeenByAccount[id]!) > _accountStaleAfter) id,
     };
     if (!setEquals(stale, state.staleAccountIds)) state = state.copyWith(staleAccountIds: stale);
+
+    // Every command, risk reading and symbol check is scoped to the selected
+    // account, and the first account ever seen stays selected. If that
+    // terminal was removed, the app kept addressing a dead account
+    // (TERMINAL_NOT_CONNECTED, its stale symbol list, a fallback drawdown
+    // ceiling). Move to the live account only when it is unambiguous, and say
+    // so -- never silently re-aim trading at one of several accounts.
+    final selected = state.selectedAccountId;
+    if (selected != null && stale.contains(selected)) {
+      final live = [for (final id in state.accounts.keys) if (!stale.contains(id)) id];
+      if (live.length == 1) {
+        selectAccount(live.single);
+        state = state.copyWith(
+          lastOrderFeedback: OrderFeedback(
+            success: true,
+            message: 'Account $selected went offline -- switched to ${live.single}.',
+          ),
+        );
+      }
+    }
   }
 
   /// Asks the bridge for a pre-trade market read on [symbol] plus a
