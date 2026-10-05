@@ -136,6 +136,24 @@ void main() {
       expect(result.risk.remainingDrawdownPercent, isNull);
       expect(result.risk.suggestedMaxRiskPercent, 15);
     });
+
+    test('parses ceilingKnown: false, and treats an absent field as known (older bridge)', () {
+      RecommendationRiskBudget parse(Map<String, dynamic> extra) => StrategyRecommendation.fromJson(
+            snapshotJson(
+              risk: {
+                'maxAccountDrawdownPercent': 80,
+                'usedDrawdownPercent': 1.0,
+                'remainingDrawdownPercent': 79.0,
+                'suggestedMaxRiskPercent': 15,
+                'drawdownGuardDisabled': false,
+                ...extra,
+              },
+            ),
+          ).risk;
+
+      expect(parse({'ceilingKnown': false}).ceilingKnown, isFalse);
+      expect(parse({}).ceilingKnown, isTrue);
+    });
   });
 
   group('RecommendationCard', () {

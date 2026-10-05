@@ -52,6 +52,7 @@ class RecommendationRiskBudget {
     required this.remainingDrawdownPercent,
     required this.suggestedMaxRiskPercent,
     required this.drawdownGuardDisabled,
+    this.ceilingKnown = true,
   });
 
   factory RecommendationRiskBudget.fromJson(Map<String, dynamic> json) {
@@ -66,6 +67,8 @@ class RecommendationRiskBudget {
       remainingDrawdownPercent: (json['remainingDrawdownPercent'] as num?)?.toDouble(),
       suggestedMaxRiskPercent: (json['suggestedMaxRiskPercent'] as num?)?.toDouble() ?? 0,
       drawdownGuardDisabled: disabled,
+      // Absent on a bridge older than 1.10.0, which only ever sent the number.
+      ceilingKnown: json['ceilingKnown'] as bool? ?? true,
     );
   }
 
@@ -91,6 +94,13 @@ class RecommendationRiskBudget {
   /// ceiling of exactly 0). Screens must render an explicit "disabled"
   /// warning state here, never "0% max drawdown" or a blocked ticket.
   final bool drawdownGuardDisabled;
+
+  /// False when the EA has not reported its kill-switch ceiling (terminal
+  /// offline or just reconnected), so [maxAccountDrawdownPercent] is only the
+  /// bridge's advisory default -- on a 4% prop-firm account it would read as
+  /// 80%. Screens must show the ceiling as unknown ("--") and ignore
+  /// [remainingDrawdownPercent] while this is false.
+  final bool ceilingKnown;
 }
 
 /// Reply to a GET_REGIME_SNAPSHOT request: the bridge's pre-trade read of

@@ -30,7 +30,8 @@ Map<String, dynamic> buildAssistantContext(DashboardState state) {
     'brokerCompanyRaw': state.brokerCompanyRaw,
     'floatingPnl': basket?.accountFloatingPnl,
     'drawdownUsedPercent': recommendation?.risk.usedDrawdownPercent,
-    'drawdownCeilingPercent': recommendation?.risk.maxAccountDrawdownPercent,
+    'drawdownCeilingPercent':
+        recommendation != null && recommendation.risk.ceilingKnown ? recommendation.risk.maxAccountDrawdownPercent : null,
     'positions': [
       if (basket != null)
         for (final position in basket.positions)

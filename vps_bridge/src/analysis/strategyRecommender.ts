@@ -223,6 +223,12 @@ function computeRiskBudget({
       ? maxAccountDrawdownPercentOverride
       : undefined;
   const drawdownGuardDisabled = rawOverride === 0;
+  // False when the EA has not reported its live kill-switch ceiling (no
+  // EA_CONFIG cached: terminal offline/just reconnected). The ceiling below
+  // is then only the static bridge default, NOT what the EA enforces, so it
+  // must not be presented as the account's limit -- a 4% prop-firm account
+  // would read as 80%. Consumers ignore the figures when this is false.
+  const ceilingKnown = rawOverride !== undefined && rawOverride >= 0;
   const maxAccountDrawdownPercent =
     rawOverride !== undefined && rawOverride >= 0 ? rawOverride : config.risk.maxAccountDrawdownPercent;
   const gridCap = config.risk.maxGridRiskPercent;
@@ -234,6 +240,7 @@ function computeRiskBudget({
       remainingDrawdownPercent: null,
       suggestedMaxRiskPercent: gridCap,
       drawdownGuardDisabled: true,
+      ceilingKnown: true,
     };
   }
 
@@ -244,6 +251,7 @@ function computeRiskBudget({
       remainingDrawdownPercent: null,
       suggestedMaxRiskPercent: Math.min(gridCap, maxAccountDrawdownPercent),
       drawdownGuardDisabled: false,
+      ceilingKnown,
     };
   }
 
@@ -258,6 +266,7 @@ function computeRiskBudget({
     remainingDrawdownPercent,
     suggestedMaxRiskPercent: Math.min(gridCap, remainingDrawdownPercent),
     drawdownGuardDisabled: false,
+    ceilingKnown,
   };
 }
 

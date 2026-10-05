@@ -283,8 +283,23 @@ describe("recommendStrategy risk budget -- maxAccountDrawdownPercentOverride (th
 
       expect(result.risk.maxAccountDrawdownPercent).toBe(10);
       expect(result.risk.drawdownGuardDisabled).toBe(false);
+      // The default is advisory only -- it must be flagged as not the EA's real limit.
+      expect(result.risk.ceilingKnown).toBe(false);
     }
   );
+
+  it("flags the ceiling as known only when the EA reported one", () => {
+    const known = recommendStrategy({
+      requestedSymbol: "EURUSD",
+      regime: reading(),
+      accountBalance: 10_000,
+      maxAccountDrawdownPercentOverride: 4,
+      nowMs: NOW,
+    });
+    expect(known.risk.ceilingKnown).toBe(true);
+    expect(known.risk.maxAccountDrawdownPercent).toBe(4);
+    expect(known.risk.remainingDrawdownPercent).not.toBeNull();
+  });
 
   it("honours a 0 override as a REAL disabled state, never discarding it for the config default", () => {
     // The "0 = ignore" landmine: 0 used to be treated as "not sane" and

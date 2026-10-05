@@ -102,8 +102,8 @@ class _DrawdownGuardBadge extends ConsumerWidget {
     final theme = Theme.of(context);
     // Reads the EA's own reported killSwitch group so the badge tracks a
     // trader's SET_EA_CONFIG change instead of a value baked in at build
-    // time. Falls back to 80 (the shipped default) until the EA's first
-    // EA_CONFIG lands -- but a REPORTED 0 is a real "disabled" value, never
+    // time. Shows an unknown limit until the EA's first EA_CONFIG lands (never
+    // a made-up 80, which on a 4% prop account claims 20x the real limit) -- a REPORTED 0 is a real "disabled" value, never
     // treated as unset (the "0 = ignore" landmine this plan fixes).
     final killSwitch = ref.watch(dashboardProvider.select((s) => s.eaConfig?.killSwitchEffective));
     if (killSwitch != null && killSwitch.disabled) {
@@ -118,7 +118,9 @@ class _DrawdownGuardBadge extends ConsumerWidget {
       color: theme.colorScheme.error,
       foreground: theme.colorScheme.onError,
       icon: Icons.shield,
-      label: 'SAFETY: ${(killSwitch?.maxDrawdownPercent ?? 80).toStringAsFixed(0)}% MAX DRAWDOWN',
+      label: killSwitch == null
+          ? 'SAFETY: LIMIT UNKNOWN'
+          : 'SAFETY: ${killSwitch.maxDrawdownPercent.toStringAsFixed(0)}% MAX DRAWDOWN',
     );
   }
 }

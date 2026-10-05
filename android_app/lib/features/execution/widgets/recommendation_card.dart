@@ -161,7 +161,7 @@ class _MetricsRow extends StatelessWidget {
           )
         else
           _Chip(
-            label: remaining == null
+            label: remaining == null || !data.risk.ceilingKnown
                 ? 'Max risk ${data.risk.suggestedMaxRiskPercent.toStringAsFixed(1)}%'
                 : 'Drawdown left ${remaining.toStringAsFixed(1)}% of ${data.risk.maxAccountDrawdownPercent.toStringAsFixed(0)}%',
           ),

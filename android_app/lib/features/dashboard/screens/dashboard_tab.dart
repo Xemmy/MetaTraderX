@@ -337,7 +337,7 @@ class _RiskCard extends ConsumerWidget {
     final risk = ref.watch(dashboardProvider.select((s) => s.strategyRecommendation?.risk));
     final ratio = ref.watch(dashboardProvider.select((s) => s.equityToBalancePercent));
 
-    final max = risk?.maxAccountDrawdownPercent;
+    final max = risk != null && risk.ceilingKnown ? risk.maxAccountDrawdownPercent : null;
     final used = risk?.usedDrawdownPercent;
 
     // An unreported drawdown is NOT a drawdown of zero. Collapsing it to 0.0
@@ -665,7 +665,7 @@ class _SmartNudge extends ConsumerWidget {
     final Color accent;
 
     final used = risk?.usedDrawdownPercent;
-    final max = risk?.maxAccountDrawdownPercent;
+    final max = risk != null && risk.ceilingKnown ? risk.maxAccountDrawdownPercent : null;
 
     if (used != null && max != null && max > 0 && used / max >= 0.75) {
       message = 'You have used ${used.toStringAsFixed(1)}% of your ${max.toStringAsFixed(0)}% '

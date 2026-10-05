@@ -547,6 +547,14 @@ export interface RegimeSnapshotRiskBudget {
   suggestedMaxRiskPercent: number;
   /** True when the EA's live kill-switch ceiling is 0 -- disabled by the trader. `maxAccountDrawdownPercent` is 0 in this case; the app must render an explicit "disabled" state rather than "0% max drawdown". */
   drawdownGuardDisabled: boolean;
+  /**
+   * False when the EA has not reported its live kill-switch ceiling (no
+   * EA_CONFIG cached for the account), so `maxAccountDrawdownPercent` is only
+   * the bridge's static advisory default. The app must show the ceiling as
+   * unknown ("--") rather than that number, and ignore
+   * `remainingDrawdownPercent` (computed against the default). Absent on bridges older than 1.10.0 (treat as true).
+   */
+  ceilingKnown: boolean;
 }
 
 /**

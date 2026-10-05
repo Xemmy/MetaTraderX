@@ -306,6 +306,7 @@ class DashboardState {
     final recommendation = strategyRecommendation;
     if (recommendation == null || symbol == null || symbol.trim().isEmpty) return null;
     if (recommendation.symbol.trim().toUpperCase() != symbol.trim().toUpperCase()) return null;
+    if (!recommendation.risk.ceilingKnown) return null;
     return recommendation.risk.remainingDrawdownPercent;
   }
 
