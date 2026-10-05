@@ -8,6 +8,11 @@ on:
       - "android_app/**"
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
+    inputs:
+      build_aab:
+        description: "Also build the Play Store app bundle (AAB). Adds several minutes."
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -31,10 +36,21 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          # Gradle's dependency/wrapper cache. Without it every run downloaded
+          # the Android toolchain dependencies from scratch -- the single
+          # slowest part of the release build.
+          cache: gradle
+          cache-dependency-path: |
+            android_app/android/**/*.gradle*
+            android_app/android/gradle/wrapper/gradle-wrapper.properties
 
-      - name: Cache Flutter SDK
+      # Restore and save are split so the SDK is cached as soon as it is
+      # installed. With the combined actions/cache step the save only ran on
+      # a fully green job, so any failing test run left the cache unsaved and
+      # the next build downloaded the SDK again.
+      - name: Restore Flutter SDK
         id: flutter-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/flutter-sdk
           key: flutter-${{ env.FLUTTER_VERSION }}-linux
@@ -46,6 +62,13 @@ jobs:
             "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
           mkdir -p "$HOME/flutter-sdk"
           tar -xf /tmp/flutter.tar.xz -C "$HOME/flutter-sdk"
+
+      - name: Save Flutter SDK
+        if: steps.flutter-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/flutter-sdk
+          key: flutter-${{ env.FLUTTER_VERSION }}-linux
 
       - name: Add Flutter to PATH
         run: echo "$HOME/flutter-sdk/flutter/bin" >> "$GITHUB_PATH"
@@ -70,11 +93,14 @@ jobs:
         run: flutter build apk --release
 
       - name: Build release AAB
+        # Opt-in (manual run with build_aab) -- it compiles the whole app a
+        # second time, and the sideloaded APK is what gets installed.
+        if: github.event_name == 'workflow_dispatch' && inputs.build_aab
         # App bundle, for Play Store-style distribution alongside the
         # sideload-friendly APK above (Phase 8 CI/CD requirement).
         run: flutter build appbundle --release
 
-      - name: Publish APK + AAB to a GitHub Release
+      - name: Publish APK (+ AAB when built) to a GitHub Release
         # Actions artifact storage has its own (separate, easily exhausted)
         # quota; release assets are billed differently, so this is used
         # instead of actions/upload-artifact to make sure the binaries are
@@ -83,9 +109,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="android-apk-${{ github.run_number }}"
-          gh release create "$tag" \
-            build/app/outputs/flutter-apk/app-release.apk \
-            build/app/outputs/bundle/release/app-release.aab \
+          assets=(build/app/outputs/flutter-apk/app-release.apk)
+          aab=build/app/outputs/bundle/release/app-release.aab
+          if [ -f "$aab" ]; then assets+=("$aab"); fi
+          gh release create "$tag" "${assets[@]}" \
             --repo "${{ github.repository }}" \
             --title "Android APK build #${{ github.run_number }}" \
             --notes "Automated release build from commit ${{ github.sha }} on \`${{ github.ref_name }}\`." \
