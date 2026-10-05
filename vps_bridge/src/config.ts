@@ -65,7 +65,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.10.0";
+export const BRIDGE_VERSION = "1.10.1";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
@@ -114,6 +114,18 @@ export const config = {
     // pino level name: "debug" | "info" | "warn" | "error" (also accepts
     // "trace"/"fatal"/"silent", pino's full level set).
     level: process.env.LOG_LEVEL ?? (isProd ? "info" : "debug"),
+    // Log file mirrored alongside stdout, so a crash's stack trace survives
+    // the console window closing (scheduled-task runs). Relative paths
+    // resolve against the working directory (the bridge folder). Empty
+    // disables it; off under the test runner so tests never write it.
+    file:
+      process.env.LOG_FILE !== undefined
+        ? process.env.LOG_FILE
+        : process.env.VITEST || process.env.NODE_ENV === "test"
+          ? ""
+          : "logs/bridge.log",
+    // Rolled to <file>.1 at startup once larger than this.
+    maxFileBytes: Number(process.env.LOG_MAX_FILE_BYTES ?? 20 * 1024 * 1024),
   },
   sentry: {
     // Unset disables Sentry entirely (index.ts skips Sentry.init) -- error

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as path from "path";
-import { parseControlFile, defaultCommonFilesDir } from "../src/supervisor";
+import { parseControlFile, defaultCommonFilesDir, decideCrashRestart } from "../src/supervisor";
 
 /**
  * parseControlFile/defaultCommonFilesDir are the pure logic behind
@@ -65,5 +65,25 @@ describe("defaultCommonFilesDir", () => {
   it("falls back to a local ./data/bridge-control dir when APPDATA is unset", () => {
     const dir = defaultCommonFilesDir({} as NodeJS.ProcessEnv);
     expect(dir.endsWith(path.join("data", "bridge-control"))).toBe(true);
+  });
+});
+
+describe("decideCrashRestart", () => {
+  const MIN = 60_000;
+
+  it("allows a first crash restart and records it", () => {
+    expect(decideCrashRestart([], 1_000, 5, 10 * MIN)).toEqual({ restart: true, history: [1_000] });
+  });
+
+  it("refuses once the cap is reached inside the window, so a crash-on-boot cannot loop", () => {
+    const history = [0, MIN, 2 * MIN, 3 * MIN, 4 * MIN];
+    expect(decideCrashRestart(history, 5 * MIN, 5, 10 * MIN).restart).toBe(false);
+  });
+
+  it("forgets restarts older than the window", () => {
+    const history = [0, MIN, 2 * MIN, 3 * MIN, 4 * MIN];
+    const decision = decideCrashRestart(history, 12 * MIN, 5, 10 * MIN);
+    expect(decision.restart).toBe(true);
+    expect(decision.history).toEqual([3 * MIN, 4 * MIN, 12 * MIN]);
   });
 });

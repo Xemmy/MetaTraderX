@@ -7,6 +7,28 @@ const logger = createLogger("supervisor");
 
 const POLL_INTERVAL_MS = 2000;
 const KILL_GRACE_MS = 3000;
+/** Delay before respawning a crashed bridge -- long enough for its sockets to release the ports. */
+const CRASH_RESTART_DELAY_MS = 3000;
+/** At most this many crash restarts inside CRASH_RESTART_WINDOW_MS, so a crash-on-boot can't loop forever. */
+const MAX_CRASH_RESTARTS = 5;
+const CRASH_RESTART_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * Whether a crashed bridge may be respawned, given when earlier crash
+ * restarts happened. Pure so the cap is unit-testable without spawning.
+ * Returns the restart history to keep (only the ones still inside the
+ * window), with `now` appended when a restart is allowed.
+ */
+export function decideCrashRestart(
+  previous: readonly number[],
+  now: number,
+  maxRestarts = MAX_CRASH_RESTARTS,
+  windowMs = CRASH_RESTART_WINDOW_MS
+): { restart: boolean; history: number[] } {
+  const recent = previous.filter((t) => now - t < windowMs);
+  if (recent.length >= maxRestarts) return { restart: false, history: recent };
+  return { restart: true, history: [...recent, now] };
+}
 
 export type BridgeControlCommand = "RESTART" | "STOP" | "START";
 
@@ -111,6 +133,12 @@ export class BridgeSupervisor {
   private child: ChildProcess | null = null;
   private lastRequestId: string | null = null;
   private pollTimer?: NodeJS.Timeout;
+  /** True while a STOP/RESTART/shutdown is taking the bridge down on purpose -- that exit is not a crash. */
+  private stopping = false;
+  /** False after a STOP until a START/RESTART: a stopped bridge must stay stopped. */
+  private wanted = true;
+  private crashRestarts: number[] = [];
+  private restartTimer?: NodeJS.Timeout;
 
   constructor(options: BridgeSupervisorOptions = {}) {
     const dir = defaultCommonFilesDir();
@@ -132,21 +160,57 @@ export class BridgeSupervisor {
     logger.info("Starting vps_bridge", { entry: this.bridgeEntry });
     const child = spawn(process.execPath, [this.bridgeEntry], { stdio: "inherit" });
     this.child = child;
-    child.on("exit", (code) => {
-      logger.warn("vps_bridge exited", { code });
-      if (this.child === child) {
-        this.child = null;
-        this.writeStatus("STOPPED");
-      }
+    child.on("exit", (code, signal) => {
+      logger.warn("vps_bridge exited", { code, signal });
+      if (this.child !== child) return;
+      this.child = null;
+      this.writeStatus("STOPPED");
+      if (!this.stopping && this.wanted && code !== 0) this.scheduleCrashRestart(code, signal);
     });
     this.writeStatus("RUNNING");
   }
 
+  /**
+   * The bridge exits on any uncaught error by design (index.ts), and nothing
+   * used to bring it back -- the EA then failed every reconnect (err 5272)
+   * and the account sat offline until someone restarted it by hand.
+   */
+  private scheduleCrashRestart(code: number | null, signal: NodeJS.Signals | null): void {
+    const decision = decideCrashRestart(this.crashRestarts, Date.now());
+    this.crashRestarts = decision.history;
+    if (!decision.restart) {
+      logger.error("vps_bridge keeps crashing -- NOT restarting it again; check the log for the stack trace", {
+        code,
+        signal,
+        restartsInWindow: decision.history.length,
+      });
+      return;
+    }
+    logger.warn("vps_bridge crashed -- restarting", {
+      code,
+      signal,
+      delayMs: CRASH_RESTART_DELAY_MS,
+      attempt: decision.history.length,
+    });
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = undefined;
+      if (this.wanted && !this.stopping) this.spawnBridge();
+    }, CRASH_RESTART_DELAY_MS);
+  }
+
   private stopBridge(): Promise<void> {
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = undefined;
+    }
     return new Promise((resolve) => {
       const child = this.child;
       if (!child) return resolve();
-      child.once("exit", () => resolve());
+      this.stopping = true;
+      child.once("exit", () => {
+        this.stopping = false;
+        resolve();
+      });
       child.kill("SIGTERM");
       setTimeout(() => {
         if (this.child === child) child.kill("SIGKILL");
@@ -166,11 +230,16 @@ export class BridgeSupervisor {
     this.lastRequestId = payload.requestId;
     logger.info("Acting on bridge control command", payload as unknown as Record<string, unknown>);
     if (payload.command === "STOP") {
+      this.wanted = false;
       this.writeStatus("STOPPED", payload.command);
       await this.stopBridge();
     } else if (payload.command === "START") {
+      this.wanted = true;
+      this.crashRestarts = [];
       this.spawnBridge();
     } else if (payload.command === "RESTART") {
+      this.wanted = true;
+      this.crashRestarts = [];
       this.writeStatus("RESTARTING", payload.command);
       await this.stopBridge();
       this.spawnBridge();
@@ -188,6 +257,7 @@ export class BridgeSupervisor {
 
   private async shutdown(): Promise<void> {
     if (this.pollTimer) clearInterval(this.pollTimer);
+    this.wanted = false;
     await this.stopBridge();
     process.exit(0);
   }

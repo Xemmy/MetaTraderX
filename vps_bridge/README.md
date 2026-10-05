@@ -101,7 +101,12 @@ If you ever see that error, this is the first thing to check.
 - `npm start` — run the compiled build
 - `npm run supervise` — run the compiled build wrapped in the Bridge Control Panel supervisor (see
   below) instead of running it directly. Use this in place of `npm start` if you want mt5_ea's
-  on-chart panel to be able to stop/restart the bridge.
+  on-chart panel to be able to stop/restart the bridge. It also restarts the bridge 3 s after a
+  crash (at most 5 times in 10 minutes, then it stays down and logs why); plain `npm start` does not.
+
+**Logs:** besides the console, every line is written to `logs/bridge.log` in the bridge folder
+(`LOG_FILE` to move or disable it; rolled to `bridge.log.1` at startup past 20 MB). After a crash,
+search it for `Uncaught exception` / `Unhandled rejection` -- the stack trace follows on that line.
 - `npm run typecheck` — type-check without emitting
 - `npm run lint` — ESLint over `src/`, `test/`, `scripts/`
 - `npm test` — run the Vitest suite once (`npm run test:watch` to re-run on change)
