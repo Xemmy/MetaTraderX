@@ -102,7 +102,9 @@ void main() {
         ],
         synced: true,
       );
-      expect(multi.resolve('GOLD'), isNull); // "GOLD" isn't a canonical id here
+      // Typed names are canonicalized like the bridge does (GOLD -> XAUUSD),
+      // and the plainest variant still wins.
+      expect(multi.resolve('GOLD')?.broker, 'XAUUSD');
       expect(multi.resolve('XAUUSD')?.broker, 'XAUUSD');
     });
 
