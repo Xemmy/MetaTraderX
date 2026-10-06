@@ -6,6 +6,7 @@ import '../../../core/models/execute_order.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../core/utils/format_money.dart';
 import '../../../core/utils/order_validation.dart';
 import '../../../widgets/app_section_card.dart';
 import '../../copy_trade/copy_trade_ui.dart';
@@ -245,14 +246,15 @@ class _QuickTradeCardState extends ConsumerState<QuickTradeCard> {
     }
 
     final label = '${side.wireValue} ${lots.toStringAsFixed(2)} $symbol';
+    final currency = state.currency;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('$label?'),
         content: Text(
           'Market order, stop loss ${_fmt(stopLoss)} '
-          '(${_money ? '\$${_fmt(slInput)} loss' : '${_fmt(slInput)} pips away'})'
-          '${takeProfit == null ? '' : ', take profit ${_fmt(takeProfit)} (${_money ? '\$${_fmt(tpInput!)} profit' : '${_fmt(tpInput!)} pips away'})'}.',
+          '(${_money ? '${formatMoney(slInput, currency)} loss' : '${_fmt(slInput)} pips away'})'
+          '${takeProfit == null ? '' : ', take profit ${_fmt(takeProfit)} (${_money ? '${formatMoney(tpInput!, currency)} profit' : '${_fmt(tpInput!)} pips away'})'}.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
