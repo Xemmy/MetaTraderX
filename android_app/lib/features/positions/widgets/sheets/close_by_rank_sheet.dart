@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/models/basket_status.dart';
@@ -91,6 +92,46 @@ class _CloseByRankSheetState extends State<CloseByRankSheet> {
   OrderSide? _side;
   RankEnd _end = RankEnd.top;
   int _count = 1;
+  final _countController = TextEditingController(text: '1');
+  final _countFocus = FocusNode();
+
+  @override
+  void dispose() {
+    _countController.dispose();
+    _countFocus.dispose();
+    super.dispose();
+  }
+
+  /// Quick picks: 1, half (rounded up) and all, de-duplicated.
+  List<(String, int)> _presets(int n) {
+    final seen = <int>{};
+    return [
+      for (final e in [('1', 1), ('Half', (n + 1) ~/ 2), ('All', n)])
+        if (seen.add(e.$2)) e,
+    ];
+  }
+
+  void _setCount(int v, int max) {
+    final c = v.clamp(1, max);
+    _countFocus.unfocus();
+    _countController.text = '$c';
+    setState(() => _count = c);
+  }
+
+  /// Typing: an empty field is allowed mid-edit; out-of-range numbers clamp
+  /// (and the field is rewritten so what is shown is what is picked).
+  void _onTyped(String v, int max) {
+    final n = int.tryParse(v);
+    if (n == null || max == 0) return;
+    final c = n.clamp(1, max);
+    if (c != n) {
+      _countController.value = TextEditingValue(
+        text: '$c',
+        selection: TextSelection.collapsed(offset: '$c'.length),
+      );
+    }
+    setState(() => _count = c);
+  }
 
   List<OrderSide> get _sidesPresent => [
     for (final s in OrderSide.values)
@@ -114,6 +155,9 @@ class _CloseByRankSheetState extends State<CloseByRankSheet> {
     final unrankable = unrankableCount(widget.legs);
     final ladder = side == null ? const <BasketPosition>[] : rankableLegs(widget.legs, side);
     final count = _count.clamp(ladder.isEmpty ? 0 : 1, ladder.length);
+    if (!_countFocus.hasFocus && _countController.text != '$count' && ladder.isNotEmpty) {
+      _countController.text = '$count';
+    }
     final picked = side == null
         ? const <BasketPosition>[]
         : pickByRank(widget.legs, side: side, end: _end, count: count);
@@ -178,19 +222,61 @@ class _CloseByRankSheetState extends State<CloseByRankSheet> {
                   IconButton(
                     tooltip: 'One fewer',
                     icon: const Icon(Icons.remove),
-                    onPressed: count > 1 ? () => setState(() => _count = count - 1) : null,
+                    onPressed: count > 1 ? () => _setCount(count - 1, ladder.length) : null,
                   ),
-                  Text(
-                    '$count of ${ladder.length}',
-                    style: theme.textTheme.titleSmall?.copyWith(fontFeatures: AppTypography.numericFeatures),
+                  SizedBox(
+                    width: 64,
+                    child: TextField(
+                      controller: _countController,
+                      focusNode: _countFocus,
+                      enabled: ladder.isNotEmpty,
+                      textAlign: TextAlign.center,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      style: theme.textTheme.titleSmall?.copyWith(fontFeatures: AppTypography.numericFeatures),
+                      decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+                      onChanged: (v) => _onTyped(v, ladder.length),
+                      onTapOutside: (_) => _countFocus.unfocus(),
+                    ),
                   ),
                   IconButton(
                     tooltip: 'One more',
                     icon: const Icon(Icons.add),
-                    onPressed: count < ladder.length ? () => setState(() => _count = count + 1) : null,
+                    onPressed: count < ladder.length ? () => _setCount(count + 1, ladder.length) : null,
                   ),
                 ],
               ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  '$count of ${ladder.length}',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: tokens.textSecondary,
+                    fontFeatures: AppTypography.numericFeatures,
+                  ),
+                ),
+              ),
+              if (ladder.length > 1)
+                Slider(
+                  value: count.toDouble(),
+                  min: 1,
+                  max: ladder.length.toDouble(),
+                  divisions: ladder.length - 1,
+                  label: '$count',
+                  onChanged: (v) => _setCount(v.round(), ladder.length),
+                ),
+              if (ladder.length > 1)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final e in _presets(ladder.length))
+                      ChoiceChip(
+                        label: Text(e.$1),
+                        selected: count == e.$2,
+                        onSelected: (_) => _setCount(e.$2, ladder.length),
+                      ),
+                  ],
+                ),
               const Divider(),
               for (final p in picked) _LegRow(position: p, currency: widget.currency, inScope: widget.canCommand(p)),
               if (picked.isNotEmpty) ...[

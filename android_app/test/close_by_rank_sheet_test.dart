@@ -91,6 +91,28 @@ void main() {
     expect(find.textContaining('does not report an entry price'), findsOneWidget);
   });
 
+  testWidgets('typing a count selects that many legs and clamps to the ladder', (tester) async {
+    await tester.pumpWidget(pumpable());
+    await tester.enterText(find.byType(TextField), '2');
+    await tester.pump();
+    expect(find.widgetWithText(FilledButton, 'Close 2 positions'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '99');
+    await tester.pump();
+    expect(find.widgetWithText(FilledButton, 'Close 3 positions'), findsOneWidget);
+    expect(find.text('3 of 3'), findsOneWidget);
+  });
+
+  testWidgets('All and Half chips pick quickly', (tester) async {
+    await tester.pumpWidget(pumpable());
+    await tester.tap(find.text('All'));
+    await tester.pump();
+    expect(find.widgetWithText(FilledButton, 'Close 3 positions'), findsOneWidget);
+    await tester.tap(find.text('Half'));
+    await tester.pump();
+    expect(find.widgetWithText(FilledButton, 'Close 2 positions'), findsOneWidget);
+  });
+
   testWidgets('both sides open offers a side toggle', (tester) async {
     await tester.pumpWidget(
       pumpable(
