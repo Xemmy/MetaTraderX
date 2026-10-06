@@ -502,6 +502,22 @@ class KillSwitchLiveStatus {
   /// `max(0, (1 - equity / peakEquity) * 100)`.
   final double drawdownPercent;
   final double maxDrawdownPercent;
+
+  /// True when the guard is armed with a usable ceiling -- the only state in
+  /// which [usedFraction] and [headroomPercent] mean anything.
+  bool get isActive => enabled && maxDrawdownPercent > 0;
+
+  /// Share of the ceiling already consumed, 0..1+ (above 1 only past the
+  /// floor, i.e. while tripped). 0 when the guard is not [isActive].
+  double get usedFraction => isActive ? drawdownPercent / maxDrawdownPercent : 0.0;
+
+  /// Percentage points left before the guard trips; never negative. 0 when
+  /// the guard is not [isActive].
+  double get headroomPercent {
+    if (!isActive) return 0.0;
+    final left = maxDrawdownPercent - drawdownPercent;
+    return left > 0 ? left : 0.0;
+  }
 }
 
 /// Where one Manual Risk Guard group stands -- see [ManualRiskGroupStatus.state].

@@ -372,6 +372,47 @@ void main() {
       expect(killSwitch.maxDrawdownPercent, 20.0);
     });
 
+    test('usedFraction and headroomPercent follow the ceiling', () {
+      const ks = KillSwitchLiveStatus(
+        enabled: true,
+        equity: 9600.0,
+        peakEquity: 10000.0,
+        equityFloor: 9600.0,
+        drawdownPercent: 1.0,
+        maxDrawdownPercent: 4.0,
+      );
+      expect(ks.isActive, isTrue);
+      expect(ks.usedFraction, 0.25);
+      expect(ks.headroomPercent, 3.0);
+    });
+
+    test('headroom never goes negative past the floor', () {
+      const ks = KillSwitchLiveStatus(
+        enabled: true,
+        equity: 9500.0,
+        peakEquity: 10000.0,
+        equityFloor: 9600.0,
+        drawdownPercent: 5.0,
+        maxDrawdownPercent: 4.0,
+      );
+      expect(ks.usedFraction, 1.25);
+      expect(ks.headroomPercent, 0.0);
+    });
+
+    test('a disabled guard reports no usage and no headroom', () {
+      const ks = KillSwitchLiveStatus(
+        enabled: false,
+        equity: 9500.0,
+        peakEquity: 10000.0,
+        equityFloor: 0.0,
+        drawdownPercent: 5.0,
+        maxDrawdownPercent: 0.0,
+      );
+      expect(ks.isActive, isFalse);
+      expect(ks.usedFraction, 0.0);
+      expect(ks.headroomPercent, 0.0);
+    });
+
     test('is null when absent, for older EA builds', () {
       final payload = BasketStatusPayload.fromJson({
         'totalFloatingPnl': 0.0,

@@ -349,8 +349,17 @@ class _RiskCard extends ConsumerWidget {
     final risk = ref.watch(dashboardProvider.select((s) => s.strategyRecommendation?.risk));
     final ratio = ref.watch(dashboardProvider.select((s) => s.equityToBalancePercent));
 
-    final max = risk != null && risk.ceilingKnown ? risk.maxAccountDrawdownPercent : null;
-    final used = risk?.usedDrawdownPercent;
+    final currency = ref.watch(dashboardProvider.select((s) => s.currency));
+    final ksStatus = ref.watch(dashboardProvider.select((s) => s.basketStatus?.killSwitch));
+    // The EA's live kill-switch is what actually trips, so when it is reported
+    // and armed it is the ring's source; the bridge's risk read below remains
+    // the fallback for an older EA (no `killSwitch`) or a disabled guard.
+    final ks = ksStatus != null && ksStatus.isActive ? ksStatus : null;
+
+    final max = ks != null
+        ? ks.maxDrawdownPercent
+        : (risk != null && risk.ceilingKnown ? risk.maxAccountDrawdownPercent : null);
+    final used = ks != null ? ks.drawdownPercent : risk?.usedDrawdownPercent;
 
     // An unreported drawdown is NOT a drawdown of zero. Collapsing it to 0.0
     // and colouring that green told the trader their risk budget was intact
@@ -402,6 +411,14 @@ class _RiskCard extends ConsumerWidget {
               value: known ? '${used.toStringAsFixed(1)}% of ${max.toStringAsFixed(0)}%' : '--',
               color: drawdownColor,
             ),
+            if (ks != null) ...[
+              AppSpacing.gapXs,
+              _RiskLegend(
+                label: 'KILL-SWITCH FLOOR',
+                value: formatMoney(ks.equityFloor, currency),
+                color: tokens.textSecondary,
+              ),
+            ],
             if (!known) ...[
               AppSpacing.gapXs,
               Text('Waiting on the bridge for this account\'s risk read.', style: context.text.labelSmall),
@@ -446,6 +463,30 @@ class _RiskCard extends ConsumerWidget {
                   value: known ? '${used.toStringAsFixed(1)}% of ${max.toStringAsFixed(0)}%' : '--',
                   color: drawdownColor,
                 ),
+                if (ks != null) ...[
+                  AppSpacing.gapMd,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _RiskLegend(
+                          label: 'KILL-SWITCH BASE',
+                          value: formatMoney(ks.peakEquity, currency),
+                          color: tokens.textSecondary,
+                        ),
+                      ),
+                      Expanded(
+                        child: _RiskLegend(
+                          label: 'FLOOR',
+                          value: formatMoney(ks.equityFloor, currency),
+                          color: tokens.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ] else if (ksStatus != null && !ksStatus.enabled) ...[
+                  AppSpacing.gapSm,
+                  Text('EA kill-switch is off.', style: context.text.labelSmall),
+                ],
                 AppSpacing.gapMd,
                 _RiskLegend(
                   label: 'EQUITY / BALANCE',
