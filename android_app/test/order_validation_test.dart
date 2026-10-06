@@ -3,6 +3,42 @@ import 'package:android_app/core/utils/order_validation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  group('money based SL/TP', () {
+    // EURUSD-like: 1 lot, tickSize 0.00001, tickValue 1.0 => $100000 per 1.0 move.
+    test('distance = money / (lots * tickValue / tickSize)', () {
+      expect(priceDistanceFromMoney(money: 50, lots: 0.5, tickValue: 1, tickSize: 0.00001)!, closeTo(0.001, 1e-9));
+    });
+
+    test('BUY: SL below ask, TP above ask; SELL mirrors off bid', () {
+      double? sl(OrderSide s) =>
+          stopLossPriceFromMoney(side: s, money: 100, lots: 1, tickValue: 1, tickSize: 0.00001, bid: 1.1, ask: 1.1001);
+      double? tp(OrderSide s) => takeProfitPriceFromMoney(
+        side: s,
+        money: 100,
+        lots: 1,
+        tickValue: 1,
+        tickSize: 0.00001,
+        bid: 1.1,
+        ask: 1.1001,
+      );
+      expect(sl(OrderSide.buy), closeTo(1.1001 - 0.001, 1e-9));
+      expect(tp(OrderSide.buy), closeTo(1.1001 + 0.001, 1e-9));
+      expect(sl(OrderSide.sell), closeTo(1.1 + 0.001, 1e-9));
+      expect(tp(OrderSide.sell), closeTo(1.1 - 0.001, 1e-9));
+    });
+
+    test('never rounds below one tick', () {
+      expect(priceDistanceFromMoney(money: 0.0001, lots: 1, tickValue: 1, tickSize: 0.00001)!, closeTo(0.00001, 1e-12));
+    });
+
+    test('returns null for unusable inputs', () {
+      expect(priceDistanceFromMoney(money: 0, lots: 1, tickValue: 1, tickSize: 0.00001), isNull);
+      expect(priceDistanceFromMoney(money: 10, lots: 0, tickValue: 1, tickSize: 0.00001), isNull);
+      expect(priceDistanceFromMoney(money: 10, lots: 1, tickValue: 0, tickSize: 0.00001), isNull);
+      expect(priceDistanceFromMoney(money: 10, lots: 1, tickValue: 1, tickSize: 0), isNull);
+    });
+  });
+
   group('stopLossPriceFromPoints / takeProfitPriceFromPoints', () {
     test('BUY: SL below ask, TP above ask', () {
       final sl = stopLossPriceFromPoints(side: OrderSide.buy, points: 200, point: 0.00001, bid: 1.10000, ask: 1.10010);

@@ -32,6 +32,11 @@ void main() {
       expect(payload.toJson(), {'ticket': 123, 'mode': 'pips', 'applyToAll': true, 'sl': 20.0, 'tp': 40.0});
     });
 
+    test('money mode sends slMoney/tpMoney and not sl/tp', () {
+      final payload = ModifySlTpPayload(ticket: 123, mode: SlTpMode.money, applyToAll: true, slMoney: 50, tpMoney: 100);
+      expect(payload.toJson(), {'ticket': 123, 'mode': 'money', 'applyToAll': true, 'slMoney': 50.0, 'tpMoney': 100.0});
+    });
+
     test('price mode omits mode field only when explicitly set', () {
       final payload = ModifySlTpPayload(ticket: 123, mode: SlTpMode.price, sl: 1.2345);
       expect(payload.toJson(), {'ticket': 123, 'mode': 'price', 'sl': 1.2345});

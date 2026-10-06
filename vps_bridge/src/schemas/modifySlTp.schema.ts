@@ -16,6 +16,8 @@
  *     direction (mirrors the legacy slPips/tpPips fields, which remain
  *     supported for backward compatibility and take priority over sl/tp
  *     when both are present under "pips" mode).
+ *   - "money": slMoney/tpMoney are the amount each targeted position loses at
+ *     its SL / makes at its TP, at its OWN lots (the EA does the conversion).
  *
  * `applyToAll` batches the modification across every one of this EA's
  * positions sharing `ticket`'s symbol (when `ticket` is given), or across
@@ -41,11 +43,14 @@ export const modifySlTpSchema = {
   not: {
     required: ["ticket", "orderId"],
   },
-  anyOf: [{ required: ["sl"] }, { required: ["tp"] }, { required: ["slPips"] }, { required: ["tpPips"] }],
+  anyOf: [{ required: ["sl"] }, { required: ["tp"] }, { required: ["slPips"] }, { required: ["tpPips"] },
+    { required: ["slMoney"] },
+    { required: ["tpMoney"] },
+  ],
   properties: {
     ticket: { type: "integer", exclusiveMinimum: 0 },
     orderId: { type: "string", minLength: 1, maxLength: 64 },
-    mode: { type: "string", enum: ["pips", "price"] },
+    mode: { type: "string", enum: ["pips", "price", "money"] },
     applyToAll: { type: "boolean" },
     /** Narrows an `applyToAll` batch to one side. Omitted = both sides. */
     direction: { type: "string", enum: ["BUY", "SELL"] },
@@ -53,5 +58,12 @@ export const modifySlTpSchema = {
     tp: { type: "number", minimum: 0 },
     slPips: { type: "number", exclusiveMinimum: 0 },
     tpPips: { type: "number", exclusiveMinimum: 0 },
+    /**
+     * Money mode: the amount (account currency) EACH targeted position loses
+     * at its SL / makes at its TP, at its own lots. The EA converts it to a
+     * price distance from the position's entry.
+     */
+    slMoney: { type: "number", exclusiveMinimum: 0 },
+    tpMoney: { type: "number", exclusiveMinimum: 0 },
   },
 } as const;

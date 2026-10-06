@@ -1927,8 +1927,11 @@ export interface ModifySlTpPayload {
   tp?: number;
   slPips?: number;
   tpPips?: number;
-  /** How `sl`/`tp` are read: absolute prices, or a distance from each position's own entry. */
-  mode?: "pips" | "price";
+  /** Money mode: amount each targeted position loses at its SL / makes at its TP (its own lots). */
+  slMoney?: number;
+  tpMoney?: number;
+  /** How `sl`/`tp` are read: absolute prices, a pips distance, or (with slMoney/tpMoney) a money amount. */
+  mode?: "pips" | "price" | "money";
   /** Batches across the symbol (with `ticket`) or the whole account (without). */
   applyToAll?: boolean;
   /**

@@ -751,8 +751,10 @@ class UnmanagedPositionCard extends StatelessWidget {
       ModifySlTpPayload(
         ticket: position.ticket,
         mode: result.mode,
-        sl: result.sl,
-        tp: result.tp,
+        sl: result.wireSl,
+        tp: result.wireTp,
+        slMoney: result.slMoney,
+        tpMoney: result.tpMoney,
       ),
     );
   }

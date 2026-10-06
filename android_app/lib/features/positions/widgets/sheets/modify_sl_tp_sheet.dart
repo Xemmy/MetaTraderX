@@ -3,9 +3,20 @@ import 'package:flutter/material.dart';
 import '../../../../core/models/modify_sl_tp.dart';
 
 /// Result of [ModifySlTpSheet]: [sl]/[tp] mean a price under
-/// [SlTpMode.price] or a pips distance under [SlTpMode.pips]; [applyToAll]
-/// is only ever true when the sheet was built with `showApplyToAll: true`.
+/// [SlTpMode.price], a pips distance under [SlTpMode.pips] or an amount of
+/// money under [SlTpMode.money]; [applyToAll] is only ever true when the sheet
+/// was built with `showApplyToAll: true`.
 typedef ModifySlTpResult = ({double? sl, double? tp, SlTpMode mode, bool applyToAll});
+
+/// Maps a [ModifySlTpResult] onto the wire fields: money amounts travel in
+/// `slMoney`/`tpMoney`, never in `sl`/`tp`.
+extension ModifySlTpResultWire on ModifySlTpResult {
+  bool get _isMoney => mode == SlTpMode.money;
+  double? get wireSl => _isMoney ? null : sl;
+  double? get wireTp => _isMoney ? null : tp;
+  double? get slMoney => _isMoney ? sl : null;
+  double? get tpMoney => _isMoney ? tp : null;
+}
 
 /// Shared SL/TP editor bottom sheet for the single-ticket
 /// ([ModifySlTpPayload.ticket]) and whole-group ([ModifySlTpPayload.orderId])
@@ -69,6 +80,7 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final pipsMode = _mode == SlTpMode.pips;
+    final moneyMode = _mode == SlTpMode.money;
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 20 + MediaQuery.of(context).viewInsets.bottom),
@@ -83,25 +95,37 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
             ],
             if (widget.infoRows != null) ...[const SizedBox(height: 16), ...widget.infoRows!],
             const SizedBox(height: 16),
-            if (widget.showPipsFields) ...[
-              SegmentedButton<SlTpMode>(
-                segments: const [
-                  ButtonSegment(value: SlTpMode.price, label: Text('Price')),
-                  ButtonSegment(value: SlTpMode.pips, label: Text('Pips')),
-                ],
-                selected: {_mode},
-                onSelectionChanged: (selection) => setState(() {
-                  _mode = selection.first;
-                  _error = null;
-                }),
+            SegmentedButton<SlTpMode>(
+              segments: [
+                const ButtonSegment(value: SlTpMode.price, label: Text('Price')),
+                if (widget.showPipsFields) const ButtonSegment(value: SlTpMode.pips, label: Text('Pips')),
+                const ButtonSegment(value: SlTpMode.money, label: Text(r'$')),
+              ],
+              selected: {_mode},
+              onSelectionChanged: (selection) => setState(() {
+                _mode = selection.first;
+                _error = null;
+              }),
+            ),
+            const SizedBox(height: 12),
+            if (moneyMode) ...[
+              Text(
+                widget.showApplyToAll && _applyToAll
+                    ? r'Each position gets its own price so it loses / makes this $ at its own lots.'
+                    : r'Price is set so the position loses / makes this $ at its own lots.',
+                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
             ],
             TextField(
               controller: _slController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
-                labelText: pipsMode ? 'Stop loss (pips, blank = unchanged)' : 'Stop loss (price, blank = unchanged)',
+                labelText: moneyMode
+                    ? r'Max loss ($, blank = unchanged)'
+                    : pipsMode
+                    ? 'Stop loss (pips, blank = unchanged)'
+                    : 'Stop loss (price, blank = unchanged)',
                 isDense: true,
               ),
             ),
@@ -110,7 +134,9 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
               controller: _tpController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
-                labelText: pipsMode
+                labelText: moneyMode
+                    ? r'Target profit ($, blank = unchanged)'
+                    : pipsMode
                     ? 'Take profit (pips, blank = unchanged)'
                     : 'Take profit (price, blank = unchanged)',
                 isDense: true,
@@ -147,7 +173,10 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
 
   void _submit() {
     final pipsMode = _mode == SlTpMode.pips;
-    final unit = pipsMode ? 'pips' : 'price';
+    final moneyMode = _mode == SlTpMode.money;
+    // Money, like pips, is a distance: it must be strictly positive.
+    final distanceMode = pipsMode || moneyMode;
+    final unit = moneyMode ? 'amount (\$)' : (pipsMode ? 'pips' : 'price');
     final slText = _slController.text.trim();
     final tpText = _tpController.text.trim();
     if (slText.isEmpty && tpText.isEmpty) {
@@ -165,8 +194,8 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
     double? tp;
     if (tpText.isNotEmpty) {
       tp = double.tryParse(tpText);
-      if (tp == null || (pipsMode && tp <= 0) || (!pipsMode && tp < 0)) {
-        setState(() => _error = 'Take profit $unit must be ${pipsMode ? 'a positive number' : 'zero or more'}');
+      if (tp == null || (distanceMode && tp <= 0) || (!distanceMode && tp < 0)) {
+        setState(() => _error = 'Take profit $unit must be ${distanceMode ? 'a positive number' : 'zero or more'}');
         return;
       }
     }

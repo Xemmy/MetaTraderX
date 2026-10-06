@@ -822,7 +822,16 @@ class PositionGroupCard extends StatelessWidget {
       ),
     );
     if (result != null) {
-      onModify(ModifySlTpPayload(orderId: orderId, mode: result.mode, sl: result.sl, tp: result.tp));
+      onModify(
+        ModifySlTpPayload(
+          orderId: orderId,
+          mode: result.mode,
+          sl: result.wireSl,
+          tp: result.wireTp,
+          slMoney: result.slMoney,
+          tpMoney: result.tpMoney,
+        ),
+      );
     }
   }
 
@@ -1122,8 +1131,10 @@ class TranchePositionRow extends StatelessWidget {
           ticket: position.ticket,
           mode: result.mode,
           applyToAll: result.applyToAll,
-          sl: result.sl,
-          tp: result.tp,
+          sl: result.wireSl,
+          tp: result.wireTp,
+          slMoney: result.slMoney,
+          tpMoney: result.tpMoney,
         ),
       );
     }

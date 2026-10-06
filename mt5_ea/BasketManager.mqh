@@ -69,6 +69,12 @@
 //     the correct side for that position's direction -- an absolute price
 //     can't generalize across positions on different symbols/directions,
 //     so this is the only mode multi-symbol account-wide edits should use.
+//   - "money" (default when slMoney/tpMoney are given): slMoney is the
+//     amount (account currency) EACH targeted position loses if its SL is
+//     hit, tpMoney the amount it makes at its TP, at that position's OWN
+//     lots (distance = money / (lots * tickValue / tickSize), from its entry
+//     price). A position whose tick data can't be resolved is skipped, never
+//     given a 0 (which would clear its stop).
 // Never touches positions on other MT5 terminals/accounts -- there is no
 // broadcast scope for this command (see vps_bridge/src/relay.ts).
 //
@@ -1895,64 +1901,120 @@ void HandleSetSymbolBreakevenLock(const string &payloadJson)
    LogInfo(StringFormat("BridgeEA: Symbol Breakeven Lock %s ENABLED (threshold %.2f)", symbol, thresholdMoney));
 }
 
-// Resolves the sl/tp to submit for the CURRENTLY SELECTED position (caller
-// must have already done PositionSelectByTicket/PositionGetTicket), given
-// the shared pips-vs-price interpretation (see this file's header comment).
-// pipsMode=false: slValue/tpValue are absolute prices, used as-is (rounded).
-// pipsMode=true: slValue/tpValue are a pips distance from THIS position's
-// own entry price, applied on the correct side for its direction -- same
-// formula the legacy account-wide scope always used.
-void ResolveModifyStopsForSelectedPosition(bool pipsMode, double slValue, bool hasSlValue, double tpValue, bool hasTpValue,
-                                            double &outSL, double &outTP)
+// Distance units MODIFY_SL_TP can express sl/tp in.
+#define MODIFY_UNIT_PRICE 0
+#define MODIFY_UNIT_PIPS  1
+#define MODIFY_UNIT_MONEY 2
+
+string ModifyUnitName(const int unit)
 {
-   string symbol = PositionGetString(POSITION_SYMBOL);
+   if(unit == MODIFY_UNIT_PIPS)
+      return "pips";
+   if(unit == MODIFY_UNIT_MONEY)
+      return "money";
+   return "price";
+}
+
+// Price distance at which ONE position of `volume` lots gains/loses `money`
+// (account currency). distance = money / (volume * tickValue / tickSize).
+// SL uses the loss-side tick value and TP the profit-side one -- the same
+// choice ManualRiskGuard / ManualTpGuard make (they differ on cross pairs).
+// Kept local because those headers are included after this one. Returns 0
+// when the symbol/volume data is unusable; callers MUST then skip the
+// modify, never send a 0 (which would clear the stop).
+double ModifyMoneyToPriceDistance(const string symbol, double volume, double money, bool isStop)
+{
+   double tickSize  = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE);
+   double tickValue = SymbolInfoDouble(symbol, isStop ? SYMBOL_TRADE_TICK_VALUE_LOSS : SYMBOL_TRADE_TICK_VALUE_PROFIT);
+   if(tickValue <= 0)
+      tickValue = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE);
+   if(tickSize <= 0 || tickValue <= 0 || volume <= 0 || money <= 0)
+      return 0;
+   double dist = money / (volume * (tickValue / tickSize));
+   // Never below one tick, so a tiny amount cannot round to the entry price.
+   if(dist < tickSize)
+      dist = tickSize;
+   return MathRound(dist / tickSize) * tickSize;
+}
+
+// Shared by the position and pending-order resolvers. Anchor is the entry
+// (or resting) price. Returns false -- leaving outputs 0 -- if a requested
+// money distance could not be computed.
+bool ResolveModifyStopsFromAnchor(const string symbol, bool isBuy, double anchor, double volume,
+                                  int unit, double slValue, bool hasSlValue, double tpValue, bool hasTpValue,
+                                  double &outSL, double &outTP)
+{
    outSL = 0;
    outTP = 0;
-   if(!pipsMode)
+   if(unit == MODIFY_UNIT_PRICE)
    {
       if(hasSlValue)
          outSL = NormalizePrice(symbol, slValue);
       if(hasTpValue)
          outTP = NormalizePrice(symbol, tpValue);
-      return;
+      return true;
    }
-   bool   isBuy      = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
-   double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
-   double pip          = PipSize(symbol);
+   double slDist = 0, tpDist = 0;
+   if(unit == MODIFY_UNIT_PIPS)
+   {
+      double pip = PipSize(symbol);
+      slDist = slValue * pip;
+      tpDist = tpValue * pip;
+   }
+   else
+   {
+      if(hasSlValue)
+      {
+         slDist = ModifyMoneyToPriceDistance(symbol, volume, slValue, true);
+         if(slDist <= 0)
+            return false;
+      }
+      if(hasTpValue)
+      {
+         tpDist = ModifyMoneyToPriceDistance(symbol, volume, tpValue, false);
+         if(tpDist <= 0)
+            return false;
+      }
+   }
    if(hasSlValue)
-      outSL = NormalizePrice(symbol, isBuy ? openPrice - slValue * pip : openPrice + slValue * pip);
+      outSL = NormalizePrice(symbol, isBuy ? anchor - slDist : anchor + slDist);
    if(hasTpValue)
-      outTP = NormalizePrice(symbol, isBuy ? openPrice + tpValue * pip : openPrice - tpValue * pip);
+      outTP = NormalizePrice(symbol, isBuy ? anchor + tpDist : anchor - tpDist);
+   return true;
+}
+
+// Resolves the sl/tp to submit for the CURRENTLY SELECTED position (caller
+// must have already done PositionSelectByTicket/PositionGetTicket), given
+// the shared price/pips/money interpretation (see this file's header comment).
+// unit=PRICE: slValue/tpValue are absolute prices, used as-is (rounded).
+// unit=PIPS: a pips distance from THIS position's own entry price, on the
+// correct side for its direction.
+// unit=MONEY: the amount THIS position (at its own lots) loses at the SL /
+// gains at the TP, converted to a price distance from its entry.
+// Returns false when a money distance cannot be computed -- skip the modify.
+bool ResolveModifyStopsForSelectedPosition(int unit, double slValue, bool hasSlValue, double tpValue, bool hasTpValue,
+                                            double &outSL, double &outTP)
+{
+   string symbol = PositionGetString(POSITION_SYMBOL);
+   bool   isBuy  = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
+   return ResolveModifyStopsFromAnchor(symbol, isBuy, PositionGetDouble(POSITION_PRICE_OPEN), PositionGetDouble(POSITION_VOLUME),
+                                       unit, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
 }
 
 // Same as ResolveModifyStopsForSelectedPosition, but for the CURRENTLY
 // SELECTED pending order (caller must have already done OrderGetTicket +
 // implicit select). Anchored to the order's own resting price
 // (ORDER_PRICE_OPEN) rather than an entry price, since it has no fill yet --
-// that resting price is what pips mode must offset from, and what the
+// that resting price is what pips/money mode must offset from, and what the
 // broker's stops-level check in ModifyPendingOrderStops measures against.
-void ResolveModifyStopsForSelectedOrder(bool pipsMode, double slValue, bool hasSlValue, double tpValue, bool hasTpValue,
+bool ResolveModifyStopsForSelectedOrder(int unit, double slValue, bool hasSlValue, double tpValue, bool hasTpValue,
                                          double &outSL, double &outTP)
 {
    string symbol = OrderGetString(ORDER_SYMBOL);
-   outSL = 0;
-   outTP = 0;
-   if(!pipsMode)
-   {
-      if(hasSlValue)
-         outSL = NormalizePrice(symbol, slValue);
-      if(hasTpValue)
-         outTP = NormalizePrice(symbol, tpValue);
-      return;
-   }
-   ENUM_ORDER_TYPE type   = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
-   bool   isBuy      = (type == ORDER_TYPE_BUY_LIMIT || type == ORDER_TYPE_BUY_STOP || type == ORDER_TYPE_BUY_STOP_LIMIT);
-   double openPrice = OrderGetDouble(ORDER_PRICE_OPEN);
-   double pip          = PipSize(symbol);
-   if(hasSlValue)
-      outSL = NormalizePrice(symbol, isBuy ? openPrice - slValue * pip : openPrice + slValue * pip);
-   if(hasTpValue)
-      outTP = NormalizePrice(symbol, isBuy ? openPrice + tpValue * pip : openPrice - tpValue * pip);
+   ENUM_ORDER_TYPE type = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+   bool isBuy = (type == ORDER_TYPE_BUY_LIMIT || type == ORDER_TYPE_BUY_STOP || type == ORDER_TYPE_BUY_STOP_LIMIT);
+   return ResolveModifyStopsFromAnchor(symbol, isBuy, OrderGetDouble(ORDER_PRICE_OPEN), OrderGetDouble(ORDER_VOLUME_CURRENT),
+                                       unit, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
 }
 
 // Granular TP/SL modification -- see the wire-format comment at the top of
@@ -1961,7 +2023,7 @@ void ResolveModifyStopsForSelectedOrder(bool pipsMode, double slValue, bool hasS
 // stays within IsOurMagic(), same as every other command here.
 void HandleModifySlTp(const string &payloadJson)
 {
-   double ticketField = 0, sl = 0, tp = 0, slPips = 0, tpPips = 0;
+   double ticketField = 0, sl = 0, tp = 0, slPips = 0, tpPips = 0, slMoney = 0, tpMoney = 0;
    string orderId = "", modeStr = "", directionStr = "";
    bool   applyToAll = false;
 
@@ -1972,6 +2034,8 @@ void HandleModifySlTp(const string &payloadJson)
    bool hasTP        = JsonExtractNumber(payloadJson, "tp", tp);
    bool hasSlPips    = JsonExtractNumber(payloadJson, "slPips", slPips);
    bool hasTpPips    = JsonExtractNumber(payloadJson, "tpPips", tpPips);
+   bool hasSlMoney   = JsonExtractNumber(payloadJson, "slMoney", slMoney);
+   bool hasTpMoney   = JsonExtractNumber(payloadJson, "tpMoney", tpMoney);
    JsonExtractBool(payloadJson, "applyToAll", applyToAll);
 
    // Optional side filter for the applyToAll sweeps below. On a hedging
@@ -2005,6 +2069,11 @@ void HandleModifySlTp(const string &payloadJson)
       LogError("BridgeEA: MODIFY_SL_TP rejected - slPips/tpPips must be positive: " + payloadJson);
       return;
    }
+   if((hasSlMoney && slMoney <= 0) || (hasTpMoney && tpMoney <= 0))
+   {
+      LogError("BridgeEA: MODIFY_SL_TP rejected - slMoney/tpMoney must be positive: " + payloadJson);
+      return;
+   }
    if(hasTicket && hasOrderId)
    {
       LogError("BridgeEA: MODIFY_SL_TP rejected - ticket and orderId are mutually exclusive: " + payloadJson);
@@ -2024,17 +2093,29 @@ void HandleModifySlTp(const string &payloadJson)
       return;
    }
 
-   // pipsMode: explicit `mode` wins; otherwise infer from which fields were
+   // unit: explicit `mode` wins; otherwise infer from which fields were
    // actually sent, same inference the legacy slPips/tpPips-only callers
    // already relied on (no behavior change for them).
-   bool pipsMode = hasMode ? (modeStr == "pips") : (hasSlPips || hasTpPips);
+   int unit = MODIFY_UNIT_PRICE;
+   if(hasMode)
+      unit = (modeStr == "pips") ? MODIFY_UNIT_PIPS : (modeStr == "money" ? MODIFY_UNIT_MONEY : MODIFY_UNIT_PRICE);
+   else if(hasSlMoney || hasTpMoney)
+      unit = MODIFY_UNIT_MONEY;
+   else if(hasSlPips || hasTpPips)
+      unit = MODIFY_UNIT_PIPS;
 
    // The legacy slPips/tpPips field names take priority over sl/tp when
    // both are present under pips mode -- sl/tp is the newer, mode-driven
-   // way to pass the same pips distance.
+   // way to pass the same pips distance. Money mode reads slMoney/tpMoney
+   // only (sl/tp there would be ambiguous).
    double slValue = 0, tpValue = 0;
    bool   hasSlValue = false, hasTpValue = false;
-   if(pipsMode)
+   if(unit == MODIFY_UNIT_MONEY)
+   {
+      if(hasSlMoney) { slValue = slMoney; hasSlValue = true; }
+      if(hasTpMoney) { tpValue = tpMoney; hasTpValue = true; }
+   }
+   else if(unit == MODIFY_UNIT_PIPS)
    {
       if(hasSlPips) { slValue = slPips; hasSlValue = true; }
       else if(hasSL) { slValue = sl; hasSlValue = true; }
@@ -2049,7 +2130,7 @@ void HandleModifySlTp(const string &payloadJson)
 
    if(!hasSlValue && !hasTpValue)
    {
-      LogError("BridgeEA: MODIFY_SL_TP rejected - requires sl/tp or slPips/tpPips: " + payloadJson);
+      LogError("BridgeEA: MODIFY_SL_TP rejected - requires sl/tp, slPips/tpPips or slMoney/tpMoney: " + payloadJson);
       return;
    }
 
@@ -2072,9 +2153,13 @@ void HandleModifySlTp(const string &payloadJson)
       if(!applyToAll)
       {
          double outSL, outTP;
-         ResolveModifyStopsForSelectedPosition(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
+         if(!ResolveModifyStopsForSelectedPosition(unit, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP))
+         {
+            LogError(StringFormat("BridgeEA: MODIFY_SL_TP #%d rejected - cannot convert money to a price distance (symbol tick data / volume unavailable)", ticket));
+            return;
+         }
          ModifySlTpAsync(ticket, outSL, hasSlValue, outTP, hasTpValue);
-         LogDebug(StringFormat("BridgeEA: MODIFY_SL_TP #%d submitted (%s)", ticket, pipsMode ? "pips" : "price"));
+         LogDebug(StringFormat("BridgeEA: MODIFY_SL_TP #%d submitted (%s)", ticket, ModifyUnitName(unit)));
          return;
       }
 
@@ -2102,7 +2187,8 @@ void HandleModifySlTp(const string &payloadJson)
          if(IsRescueAdoptedTicket(t))
             continue; // group sweep -- don't silently move a rescue-managed stop
          double outSL, outTP;
-         ResolveModifyStopsForSelectedPosition(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
+         if(!ResolveModifyStopsForSelectedPosition(unit, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP))
+            continue;
          ModifySlTpAsync(t, outSL, hasSlValue, outTP, hasTpValue);
          matched++;
       }
@@ -2127,13 +2213,14 @@ void HandleModifySlTp(const string &payloadJson)
          if(hasDirection && orderIsBuy != wantBuy)
             continue;
          double outSL, outTP;
-         ResolveModifyStopsForSelectedOrder(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
+         if(!ResolveModifyStopsForSelectedOrder(unit, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP))
+            continue;
          if(ModifyPendingOrderStops(ot, outSL, hasSlValue, outTP, hasTpValue))
             pendingMatched++;
       }
 
       LogWarn(StringFormat("BridgeEA: MODIFY_SL_TP applyToAll (symbol=%s, side=%s, %s, scope=%s) - submitted for %d position(s), %d pending order(s), %d skipped as out of scope",
-                          refSymbol, hasDirection ? directionStr : "BOTH", pipsMode ? "pips" : "price",
+                          refSymbol, hasDirection ? directionStr : "BOTH", ModifyUnitName(unit),
                           BasketScopeName(), matched, pendingMatched, outOfScope));
       return;
    }
@@ -2161,7 +2248,8 @@ void HandleModifySlTp(const string &payloadJson)
          if(IsRescueAdoptedTicket(ticket))
             continue; // group sweep -- don't silently move a rescue-managed stop
          double outSL, outTP;
-         ResolveModifyStopsForSelectedPosition(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
+         if(!ResolveModifyStopsForSelectedPosition(unit, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP))
+            continue;
          ModifySlTpAsync(ticket, outSL, hasSlValue, outTP, hasTpValue);
          matched++;
       }
@@ -2183,13 +2271,14 @@ void HandleModifySlTp(const string &payloadJson)
          if(ResolveOrderIdForMagic(orderMagic, orderLabel) != orderId)
             continue;
          double outSL, outTP;
-         ResolveModifyStopsForSelectedOrder(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
+         if(!ResolveModifyStopsForSelectedOrder(unit, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP))
+            continue;
          if(ModifyPendingOrderStops(ot, outSL, hasSlValue, outTP, hasTpValue))
             pendingMatched++;
       }
 
       LogDebug(StringFormat("BridgeEA: MODIFY_SL_TP orderId=%s (%s) - submitted for %d leg(s), %d pending order(s)",
-                          orderId, pipsMode ? "pips" : "price", matched, pendingMatched));
+                          orderId, ModifyUnitName(unit), matched, pendingMatched));
       return;
    }
 
@@ -2218,7 +2307,8 @@ void HandleModifySlTp(const string &payloadJson)
          continue; // group sweep -- don't silently move a rescue-managed stop
 
       double outSL, outTP;
-      ResolveModifyStopsForSelectedPosition(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
+      if(!ResolveModifyStopsForSelectedPosition(unit, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP))
+         continue;
       ModifySlTpAsync(ticket, outSL, hasSlValue, outTP, hasTpValue);
       modified++;
    }
@@ -2239,7 +2329,8 @@ void HandleModifySlTp(const string &payloadJson)
       if(hasDirection && orderIsBuy != wantBuy)
          continue;
       double outSL, outTP;
-      ResolveModifyStopsForSelectedOrder(pipsMode, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP);
+      if(!ResolveModifyStopsForSelectedOrder(unit, slValue, hasSlValue, tpValue, hasTpValue, outSL, outTP))
+         continue;
       if(ModifyPendingOrderStops(ot, outSL, hasSlValue, outTP, hasTpValue))
          pendingModified++;
    }
@@ -2248,7 +2339,7 @@ void HandleModifySlTp(const string &payloadJson)
    // bare "submitted for 0 position(s)" reads identically whether nothing was
    // open or every open trade was hand-placed and therefore skipped.
    LogWarn(StringFormat("BridgeEA: MODIFY_SL_TP account-wide (side=%s, %s, scope=%s) - submitted for %d position(s), %d pending order(s), %d skipped as out of scope",
-                      hasDirection ? directionStr : "BOTH", pipsMode ? "pips" : "price",
+                      hasDirection ? directionStr : "BOTH", ModifyUnitName(unit),
                       BasketScopeName(), modified, pendingModified, outOfScope));
 }
 

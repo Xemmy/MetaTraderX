@@ -26,6 +26,55 @@ double takeProfitPriceFromPoints({
   return side == OrderSide.buy ? ask + distance : bid - distance;
 }
 
+/// The price distance at which [lots] of a symbol gain/lose [money] (account
+/// currency): `money / (lots * tickValue / tickSize)`. Rounded to the nearest
+/// tick and never below one tick, mirroring `ModifyMoneyToPriceDistance` in
+/// mt5_ea/BasketManager.mqh. Null when any input is unusable, so callers can
+/// show an error instead of sending a nonsense stop.
+double? priceDistanceFromMoney({
+  required double money,
+  required double lots,
+  required double tickValue,
+  required double tickSize,
+}) {
+  if (money <= 0 || lots <= 0 || tickValue <= 0 || tickSize <= 0) return null;
+  final raw = money / (lots * (tickValue / tickSize));
+  final ticks = (raw / tickSize).round();
+  return (ticks < 1 ? 1 : ticks) * tickSize;
+}
+
+/// Stop-loss price at which this order loses [money] -- the money analogue of
+/// [stopLossPriceFromPoints] (ask for BUY, bid for SELL).
+double? stopLossPriceFromMoney({
+  required OrderSide side,
+  required double money,
+  required double lots,
+  required double tickValue,
+  required double tickSize,
+  required double bid,
+  required double ask,
+}) {
+  final distance = priceDistanceFromMoney(money: money, lots: lots, tickValue: tickValue, tickSize: tickSize);
+  if (distance == null) return null;
+  return side == OrderSide.buy ? ask - distance : bid + distance;
+}
+
+/// Take-profit price at which this order makes [money] -- the money analogue
+/// of [takeProfitPriceFromPoints].
+double? takeProfitPriceFromMoney({
+  required OrderSide side,
+  required double money,
+  required double lots,
+  required double tickValue,
+  required double tickSize,
+  required double bid,
+  required double ask,
+}) {
+  final distance = priceDistanceFromMoney(money: money, lots: lots, tickValue: tickValue, tickSize: tickSize);
+  if (distance == null) return null;
+  return side == OrderSide.buy ? ask + distance : bid - distance;
+}
+
 /// The inverse of [stopLossPriceFromPoints]: reads an absolute stop-loss
 /// price back as a pips distance, inferring which side the trader must mean
 /// from where the price sits relative to the market.

@@ -33,6 +33,14 @@ describe("MODIFY_SL_TP", () => {
     expect(ok({ ticket: 1, tpPips: 80 })).toBe(true);
   });
 
+  it("accepts money mode with positive slMoney/tpMoney only", () => {
+    expect(ok({ ticket: 1, mode: "money", slMoney: 50 })).toBe(true);
+    expect(ok({ ticket: 1, mode: "money", tpMoney: 100.5 })).toBe(true);
+    expect(ok({ applyToAll: true, ticket: 1, mode: "money", slMoney: 20, tpMoney: 40 })).toBe(true);
+    expect(ok({ ticket: 1, mode: "money", slMoney: 0 })).toBe(false);
+    expect(ok({ ticket: 1, mode: "money", tpMoney: -5 })).toBe(false);
+  });
+
   it("keeps ticket and orderId mutually exclusive", () => {
     expect(ok({ ticket: 1, orderId: "grid-1", sl: 1900 })).toBe(false);
   });

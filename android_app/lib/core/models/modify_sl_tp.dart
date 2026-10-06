@@ -2,10 +2,13 @@ import 'execute_order.dart';
 
 /// SL/TP modify modes -- see [ModifySlTpPayload.mode]. Determines whether
 /// [ModifySlTpPayload.sl]/[ModifySlTpPayload.tp] are absolute prices or a
-/// pips distance from each targeted position's own entry price.
+/// pips distance from each targeted position's own entry price, or (money)
+/// whether [ModifySlTpPayload.slMoney]/[ModifySlTpPayload.tpMoney] give the
+/// amount each position loses at its SL / makes at its TP.
 enum SlTpMode {
   price('price'),
-  pips('pips');
+  pips('pips'),
+  money('money');
 
   const SlTpMode(this.wireValue);
   final String wireValue;
@@ -37,6 +40,8 @@ class ModifySlTpPayload {
     this.tp,
     this.slPips,
     this.tpPips,
+    this.slMoney,
+    this.tpMoney,
   }) : assert(ticket == null || orderId == null, 'ticket and orderId are mutually exclusive'),
        assert(orderId == null || applyToAll != true, 'applyToAll is not supported with orderId scope'),
        assert(direction == null || applyToAll == true,
@@ -61,6 +66,12 @@ class ModifySlTpPayload {
   final double? slPips;
   final double? tpPips;
 
+  /// Money mode ([SlTpMode.money]): the amount, in account currency, that
+  /// EACH targeted position loses if its SL is hit / makes at its TP, at that
+  /// position's own lots. The EA converts it to a price distance from entry.
+  final double? slMoney;
+  final double? tpMoney;
+
   Map<String, Object?> toJson() => {
         if (ticket != null) 'ticket': ticket,
         if (orderId != null) 'orderId': orderId,
@@ -71,5 +82,7 @@ class ModifySlTpPayload {
         if (tp != null) 'tp': tp,
         if (slPips != null) 'slPips': slPips,
         if (tpPips != null) 'tpPips': tpPips,
+        if (slMoney != null) 'slMoney': slMoney,
+        if (tpMoney != null) 'tpMoney': tpMoney,
       };
 }

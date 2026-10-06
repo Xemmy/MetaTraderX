@@ -15,8 +15,9 @@ import '../providers/dashboard_providers.dart';
 /// required (the bridge rejects an order without one) and every order is
 /// confirmed first. It sends through the same [DashboardNotifier.submitOrder]
 /// as the Execution tab, so sizing copies, the bridge's pre-trade guards and
-/// the order feedback snackbar all behave identically. Take profit, risk-%
-/// sizing and presets stay on the Execution tab.
+/// the order feedback snackbar all behave identically. SL and the optional TP
+/// can be typed as a pips distance or as a $ amount (loss / profit at the
+/// order's own lots); risk-% sizing and presets stay on the Execution tab.
 class QuickTradeCard extends ConsumerStatefulWidget {
   const QuickTradeCard({super.key});
 
@@ -27,6 +28,8 @@ class QuickTradeCard extends ConsumerStatefulWidget {
 class _QuickTradeCardState extends ConsumerState<QuickTradeCard> {
   final _lots = TextEditingController(text: '0.10');
   final _slPips = TextEditingController();
+  final _tp = TextEditingController();
+  bool _money = false;
   String? _symbol;
   String? _error;
 
@@ -34,6 +37,7 @@ class _QuickTradeCardState extends ConsumerState<QuickTradeCard> {
   void dispose() {
     _lots.dispose();
     _slPips.dispose();
+    _tp.dispose();
     super.dispose();
   }
 
@@ -75,8 +79,27 @@ class _QuickTradeCardState extends ConsumerState<QuickTradeCard> {
               const SizedBox(width: AppSpacing.sm),
               Expanded(flex: 3, child: _field(const Key('quickTradeLots'), _lots, 'Lots')),
               const SizedBox(width: AppSpacing.sm),
-              Expanded(flex: 3, child: _field(const Key('quickTradeSl'), _slPips, 'SL (pips)')),
+              Expanded(flex: 3, child: _field(const Key('quickTradeSl'), _slPips, _money ? r'SL ($)' : 'SL (pips)')),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                flex: 3,
+                child: _field(const Key('quickTradeTp'), _tp, _money ? r'TP ($, opt.)' : 'TP (pips, opt.)'),
+              ),
             ],
+          ),
+          AppSpacing.gapXs,
+          SegmentedButton<bool>(
+            key: const Key('quickTradeUnit'),
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: false, label: Text('Pips')),
+              ButtonSegment(value: true, label: Text(r'$ amount')),
+            ],
+            selected: {_money},
+            onSelectionChanged: (s) => setState(() {
+              _money = s.first;
+              _error = null;
+            }),
           ),
           if (_error != null) ...[
             AppSpacing.gapXs,
@@ -106,7 +129,7 @@ class _QuickTradeCardState extends ConsumerState<QuickTradeCard> {
           ),
           AppSpacing.gapXs,
           Text(
-            'Stop loss is required and every order asks you to confirm. Take profit and risk-% sizing are on the Execution tab.',
+            r'Stop loss is required and every order asks you to confirm. With $ amount, SL/TP are the loss/profit at your lots. Risk-% sizing is on the Execution tab.',
             style: context.text.bodySmall,
           ),
         ],
@@ -121,6 +144,9 @@ class _QuickTradeCardState extends ConsumerState<QuickTradeCard> {
         inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
         decoration: InputDecoration(labelText: label, isDense: true),
       );
+
+  static String _fmt(double v) =>
+      v.toStringAsFixed(5).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
 
   Future<void> _submit(OrderSide side) async {
     setState(() => _error = null);
@@ -141,21 +167,80 @@ class _QuickTradeCardState extends ConsumerState<QuickTradeCard> {
       setState(() => _error = 'Lots must be a positive number');
       return;
     }
-    final slPips = double.tryParse(_slPips.text.trim());
-    if (slPips == null || slPips <= 0) {
-      setState(() => _error = 'SL (pips) must be a positive number');
+    final unitLabel = _money ? r'$' : 'pips';
+    final slInput = double.tryParse(_slPips.text.trim());
+    if (slInput == null || slInput <= 0) {
+      setState(() => _error = 'SL ($unitLabel) must be a positive number');
       return;
     }
-    final stopLoss = stopLossPriceFromPoints(
-      side: side,
-      points: slPips,
-      point: symbolInfo.pipSize,
-      bid: tick.bid,
-      ask: tick.ask,
-    );
+    final tpText = _tp.text.trim();
+    double? tpInput;
+    if (tpText.isNotEmpty) {
+      tpInput = double.tryParse(tpText);
+      if (tpInput == null || tpInput <= 0) {
+        setState(() => _error = 'TP ($unitLabel) must be a positive number');
+        return;
+      }
+    }
+
+    final double? stopLossOrNull;
+    double? takeProfit;
+    if (_money) {
+      stopLossOrNull = stopLossPriceFromMoney(
+        side: side,
+        money: slInput,
+        lots: lots,
+        tickValue: symbolInfo.tickValue,
+        tickSize: symbolInfo.tickSize,
+        bid: tick.bid,
+        ask: tick.ask,
+      );
+      if (tpInput != null) {
+        takeProfit = takeProfitPriceFromMoney(
+          side: side,
+          money: tpInput,
+          lots: lots,
+          tickValue: symbolInfo.tickValue,
+          tickSize: symbolInfo.tickSize,
+          bid: tick.bid,
+          ask: tick.ask,
+        );
+        if (takeProfit == null) {
+          setState(() => _error = 'Cannot convert the TP amount to a price for $symbol (no tick value yet)');
+          return;
+        }
+      }
+    } else {
+      stopLossOrNull = stopLossPriceFromPoints(
+        side: side,
+        points: slInput,
+        point: symbolInfo.pipSize,
+        bid: tick.bid,
+        ask: tick.ask,
+      );
+      if (tpInput != null) {
+        takeProfit = takeProfitPriceFromPoints(
+          side: side,
+          points: tpInput,
+          point: symbolInfo.pipSize,
+          bid: tick.bid,
+          ask: tick.ask,
+        );
+      }
+    }
+    if (stopLossOrNull == null) {
+      setState(() => _error = 'Cannot convert the SL amount to a price for $symbol (no tick value yet)');
+      return;
+    }
+    final stopLoss = stopLossOrNull;
     final slError = validateStopLossPrice(side: side, stopLossPrice: stopLoss, bid: tick.bid, ask: tick.ask);
     if (slError != null) {
       setState(() => _error = slError);
+      return;
+    }
+    final tpError = validateTakeProfitPrice(side: side, takeProfitPrice: takeProfit, bid: tick.bid, ask: tick.ask);
+    if (tpError != null) {
+      setState(() => _error = tpError);
       return;
     }
 
@@ -164,8 +249,11 @@ class _QuickTradeCardState extends ConsumerState<QuickTradeCard> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('$label?'),
-        content: Text('Market order, stop loss ${stopLoss.toStringAsFixed(5).replaceFirst(RegExp(r'0+$'), '')} '
-            '($slPips pips away).'),
+        content: Text(
+          'Market order, stop loss ${_fmt(stopLoss)} '
+          '(${_money ? '\$${_fmt(slInput)} loss' : '${_fmt(slInput)} pips away'})'
+          '${takeProfit == null ? '' : ', take profit ${_fmt(takeProfit)} (${_money ? '\$${_fmt(tpInput!)} profit' : '${_fmt(tpInput!)} pips away'})'}.',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
           FilledButton(
@@ -189,6 +277,7 @@ class _QuickTradeCardState extends ConsumerState<QuickTradeCard> {
           side: side,
           volume: lots,
           stopLoss: stopLoss,
+          takeProfit: takeProfit,
           price: side == OrderSide.buy ? tick.ask : tick.bid,
           copy: copy,
         );
