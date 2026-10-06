@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "3.94"
+#property version   "3.95"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -274,8 +274,11 @@ input double InpMaxAccountDrawdownPercent = 80.0;   // equity kill-switch ceilin
 //                        so "4%" can mean a much larger dollar loss than 4% of
 //                        the balance the trader started the day with.
 //   KS_BASE_DAY_START -- max(balance, equity) captured at each server-day
-//                        rollover and held fixed all day (the shape of a
-//                        prop-firm daily-loss rule). Does not ratchet.
+//                        rollover, then raised to the latest BALANCE whenever
+//                        realized profit lifts it (closed losses never lower
+//                        it; floating profit never moves it). Resets daily and
+//                        is stored in terminal global variables, so an EA
+//                        restart the same server day restores it.
 // Either way the value is carried in g_peakEquity, so every consumer of the
 // "peakEquity" wire field keeps working unchanged.
 enum ENUM_KILLSWITCH_BASE
@@ -1055,7 +1058,17 @@ int OnInit()
    g_peakEquity = AccountInfoDouble(ACCOUNT_EQUITY);
    g_baselineDay = KillSwitchServerDay();
    if(InpKillSwitchBaseline == KS_BASE_DAY_START)
-      g_peakEquity = MathMax(g_peakEquity, AccountInfoDouble(ACCOUNT_BALANCE));
+   {
+      // A restart/recompile/timeframe change mid-day must not move the floor:
+      // restore today's stored base if there is one, else seed and store it.
+      if(KillSwitchRestoreBaseline())
+         LogInfo(StringFormat("BridgeEA: kill-switch daily baseline restored to %.2f.", g_peakEquity));
+      else
+      {
+         g_peakEquity = MathMax(g_peakEquity, AccountInfoDouble(ACCOUNT_BALANCE));
+         KillSwitchPersistBaseline();
+      }
+   }
    g_emergencyHalt = false;
 
    // Clamp the trader-supplied ceiling into its hard bounds. Loudly, because
@@ -1766,20 +1779,63 @@ int KillSwitchServerDay()
    return (int)(TimeTradeServer() / 86400);
 }
 
+// Terminal global variables holding the DAY_START base, keyed by account so a
+// different login never reads another account's base.
+string KillSwitchBaseVar() { return StringFormat("MTX_KS_BASE_%I64d", (long)AccountInfoInteger(ACCOUNT_LOGIN)); }
+string KillSwitchDayVar()  { return StringFormat("MTX_KS_DAY_%I64d",  (long)AccountInfoInteger(ACCOUNT_LOGIN)); }
+
+void KillSwitchPersistBaseline()
+{
+   if(InpKillSwitchBaseline != KS_BASE_DAY_START)
+      return;
+   GlobalVariableSet(KillSwitchBaseVar(), g_peakEquity);
+   GlobalVariableSet(KillSwitchDayVar(), (double)g_baselineDay);
+}
+
+// True (and g_peakEquity/g_baselineDay set) when a base stored earlier the
+// SAME server day exists; false means the caller must seed a fresh one.
+bool KillSwitchRestoreBaseline()
+{
+   if(InpKillSwitchBaseline != KS_BASE_DAY_START)
+      return false;
+   string baseVar = KillSwitchBaseVar();
+   string dayVar  = KillSwitchDayVar();
+   if(!GlobalVariableCheck(baseVar) || !GlobalVariableCheck(dayVar))
+      return false;
+   double base = GlobalVariableGet(baseVar);
+   int    day  = (int)GlobalVariableGet(dayVar);
+   if(base <= 0.0 || day != KillSwitchServerDay())
+      return false;
+   g_peakEquity  = base;
+   g_baselineDay = day;
+   return true;
+}
+
 void CheckEquityKillSwitch()
 {
    double equity = AccountInfoDouble(ACCOUNT_EQUITY);
    if(InpKillSwitchBaseline == KS_BASE_DAY_START)
    {
-      // Fixed daily base, never ratcheted by intra-day gains. Re-seeded only
-      // while NOT halted: a latched halt must keep reporting the floor it
-      // tripped on until the trader resets it.
-      int today = KillSwitchServerDay();
-      if(!g_emergencyHalt && today != g_baselineDay)
+      // Daily base: re-seeded at server-day rollover, then raised to the
+      // latest balance (realized profit only -- floating profit never moves
+      // it, closed losses never lower it). Skipped while halted: a latched
+      // halt must keep reporting the floor it tripped on until reset.
+      if(!g_emergencyHalt)
       {
-         g_baselineDay = today;
-         g_peakEquity = MathMax(equity, AccountInfoDouble(ACCOUNT_BALANCE));
-         LogInfo(StringFormat("BridgeEA: kill-switch daily baseline re-seeded to %.2f (max of balance/equity at server-day rollover).", g_peakEquity));
+         double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+         int today = KillSwitchServerDay();
+         if(today != g_baselineDay)
+         {
+            g_baselineDay = today;
+            g_peakEquity = MathMax(equity, balance);
+            KillSwitchPersistBaseline();
+            LogInfo(StringFormat("BridgeEA: kill-switch daily baseline re-seeded to %.2f (max of balance/equity at server-day rollover).", g_peakEquity));
+         }
+         else if(balance > g_peakEquity)
+         {
+            g_peakEquity = balance;
+            KillSwitchPersistBaseline();
+         }
       }
    }
    else if(equity > g_peakEquity)
@@ -4663,6 +4719,7 @@ void HandleResetSafetyLockout()
    g_emergencyHalt = false;
    g_peakEquity = equity;
    g_baselineDay = KillSwitchServerDay(); // DAY_START: today's base is now the post-reset equity, not re-seeded again until tomorrow
+   KillSwitchPersistBaseline();
 
    double newFloor = g_peakEquity * (1.0 - g_maxDrawdownPercent / 100.0);
    if(wasHalted)

@@ -94,7 +94,7 @@ tab's Load... button after attaching the EA. Each has a matching `.md` spec in t
 directory explaining every value and, for the FTMO preset in particular, why
 `InpMaxAccountDrawdownPercent` is, by default, a peak-equity guard and **not** the same thing
 as a prop firm's daily drawdown rule. Set `InpKillSwitchBaseline=1` (`KS_BASE_DAY_START`) to
-measure it from the server day's starting max(balance, equity) instead -- the FTMO preset does.
+measure it from a daily base instead (server-day start max(balance, equity), raised by realized profit, stored across restarts) -- the FTMO preset does.
 Read the spec before trading a real challenge on it.
 
 ## Desk-check (CI)
