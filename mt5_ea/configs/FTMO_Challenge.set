@@ -23,10 +23,13 @@
 InpMaxLotCap=5.0
 InpSlippagePips=2.0
 
-; The EA's own equity kill-switch. This is a PEAK-EQUITY drawdown (see the
-; .md spec) -- set well inside FTMO's daily 5% so the EA's own halt trips
-; before you could reach the prop firm's limit, not at the same edge as it.
+; The EA's own equity kill-switch, measured from the day's starting
+; max(balance, equity) (InpKillSwitchBaseline=1), not the running equity peak
+; -- set well inside FTMO's daily 5% so the EA's own halt trips before you
+; could reach the prop firm's limit, not at the same edge as it.
 InpMaxAccountDrawdownPercent=4.0
+; 0 = session equity peak (old behaviour), 1 = server-day-start baseline.
+InpKillSwitchBaseline=1
 ; Freeze (opposite-side hedge) rather than close outright on trip. This
 ; still leaves a decision for you: unwind the frozen pair by hand once
 ; you've assessed the account, rather than the EA crystallizing the loss

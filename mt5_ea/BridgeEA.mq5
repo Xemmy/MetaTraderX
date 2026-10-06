@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "3.93"
+#property version   "3.94"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -267,6 +267,23 @@ input double InpSlippagePips        = 2.0;           // OrderSendAsync deviation
 const double kMinDrawdownPercent       = 1.0;
 const double kMaxDrawdownPercentCeiling = 99.0;
 input double InpMaxAccountDrawdownPercent = 80.0;   // equity kill-switch ceiling %, 0 = off, else 1-99
+// What InpMaxAccountDrawdownPercent is measured FROM.
+//   KS_BASE_PEAK      -- the session's equity high-water mark (historical
+//                        behaviour). It ratchets up with every unrealized gain
+//                        and only resets on EA restart / RESET_SAFETY_LOCKOUT,
+//                        so "4%" can mean a much larger dollar loss than 4% of
+//                        the balance the trader started the day with.
+//   KS_BASE_DAY_START -- max(balance, equity) captured at each server-day
+//                        rollover and held fixed all day (the shape of a
+//                        prop-firm daily-loss rule). Does not ratchet.
+// Either way the value is carried in g_peakEquity, so every consumer of the
+// "peakEquity" wire field keeps working unchanged.
+enum ENUM_KILLSWITCH_BASE
+{
+   KS_BASE_PEAK      = 0,
+   KS_BASE_DAY_START = 1
+};
+input ENUM_KILLSWITCH_BASE InpKillSwitchBaseline = KS_BASE_PEAK; // kill-switch drawdown base: session equity peak, or the day's starting max(balance, equity)
 // When the kill-switch trips, freeze exposure with an opposite-side hedge on
 // each owned position instead of closing it outright -- closing crystallizes
 // the loss at the worst possible instant (the moment the account is already
@@ -573,7 +590,8 @@ bool   g_socketConnected       = false; // mirrors SocketIsConnected(g_socket); 
 uint   g_disconnectedSinceTick = 0;     // GetTickCount() when the socket was first observed disconnected this outage; 0 while connected
 
 //--- Account Capital Protection hard equity kill-switch (see CheckEquityKillSwitch) ------
-double g_peakEquity     = 0.0;   // this session's high-water mark for ACCOUNT_EQUITY
+double g_peakEquity     = 0.0;   // the kill-switch's drawdown base: session high-water mark of ACCOUNT_EQUITY, or (InpKillSwitchBaseline == KS_BASE_DAY_START) the day's starting max(balance, equity)
+int    g_baselineDay    = -1;    // server-day number g_peakEquity was last seeded for (DAY_START mode only)
 bool   g_emergencyHalt  = false; // latched true once tripped; cleared only by an EA restart (OnInit) or RESET_SAFETY_LOCKOUT
 // Throttle for SweepResidualHaltExposure's retry pass. The halt is checked on
 // every tick and every timer, but re-issuing cancels/closes at that rate would
@@ -1035,6 +1053,9 @@ int OnInit()
    // session's starting equity is -- a restarted EA is a deliberate reset
    // of the kill-switch, same as g_emergencyHalt below.
    g_peakEquity = AccountInfoDouble(ACCOUNT_EQUITY);
+   g_baselineDay = KillSwitchServerDay();
+   if(InpKillSwitchBaseline == KS_BASE_DAY_START)
+      g_peakEquity = MathMax(g_peakEquity, AccountInfoDouble(ACCOUNT_BALANCE));
    g_emergencyHalt = false;
 
    // Clamp the trader-supplied ceiling into its hard bounds. Loudly, because
@@ -1739,10 +1760,29 @@ void SweepResidualHaltExposure()
    }
 }
 
+// Server-day number used to detect the daily rollover in DAY_START mode.
+int KillSwitchServerDay()
+{
+   return (int)(TimeTradeServer() / 86400);
+}
+
 void CheckEquityKillSwitch()
 {
    double equity = AccountInfoDouble(ACCOUNT_EQUITY);
-   if(equity > g_peakEquity)
+   if(InpKillSwitchBaseline == KS_BASE_DAY_START)
+   {
+      // Fixed daily base, never ratcheted by intra-day gains. Re-seeded only
+      // while NOT halted: a latched halt must keep reporting the floor it
+      // tripped on until the trader resets it.
+      int today = KillSwitchServerDay();
+      if(!g_emergencyHalt && today != g_baselineDay)
+      {
+         g_baselineDay = today;
+         g_peakEquity = MathMax(equity, AccountInfoDouble(ACCOUNT_BALANCE));
+         LogInfo(StringFormat("BridgeEA: kill-switch daily baseline re-seeded to %.2f (max of balance/equity at server-day rollover).", g_peakEquity));
+      }
+   }
+   else if(equity > g_peakEquity)
       g_peakEquity = equity;
 
    if(g_emergencyHalt)
@@ -1778,8 +1818,10 @@ void CheckEquityKillSwitch()
    int positionsHedged = 0;
    int positionsClosed  = 0;
    HedgeOrCloseAllOwnedPositions(positionsHedged, positionsClosed);
-   LogError(StringFormat("BridgeEA: EMERGENCY HALT - equity %.2f fell below the %.1f%% floor %.2f (peak %.2f). Cancelled %d pending order(s), hedged %d position(s), closed %d position(s).",
-               equity, g_maxDrawdownPercent, equityFloor, g_peakEquity, pendingsCancelled, positionsHedged, positionsClosed));
+   LogError(StringFormat("BridgeEA: EMERGENCY HALT - equity %.2f fell below the %.1f%% floor %.2f (base %.2f, %s). Cancelled %d pending order(s), hedged %d position(s), closed %d position(s).",
+               equity, g_maxDrawdownPercent, equityFloor, g_peakEquity,
+               (InpKillSwitchBaseline == KS_BASE_DAY_START) ? "day-start baseline" : "session peak",
+               pendingsCancelled, positionsHedged, positionsClosed));
    SendEmergencyHalt("MAX_DRAWDOWN", equity, g_peakEquity, drawdownPercent, positionsHedged, positionsClosed);
    // HedgeOrCloseAllOwnedPositions above already flattened or frozen the
    // scalp legs (they carry our magics); this retires the cycle bookkeeping
@@ -4620,6 +4662,7 @@ void HandleResetSafetyLockout()
 
    g_emergencyHalt = false;
    g_peakEquity = equity;
+   g_baselineDay = KillSwitchServerDay(); // DAY_START: today's base is now the post-reset equity, not re-seeded again until tomorrow
 
    double newFloor = g_peakEquity * (1.0 - g_maxDrawdownPercent / 100.0);
    if(wasHalted)

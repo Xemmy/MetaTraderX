@@ -12,8 +12,17 @@ below.
 
 ## Read this before trading a real challenge on it
 
-**`InpMaxAccountDrawdownPercent` is not FTMO's daily drawdown rule, and this preset does
-not claim to enforce that rule.** They are different shapes of guard:
+**`InpKillSwitchBaseline=1` (`KS_BASE_DAY_START`) -- what the 4% is measured from.** With the
+default (`0`, `KS_BASE_PEAK`) the 4% is taken from the session's equity high-water mark, which
+ratchets up with every unrealized gain: a run-up first and a pullback after trips the guard at a
+dollar loss well beyond 4% of the day's starting balance. This preset sets `1`: the base is
+max(balance, equity) captured at each server-day rollover, held fixed all day, and the floor is
+`base * (1 - 4%)`. Re-seeding is skipped while a halt is latched. The table below describes the
+`0` (peak) mode; in `1` mode the "Measured from" and "Resets" rows become the day-start snapshot
+and server-day rollover (server time, not FTMO's CE(S)T midnight -- check the two align on your
+broker).
+
+**In peak mode (`0`), `InpMaxAccountDrawdownPercent` is not FTMO's daily drawdown rule.** They are different shapes of guard:
 
 | | This EA's `InpMaxAccountDrawdownPercent` | FTMO's daily drawdown |
 |---|---|---|
