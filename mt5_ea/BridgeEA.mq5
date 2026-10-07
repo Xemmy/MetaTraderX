@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "3.95"
+#property version   "4.00"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -189,6 +189,8 @@
 #include "VirtualSlTp.mqh"
 #include "StrategyXGrid.mqh"
 #include "StrategyZ_VWAP.mqh"
+#include "StrategyN_NightScalp.mqh"
+#include "StrategyS_Swing.mqh"
 #include "BasketManager.mqh"
 #include "RescueHedge.mqh"
 #include "ManualRiskGuard.mqh"
@@ -1210,11 +1212,18 @@ int OnInit()
    if(!IsTesterMode())
       RestoreGridState();
 
+   // Standing Strategy N/S deploys survive restarts (StrategyS_Swing.mqh),
+   // restored before the handshake for the same reason as the grid state.
+   if(!IsTesterMode())
+      RestoreStandingStrategyState();
+
    // Dashboard Auto-Strategy toggle: defaults to InpAutoStrategyActiveDefault,
    // but the Strategy Tester harness (InpTesterAutoTrade) is self-contained --
    // there is no live bridge/Dashboard in a backtest to send
    // ENABLE_AUTO_STRATEGY, so force it active whenever that harness is armed.
-   g_AutoStrategyActive = InpAutoStrategyActiveDefault || (IsTesterMode() && InpTesterAutoTrade);
+   g_AutoStrategyActive = InpAutoStrategyActiveDefault || (IsTesterMode() && (InpTesterAutoTrade || InpNsTesterDeploy || InpSwTesterDeploy));
+   // Backtest harness for the standing strategies (no bridge to deploy them).
+   StandingStrategyTesterDeploy();
 
    g_regimeAnalyzer.Init(_Symbol);
    g_mtfStructure.Init(_Symbol);
@@ -1245,6 +1254,7 @@ int OnInit()
       // The app must never guess what tuning the EA is running, and this is
       // not on a timer -- it is sent here and after each accepted write.
       SendEaConfig("", "");
+      SendStrategyDeploysStatus(); // restored Strategy N/S deploys, so the app's Stop controls are right at once
    }
 
    EventSetMillisecondTimer(MathMax(InpSocketPollMs, 10));
@@ -1271,6 +1281,8 @@ void OnDeinit(const int reason)
    // state persistence header comment.
    if(!IsTesterMode())
       PersistGridState();
+   PersistStandingStrategyState(); // no-op in the Strategy Tester
+   ReleaseStandingStrategyHandles();
 
    EventKillTimer();
    g_regimeAnalyzer.Deinit();
@@ -1339,6 +1351,11 @@ void OnTick()
       // Cheap when nothing is deployed.
       StrategyZVwapUpdate();
 
+      // Strategy N Night Scalp / Strategy S Swing: standing, persisted
+      // deploys evaluated once per closed bar (StrategyN_NightScalp.mqh,
+      // StrategyS_Swing.mqh). Cheap when nothing is deployed.
+      StrategyNNightScalpUpdate();
+      StrategySSwingUpdate();
 
       if(IsTesterMode() && InpTesterAutoTrade)
          TesterDriverOnTick();
@@ -1464,6 +1481,12 @@ void OnTimer()
       if(!IsTesterMode() && ArraySize(g_gridDeploys) > 0)
          PersistGridState();
 
+      // Standing Strategy N/S deploys: drop "stopping" ones once flat, then
+      // the same crash safety-net snapshot as the grid's.
+      StandingStrategyHousekeeping();
+      if(ArraySize(g_nsDeploys) > 0 || ArraySize(g_swDeploys) > 0)
+         PersistStandingStrategyState();
+
       // EA Control Panel (ControlPanel.mqh): refresh the on-chart bridge
       // status readout from the supervisor's status file. A display poll,
       // not a trading input -- this cadence is plenty.
@@ -1478,6 +1501,8 @@ void OnTimer()
       SendRescueStatus();
       SendProfitCycleStatus();
       SendGridZoneStatus();
+      if(ArraySize(g_nsDeploys) > 0 || ArraySize(g_swDeploys) > 0)
+         SendStrategyDeploysStatus();
    }
 
    // Real-time telemetry fix: ACCOUNT_INFO used to go out only once on
@@ -2007,6 +2032,18 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
       return;
    }
 
+   if(IsNsMagic(magic))
+   {
+      HandleNsDealTransaction(magic, trans.deal);
+      return;
+   }
+
+   if(IsSwMagic(magic))
+   {
+      HandleSwDealTransaction(magic, trans.deal);
+      return;
+   }
+
    if(IsGridMagic(magic))
    {
       HandleGridDealTransaction(magic, trans.deal);
@@ -2211,6 +2248,7 @@ void TryReconnect()
       SendAccountInfo();
       SendMarketWatchSymbols(); // same fresh-connect handshake as OnInit
       SendEaConfig("", "");
+      SendStrategyDeploysStatus(); // restored Strategy N/S deploys, so the app's Stop controls are right at once
    }
    else
    {
@@ -2427,6 +2465,36 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleDeployStrategyZVwap(payload);
+   }
+   else if(type == "DEPLOY_STRATEGY_N_NIGHT_SCALP")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         LogError("BridgeEA: DEPLOY_STRATEGY_N_NIGHT_SCALP missing payload object: " + line);
+         return;
+      }
+      HandleDeployStrategyNNightScalp(payload);
+   }
+   else if(type == "DEPLOY_STRATEGY_S_SWING")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         LogError("BridgeEA: DEPLOY_STRATEGY_S_SWING missing payload object: " + line);
+         return;
+      }
+      HandleDeployStrategySSwing(payload);
+   }
+   else if(type == "STOP_STRATEGY_DEPLOY")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         LogError("BridgeEA: STOP_STRATEGY_DEPLOY missing payload object: " + line);
+         return;
+      }
+      HandleStopStrategyDeploy(payload);
    }
    else if(type == "CANCEL_PENDINGS")
    {
@@ -4311,6 +4379,18 @@ string ResolveOrderIdForMagic(long magic, string &label)
       int zi = FindZVwapDeployByIdx(deployIdx);
       label = "ZVWAP";
       return (zi >= 0) ? g_zVwapDeploys[zi].deployId : "";
+   }
+   if(IsNsMagic(magic))
+   {
+      int ni = FindNsDeployByMagic(magic);
+      label = "NSCALP";
+      return (ni >= 0) ? g_nsDeploys[ni].deployId : "";
+   }
+   if(IsSwMagic(magic))
+   {
+      int si = FindSwDeployByMagic(magic);
+      label = "SWING";
+      return (si >= 0) ? g_swDeploys[si].deployId : "";
    }
    if(IsGridMagic(magic))
    {

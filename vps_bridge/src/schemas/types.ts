@@ -7,6 +7,9 @@ export type MessageType =
   | "SET_GLOBAL_BREAKEVEN_TRAIL"
   | "DEPLOY_STRATEGY_X"
   | "DEPLOY_STRATEGY_Z_VWAP"
+  | "DEPLOY_STRATEGY_N_NIGHT_SCALP"
+  | "DEPLOY_STRATEGY_S_SWING"
+  | "STOP_STRATEGY_DEPLOY"
   | "CANCEL_PENDINGS"
   | "CLOSE_ALL"
   | "NUKE_ALL"
@@ -1247,6 +1250,103 @@ export interface DeployStrategyZVwapPayload {
    * EA inputs rather than per-deploy fields.
    */
   trailingStop?: boolean;
+}
+
+/**
+ * Standing night-session mean-reversion scalp deploy (see
+ * mt5_ea/StrategyN_NightScalp.mqh). Like DeployStrategyZVwapPayload it arms
+ * a per-symbol watcher rather than a fixed set of legs, but the EA persists
+ * it across restarts -- it only ends on STOP_STRATEGY_DEPLOY. Every optional
+ * field is optional so an older app can deploy with the required three; the
+ * EA falls back to its own InpNs* default for each one omitted.
+ */
+export interface DeployStrategyNNightScalpPayload {
+  deployId: string;
+  symbol: string;
+  /** Per-trade risk, % of balance. Capped at 5 (tighter than Z) because a night scalper fires repeatedly. */
+  totalRiskPercent: number;
+  /** Signal timeframe; scalping timeframes only. */
+  timeframe?: "M1" | "M5" | "M15";
+  /** GMT session window, start inclusive / end exclusive; may wrap past midnight. */
+  sessionStartHourGmt?: number;
+  sessionEndHourGmt?: number;
+  /** No new entry above this spread. Fails closed: an unreadable spread blocks entry. */
+  maxSpreadPips?: number;
+  takeProfitPips?: number;
+  /** Hard broker-side SL = ATR(14) on the signal timeframe * this. */
+  stopLossAtrMult?: number;
+  maxTradesPerSession?: number;
+  /** Entries only while ADX(14) is below this (the market is ranging). */
+  adxMax?: number;
+  /** Opt-in Chandelier ATR trailing stop, same as DeployStrategyZVwapPayload's. */
+  trailingStop?: boolean;
+}
+
+/**
+ * Standing D1-trend / H4-pullback swing deploy (see
+ * mt5_ea/StrategyS_Swing.mqh). One position at a time, held for days;
+ * persisted on the EA across restarts until STOP_STRATEGY_DEPLOY. Optional
+ * fields fall back to the EA's own InpSw* defaults.
+ */
+export interface DeployStrategySSwingPayload {
+  deployId: string;
+  symbol: string;
+  /** Per-trade risk, % of balance. */
+  totalRiskPercent: number;
+  /** TP distance = SL distance * this. */
+  rewardRiskRatio?: number;
+  /** SL distance floor = H4 ATR(14) * this. */
+  atrSlMultiplier?: number;
+  /** Entries only while D1 ADX(14) >= this (a real trend exists). */
+  adxMin?: number;
+  /** Time exit: force-close a position open this many days. */
+  maxHoldDays?: number;
+  /** Opt-in Chandelier ATR trailing stop, same as DeployStrategyZVwapPayload's. */
+  trailingStop?: boolean;
+}
+
+/**
+ * Ends a standing Strategy N or Strategy S deploy by deployId. Z VWAP and
+ * Grid deploys are untouched (the EA rejects an unknown id).
+ * `closePositions` defaults to false: stopping a strategy must never close
+ * a trade the trader didn't explicitly ask to close -- the open position
+ * otherwise keeps its broker-side SL/TP.
+ */
+export interface StopStrategyDeployPayload {
+  deployId: string;
+  closePositions?: boolean;
+}
+
+/**
+ * EA->bridge->app only (StrategyS_Swing.mqh's SendStrategyDeploysStatus),
+ * not app-originated -- not part of MessageType/payloadValidators, same as
+ * AutoStrategyStatusPayload. Current state, not an event: the full list of
+ * standing Strategy N/S deploys, sent on the EA's status cadence and
+ * immediately on every deploy/stop. The bridge caches the latest one per
+ * account_id and replays it to newly connecting clients so the app's
+ * "Active strategy deploys" card is right immediately. Deliberately carries
+ * no ticket -- a ticket means nothing on another terminal.
+ */
+export interface StrategyDeploysStatusPayload {
+  deploys: StrategyDeployStatusEntry[];
+  timestamp: number;
+}
+
+export interface StrategyDeployStatusEntry {
+  deployId: string;
+  strategy: "NIGHT_SCALP" | "SWING";
+  symbol: string;
+  /**
+   * IDLE: watching for a signal. IN_POSITION: its one position is open.
+   * OUT_OF_SESSION: Strategy N outside its GMT window. BLOCKED: a gate is
+   * refusing entries (spread, emergency halt, AutoTrading off, Friday
+   * cutoff) -- see `lastReason`.
+   */
+  state: "IDLE" | "IN_POSITION" | "OUT_OF_SESSION" | "BLOCKED";
+  /** Entries opened in the current session (N) or current server day (S). */
+  tradesToday: number;
+  /** Short human-readable reason for the latest BLOCKED/skip. Optional: absent while nothing has blocked. */
+  lastReason?: string;
 }
 
 export interface CancelPendingsPayload {}

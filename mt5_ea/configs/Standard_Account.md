@@ -80,7 +80,9 @@ Same as the FTMO preset: strategy-specific tuning (Strategy X Grid, Z-VWAP, the
 Multi-Timeframe Structure engine, Market Regime
 detection) is left at `BridgeEA.mq5`'s compiled defaults, since none of those strategies
 trade on their own -- each is armed by an explicit `DEPLOY_STRATEGY_*` command carrying
-its own per-deploy risk fields. Size those at deploy time.
+its own per-deploy risk fields. Size those at deploy time. Strategy N Night Scalp and
+Strategy S Swing are the exception to "none trade on their own": they still need an explicit
+deploy, but then keep trading, across restarts, until stopped from the Dashboard.
 
 ## Loading it
 

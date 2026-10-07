@@ -17,6 +17,9 @@ import type {
   BasketStatusPayload,
   DeployStrategyXPayload,
   DeployStrategyZVwapPayload,
+  DeployStrategyNNightScalpPayload,
+  DeployStrategySSwingPayload,
+  StrategyDeploysStatusPayload,
   EmergencyHaltPayload,
   ExecuteOrderPayload,
   GetRegimeSnapshotPayload,
@@ -333,6 +336,14 @@ export class WsRelayServer {
   private readonly lastAutoStrategyStatusByAccount = new Map<string, AutoStrategyStatusPayload>();
 
   /**
+   * Latest STRATEGY_DEPLOYS_STATUS per account_id (standing Strategy N/S
+   * deploys). Current state, not an event, so it is replayed to newly
+   * connecting clients same as AUTO_STRATEGY_STATUS -- the app's Stop
+   * controls must be correct immediately, not after the next status tick.
+   */
+  private readonly lastStrategyDeploysStatusByAccount = new Map<string, StrategyDeploysStatusPayload>();
+
+  /**
    * Latest EA_CONFIG per account_id (Settings tab's EA Tuning section),
    * replayed to newly connecting clients same as ACCOUNT_INFO/EMERGENCY_HALT.
    *
@@ -544,6 +555,7 @@ export class WsRelayServer {
     this.lastAccountInfoByAccount.delete(accountId);
     this.lastBasketStatusByAccount.delete(accountId);
     this.lastAutoStrategyStatusByAccount.delete(accountId);
+    this.lastStrategyDeploysStatusByAccount.delete(accountId);
     this.lastMarketRegimeByAccount.delete(accountId);
     this.lastMtfStructureByAccount.delete(accountId);
   }
@@ -767,6 +779,14 @@ export class WsRelayServer {
       const status = payload as Partial<AutoStrategyStatusPayload> | undefined;
       if (typeof status?.active === "boolean" && typeof status.timestamp === "number") {
         this.lastAutoStrategyStatusByAccount.set(accountId, status as AutoStrategyStatusPayload);
+      }
+    } else if ((type as string) === "STRATEGY_DEPLOYS_STATUS") {
+      // Standing Strategy N/S deploys: EA-originated only, same
+      // EA-broadcast-only caveat as AUTO_STRATEGY_STATUS above. Narrowed
+      // just enough to be safe to replay.
+      const status = payload as Partial<StrategyDeploysStatusPayload> | undefined;
+      if (Array.isArray(status?.deploys) && typeof status.timestamp === "number") {
+        this.lastStrategyDeploysStatusByAccount.set(accountId, status as StrategyDeploysStatusPayload);
       }
     } else if ((type as string) === "EA_CONFIG") {
       // EA Tuning: EA-originated only, same EA-broadcast-only caveat as
@@ -1079,6 +1099,9 @@ export class WsRelayServer {
     for (const [accountId, payload] of this.lastAutoStrategyStatusByAccount) {
       replay("AUTO_STRATEGY_STATUS", accountId, payload);
     }
+    for (const [accountId, payload] of this.lastStrategyDeploysStatusByAccount) {
+      replay("STRATEGY_DEPLOYS_STATUS", accountId, payload);
+    }
     for (const [accountId, payload] of this.lastEaConfigByAccount) {
       replay("EA_CONFIG", accountId, payload);
     }
@@ -1306,7 +1329,9 @@ export class WsRelayServer {
     if (
       type === "EXECUTE_ORDER" ||
       type === "DEPLOY_STRATEGY_X" ||
-      type === "DEPLOY_STRATEGY_Z_VWAP"
+      type === "DEPLOY_STRATEGY_Z_VWAP" ||
+      type === "DEPLOY_STRATEGY_N_NIGHT_SCALP" ||
+      type === "DEPLOY_STRATEGY_S_SWING"
     ) {
       const drawdownCheck = checkDrawdown({
         floatingPnl: guardAccountId ? this.lastFloatingPnlByAccount.get(guardAccountId) : undefined,
@@ -1506,6 +1531,18 @@ export class WsRelayServer {
       // Registered so a later TRADE_UPDATE CLOSED for this deployId can be
       // correlated back to this strategy/account by the loss guard above.
       if (guardAccountId) this.zVwapLossGuard.registerDeploy(zVwapPayload.deployId, guardAccountId);
+    }
+
+    if (type === "DEPLOY_STRATEGY_N_NIGHT_SCALP" || type === "DEPLOY_STRATEGY_S_SWING") {
+      // Same account-risk ceiling as DEPLOY_STRATEGY_X/Z (checkGridRisk is
+      // generic over totalRiskPercent/accountBalance).
+      const standingPayload = envelope.payload as DeployStrategyNNightScalpPayload | DeployStrategySSwingPayload;
+      const riskCheck = checkGridRisk({ totalRiskPercent: standingPayload.totalRiskPercent, accountBalance });
+      if (!riskCheck.allowed) {
+        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason, correlationId, accountId);
+        logger.warn(`Rejected ${type}: risk guard tripped`, { clientId, reason: riskCheck.reason });
+        return;
+      }
     }
 
     if (type === "EXECUTE_ORDER") {

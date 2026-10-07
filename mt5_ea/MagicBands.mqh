@@ -13,7 +13,9 @@
 //   [0, InpGridMagicOffset)                          tranche groups (EXECUTE_ORDER)
 //   [InpGridMagicOffset, MTX_RETIRED_MARTINGALE_...)  Grid legs (StrategyXGrid.mqh)
 //   [MTX_RETIRED_MARTINGALE_..., InpZVwapMagicOffset) retired: Martingale/DCA ladders
-//   [InpZVwapMagicOffset, MTX_RETIRED_ENVELOPES_...)  VWAP Fade (StrategyZ_VWAP.mqh)
+//   [InpZVwapMagicOffset, MTX_NIGHT_SCALP_...)        VWAP Fade (StrategyZ_VWAP.mqh)
+//   [MTX_NIGHT_SCALP_..., MTX_SWING_...)              Night Scalp (StrategyN_NightScalp.mqh)
+//   [MTX_SWING_..., MTX_RETIRED_ENVELOPES_...)        Swing (StrategyS_Swing.mqh)
 //   [MTX_RETIRED_ENVELOPES_..., InpProfitCycle...)    retired: Envelopes and Trend
 //   [InpProfitCycleMagicOffset, InpRescue...)         Profit Cycle scalp legs
 //   [InpRescueMagicOffset, InpKillSwitchHedge...)     Rescue Hedge legs
@@ -32,6 +34,13 @@
 // never on top: the kill-switch hedge magic is IsOurMagic's upper bound
 // (BridgeEA.mq5), so anything numerically above it is another EA's.
 //
+// Night Scalp and Swing were carved out of the TOP of the old VWAP band
+// ([900000, 1300000) -> VWAP keeps [900000, 1100000)) rather than reusing a
+// retired gap, which may still hold a live leftover leg. VWAP magics are
+// InpZVwapMagicOffset + a per-restart deploy counter, so a live VWAP leg
+// numbered 200000+ deploys in -- the only one this re-bound reclassifies --
+// is not a practical possibility.
+//
 // These were `input`s while their strategies existed; they are constants
 // now because nothing may move them without moving the bounds above too.
 //
@@ -39,7 +48,9 @@
 #define MAGIC_BANDS_MQH
 
 #define MTX_RETIRED_MARTINGALE_MAGIC_OFFSET 600000  // was InpMartingaleMagicOffset: lower edge of the retired ladder band, upper bound of IsGridMagic
-#define MTX_RETIRED_ENVELOPES_MAGIC_OFFSET  1300000 // was InpEnvelopesMagicOffset: lower edge of the retired Envelopes/Trend band, upper bound of IsZVwapMagic
+#define MTX_RETIRED_ENVELOPES_MAGIC_OFFSET  1300000 // was InpEnvelopesMagicOffset: lower edge of the retired Envelopes/Trend band, upper bound of IsSwMagic
+#define MTX_NIGHT_SCALP_MAGIC_OFFSET        1100000 // Strategy N Night Scalp band start; upper bound of IsZVwapMagic
+#define MTX_SWING_MAGIC_OFFSET              1200000 // Strategy S Swing band start; upper bound of IsNsMagic
 
 // True for a magic inside one of the retired strategies' reserved bands.
 // Decoders (ResolveOrderIdForMagic, OnTradeTransaction) test this before

@@ -170,6 +170,26 @@ class WebSocketService {
     return _sendSigned('DEPLOY_STRATEGY_Z_VWAP', payloadJson, accountId: accountId, broadcast: broadcast);
   }
 
+  /// Signs and sends a DEPLOY_STRATEGY_N_NIGHT_SCALP envelope (standing
+  /// night-session scalp). `broadcast: true` fans it out to every connected
+  /// terminal (Trade Copier mode), same as [sendDeployStrategyZVwap].
+  bool sendDeployStrategyNNightScalp(Map<String, Object?> payloadJson, {String? accountId, bool broadcast = false}) {
+    return _sendSigned('DEPLOY_STRATEGY_N_NIGHT_SCALP', payloadJson, accountId: accountId, broadcast: broadcast);
+  }
+
+  /// Signs and sends a DEPLOY_STRATEGY_S_SWING envelope (standing swing
+  /// strategy). `broadcast: true` fans it out like [sendDeployStrategyZVwap].
+  bool sendDeployStrategySSwing(Map<String, Object?> payloadJson, {String? accountId, bool broadcast = false}) {
+    return _sendSigned('DEPLOY_STRATEGY_S_SWING', payloadJson, accountId: accountId, broadcast: broadcast);
+  }
+
+  /// Signs and sends a STOP_STRATEGY_DEPLOY envelope for one standing
+  /// Strategy N/S deploy. Never broadcast: a deployId belongs to one
+  /// terminal, so there is deliberately no `broadcast` parameter.
+  bool sendStopStrategyDeploy(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('STOP_STRATEGY_DEPLOY', payloadJson, accountId: accountId);
+  }
+
   /// Signs and sends a CANCEL_PENDINGS envelope (no fields).
   bool sendCancelPendings({String? accountId}) =>
       _sendSigned('CANCEL_PENDINGS', const <String, Object?>{}, accountId: accountId);

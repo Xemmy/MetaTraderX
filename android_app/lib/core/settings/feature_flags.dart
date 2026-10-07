@@ -8,6 +8,8 @@ class FeatureFlags {
     this.showPricePointsCalc = true,
     this.showStrategyXMode = true,
     this.showStrategyZVwapMode = true,
+    this.showNightScalpMode = false,
+    this.showSwingMode = false,
     this.showDetailedTranchePreview = true,
     this.showEmergencyNukeButtons = true,
     this.showNetworkLatency = true,
@@ -31,6 +33,22 @@ class FeatureFlags {
   /// Execution tab: the VWAP Fade mode and its deploy form (the wire's
   /// DEPLOY_STRATEGY_Z_VWAP -- an XAUUSD-oriented fade back to VWAP).
   final bool showStrategyZVwapMode;
+
+  /// Execution tab: the Night Scalp mode and its deploy form (the wire's
+  /// DEPLOY_STRATEGY_N_NIGHT_SCALP).
+  ///
+  /// Defaults OFF, like showProfitCycle: a deployed Night Scalp opens
+  /// positions on its own every night, and survives EA restarts, until it is
+  /// explicitly stopped. That should be opted into deliberately. The
+  /// Dashboard's "Strategy deploys" card (with its Stop button) shows
+  /// regardless of this flag whenever anything is deployed -- hiding the
+  /// way to stop a running strategy is never acceptable.
+  final bool showNightScalpMode;
+
+  /// Execution tab: the Swing mode and its deploy form (the wire's
+  /// DEPLOY_STRATEGY_S_SWING). Defaults OFF for the same reason as
+  /// showNightScalpMode.
+  final bool showSwingMode;
 
   /// Execution tab: the per-tranche (A/B/C) lot breakdown inside the Order
   /// Summary / Grid Summary cards.
@@ -105,6 +123,8 @@ class FeatureFlags {
     bool? showPricePointsCalc,
     bool? showStrategyXMode,
     bool? showStrategyZVwapMode,
+    bool? showNightScalpMode,
+    bool? showSwingMode,
     bool? showDetailedTranchePreview,
     bool? showEmergencyNukeButtons,
     bool? showNetworkLatency,
@@ -121,6 +141,8 @@ class FeatureFlags {
       showPricePointsCalc: showPricePointsCalc ?? this.showPricePointsCalc,
       showStrategyXMode: showStrategyXMode ?? this.showStrategyXMode,
       showStrategyZVwapMode: showStrategyZVwapMode ?? this.showStrategyZVwapMode,
+      showNightScalpMode: showNightScalpMode ?? this.showNightScalpMode,
+      showSwingMode: showSwingMode ?? this.showSwingMode,
       showDetailedTranchePreview: showDetailedTranchePreview ?? this.showDetailedTranchePreview,
       showEmergencyNukeButtons: showEmergencyNukeButtons ?? this.showEmergencyNukeButtons,
       showNetworkLatency: showNetworkLatency ?? this.showNetworkLatency,

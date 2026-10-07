@@ -19,7 +19,11 @@ import '../../../core/models/broker_symbol.dart';
 import '../../../core/models/close_position.dart';
 import '../../../core/models/copy_trade.dart';
 import '../../../core/models/deploy_strategy_x.dart';
+import '../../../core/models/deploy_strategy_n_night_scalp.dart';
+import '../../../core/models/deploy_strategy_s_swing.dart';
 import '../../../core/models/deploy_strategy_z_vwap.dart';
+import '../../../core/models/stop_strategy_deploy.dart';
+import '../../../core/models/strategy_deploys_status.dart';
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/market_regime.dart';
@@ -1163,6 +1167,88 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     return deployId;
   }
 
+  /// Signs and sends a DEPLOY_STRATEGY_N_NIGHT_SCALP envelope to the
+  /// selected account. Returns the generated deployId, or null if there is
+  /// no live connection. No copy-trade legs: a standing deploy lives on one
+  /// terminal and is stopped there by its own deployId.
+  String? deployStrategyNNightScalp({
+    required String symbol,
+    required double totalRiskPercent,
+    String? timeframe,
+    int? sessionStartHourGmt,
+    int? sessionEndHourGmt,
+    double? maxSpreadPips,
+    double? takeProfitPips,
+    double? stopLossAtrMult,
+    int? maxTradesPerSession,
+    double? adxMax,
+  }) {
+    final deployId = _nonceGenerator.generate();
+    final payload = DeployStrategyNNightScalpPayload(
+      deployId: deployId,
+      symbol: symbol,
+      totalRiskPercent: totalRiskPercent,
+      timeframe: timeframe,
+      sessionStartHourGmt: sessionStartHourGmt,
+      sessionEndHourGmt: sessionEndHourGmt,
+      maxSpreadPips: maxSpreadPips,
+      takeProfitPips: takeProfitPips,
+      stopLossAtrMult: stopLossAtrMult,
+      maxTradesPerSession: maxTradesPerSession,
+      adxMax: adxMax,
+    );
+    final sent = _webSocketService.sendDeployStrategyNNightScalp(payload.toJson(), accountId: state.selectedAccountId);
+    return _standingDeploySent(sent, deployId);
+  }
+
+  /// Signs and sends a DEPLOY_STRATEGY_S_SWING envelope to the selected
+  /// account. Returns the generated deployId, or null if not connected.
+  String? deployStrategySSwing({
+    required String symbol,
+    required double totalRiskPercent,
+    double? rewardRiskRatio,
+    double? atrSlMultiplier,
+    double? adxMin,
+    int? maxHoldDays,
+  }) {
+    final deployId = _nonceGenerator.generate();
+    final payload = DeployStrategySSwingPayload(
+      deployId: deployId,
+      symbol: symbol,
+      totalRiskPercent: totalRiskPercent,
+      rewardRiskRatio: rewardRiskRatio,
+      atrSlMultiplier: atrSlMultiplier,
+      adxMin: adxMin,
+      maxHoldDays: maxHoldDays,
+    );
+    final sent = _webSocketService.sendDeployStrategySSwing(payload.toJson(), accountId: state.selectedAccountId);
+    return _standingDeploySent(sent, deployId);
+  }
+
+  /// Ends a standing Strategy N/S deploy on the selected account. The card
+  /// only drops it once the EA's next STRATEGY_DEPLOYS_STATUS no longer
+  /// lists it -- never optimistically. Returns false if not connected.
+  bool stopStrategyDeploy(String deployId, {bool closePositions = false}) {
+    final payload = StopStrategyDeployPayload(deployId: deployId, closePositions: closePositions);
+    final sent = _webSocketService.sendStopStrategyDeploy(payload.toJson(), accountId: state.selectedAccountId);
+    if (!sent) {
+      state = state.copyWith(
+        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
+      );
+    }
+    return sent;
+  }
+
+  String? _standingDeploySent(bool sent, String deployId) {
+    if (!sent) {
+      state = state.copyWith(
+        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
+      );
+      return null;
+    }
+    return deployId;
+  }
+
   // ---- Copy trading -------------------------------------------------------
 
   CopyLegStatus _sourceLeg(String? accountId, String orderId, String size) {
@@ -1860,6 +1946,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(autoStrategyActive: autoStrategy.active));
         // Confirmed by the EA -- see the BASKET_STATUS arm above.
         _automationRevert = null;
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId)
+          when type == MessageType.strategyDeploysStatus:
+        // Full current list from the EA -- replaced wholesale, never merged.
+        final status = StrategyDeploysStatus.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(strategyDeploys: status.deploys));
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId)
           when type == MessageType.marketWatchSymbols || type == MessageType.availableSymbols:
         // Dynamic Symbol Synchronization. Both carry the same catalog shape

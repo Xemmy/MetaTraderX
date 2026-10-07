@@ -34,6 +34,7 @@ import '../widgets/automation_edit_sheet.dart';
 import '../widgets/bank_partial_card.dart';
 import '../widgets/live_monitor_card.dart';
 import '../widgets/quick_trade_card.dart';
+import '../widgets/strategy_deploys_card.dart';
 import '../widgets/breakeven_trail_copy.dart';
 import '../widgets/connection_status_badge.dart';
 import '../widgets/feature_info_icon.dart';
@@ -114,7 +115,16 @@ class DashboardTab extends ConsumerWidget {
 
     return SafeArea(
       child: CustomScrollView(
-        slivers: buildBlockSlivers(context: context, layout: layout, builders: builders),
+        slivers: [
+          // Running Strategy N/S deploys, pinned above the customizable
+          // blocks so their Stop buttons can never be hidden (see
+          // StrategyDeploysCard). Renders nothing when nothing is deployed.
+          const SliverPadding(
+            padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+            sliver: SliverToBoxAdapter(child: StrategyDeploysCard()),
+          ),
+          ...buildBlockSlivers(context: context, layout: layout, builders: builders),
+        ],
       ),
     );
   }

@@ -17,9 +17,9 @@ vps_bridge  <--TCP (127.0.0.1:5555, loopback, newline-JSON)-->  BridgeEA.mq5  <-
 
 Auto-detects your MetaTrader 5 terminal's data folder (asks you to pick if more than one is
 installed) and copies `BridgeEA.mq5` plus every `.mqh` header it `#include`s -- `StrategyXGrid.mqh`,
-`StrategyZ_VWAP.mqh`, `Logging.mqh`, `MagicBands.mqh`, `BasketManager.mqh`,
-`RescueHedge.mqh`, `ProfitCycle.mqh`, `MarketRegimeAnalyzer.mqh`, `MtfStructureAnalyzer.mqh` and
-`ControlPanel.mqh` (the compile fails without every one of them sitting alongside `BridgeEA.mq5`) --
+`StrategyZ_VWAP.mqh`, `StrategyN_NightScalp.mqh`, `StrategyS_Swing.mqh`, `Logging.mqh`,
+`MagicBands.mqh`, `BasketManager.mqh`, `RescueHedge.mqh`, `ProfitCycle.mqh`,
+`MarketRegimeAnalyzer.mqh`, `MtfStructureAnalyzer.mqh` and `ControlPanel.mqh` (the compile fails without every one of them sitting alongside `BridgeEA.mq5`) --
 into its `MQL5/Experts/` folder. Pass
 `-MetaEditorPath` to also have
 it compile the EA for you via
@@ -69,8 +69,8 @@ preload.
 ### Manual steps (or what the script above automates)
 
 1. Copy `BridgeEA.mq5` and every `.mqh` file in this directory (`StrategyXGrid.mqh`,
-   `StrategyZ_VWAP.mqh`, `Logging.mqh`, `MagicBands.mqh`, `BasketManager.mqh`,
-   `RescueHedge.mqh`, `ProfitCycle.mqh`, `MarketRegimeAnalyzer.mqh`, `MtfStructureAnalyzer.mqh`,
+   `StrategyZ_VWAP.mqh`, `StrategyN_NightScalp.mqh`, `StrategyS_Swing.mqh`, `Logging.mqh`,
+   `MagicBands.mqh`, `BasketManager.mqh`, `RescueHedge.mqh`, `ProfitCycle.mqh`, `MarketRegimeAnalyzer.mqh`, `MtfStructureAnalyzer.mqh`,
    `ControlPanel.mqh`) into `MQL5/Experts/` in your terminal's data folder, then compile
    **`BridgeEA.mq5`** in MetaEditor (not any `.mqh` file -- see above).
 2. In the terminal: **Tools > Options > Expert Advisors**
@@ -149,6 +149,16 @@ are all no-ops there instead of retrying a connection that can never succeed.
    Chandelier trailing, FIBL, `GlobalBreakevenManager`, the Basket & Execution Control Tools --
    against positions you open manually in Visual Mode, without any synthesized orders competing
    for the same account.
+
+The standing strategies have their own switches: **`InpNsTesterDeploy = true`** deploys Strategy N
+Night Scalp, and **`InpSwTesterDeploy = true`** deploys Strategy S Swing, on the tested chart symbol
+at start (risk `InpNsTesterRiskPercent` / `InpSwTesterRiskPercent`, every other setting from the
+`InpNs*` / `InpSw*` defaults). Either one forces `g_AutoStrategyActive` on, like
+`InpTesterAutoTrade`. Night Scalp's GMT session window needs the broker's server-minus-GMT offset,
+which `TimeGMT()` does not give inside the tester -- set **`InpNsTesterGmtOffsetHours`** to your
+broker's offset (commonly 2 in winter, 3 in summer). Run Night Scalp on M1-M15 "Every tick based
+on real ticks" so the spread filter sees real spreads; Swing reads D1/H4 itself, so any chart
+period works. Nothing is persisted in the tester.
 
 Strategy X Grid (`DEPLOY_STRATEGY_X`) has no equivalent synthesized trigger in this harness (it
 has no natural "every N bars" cadence of its own) -- exercise it in Visual Mode by placing pending
@@ -241,6 +251,13 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   back to the Dashboard once after every `ENABLE_AUTO_STRATEGY`/`DISABLE_AUTO_STRATEGY` this EA
   processes (see Auto-Strategy toggle below). The bridge caches the latest one per account and
   replays it to newly connecting clients, same as `ACCOUNT_INFO`/`EMERGENCY_HALT`.
+- `STRATEGY_DEPLOYS_STATUS` — `{ deploys: [{ deployId, strategy, symbol, state, tradesToday,
+  lastReason? }], timestamp }`. Every standing Strategy N (`strategy: "NIGHT_SCALP"`) and Strategy
+  S (`"SWING"`) deploy. `state` is `IDLE`, `IN_POSITION`, `OUT_OF_SESSION` (Night Scalp outside its
+  window) or `BLOCKED` (spread, rollover, Friday cutoff, emergency halt, AutoTrading off, session
+  trade cap, or `"stopping"` -- see `lastReason`). Sent on connect, on every deploy/stop, and on the
+  `InpBasketStatusIntervalSec` cadence while any deploy exists. Current state, never a ticket; the
+  bridge caches and replays it like `AUTO_STRATEGY_STATUS`.
 - `MARKET_WATCH_SYMBOLS` — `{ symbols, count, total, truncated, timestamp }`. Every symbol name the
   broker offers (`SymbolsTotal(false)`/`SymbolName(i, false)` — the full catalogue, not just what's
   currently sitting in this terminal's Market Watch window), sent right after `ACCOUNT_INFO` on
@@ -564,7 +581,24 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   `SYMBOL_TRADE_STOPS_LEVEL` are skipped rather than submitted, and every failure logs
   `res.retcode` alongside `GetLastError()` so an invalid stop is distinguishable from a
   `SYMBOL_TRADE_FREEZE_LEVEL` refusal.
-- **`trailingStop`** (optional, on `DEPLOY_STRATEGY_X` / `_Z_VWAP`) — arms the
+- `DEPLOY_STRATEGY_N_NIGHT_SCALP` — `{ deployId, symbol, totalRiskPercent, timeframe?,
+  sessionStartHourGmt?, sessionEndHourGmt?, maxSpreadPips?, takeProfitPips?, stopLossAtrMult?,
+  maxTradesPerSession?, adxMax?, trailingStop? }` → `HandleDeployStrategyNNightScalp`
+  (`StrategyN_NightScalp.mqh`). Arms a standing, persisted night-session scalp (see Trading model).
+  Each omitted optional falls back to its `InpNs*` default. Refused with `TRADE_UPDATE` `REJECTED`
+  on an emergency halt, AutoTrading off, an unknown symbol, a duplicate `deployId`, out-of-range
+  values, or failed indicator handles. Acceptance shows up as the deploy appearing in
+  `STRATEGY_DEPLOYS_STATUS`.
+- `DEPLOY_STRATEGY_S_SWING` — `{ deployId, symbol, totalRiskPercent, rewardRiskRatio?,
+  atrSlMultiplier?, adxMin?, maxHoldDays?, trailingStop? }` → `HandleDeployStrategySSwing`
+  (`StrategyS_Swing.mqh`). Same refusal and acknowledgement rules as Night Scalp.
+- `STOP_STRATEGY_DEPLOY` — `{ deployId, closePositions? }` → `HandleStopStrategyDeploy`. Ends a
+  Strategy N/S deploy (Z VWAP and Grid deploys are not affected). Without `closePositions` the
+  deploy is removed immediately and any open position keeps its broker-side SL/TP. With
+  `closePositions: true` the position is ordered closed and the deploy stays listed as
+  `BLOCKED`/`"stopping"` until it is flat, so the closing deal still reports under its deployId.
+- **`trailingStop`** (optional, on `DEPLOY_STRATEGY_X` / `_Z_VWAP` / `_N_NIGHT_SCALP` /
+  `_S_SWING`) — arms the
   **Chandelier ATR trailing stop** for that deploy's positions. Same maths the C-Runner tranche
   has always used (`ApplyChandelierTrailToTicket`: `highest_high - ATR x InpChandelierATRMult`
   for a BUY, mirrored for a SELL), ratcheting one way only so a stop never loosens.
@@ -1035,7 +1069,8 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
 
 - **Auto-Strategy toggle** (`g_AutoStrategyActive`, default `InpAutoStrategyActiveDefault`): gates
   every *autonomous* entry-triggering call in `OnTick` -- the Distance-Aware Grid Deployment
-  Guard's dormant-grid activation, Strategy Z VWAP's standing signal evaluation, the
+  Guard's dormant-grid activation, Strategy Z VWAP's, Strategy N Night Scalp's and Strategy S
+  Swing's standing signal evaluation, the
   Staggered/TWAP Execution Engine's slice queue, and the Strategy Tester harness's synthesized
   orders. Toggled at runtime from the Dashboard via `ENABLE_AUTO_STRATEGY`/
   `DISABLE_AUTO_STRATEGY`; does **not** gate manually-triggered commands (`EXECUTE_ORDER`,
@@ -1148,6 +1183,41 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   distance only delays the next move; it never pulls back a stop that already moved closer.
   All four settings are tunable from the app (Settings -> EA Tuning, `SET_EA_CONFIG`'s
   `globalBreakevenTrail` group -- see below) and persisted.
+- **Strategy N Night Scalp** (`StrategyN_NightScalp.mqh`, `DEPLOY_STRATEGY_N_NIGHT_SCALP`): a
+  standing mean-reversion scalp for the quiet late-US / Asian session. Once per closed bar on the
+  deploy's timeframe (M1/M5/M15, default M5) it requires: the GMT hour inside the session window
+  (default 21-02, may wrap past midnight); outside `InpNsRolloverBlackoutMin` either side of server
+  midnight; not past `InpNsFridayCutoffHourServer` on Friday, nor on a weekend; spread at or below
+  `maxSpreadPips` (**fails closed** -- an unreadable spread blocks the entry); fewer than
+  `maxTradesPerSession` entries this session (counted at submit, so server-side rejections can't
+  exceed the cap); and ADX below `adxMax`. Signal: close below the lower Bollinger band
+  (`InpNsBandsPeriod`/`InpNsBandsDeviation`) with RSI below `InpNsRsiOversold` buys; the mirror
+  sells. Hard broker SL at `MAX(ATR x stopLossAtrMult, InpNsMinSlPips)`. Broker TP at the nearer of
+  `takeProfitPips` and the band's middle line; skipped if that is within 2x the spread. One
+  position per deploy, force-closed at market once the session window ends. GMT is
+  `TimeTradeServer() - (TimeTradeServer() - TimeGMT())` rounded to 30 minutes live, and
+  `InpNsTesterGmtOffsetHours` in the tester. **This is an original strategy, not a copy of any
+  commercial EA; backtest it on your broker's data before running it live.**
+- **Strategy S Swing** (`StrategyS_Swing.mqh`, `DEPLOY_STRATEGY_S_SWING`): a standing
+  trend-following swing strategy. Once per closed H4 bar: the last closed D1 bar must show
+  EMA(`InpSwFastEma`) above EMA(`InpSwSlowEma`) with both rising (or below with both falling) and D1
+  ADX at or above `adxMin`. In that trend, an H4 bar whose low touched EMA(`InpSwPullbackEma`) and
+  closed back above it, bullish, buys (mirror for sells). SL at `MAX(H4 ATR x atrSlMultiplier,
+  beyond the pullback bar's extreme + InpSwSlBufferAtr x ATR)`; TP at `rewardRiskRatio` x that
+  distance; force-closed after `maxHoldDays`. No new entries from `InpSwFridayCutoffHourServer` on
+  Friday or at the weekend. One position per deploy.
+
+  **Both standing strategies** run only while `g_AutoStrategyActive` is on, re-check
+  `g_emergencyHalt` at submit time, size lots through `CalculateLotSize -> ApplyLotCap ->
+  NormalizeVolume`, and report fills and closes as `TRADE_UPDATE`s tagged `NSCALP`/`SWING`. Unlike
+  Z VWAP their deploys **persist across restarts**: one JSON snapshot
+  (`MTX_StandingStrategies_<login>_<InpMagicBase>.json` in `MQL5/Files`) is written on every state
+  change, on the `InpChandelierCheckSec` timer as a crash safety net, and on `OnDeinit`. In
+  `OnInit` it is restored, revalidated (an entry failing a live deploy's checks is dropped, not
+  trusted), and reconciled against live positions by magic. A deploy with no open position is
+  kept -- a standing strategy keeps watching while flat -- so only `STOP_STRATEGY_DEPLOY` ends
+  one. A live position in either band with no restored deploy is logged as unmanaged and keeps its
+  broker-side SL/TP.
 - **Strategy X Grid** (`StrategyXGrid.mqh`, `#include`d into `BridgeEA.mq5`): `DEPLOY_STRATEGY_X`
   splits `[rangeStart, rangeEnd]` into `gridLevels` evenly spaced legs, all on the side given by
   the required `direction` field (every leg `BUY`, or every leg `SELL` -- never mixed), and
@@ -1820,14 +1890,17 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   `[0, InpGridMagicOffset)` tranche groups ·
   `[InpGridMagicOffset, 600000)` grid legs ·
   `[600000, InpZVwapMagicOffset)` reserved (retired Martingale/DCA ladders) ·
-  `[InpZVwapMagicOffset, 1300000)` VWAP Fade ·
+  `[InpZVwapMagicOffset, 1100000)` VWAP Fade ·
+  `[1100000, 1200000)` Night Scalp (`MTX_NIGHT_SCALP_MAGIC_OFFSET`) ·
+  `[1200000, 1300000)` Swing (`MTX_SWING_MAGIC_OFFSET`) ·
   `[1300000, InpProfitCycleMagicOffset)` reserved (retired Envelopes and Trend) ·
   `[InpProfitCycleMagicOffset, InpRescueMagicOffset)` Profit Cycle scalp legs ·
   `[InpRescueMagicOffset, InpKillSwitchHedgeMagicOffset)` Rescue Hedge legs ·
   `InpKillSwitchHedgeMagicOffset` exactly (one magic, and `IsOurMagic`'s upper bound) the equity
   kill-switch's emergency freeze hedges (`MagicForKillSwitchHedge`, `CheckEquityKillSwitch`).
   The two reserved bands belonged to strategies the app never had a way to deploy, which were
-  removed in EA 3.00. Their offsets live on as constants (`MTX_RETIRED_*_MAGIC_OFFSET`) because
+  removed in EA 3.00. Night Scalp and Swing (EA 4.00) were carved out of the top of the old VWAP
+  band rather than out of a reserved gap, which might still hold a live leftover leg. Their offsets live on as constants (`MTX_RETIRED_*_MAGIC_OFFSET`) because
   `IsGridMagic` and `IsZVwapMagic` are bounded by them, and a leg a retired strategy left open still
   reads as EA-owned (`IsRetiredStrategyMagic` keeps the decoders from misreading it as a tranche
   group) -- it keeps its broker-side SL/TP and is still covered by CLOSE_ALL/NUKE_ALL and the

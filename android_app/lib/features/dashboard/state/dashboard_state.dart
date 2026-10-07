@@ -17,6 +17,7 @@ import '../../../core/models/rescue_ended.dart';
 import '../../../core/models/rescue_status.dart';
 import '../../../core/models/reset_zone.dart';
 import '../../../core/models/set_global_breakeven_trail.dart';
+import '../../../core/models/strategy_deploys_status.dart';
 import '../../../core/models/strategy_recommendation.dart';
 import '../../../core/models/symbol_exposure.dart';
 import '../../../core/models/symbol_info.dart';
@@ -267,6 +268,10 @@ class DashboardState {
   /// Dashboard Auto-Strategy toggle state for the currently selected
   /// account. See [AccountSnapshot.autoStrategyActive].
   bool get autoStrategyActive => _selected.autoStrategyActive;
+
+  /// Standing Strategy N/S deploys on the currently selected account. See
+  /// [AccountSnapshot.strategyDeploys].
+  List<StrategyDeployStatus> get strategyDeploys => _selected.strategyDeploys;
 
   /// Market Watch of the currently selected account's terminal, backing the
   /// symbol picker. See [AccountSnapshot.symbolCatalog].

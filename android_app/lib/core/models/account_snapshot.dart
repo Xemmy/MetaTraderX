@@ -17,6 +17,7 @@ import 'rescue_ended.dart';
 import 'rescue_status.dart';
 import 'reset_zone.dart';
 import 'set_global_breakeven_trail.dart';
+import 'strategy_deploys_status.dart';
 import 'strategy_recommendation.dart';
 import 'symbol_exposure.dart';
 import 'symbol_info.dart';
@@ -74,6 +75,7 @@ class AccountSnapshot {
     this.mtfStructure,
     this.structureSnapshot,
     this.autoStrategyActive = false,
+    this.strategyDeploys = const [],
     this.symbolCatalog = const SymbolCatalog(),
     this.exposureBySymbol = const {},
     this.marginMode,
@@ -414,6 +416,13 @@ class AccountSnapshot {
   /// [globalBreakevenEnabled]/[BasketStatusPayload.breakevenEnabled].
   final bool autoStrategyActive;
 
+  /// Standing Strategy N (Night Scalp) / Strategy S (Swing) deploys the EA
+  /// reports for this account (STRATEGY_DEPLOYS_STATUS). Always replaced
+  /// wholesale -- each broadcast is the EA's full list -- and never updated
+  /// optimistically: a deploy only appears once the EA has accepted it, and
+  /// only disappears once the EA has dropped it.
+  final List<StrategyDeployStatus> strategyDeploys;
+
   /// Dynamic Symbol Synchronization: the Market Watch of the MT5 terminal
   /// behind this account, backing the symbol picker's list and its
   /// "exists on this broker" badges. Starts empty and unsynced; filled by
@@ -494,6 +503,7 @@ class AccountSnapshot {
     MtfStructureMap? mtfStructure,
     MtfStructureSnapshot? structureSnapshot,
     bool? autoStrategyActive,
+    List<StrategyDeployStatus>? strategyDeploys,
     SymbolCatalog? symbolCatalog,
     Map<String, SymbolExposureEntry>? exposureBySymbol,
   }) {
@@ -553,6 +563,7 @@ class AccountSnapshot {
       mtfStructure: mtfStructure ?? this.mtfStructure,
       structureSnapshot: structureSnapshot ?? this.structureSnapshot,
       autoStrategyActive: autoStrategyActive ?? this.autoStrategyActive,
+      strategyDeploys: strategyDeploys ?? this.strategyDeploys,
       symbolCatalog: symbolCatalog ?? this.symbolCatalog,
       exposureBySymbol: exposureBySymbol ?? this.exposureBySymbol,
     );

@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/strategy_x_grid_form.dart';
+import '../../dashboard/widgets/strategy_n_night_scalp_form.dart';
+import '../../dashboard/widgets/strategy_s_swing_form.dart';
 import '../../dashboard/widgets/strategy_z_vwap_form.dart';
 import 'command_bar_screen.dart';
 
@@ -28,7 +30,9 @@ import 'command_bar_screen.dart';
 enum DeployMode {
   manual('Manual'),
   grid('Grid'),
-  vwapFade('VWAP Fade');
+  vwapFade('VWAP Fade'),
+  nightScalp('Night Scalp'),
+  swing('Swing');
 
   const DeployMode(this.label);
 
@@ -95,6 +99,8 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
   Widget build(BuildContext context) {
     final showStrategyX = ref.watch(featureFlagsProvider.select((f) => f.showStrategyXMode));
     final showStrategyZVwap = ref.watch(featureFlagsProvider.select((f) => f.showStrategyZVwapMode));
+    final showNightScalp = ref.watch(featureFlagsProvider.select((f) => f.showNightScalpMode));
+    final showSwing = ref.watch(featureFlagsProvider.select((f) => f.showSwingMode));
 
     // Covers both "the EA's symbol just arrived/changed" and "the
     // connection came back after a drop" -- either way the request is
@@ -105,6 +111,8 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
       DeployMode.manual,
       if (showStrategyX) DeployMode.grid,
       if (showStrategyZVwap) DeployMode.vwapFade,
+      if (showNightScalp) DeployMode.nightScalp,
+      if (showSwing) DeployMode.swing,
     ];
 
     // A flag turned off while its mode was selected would otherwise strand
@@ -119,8 +127,11 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
         if (modes.length > 1)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-            child: SizedBox(
-              width: double.infinity,
+            // Up to five segments with both standing strategies enabled --
+            // too many for a phone's width, so the row scrolls sideways
+            // rather than truncating labels.
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
               child: SegmentedButton<DeployMode>(
                 segments: [
                   for (final m in modes) ButtonSegment(value: m, label: Text(m.label)),
@@ -136,6 +147,8 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
             DeployMode.manual => const CommandBarScreen(),
             DeployMode.grid => const StrategyXGridForm(),
             DeployMode.vwapFade => const StrategyZVwapForm(),
+            DeployMode.nightScalp => const StrategyNNightScalpForm(),
+            DeployMode.swing => const StrategySSwingForm(),
           },
         ),
       ],

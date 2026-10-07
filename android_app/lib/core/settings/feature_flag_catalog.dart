@@ -108,6 +108,22 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
     write: _writeStrategyZVwapMode,
   ),
   FeatureFlagDescriptor(
+    id: 'show_night_scalp_mode',
+    title: 'Night Scalp Mode',
+    subtitle: 'Show the Night Scalp deploy form on the Execution tab. A deployed Night Scalp trades on its own every night until you stop it.',
+    section: SettingsSection.execution,
+    read: _readNightScalpMode,
+    write: _writeNightScalpMode,
+  ),
+  FeatureFlagDescriptor(
+    id: 'show_swing_mode',
+    title: 'Swing Mode',
+    subtitle: 'Show the Swing deploy form on the Execution tab. A deployed Swing strategy trades on its own until you stop it.',
+    section: SettingsSection.execution,
+    read: _readSwingMode,
+    write: _writeSwingMode,
+  ),
+  FeatureFlagDescriptor(
     id: 'show_detailed_tranche_preview',
     title: 'Detailed Tranche Preview',
     subtitle: 'Show the per-tranche (A/B/C) lot breakdown in order summaries.',
@@ -287,6 +303,12 @@ void _writeStrategyXMode(FeatureFlagsNotifier n, bool v) => n.setShowStrategyXMo
 
 bool _readStrategyZVwapMode(FeatureFlags f) => f.showStrategyZVwapMode;
 void _writeStrategyZVwapMode(FeatureFlagsNotifier n, bool v) => n.setShowStrategyZVwapMode(v);
+
+bool _readNightScalpMode(FeatureFlags f) => f.showNightScalpMode;
+void _writeNightScalpMode(FeatureFlagsNotifier n, bool v) => n.setShowNightScalpMode(v);
+
+bool _readSwingMode(FeatureFlags f) => f.showSwingMode;
+void _writeSwingMode(FeatureFlagsNotifier n, bool v) => n.setShowSwingMode(v);
 
 bool _readDetailedTranchePreview(FeatureFlags f) => f.showDetailedTranchePreview;
 void _writeDetailedTranchePreview(FeatureFlagsNotifier n, bool v) => n.setShowDetailedTranchePreview(v);

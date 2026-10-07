@@ -158,6 +158,12 @@ this file. If you plan to run one of them on a challenge account, review that st
 own section of `mt5_ea/README.md` and size its per-deploy risk the same way you sized
 `InpMaxLotCap` above.
 
+Strategy N Night Scalp and Strategy S Swing (EA 4.00) are also left at their `InpNs*` /
+`InpSw*` defaults and also need an explicit deploy, but **once deployed they keep trading on
+their own, across EA restarts, until stopped** from the app's Dashboard
+(`STOP_STRATEGY_DEPLOY`). On a challenge, keep their per-trade risk well under the daily loss
+limit: Night Scalp can fire up to `maxTradesPerSession` times a night.
+
 ## Loading it
 
 1. Attach `BridgeEA` to a chart (see `mt5_ea/README.md`'s Setup section).

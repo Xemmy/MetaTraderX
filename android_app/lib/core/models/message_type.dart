@@ -146,6 +146,11 @@ enum MessageType {
   /// the bridge, replayed on connect like ACCOUNT_INFO/EMERGENCY_HALT).
   autoStrategyStatus('AUTO_STRATEGY_STATUS'),
 
+  /// Standing Strategy N (Night Scalp) / Strategy S (Swing) deploys: the
+  /// EA's full current list, sent on its status cadence and on every
+  /// deploy/stop (and cached by the bridge, replayed on connect).
+  strategyDeploysStatus('STRATEGY_DEPLOYS_STATUS'),
+
   /// Dynamic Symbol Synchronization: the connected terminal's Market Watch,
   /// pushed unprompted by the EA on every connect (and replayed by the
   /// bridge to each newly connecting client, like ACCOUNT_INFO).
