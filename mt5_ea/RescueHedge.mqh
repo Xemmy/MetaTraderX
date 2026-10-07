@@ -2229,13 +2229,15 @@ void SendEaConfig(const string requestId, const string notes)
    string manualRiskBounds = StringFormat(
       "{\"riskPercent\":{\"min\":%s,\"max\":%s}}",
       DoubleToString(kManualRiskMinPercent, 2), DoubleToString(kManualRiskMaxPercent, 2));
-   string manualRiskSettable = "[\"enabled\",\"riskPercent\"]";
+   string manualRiskSettable = "[\"enabled\",\"riskPercent\",\"virtual\"]";
    string manualRiskJson = StringFormat(
-      "{\"effective\":{\"enabled\":%s,\"riskPercent\":%s},"
-      "\"seed\":{\"enabled\":%s,\"riskPercent\":%s},"
+      "{\"effective\":{\"enabled\":%s,\"riskPercent\":%s,\"virtual\":%s},"
+      "\"seed\":{\"enabled\":%s,\"riskPercent\":%s,\"virtual\":%s},"
       "\"settable\":%s,\"bounds\":%s}",
       g_manualRiskEnabled ? "true" : "false", DoubleToString(g_manualRiskPercent, 2),
+      g_manualRiskVirtual ? "true" : "false",
       g_manualRiskEnabledSeed ? "true" : "false", DoubleToString(g_manualRiskPercentSeed, 2),
+      g_manualRiskVirtualSeed ? "true" : "false",
       manualRiskSettable, manualRiskBounds);
 
    // Manual TP Guard (ManualTpGuard.mqh). `enabled` and `mode` are settable
@@ -2244,15 +2246,17 @@ void SendEaConfig(const string requestId, const string notes)
       "{\"pips\":{\"min\":%s,\"max\":%s},\"money\":{\"min\":%s,\"max\":%s}}",
       DoubleToString(kManualTpMinPips, 2), DoubleToString(kManualTpMaxPips, 2),
       DoubleToString(kManualTpMinMoney, 2), DoubleToString(kManualTpMaxMoney, 2));
-   string manualTpSettable = "[\"enabled\",\"mode\",\"pips\",\"money\"]";
+   string manualTpSettable = "[\"enabled\",\"mode\",\"pips\",\"money\",\"virtual\"]";
    string manualTpJson = StringFormat(
-      "{\"effective\":{\"enabled\":%s,\"mode\":\"%s\",\"pips\":%s,\"money\":%s},"
-      "\"seed\":{\"enabled\":%s,\"mode\":\"%s\",\"pips\":%s,\"money\":%s},"
+      "{\"effective\":{\"enabled\":%s,\"mode\":\"%s\",\"pips\":%s,\"money\":%s,\"virtual\":%s},"
+      "\"seed\":{\"enabled\":%s,\"mode\":\"%s\",\"pips\":%s,\"money\":%s,\"virtual\":%s},"
       "\"settable\":%s,\"bounds\":%s}",
       g_manualTpEnabled ? "true" : "false", ManualTpModeName(g_manualTpMode),
       DoubleToString(g_manualTpPips, 2), DoubleToString(g_manualTpMoney, 2),
+      g_manualTpVirtual ? "true" : "false",
       g_manualTpEnabledSeed ? "true" : "false", ManualTpModeName(g_manualTpModeSeed),
       DoubleToString(g_manualTpPipsSeed, 2), DoubleToString(g_manualTpMoneySeed, 2),
+      g_manualTpVirtualSeed ? "true" : "false",
       manualTpSettable, manualTpBounds);
 
    // Virtual SL/TP (VirtualSlTp.mqh). A single switch: settable, no bounds.
@@ -2485,9 +2489,14 @@ void HandleSetEaConfig(const string &payloadJson)
          if(pct != v)
             notes += StringFormat("manualRiskGuard.riskPercent %.2f clamped to %.2f; ", v, pct);
       }
+      // `virtual` is set before the Apply below so the sweep it runs already
+      // writes (or moves) the guard's stops to the right place.
+      if(JsonExtractBool(manualRiskJson, "virtual", b))
+         g_manualRiskVirtual = b;
       ManualRiskGuardApply(enabled, pct);
-      LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - manualRiskGuard enabled %s, riskPercent %.2f",
-                  g_manualRiskEnabled ? "true" : "false", g_manualRiskPercent));
+      LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - manualRiskGuard enabled %s, riskPercent %.2f, virtual %s",
+                  g_manualRiskEnabled ? "true" : "false", g_manualRiskPercent,
+                  g_manualRiskVirtual ? "true" : "false"));
    }
 
    // manualTpGuard: like manualRiskGuard, acts on open positions at once --
@@ -2527,9 +2536,14 @@ void HandleSetEaConfig(const string &payloadJson)
          if(money != v)
             notes += StringFormat("manualTpGuard.money %.2f clamped to %.2f; ", v, money);
       }
+      // `virtual` is set before the Apply below so the sweep it runs already
+      // writes (or moves) the guard's TPs to the right place.
+      if(JsonExtractBool(manualTpJson, "virtual", b))
+         g_manualTpVirtual = b;
       ManualTpGuardApply(enabled, mode, pips, money);
-      LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - manualTpGuard enabled %s, mode %s, pips %.2f, money %.2f",
-                  g_manualTpEnabled ? "true" : "false", ManualTpModeName(g_manualTpMode), g_manualTpPips, g_manualTpMoney));
+      LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - manualTpGuard enabled %s, mode %s, pips %.2f, money %.2f, virtual %s",
+                  g_manualTpEnabled ? "true" : "false", ManualTpModeName(g_manualTpMode), g_manualTpPips, g_manualTpMoney,
+                  g_manualTpVirtual ? "true" : "false"));
    }
 
    // virtualSlTp: only gates whether NEW positions get their SL/TP held in the
@@ -2719,8 +2733,8 @@ string BuildEaConfigStateJson()
       "\"gridBreakeven\":{\"enabled\":%s,\"triggerPoints\":%s,\"triggerMoney\":%s},"
       "\"basketScope\":{\"includeManual\":%s,\"includeForeign\":%s},"
       "\"globalBreakeven\":{\"thresholdMoney\":%s},"
-      "\"manualRiskGuard\":{\"enabled\":%s,\"riskPercent\":%s},"
-      "\"manualTpGuard\":{\"enabled\":%s,\"mode\":\"%s\",\"pips\":%s,\"money\":%s},"
+      "\"manualRiskGuard\":{\"enabled\":%s,\"riskPercent\":%s,\"virtual\":%s},"
+      "\"manualTpGuard\":{\"enabled\":%s,\"mode\":\"%s\",\"pips\":%s,\"money\":%s,\"virtual\":%s},"
       "\"virtualSlTp\":{\"enabled\":%s},"
       "\"globalBreakevenTrail\":{\"enabled\":%s,\"stepPips\":%s,\"distancePips\":%s,\"coverage\":\"%s\"}}",
       kEaConfigStateSchemaVersion,
@@ -2736,8 +2750,10 @@ string BuildEaConfigStateJson()
       g_manageManualPositions ? "true" : "false", g_manageForeignPositions ? "true" : "false",
       DoubleToString(g_globalBEThresholdMoney, 8),
       g_manualRiskEnabled ? "true" : "false", DoubleToString(g_manualRiskPercent, 8),
+      g_manualRiskVirtual ? "true" : "false",
       g_manualTpEnabled ? "true" : "false", ManualTpModeName(g_manualTpMode),
       DoubleToString(g_manualTpPips, 8), DoubleToString(g_manualTpMoney, 8),
+      g_manualTpVirtual ? "true" : "false",
       g_virtualSlTpEnabled ? "true" : "false",
       g_globalBE.IsTrailEnabled() ? "true" : "false", DoubleToString(g_globalBE.TrailStepPips(), 8),
       DoubleToString(g_globalBE.TrailDistancePips(), 8), BETrailCoverageName(g_globalBE.TrailCoverage()));
@@ -2933,6 +2949,9 @@ void RestoreEaConfigState()
       double v = 0;
       if(JsonExtractNumber(manualRiskJson, "riskPercent", v))
          g_manualRiskPercent = ManualRiskClampPercent(v);
+      // An older snapshot has no `virtual` and keeps the Inputs seed.
+      if(JsonExtractBool(manualRiskJson, "virtual", b))
+         g_manualRiskVirtual = b;
    }
 
    // Same: restored without a sweep, g_manualTpDirty starts true.
@@ -2950,6 +2969,9 @@ void RestoreEaConfigState()
          g_manualTpPips = ManualTpClampPips(v);
       if(JsonExtractNumber(manualTpJson, "money", v))
          g_manualTpMoney = ManualTpClampMoney(v);
+      // An older snapshot has no `virtual` and keeps the Inputs seed.
+      if(JsonExtractBool(manualTpJson, "virtual", b))
+         g_manualTpVirtual = b;
    }
 
    // Virtual SL/TP switch. An older snapshot has no such group and leaves the
@@ -2993,10 +3015,12 @@ void RestoreEaConfigState()
    EaConfigNoteDiffD(diffs, overrideCount, "globalBreakeven.thresholdMoney", g_globalBEThresholdMoney, g_globalBEThresholdMoneySeed);
    EaConfigNoteDiffB(diffs, overrideCount, "manualRiskGuard.enabled", g_manualRiskEnabled, g_manualRiskEnabledSeed);
    EaConfigNoteDiffD(diffs, overrideCount, "manualRiskGuard.riskPercent", g_manualRiskPercent, g_manualRiskPercentSeed);
+   EaConfigNoteDiffB(diffs, overrideCount, "manualRiskGuard.virtual", g_manualRiskVirtual, g_manualRiskVirtualSeed);
    EaConfigNoteDiffB(diffs, overrideCount, "manualTpGuard.enabled", g_manualTpEnabled, g_manualTpEnabledSeed);
    EaConfigNoteDiffI(diffs, overrideCount, "manualTpGuard.mode", (int)g_manualTpMode, (int)g_manualTpModeSeed);
    EaConfigNoteDiffD(diffs, overrideCount, "manualTpGuard.pips", g_manualTpPips, g_manualTpPipsSeed);
    EaConfigNoteDiffD(diffs, overrideCount, "manualTpGuard.money", g_manualTpMoney, g_manualTpMoneySeed);
+   EaConfigNoteDiffB(diffs, overrideCount, "manualTpGuard.virtual", g_manualTpVirtual, g_manualTpVirtualSeed);
    EaConfigNoteDiffB(diffs, overrideCount, "virtualSlTp.enabled", g_virtualSlTpEnabled, g_virtualSlTpEnabledSeed);
    EaConfigNoteDiffB(diffs, overrideCount, "globalBreakevenTrail.enabled", g_globalBETrailEnabled, g_globalBETrailEnabledSeed);
    EaConfigNoteDiffD(diffs, overrideCount, "globalBreakevenTrail.stepPips", g_globalBETrailStepPips, g_globalBETrailStepPipsSeed);

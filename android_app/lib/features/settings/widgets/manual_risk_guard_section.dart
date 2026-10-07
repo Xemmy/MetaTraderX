@@ -122,6 +122,7 @@ class ManualRiskGuardSection extends ConsumerStatefulWidget {
 class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection> {
   bool? _draftEnabled;
   double? _draftPercent;
+  bool? _draftVirtual;
   String? _pendingRequestId;
   Timer? _pendingTimeout;
   bool _timedOut = false;
@@ -152,6 +153,7 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
           _timedOut = false;
           _draftEnabled = null;
           _draftPercent = null;
+          _draftVirtual = null;
         });
       });
     }
@@ -184,7 +186,13 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
     final shownPercent = _draftPercent ?? effective.riskPercent;
     final balance = state.balance;
     final currency = state.currency;
-    final draftCount = (_draftEnabled != null ? 1 : 0) + (_draftPercent != null ? 1 : 0);
+    final draftCount =
+        (_draftEnabled != null ? 1 : 0) + (_draftPercent != null ? 1 : 0) + (_draftVirtual != null ? 1 : 0);
+    final shownVirtual = _draftVirtual ?? effective.virtual;
+    // The Virtual SL/TP master switch already holds every in-scope level in
+    // the EA, this guard's stops included -- the per-guard switch adds nothing
+    // while it is on, so it is shown on and locked.
+    final masterVirtual = config.virtualSlTpEffective?.enabled ?? false;
     final groups = _groupsFor(state, effective, shownEnabled, shownPercent);
 
     return Column(
@@ -244,6 +252,27 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
               ? (value) => setState(() => _draftEnabled = value == effective.enabled ? null : value)
               : null,
         ),
+        // Shown only when the EA lists `virtual` as settable: an older build
+        // without the per-guard switch would ignore the write.
+        if (config.isManualRiskGuardSettable('virtual'))
+          SwitchListTile(
+            key: const ValueKey('manual-risk-virtual'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Keep SL virtual (not at the broker)'),
+            subtitle: Text(
+              masterVirtual
+                  ? 'Covered by Virtual SL/TP — every SL is already held in the EA'
+                  : _draftVirtual != null
+                      ? 'Changed — not applied yet'
+                      : seed != null && seed.virtual != effective.virtual
+                          ? 'Overridden (MT5 Inputs: ${seed.virtual ? 'on' : 'off'})'
+                          : 'Held in the EA · not shown on the MT5 chart or app',
+            ),
+            value: masterVirtual || shownVirtual,
+            onChanged: fieldsEnabled && !masterVirtual
+                ? (value) => setState(() => _draftVirtual = value == effective.virtual ? null : value)
+                : null,
+          ),
         ListTile(
           key: const ValueKey('manual-risk-percent'),
           contentPadding: EdgeInsets.zero,
@@ -320,6 +349,7 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
                 onPressed: () => setState(() {
                   _draftEnabled = null;
                   _draftPercent = null;
+                  _draftVirtual = null;
                 }),
                 child: const Text('Discard'),
               ),
@@ -494,6 +524,26 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
                     title: const Text('I understand this much of my balance is at risk'),
                   ),
                 ],
+                if (_draftVirtual == true) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'The stops this guard sets will be held inside the EA, not at the broker, and its '
+                    'stops already at the broker move into the EA at the same price. The EA closes the '
+                    'trade itself when the stop is reached.\n\n'
+                    '• While the MetaTrader terminal or the VPS is down, those trades have no stop '
+                    'at all.\n'
+                    '• A virtual stop closes at the market price, so a gap can fill worse than a '
+                    'broker stop would.',
+                    style: textTheme.bodySmall,
+                  ),
+                ] else if (_draftVirtual == false) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'New stops from this guard go to the broker again. Stops the EA already holds stay '
+                    'in the EA until those trades close.',
+                    style: textTheme.bodySmall,
+                  ),
+                ],
                 if (willBeOn && groups.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   for (final group in groups)
@@ -523,6 +573,7 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
       requestId: requestId,
       enabled: _draftEnabled,
       riskPercent: _draftPercent,
+      virtual: _draftVirtual,
     );
     if (payload.isEmpty) return;
     final sent = ref.read(dashboardProvider.notifier).setEaConfig(payload);

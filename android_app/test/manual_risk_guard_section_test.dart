@@ -35,7 +35,7 @@ class _FakeWebSocketService extends WebSocketService {
 
   void connect_() => _status.add(WebSocketConnectionStatus.connected);
 
-  void emitEaConfig({Map<String, dynamic>? manualRiskGuard, String? requestId}) {
+  void emitEaConfig({Map<String, dynamic>? manualRiskGuard, Map<String, dynamic>? virtualSlTp, String? requestId}) {
     final rescue = {
       'maxConcurrent': 3,
       'defaultHedgeRatio': 1.0,
@@ -52,6 +52,7 @@ class _FakeWebSocketService extends WebSocketService {
         payload: {
           'rescue': {'effective': rescue, 'seed': rescue, 'settable': <String>[], 'bounds': {}},
           if (manualRiskGuard != null) 'manualRiskGuard': manualRiskGuard,
+          if (virtualSlTp != null) 'virtualSlTp': virtualSlTp,
           'activeRescues': 0,
           'persisted': true,
           if (requestId != null) 'requestId': requestId,
@@ -71,10 +72,10 @@ class _FakeWebSocketService extends WebSocketService {
   }
 }
 
-Map<String, dynamic> _guard({bool enabled = false, double percent = 1.0}) => {
-      'effective': {'enabled': enabled, 'riskPercent': percent},
-      'seed': {'enabled': false, 'riskPercent': 1.0},
-      'settable': ['enabled', 'riskPercent'],
+Map<String, dynamic> _guard({bool enabled = false, double percent = 1.0, bool? virtual}) => {
+      'effective': {'enabled': enabled, 'riskPercent': percent, if (virtual != null) 'virtual': virtual},
+      'seed': {'enabled': false, 'riskPercent': 1.0, if (virtual != null) 'virtual': false},
+      'settable': ['enabled', 'riskPercent', if (virtual != null) 'virtual'],
       'bounds': {
         'riskPercent': {'min': 0.01, 'max': 100},
       },
@@ -221,6 +222,57 @@ void main() {
     await settle(tester);
     expect(fake.sent, hasLength(1));
     expect(fake.sent.single['manualRiskGuard'], {'riskPercent': 60.0});
+    disposeContainer();
+  });
+
+  testWidgets('hides the virtual switch on an EA build that cannot take it', (tester) async {
+    await pump(tester);
+    fake.connect_();
+    fake.emitEaConfig(manualRiskGuard: _guard());
+    await settle(tester);
+    expect(find.byKey(const ValueKey('manual-risk-virtual')), findsNothing);
+    disposeContainer();
+  });
+
+  testWidgets('making it virtual warns about the costs and sends only virtual', (tester) async {
+    await pump(tester);
+    fake.connect_();
+    fake.emitEaConfig(manualRiskGuard: _guard(enabled: true, virtual: false));
+    await settle(tester);
+
+    await tester.tap(find.byKey(const ValueKey('manual-risk-virtual')));
+    await settle(tester);
+    expect(fake.sent, isEmpty, reason: 'a draft goes nowhere until Apply is confirmed');
+
+    await tester.tap(find.byKey(const ValueKey('manual-risk-apply')));
+    await settle(tester);
+    expect(find.textContaining('held inside the EA, not at the broker'), findsOneWidget);
+    expect(find.textContaining('VPS is down'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('manual-risk-confirm')));
+    await settle(tester);
+    expect(fake.sent, hasLength(1));
+    expect(fake.sent.single['manualRiskGuard'], {'virtual': true});
+    disposeContainer();
+  });
+
+  testWidgets('with Virtual SL/TP on, the switch shows on and is locked', (tester) async {
+    await pump(tester);
+    fake.connect_();
+    fake.emitEaConfig(
+      manualRiskGuard: _guard(virtual: false),
+      virtualSlTp: {
+        'effective': {'enabled': true},
+        'seed': {'enabled': false},
+        'settable': ['enabled'],
+        'bounds': <String, dynamic>{},
+      },
+    );
+    await settle(tester);
+    final toggle = tester.widget<SwitchListTile>(find.byKey(const ValueKey('manual-risk-virtual')));
+    expect(toggle.value, isTrue);
+    expect(toggle.onChanged, isNull);
+    expect(find.textContaining('Covered by Virtual SL/TP'), findsOneWidget);
     disposeContainer();
   });
 }

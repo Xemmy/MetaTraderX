@@ -35,6 +35,13 @@
 //| It only ever writes stop losses. It never opens or closes a        |
 //| position and never touches a take profit. Positions adopted by a   |
 //| live Rescue Hedge are skipped: the rescue owns their stop.         |
+//|                                                                    |
+//| VIRTUAL. g_manualRiskVirtual (SET_EA_CONFIG `manualRiskGuard.      |
+//| virtual`) holds every stop this guard writes inside the EA         |
+//| (VirtualSlTp.mqh) -- nothing on the broker or the MT5 chart/app --  |
+//| even with the master Virtual SL/TP switch off. Switching it on also |
+//| moves the guard's existing broker stops into the EA at the same    |
+//| level on the next sweep.                                           |
 //+------------------------------------------------------------------+
 #ifndef MANUAL_RISK_GUARD_MQH
 #define MANUAL_RISK_GUARD_MQH
@@ -65,6 +72,12 @@ bool   g_manualRiskEnabled         = false;
 bool   g_manualRiskEnabledSeed     = false;
 double g_manualRiskPercent         = 1.0;
 double g_manualRiskPercentSeed     = 1.0;
+// Per-guard virtual switch: the stops this guard writes are held in the EA
+// (VirtualSlTp.mqh) instead of at the broker, even while the master Virtual
+// SL/TP switch is off. Like the master, it only gates new writes -- a stop
+// already held virtually stays virtual when it is switched off.
+bool   g_manualRiskVirtual         = false;
+bool   g_manualRiskVirtualSeed     = false;
 
 bool   g_manualRiskDirty           = true;
 uint   g_manualRiskLastSweepTick   = 0;
@@ -100,6 +113,20 @@ double ManualRiskClampPercent(double pct)
    if(pct < kManualRiskMinPercent) return kManualRiskMinPercent;
    if(pct > kManualRiskMaxPercent) return kManualRiskMaxPercent;
    return pct;
+}
+
+// The one place this guard writes a stop. Carries the Manual TP Guard's
+// in-flight TP, if any, so this request does not put the position's stale TP
+// back (ManualTpGuard.mqh). With g_manualRiskVirtual on, the stop is forced
+// virtual (VirtualSlTp.mqh, via ModifySlTpAsyncVirtual) while the carried TP still goes wherever its own
+// field lives -- the router splits the request per field.
+void ManualRiskWrite(ulong ticket, double sl)
+{
+   double pendingTp = 0;
+   if(ManualTpPendingTp(ticket, pendingTp))
+      ModifySlTpAsyncVirtual(ticket, sl, true, pendingTp, true, g_manualRiskVirtual, false);
+   else
+      ModifySlTpAsyncVirtual(ticket, sl, true, 0, false, g_manualRiskVirtual, false);
 }
 
 // Called from OnTradeTransaction on every deal and position change: cheap,
@@ -405,20 +432,22 @@ void ManualRiskGuardSweep()
          }
 
          if(!write)
+         {
+            // Nothing to move. With the virtual switch on, a stop of ours
+            // still sitting at the broker (written before the switch went on)
+            // is moved into the EA at the same level -- the stop in force
+            // does not change, only where it lives.
+            if(ours && g_manualRiskVirtual && !PositionSlIsVirtual(ticket) && pi < 0)
+               ManualRiskWrite(ticket, cur);
             continue;
+         }
          if(pi >= 0 && MathAbs(g_manualRiskPending[pi].sl - S) < half && now - g_manualRiskPending[pi].sentTick < kManualRiskRetryMs)
          {
             anyPending = true;   // same stop already on its way
             continue;
          }
 
-         // Carry the Manual TP Guard's in-flight TP, if any, so this request
-         // does not put the position's stale TP back (ManualTpGuard.mqh).
-         double pendingTp = 0;
-         if(ManualTpPendingTp(ticket, pendingTp))
-            ModifySlTpAsync(ticket, S, true, pendingTp, true);
-         else
-            ModifyStopLossAsync(ticket, S);
+         ManualRiskWrite(ticket, S);
          GlobalVariableSet(var, S);
          if(pi < 0)
          {

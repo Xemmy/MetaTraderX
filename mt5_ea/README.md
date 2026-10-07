@@ -956,9 +956,21 @@ is tested on the bid and a SELL on the ask -- the side the close fills on. A hit
 open. A virtual take profit on tranche A still arms FIBL (`VirtualClosedByTp`; the close carries
 no `DEAL_REASON_TP`). No usable quote → nothing is done.
 
-**The switch only gates creating levels.** A level already held keeps being enforced after the
-switch goes off, and a position that holds one keeps routing its edits here, so switching it off
-never strips protection from an open trade. Levels live in terminal GlobalVariables per ticket
+**Per-guard switches.** Each manual guard can also be made virtual on its own, with the master
+switch off: `manualRiskGuard.virtual` (`InpManualRiskGuardVirtual`) holds the Manual Risk Guard's
+stops here, and `manualTpGuard.virtual` (`InpManualTpGuardVirtual`) holds the Manual TP Guard's take
+profits here. The guards pass their switch to `ModifySlTpAsync` as a per-field force, so for example
+the TP guard's take profit can stay off the broker (and off the MT5 chart / phone app) while the
+risk guard's stop stays broker-side. Switching one on also moves that guard's existing broker
+levels into the EA at the same price on its next sweep. The master switch on makes every
+in-scope write virtual regardless of the per-guard switches. Both default to `false`, are settable
+from the app's guard sections, persisted like every other `EA_CONFIG` override and reported in
+`EA_CONFIG.manualRiskGuard` / `EA_CONFIG.manualTpGuard`. The costs below apply to them too.
+
+**The switches only gate creating levels.** A level already held keeps being enforced after its
+switch goes off, and a field (SL or TP) that holds one keeps routing its edits here, so switching
+it off never strips protection from an open trade. Routing is decided per field: a virtual TP does
+not pull a later broker-side SL write into the EA. Levels live in terminal GlobalVariables per ticket
 (`MTX_VSL_<login>_<ticket>`, `MTX_VTP_<login>_<ticket>`) and are restored in `OnInit`.
 
 **Existing broker SL/TP:** a position that already carries one keeps it until a level on it is

@@ -368,12 +368,22 @@ class EaGlobalBreakevenTrailConfigValues {
 /// Mirrors the `manualRiskGuard` group of an EA_CONFIG broadcast: automatic
 /// SL on positions opened by hand (mt5_ea/ManualRiskGuard.mqh).
 class EaManualRiskGuardConfigValues {
-  const EaManualRiskGuardConfigValues({required this.enabled, required this.riskPercent});
+  const EaManualRiskGuardConfigValues({
+    required this.enabled,
+    required this.riskPercent,
+    this.virtual = false,
+  });
 
   final bool enabled;
 
   /// Budget per symbol + side, percent of balance.
   final double riskPercent;
+
+  /// Whether the stops this guard writes are held inside the EA (virtual,
+  /// mt5_ea/VirtualSlTp.mqh) rather than at the broker. False when absent --
+  /// an EA build older than the per-guard switch has no such field, and also
+  /// omits `virtual` from `settable`, which is what hides the switch.
+  final bool virtual;
 
   static EaManualRiskGuardConfigValues? fromJson(Object? json) {
     if (json is! Map) return null;
@@ -383,7 +393,11 @@ class EaManualRiskGuardConfigValues {
     // percent without knowing whether it is enforced, would be a confident
     // half-truth. Missing means "not reported".
     if (enabled is! bool || riskPercent == null || riskPercent <= 0) return null;
-    return EaManualRiskGuardConfigValues(enabled: enabled, riskPercent: riskPercent);
+    return EaManualRiskGuardConfigValues(
+      enabled: enabled,
+      riskPercent: riskPercent,
+      virtual: json['virtual'] == true,
+    );
   }
 }
 
@@ -417,10 +431,16 @@ class EaManualTpGuardConfigValues {
     required this.mode,
     required this.pips,
     required this.money,
+    this.virtual = false,
   });
 
   final bool enabled;
   final ManualTpMode mode;
+
+  /// Whether the TPs this guard writes are held inside the EA (virtual) rather
+  /// than at the broker. False when absent (older EA build), same as the risk
+  /// guard's [EaManualRiskGuardConfigValues.virtual].
+  final bool virtual;
 
   /// Pip distance from the average entry. Kept even while [mode] is money.
   final double pips;
@@ -443,7 +463,13 @@ class EaManualTpGuardConfigValues {
     if (enabled is! bool || mode == null || pips == null || pips <= 0 || money == null || money <= 0) {
       return null;
     }
-    return EaManualTpGuardConfigValues(enabled: enabled, mode: mode, pips: pips, money: money);
+    return EaManualTpGuardConfigValues(
+      enabled: enabled,
+      mode: mode,
+      pips: pips,
+      money: money,
+      virtual: json['virtual'] == true,
+    );
   }
 }
 

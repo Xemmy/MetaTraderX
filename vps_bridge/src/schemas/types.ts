@@ -1739,6 +1739,12 @@ export interface EaManualRiskGuardConfigValues {
   enabled: boolean;
   /** Budget per symbol + side group, percent of balance. */
   riskPercent: number;
+  /**
+   * Whether this guard's stops are held in the EA (virtual) rather than at
+   * the broker. Absent from an EA build older than the per-guard switch --
+   * the app reads that as "not settable" (it is also missing from `settable`).
+   */
+  virtual?: boolean;
 }
 
 /** Manual TP Guard's runtime state (mt5_ea/ManualTpGuard.mqh). */
@@ -1750,6 +1756,8 @@ export interface EaManualTpGuardConfigValues {
   pips: number;
   /** Group profit target, account currency. */
   money: number;
+  /** Whether this guard's TPs are held in the EA (virtual); absent on an older EA build. */
+  virtual?: boolean;
 }
 
 /**
@@ -1990,12 +1998,14 @@ export interface SetEaConfigPayload {
   manualRiskGuard?: {
     enabled?: boolean;
     riskPercent?: number;
+    virtual?: boolean;
   };
   manualTpGuard?: {
     enabled?: boolean;
     mode?: "PIPS" | "MONEY";
     pips?: number;
     money?: number;
+    virtual?: boolean;
   };
   virtualSlTp?: {
     enabled?: boolean;

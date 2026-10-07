@@ -47,10 +47,12 @@ class SetEaConfigPayload {
     this.globalBreakevenTrailCoverage,
     this.manualRiskGuardEnabled,
     this.manualRiskGuardPercent,
+    this.manualRiskGuardVirtual,
     this.manualTpGuardEnabled,
     this.manualTpGuardMode,
     this.manualTpGuardPips,
     this.manualTpGuardMoney,
+    this.manualTpGuardVirtual,
     this.virtualSlTpEnabled,
   });
 
@@ -138,6 +140,10 @@ class SetEaConfigPayload {
   /// [0.01, 100] and the EA re-clamps regardless.
   final double? manualRiskGuardPercent;
 
+  /// Hold this guard's stops inside the EA (virtual) instead of at the broker,
+  /// even with the Virtual SL/TP master switch off (`manualRiskGuard.virtual`).
+  final bool? manualRiskGuardVirtual;
+
   /// Manual TP Guard: automatic TP on hand-opened positions
   /// (mt5_ea/ManualTpGuard.mqh). Like the risk guard, turning it on writes to
   /// open positions straight away, so the Settings card confirms first.
@@ -151,6 +157,10 @@ class SetEaConfigPayload {
 
   /// Group profit, account currency; schema bounds [0.01, 1000000], EA re-clamps.
   final double? manualTpGuardMoney;
+
+  /// Hold this guard's TPs inside the EA (virtual) instead of at the broker,
+  /// even with the Virtual SL/TP master switch off (`manualTpGuard.virtual`).
+  final bool? manualTpGuardVirtual;
 
   /// Virtual SL/TP master switch (`virtualSlTp.enabled`): whether NEW
   /// positions get their SL/TP held inside the EA instead of at the broker.
@@ -220,6 +230,7 @@ class SetEaConfigPayload {
   Map<String, Object?> _manualRiskGuard() => {
         if (manualRiskGuardEnabled != null) 'enabled': manualRiskGuardEnabled,
         if (manualRiskGuardPercent != null) 'riskPercent': manualRiskGuardPercent,
+        if (manualRiskGuardVirtual != null) 'virtual': manualRiskGuardVirtual,
       };
 
   Map<String, Object?> _manualTpGuard() => {
@@ -227,6 +238,7 @@ class SetEaConfigPayload {
         if (manualTpGuardMode != null) 'mode': manualTpGuardMode!.wireValue,
         if (manualTpGuardPips != null) 'pips': manualTpGuardPips,
         if (manualTpGuardMoney != null) 'money': manualTpGuardMoney,
+        if (manualTpGuardVirtual != null) 'virtual': manualTpGuardVirtual,
       };
 
   Map<String, Object?> _virtualSlTp() => {
@@ -284,6 +296,7 @@ class SetEaConfigPayload {
     ManualTpMode? mode,
     double? pips,
     double? money,
+    bool? virtual,
   }) =>
       SetEaConfigPayload(
         requestId: requestId,
@@ -291,6 +304,7 @@ class SetEaConfigPayload {
         manualTpGuardMode: mode,
         manualTpGuardPips: pips,
         manualTpGuardMoney: money,
+        manualTpGuardVirtual: virtual,
       );
 
   /// Builds a manualRiskGuard-only payload: its own Settings card, its own
@@ -299,11 +313,13 @@ class SetEaConfigPayload {
     String? requestId,
     bool? enabled,
     double? riskPercent,
+    bool? virtual,
   }) =>
       SetEaConfigPayload(
         requestId: requestId,
         manualRiskGuardEnabled: enabled,
         manualRiskGuardPercent: riskPercent,
+        manualRiskGuardVirtual: virtual,
       );
 
   /// Builds a basketScope-only payload, same reasoning as [killSwitch] and

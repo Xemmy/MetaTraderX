@@ -42,6 +42,13 @@
 //| it would revert the guard's new stop. So a TP write re-sends that  |
 //| pending SL, and ManualRiskGuard.mqh does the mirror image with a   |
 //| pending TP (ManualTpPendingTp).                                    |
+//|                                                                    |
+//| VIRTUAL. g_manualTpVirtual (SET_EA_CONFIG `manualTpGuard.virtual`) |
+//| holds every TP this guard writes inside the EA (VirtualSlTp.mqh) -- |
+//| nothing on the broker or the MT5 chart/app -- even with the master |
+//| Virtual SL/TP switch off. Switching it on also moves the guard's   |
+//| existing broker TPs into the EA at the same level on the next      |
+//| sweep. The EA then closes the position itself at the TP.           |
 //+------------------------------------------------------------------+
 #ifndef MANUAL_TP_GUARD_MQH
 #define MANUAL_TP_GUARD_MQH
@@ -77,6 +84,12 @@ double              g_manualTpPips        = 20.0;
 double              g_manualTpPipsSeed    = 20.0;
 double              g_manualTpMoney       = 10.0;
 double              g_manualTpMoneySeed   = 10.0;
+// Per-guard virtual switch: the TPs this guard writes are held in the EA
+// (VirtualSlTp.mqh) instead of at the broker, even while the master Virtual
+// SL/TP switch is off. Like the master, it only gates new writes -- a TP
+// already held virtually stays virtual when it is switched off.
+bool                g_manualTpVirtual     = false;
+bool                g_manualTpVirtualSeed = false;
 
 bool   g_manualTpDirty         = true;
 uint   g_manualTpLastSweepTick = 0;
@@ -133,6 +146,20 @@ bool ManualTpModeFromName(const string name, ENUM_MANUAL_TP_MODE &mode)
    if(name == "PIPS")  { mode = MANUAL_TP_PIPS;  return true; }
    if(name == "MONEY") { mode = MANUAL_TP_MONEY; return true; }
    return false;
+}
+
+// The one place this guard writes a take profit. Carries the Manual Risk
+// Guard's in-flight SL, if any, so this request does not put the position's
+// stale SL back. With g_manualTpVirtual on, the TP is forced virtual
+// (VirtualSlTp.mqh, via ModifySlTpAsyncVirtual) while the carried SL still goes wherever its own field
+// lives -- the router splits the request per field.
+void ManualTpWrite(ulong ticket, double tp)
+{
+   double pendingSl = 0;
+   if(ManualRiskPendingSl(ticket, pendingSl))
+      ModifySlTpAsyncVirtual(ticket, pendingSl, true, tp, true, false, g_manualTpVirtual);
+   else
+      ModifySlTpAsyncVirtual(ticket, 0, false, tp, true, false, g_manualTpVirtual);
 }
 
 // Called from OnTradeTransaction on every deal and position change: cheap,
@@ -414,7 +441,15 @@ void ManualTpGuardSweep()
             continue;   // the trader's own TP -- always kept
          }
          if(cur > 0 && MathAbs(cur - T) < half)
-            continue;   // already at T
+         {
+            // Already at T. With the virtual switch on, a TP of ours still
+            // sitting at the broker (written before the switch went on) is
+            // moved into the EA at the same level -- nothing about the trade
+            // changes except where the level lives.
+            if(g_manualTpVirtual && !PositionTpIsVirtual(ticket) && pi < 0)
+               ManualTpWrite(ticket, cur);
+            continue;
+         }
          if(beyond)
             continue;   // nothing writable now; reported below, retried next sweep
          if(pi >= 0 && MathAbs(g_manualTpPending[pi].tp - T) < half && now - g_manualTpPending[pi].sentTick < kManualTpRetryMs)
@@ -423,13 +458,7 @@ void ManualTpGuardSweep()
             continue;
          }
 
-         // Carry the Manual Risk Guard's in-flight SL, if any, so this
-         // request does not put the position's stale SL back.
-         double pendingSl = 0;
-         if(ManualRiskPendingSl(ticket, pendingSl))
-            ModifySlTpAsync(ticket, pendingSl, true, T, true);
-         else
-            ModifySlTpAsync(ticket, 0, false, T, true);
+         ManualTpWrite(ticket, T);
          GlobalVariableSet(var, T);
          if(pi < 0)
          {

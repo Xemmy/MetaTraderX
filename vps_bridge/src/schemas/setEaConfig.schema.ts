@@ -250,6 +250,16 @@ export const setEaConfigSchema = {
          * an extra acknowledgement above 25.
          */
         riskPercent: { type: "number", minimum: 0.01, maximum: 100 },
+        /**
+         * Hold the stops THIS guard writes inside the EA (mt5_ea/VirtualSlTp.mqh)
+         * instead of at the broker, even while `virtualSlTp.enabled` is off --
+         * nothing on the MT5 chart or phone app. Switching it on also moves
+         * the guard's existing broker stops into the EA at the same level.
+         * `virtualSlTp.enabled` on overrides it (everything is virtual). Same
+         * costs as `virtualSlTp`, and the same "only gates new levels" rule:
+         * switching it off leaves stops already held virtual where they are.
+         */
+        virtual: { type: "boolean" },
       },
     },
     /**
@@ -288,6 +298,13 @@ export const setEaConfigSchema = {
         pips: { type: "number", minimum: 0.1, maximum: 10000 },
         /** Group profit target in account currency. Re-clamped EA-side to [0.01, 1000000]. */
         money: { type: "number", minimum: 0.01, maximum: 1000000 },
+        /**
+         * Hold the take profits THIS guard writes inside the EA
+         * (mt5_ea/VirtualSlTp.mqh) instead of at the broker, even while
+         * `virtualSlTp.enabled` is off -- see `manualRiskGuard.virtual`; the
+         * EA then closes the position itself at the TP.
+         */
+        virtual: { type: "boolean" },
       },
     },
     /**

@@ -81,6 +81,14 @@ void main() {
       expect(config.manualTpGuardSettable, isEmpty);
     });
 
+    test('reads the per-guard virtual switch, absent as off', () {
+      final values = {'enabled': true, 'mode': 'PIPS', 'pips': 20, 'money': 10};
+      expect(EaManualTpGuardConfigValues.fromJson({...values, 'virtual': true})!.virtual, isTrue);
+      expect(EaManualTpGuardConfigValues.fromJson({...values, 'virtual': false})!.virtual, isFalse);
+      // An EA build older than the switch: still parsed, read as off.
+      expect(EaManualTpGuardConfigValues.fromJson(values)!.virtual, isFalse);
+    });
+
     test('a half-reported group or an unknown mode is not trusted', () {
       expect(EaManualTpGuardConfigValues.fromJson({'enabled': true, 'mode': 'PIPS'}), isNull);
       expect(
@@ -111,6 +119,16 @@ void main() {
           'manualTpGuard': {'pips': 15.0},
         },
       );
+    });
+
+    test('sends the virtual switch on its own', () {
+      expect(
+        SetEaConfigPayload.manualTpGuard(virtual: true).toJson(),
+        {
+          'manualTpGuard': {'virtual': true},
+        },
+      );
+      expect(SetEaConfigPayload.manualTpGuard(virtual: false).isEmpty, isFalse);
     });
 
     test('an empty write is recognised as empty', () {

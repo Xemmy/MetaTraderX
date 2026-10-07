@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.00"
+#property version   "4.10"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -408,12 +408,13 @@ input ENUM_BE_TRAIL_COVERAGE InpGlobalBETrailCoverage = BE_TRAIL_ALL; // which l
 input group "=== Manual Risk Guard ==="
 // Automatic SL on positions opened BY HAND (magic 0): every hand-opened
 // position on one symbol + side shares one stop, placed so the group risks
-// this percent of balance (ManualRiskGuard.mqh). Both are only the seed --
+// this percent of balance (ManualRiskGuard.mqh). All three are only seeds --
 // the app's Settings -> EA Tuning changes them at runtime (SET_EA_CONFIG's
 // `manualRiskGuard` group) and the change is persisted like every other
 // EA_CONFIG override.
 input bool   InpManualRiskGuardEnabled = false;        // set the SL of hand-opened positions automatically
 input double InpManualRiskGuardPercent = 1.0;          // risk per symbol + side, percent of balance (clamped to 0.01-100)
+input bool   InpManualRiskGuardVirtual = false;        // hold the guard's SL in the EA (virtual), not at the broker -- even with Virtual SL/TP off
 
 input group "=== Manual TP Guard ==="
 // Automatic TP on positions opened BY HAND (magic 0): every hand-opened
@@ -426,6 +427,7 @@ input bool                InpManualTpGuardEnabled = false;          // set the T
 input ENUM_MANUAL_TP_MODE InpManualTpGuardMode    = MANUAL_TP_PIPS; // TP as pips from the average entry, or as group profit
 input double              InpManualTpGuardPips    = 20.0;           // pips from the average entry (clamped to 0.1-10000)
 input double              InpManualTpGuardMoney   = 10.0;           // group profit, account currency (clamped to 0.01-1000000)
+input bool                InpManualTpGuardVirtual = false;          // hold the guard's TP in the EA (virtual), not at the broker -- even with Virtual SL/TP off
 
 input group "=== Virtual SL/TP ==="
 // Keep the SL/TP of hand-opened positions and of app-placed (EXECUTE_ORDER)
@@ -1135,8 +1137,10 @@ int OnInit()
    if(g_manualRiskPercent != InpManualRiskGuardPercent)
       LogWarn(StringFormat("BridgeEA: InpManualRiskGuardPercent %.2f clamped to %.2f",
                   InpManualRiskGuardPercent, g_manualRiskPercent));
+   g_manualRiskVirtual     = InpManualRiskGuardVirtual;
    g_manualRiskEnabledSeed = g_manualRiskEnabled;
    g_manualRiskPercentSeed = g_manualRiskPercent;
+   g_manualRiskVirtualSeed = g_manualRiskVirtual;
 
    // Manual TP Guard (ManualTpGuard.mqh): same seeding as the risk guard
    // above -- RestoreEaConfigState may override, the first OnTimer sweeps.
@@ -1154,6 +1158,8 @@ int OnInit()
    g_manualTpModeSeed    = g_manualTpMode;
    g_manualTpPipsSeed    = g_manualTpPips;
    g_manualTpMoneySeed   = g_manualTpMoney;
+   g_manualTpVirtual     = InpManualTpGuardVirtual;
+   g_manualTpVirtualSeed = g_manualTpVirtual;
 
    // Virtual SL/TP (VirtualSlTp.mqh): seeded like the guards above;
    // RestoreEaConfigState may override the switch. The levels themselves are
@@ -3668,12 +3674,24 @@ double GetPositionCommission(ulong positionId)
 // SL-only wrapper below by FIBL/Chandelier/GlobalBreakevenManager.
 void ModifySlTpAsync(ulong ticket, double newSL, bool setSL, double newTP, bool setTP)
 {
+   ModifySlTpAsyncVirtual(ticket, newSL, setSL, newTP, setTP, false, false);
+}
+
+// ModifySlTpAsync with a per-field force: `virtualSL` / `virtualTP` hold that
+// field in the EA (VirtualSlTp.mqh) even while the master Virtual SL/TP switch
+// is off. The Manual Risk / TP Guards pass their own per-guard `virtual`
+// switch here; every other caller goes through ModifySlTpAsync above and
+// follows the master switch alone.
+void ModifySlTpAsyncVirtual(ulong ticket, double newSL, bool setSL, double newTP, bool setTP,
+                            bool virtualSL, bool virtualTP)
+{
    if(!PositionSelectByTicket(ticket) || (!setSL && !setTP))
       return;
 
    // Virtual SL/TP (VirtualSlTp.mqh): an in-scope position's levels are held
-   // in the EA and never reach the broker. True means fully handled here.
-   if(VirtualSlTpRoute(ticket, newSL, setSL, newTP, setTP))
+   // in the EA and never reach the broker. True means fully handled here
+   // (including any field of a mixed request that still goes to the broker).
+   if(VirtualSlTpRoute(ticket, newSL, setSL, newTP, setTP, virtualSL, virtualTP))
       return;
 
    BrokerModifySlTpAsync(ticket, newSL, setSL, newTP, setTP);

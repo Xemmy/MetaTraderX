@@ -77,6 +77,15 @@ void main() {
       expect(config.manualRiskGuardSettable, isEmpty);
     });
 
+    test('reads the per-guard virtual switch, absent as off', () {
+      expect(
+        EaManualRiskGuardConfigValues.fromJson({'enabled': true, 'riskPercent': 1, 'virtual': true})!.virtual,
+        isTrue,
+      );
+      // An EA build older than the switch: still parsed, read as off.
+      expect(EaManualRiskGuardConfigValues.fromJson({'enabled': true, 'riskPercent': 1})!.virtual, isFalse);
+    });
+
     test('a half-reported group is not trusted', () {
       expect(EaManualRiskGuardConfigValues.fromJson({'enabled': true}), isNull);
       expect(EaManualRiskGuardConfigValues.fromJson({'riskPercent': 1}), isNull);
@@ -96,6 +105,15 @@ void main() {
         SetEaConfigPayload.manualRiskGuard(riskPercent: 2.5).toJson(),
         {
           'manualRiskGuard': {'riskPercent': 2.5},
+        },
+      );
+    });
+
+    test('sends the virtual switch on its own', () {
+      expect(
+        SetEaConfigPayload.manualRiskGuard(virtual: true).toJson(),
+        {
+          'manualRiskGuard': {'virtual': true},
         },
       );
     });

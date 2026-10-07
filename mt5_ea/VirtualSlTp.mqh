@@ -31,10 +31,19 @@
 //|   - VirtualSlTpCheck runs from OnTimer and OnTick, compares each   |
 //|     level with the live quote and closes via ClosePositionAsync.   |
 //|                                                                    |
-//| THE ENABLE SWITCH ONLY GATES CREATING LEVELS. A level already held |
-//| keeps being enforced after the switch goes off, and a ticket that  |
-//| holds one keeps routing here, so switching off can never strip the |
-//| protection from a trade that is open.                              |
+//| PER-GUARD SWITCHES. Besides the master switch, the Manual Risk     |
+//| Guard and the Manual TP Guard each carry their own `virtual`       |
+//| switch, passed to ModifySlTpAsyncVirtual as a per-field force.     |
+//| With the master off, only that guard's field goes virtual -- e.g.  |
+//| the TP guard's take profit is held here while the stop stays       |
+//| broker-side.                                                       |
+//| The master on makes every in-scope write virtual regardless.       |
+//|                                                                    |
+//| THE SWITCHES ONLY GATE CREATING LEVELS. A level already held keeps |
+//| being enforced after its switch goes off, and a FIELD that holds   |
+//| one keeps routing here, so switching off can never strip the       |
+//| protection from a trade that is open. Routing is per field: a      |
+//| virtual TP does not pull a later broker SL write into the table.   |
 //|                                                                    |
 //| COSTS (the app says these when enabling):                          |
 //|   - With no broker-side stop a position has NO stop while the MT5  |
@@ -220,16 +229,29 @@ string VirtualFlagsJson(ulong ticket)
 // here (the caller must NOT send it to the broker), false to let the broker
 // path run unchanged.
 //
-// Routes when the ticket is in scope AND (the feature is enabled OR the
-// ticket already holds a level -- a position that went virtual stays virtual
-// even after the switch goes off, so a later edit never splits its stop
-// between two places).
+// Routing is decided PER FIELD. A field that is being set lands in the table
+// when the ticket is in scope AND one of:
+//   - the master switch is on (g_virtualSlTpEnabled),
+//   - the caller forces it (`virtualSL` / `virtualTP` -- the Manual Risk / TP
+//     Guards pass their own per-guard switch here),
+//   - that field already holds a virtual level (a field that went virtual
+//     stays virtual even after every switch goes off, so a later edit never
+//     splits its stop between two places).
+// Every other field goes to the broker. So a guard can keep its TP virtual
+// while the other guard's SL stays broker-side on the same position.
 //
-// A value of 0 (or less) clears that field's virtual level.
-bool VirtualSlTpRoute(ulong ticket, double newSL, bool setSL, double newTP, bool setTP)
+// A value of 0 (or less) clears that field's virtual level. A 0 on a field
+// that holds no virtual level is a request to clear the BROKER's level -- it
+// is never made virtual, so it goes to the broker like any other broker field.
+bool VirtualSlTpRoute(ulong ticket, double newSL, bool setSL, double newTP, bool setTP,
+                      bool virtualSL, bool virtualTP)
 {
-   int idx = VirtualFind(ticket);
-   if(!g_virtualSlTpEnabled && idx < 0)
+   int  idx    = VirtualFind(ticket);
+   bool slHeld = idx >= 0 && g_virtualLevels[idx].sl > 0;
+   bool tpHeld = idx >= 0 && g_virtualLevels[idx].tp > 0;
+   bool slRoutes = setSL && (slHeld || ((g_virtualSlTpEnabled || virtualSL) && newSL > 0));
+   bool tpRoutes = setTP && (tpHeld || ((g_virtualSlTpEnabled || virtualTP) && newTP > 0));
+   if(!slRoutes && !tpRoutes)
       return false;
    if(!VirtualSlTpInScope(ticket))
       return false;
@@ -243,19 +265,10 @@ bool VirtualSlTpRoute(ulong ticket, double newSL, bool setSL, double newTP, bool
    double tp = (idx >= 0) ? g_virtualLevels[idx].tp : 0;
    double oldSl = sl;
    double oldTp = tp;
-   if(setSL)
+   if(slRoutes)
       sl = (newSL > 0) ? NormalizePrice(symbol, newSL) : 0;
-   if(setTP)
+   if(tpRoutes)
       tp = (newTP > 0) ? NormalizePrice(symbol, newTP) : 0;
-
-   // A request that sets a field to 0 on a position that has no virtual level
-   // for it is a request to clear the BROKER's level -- not ours to swallow.
-   // Hand it back so the broker path removes it, unless this call also made
-   // the other field virtual (then the clear is sent below).
-   bool slBecomesVirtual = setSL && sl > 0;
-   bool tpBecomesVirtual = setTP && tp > 0;
-   if(idx < 0 && !slBecomesVirtual && !tpBecomesVirtual)
-      return false;
 
    bool changed = (MathAbs(sl - oldSl) >= point) || (MathAbs(tp - oldTp) >= point);
 
@@ -272,14 +285,17 @@ bool VirtualSlTpRoute(ulong ticket, double newSL, bool setSL, double newTP, bool
    if(changed)
       VirtualPersist(ticket, sl, tp);
 
-   // Table first, broker second: if the trade server is slow to take the
-   // clear, the position is at worst briefly doubly protected, never bare.
-   // Any field this call writes (to a level, or to 0 = "no stop") must also
-   // vanish from the broker, or the old broker value would live on beside it.
-   bool clearSl = setSL && brokerSL != 0;
-   bool clearTp = setTP && brokerTP != 0;
-   if(clearSl || clearTp)
-      BrokerModifySlTpAsync(ticket, 0, clearSl, 0, clearTp);
+   // Table first, broker second: if the trade server is slow, the position is
+   // at worst briefly doubly protected, never bare. One broker request carries
+   // both halves: a field routed here (to a level, or to 0 = "no stop") must
+   // vanish from the broker, or the old broker value would live on beside it;
+   // a field NOT routed here is the caller's broker write, sent as asked.
+   bool   brokerSetSl = slRoutes ? brokerSL != 0 : setSL;
+   bool   brokerSetTp = tpRoutes ? brokerTP != 0 : setTP;
+   double brokerSlVal = slRoutes ? 0 : newSL;
+   double brokerTpVal = tpRoutes ? 0 : newTP;
+   if(brokerSetSl || brokerSetTp)
+      BrokerModifySlTpAsync(ticket, brokerSlVal, brokerSetSl, brokerTpVal, brokerSetTp);
 
    // A table row holding nothing is dead weight.
    if(sl <= 0 && tp <= 0)

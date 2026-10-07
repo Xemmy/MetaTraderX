@@ -397,6 +397,13 @@ describe("SET_EA_CONFIG manualRiskGuard", () => {
     expect(manualRiskGuardOk({ riskPercent: 100.01 })).toBe(false);
   });
 
+  it("takes a boolean virtual switch, alone or with the rest", () => {
+    expect(manualRiskGuardOk({ virtual: true })).toBe(true);
+    expect(manualRiskGuardOk({ enabled: true, riskPercent: 1, virtual: false })).toBe(true);
+    expect(manualRiskGuardOk({ virtual: "true" })).toBe(false);
+    expect(manualRiskGuardOk({ virtual: 1 })).toBe(false);
+  });
+
   it("rejects an empty object and unknown properties", () => {
     expect(manualRiskGuardOk({})).toBe(false);
     // No per-symbol override and no TP: the guard writes one stop per group
@@ -425,6 +432,13 @@ describe("SET_EA_CONFIG manualTpGuard", () => {
     expect(manualTpGuardOk({ mode: "PIPS" })).toBe(true);
     expect(manualTpGuardOk({ mode: "MONEY", money: 25 })).toBe(true);
     expect(manualTpGuardOk({ enabled: true, mode: "PIPS", pips: 20, money: 10 })).toBe(true);
+  });
+
+  it("takes a boolean virtual switch, alone or with the rest", () => {
+    expect(manualTpGuardOk({ virtual: true })).toBe(true);
+    expect(manualTpGuardOk({ enabled: true, mode: "PIPS", pips: 20, virtual: false })).toBe(true);
+    expect(manualTpGuardOk({ virtual: "yes" })).toBe(false);
+    expect(manualTpGuardOk({ virtual: null })).toBe(false);
   });
 
   it("accepts only the two modes", () => {

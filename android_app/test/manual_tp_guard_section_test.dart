@@ -35,7 +35,7 @@ class _FakeWebSocketService extends WebSocketService {
 
   void connect_() => _status.add(WebSocketConnectionStatus.connected);
 
-  void emitEaConfig({Map<String, dynamic>? manualTpGuard, String? requestId}) {
+  void emitEaConfig({Map<String, dynamic>? manualTpGuard, Map<String, dynamic>? virtualSlTp, String? requestId}) {
     final rescue = {
       'maxConcurrent': 3,
       'defaultHedgeRatio': 1.0,
@@ -52,6 +52,7 @@ class _FakeWebSocketService extends WebSocketService {
         payload: {
           'rescue': {'effective': rescue, 'seed': rescue, 'settable': <String>[], 'bounds': {}},
           if (manualTpGuard != null) 'manualTpGuard': manualTpGuard,
+          if (virtualSlTp != null) 'virtualSlTp': virtualSlTp,
           'activeRescues': 0,
           'persisted': true,
           if (requestId != null) 'requestId': requestId,
@@ -71,10 +72,17 @@ class _FakeWebSocketService extends WebSocketService {
   }
 }
 
-Map<String, dynamic> _guard({bool enabled = false, String mode = 'PIPS', double pips = 20, double money = 10}) => {
-      'effective': {'enabled': enabled, 'mode': mode, 'pips': pips, 'money': money},
-      'seed': {'enabled': false, 'mode': 'PIPS', 'pips': 20, 'money': 10},
-      'settable': ['enabled', 'mode', 'pips', 'money'],
+Map<String, dynamic> _guard({
+  bool enabled = false,
+  String mode = 'PIPS',
+  double pips = 20,
+  double money = 10,
+  bool? virtual,
+}) =>
+    {
+      'effective': {'enabled': enabled, 'mode': mode, 'pips': pips, 'money': money, if (virtual != null) 'virtual': virtual},
+      'seed': {'enabled': false, 'mode': 'PIPS', 'pips': 20, 'money': 10, if (virtual != null) 'virtual': false},
+      'settable': ['enabled', 'mode', 'pips', 'money', if (virtual != null) 'virtual'],
       'bounds': {
         'pips': {'min': 0.1, 'max': 10000},
         'money': {'min': 0.01, 'max': 1000000},
@@ -204,6 +212,57 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('manual-tp-confirm')));
     await settle(tester);
     expect(fake.sent.single['manualTpGuard'], {'mode': 'MONEY', 'money': 25.0});
+    disposeContainer();
+  });
+
+  testWidgets('hides the virtual switch on an EA build that cannot take it', (tester) async {
+    await pump(tester);
+    fake.connect_();
+    fake.emitEaConfig(manualTpGuard: _guard());
+    await settle(tester);
+    expect(find.byKey(const ValueKey('manual-tp-virtual')), findsNothing);
+    disposeContainer();
+  });
+
+  testWidgets('making it virtual warns about the costs and sends only virtual', (tester) async {
+    await pump(tester);
+    fake.connect_();
+    fake.emitEaConfig(manualTpGuard: _guard(enabled: true, virtual: false));
+    await settle(tester);
+
+    await tester.tap(find.byKey(const ValueKey('manual-tp-virtual')));
+    await settle(tester);
+    expect(fake.sent, isEmpty, reason: 'a draft goes nowhere until Apply is confirmed');
+
+    await tester.tap(find.byKey(const ValueKey('manual-tp-apply')));
+    await settle(tester);
+    expect(find.textContaining('held inside the EA, not at the broker'), findsOneWidget);
+    expect(find.textContaining('VPS is down'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('manual-tp-confirm')));
+    await settle(tester);
+    expect(fake.sent, hasLength(1));
+    expect(fake.sent.single['manualTpGuard'], {'virtual': true});
+    disposeContainer();
+  });
+
+  testWidgets('with Virtual SL/TP on, the switch shows on and is locked', (tester) async {
+    await pump(tester);
+    fake.connect_();
+    fake.emitEaConfig(
+      manualTpGuard: _guard(virtual: false),
+      virtualSlTp: {
+        'effective': {'enabled': true},
+        'seed': {'enabled': false},
+        'settable': ['enabled'],
+        'bounds': <String, dynamic>{},
+      },
+    );
+    await settle(tester);
+    final toggle = tester.widget<SwitchListTile>(find.byKey(const ValueKey('manual-tp-virtual')));
+    expect(toggle.value, isTrue);
+    expect(toggle.onChanged, isNull);
+    expect(find.textContaining('Covered by Virtual SL/TP'), findsOneWidget);
     disposeContainer();
   });
 }

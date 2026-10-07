@@ -128,25 +128,29 @@ class _ManualTpGuardSectionState extends ConsumerState<ManualTpGuardSection> {
   ManualTpMode? _draftMode;
   double? _draftPips;
   double? _draftMoney;
+  bool? _draftVirtual;
   String? _pendingRequestId;
   Timer? _pendingTimeout;
   bool _timedOut = false;
 
   static const _waitForWrite = Duration(seconds: 10);
 
-  bool get _hasDraft => _draftEnabled != null || _draftMode != null || _draftPips != null || _draftMoney != null;
+  bool get _hasDraft =>
+      _draftEnabled != null || _draftMode != null || _draftPips != null || _draftMoney != null || _draftVirtual != null;
 
   int get _draftCount =>
       (_draftEnabled != null ? 1 : 0) +
       (_draftMode != null ? 1 : 0) +
       (_draftPips != null ? 1 : 0) +
-      (_draftMoney != null ? 1 : 0);
+      (_draftMoney != null ? 1 : 0) +
+      (_draftVirtual != null ? 1 : 0);
 
   void _clearDraft() {
     _draftEnabled = null;
     _draftMode = null;
     _draftPips = null;
     _draftMoney = null;
+    _draftVirtual = null;
   }
 
   @override
@@ -202,6 +206,11 @@ class _ManualTpGuardSectionState extends ConsumerState<ManualTpGuardSection> {
     final shownPips = _draftPips ?? effective.pips;
     final shownMoney = _draftMoney ?? effective.money;
     final shownValue = shownMode == ManualTpMode.money ? shownMoney : shownPips;
+    final shownVirtual = _draftVirtual ?? effective.virtual;
+    // The Virtual SL/TP master switch already holds every in-scope level in
+    // the EA, this guard's TPs included -- the per-guard switch adds nothing
+    // while it is on, so it is shown on and locked.
+    final masterVirtual = config.virtualSlTpEffective?.enabled ?? false;
     final currency = state.currency;
     final groups = _groupsFor(state, effective, shownEnabled, shownMode, shownValue);
 
@@ -255,6 +264,27 @@ class _ManualTpGuardSectionState extends ConsumerState<ManualTpGuardSection> {
               ? (value) => setState(() => _draftEnabled = value == effective.enabled ? null : value)
               : null,
         ),
+        // Shown only when the EA lists `virtual` as settable: an older build
+        // without the per-guard switch would ignore the write.
+        if (config.isManualTpGuardSettable('virtual'))
+          SwitchListTile(
+            key: const ValueKey('manual-tp-virtual'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Keep TP virtual (not at the broker)'),
+            subtitle: Text(
+              masterVirtual
+                  ? 'Covered by Virtual SL/TP — every TP is already held in the EA'
+                  : _draftVirtual != null
+                      ? 'Changed — not applied yet'
+                      : seed != null && seed.virtual != effective.virtual
+                          ? 'Overridden (MT5 Inputs: ${seed.virtual ? 'on' : 'off'})'
+                          : 'Held in the EA · not shown on the MT5 chart or app',
+            ),
+            value: masterVirtual || shownVirtual,
+            onChanged: fieldsEnabled && !masterVirtual
+                ? (value) => setState(() => _draftVirtual = value == effective.virtual ? null : value)
+                : null,
+          ),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: SegmentedButton<ManualTpMode>(
@@ -495,6 +525,25 @@ class _ManualTpGuardSectionState extends ConsumerState<ManualTpGuardSection> {
                           : 'The new setting is saved on the EA and used when you turn the guard on.',
                   style: textTheme.bodySmall,
                 ),
+                if (_draftVirtual == true) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'The TPs this guard sets will be held inside the EA, not at the broker, and its '
+                    'TPs already at the broker move into the EA at the same price. The EA closes the '
+                    'trade itself when the TP is reached.\n\n'
+                    '• While the MetaTrader terminal or the VPS is down, those trades have no take '
+                    'profit at all.\n'
+                    '• A virtual TP closes at the market price.',
+                    style: textTheme.bodySmall,
+                  ),
+                ] else if (_draftVirtual == false) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'New TPs from this guard go to the broker again. TPs the EA already holds stay '
+                    'in the EA until those trades close.',
+                    style: textTheme.bodySmall,
+                  ),
+                ],
                 if (willBeOn && groups.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   for (final group in groups)
@@ -526,6 +575,7 @@ class _ManualTpGuardSectionState extends ConsumerState<ManualTpGuardSection> {
       mode: _draftMode,
       pips: _draftPips,
       money: _draftMoney,
+      virtual: _draftVirtual,
     );
     if (payload.isEmpty) return;
     final sent = ref.read(dashboardProvider.notifier).setEaConfig(payload);
