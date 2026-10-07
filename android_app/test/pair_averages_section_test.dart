@@ -58,6 +58,7 @@ void main() {
     SymbolBreakevenLockStatus? Function(String)? symbolBreakevenLockStatus,
     Set<String> symbolBreakevenLockIntent = const {},
     SymbolInfo? Function(String)? symbolInfoForSymbol,
+    List<PendingOrder> pendingOrders = const [],
     double? Function(String)? spreadForSymbol,
     bool Function(String)? symbolCommandable,
     void Function(String, OrderSide)? onModifyTpLadder,
@@ -70,6 +71,7 @@ void main() {
         body: SingleChildScrollView(
           child: PairAveragesSection(
             positions: positions,
+            pendingOrders: pendingOrders,
             title: 'Average entry per pair',
             // Every assertion below reads the full per-symbol detail; the
             // collapsed one-line summary has its own tests at the end.
@@ -283,6 +285,39 @@ void main() {
       // |20-18| * 1.0 = 2.00 risk, |20-25| * 1.0 = 5.00 profit.
       expect(find.textContaining('Risk \$2.00 to SL'), findsOneWidget);
       expect(find.textContaining('Profit \$5.00 to TP'), findsOneWidget);
+    });
+
+    testWidgets('adds what resting orders would risk, and the whole-grid total', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, sl: 18.0)],
+        symbolInfoForSymbol: unitTickSymbol,
+        pendingOrders: const [
+          PendingOrder(
+            ticket: 9,
+            orderId: 'g',
+            tranche: 'Grid-L2',
+            symbol: 'XAUUSD',
+            volume: 1.0,
+            price: 19.0,
+            direction: OrderSide.buy,
+            sl: 18.0,
+          ),
+        ],
+      );
+      // open |20-18| = 2.00; pending |19-18| = 1.00; total 3.00.
+      expect(find.textContaining('Risk \$2.00 to SL'), findsOneWidget);
+      expect(find.textContaining('+\$1.00 if 1 pending fill'), findsOneWidget);
+      expect(find.textContaining('\$3.00 grid'), findsOneWidget);
+    });
+
+    testWidgets('shows no pending line when nothing is resting', (tester) async {
+      await pump(
+        tester,
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 20.0, sl: 18.0)],
+        symbolInfoForSymbol: unitTickSymbol,
+      );
+      expect(find.textContaining('pending fill'), findsNothing);
     });
 
     testWidgets('shows only the side that actually has a stop set', (tester) async {

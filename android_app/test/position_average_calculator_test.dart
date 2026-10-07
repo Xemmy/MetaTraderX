@@ -420,4 +420,76 @@ void main() {
     expect(side.weightedAverageEntry, closeTo(20.0, 1e-9));
     expect(side.grossPnl, closeTo(-14.0, 1e-9), reason: 'money still counts every leg');
   });
+  group('pending (resting) orders', () {
+    PendingOrder resting({
+      String symbol = 'XAUUSD',
+      OrderSide? direction = OrderSide.buy,
+      double volume = 1.0,
+      double price = 1980.0,
+      double? sl = 1970.0,
+      double? tp,
+      int ticket = 100,
+    }) =>
+        PendingOrder(
+          ticket: ticket,
+          orderId: 'g',
+          tranche: 'Grid-L2',
+          symbol: symbol,
+          volume: volume,
+          price: price,
+          direction: direction,
+          sl: sl,
+          tp: tp,
+        );
+
+    final open = [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0, sl: 1970.0)];
+    ({double tickValue, double tickSize})? tick(String _) => (tickValue: 1.0, tickSize: 0.01);
+
+    test('adds each resting order\'s own SL risk to the side total', () {
+      final side = averagesBySymbolAndSide(
+        open,
+        tickInfoForSymbol: tick,
+        pendingOrders: [resting(), resting(price: 1960.0, volume: 2.0, sl: 1950.0, ticket: 101)],
+      ).single;
+      // open: 30/0.01*1 = 3000; pending: 10/0.01*1 = 1000 and 10/0.01*2 = 2000
+      expect(side.riskToSlUsd, closeTo(3000.0, 1e-6));
+      expect(side.pendingCount, 2);
+      expect(side.pendingRiskToSlUsd, closeTo(3000.0, 1e-6));
+      expect(side.totalRiskToSlUsd, closeTo(6000.0, 1e-6));
+    });
+
+    test('ignores other symbols and the opposite side', () {
+      final side = averagesBySymbolAndSide(
+        open,
+        tickInfoForSymbol: tick,
+        pendingOrders: [resting(symbol: 'EURUSD'), resting(direction: OrderSide.sell), resting(direction: null)],
+      ).single;
+      expect(side.pendingCount, 0);
+      expect(side.pendingRiskToSlUsd, isNull);
+      expect(side.totalRiskToSlUsd, closeTo(3000.0, 1e-6));
+    });
+
+    test('pending without tick info or without SL stays null, never zero', () {
+      final noTick = averagesBySymbolAndSide(open, pendingOrders: [resting()]).single;
+      expect(noTick.pendingRiskToSlUsd, isNull);
+      final noSl = averagesBySymbolAndSide(open, tickInfoForSymbol: tick, pendingOrders: [resting(sl: null)]).single;
+      expect(noSl.pendingRiskToSlUsd, isNull);
+    });
+
+    test('pending TP profit is summed separately', () {
+      final side = averagesBySymbolAndSide(
+        [leg(symbol: 'XAUUSD', direction: 'BUY', volume: 1.0, openPrice: 2000.0, tp: 2010.0)],
+        tickInfoForSymbol: tick,
+        pendingOrders: [resting(sl: null, tp: 1990.0)],
+      ).single;
+      expect(side.pendingProfitToTpUsd, closeTo(1000.0, 1e-6));
+      expect(side.totalProfitToTpUsd, closeTo(2000.0, 1e-6));
+    });
+
+    test('without a pending list the figures are unchanged', () {
+      final side = averagesBySymbolAndSide(open, tickInfoForSymbol: tick).single;
+      expect(side.pendingCount, 0);
+      expect(side.totalRiskToSlUsd, side.riskToSlUsd);
+    });
+  });
 }

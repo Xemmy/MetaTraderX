@@ -32,6 +32,7 @@ class PairAveragesSection extends StatelessWidget {
     super.key,
     required this.positions,
     required this.title,
+    this.pendingOrders = const [],
     this.currency,
     this.onModifySide,
     this.enabled = true,
@@ -53,6 +54,10 @@ class PairAveragesSection extends StatelessWidget {
   });
 
   final List<BasketPosition> positions;
+
+  /// Resting orders belonging to these positions' provenance (unfilled grid
+  /// legs). Used only to show what the whole grid risks once they fill.
+  final List<PendingOrder> pendingOrders;
 
   /// Whether each symbol starts showing its full detail (average, stops,
   /// risk, distance, breakeven controls) instead of its one-line summary.
@@ -181,6 +186,7 @@ class PairAveragesSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final averages = averagesBySymbolAndSide(
       positions,
+      pendingOrders: pendingOrders,
       tickInfoForSymbol: symbolInfoForSymbol == null
           ? null
           : (symbol) {
@@ -908,8 +914,8 @@ class _SideRow extends StatelessWidget {
                               ? const SizedBox.shrink()
                               : _StatCell(
                                   icon: Icons.arrow_downward,
-                                  text:
-                                      'Risk ${formatMoney(side.riskToSlUsd!, currency)} to SL',
+                                  text: 'Risk ${formatMoney(side.riskToSlUsd!, currency)} to SL'
+                                      '${_pendingSuffix(side.pendingCount, side.pendingRiskToSlUsd, side.totalRiskToSlUsd, currency)}',
                                   valueColor: tokens.negative,
                                 ),
                         ),
@@ -923,8 +929,8 @@ class _SideRow extends StatelessWidget {
                               ? const SizedBox.shrink()
                               : _StatCell(
                                   icon: Icons.arrow_upward,
-                                  text:
-                                      'Profit ${formatMoney(side.profitToTpUsd!, currency)} to TP',
+                                  text: 'Profit ${formatMoney(side.profitToTpUsd!, currency)} to TP'
+                                      '${_pendingSuffix(side.pendingCount, side.pendingProfitToTpUsd, side.totalProfitToTpUsd, currency)}',
                                   valueColor: tokens.positive,
                                 ),
                         ),
@@ -1077,6 +1083,14 @@ class _StatCell extends StatelessWidget {
       ),
     );
   }
+}
+
+/// "\n+$X if N pending fill → $TOTAL grid" under an open-legs risk/profit
+/// figure; empty when no resting order adds anything.
+String _pendingSuffix(int count, double? pendingUsd, double? totalUsd, String? currency) {
+  if (count <= 0 || pendingUsd == null || totalUsd == null) return '';
+  return '\n+${formatMoney(pendingUsd, currency)} if $count pending fill '
+      '→ ${formatMoney(totalUsd, currency)} grid';
 }
 
 /// Renders one stop field's [SideStopSummary] for [_SideRow]. Unlike a grid

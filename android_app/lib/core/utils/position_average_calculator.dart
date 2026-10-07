@@ -61,6 +61,9 @@ class PositionSideAverage {
     required this.tp,
     this.riskToSlUsd,
     this.profitToTpUsd,
+    this.pendingCount = 0,
+    this.pendingRiskToSlUsd,
+    this.pendingProfitToTpUsd,
   });
 
   final String symbol;
@@ -111,6 +114,22 @@ class PositionSideAverage {
   /// value/size hadn't streamed yet -- never a fabricated $0.
   final double? riskToSlUsd;
   final double? profitToTpUsd;
+
+  /// Resting (not yet filled) orders on this same symbol and side, and what
+  /// their own SL/TP would be worth if they all filled -- same per-order
+  /// formula as [riskToSlUsd], measured from each order's entry price. Null
+  /// when no resting order carries that stop or tick meta is missing.
+  final int pendingCount;
+  final double? pendingRiskToSlUsd;
+  final double? pendingProfitToTpUsd;
+
+  /// Open risk plus what the resting orders add -- the whole grid's money at
+  /// risk if every level fills and stops out. Null only when both are null.
+  double? get totalRiskToSlUsd =>
+      riskToSlUsd == null && pendingRiskToSlUsd == null ? null : (riskToSlUsd ?? 0) + (pendingRiskToSlUsd ?? 0);
+  double? get totalProfitToTpUsd => profitToTpUsd == null && pendingProfitToTpUsd == null
+      ? null
+      : (profitToTpUsd ?? 0) + (pendingProfitToTpUsd ?? 0);
 
   /// What the side is really worth right now, costs included. This is the
   /// number that reaching zero actually means "out flat".
@@ -165,10 +184,22 @@ double? weightedAverageEntry(Iterable<BasketPosition> legs) {
 /// leaves both unset for every side -- callers that don't have live tick
 /// meta yet (or don't want the $ figures at all) get exactly the prior
 /// behaviour.
+///
+/// [pendingOrders] are resting orders (unfilled grid legs). They never enter
+/// the average, P&L or stop summaries -- they have no fill -- but those on a
+/// side that already has fills feed its pending* risk/profit figures.
 List<PositionSideAverage> averagesBySymbolAndSide(
   Iterable<BasketPosition> positions, {
   ({double tickValue, double tickSize})? Function(String symbol)? tickInfoForSymbol,
+  Iterable<PendingOrder> pendingOrders = const [],
 }) {
+  final pendingBuckets = <String, List<PendingOrder>>{};
+  for (final order in pendingOrders) {
+    final side = order.direction;
+    if (side == null) continue;
+    pendingBuckets.putIfAbsent('${order.symbol}|${side.name}', () => []).add(order);
+  }
+
   final buckets = <String, List<BasketPosition>>{};
   for (final position in positions) {
     // A leg with no side cannot be assigned to one; an older EA build simply
@@ -239,6 +270,25 @@ List<PositionSideAverage> averagesBySymbolAndSide(
       }
     }
 
+    final resting = pendingBuckets[entry.key] ?? const <PendingOrder>[];
+    var pendingRiskUsd = 0.0;
+    var pendingProfitUsd = 0.0;
+    var pendingSlSet = 0;
+    var pendingTpSet = 0;
+    if (hasTickInfo) {
+      for (final order in resting) {
+        if (order.volume <= 0 || order.price <= 0) continue;
+        if (order.sl != null) {
+          pendingSlSet++;
+          pendingRiskUsd += (order.price - order.sl!).abs() / tickInfo.tickSize * tickInfo.tickValue * order.volume;
+        }
+        if (order.tp != null) {
+          pendingTpSet++;
+          pendingProfitUsd += (order.price - order.tp!).abs() / tickInfo.tickSize * tickInfo.tickValue * order.volume;
+        }
+      }
+    }
+
     result.add(PositionSideAverage(
       symbol: legs.first.symbol,
       direction: legs.first.direction!,
@@ -261,6 +311,9 @@ List<PositionSideAverage> averagesBySymbolAndSide(
       ),
       riskToSlUsd: hasTickInfo && slSet > 0 ? riskUsd : null,
       profitToTpUsd: hasTickInfo && tpSet > 0 ? profitUsd : null,
+      pendingCount: resting.length,
+      pendingRiskToSlUsd: pendingSlSet > 0 ? pendingRiskUsd : null,
+      pendingProfitToTpUsd: pendingTpSet > 0 ? pendingProfitUsd : null,
     ));
   }
 
