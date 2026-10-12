@@ -65,3 +65,15 @@ List<BasketPosition> pickByRank(
 /// shows. An estimate, since the close fills at the next price, not this one.
 double netPnlOf(Iterable<BasketPosition> legs) =>
     legs.fold<double>(0, (sum, p) => sum + p.floatingPnl + p.swap + p.commission);
+
+/// CLOSE_POSITIONS' per-frame ceiling (closePositions.schema.ts `maxItems`,
+/// re-checked by the EA's HandleClosePositions).
+const int kClosePositionsMaxTickets = 50;
+
+/// Splits [tickets] into consecutive batches of at most [size], order kept,
+/// so a "close all" wider than one CLOSE_POSITIONS frame can still be sent
+/// as exactly the previewed set. Empty input yields no batches.
+List<List<int>> chunkTickets(List<int> tickets, {int size = kClosePositionsMaxTickets}) => [
+  for (var i = 0; i < tickets.length; i += size)
+    tickets.sublist(i, i + size > tickets.length ? tickets.length : i + size),
+];

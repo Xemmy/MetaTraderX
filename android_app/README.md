@@ -696,6 +696,7 @@ release key instead -- out of scope while distributing via GitHub Releases.
   | Cancel Pendings | `CANCEL_PENDINGS` | `emergency_actions_panel.dart` | yes |
   | Scale Out | `SCALE_OUT` | `emergency_actions_panel.dart` | yes |
   | Close top / bottom (per pair) | `CLOSE_POSITIONS` | `widgets/sheets/close_by_rank_sheet.dart` | yes — lists every ticket + est. net |
+  | Close combined (all / per pair) | `CLOSE_POSITIONS` | `widgets/sheets/close_combined_sheet.dart` | yes — per symbol/side lots, EA vs hand-opened counts + est. net |
   | Modify SL/TP (account-wide) | `MODIFY_SL_TP` | `emergency_actions_panel.dart` | yes |
   | Close (per position) | `CLOSE_POSITION` | `widgets/position_group_card.dart` | yes |
   | Close Runner | `CLOSE_POSITION` | `recent_activity_panel.dart` | yes |

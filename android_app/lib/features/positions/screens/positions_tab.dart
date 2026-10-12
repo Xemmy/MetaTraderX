@@ -31,6 +31,7 @@ import '../widgets/pair_averages_section.dart';
 import '../widgets/position_group_card.dart';
 import '../widgets/positions_summary_tile.dart';
 import '../widgets/sheets/close_by_rank_sheet.dart';
+import '../widgets/sheets/close_combined_sheet.dart';
 import '../widgets/sheets/edit_sheet_row.dart';
 import '../widgets/sheets/modify_sl_tp_sheet.dart';
 import '../widgets/sheets/scale_in_sheet.dart';
@@ -692,15 +693,22 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
       ],
       if (_averagesExpanded && combinedOverlapPositions.isNotEmpty) ...[
         // Only for pairs where a managed AND a hand-opened leg genuinely
-        // coexist (see positionsWithBothManagedAndHandOpened) -- read-only
-        // by design. Wiring the same action callbacks as the two sections
-        // above would let one command reach a mix of legs the EA's Basket
-        // Command Scope may only partially cover.
+        // coexist (see positionsWithBothManagedAndHandOpened). The SL/TP and
+        // breakeven controls stay off here: one of those commands would reach
+        // a mix of legs that the EA's Basket Command Scope may only partly
+        // cover. Closing is offered because CloseCombinedSheet sends the
+        // exact previewed tickets (CLOSE_POSITIONS) and refuses outright when
+        // any of them is out of scope, so nothing is dropped without notice.
         PairAveragesSection(
           currency: state.currency,
           positions: combinedOverlapPositions,
           title: 'Average entry per pair — combined (matching sides only)',
           enabled: connected,
+          onClosePair: (symbol) => showCloseCombinedSheet(context, symbol: symbol),
+          onCloseAll: () => showCloseCombinedSheet(context),
+          symbolCommandable: (symbol) => combinedOverlapPositions.any(
+            (p) => p.symbol == symbol && (state.basketStatus?.canCommand(p) ?? false),
+          ),
           symbolInfoForSymbol: state.symbolInfoForSymbol,
           spreadForSymbol: (symbol) {
             final tick = state.tickForSymbol(symbol);

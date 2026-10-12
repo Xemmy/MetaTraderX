@@ -50,6 +50,8 @@ class PairAveragesSection extends StatelessWidget {
     this.onModifyTpLadder,
     this.tpLadderStatusFor,
     this.onCloseByRank,
+    this.onClosePair,
+    this.onCloseAll,
     this.initiallyExpanded = false,
   });
 
@@ -182,6 +184,15 @@ class PairAveragesSection extends StatelessWidget {
   /// same [symbolCommandable] caveat as [onModifySide].
   final void Function(String symbol)? onCloseByRank;
 
+  /// Opens a "close every leg of this pair" sheet. Only the combined panel
+  /// passes it -- the per-provenance panels keep Close top / bottom. Null
+  /// hides the control; same [symbolCommandable] caveat as [onModifySide].
+  final void Function(String symbol)? onClosePair;
+
+  /// Opens a "close every leg in this panel" sheet from the header. Null
+  /// hides the control.
+  final VoidCallback? onCloseAll;
+
   @override
   Widget build(BuildContext context) {
     final averages = averagesBySymbolAndSide(
@@ -231,6 +242,13 @@ class PairAveragesSection extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (onCloseAll != null)
+                  TextButton.icon(
+                    icon: const Icon(Icons.close, size: 16),
+                    label: const Text('Close all…'),
+                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                    onPressed: enabled ? onCloseAll : null,
+                  ),
                 const FeatureInfoIcon(
                   title: 'Average entry per pair',
                   explanation:
@@ -251,7 +269,9 @@ class PairAveragesSection extends StatelessWidget {
                       'hand-opened trades both have a leg open on that exact side. A hedge or grid leg '
                       'with no matching hand-opened side — or a hand-opened trade with no matching EA '
                       'leg — is left out of this panel entirely; it still appears in its own EA-managed '
-                      'or hand-opened panel above.',
+                      'or hand-opened panel above. Its Close buttons close exactly the legs it counts '
+                      '(EA and hand-opened together) and refuse if any of them is outside the Basket '
+                      'Command Scope.',
                   example:
                       'Bought 1.00 lot at 20 and 2.00 lots at 10:\n'
                       '  (20 x 1 + 10 x 2) / 3 = 13.333\n'
@@ -295,6 +315,7 @@ class PairAveragesSection extends StatelessWidget {
                 onModifyTpLadder: onModifyTpLadder,
                 tpLadderStatusFor: tpLadderStatusFor,
                 onCloseByRank: onCloseByRank,
+                onClosePair: onClosePair,
                 ),
               ),
               if (symbol != symbols.last) const SizedBox(height: 4),
@@ -496,6 +517,7 @@ class _SymbolBlock extends StatelessWidget {
     this.onModifyTpLadder,
     this.tpLadderStatusFor,
     this.onCloseByRank,
+    this.onClosePair,
   });
 
   /// Account currency, passed straight down to the per-side risk figures.
@@ -547,6 +569,7 @@ class _SymbolBlock extends StatelessWidget {
   final TpLadderStatus? Function(String symbol, OrderSide direction)?
   tpLadderStatusFor;
   final void Function(String symbol)? onCloseByRank;
+  final void Function(String symbol)? onClosePair;
 
   @override
   Widget build(BuildContext context) {
@@ -599,6 +622,21 @@ class _SymbolBlock extends StatelessWidget {
                   icon: const Icon(Icons.low_priority, size: 16),
                   label: const Text('Close top / bottom…'),
                   onPressed: enabled && commandable ? () => onCloseByRank!(symbol) : null,
+                ),
+              ),
+            ),
+          if (onClosePair != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Tooltip(
+                message: commandable
+                    ? 'Close every $symbol position this panel counts'
+                    : 'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
+                          'Basket Command Scope.',
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.close, size: 16),
+                  label: Text('Close $symbol…'),
+                  onPressed: enabled && commandable ? () => onClosePair!(symbol) : null,
                 ),
               ),
             ),
