@@ -24,6 +24,7 @@ const Map<String, String> _ackLabels = {
   'SET_GLOBAL_BREAKEVEN': 'Breakeven-lock setting updated',
   'SET_GLOBAL_BREAKEVEN_TRAIL': 'Breakeven trail setting updated',
   'DEPLOY_STRATEGY_X': 'Grid deployed',
+  'DEPLOY_MAX_LOT_LADDER': 'Max Lot ladder sent',
   'DEPLOY_STRATEGY_Z_VWAP': 'VWAP Fade deployed',
   'DEPLOY_STRATEGY_N_NIGHT_SCALP': 'Night Scalp deployed',
   'DEPLOY_STRATEGY_S_SWING': 'Swing strategy deployed',

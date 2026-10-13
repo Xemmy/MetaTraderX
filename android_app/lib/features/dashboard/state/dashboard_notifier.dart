@@ -19,6 +19,9 @@ import '../../../core/models/broker_symbol.dart';
 import '../../../core/models/close_position.dart';
 import '../../../core/models/copy_trade.dart';
 import '../../../core/models/deploy_strategy_x.dart';
+import '../../../core/models/deploy_max_lot_ladder.dart';
+import '../../../core/models/max_lot_ladder_status.dart';
+import '../../../core/utils/max_lot_ladder_calculator.dart';
 import '../../../core/models/deploy_strategy_n_night_scalp.dart';
 import '../../../core/models/deploy_strategy_s_swing.dart';
 import '../../../core/models/deploy_strategy_z_vwap.dart';
@@ -1032,6 +1035,38 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     return orderId;
   }
 
+  /// Signs and sends a DEPLOY_MAX_LOT_LADDER for [plan] to the selected
+  /// account only -- never copied, since the plan was sized from this
+  /// account's balance, margin and quote. Returns the ladderId, or null when
+  /// there is no live connection.
+  String? deployMaxLotLadder({
+    required String symbol,
+    required OrderSide direction,
+    required double slPrice,
+    required MaxLotRisk risk,
+    required MaxLotLadderPlan plan,
+  }) {
+    final ladderId = _nonceGenerator.generate();
+    final payload = DeployMaxLotLadderPayload(
+      ladderId: ladderId,
+      symbol: symbol,
+      direction: direction,
+      slPrice: slPrice,
+      risk: risk,
+      lotPerLevel: plan.lotPerLevel,
+      levels: plan.levels,
+      refPrice: plan.entry,
+    );
+    final sent = _webSocketService.sendDeployMaxLotLadder(payload.toJson(), accountId: state.selectedAccountId);
+    if (!sent) {
+      state = state.copyWith(
+        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
+      );
+      return null;
+    }
+    return ladderId;
+  }
+
   /// Signs and sends a DEPLOY_STRATEGY_X envelope to the selected account,
   /// plus one per sendable leg of [copy] (each EA sizes its grid from its own
   /// balance, so a copy only scales the Risk %). Returns the generated deployId so the caller can
@@ -1625,6 +1660,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
               brokerCompanyRaw: info.broker,
               marginMode: info.marginMode,
               hedgingSupported: info.hedgingSupported,
+              accountInfo: info,
             );
           },
         );
@@ -1763,6 +1799,20 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
                 : cycles,
           );
         });
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.maxLotLadderStatus:
+        final ladder = MaxLotLadderStatus.fromJson(payload);
+        _updateAccount(
+          _resolveAccountId(accountId),
+          (s) => s.copyWith(maxLotLadders: {...s.maxLotLadders, ladder.ladderId: ladder}),
+        );
+        if (ladder.state == MaxLotLadderState.rejected) {
+          state = state.copyWith(
+            lastOrderFeedback: OrderFeedback(
+              success: false,
+              message: 'Max Lot ladder refused by the EA: ${ladder.reason ?? 'no reason given'}',
+            ),
+          );
+        }
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.rescueStatus:
         // Replaces wholesale rather than merging: the EA reports every
         // running rescue in each frame, so a rescue that has ended is

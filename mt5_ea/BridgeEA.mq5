@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.10"
+#property version   "4.20"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -193,6 +193,7 @@
 #include "StrategyS_Swing.mqh"
 #include "BasketManager.mqh"
 #include "RescueHedge.mqh"
+#include "MaxLotLadder.mqh"
 #include "ManualRiskGuard.mqh"
 #include "ManualTpGuard.mqh"
 #include "ProfitCycle.mqh"
@@ -1218,6 +1219,12 @@ int OnInit()
    if(!IsTesterMode())
       RestoreGridState();
 
+   // Max Lot ladders live before this restart: rebuilt from their magics so
+   // the remaining limits are still cancelled when a ladder position closes,
+   // and a FULL ladder keeps the kill-switch paused (MaxLotLadder.mqh).
+   if(!IsTesterMode())
+      MaxLotLadderRestore();
+
    // Standing Strategy N/S deploys survive restarts (StrategyS_Swing.mqh),
    // restored before the handshake for the same reason as the grid state.
    if(!IsTesterMode())
@@ -1443,6 +1450,11 @@ void OnTimer()
    // before the guards, so a level that was just reached is acted on before
    // anything below can re-write it. A no-op with nothing held.
    VirtualSlTpBindPending();
+
+   // Max Lot ladders: fill counts, closing a ladder whose position closed,
+   // and ending the kill-switch pause once a FULL ladder is gone. A no-op
+   // with no ladder live.
+   MaxLotLadderUpdate();
    VirtualSlTpCheck();
 
    // Manual Risk Guard: stops on hand-opened positions. Self-throttled (once
@@ -1885,6 +1897,20 @@ void CheckEquityKillSwitch()
       return;
    }
 
+   // A FULL Max Lot ladder is live: the trader chose to risk the whole
+   // balance on it, so the trip below is paused until it closes
+   // (MaxLotLadder.mqh). g_peakEquity above keeps updating meanwhile.
+   if(MaxLotKillSwitchPaused())
+   {
+      g_maxLotKillSwitchWasPaused = true;
+      return;
+   }
+   if(g_maxLotKillSwitchWasPaused)
+   {
+      g_maxLotKillSwitchWasPaused = false;
+      MaxLotRearmKillSwitch();
+   }
+
    // Disabled (ceiling == 0): no autonomous drawdown protection while set
    // this way. g_peakEquity above still ratchets regardless, so re-enabling
    // mid-session has a meaningful baseline rather than restarting from
@@ -1939,6 +1965,8 @@ void ReportRejectedRequest(const MqlTradeRequest &request, const MqlTradeResult 
    long magic = (long)request.magic;
    if(!IsOurMagic(magic))
       return;
+   if(IsMaxLotLadderMagic(magic))
+      MaxLotLadderNoteRejected(magic);
 
    string label = "";
    string orderId = ResolveOrderIdForMagic(magic, label);
@@ -2017,6 +2045,14 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
    if(IsProfitCycleMagic(magic))
    {
       HandleProfitCycleDealTransaction(magic, trans.deal);
+      return;
+   }
+
+   // BEFORE IsRescueMagic, same reason as Profit Cycle above: the ladder
+   // band sits directly above Rescue's.
+   if(IsMaxLotLadderMagic(magic))
+   {
+      HandleMaxLotLadderDeal(magic, trans.deal);
       return;
    }
 
@@ -2461,6 +2497,16 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleDeployStrategyX(payload);
+   }
+   else if(type == "DEPLOY_MAX_LOT_LADDER")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         LogError("BridgeEA: DEPLOY_MAX_LOT_LADDER missing payload object: " + line);
+         return;
+      }
+      HandleDeployMaxLotLadder(payload);
    }
    else if(type == "DEPLOY_STRATEGY_Z_VWAP")
    {
@@ -4380,6 +4426,12 @@ string ResolveOrderIdForMagic(long magic, string &label)
    // one -- and because the Chandelier trail resolves its arming key through
    // here, so a rescue hedge that failed to resolve would never be trailed,
    // which is the mechanism the whole harvest depends on.
+   if(IsMaxLotLadderMagic(magic))
+   {
+      int li = FindLadderBySlot(ParseLadderSlot(magic));
+      label = StringFormat("MaxLot-L%d", ParseLadderLevel(magic));
+      return (li >= 0) ? g_maxLotLadders[li].ladderId : "";
+   }
    if(IsRescueMagic(magic))
    {
       int ri = FindRescueBySlotIdx(ParseRescueSlotIdx(magic));
@@ -4828,6 +4880,20 @@ void HandleResetSafetyLockout()
                   previousPeak, g_peakEquity, g_maxDrawdownPercent, newFloor));
 
    SendSafetyLockoutCleared(equity, g_peakEquity, previousPeak);
+}
+
+// Re-arms the kill-switch after the last FULL Max Lot ladder ends, from the
+// equity at this moment -- the same re-seed RESET_SAFETY_LOCKOUT performs.
+// Measuring the next floor from the pre-ladder peak would trip at once on the
+// loss the trader deliberately took.
+void MaxLotRearmKillSwitch()
+{
+   double previousPeak = g_peakEquity;
+   g_peakEquity = AccountInfoDouble(ACCOUNT_EQUITY);
+   g_baselineDay = KillSwitchServerDay();
+   KillSwitchPersistBaseline();
+   LogWarn(StringFormat("BridgeEA: kill-switch re-armed after MaxLot ladder: peak %.2f -> %.2f, %.1f%% floor now %.2f",
+               previousPeak, g_peakEquity, g_maxDrawdownPercent, g_peakEquity * (1.0 - g_maxDrawdownPercent / 100.0)));
 }
 
 // Heartbeat reply to the bridge's PING (see HandleIncomingMessage and the
@@ -5368,7 +5434,7 @@ string OrderTimeTypeName(ENUM_ORDER_TYPE_TIME typeTime)
 string BuildSymbolInfoJson(string symbol)
 {
    return StringFormat(
-      "{\"name\":\"%s\",\"digits\":%d,\"point\":%s,\"tickValue\":%s,\"tickSize\":%s,\"volumeMin\":%s,\"volumeMax\":%s,\"volumeStep\":%s,\"spreadPoints\":%d,\"contractSize\":%s}",
+      "{\"name\":\"%s\",\"digits\":%d,\"point\":%s,\"tickValue\":%s,\"tickSize\":%s,\"volumeMin\":%s,\"volumeMax\":%s,\"volumeStep\":%s,\"spreadPoints\":%d,\"contractSize\":%s,\"stopsLevelPoints\":%d}",
       JsonEscape(symbol),
       (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS),
       DoubleToString(SymbolInfoDouble(symbol, SYMBOL_POINT), 8),
@@ -5378,7 +5444,10 @@ string BuildSymbolInfoJson(string symbol)
       DoubleToString(SymbolInfoDouble(symbol, SYMBOL_VOLUME_MAX), 8),
       DoubleToString(SymbolInfoDouble(symbol, SYMBOL_VOLUME_STEP), 8),
       (int)SymbolInfoInteger(symbol, SYMBOL_SPREAD),
-      DoubleToString(SymbolInfoDouble(symbol, SYMBOL_TRADE_CONTRACT_SIZE), 8));
+      DoubleToString(SymbolInfoDouble(symbol, SYMBOL_TRADE_CONTRACT_SIZE), 8),
+      // 4.20: the broker's minimum order-to-stop distance, so the Max Lot
+      // ladder keeps its last limit order far enough from the shared stop.
+      (int)SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL));
 }
 
 // Multi-Symbol Price Streaming: answers a SUBSCRIBE_SYMBOLS entry with this
@@ -5394,7 +5463,7 @@ string BuildAccountInfoJson()
    string symbolBlock = BuildSymbolInfoJson(_Symbol);
 
    return StringFormat(
-      "{\"broker\":\"%s\",\"accountId\":\"%s\",\"balance\":%s,\"equity\":%s,\"currency\":\"%s\",\"leverage\":%d,\"server\":\"%s\",\"symbol\":%s,\"marginFree\":%s,\"marginMode\":\"%s\",\"hedgingSupported\":%s}",
+      "{\"broker\":\"%s\",\"accountId\":\"%s\",\"balance\":%s,\"equity\":%s,\"currency\":\"%s\",\"leverage\":%d,\"server\":\"%s\",\"symbol\":%s,\"marginFree\":%s,\"marginMode\":\"%s\",\"hedgingSupported\":%s,\"marginSoCall\":%s,\"marginSoStopOut\":%s,\"marginSoMode\":\"%s\",\"limitOrders\":%d}",
       JsonEscape(AccountInfoString(ACCOUNT_COMPANY)),
       JsonEscape(EaAccountId()),
       DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2),
@@ -5413,7 +5482,15 @@ string BuildAccountInfoJson()
       // rather than hedge it. Both fields, not just the boolean, so the app
       // can explain WHICH mode blocked it.
       AccountMarginModeName(),
-      IsHedgingAccount() ? "true" : "false");
+      IsHedgingAccount() ? "true" : "false",
+      // 4.20: the broker's margin-call / stop-out levels and pending-order
+      // cap. The app's Max Lot ladder sizer stops adding orders before the
+      // stop-out could close the ladder ahead of its own stop, and never
+      // builds more orders than the broker would accept.
+      DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_CALL), 2),
+      DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_SO), 2),
+      ((ENUM_ACCOUNT_STOPOUT_MODE)AccountInfoInteger(ACCOUNT_MARGIN_SO_MODE) == ACCOUNT_STOPOUT_MODE_MONEY) ? "MONEY" : "PERCENT",
+      (int)AccountInfoInteger(ACCOUNT_LIMIT_ORDERS));
 }
 
 long EpochMillis()

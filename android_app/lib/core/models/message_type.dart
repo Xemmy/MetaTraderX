@@ -60,6 +60,12 @@ enum MessageType {
   /// triggering a redeploy.
   gridCycle('GRID_CYCLE'),
 
+  /// Max Lot ladder lifecycle (mt5_ea/MaxLotLadder.mqh's SendLadderStatus):
+  /// placed, fill counts changed, rejected, or closed with its remaining
+  /// limit orders cancelled. Point-in-time, so the bridge does not replay it
+  /// on connect -- see [MaxLotLadderStatus].
+  maxLotLadderStatus('MAX_LOT_LADDER_STATUS'),
+
   /// Rescue Hedge state, broadcast on the BASKET_STATUS cadence and again
   /// on every state change (RescueHedge.mqh's SendRescueStatus). Carries
   /// what each running rescue has banked, what is still floating on both

@@ -322,7 +322,7 @@ void main() {
       expect(ids.toSet().length, ids.length);
     });
 
-    test('covers all sixteen flags', () {
+    test('covers all seventeen flags', () {
       // A proxy for "added a flag but forgot the catalogue entry" -- Dart has
       // no compile-time reflection over FeatureFlags' fields, so this pins
       // the count instead. Bumped from 12 to 13 when showNews (News feed,
@@ -333,8 +333,9 @@ void main() {
       // test exists to force. Down to 13 when the Trade Copier broadcast
       // switch was replaced by per-account copy trading (Settings > Copy
       // trading), which is not a visibility flag. Back up to 14 for showAssistant,
-      // and to 16 for showNightScalpMode/showSwingMode (standing strategies).
-      expect(kFeatureFlagCatalog, hasLength(16));
+      // and to 16 for showNightScalpMode/showSwingMode (standing strategies),
+      // and to 17 for showMaxLotMode (Execution tab Max Lot ladder).
+      expect(kFeatureFlagCatalog, hasLength(17));
     });
 
     test('every descriptor is bound to a distinct flag', () {

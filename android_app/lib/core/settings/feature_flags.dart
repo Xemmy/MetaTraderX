@@ -10,6 +10,7 @@ class FeatureFlags {
     this.showStrategyZVwapMode = true,
     this.showNightScalpMode = false,
     this.showSwingMode = false,
+    this.showMaxLotMode = true,
     this.showDetailedTranchePreview = true,
     this.showEmergencyNukeButtons = true,
     this.showNetworkLatency = true,
@@ -49,6 +50,11 @@ class FeatureFlags {
   /// DEPLOY_STRATEGY_S_SWING). Defaults OFF for the same reason as
   /// showNightScalpMode.
   final bool showSwingMode;
+
+  /// Execution tab: the Max Lot mode (the wire's DEPLOY_MAX_LOT_LADDER).
+  /// Defaults ON: unlike Night Scalp and Swing it never trades on its own --
+  /// every ladder is one explicit, confirmed trader action.
+  final bool showMaxLotMode;
 
   /// Execution tab: the per-tranche (A/B/C) lot breakdown inside the Order
   /// Summary / Grid Summary cards.
@@ -125,6 +131,7 @@ class FeatureFlags {
     bool? showStrategyZVwapMode,
     bool? showNightScalpMode,
     bool? showSwingMode,
+    bool? showMaxLotMode,
     bool? showDetailedTranchePreview,
     bool? showEmergencyNukeButtons,
     bool? showNetworkLatency,
@@ -143,6 +150,7 @@ class FeatureFlags {
       showStrategyZVwapMode: showStrategyZVwapMode ?? this.showStrategyZVwapMode,
       showNightScalpMode: showNightScalpMode ?? this.showNightScalpMode,
       showSwingMode: showSwingMode ?? this.showSwingMode,
+      showMaxLotMode: showMaxLotMode ?? this.showMaxLotMode,
       showDetailedTranchePreview: showDetailedTranchePreview ?? this.showDetailedTranchePreview,
       showEmergencyNukeButtons: showEmergencyNukeButtons ?? this.showEmergencyNukeButtons,
       showNetworkLatency: showNetworkLatency ?? this.showNetworkLatency,

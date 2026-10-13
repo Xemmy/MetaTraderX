@@ -1,3 +1,4 @@
+import 'account_info.dart';
 import 'basket_control.dart';
 import 'basket_status.dart';
 import 'blocked_action.dart';
@@ -9,6 +10,7 @@ import 'equity_history.dart';
 import 'grid_cycle.dart';
 import 'grid_zone_status.dart';
 import 'market_regime.dart';
+import 'max_lot_ladder_status.dart';
 import 'mtf_structure.dart';
 import 'profit_cycle.dart';
 import 'profit_cycle_ended.dart';
@@ -48,6 +50,8 @@ class AccountSnapshot {
     this.ticksBySymbol = const {},
     this.recentTradeUpdates = const [],
     this.recentGridCycles = const [],
+    this.accountInfo,
+    this.maxLotLadders = const {},
     this.equityHistory = EquityHistory.empty,
     this.basketStatus,
     this.globalBreakevenEnabled = false,
@@ -248,6 +252,25 @@ class AccountSnapshot {
   /// vanishes. This list is the only record that the close was deliberate,
   /// what it banked, and whether another cycle follows.
   final List<GridCycle> recentGridCycles;
+
+  /// The last ACCOUNT_INFO frame as sent, for readers that need the fields
+  /// this snapshot doesn't copy out individually (free margin, leverage, the
+  /// broker's stop-out level and pending-order cap -- the Max Lot ladder
+  /// sizer reads all four). Null until the EA's first frame arrives.
+  final AccountInfoPayload? accountInfo;
+
+  /// Max Lot ladders the EA has reported on this session, keyed by
+  /// ladderId, latest status each. A CLOSED or REJECTED entry stays so the
+  /// form can show how the last one ended; [activeMaxLotLadders] filters to
+  /// the live ones.
+  final Map<String, MaxLotLadderStatus> maxLotLadders;
+
+  /// Ladders the EA still reports as ACTIVE.
+  Iterable<MaxLotLadderStatus> get activeMaxLotLadders =>
+      maxLotLadders.values.where((l) => l.state == MaxLotLadderState.active);
+
+  /// Whether a FULL ladder currently holds the EA's equity kill-switch paused.
+  bool get killSwitchPausedByLadder => activeMaxLotLadders.any((l) => l.killSwitchPaused);
 
   /// Session-local equity readings for the dashboard's curve. Bounded and
   /// never persisted -- see [EquityHistory].
@@ -476,6 +499,8 @@ class AccountSnapshot {
     Map<String, TickPayload>? ticksBySymbol,
     List<TradeUpdatePayload>? recentTradeUpdates,
     List<GridCycle>? recentGridCycles,
+    AccountInfoPayload? accountInfo,
+    Map<String, MaxLotLadderStatus>? maxLotLadders,
     EquityHistory? equityHistory,
     BasketStatusPayload? basketStatus,
     bool? globalBreakevenEnabled,
@@ -534,6 +559,8 @@ class AccountSnapshot {
       ticksBySymbol: ticksBySymbol ?? this.ticksBySymbol,
       recentTradeUpdates: recentTradeUpdates ?? this.recentTradeUpdates,
       recentGridCycles: recentGridCycles ?? this.recentGridCycles,
+      accountInfo: accountInfo ?? this.accountInfo,
+      maxLotLadders: maxLotLadders ?? this.maxLotLadders,
       equityHistory: equityHistory ?? this.equityHistory,
       basketStatus: basketStatus ?? this.basketStatus,
       globalBreakevenEnabled: globalBreakevenEnabled ?? this.globalBreakevenEnabled,

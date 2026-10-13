@@ -25,6 +25,8 @@ export interface DrawdownCheckResult {
  * "0 = ignore" convention as maxDailyLossMoney), aligning this with the EA's
  * own equity kill-switch. Deliberately not exposed via overridableGuards.ts
  * -- disabling this guard is a config-level decision, not a per-request one.
+ * The single exception is a FULL Max Lot ladder, waived per request in
+ * maxLotLadderGuard.ts's isLadderDrawdownOverride and nowhere else.
  */
 export function checkDrawdown({ floatingPnl, accountBalance }: DrawdownCheckInput): DrawdownCheckResult {
   if (config.risk.maxDrawdownPercent <= 0) {

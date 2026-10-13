@@ -9,6 +9,7 @@ export type MessageType =
   | "DEPLOY_STRATEGY_Z_VWAP"
   | "DEPLOY_STRATEGY_N_NIGHT_SCALP"
   | "DEPLOY_STRATEGY_S_SWING"
+  | "DEPLOY_MAX_LOT_LADDER"
   | "STOP_STRATEGY_DEPLOY"
   | "CANCEL_PENDINGS"
   | "CLOSE_ALL"
@@ -71,6 +72,15 @@ export interface SymbolInfoPayload {
   volumeStep: number;
   spreadPoints: number;
   contractSize: number;
+  /**
+   * SYMBOL_TRADE_STOPS_LEVEL: the broker's minimum distance, in points,
+   * between an order's price and its stop. The Max Lot ladder keeps its last
+   * limit order at least this far from the shared stop. Optional because an
+   * EA build older than 4.20 doesn't send it; consumers treat absent as 0
+   * and the broker refuses any order that turns out too close, which the EA
+   * reports per order.
+   */
+  stopsLevelPoints?: number;
 }
 
 export interface AccountInfoPayload {
@@ -108,6 +118,25 @@ export interface AccountInfoPayload {
   marginMode?: "HEDGING" | "NETTING" | "EXCHANGE" | "UNKNOWN";
   /** Convenience mirror of `marginMode === "HEDGING"`, sent by the same EA build. */
   hedgingSupported?: boolean;
+  /**
+   * ACCOUNT_MARGIN_SO_CALL / ACCOUNT_MARGIN_SO_SO / ACCOUNT_MARGIN_SO_MODE:
+   * the broker's margin-call and stop-out levels, in percent of margin
+   * (marginSoMode "PERCENT") or in account currency ("MONEY"). The Max Lot
+   * ladder sizes itself so the stop-out is never reached before its own
+   * stop. Optional because an EA build older than 4.20 doesn't send them;
+   * the app then assumes a 50% stop-out, the most common retail setting,
+   * rather than assuming there is none.
+   */
+  marginSoCall?: number;
+  marginSoStopOut?: number;
+  marginSoMode?: "PERCENT" | "MONEY";
+  /**
+   * ACCOUNT_LIMIT_ORDERS: the broker's cap on pending orders for the account,
+   * 0 meaning no limit. Bounds a Max Lot ladder's order count. Optional for
+   * the same older-EA reason; absent means unknown and only the app's own
+   * "Max ladder orders" setting applies.
+   */
+  limitOrders?: number;
 }
 
 /**
@@ -977,6 +1006,53 @@ export interface SetGlobalBreakevenTrailPayload {
 
 /** Which locked legs Trail Past Breakeven moves -- see setGlobalBreakevenTrail.schema.ts. */
 export type BreakevenTrailCoverage = "ALL" | "HALF";
+
+/** See schemas/deployMaxLotLadder.schema.ts. */
+export interface DeployMaxLotLadderPayload {
+  ladderId: string;
+  symbol: string;
+  direction: "BUY" | "SELL";
+  slPrice: number;
+  riskPercent: 50 | 100;
+  lotPerLevel: number;
+  levels: number[];
+  refPrice: number;
+  overrideGuard?: "DRAWDOWN_LIMIT_EXCEEDED";
+}
+
+/**
+ * EA->bridge->app only (mt5_ea/MaxLotLadder.mqh's SendLadderStatus), not
+ * part of MessageType/payloadValidators. Sent when a ladder is placed
+ * (ACTIVE, or REJECTED with `reason`), when its fill counts change, and once
+ * when it ends (CLOSED: a position closed, so the EA cancelled the remaining
+ * limits).
+ *
+ * Point-in-time, so the bridge does NOT cache and replay it: a client that
+ * connects later would show a long-finished ladder as live. The app instead
+ * rebuilds its view from the next status the EA sends, and the open
+ * positions/pendings themselves still show in BASKET_STATUS.
+ */
+export interface MaxLotLadderStatusPayload {
+  ladderId: string;
+  symbol: string;
+  state: "ACTIVE" | "CLOSED" | "REJECTED";
+  /** Orders the EA placed (market fills plus accepted limits). */
+  placed: number;
+  /** Orders the broker refused while placing. */
+  failed: number;
+  /** Ladder positions currently open. */
+  filled: number;
+  /** Ladder limit orders still pending. */
+  pending: number;
+  riskPercent: 50 | 100;
+  /**
+   * True while this ladder holds the EA's equity kill-switch paused (FULL
+   * ladders only -- see MaxLotLadder.mqh). The app shows it next to the
+   * drawdown badge so the trader can see the account safety net is off.
+   */
+  killSwitchPaused: boolean;
+  reason?: string;
+}
 
 export interface DeployStrategyXPayload {
   deployId: string;

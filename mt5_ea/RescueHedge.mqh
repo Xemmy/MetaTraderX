@@ -530,8 +530,10 @@ bool IsRescueMagic(long magic)
    // describes for every other band insertion -- skip the bound here and a
    // kill-switch hedge's own magic satisfies `>= InpRescueMagicOffset` too,
    // misrouting its fills into Rescue's OnTradeTransaction handling.
+   // Now bounded by the Max Lot ladder band (MagicBands.mqh), which was
+   // carved out of this band's top.
    return IsOurMagic(magic) && (magic - InpMagicBase) >= InpRescueMagicOffset
-          && (magic - InpMagicBase) < InpKillSwitchHedgeMagicOffset;
+          && (magic - InpMagicBase) < MTX_MAX_LOT_LADDER_MAGIC_OFFSET;
 }
 
 int ParseRescueSlotIdx(long magic)

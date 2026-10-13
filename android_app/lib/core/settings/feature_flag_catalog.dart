@@ -124,6 +124,14 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
     write: _writeSwingMode,
   ),
   FeatureFlagDescriptor(
+    id: 'show_max_lot_mode',
+    title: 'Max Lot Mode',
+    subtitle: 'Show the Max Lot form on the Execution tab: 0.01-lot orders from the price down to your stop, sized to risk all or half of your balance.',
+    section: SettingsSection.execution,
+    read: _readMaxLotMode,
+    write: _writeMaxLotMode,
+  ),
+  FeatureFlagDescriptor(
     id: 'show_detailed_tranche_preview',
     title: 'Detailed Tranche Preview',
     subtitle: 'Show the per-tranche (A/B/C) lot breakdown in order summaries.',
@@ -309,6 +317,8 @@ void _writeNightScalpMode(FeatureFlagsNotifier n, bool v) => n.setShowNightScalp
 
 bool _readSwingMode(FeatureFlags f) => f.showSwingMode;
 void _writeSwingMode(FeatureFlagsNotifier n, bool v) => n.setShowSwingMode(v);
+bool _readMaxLotMode(FeatureFlags f) => f.showMaxLotMode;
+void _writeMaxLotMode(FeatureFlagsNotifier n, bool v) => n.setShowMaxLotMode(v);
 
 bool _readDetailedTranchePreview(FeatureFlags f) => f.showDetailedTranchePreview;
 void _writeDetailedTranchePreview(FeatureFlagsNotifier n, bool v) => n.setShowDetailedTranchePreview(v);

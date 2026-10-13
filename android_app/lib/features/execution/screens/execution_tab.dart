@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
+import '../../dashboard/widgets/max_lot_ladder_form.dart';
 import '../../dashboard/widgets/strategy_x_grid_form.dart';
 import '../../dashboard/widgets/strategy_n_night_scalp_form.dart';
 import '../../dashboard/widgets/strategy_s_swing_form.dart';
@@ -32,7 +33,8 @@ enum DeployMode {
   grid('Grid'),
   vwapFade('VWAP Fade'),
   nightScalp('Night Scalp'),
-  swing('Swing');
+  swing('Swing'),
+  maxLot('Max Lot');
 
   const DeployMode(this.label);
 
@@ -101,6 +103,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
     final showStrategyZVwap = ref.watch(featureFlagsProvider.select((f) => f.showStrategyZVwapMode));
     final showNightScalp = ref.watch(featureFlagsProvider.select((f) => f.showNightScalpMode));
     final showSwing = ref.watch(featureFlagsProvider.select((f) => f.showSwingMode));
+    final showMaxLot = ref.watch(featureFlagsProvider.select((f) => f.showMaxLotMode));
 
     // Covers both "the EA's symbol just arrived/changed" and "the
     // connection came back after a drop" -- either way the request is
@@ -113,6 +116,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
       if (showStrategyZVwap) DeployMode.vwapFade,
       if (showNightScalp) DeployMode.nightScalp,
       if (showSwing) DeployMode.swing,
+      if (showMaxLot) DeployMode.maxLot,
     ];
 
     // A flag turned off while its mode was selected would otherwise strand
@@ -149,6 +153,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
             DeployMode.vwapFade => const StrategyZVwapForm(),
             DeployMode.nightScalp => const StrategyNNightScalpForm(),
             DeployMode.swing => const StrategySSwingForm(),
+            DeployMode.maxLot => const MaxLotLadderForm(),
           },
         ),
       ],
@@ -168,6 +173,7 @@ class _DrawdownBadgeRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final recommendation = ref.watch(dashboardProvider.select((s) => s.strategyRecommendation));
     final symbol = ref.watch(dashboardProvider.select((s) => s.symbolInfo?.name));
+    final ladderPausedKillSwitch = ref.watch(dashboardProvider.select((s) => s.killSwitchPausedByLadder));
     final theme = Theme.of(context);
 
     // A reading for a different symbol is stale by definition -- the trader
@@ -187,6 +193,26 @@ class _DrawdownBadgeRow extends ConsumerWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
+          // A FULL Max Lot ladder holds the EA's equity kill-switch paused
+          // until it closes (MaxLotLadder.mqh). Shown in place of the
+          // drawdown reading, which protects nothing while that is so.
+          if (ladderPausedKillSwitch)
+            Container(
+              key: const Key('killSwitchPausedByLadder'),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.errorContainer,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                'Kill-switch paused by Max Lot ladder',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: theme.colorScheme.onErrorContainer,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            )
+          else
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(

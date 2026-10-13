@@ -163,6 +163,15 @@ class WebSocketService {
     return _sendSigned('DEPLOY_STRATEGY_X', payloadJson, accountId: accountId, broadcast: broadcast);
   }
 
+  /// Signs and sends a DEPLOY_MAX_LOT_LADDER envelope (Execution tab "Max
+  /// Lot" mode). Always routed to the one account the ladder was sized for:
+  /// its prices and order count come from that account's own balance,
+  /// margin and quote, so fanning it out to another terminal would risk a
+  /// different share of a different balance.
+  bool sendDeployMaxLotLadder(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('DEPLOY_MAX_LOT_LADDER', payloadJson, accountId: accountId);
+  }
+
   /// Signs and sends a DEPLOY_STRATEGY_Z_VWAP envelope (Strategy Z VWAP
   /// scalp deploy). `broadcast: true` fans this deploy out to every
   /// connected terminal (Trade Copier mode), same as [sendExecuteOrder].

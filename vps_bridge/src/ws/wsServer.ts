@@ -15,6 +15,7 @@ import type {
   AutoStrategyStatusPayload,
   AvailableSymbolsPayload,
   BasketStatusPayload,
+  DeployMaxLotLadderPayload,
   DeployStrategyXPayload,
   DeployStrategyZVwapPayload,
   DeployStrategyNNightScalpPayload,
@@ -69,6 +70,7 @@ import { checkGridModifyRisk, type GridLeg } from "../risk/gridModifyRiskGuard";
 import { checkSlippage, pipSizeFromDigits } from "../risk/slippageGuard";
 import { checkDrawdown } from "../risk/drawdownGuard";
 import { isOverridden } from "../risk/overridableGuards";
+import { checkMaxLotLadderMargin, isLadderDrawdownOverride } from "../risk/maxLotLadderGuard";
 import { ZVwapConsecutiveLossGuard } from "../risk/zVwapRiskGuard";
 
 const logger = createLogger("wss");
@@ -267,7 +269,7 @@ export class WsRelayServer {
    */
   private readonly lastSymbolMetaByAccount = new Map<
     string,
-    { point: number; digits: number; tickValue: number; tickSize: number; contractSize: number }
+    { name?: string; point: number; digits: number; tickValue: number; tickSize: number; contractSize: number }
   >();
 
   /**
@@ -611,6 +613,7 @@ export class WsRelayServer {
         typeof symbol.contractSize === "number"
       ) {
         this.lastSymbolMetaByAccount.set(accountId, {
+          name: typeof symbol.name === "string" ? symbol.name : undefined,
           point: symbol.point,
           digits: symbol.digits,
           tickValue: symbol.tickValue,
@@ -1331,13 +1334,26 @@ export class WsRelayServer {
       type === "DEPLOY_STRATEGY_X" ||
       type === "DEPLOY_STRATEGY_Z_VWAP" ||
       type === "DEPLOY_STRATEGY_N_NIGHT_SCALP" ||
-      type === "DEPLOY_STRATEGY_S_SWING"
+      type === "DEPLOY_STRATEGY_S_SWING" ||
+      type === "DEPLOY_MAX_LOT_LADDER"
     ) {
       const drawdownCheck = checkDrawdown({
         floatingPnl: guardAccountId ? this.lastFloatingPnlByAccount.get(guardAccountId) : undefined,
         accountBalance,
       });
-      if (!drawdownCheck.allowed) {
+      // A FULL Max Lot ladder may waive this one guard (and only this one --
+      // the daily-loss cap below still applies). See maxLotLadderGuard.ts.
+      const ladderDrawdownOverride =
+        type === "DEPLOY_MAX_LOT_LADDER" && isLadderDrawdownOverride(envelope.payload as DeployMaxLotLadderPayload);
+      if (!drawdownCheck.allowed && ladderDrawdownOverride) {
+        // Deliberate bypass of a capital-protection guard: always logged.
+        logger.warn("DEPLOY_MAX_LOT_LADDER: DRAWDOWN_LIMIT_EXCEEDED overridden by client (Full risk ladder)", {
+          clientId,
+          ladderId: (envelope.payload as DeployMaxLotLadderPayload).ladderId,
+          reason: drawdownCheck.reason,
+        });
+      }
+      if (!drawdownCheck.allowed && !ladderDrawdownOverride) {
         this.sendError(socket, "DRAWDOWN_LIMIT_EXCEEDED", drawdownCheck.reason, correlationId, accountId);
         logger.warn("Rejected message: drawdown guard tripped", { clientId, type, reason: drawdownCheck.reason });
         return;
@@ -1460,6 +1476,23 @@ export class WsRelayServer {
           clientId,
           reason: marginCheck.reason,
         });
+        return;
+      }
+    }
+
+    if (type === "DEPLOY_MAX_LOT_LADDER") {
+      const ladderPayload = envelope.payload as DeployMaxLotLadderPayload;
+      const marginCheck = checkMaxLotLadderMargin({
+        symbol: ladderPayload.symbol,
+        levels: ladderPayload.levels,
+        lotPerLevel: ladderPayload.lotPerLevel,
+        freeMargin: guardAccountId ? this.lastFreeMarginByAccount.get(guardAccountId) : undefined,
+        leverage: guardAccountId ? this.lastLeverageByAccount.get(guardAccountId) : undefined,
+        symbolMeta: guardAccountId ? this.lastSymbolMetaByAccount.get(guardAccountId) : undefined,
+      });
+      if (!marginCheck.allowed) {
+        this.sendError(socket, "MARGIN_REQUIREMENT_EXCEEDED", marginCheck.reason, ladderPayload.ladderId, accountId);
+        logger.warn("Rejected DEPLOY_MAX_LOT_LADDER: margin guard tripped", { clientId, reason: marginCheck.reason });
         return;
       }
     }

@@ -1,0 +1,205 @@
+import 'dart:async';
+
+import 'package:android_app/core/models/bridge_inbound_message.dart';
+import 'package:android_app/core/models/message_type.dart';
+import 'package:android_app/core/network/connection_status.dart';
+import 'package:android_app/core/network/websocket_service.dart';
+import 'package:android_app/features/dashboard/providers/dashboard_providers.dart';
+import 'package:android_app/features/dashboard/widgets/max_lot_ladder_form.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// The Max Lot ladder puts half or all of the balance on one stop, so these
+/// pin what matters most: nothing reaches the EA before the trader confirms,
+/// the payload carries exactly the previewed ladder, and only a Full ladder
+/// asks the bridge to waive its drawdown guard.
+class _FakeWebSocketService extends WebSocketService {
+  final _status = StreamController<WebSocketConnectionStatus>.broadcast();
+  final _msgs = StreamController<BridgeInboundMessage>.broadcast();
+  final _err = StreamController<String?>.broadcast();
+  final _latency = StreamController<int>.broadcast();
+
+  final sentLadders = <Map<String, Object?>>[];
+
+  @override
+  Stream<WebSocketConnectionStatus> get statusStream => _status.stream;
+  @override
+  Stream<BridgeInboundMessage> get messages => _msgs.stream;
+  @override
+  Stream<String?> get errorStream => _err.stream;
+  @override
+  Stream<int> get latencyStream => _latency.stream;
+
+  @override
+  bool sendDeployMaxLotLadder(Map<String, Object?> payloadJson, {String? accountId}) {
+    sentLadders.add(payloadJson);
+    return true;
+  }
+
+  void connect_() => _status.add(WebSocketConnectionStatus.connected);
+
+  void emit(MessageType type, Map<String, dynamic> payload) {
+    _msgs.add(BridgeBroadcastMessage(type: type, payload: payload, accountId: 'acct-1', timestamp: 1735689600000));
+  }
+
+  /// A $200 account at 1:1000 on EURUSD, quoted 1.08510 / 1.08520.
+  void emitAccountAndQuote() {
+    emit(MessageType.accountInfo, {
+      'broker': 'Demo Broker',
+      'accountId': 'acct-1',
+      'balance': 200.0,
+      'equity': 200.0,
+      'currency': 'USD',
+      'leverage': 1000,
+      'server': 'Demo',
+      'marginFree': 200.0,
+      'marginSoStopOut': 50.0,
+      'marginSoMode': 'PERCENT',
+      'symbol': {
+        'name': 'EURUSD',
+        'digits': 5,
+        'point': 0.00001,
+        'tickValue': 1.0,
+        'tickSize': 0.00001,
+        'volumeMin': 0.01,
+        'volumeMax': 100.0,
+        'volumeStep': 0.01,
+        'spreadPoints': 10,
+        'contractSize': 100000.0,
+      },
+    });
+    emit(MessageType.tick, {
+      'symbol': 'EURUSD',
+      'bid': 1.08510,
+      'ask': 1.08520,
+      'spreadPoints': 10,
+      'timestamp': 1735689600000,
+    });
+  }
+
+  Future<void> disposeFake() async {
+    await _status.close();
+    await _msgs.close();
+    await _err.close();
+    await _latency.close();
+  }
+}
+
+void main() {
+  late _FakeWebSocketService fake;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues(const {});
+    fake = _FakeWebSocketService();
+  });
+
+  tearDown(() async => fake.disposeFake());
+
+  Future<void> pump(WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 2000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [webSocketServiceProvider.overrideWithValue(fake)],
+        child: const MaterialApp(home: Scaffold(body: MaxLotLadderForm())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    fake.connect_();
+    fake.emitAccountAndQuote();
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> enterSl(WidgetTester tester, String sl) async {
+    await tester.enterText(find.byKey(const Key('maxLotSlPrice')), sl);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('previews the ladder from the stop price alone', (tester) async {
+    await pump(tester);
+    await enterSl(tester, '1.08300');
+
+    // Half is the default: 86 orders, as in the reviewed mockup.
+    expect(find.text('86 orders × 0.01 lot = 0.86 lot'), findsOneWidget);
+    expect(find.text('Place 86 BUY orders'), findsOneWidget);
+  });
+
+  testWidgets('sends nothing until the trader confirms, then exactly the previewed ladder', (tester) async {
+    await pump(tester);
+    await enterSl(tester, '1.08300');
+
+    await tester.tap(find.byKey(const Key('maxLotPlace')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(fake.sentLadders, isEmpty);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(fake.sentLadders, isEmpty);
+
+    await tester.tap(find.byKey(const Key('maxLotPlace')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Place 86 orders'));
+    await tester.pumpAndSettle();
+
+    expect(fake.sentLadders, hasLength(1));
+    final sent = fake.sentLadders.single;
+    expect(sent['symbol'], 'EURUSD');
+    expect(sent['direction'], 'BUY');
+    expect(sent['slPrice'], 1.083);
+    expect(sent['riskPercent'], 50);
+    expect(sent['lotPerLevel'], 0.01);
+    expect((sent['levels']! as List).length, 86);
+    expect((sent['levels']! as List).first, 1.0852);
+    // Half never asks the bridge to waive the drawdown guard.
+    expect(sent.containsKey('overrideGuard'), isFalse);
+  });
+
+  testWidgets('only a Full ladder carries the drawdown override, and its dialog says the kill-switch pauses', (
+    tester,
+  ) async {
+    await pump(tester);
+    await enterSl(tester, '1.08300');
+    await tester.tap(find.text('FULL · lose 100% at SL'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('maxLotPlace')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('EA kill-switch is paused until the ladder closes'), findsOneWidget);
+    await tester.tap(find.textContaining('Place ').last);
+    await tester.pumpAndSettle();
+
+    expect(fake.sentLadders.single['riskPercent'], 100);
+    expect(fake.sentLadders.single['overrideGuard'], 'DRAWDOWN_LIMIT_EXCEEDED');
+  });
+
+  testWidgets('a stop on the wrong side explains itself and cannot be placed', (tester) async {
+    await pump(tester);
+    await enterSl(tester, '1.09000');
+
+    expect(find.text('The stop must be below the price for a BUY and above it for a SELL.'), findsOneWidget);
+    final button = tester.widget<FilledButton>(find.byKey(const Key('maxLotPlace')));
+    expect(button.onPressed, isNull);
+  });
+
+  testWidgets('shows a running ladder and that it holds the kill-switch paused', (tester) async {
+    await pump(tester);
+    fake.emit(MessageType.maxLotLadderStatus, {
+      'ladderId': 'L1',
+      'symbol': 'EURUSD',
+      'state': 'ACTIVE',
+      'placed': 40,
+      'failed': 0,
+      'filled': 3,
+      'pending': 37,
+      'riskPercent': 100,
+      'killSwitchPaused': true,
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ladder running · Full risk'), findsOneWidget);
+    expect(find.textContaining('EA kill-switch paused until this ladder closes'), findsOneWidget);
+  });
+}

@@ -1,3 +1,4 @@
+import '../../../core/models/account_info.dart';
 import '../../../core/models/account_snapshot.dart';
 import '../../../core/models/basket_control.dart';
 import '../../../core/models/basket_status.dart';
@@ -9,6 +10,7 @@ import '../../../core/models/equity_history.dart';
 import '../../../core/models/grid_cycle.dart';
 import '../../../core/models/grid_zone_status.dart';
 import '../../../core/models/market_regime.dart';
+import '../../../core/models/max_lot_ladder_status.dart';
 import '../../../core/models/mtf_structure.dart';
 import '../../../core/models/profit_cycle.dart';
 import '../../../core/models/profit_cycle_ended.dart';
@@ -284,6 +286,15 @@ class DashboardState {
   /// Phase RISK Safety Lockout status for the currently selected account.
   /// See [AccountSnapshot.emergencyHalt].
   EmergencyHaltStatus? get emergencyHalt => _selected.emergencyHalt;
+
+  /// The selected account's last ACCOUNT_INFO frame, see [AccountSnapshot.accountInfo].
+  AccountInfoPayload? get accountInfo => _selected.accountInfo;
+
+  /// See [AccountSnapshot.maxLotLadders].
+  Map<String, MaxLotLadderStatus> get maxLotLadders => _selected.maxLotLadders;
+
+  /// See [AccountSnapshot.killSwitchPausedByLadder].
+  bool get killSwitchPausedByLadder => _selected.killSwitchPausedByLadder;
 
   /// The currently selected account's most recent Safety Lockout reset, if
   /// any -- see [AccountSnapshot.lastLockoutReset].

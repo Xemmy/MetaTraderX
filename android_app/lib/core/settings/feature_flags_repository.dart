@@ -13,6 +13,7 @@ class FeatureFlagsRepository {
   static const _showStrategyZVwapModeKey = 'feature_show_strategy_z_vwap_mode';
   static const _showNightScalpModeKey = 'feature_show_night_scalp_mode';
   static const _showSwingModeKey = 'feature_show_swing_mode';
+  static const _showMaxLotModeKey = 'feature_show_max_lot_mode';
   static const _showDetailedTranchePreviewKey = 'feature_show_detailed_tranche_preview';
   static const _showEmergencyNukeButtonsKey = 'feature_show_emergency_nuke_buttons';
   static const _showNetworkLatencyKey = 'feature_show_network_latency';
@@ -34,6 +35,7 @@ class FeatureFlagsRepository {
       showStrategyZVwapMode: prefs.getBool(_showStrategyZVwapModeKey) ?? defaults.showStrategyZVwapMode,
       showNightScalpMode: prefs.getBool(_showNightScalpModeKey) ?? defaults.showNightScalpMode,
       showSwingMode: prefs.getBool(_showSwingModeKey) ?? defaults.showSwingMode,
+      showMaxLotMode: prefs.getBool(_showMaxLotModeKey) ?? defaults.showMaxLotMode,
       showDetailedTranchePreview: prefs.getBool(_showDetailedTranchePreviewKey) ?? defaults.showDetailedTranchePreview,
       showEmergencyNukeButtons: prefs.getBool(_showEmergencyNukeButtonsKey) ?? defaults.showEmergencyNukeButtons,
       showNetworkLatency: prefs.getBool(_showNetworkLatencyKey) ?? defaults.showNetworkLatency,
@@ -55,6 +57,7 @@ class FeatureFlagsRepository {
     await prefs.setBool(_showStrategyZVwapModeKey, flags.showStrategyZVwapMode);
     await prefs.setBool(_showNightScalpModeKey, flags.showNightScalpMode);
     await prefs.setBool(_showSwingModeKey, flags.showSwingMode);
+    await prefs.setBool(_showMaxLotModeKey, flags.showMaxLotMode);
     await prefs.setBool(_showDetailedTranchePreviewKey, flags.showDetailedTranchePreview);
     await prefs.setBool(_showEmergencyNukeButtonsKey, flags.showEmergencyNukeButtons);
     await prefs.setBool(_showNetworkLatencyKey, flags.showNetworkLatency);

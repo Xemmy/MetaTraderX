@@ -177,6 +177,14 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   `currency`, `leverage`, `server`), plus an additional `symbol` object with the chart symbol's
   specs (`SymbolInfoDouble`: point, tick value/size, volume min/max/step, contract size) and
   current spread. The bridge doesn't schema-validate this direction, so the extra field is safe.
+  Since 4.20 it also carries `marginSoCall`/`marginSoStopOut`/`marginSoMode` (the broker's
+  margin-call and stop-out levels), `limitOrders` (`ACCOUNT_LIMIT_ORDERS`, 0 = no cap) and, in the
+  `symbol` block, `stopsLevelPoints` (`SYMBOL_TRADE_STOPS_LEVEL`) -- all read by the app's Max Lot
+  ladder sizer (see Max Lot Ladder below).
+- `MAX_LOT_LADDER_STATUS` — `ladderId`, `symbol`, `state` (`ACTIVE`/`CLOSED`/`REJECTED`), `placed`,
+  `failed`, `filled`, `pending`, `riskPercent`, `killSwitchPaused`, `reason?`
+  (`MaxLotLadder.mqh`'s `SendLadderStatus`). Sent when a ladder is placed or refused, whenever its
+  fill counts change, and once when it ends. Point-in-time: the bridge does not replay it.
 - `TICK` — `symbol`, `bid`, `ask`, `spreadPoints`, `timestamp`, pushed only when bid/ask actually
   changes (an unchanged quote is dropped, not re-sent). Two producers, same payload shape:
   - **the attached chart symbol**, from `OnTick()` — genuinely per-tick;
@@ -347,6 +355,9 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   EA saves the EA_CONFIG snapshot after it and answers with an `EA_CONFIG` (no `requestId`). That
   way a restart can never restore an older value Settings saved over the trader's latest toggle.
   (Unlike `SET_GLOBAL_BREAKEVEN`, which stays session-only.)
+- `DEPLOY_MAX_LOT_LADDER` — matches `deployMaxLotLadder.schema.ts` (`ladderId`, `symbol`,
+  `direction`, `slPrice`, `riskPercent` 50|100, `lotPerLevel`, `levels[]`, `refPrice`,
+  `overrideGuard?`). Handled by `MaxLotLadder.mqh` -- see Max Lot Ladder below.
 - `DEPLOY_STRATEGY_X` — matches `deployStrategyX.schema.ts` (`deployId`, `symbol`, `direction`,
   `rangeStart`, `rangeEnd`, `gridLevels`, `outerSL`, `totalRiskPercent`, plus optional `tp1`/`tp2`/
   `tp3`). Handled by `StrategyXGrid.mqh` (see below); `outerSL` is required, same "no SL, no order"
@@ -814,6 +825,45 @@ touched from `OnInit`.
 **The EA analyses only the chart it is attached to.** For a XAUUSD map, attach it to a XAUUSD
 chart — the same limitation `MARKET_REGIME` already has. The bridge answers a request for any other
 symbol with "unavailable" rather than another instrument's levels.
+
+## Max Lot Ladder
+
+`MaxLotLadder.mqh`, driven by the app's Execution tab "Max Lot" mode. The trader picks the pair,
+BUY/SELL, Full (lose 100% of balance at the stop) or Half (50%), and types the stop price. The app
+sizes the ladder -- minimum-size orders spaced evenly from the market to just short of the stop,
+as many as the risk, the free margin, the broker stop-out and the "Max ladder orders" setting
+allow -- and sends the exact prices in one `DEPLOY_MAX_LOT_LADDER`.
+
+The EA does not re-size it. It re-checks against live data and **refuses the whole ladder** (a
+`REJECTED` status with the reason) rather than trim it, when:
+
+- the kill-switch lockout is latched, a field is missing, or `riskPercent` is not 50/100;
+- the stop is on the wrong side of the market, or any order is inside `SYMBOL_TRADE_STOPS_LEVEL`;
+- the loss with every order filled at the stop, using `SYMBOL_TRADE_TICK_VALUE_LOSS`, is above
+  `riskPercent` of `ACCOUNT_BALANCE` (plus 0.5% tolerance for tick-value rounding);
+- the total `OrderCalcMargin` is above `ACCOUNT_MARGIN_FREE`, or the limits would exceed
+  `ACCOUNT_LIMIT_ORDERS`.
+
+`levels[0]` is sent at market, as is any level the price has already moved through; the rest are
+GTC `BUY_LIMIT`/`SELL_LIMIT` orders. Every order carries the stop and no take-profit.
+
+**Leftover limits.** As soon as any ladder position closes -- stop, a take-profit the trader added
+later, a manual close, a stop-out -- every remaining limit of that ladder is cancelled (retried each
+timer pass until none is left), then `CLOSED` is reported.
+
+**Kill-switch exemption (Full only).** While a Full ladder has any position or limit live,
+`CheckEquityKillSwitch` skips its trip: the trader chose to risk the whole balance. When the last
+Full ladder ends, the switch re-arms from the equity at that moment (`MaxLotRearmKillSwitch`, the
+same re-seed `RESET_SAFETY_LOCKOUT` does). Half ladders never pause it. The risk tag is kept per
+ladder slot in a terminal global variable (`MTX_MLL_RISK_<login>_<slot>`), so a restart mid-ladder
+restores the pause; a ladder found with no tag is treated as Half, leaving the switch armed.
+
+**Magics.** `InpMagicBase + 1800000 + slot*1000 + level` (`MagicBands.mqh`), carved from the top of
+the Rescue band. Inside `IsOurMagic`, so CLOSE_ALL, NUKE_ALL and CANCEL_PENDINGS cover ladders.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `InpMaxLotSlippagePips` | 3 | Max slippage for the ladder's market orders |
 
 ## Manual Risk Guard
 

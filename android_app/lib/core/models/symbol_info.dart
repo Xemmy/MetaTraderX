@@ -17,6 +17,7 @@ class SymbolInfo {
     required this.volumeStep,
     required this.spreadPoints,
     required this.contractSize,
+    this.stopsLevelPoints,
   });
 
   factory SymbolInfo.fromJson(Map<String, dynamic> json) {
@@ -31,6 +32,7 @@ class SymbolInfo {
       volumeStep: (json['volumeStep'] as num).toDouble(),
       spreadPoints: json['spreadPoints'] as int,
       contractSize: (json['contractSize'] as num).toDouble(),
+      stopsLevelPoints: json['stopsLevelPoints'] as int?,
     );
   }
 
@@ -48,6 +50,12 @@ class SymbolInfo {
   final double volumeStep;
   final int spreadPoints;
   final double contractSize;
+
+  /// SYMBOL_TRADE_STOPS_LEVEL: the broker's minimum distance, in points,
+  /// between an order's price and its stop. Null against an EA build older
+  /// than 4.20; callers treat that as 0 and let the broker refuse an order
+  /// that turns out too close.
+  final int? stopsLevelPoints;
 
   /// Broker digit normalizer: the price size of "1 pip" for this symbol,
   /// same real-world distance regardless of whether the broker quotes 2/4

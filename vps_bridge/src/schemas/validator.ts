@@ -7,6 +7,7 @@ import { closePositionSchema } from "./closePosition.schema";
 import { setGlobalBreakevenSchema } from "./setGlobalBreakeven.schema";
 import { setGlobalBreakevenTrailSchema } from "./setGlobalBreakevenTrail.schema";
 import { deployStrategyXSchema } from "./deployStrategyX.schema";
+import { deployMaxLotLadderSchema } from "./deployMaxLotLadder.schema";
 import { deployStrategyZVwapSchema } from "./deployStrategyZVwap.schema";
 import { deployStrategyNNightScalpSchema } from "./deployStrategyNNightScalp.schema";
 import { deployStrategySSwingSchema } from "./deployStrategySSwing.schema";
@@ -68,6 +69,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   SET_GLOBAL_BREAKEVEN: ajv.compile(setGlobalBreakevenSchema),
   SET_GLOBAL_BREAKEVEN_TRAIL: ajv.compile(setGlobalBreakevenTrailSchema),
   DEPLOY_STRATEGY_X: ajv.compile(deployStrategyXSchema),
+  DEPLOY_MAX_LOT_LADDER: ajv.compile(deployMaxLotLadderSchema),
   DEPLOY_STRATEGY_Z_VWAP: ajv.compile(deployStrategyZVwapSchema),
   DEPLOY_STRATEGY_N_NIGHT_SCALP: ajv.compile(deployStrategyNNightScalpSchema),
   DEPLOY_STRATEGY_S_SWING: ajv.compile(deployStrategySSwingSchema),

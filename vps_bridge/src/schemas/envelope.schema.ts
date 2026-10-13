@@ -15,6 +15,7 @@ export const envelopeSchema = {
         "SET_GLOBAL_BREAKEVEN",
         "SET_GLOBAL_BREAKEVEN_TRAIL",
         "DEPLOY_STRATEGY_X",
+        "DEPLOY_MAX_LOT_LADDER",
         "DEPLOY_STRATEGY_Z_VWAP",
         "DEPLOY_STRATEGY_N_NIGHT_SCALP",
         "DEPLOY_STRATEGY_S_SWING",

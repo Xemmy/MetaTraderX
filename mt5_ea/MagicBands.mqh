@@ -18,7 +18,8 @@
 //   [MTX_SWING_..., MTX_RETIRED_ENVELOPES_...)        Swing (StrategyS_Swing.mqh)
 //   [MTX_RETIRED_ENVELOPES_..., InpProfitCycle...)    retired: Envelopes and Trend
 //   [InpProfitCycleMagicOffset, InpRescue...)         Profit Cycle scalp legs
-//   [InpRescueMagicOffset, InpKillSwitchHedge...)     Rescue Hedge legs
+//   [InpRescueMagicOffset, MTX_MAX_LOT_LADDER_...)    Rescue Hedge legs
+//   [MTX_MAX_LOT_LADDER_..., InpKillSwitchHedge...)   Max Lot ladders (MaxLotLadder.mqh)
 //   InpKillSwitchHedgeMagicOffset exactly             Kill-Switch Hedge (one magic)
 //
 // The Martingale/DCA ladder, Envelopes and Trend strategies were removed
@@ -33,6 +34,10 @@
 // A new band goes into one of these gaps or BETWEEN two existing bands,
 // never on top: the kill-switch hedge magic is IsOurMagic's upper bound
 // (BridgeEA.mq5), so anything numerically above it is another EA's.
+//
+// Max Lot ladders were carved out of the top of the Rescue band the same way
+// ([1700000, 1900000) -> Rescue keeps [1700000, 1800000)): Rescue magics are
+// InpRescueMagicOffset + a small slot index, so nothing live sits up there.
 //
 // Night Scalp and Swing were carved out of the TOP of the old VWAP band
 // ([900000, 1300000) -> VWAP keeps [900000, 1100000)) rather than reusing a
@@ -51,6 +56,7 @@
 #define MTX_RETIRED_ENVELOPES_MAGIC_OFFSET  1300000 // was InpEnvelopesMagicOffset: lower edge of the retired Envelopes/Trend band, upper bound of IsSwMagic
 #define MTX_NIGHT_SCALP_MAGIC_OFFSET        1100000 // Strategy N Night Scalp band start; upper bound of IsZVwapMagic
 #define MTX_SWING_MAGIC_OFFSET              1200000 // Strategy S Swing band start; upper bound of IsNsMagic
+#define MTX_MAX_LOT_LADDER_MAGIC_OFFSET     1800000 // Max Lot ladder band start; upper bound of IsRescueMagic
 
 // True for a magic inside one of the retired strategies' reserved bands.
 // Decoders (ResolveOrderIdForMagic, OnTradeTransaction) test this before

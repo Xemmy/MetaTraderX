@@ -20,6 +20,10 @@ class AccountInfoPayload {
     this.marginFree,
     this.marginMode,
     this.hedgingSupported,
+    this.marginSoCall,
+    this.marginSoStopOut,
+    this.marginSoMode,
+    this.limitOrders,
   });
 
   factory AccountInfoPayload.fromJson(Map<String, dynamic> json) {
@@ -39,6 +43,10 @@ class AccountInfoPayload {
       marginFree: (json['marginFree'] as num?)?.toDouble(),
       marginMode: json['marginMode'] as String?,
       hedgingSupported: json['hedgingSupported'] as bool?,
+      marginSoCall: (json['marginSoCall'] as num?)?.toDouble(),
+      marginSoStopOut: (json['marginSoStopOut'] as num?)?.toDouble(),
+      marginSoMode: json['marginSoMode'] as String?,
+      limitOrders: json['limitOrders'] as int?,
     );
   }
 
@@ -63,6 +71,20 @@ class AccountInfoPayload {
   /// Whether this account can hold opposite positions on one symbol, i.e.
   /// whether a hedge is even possible here. Null when unknown.
   final bool? hedgingSupported;
+
+  /// ACCOUNT_MARGIN_SO_CALL / ACCOUNT_MARGIN_SO_SO: the broker's margin-call
+  /// and stop-out levels, in percent of margin when [marginSoMode] is
+  /// `PERCENT` or in account currency when it is `MONEY`. Null against an EA
+  /// build older than 4.20.
+  final double? marginSoCall;
+  final double? marginSoStopOut;
+
+  /// `PERCENT` or `MONEY`; see [marginSoStopOut].
+  final String? marginSoMode;
+
+  /// ACCOUNT_LIMIT_ORDERS: the broker's cap on pending orders, 0 meaning no
+  /// limit. Null when unknown (older EA build).
+  final int? limitOrders;
 
   /// Whether the Rescue Hedge control may be offered at all.
   ///
@@ -102,5 +124,9 @@ class AccountInfoPayload {
         if (marginFree != null) 'marginFree': marginFree,
         if (marginMode != null) 'marginMode': marginMode,
         if (hedgingSupported != null) 'hedgingSupported': hedgingSupported,
+        if (marginSoCall != null) 'marginSoCall': marginSoCall,
+        if (marginSoStopOut != null) 'marginSoStopOut': marginSoStopOut,
+        if (marginSoMode != null) 'marginSoMode': marginSoMode,
+        if (limitOrders != null) 'limitOrders': limitOrders,
       };
 }
