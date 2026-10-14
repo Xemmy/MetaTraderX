@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/models/modify_sl_tp.dart';
+import '../../../../core/models/symbol_info.dart';
 
 /// Result of [ModifySlTpSheet]: [sl]/[tp] mean a price under
 /// [SlTpMode.price], a pips distance under [SlTpMode.pips] or an amount of
@@ -16,6 +17,46 @@ extension ModifySlTpResultWire on ModifySlTpResult {
   double? get wireTp => _isMoney ? null : tp;
   double? get slMoney => _isMoney ? sl : null;
   double? get tpMoney => _isMoney ? tp : null;
+}
+
+/// One side of one symbol, for a sheet whose $ amount is the side's TOTAL
+/// ([MoneyBasis.combined]) rather than per position: the EA places one shared
+/// price from [avgEntry] so all [legCount] positions together lose / make the
+/// amount. [symbolInfo] is only used for the on-sheet preview; null (no
+/// SYMBOL_INFO received yet) just hides the preview, the EA still computes
+/// the real level from its own live tick data.
+class CombinedMoneyContext {
+  const CombinedMoneyContext({
+    required this.avgEntry,
+    required this.totalVolume,
+    required this.isBuy,
+    required this.legCount,
+    this.symbolInfo,
+  });
+
+  final double avgEntry;
+  final double totalVolume;
+  final bool isBuy;
+  final int legCount;
+  final SymbolInfo? symbolInfo;
+
+  /// The shared SL ([isStop]) or TP price at which the whole side loses /
+  /// makes [money] -- the same formula as the EA's
+  /// ModifyMoneyToPriceDistance with the side's total lots: distance =
+  /// money / (lots * tickValue / tickSize), at least one tick, rounded to a
+  /// tick. Approximate: the EA uses the loss/profit-side tick value, which
+  /// differs slightly on cross pairs. Null when it can't be computed.
+  double? previewPrice(double money, {required bool isStop}) {
+    final info = symbolInfo;
+    if (info == null || info.tickSize <= 0 || info.tickValue <= 0 || totalVolume <= 0 || money <= 0) return null;
+    var dist = money / (totalVolume * (info.tickValue / info.tickSize));
+    if (dist < info.tickSize) dist = info.tickSize;
+    dist = (dist / info.tickSize).round() * info.tickSize;
+    // A long's stop and a short's target sit below the average entry.
+    return isBuy == isStop ? avgEntry - dist : avgEntry + dist;
+  }
+
+  String format(double price) => price.toStringAsFixed(symbolInfo?.digits ?? 2);
 }
 
 /// Shared SL/TP editor bottom sheet for the single-ticket
@@ -40,6 +81,7 @@ class ModifySlTpSheet extends StatefulWidget {
     this.showApplyToAll = false,
     this.applyToAllLabel,
     this.showPipsFields = true,
+    this.combinedMoney,
   });
 
   final String title;
@@ -57,6 +99,12 @@ class ModifySlTpSheet extends StatefulWidget {
   /// positions on a single symbol, unlike the account-wide editor in Basket
   /// Control where one price across several symbols would be meaningless.
   final bool showPipsFields;
+
+  /// When set, the $ mode means the side's combined amount (one shared
+  /// price) and the sheet says so and previews the resulting levels. The
+  /// caller must then send [MoneyBasis.combined] -- the sheet's result shape
+  /// is unchanged.
+  final CombinedMoneyContext? combinedMoney;
 
   @override
   State<ModifySlTpSheet> createState() => _ModifySlTpSheetState();
@@ -81,6 +129,7 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
     final theme = Theme.of(context);
     final pipsMode = _mode == SlTpMode.pips;
     final moneyMode = _mode == SlTpMode.money;
+    final combined = moneyMode ? widget.combinedMoney : null;
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 20 + MediaQuery.of(context).viewInsets.bottom),
@@ -110,7 +159,11 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
             const SizedBox(height: 12),
             if (moneyMode) ...[
               Text(
-                widget.showApplyToAll && _applyToAll
+                combined != null
+                    ? 'One price for the whole ${combined.isBuy ? 'BUY' : 'SELL'} side, set so all '
+                          '${combined.legCount} position${combined.legCount == 1 ? '' : 's'} together '
+                          r'lose / make this $ (from the average entry).'
+                    : widget.showApplyToAll && _applyToAll
                     ? r'Each position gets its own price so it loses / makes this $ at its own lots.'
                     : r'Price is set so the position loses / makes this $ at its own lots.',
                 style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
@@ -120,7 +173,9 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
             TextField(
               controller: _slController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: combined != null ? (_) => setState(() {}) : null,
               decoration: InputDecoration(
+                helperText: combined != null ? _preview(combined, _slController.text, isStop: true) : null,
                 labelText: moneyMode
                     ? r'Max loss ($, blank = unchanged)'
                     : pipsMode
@@ -133,7 +188,9 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
             TextField(
               controller: _tpController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: combined != null ? (_) => setState(() {}) : null,
               decoration: InputDecoration(
+                helperText: combined != null ? _preview(combined, _tpController.text, isStop: false) : null,
                 labelText: moneyMode
                     ? r'Target profit ($, blank = unchanged)'
                     : pipsMode
@@ -169,6 +226,14 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
         ),
       ),
     );
+  }
+
+  String? _preview(CombinedMoneyContext combined, String text, {required bool isStop}) {
+    final money = double.tryParse(text.trim());
+    if (money == null || money <= 0) return null;
+    final price = combined.previewPrice(money, isStop: isStop);
+    if (price == null) return null;
+    return '≈ ${isStop ? 'SL' : 'TP'} ${combined.format(price)} for all ${combined.legCount}';
   }
 
   void _submit() {

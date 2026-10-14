@@ -84,6 +84,24 @@ describe("MODIFY_SL_TP", () => {
     });
   });
 
+  describe("moneyBasis (per-position vs combined money amounts)", () => {
+    it("accepts perPosition and combined", () => {
+      const base = { ticket: 1, applyToAll: true, direction: "BUY", mode: "money", slMoney: 500 };
+      expect(ok({ ...base, moneyBasis: "perPosition" })).toBe(true);
+      expect(ok({ ...base, moneyBasis: "combined" })).toBe(true);
+    });
+
+    it("rejects anything else", () => {
+      const base = { ticket: 1, applyToAll: true, direction: "BUY", mode: "money", slMoney: 500 };
+      expect(ok({ ...base, moneyBasis: "total" })).toBe(false);
+      expect(ok({ ...base, moneyBasis: true })).toBe(false);
+    });
+
+    it("is optional -- omitting it keeps the per-position meaning", () => {
+      expect(ok({ ticket: 1, mode: "money", slMoney: 500 })).toBe(true);
+    });
+  });
+
   it("rejects unknown properties", () => {
     expect(ok({ ticket: 1, sl: 1900, volume: 0.5 })).toBe(false);
   });

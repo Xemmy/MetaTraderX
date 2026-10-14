@@ -2128,6 +2128,15 @@ export interface ModifySlTpPayload {
    * that protects a long is already breached for a short.
    */
   direction?: "BUY" | "SELL";
+  /**
+   * What `slMoney`/`tpMoney` are measured against. Omitted = "perPosition"
+   * (each position at its own lots/entry -- what money mode always meant).
+   * "combined" = one shared price for the whole `applyToAll` + `direction`
+   * batch, from the volume-weighted average entry, so the side loses/makes
+   * the amount IN TOTAL. Optional so an older EA build keeps parsing; that
+   * build ignores it and falls back to per-position.
+   */
+  moneyBasis?: "perPosition" | "combined";
 }
 
 /**

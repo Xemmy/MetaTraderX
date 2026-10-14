@@ -19,6 +19,18 @@
  *   - "money": slMoney/tpMoney are the amount each targeted position loses at
  *     its SL / makes at its TP, at its OWN lots (the EA does the conversion).
  *
+ * `moneyBasis` picks what a money amount is measured against:
+ *   - "perPosition" (default when omitted -- what money mode always meant):
+ *     each position gets its own price from its own entry and lots.
+ *   - "combined": ONE shared price for the whole batch, placed from the
+ *     volume-weighted average entry so every position together loses /
+ *     makes the amount (distance = money / (total lots * tickValue /
+ *     tickSize)). Only meaningful with money mode + `ticket` + `applyToAll`
+ *     + `direction` -- one level can't be valid for both sides of a hedge --
+ *     and the EA refuses any other pairing rather than guess. Without it,
+ *     a "$500 max loss" on a 32-position pair put 32 different stops on and
+ *     risked 32 x $500.
+ *
  * `applyToAll` batches the modification across every one of this EA's
  * positions sharing `ticket`'s symbol (when `ticket` is given), or across
  * literally every position this EA owns (when neither `ticket` nor
@@ -65,5 +77,7 @@ export const modifySlTpSchema = {
      */
     slMoney: { type: "number", exclusiveMinimum: 0 },
     tpMoney: { type: "number", exclusiveMinimum: 0 },
+    /** What slMoney/tpMoney are measured against -- see the header. Omitted = perPosition. */
+    moneyBasis: { type: "string", enum: ["perPosition", "combined"] },
   },
 } as const;

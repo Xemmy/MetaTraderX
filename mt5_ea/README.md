@@ -444,6 +444,15 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   any matching **resting** order via `TRADE_ACTION_MODIFY`, not just already-open positions -- a
   partially-filled grid or a mixed filled/pending group gets the new SL/TP on every leg. The plain
   single-ticket form does not: it only ever addresses an already-open position.
+
+  Money mode (`mode: "money"`, `slMoney`/`tpMoney`) is per position by default: each position
+  gets its own level from its own entry and lots. `moneyBasis: "combined"` (only with `ticket` +
+  `applyToAll` + `direction`; refused otherwise) makes the amount the side's **total** instead:
+  one shared SL/TP price, placed from the volume-weighted average entry of the matched positions
+  (distance = money / (total lots × tickValue / tickSize)), applied to every matched position and
+  resting order. It is refused, changing nothing, when that level is already past the current
+  bid (BUY) / ask (SELL) -- the side is already beyond the budget, and the trader must see that
+  rather than believe the cap was set. The app's "Averages per pair" sheet sends this basis.
 - `SET_RUNNER_ISOLATION` — `{ enabled, orderId }`. Arms/disarms the per-grid **Runner Isolation**
   standing rule for the Strategy X grid whose deploy is `orderId` (required even for disarm — the
   rule is per grid; an `orderId` that doesn't name a known grid deploy is rejected). See the

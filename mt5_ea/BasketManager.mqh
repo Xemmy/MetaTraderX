@@ -75,6 +75,12 @@
 //     lots (distance = money / (lots * tickValue / tickSize), from its entry
 //     price). A position whose tick data can't be resolved is skipped, never
 //     given a 0 (which would clear its stop).
+//     With moneyBasis:"combined" (only valid with ticket + applyToAll +
+//     direction) the amount is instead the batch's TOTAL: ONE shared price,
+//     placed from the volume-weighted average entry of the matched
+//     positions so they lose / make the amount together (distance = money /
+//     (total lots * tickValue / tickSize)), then applied to every matched
+//     position and resting order exactly as a price-mode edit would be.
 // Never touches positions on other MT5 terminals/accounts -- there is no
 // broadcast scope for this command (see vps_bridge/src/relay.ts).
 //
@@ -2024,7 +2030,7 @@ bool ResolveModifyStopsForSelectedOrder(int unit, double slValue, bool hasSlValu
 void HandleModifySlTp(const string &payloadJson)
 {
    double ticketField = 0, sl = 0, tp = 0, slPips = 0, tpPips = 0, slMoney = 0, tpMoney = 0;
-   string orderId = "", modeStr = "", directionStr = "";
+   string orderId = "", modeStr = "", directionStr = "", moneyBasisStr = "";
    bool   applyToAll = false;
 
    bool hasTicket    = JsonExtractNumber(payloadJson, "ticket", ticketField);
@@ -2037,6 +2043,8 @@ void HandleModifySlTp(const string &payloadJson)
    bool hasSlMoney   = JsonExtractNumber(payloadJson, "slMoney", slMoney);
    bool hasTpMoney   = JsonExtractNumber(payloadJson, "tpMoney", tpMoney);
    JsonExtractBool(payloadJson, "applyToAll", applyToAll);
+   JsonExtractString(payloadJson, "moneyBasis", moneyBasisStr);
+   bool combinedMoney = (moneyBasisStr == "combined");
 
    // Optional side filter for the applyToAll sweeps below. On a hedging
    // account a symbol can hold buys and sells at once, and they need opposite
@@ -2133,6 +2141,14 @@ void HandleModifySlTp(const string &payloadJson)
       LogError("BridgeEA: MODIFY_SL_TP rejected - requires sl/tp, slPips/tpPips or slMoney/tpMoney: " + payloadJson);
       return;
    }
+   if(combinedMoney && !(unit == MODIFY_UNIT_MONEY && hasTicket && applyToAll && hasDirection))
+   {
+      // One shared level only exists for one side of one symbol in money
+      // mode; anything else would either be meaningless or silently fall back
+      // to per-position amounts (N x the risk the trader typed). Refuse.
+      LogError("BridgeEA: MODIFY_SL_TP rejected - moneyBasis \"combined\" requires money mode + ticket + applyToAll + direction: " + payloadJson);
+      return;
+   }
 
    if(hasTicket)
    {
@@ -2167,9 +2183,99 @@ void HandleModifySlTp(const string &payloadJson)
       // ticket's own symbol -- "the active magic-number/symbol group" instead
       // of just the one ticket.
       string refSymbol = PositionGetString(POSITION_SYMBOL);
+      int total = PositionsTotal();
+
+      if(combinedMoney)
+      {
+         // First pass, same filters as the sweep below: the combined budget
+         // must be measured over exactly the positions that will get the stop.
+         double sumVol = 0, sumVolPrice = 0;
+         int legs = 0;
+         for(int ci = 0; ci < total; ci++)
+         {
+            ulong ct = PositionGetTicket(ci);
+            if(ct == 0)
+               continue;
+            if(PositionGetString(POSITION_SYMBOL) != refSymbol)
+               continue;
+            if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
+               continue;
+            if((PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) != wantBuy)
+               continue;
+            if(IsRescueAdoptedTicket(ct))
+               continue;
+            double vol = PositionGetDouble(POSITION_VOLUME);
+            sumVol      += vol;
+            sumVolPrice += vol * PositionGetDouble(POSITION_PRICE_OPEN);
+            legs++;
+         }
+         if(sumVol <= 0)
+         {
+            LogError(StringFormat("BridgeEA: MODIFY_SL_TP combined (%s %s) rejected - no open positions on that side to size the amount against",
+                                  refSymbol, directionStr));
+            return;
+         }
+         double avgEntry = sumVolPrice / sumVol;
+         double combinedSL = 0, combinedTP = 0;
+         if(hasSlValue)
+         {
+            double slDist = ModifyMoneyToPriceDistance(refSymbol, sumVol, slValue, true);
+            if(slDist <= 0)
+            {
+               LogError(StringFormat("BridgeEA: MODIFY_SL_TP combined (%s %s) rejected - cannot convert money to a price distance (symbol tick data unavailable)",
+                                     refSymbol, directionStr));
+               return;
+            }
+            combinedSL = NormalizePrice(refSymbol, wantBuy ? avgEntry - slDist : avgEntry + slDist);
+         }
+         if(hasTpValue)
+         {
+            double tpDist = ModifyMoneyToPriceDistance(refSymbol, sumVol, tpValue, false);
+            if(tpDist <= 0)
+            {
+               LogError(StringFormat("BridgeEA: MODIFY_SL_TP combined (%s %s) rejected - cannot convert money to a price distance (symbol tick data unavailable)",
+                                     refSymbol, directionStr));
+               return;
+            }
+            combinedTP = NormalizePrice(refSymbol, wantBuy ? avgEntry + tpDist : avgEntry - tpDist);
+         }
+
+         // A long closes at the bid, a short at the ask. If the shared level
+         // is already on the wrong side of that quote, the side is already
+         // past the budget (SL) or past the target (TP): the broker would
+         // refuse the stop anyway, and silently skipping it would leave the
+         // trader believing the cap is in place. Refuse the whole edit loudly.
+         double closeQuote = SymbolInfoDouble(refSymbol, wantBuy ? SYMBOL_BID : SYMBOL_ASK);
+         if(closeQuote > 0)
+         {
+            bool slBreached = hasSlValue && (wantBuy ? combinedSL >= closeQuote : combinedSL <= closeQuote);
+            bool tpReached  = hasTpValue && (wantBuy ? combinedTP <= closeQuote : combinedTP >= closeQuote);
+            if(slBreached || tpReached)
+            {
+               LogError(StringFormat("BridgeEA: MODIFY_SL_TP combined (%s %s, %d legs, %.2f lots, avg %s) rejected - %s %s is already %s the current price %s",
+                                     refSymbol, directionStr, legs, sumVol, DoubleToString(avgEntry, (int)SymbolInfoInteger(refSymbol, SYMBOL_DIGITS)),
+                                     slBreached ? "SL" : "TP",
+                                     DoubleToString(slBreached ? combinedSL : combinedTP, (int)SymbolInfoInteger(refSymbol, SYMBOL_DIGITS)),
+                                     slBreached ? "past" : "reached by",
+                                     DoubleToString(closeQuote, (int)SymbolInfoInteger(refSymbol, SYMBOL_DIGITS))));
+               return;
+            }
+         }
+
+         LogWarn(StringFormat("BridgeEA: MODIFY_SL_TP combined (%s %s): %d legs, %.2f lots, avg entry %s -> SL %s (%.2f) / TP %s (%.2f)",
+                              refSymbol, directionStr, legs, sumVol,
+                              DoubleToString(avgEntry, (int)SymbolInfoInteger(refSymbol, SYMBOL_DIGITS)),
+                              hasSlValue ? DoubleToString(combinedSL, (int)SymbolInfoInteger(refSymbol, SYMBOL_DIGITS)) : "unchanged", slValue,
+                              hasTpValue ? DoubleToString(combinedTP, (int)SymbolInfoInteger(refSymbol, SYMBOL_DIGITS)) : "unchanged", tpValue));
+
+         // From here it is a plain shared-price edit across the side.
+         unit    = MODIFY_UNIT_PRICE;
+         slValue = combinedSL;
+         tpValue = combinedTP;
+      }
+
       int matched = 0;
       int outOfScope = 0;
-      int total = PositionsTotal();
       for(int i = 0; i < total; i++)
       {
          ulong t = PositionGetTicket(i);

@@ -14,6 +14,16 @@ enum SlTpMode {
   final String wireValue;
 }
 
+/// What a money-mode amount ([ModifySlTpPayload.slMoney]/[tpMoney]) is
+/// measured against -- see [ModifySlTpPayload.moneyBasis].
+enum MoneyBasis {
+  perPosition('perPosition'),
+  combined('combined');
+
+  const MoneyBasis(this.wireValue);
+  final String wireValue;
+}
+
 /// Granular TP/SL modification (matches vps_bridge's MODIFY_SL_TP schema).
 /// Exactly one of [ticket]/[orderId] may be set for a narrow scope --
 /// [ticket] targets one position (or, with [applyToAll], every position on
@@ -42,10 +52,13 @@ class ModifySlTpPayload {
     this.tpPips,
     this.slMoney,
     this.tpMoney,
+    this.moneyBasis,
   }) : assert(ticket == null || orderId == null, 'ticket and orderId are mutually exclusive'),
        assert(orderId == null || applyToAll != true, 'applyToAll is not supported with orderId scope'),
        assert(direction == null || applyToAll == true,
-           'direction narrows an applyToAll batch; it means nothing on a single ticket');
+           'direction narrows an applyToAll batch; it means nothing on a single ticket'),
+       assert(moneyBasis != MoneyBasis.combined || (applyToAll == true && direction != null && ticket != null),
+           'a combined money amount needs one side of one symbol: ticket + applyToAll + direction');
 
   final int? ticket;
   final String? orderId;
@@ -72,6 +85,15 @@ class ModifySlTpPayload {
   final double? slMoney;
   final double? tpMoney;
 
+  /// What [slMoney]/[tpMoney] are measured against. Null = per position
+  /// (the EA's default, and all an older EA build understands).
+  /// [MoneyBasis.combined] makes the amount the batch's TOTAL: the EA puts
+  /// ONE shared price on the whole side, from the volume-weighted average
+  /// entry, so every position together loses / makes the amount -- what the
+  /// "Averages per pair" sheet means. Per position there, a $500 max loss on
+  /// 32 legs would be 32 different stops and $16,000 of risk.
+  final MoneyBasis? moneyBasis;
+
   Map<String, Object?> toJson() => {
         if (ticket != null) 'ticket': ticket,
         if (orderId != null) 'orderId': orderId,
@@ -84,5 +106,6 @@ class ModifySlTpPayload {
         if (tpPips != null) 'tpPips': tpPips,
         if (slMoney != null) 'slMoney': slMoney,
         if (tpMoney != null) 'tpMoney': tpMoney,
+        if (moneyBasis != null) 'moneyBasis': moneyBasis!.wireValue,
       };
 }

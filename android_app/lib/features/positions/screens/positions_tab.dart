@@ -85,6 +85,16 @@ Future<void> _editSideSlTp(
         title: '$symbol · $sideLabel · ${legs.length} position${legs.length == 1 ? '' : 's'}',
         subtitle: 'Applies to every $sideLabel on $symbol, leaving the other side alone.',
         showPipsFields: innerRef.watch(featureFlagsProvider).showPipsFields,
+        // The $ amount here is the side's total -- the sheet shows average
+        // entry and total volume, so a per-position amount (N x the risk,
+        // N different stops) is never what it means.
+        combinedMoney: CombinedMoneyContext(
+          avgEntry: weightedAverageEntry(legs) ?? 0,
+          totalVolume: legs.fold<double>(0, (sum, p) => sum + (p.volume ?? 0)),
+          isBuy: side == OrderSide.buy,
+          legCount: legs.length,
+          symbolInfo: innerRef.watch(dashboardProvider).symbolInfoForSymbol(symbol),
+        ),
         infoRows: [
           EditSheetRow(label: 'Average entry', value: formatQuoteDistance(weightedAverageEntry(legs) ?? 0)),
           EditSheetRow(
@@ -109,6 +119,7 @@ Future<void> _editSideSlTp(
           tp: result.wireTp,
           slMoney: result.slMoney,
           tpMoney: result.tpMoney,
+          moneyBasis: result.mode == SlTpMode.money ? MoneyBasis.combined : null,
         ),
       );
 }
