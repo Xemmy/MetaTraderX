@@ -19,7 +19,8 @@ import 'market_preview.dart';
 /// and type the stop price. Everything else is computed by
 /// [computeMaxLotLadder] from the live account and quote: minimum-size
 /// orders from the market down (or up) to just short of the stop, as many as
-/// the chosen share of balance, the margin and the broker's stop-out allow.
+/// the chosen share of balance, the margin and the broker's stop-out allow --
+/// and larger orders when the order limit is reached first.
 ///
 /// Sends exactly one DEPLOY_MAX_LOT_LADDER to the selected account; it is
 /// never copied to other accounts, because the ladder was sized from this
@@ -286,6 +287,7 @@ class _PreviewCard extends StatelessWidget {
     MaxLotLimit.stopOut => 'Cut so the broker stop-out cannot close you before your stop. Risk is below your choice.',
     MaxLotLimit.orderCap => 'Cut to the max ladder orders limit.',
     MaxLotLimit.range => 'The stop is close: orders are already one price tick apart.',
+    MaxLotLimit.lotCap => 'Each order is at the 1-lot per-order ceiling. Risk is below your choice.',
   };
 
   static String _errorText(MaxLotLadderError error) => switch (error) {
@@ -322,7 +324,12 @@ class _PreviewCard extends StatelessWidget {
           _row(theme, 'Share of balance', '${p.effectiveRiskPercent.toStringAsFixed(1)}%'),
           _row(theme, 'Margin if all fill', formatMoney(p.marginAllFilled, currency)),
           const SizedBox(height: 8),
-          Text(_limitText(p.limitedBy), style: theme.textTheme.bodySmall),
+          Text(
+            '${p.lotRaised ? 'Order limit reached, so each order is larger than the minimum. ' : ''}'
+            '${_limitText(p.limitedBy)}',
+            key: const Key('maxLotLimitNote'),
+            style: theme.textTheme.bodySmall,
+          ),
         ],
       );
     }

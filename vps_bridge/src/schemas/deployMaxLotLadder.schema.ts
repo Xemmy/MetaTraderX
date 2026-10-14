@@ -14,7 +14,7 @@
  *
  * Deliberately NOT a DEPLOY_STRATEGY_X variant: that payload's
  * `totalRiskPercent` is capped at 20 (here 50 and 100 are the whole point) and
- * it only takes relative lot weights, so "exactly 0.01 per order" would hinge
+ * it only takes relative lot weights, so an exact lot per order would hinge
  * on rounding.
  */
 export const deployMaxLotLadderSchema = {
@@ -33,9 +33,11 @@ export const deployMaxLotLadderSchema = {
      */
     riskPercent: { type: "integer", enum: [50, 100] },
     /**
-     * 0.01 in practice (or the broker's minimum lot where that is larger).
-     * The 1-lot ceiling is a safety bound: every order in a Max Lot ladder is
-     * meant to be the smallest size the broker accepts.
+     * The broker's minimum lot (0.01 in practice) while the order count can
+     * still grow. Once the count hits the app's order cap or one-tick spacing,
+     * the app raises this in whole volume steps to use the risk left over
+     * (max_lot_ladder_calculator.dart). The 1-lot ceiling stays a per-order
+     * safety bound; the EA re-checks loss and margin on the real lot.
      */
     lotPerLevel: { type: "number", exclusiveMinimum: 0, maximum: 1 },
     /**

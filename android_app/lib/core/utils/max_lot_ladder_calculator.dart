@@ -22,6 +22,11 @@ enum MaxLotLimit {
 
   /// The distance to the stop has no room for more orders one price tick apart.
   range,
+
+  /// The count was capped and the lot was raised to make up for it, up to the
+  /// per-order ceiling: the broker's volume max, or 1 lot (the
+  /// DEPLOY_MAX_LOT_LADDER schema bound), whichever is smaller.
+  lotCap,
 }
 
 /// Why no ladder could be built at all.
@@ -97,6 +102,7 @@ class MaxLotLadderPlan {
     required this.limitedBy,
     required this.entry,
     required this.lastLevel,
+    this.lotRaised = false,
   });
 
   /// Entry prices, nearest the market first; `levels.first` is the market order.
@@ -116,6 +122,10 @@ class MaxLotLadderPlan {
   final double entry;
   final double lastLevel;
 
+  /// True when the order count hit its cap or the one-tick spacing and the
+  /// lot was raised above the minimum to use more of the chosen risk.
+  final bool lotRaised;
+
   int get orderCount => levels.length;
   double get totalLots => orderCount * lotPerLevel;
 }
@@ -130,7 +140,11 @@ class MaxLotLadderResult {
 }
 
 /// Sizes a Max Lot ladder: minimum-size orders spaced evenly from the market
-/// to just short of [MaxLotLadderInput.slPrice], as many as fit.
+/// to just short of [MaxLotLadderInput.slPrice], as many as fit. When the
+/// count runs into [MaxLotLadderInput.maxOrders] or the one-tick spacing
+/// before any money limit, the count is kept and the lot per order is raised
+/// in volume steps until risk, margin or stop-out would break (or the
+/// per-order ceiling, see [MaxLotLimit.lotCap]).
 ///
 /// The count is the largest N for which all of these hold:
 ///  * the loss if every order fills and the stop hits is at most the chosen
@@ -184,29 +198,30 @@ MaxLotLadderResult computeMaxLotLadder(MaxLotLadderInput input) {
     return const MaxLotLadderResult.error(MaxLotLadderError.slTooClose);
   }
 
-  final lot = math.max(0.01, s.volumeMin);
+  final minLot = math.max(0.01, s.volumeMin);
   final moneyPerPricePerLot = s.tickValue / s.tickSize;
-  final moneyPerPrice = lot * moneyPerPricePerLot;
   final spread = input.ask - input.bid;
   final usedMargin = input.freeMargin == null ? 0.0 : math.max(0.0, input.equity - input.freeMargin!);
   final riskBudget = input.balance * input.risk.percent / 100;
 
+  _Check checkAt(int n, double lot) => _check(
+    levels: _levels(entry, lastLevel, n, s.tickSize, s.digits),
+    sl: input.slPrice,
+    isBuy: isBuy,
+    moneyPerPrice: lot * moneyPerPricePerLot,
+    marginPerUnitPrice: moneyPerPricePerLot * lot / input.leverage,
+    spread: spread,
+    equity: input.equity,
+    usedMargin: usedMargin,
+    riskBudget: riskBudget,
+    stopOutLevel: input.stopOutLevel,
+    stopOutIsMoney: input.stopOutIsMoney,
+  );
+
   final cap = math.min(input.maxOrders, rangeTicks + 1);
   _Check? best;
   for (var n = 1; n <= cap; n++) {
-    final check = _check(
-      levels: _levels(entry, lastLevel, n, s.tickSize, s.digits),
-      sl: input.slPrice,
-      isBuy: isBuy,
-      moneyPerPrice: moneyPerPrice,
-      marginPerUnitPrice: moneyPerPricePerLot * lot / input.leverage,
-      spread: spread,
-      equity: input.equity,
-      usedMargin: usedMargin,
-      riskBudget: riskBudget,
-      stopOutLevel: input.stopOutLevel,
-      stopOutIsMoney: input.stopOutIsMoney,
-    );
+    final check = checkAt(n, minLot);
     if (check.failure == null) best = check;
   }
   if (best == null) {
@@ -214,25 +229,44 @@ MaxLotLadderResult computeMaxLotLadder(MaxLotLadderInput input) {
   }
 
   final n = best.levels.length;
+  var lot = minLot;
   MaxLotLimit limitedBy;
   if (n == cap) {
     limitedBy = input.maxOrders <= rangeTicks + 1 ? MaxLotLimit.orderCap : MaxLotLimit.range;
+
+    // The count can't grow, so grow the lot instead. Loss and margin are
+    // linear in the lot, so pass/fail is monotonic and a binary search over
+    // whole volume steps finds the largest lot that still passes. Lots are
+    // whole steps above the minimum, which the EA's NormalizeVolume (a floor
+    // to the step) leaves unchanged.
+    final step = s.volumeStep > 0 ? s.volumeStep : 0.01;
+    final stepDecimals = _decimals(step);
+    double lotAt(int k) => double.parse((minLot + k * step).toStringAsFixed(math.max(stepDecimals, 2)));
+    final maxLot = math.min(s.volumeMax > 0 ? s.volumeMax : maxLotPerOrder, maxLotPerOrder);
+    final maxSteps = ((maxLot - minLot) / step + 1e-9).floor();
+    if (maxSteps > 0) {
+      var lo = 0; // passes (best at minLot)
+      var hi = maxSteps; // may or may not pass
+      if (checkAt(n, lotAt(hi)).failure == null) {
+        lo = hi;
+      } else {
+        while (hi - lo > 1) {
+          final mid = (lo + hi) ~/ 2;
+          if (checkAt(n, lotAt(mid)).failure == null) {
+            lo = mid;
+          } else {
+            hi = mid;
+          }
+        }
+      }
+      if (lo > 0) {
+        lot = lotAt(lo);
+        best = checkAt(n, lot);
+        limitedBy = lo == maxSteps ? MaxLotLimit.lotCap : checkAt(n, lotAt(lo + 1)).failure ?? MaxLotLimit.risk;
+      }
+    }
   } else {
-    limitedBy =
-        _check(
-          levels: _levels(entry, lastLevel, n + 1, s.tickSize, s.digits),
-          sl: input.slPrice,
-          isBuy: isBuy,
-          moneyPerPrice: moneyPerPrice,
-          marginPerUnitPrice: moneyPerPricePerLot * lot / input.leverage,
-          spread: spread,
-          equity: input.equity,
-          usedMargin: usedMargin,
-          riskBudget: riskBudget,
-          stopOutLevel: input.stopOutLevel,
-          stopOutIsMoney: input.stopOutIsMoney,
-        ).failure ??
-        MaxLotLimit.risk;
+    limitedBy = checkAt(n + 1, minLot).failure ?? MaxLotLimit.risk;
   }
 
   return MaxLotLadderResult.plan(
@@ -245,8 +279,19 @@ MaxLotLadderResult computeMaxLotLadder(MaxLotLadderInput input) {
       limitedBy: limitedBy,
       entry: entry,
       lastLevel: best.levels.last,
+      lotRaised: lot > minLot,
     ),
   );
+}
+
+/// Per-order lot ceiling: DEPLOY_MAX_LOT_LADDER's `lotPerLevel` maximum.
+const double maxLotPerOrder = 1.0;
+
+int _decimals(double step) {
+  for (var d = 0; d <= 8; d++) {
+    if ((step * math.pow(10, d) - (step * math.pow(10, d)).round()).abs() < 1e-9) return d;
+  }
+  return 8;
 }
 
 class _Check {

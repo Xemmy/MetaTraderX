@@ -118,10 +118,64 @@ void main() {
       expect(p.orderCount, lessThan(high.orderCount));
     });
 
-    test('respects the order cap', () {
+    test('respects the order cap and raises the lot to use the risk left over', () {
       final p = _plan(_in(risk: MaxLotRisk.half, leverage: 1000, maxOrders: 40));
       expect(p.orderCount, 40);
+      expect(p.lotRaised, isTrue);
+      expect(p.lotPerLevel, 0.02);
+      expect(p.limitedBy, MaxLotLimit.risk);
+      expect(p.lossAtSl, lessThanOrEqualTo(100));
+    });
+
+    test('keeps the order cap at the minimum lot when one step up would break a limit', () {
+      final p = _plan(_in(risk: MaxLotRisk.half, leverage: 1000, maxOrders: 80));
+      expect(p.orderCount, 80);
+      expect(p.lotPerLevel, 0.01);
+      expect(p.lotRaised, isFalse);
       expect(p.limitedBy, MaxLotLimit.orderCap);
+    });
+
+    test('large account with a capped count sizes up the lot (gold, 100k, 200 orders)', () {
+      final p = _plan(
+        _in(symbol: xauusd, sl: 2378.00, balance: 100000, freeMargin: 100000, leverage: 100, maxOrders: 200),
+      );
+      expect(p.orderCount, 200);
+      expect(p.lotRaised, isTrue);
+      expect(p.lotPerLevel, greaterThan(0.01));
+      expect((p.lotPerLevel * 100).round() / 100, p.lotPerLevel, reason: 'a whole volume step');
+      expect(p.lossAtSl, lessThanOrEqualTo(100000));
+      expect(p.limitedBy, isIn([MaxLotLimit.risk, MaxLotLimit.margin, MaxLotLimit.stopOut]));
+    });
+
+    test('stops at the 1-lot per-order ceiling', () {
+      final p = _plan(_in(balance: 10000000, freeMargin: 10000000, maxOrders: 1));
+      expect(p.orderCount, 1);
+      expect(p.lotPerLevel, maxLotPerOrder);
+      expect(p.limitedBy, MaxLotLimit.lotCap);
+    });
+
+    test('respects the broker volume max below 1 lot', () {
+      const capped = SymbolInfo(
+        name: 'EURUSD',
+        digits: 5,
+        point: 0.00001,
+        tickValue: 1.0,
+        tickSize: 0.00001,
+        volumeMin: 0.01,
+        volumeMax: 0.5,
+        volumeStep: 0.01,
+        spreadPoints: 10,
+        contractSize: 100000,
+      );
+      final p = _plan(_in(symbol: capped, balance: 10000000, freeMargin: 10000000, maxOrders: 1));
+      expect(p.lotPerLevel, 0.5);
+      expect(p.limitedBy, MaxLotLimit.lotCap);
+    });
+
+    test('a risk-limited ladder stays at the minimum lot', () {
+      final p = _plan(_in(risk: MaxLotRisk.half, leverage: 1000));
+      expect(p.lotPerLevel, 0.01);
+      expect(p.lotRaised, isFalse);
     });
 
     test('is limited by range when orders would be closer than one tick', () {

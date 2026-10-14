@@ -157,6 +157,24 @@ void main() {
     expect(sent.containsKey('overrideGuard'), isFalse);
   });
 
+  testWidgets('a capped order count raises the lot per order and says so', (tester) async {
+    await pump(tester);
+    await enterSl(tester, '1.08300');
+    await tester.enterText(find.byKey(const Key('maxLotMaxOrders')), '40');
+    await tester.pumpAndSettle();
+
+    expect(find.text('40 orders × 0.02 lot = 0.80 lot'), findsOneWidget);
+    final note = tester.widget<Text>(find.byKey(const Key('maxLotLimitNote'))).data!;
+    expect(note, startsWith('Order limit reached, so each order is larger than the minimum.'));
+
+    await tester.tap(find.byKey(const Key('maxLotPlace')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Place 40 orders'));
+    await tester.pumpAndSettle();
+    expect(fake.sentLadders.single['lotPerLevel'], 0.02);
+    expect((fake.sentLadders.single['levels']! as List).length, 40);
+  });
+
   testWidgets('only a Full ladder carries the drawdown override, and its dialog says the kill-switch pauses', (
     tester,
   ) async {
