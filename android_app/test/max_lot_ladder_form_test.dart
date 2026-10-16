@@ -45,8 +45,9 @@ class _FakeWebSocketService extends WebSocketService {
   }
 
   /// A $200 account at 1:1000 on EURUSD, quoted 1.08510 / 1.08520.
-  void emitAccountAndQuote() {
+  void emitAccountAndQuote({int? limitOrders}) {
     emit(MessageType.accountInfo, {
+      if (limitOrders != null) 'limitOrders': limitOrders,
       'broker': 'Demo Broker',
       'accountId': 'acct-1',
       'balance': 200.0,
@@ -76,6 +77,34 @@ class _FakeWebSocketService extends WebSocketService {
       'ask': 1.08520,
       'spreadPoints': 10,
       'timestamp': 1735689600000,
+    });
+  }
+
+  /// [count] open positions on the account, as BASKET_STATUS reports them.
+  void emitOpenPositions(int count) {
+    emit(MessageType.basketStatus, {
+      'totalFloatingPnl': 0.0,
+      'breakevenEnabled': false,
+      'breakevenLocked': false,
+      'timestamp': 1735689600000,
+      'pendingOrders': const [],
+      'positions': [
+        for (var i = 0; i < count; i++)
+          {
+            'ticket': 1000 + i,
+            'orderId': 'grid-1',
+            'tranche': 'Grid-L$i',
+            'symbol': 'EURUSD',
+            'floatingPnl': 0.0,
+            'swap': 0.0,
+            'commission': 0.0,
+            'direction': 'BUY',
+            'volume': 0.01,
+            'openPrice': 1.0850,
+            'sl': 1.0800,
+            'isManaged': true,
+          },
+      ],
     });
   }
 
@@ -121,9 +150,9 @@ void main() {
     await pump(tester);
     await enterSl(tester, '1.08300');
 
-    // Half is the default: 86 orders, as in the reviewed mockup.
-    expect(find.text('86 orders × 0.01 lot = 0.86 lot'), findsOneWidget);
-    expect(find.text('Place 86 BUY orders'), findsOneWidget);
+    // Half is the default: 83 orders.
+    expect(find.text('83 orders × 0.01 lot = 0.83 lot'), findsOneWidget);
+    expect(find.text('Place 83 BUY orders'), findsOneWidget);
   });
 
   testWidgets('sends nothing until the trader confirms, then exactly the previewed ladder', (tester) async {
@@ -141,7 +170,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('maxLotPlace')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Place 86 orders'));
+    await tester.tap(find.text('Place 83 orders'));
     await tester.pumpAndSettle();
 
     expect(fake.sentLadders, hasLength(1));
@@ -151,7 +180,7 @@ void main() {
     expect(sent['slPrice'], 1.083);
     expect(sent['riskPercent'], 50);
     expect(sent['lotPerLevel'], 0.01);
-    expect((sent['levels']! as List).length, 86);
+    expect((sent['levels']! as List).length, 83);
     expect((sent['levels']! as List).first, 1.0852);
     // Half never asks the bridge to waive the drawdown guard.
     expect(sent.containsKey('overrideGuard'), isFalse);
@@ -173,6 +202,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(fake.sentLadders.single['lotPerLevel'], 0.02);
     expect((fake.sentLadders.single['levels']! as List).length, 40);
+  });
+
+  testWidgets('open positions count against the broker order cap, not just pending orders', (tester) async {
+    // A 50-order account limit with 10 positions already open leaves room for
+    // 40 -- the broker refuses the rest with 10040 (LIMIT_POSITIONS).
+    await pump(tester);
+    fake.emitAccountAndQuote(limitOrders: 50);
+    fake.emitOpenPositions(10);
+    await tester.pumpAndSettle();
+    await enterSl(tester, '1.08300');
+
+    expect(find.text('40 orders × 0.02 lot = 0.80 lot'), findsOneWidget);
   });
 
   testWidgets('only a Full ladder carries the drawdown override, and its dialog says the kill-switch pauses', (

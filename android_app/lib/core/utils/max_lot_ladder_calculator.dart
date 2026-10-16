@@ -188,9 +188,12 @@ MaxLotLadderResult computeMaxLotLadder(MaxLotLadderInput input) {
   }
 
   // "Just above the stop by a little": the last order keeps the broker's
-  // minimum stop distance from the stop, and never less than a pip.
+  // minimum stop distance from the stop, and never less than a pip. That
+  // distance is measured where the stop triggers -- a BUY limit's bid sits a
+  // spread below its price -- so the spread is added on top; without it the
+  // broker refuses the last levels as "bad stops" (the EA re-checks this).
   final stopsLevel = (s.stopsLevelPoints ?? 0) * s.point;
-  final gap = math.max(stopsLevel, s.pipSize);
+  final gap = math.max(stopsLevel, s.pipSize) + (input.ask - input.bid);
   final towardSl = isBuy ? -1.0 : 1.0;
   final lastLevel = _roundToTick(input.slPrice - towardSl * gap, s.tickSize, s.digits);
   final rangeTicks = ((entry - lastLevel) * -towardSl / s.tickSize).round();

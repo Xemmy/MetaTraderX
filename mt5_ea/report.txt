@@ -232,7 +232,7 @@ RescueHedge.mqh:1969 ERROR BridgeEA: RESCUE_HEDGE refused for #%I64u - %s
 RescueHedge.mqh:1925 WARN BridgeEA: rescue %s - the host #%I64u was closed outside this EA; flattening the hedge immediately
 RescueHedge.mqh:1867 INFO BridgeEA: rescue %s - banked %.2f from the hedge (total banked %.2f of which %.2f is cost, net now %
 RescueHedge.mqh:1862 INFO BridgeEA: rescue %s - %.0f%% of the %.2f banked (%.2f) goes to retiring host volume; buffer now %.2f
-RescueHedge.mqh:1815 ERROR BridgeEA: rescue %s - hedge #%I64u is open; the pair is frozen at %.2f
+RescueHedge.mqh:1817 INFO BridgeEA: rescue %s - hedge #%I64u is open; the pair is frozen at %.2f
 RescueHedge.mqh:1797 INFO BridgeEA: rescue %s - hedge #%I64u filled after the close began; closing it straight away
 RescueHedge.mqh:1738 INFO BridgeEA: rescue %s - adopted hedge #%I64u found on the terminal (fill confirmation was missed)
 RescueHedge.mqh:1696 ERROR BridgeEA: rescue %s - no fill confirmation after %dms (%d/%d failed submits)

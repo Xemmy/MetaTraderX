@@ -1814,7 +1814,7 @@ void HandleRescueDealTransaction(long magic, ulong dealTicket)
       // Keyed by rescueId, which ResolveOrderIdForMagic returns for this
       // magic band. RescueEvaluate's ratchet is the inner one.
       ArmTrailingForDeploy(g_rescues[ri].rescueId);
-      LogError(StringFormat("BridgeEA: rescue %s - hedge #%I64u is open; the pair is frozen at %.2f",
+      LogInfo(StringFormat("BridgeEA: rescue %s - hedge #%I64u is open; the pair is frozen at %.2f",
                   g_rescues[ri].rescueId, positionId, RescueNetPnl(ri)));
       SendRescueStatus();
       return;

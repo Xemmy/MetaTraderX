@@ -68,18 +68,19 @@ MaxLotLadderPlan _plan(MaxLotLadderInput input) {
 
 void main() {
   group('computeMaxLotLadder', () {
-    test('Half EURUSD at 1:1000 places every order the risk allows (86 x 0.01, as in the mockup)', () {
+    test('Half EURUSD at 1:1000 places every order the risk allows (83 x 0.01)', () {
       final p = _plan(_in(risk: MaxLotRisk.half, leverage: 1000));
-      expect(p.orderCount, 86);
+      expect(p.orderCount, 83);
       expect(p.limitedBy, MaxLotLimit.risk);
-      expect(p.lossAtSl, closeTo(98.90, 0.01));
+      expect(p.lossAtSl, closeTo(99.60, 0.01));
       expect(p.lotPerLevel, 0.01);
     });
 
-    test('first order is the market entry and the last sits one pip short of the stop', () {
+    test('first order is the market entry and the last sits a pip plus the spread short of the stop', () {
       final p = _plan(_in(risk: MaxLotRisk.half, leverage: 1000));
       expect(p.levels.first, 1.08520);
-      expect(p.levels.last, 1.08310);
+      // Stop 1.08300 + 1 pip + 1 pip spread: its bid at fill keeps a pip clear.
+      expect(p.levels.last, 1.08320);
       for (var i = 1; i < p.levels.length; i++) {
         expect(p.levels[i], lessThan(p.levels[i - 1]), reason: 'BUY levels must step down toward the stop');
       }
@@ -188,7 +189,7 @@ void main() {
     test('Sell ladders step up toward a stop above the market', () {
       final p = _plan(_in(side: OrderSide.sell, risk: MaxLotRisk.half, leverage: 1000));
       expect(p.levels.first, 1.08510);
-      expect(p.levels.last, 1.08730);
+      expect(p.levels.last, 1.08720);
       expect(p.levels[1], greaterThan(p.levels[0]));
     });
 
@@ -239,15 +240,17 @@ void main() {
         stopsLevelPoints: 30,
       );
       final p = _plan(_in(symbol: wide, risk: MaxLotRisk.half, leverage: 1000));
-      expect(p.levels.last, 1.08330);
+      // 30-point stops level + 10-point spread above the 1.08300 stop.
+      expect(p.levels.last, 1.08340);
     });
 
     test('gold Half at 1:1000 is set by risk and spends nearly all of the half', () {
-      // Gold's "pip" is one 0.01 tick, so the last order sits a cent above the
-      // stop (the mockup used a 30-cent gap and got 34 orders).
+      // Gold's "pip" is one 0.01 tick; with the 30-cent spread on top the last
+      // order sits 31 cents above the stop, so its bid at fill is still a cent
+      // clear (the 1-cent gap it used to have was refused as "bad stops").
       final p = _plan(_in(symbol: xauusd, risk: MaxLotRisk.half, leverage: 1000));
       expect(p.limitedBy, MaxLotLimit.risk);
-      expect(p.levels.last, 2395.01);
+      expect(p.levels.last, 2395.31);
       expect(p.lossAtSl, inInclusiveRange(95, 100));
     });
   });

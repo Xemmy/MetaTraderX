@@ -76,13 +76,16 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
   }
 
   /// The order cap the sizer may use: the trader's setting, the broker's
-  /// remaining pending-order allowance when the EA reports one, and 500.
+  /// remaining allowance when the EA reports one, and 500. Brokers commonly
+  /// count open positions and pending orders together against the limit
+  /// (10040 once it binds), so both are subtracted, as the EA checks.
   int _maxOrders(DashboardState state, int setting) {
     var cap = setting;
     final brokerLimit = state.accountInfo?.limitOrders;
     if (brokerLimit != null && brokerLimit > 0) {
       final pendingNow = state.basketStatus?.pendingOrders.length ?? 0;
-      final remaining = brokerLimit - pendingNow;
+      final positionsNow = state.basketStatus?.positions.length ?? 0;
+      final remaining = brokerLimit - pendingNow - positionsNow;
       if (remaining < cap) cap = remaining;
     }
     return cap.clamp(0, MaxLotPrefsRepository.maxAllowed);

@@ -68,6 +68,7 @@ struct MaxLotLadder
    int      lastFilled;
    int      lastPending;
    datetime placedAt;
+   uint     lastCancelMs;  // GetTickCount() of the last cancel sweep (0 = none)
 };
 
 MaxLotLadder g_maxLotLadders[];
@@ -277,6 +278,11 @@ void HandleDeployMaxLotLadder(const string &payloadJson)
 
    double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
    double stopsDist = (double)SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL) * point;
+   // A BUY's stop triggers on the bid and a SELL's on the ask, so the broker
+   // measures the stop distance from the far side of the spread, not from the
+   // order price. A level within a spread of the stop is refused as "bad
+   // stops" even with a zero stops level (Exness XAUUSDm, 10006).
+   double spread = tick.ask - tick.bid;
    double moneyPerPrice = LadderMoneyPerPricePerLot(symbol);
    if(moneyPerPrice <= 0)
    {
@@ -298,7 +304,8 @@ void HandleDeployMaxLotLadder(const string &payloadJson)
       bool market = (i == 0) || (isBuy ? level >= tick.ask : level <= tick.bid);
       double entry = market ? (isBuy ? tick.ask : tick.bid) : level;
       double dist = isBuy ? entry - slPrice : slPrice - entry;
-      if(dist <= 0 || dist < stopsDist)
+      double closeSideDist = dist - spread;
+      if(closeSideDist <= 0 || closeSideDist < stopsDist)
       {
          RejectLadder(ladderId, symbol, riskPercent,
                       StringFormat("level %d (%s) is inside the broker stop distance", i, DoubleToString(level, (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS))),
@@ -335,15 +342,15 @@ void HandleDeployMaxLotLadder(const string &payloadJson)
                    payloadJson);
       return;
    }
+   // Brokers commonly enforce ACCOUNT_LIMIT_ORDERS over open positions and
+   // pending orders together (10040 LIMIT_POSITIONS once it binds), and every
+   // level -- market or limit -- ends up as a position, so count them all.
    int limitOrders = (int)AccountInfoInteger(ACCOUNT_LIMIT_ORDERS);
-   int limitsWanted = 0;
-   for(int i = 0; i < n; i++)
-      if(!atMarket[i])
-         limitsWanted++;
-   if(limitOrders > 0 && OrdersTotal() + limitsWanted > limitOrders)
+   int liveNow = PositionsTotal() + OrdersTotal();
+   if(limitOrders > 0 && liveNow + n > limitOrders)
    {
       RejectLadder(ladderId, symbol, riskPercent,
-                   StringFormat("%d limit orders would exceed the broker cap of %d pending orders", limitsWanted, limitOrders),
+                   StringFormat("%d orders would exceed the broker cap of %d open positions + pending orders (%d live)", n, limitOrders, liveNow),
                    payloadJson);
       return;
    }
@@ -371,6 +378,7 @@ void HandleDeployMaxLotLadder(const string &payloadJson)
    g_maxLotLadders[li].lastFilled  = 0;
    g_maxLotLadders[li].lastPending = 0;
    g_maxLotLadders[li].placedAt    = TimeCurrent();
+   g_maxLotLadders[li].lastCancelMs = 0;
    GlobalVariableSet(LadderRiskVar(slot), (double)riskPercent);
 
    if(riskPercent == 100)
@@ -448,6 +456,7 @@ void BeginLadderClose(int li, string why)
       return;
    g_maxLotLadders[li].closing = true;
    int cancelled = CancelLadderPendings(g_maxLotLadders[li].slot);
+   g_maxLotLadders[li].lastCancelMs = GetTickCount();
    LogInfo(StringFormat("BridgeEA: MaxLot ladder %s closing (%s): cancelling %d remaining limit order(s)",
                g_maxLotLadders[li].ladderId, why, cancelled));
 }
@@ -463,6 +472,13 @@ int CancelLadderPendings(int slot)
       long magic = OrderGetInteger(ORDER_MAGIC);
       if(!IsMaxLotLadderMagic(magic) || ParseLadderSlot(magic) != slot)
          continue;
+      // Only a working order can be removed. One that is filling (the price
+      // ran through it on the way to the stop), already has a remove in
+      // flight, or is not yet accepted is refused locally with 4756; the
+      // timer retry catches it if it is still there once it settles.
+      ENUM_ORDER_STATE state = (ENUM_ORDER_STATE)OrderGetInteger(ORDER_STATE);
+      if(state != ORDER_STATE_PLACED && state != ORDER_STATE_PARTIAL)
+         continue;
       MqlTradeRequest req;
       MqlTradeResult  res;
       ZeroMemory(req);
@@ -472,7 +488,8 @@ int CancelLadderPendings(int slot)
       if(OrderSendAsync(req, res))
          sent++;
       else
-         LogError(StringFormat("BridgeEA: MaxLot cancel of order %I64u failed, err=%d", ticket, GetLastError()));
+         LogError(StringFormat("BridgeEA: MaxLot cancel of order %I64u failed, err=%d retcode=%d comment=%s",
+                               ticket, GetLastError(), res.retcode, res.comment));
    }
    return sent;
 }
@@ -508,7 +525,15 @@ void MaxLotLadderUpdate()
       if(g_maxLotLadders[li].closing)
       {
          if(pending > 0)
-            CancelLadderPendings(g_maxLotLadders[li].slot); // a cancel can be refused; retry until none remain
+         {
+            // A cancel can be refused; retry until none remain, but give the
+            // removes already sent a second to land before sending more.
+            if(GetTickCount() - g_maxLotLadders[li].lastCancelMs >= 1000)
+            {
+               CancelLadderPendings(g_maxLotLadders[li].slot);
+               g_maxLotLadders[li].lastCancelMs = GetTickCount();
+            }
+         }
          else
             FinishLadder(li);
          continue;
@@ -599,6 +624,7 @@ void MaxLotLadderRestore()
       g_maxLotLadders[li].lastFilled  = filled;
       g_maxLotLadders[li].lastPending = pending;
       g_maxLotLadders[li].placedAt    = TimeCurrent();
+      g_maxLotLadders[li].lastCancelMs = 0;
       LogWarn(StringFormat("BridgeEA: MaxLot ladder restored in slot %d: %s, %d open, %d pending, %d%% risk%s",
                   slot, symbol, filled, pending, risk, risk == 100 ? " (kill-switch paused)" : ""));
    }
