@@ -116,7 +116,12 @@ if (-not $Ex5Path) {
     }
 }
 if (-not $Ex5Path -or -not (Test-Path $Ex5Path)) {
-    throw "Could not find a compiled BridgeEA.ex5 anywhere. Compile it first (MetaEditor F7 on BridgeEA.mq5, or install-ea.ps1 -MetaEditorPath), or pass -Ex5Path explicitly."
+    throw "Could not find a compiled BridgeEA.ex5 anywhere. Compile it first (compile-ea.ps1, MetaEditor F7 on BridgeEA.mq5, or install-ea.ps1 -MetaEditorPath), or pass -Ex5Path explicitly."
+}
+$ex5Time = (Get-Item $Ex5Path).LastWriteTime
+$newestSource = @(Get-Item $sourceFile) + @($includeFiles | Get-Item) | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if ($newestSource.LastWriteTime -gt $ex5Time) {
+    Write-Warn "$Ex5Path (built $ex5Time) is OLDER than $($newestSource.Name) (changed $($newestSource.LastWriteTime)) -- you may be deploying a stale build. Run compile-ea.ps1 (or Deploy-All.bat, which compiles for you) first."
 }
 
 Write-Step "Copying BridgeEA.ex5 and sources to every terminal"

@@ -1,0 +1,3 @@
+# MetaEditor build outputs (mt5_ea/scripts/compile-ea.ps1)
+mt5_ea/*.ex5
+mt5_ea/*.compile.log

@@ -46,8 +46,10 @@ if a terminal has BridgeEA attached to a live chart, Windows may refuse to overw
 there (a sharing-violation warning); that one terminal is skipped rather than killed, and picks up
 the new build once you remove/re-attach the EA or restart that terminal yourself. See
 `scripts/deploy-ea.ps1 -?` for all parameters, and the root-level
-[`scripts/deploy-all.ps1`](../scripts/deploy-all.ps1) / **`scripts\Deploy-All.bat`** to run steps 1
-and 2 (update `vps_bridge`, then this) back to back in one click.
+[`scripts/deploy-all.ps1`](../scripts/deploy-all.ps1) / **`scripts\Deploy-All.bat`** to do everything
+in one click: pull the latest repo, compile `BridgeEA.ex5` (via `scripts/compile-ea.ps1`, which finds
+`metaeditor64.exe` on its own and aborts on any compile error), update + restart `vps_bridge`, then
+run this with the freshly compiled `.ex5`.
 
 ### Running headless with a config preset preloaded
 

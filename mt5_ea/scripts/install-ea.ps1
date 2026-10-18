@@ -126,8 +126,12 @@ if ($MetaEditorPath) {
         Write-Warn "MetaEditorPath '$MetaEditorPath' does not exist -- skipping compile. Compile manually in MetaEditor (F7)."
     } else {
         Write-Step "Compiling with MetaEditor"
-        & $MetaEditorPath /compile:"$destFile" /log
-        Start-Sleep -Seconds 2
+        # Remove any previous build first so an .ex5 existing afterwards means
+        # this compile produced it, and wait for MetaEditor to exit -- it's a
+        # GUI exe, so a bare & call returns before the compile finishes.
+        $compiled = [System.IO.Path]::ChangeExtension($destFile, "ex5")
+        if (Test-Path $compiled) { Remove-Item -Path $compiled -Force }
+        Start-Process -FilePath $MetaEditorPath -ArgumentList @("/compile:`"$destFile`"", "/log") -Wait -WindowStyle Hidden
 
         $logFile = [System.IO.Path]::ChangeExtension($destFile, "log")
         if (Test-Path $logFile) {
@@ -136,7 +140,6 @@ if ($MetaEditorPath) {
             Write-Host "----------------------"
         }
 
-        $compiled = [System.IO.Path]::ChangeExtension($destFile, "ex5")
         if (Test-Path $compiled) {
             Write-Host "Compiled successfully: $compiled"
         } else {
