@@ -12,6 +12,8 @@ export type MessageType =
   | "DEPLOY_MAX_LOT_LADDER"
   | "STOP_STRATEGY_DEPLOY"
   | "CANCEL_PENDINGS"
+  | "CANCEL_PENDING_ORDER"
+  | "MODIFY_PENDING_ORDER"
   | "CLOSE_ALL"
   | "NUKE_ALL"
   | "REVERSE_ALL"
@@ -137,6 +139,13 @@ export interface AccountInfoPayload {
    * "Max ladder orders" setting applies.
    */
   limitOrders?: number;
+  /**
+   * ACCOUNT_TRADE_MODE: whether this is a demo, contest or real-money account.
+   * Drives the app's DEMO/LIVE badge so the trader always knows which kind of
+   * account a command is about to hit. Absent on EA builds older than 4.23 --
+   * the app shows the mode as unknown rather than guessing either way.
+   */
+  tradeMode?: "DEMO" | "CONTEST" | "REAL";
 }
 
 /**
@@ -609,7 +618,12 @@ export interface PendingOrderPayload {
   ticket: number;
   /** The owning deploy's id (ResolveOrderIdForMagic), empty when the magic maps to no known deploy. */
   orderId: string;
-  /** Display label for the leg, e.g. "Grid-L3" -- same vocabulary as BasketStatus positions' `tranche`. */
+  /**
+   * Display label for the leg, e.g. "Grid-L3" -- same vocabulary as BasketStatus positions' `tranche`.
+   * Since EA 4.23 the list follows the Basket Command Scope, so an order this EA didn't place can
+   * appear too: "Manual" for one placed by hand (magic 0), "Foreign" for another EA's, both with an
+   * empty `orderId`.
+   */
   tranche: string;
   symbol: string;
   type: "BUY_LIMIT" | "SELL_LIMIT" | "BUY_STOP" | "SELL_STOP" | "BUY_STOP_LIMIT" | "SELL_STOP_LIMIT";
@@ -625,6 +639,20 @@ export interface PendingOrderPayload {
   typeTime: "GTC" | "DAY" | "SPECIFIED" | "SPECIFIED_DAY";
   /** Epoch seconds, 0 = no expiration (the GTC case). */
   expiry: number;
+}
+
+/** CANCEL_PENDING_ORDER -- see cancelPendingOrder.schema.ts. */
+export interface CancelPendingOrderPayload {
+  ticket: number;
+}
+
+/** MODIFY_PENDING_ORDER -- see modifyPendingOrder.schema.ts. Omitted fields are left unchanged; sl/tp 0 removes, expiresInMinutes 0 = GTC. */
+export interface ModifyPendingOrderPayload {
+  ticket: number;
+  price?: number;
+  sl?: number;
+  tp?: number;
+  expiresInMinutes?: number;
 }
 
 /**
@@ -821,7 +849,41 @@ export interface BasketStatusPayload {
    * absent on older EA builds. Display only: no bridge guard reads it.
    */
   manualTpGroups?: ManualTpGroupStatus[];
+  /**
+   * Close on Reversal's live view of each symbol + side group it watches --
+   * see [ReversalGroupStatus]. Present only while the guard is enabled;
+   * absent on older EA builds. Display only: no bridge guard reads it.
+   */
+  reversalGroups?: ReversalGroupStatus[];
   timestamp: number;
+}
+
+/**
+ * One symbol + side group under Close on Reversal (mt5_ea/ReversalGuard.mqh):
+ * every position on the symbol + side inside the Basket Command Scope, minus
+ * rescue and kill-switch hedge legs.
+ */
+export interface ReversalGroupStatus {
+  symbol: string;
+  side: "BUY" | "SELL";
+  count: number;
+  volume: number;
+  /** Group P&L in account currency, net of swap and an estimated round-trip commission. */
+  netMoney: number;
+  /** Whether the group has reached the arming profit since it opened. */
+  armed: boolean;
+  /** Highest `netMoney` seen since arming; 0 while not armed. */
+  peakMoney: number;
+  /** The giveback close level: max(peak * (1 - givebackPercent/100), lockMoney). 0 while not armed. */
+  closeAtMoney: number;
+  /**
+   *   WATCHING     not in enough profit to arm yet.
+   *   ARMED        armed and above the close level; a reversal candle can still close it.
+   *   CLOSING      a close was just submitted.
+   *   BELOW_FLOOR  armed but net is at/below the floor (or a loss) -- the guard
+   *                stands aside and leaves the trade to its own stop.
+   */
+  state: "WATCHING" | "ARMED" | "CLOSING" | "BELOW_FLOOR";
 }
 
 /**
@@ -1981,6 +2043,16 @@ export interface EaConfigPayload {
     bounds: Record<string, EaConfigBound>;
   };
   /**
+   * Close on Reversal (mt5_ea/ReversalGuard.mqh), same shape and the same
+   * "absent = this EA can't do it yet" reading as `manualTpGuard`.
+   */
+  reversalGuard?: {
+    effective: EaReversalGuardConfigValues;
+    seed: EaReversalGuardConfigValues;
+    settable: string[];
+    bounds: Record<string, EaConfigBound>;
+  };
+  /**
    * Virtual SL/TP (see [VirtualSlTpConfigValues]), same effective/seed shape
    * and the same "absent = this EA can't do it yet" reading as
    * `manualTpGuard`. Never carries bounds: the only field is a switch.
@@ -2083,9 +2155,21 @@ export interface SetEaConfigPayload {
     money?: number;
     virtual?: boolean;
   };
+  reversalGuard?: Partial<EaReversalGuardConfigValues>;
   virtualSlTp?: {
     enabled?: boolean;
   };
+}
+
+/** Close on Reversal's settings -- see setEaConfig.schema.ts's `reversalGuard`. */
+export interface EaReversalGuardConfigValues {
+  enabled: boolean;
+  armMoney: number;
+  givebackPercent: number;
+  lockMoney: number;
+  candleSignal: boolean;
+  timeframe: "M1" | "M5" | "M15";
+  minBodyPoints: number;
 }
 
 export interface SetTimeExitRulePayload {

@@ -1408,6 +1408,284 @@ void HandleCancelPendings(const string &payloadJson)
    LogInfo(StringFormat("BridgeEA: CANCEL_PENDINGS - cancelling %d pending order(s)", n));
 }
 
+//+------------------------------------------------------------------+
+//| Single-order pending management (CANCEL_PENDING_ORDER /            |
+//| MODIFY_PENDING_ORDER) -- the app's per-row cancel/edit, as opposed |
+//| to CANCEL_PENDINGS' all-or-nothing sweep.                          |
+//|                                                                    |
+//| Ownership is IsCommandableMagic, same as CancelAllPendingOrders:   |
+//| an order the app can see in BASKET_STATUS.pendingOrders is exactly |
+//| an order these two commands may touch.                             |
+//|                                                                    |
+//| Strategy X grid legs (IsGridMagic) only accept SL/TP edits. Their  |
+//| level, price and existence are owned by the grid's own state       |
+//| (g_gridLevels, Zone Exhaustion re-arm, MODIFY_GRID's legPrices/    |
+//| legVolumes), so cancelling or moving one leg from outside would    |
+//| leave that state describing a ladder that no longer exists -- and |
+//| a re-arm would quietly re-place a leg the trader just cancelled.   |
+//| Those edits go through MODIFY_GRID / STOP_STRATEGY_DEPLOY instead. |
+//+------------------------------------------------------------------+
+
+// Selects [ticket] and checks it is a resting order this EA may command.
+// Logs why when it is not.
+bool SelectCommandablePendingOrder(ulong ticket, string cmd)
+{
+   if(ticket == 0)
+   {
+      LogError("BridgeEA: " + cmd + " missing/invalid ticket");
+      return false;
+   }
+   if(!OrderSelect(ticket))
+   {
+      LogWarn(StringFormat("BridgeEA: %s - order #%I64u not found (already filled or cancelled?), err=%d",
+                           cmd, ticket, GetLastError()));
+      return false;
+   }
+   long magic = (long)OrderGetInteger(ORDER_MAGIC);
+   if(!IsCommandableMagic(magic))
+   {
+      LogWarn(StringFormat("BridgeEA: %s refused for #%I64u - magic %I64d is outside the Basket Command Scope (%s)",
+                           cmd, ticket, magic, BasketScopeName()));
+      return false;
+   }
+   if(StringLen(PendingOrderTypeName((ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE))) == 0)
+   {
+      LogWarn(StringFormat("BridgeEA: %s refused for #%I64u - not a resting pending order", cmd, ticket));
+      return false;
+   }
+   return true;
+}
+
+// Inside SYMBOL_TRADE_FREEZE_LEVEL of the market an order can be neither
+// modified nor deleted -- say so instead of sending a request the server
+// will reject. The order must already be selected.
+bool PendingOrderIsFrozen(ulong ticket, string cmd)
+{
+   string symbol = OrderGetString(ORDER_SYMBOL);
+   long   freeze = SymbolInfoInteger(symbol, SYMBOL_TRADE_FREEZE_LEVEL);
+   double point  = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   if(freeze <= 0 || point <= 0)
+      return false;
+   ENUM_ORDER_TYPE type = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+   // A buy-side order fills against the ask, a sell-side one against the bid.
+   double market = IsBuyOrderType(type) ? SymbolInfoDouble(symbol, SYMBOL_ASK) : SymbolInfoDouble(symbol, SYMBOL_BID);
+   if(market > 0 && MathAbs(market - OrderGetDouble(ORDER_PRICE_OPEN)) < freeze * point)
+   {
+      LogWarn(StringFormat("BridgeEA: %s refused for #%I64u - entry is inside the broker's %d-point freeze level",
+                           cmd, ticket, (int)freeze));
+      return true;
+   }
+   return false;
+}
+
+void HandleCancelPendingOrder(const string &payloadJson)
+{
+   double ticketD = 0;
+   JsonExtractNumber(payloadJson, "ticket", ticketD);
+   ulong ticket = (ulong)ticketD;
+   if(!SelectCommandablePendingOrder(ticket, "CANCEL_PENDING_ORDER"))
+      return;
+   if(IsGridMagic((long)OrderGetInteger(ORDER_MAGIC)))
+   {
+      LogWarn(StringFormat("BridgeEA: CANCEL_PENDING_ORDER refused for #%I64u - it is a Strategy X grid leg; use Edit grid or stop the deploy instead",
+                           ticket));
+      return;
+   }
+   if(PendingOrderIsFrozen(ticket, "CANCEL_PENDING_ORDER"))
+      return;
+
+   MqlTradeRequest req;
+   MqlTradeResult  res;
+   ZeroMemory(req);
+   ZeroMemory(res);
+   req.action = TRADE_ACTION_REMOVE;
+   req.order  = ticket;
+   if(!OrderSendAsync(req, res))
+   {
+      LogError(StringFormat("BridgeEA: CANCEL_PENDING_ORDER submit failed for #%I64u, err=%d retcode=%d",
+                            ticket, GetLastError(), res.retcode));
+      return;
+   }
+   LogInfo(StringFormat("BridgeEA: CANCEL_PENDING_ORDER - cancelling #%I64u", ticket));
+}
+
+//+------------------------------------------------------------------+
+//| MODIFY_PENDING_ORDER: any of entry price, SL, TP and expiry.       |
+//|                                                                    |
+//| TRADE_ACTION_MODIFY is not a partial update (see                   |
+//| ModifyPendingOrderStops), so every field is read from the live     |
+//| order first and only the ones the payload names are replaced.      |
+//| sl/tp 0 removes that stop; expiresInMinutes 0 makes it GTC, any   |
+//| other value expires it that many minutes after TimeTradeServer(). |
+//|                                                                    |
+//| Validated here rather than left to the trade server, so a refusal  |
+//| names its reason in the log instead of a bare retcode:             |
+//|   - entry on the correct side of the market for the order type,    |
+//|     and at least SYMBOL_TRADE_STOPS_LEVEL away from it             |
+//|   - SL/TP on the correct side of the (new) entry, at least the     |
+//|     stops level away                                               |
+//|   - the expiry mode (GTC / specified) allowed by the symbol        |
+//+------------------------------------------------------------------+
+void HandleModifyPendingOrder(const string &payloadJson)
+{
+   string cmd = "MODIFY_PENDING_ORDER";
+   double ticketD = 0;
+   JsonExtractNumber(payloadJson, "ticket", ticketD);
+   ulong ticket = (ulong)ticketD;
+   if(!SelectCommandablePendingOrder(ticket, cmd))
+      return;
+
+   double newPrice = 0, newSL = 0, newTP = 0, newExpiryD = 0;
+   bool setPrice  = JsonExtractNumber(payloadJson, "price", newPrice);
+   bool setSL     = JsonExtractNumber(payloadJson, "sl", newSL);
+   bool setTP     = JsonExtractNumber(payloadJson, "tp", newTP);
+   bool setExpiry = JsonExtractNumber(payloadJson, "expiresInMinutes", newExpiryD);
+   if(!setPrice && !setSL && !setTP && !setExpiry)
+   {
+      LogError("BridgeEA: " + cmd + " names nothing to change: " + payloadJson);
+      return;
+   }
+
+   long magic = (long)OrderGetInteger(ORDER_MAGIC);
+   if(IsGridMagic(magic) && (setPrice || setExpiry))
+   {
+      LogWarn(StringFormat("BridgeEA: %s refused for #%I64u - a grid leg's entry and expiry belong to the grid; use Edit grid (SL/TP edits are allowed)",
+                           cmd, ticket));
+      return;
+   }
+   if(PendingOrderIsFrozen(ticket, cmd))
+      return;
+
+   string symbol = OrderGetString(ORDER_SYMBOL);
+   int    digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   double point  = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   ENUM_ORDER_TYPE type = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+   bool isBuy = IsBuyOrderType(type);
+
+   double curPrice = OrderGetDouble(ORDER_PRICE_OPEN);
+   double price    = setPrice ? NormalizePrice(symbol, newPrice) : curPrice;
+   double sl       = setSL ? (newSL > 0 ? NormalizePrice(symbol, newSL) : 0) : OrderGetDouble(ORDER_SL);
+   double tp       = setTP ? (newTP > 0 ? NormalizePrice(symbol, newTP) : 0) : OrderGetDouble(ORDER_TP);
+   ENUM_ORDER_TYPE_TIME typeTime = (ENUM_ORDER_TYPE_TIME)OrderGetInteger(ORDER_TYPE_TIME);
+   datetime expiry = (datetime)OrderGetInteger(ORDER_TIME_EXPIRATION);
+
+   if(setPrice && (type == ORDER_TYPE_BUY_STOP_LIMIT || type == ORDER_TYPE_SELL_STOP_LIMIT))
+   {
+      // Moving a stop-limit's trigger without its limit price (or vice versa)
+      // could invert the pair; the app never offers it, so refuse rather than guess.
+      LogWarn(StringFormat("BridgeEA: %s refused for #%I64u - entry changes on stop-limit orders are not supported", cmd, ticket));
+      return;
+   }
+   if(price <= 0)
+   {
+      LogError(StringFormat("BridgeEA: %s refused for #%I64u - invalid entry price", cmd, ticket));
+      return;
+   }
+
+   long   stopsLevel = SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL);
+   double minDist    = (stopsLevel > 0 && point > 0) ? stopsLevel * point : 0;
+
+   if(setPrice)
+   {
+      double ask = SymbolInfoDouble(symbol, SYMBOL_ASK);
+      double bid = SymbolInfoDouble(symbol, SYMBOL_BID);
+      if(ask <= 0 || bid <= 0)
+      {
+         LogWarn(StringFormat("BridgeEA: %s refused for #%I64u - no quote for %s", cmd, ticket, symbol));
+         return;
+      }
+      bool sideOk = true;
+      double ref  = isBuy ? ask : bid;
+      switch(type)
+      {
+         case ORDER_TYPE_BUY_LIMIT:  sideOk = price < ask; break;
+         case ORDER_TYPE_SELL_LIMIT: sideOk = price > bid; break;
+         case ORDER_TYPE_BUY_STOP:   sideOk = price > ask; break;
+         case ORDER_TYPE_SELL_STOP:  sideOk = price < bid; break;
+         default: break;
+      }
+      if(!sideOk)
+      {
+         LogWarn(StringFormat("BridgeEA: %s refused for #%I64u - entry %s is on the wrong side of the market (%s) for a %s",
+                              cmd, ticket, DoubleToString(price, digits), DoubleToString(ref, digits), PendingOrderTypeName(type)));
+         return;
+      }
+      if(minDist > 0 && MathAbs(price - ref) < minDist)
+      {
+         LogWarn(StringFormat("BridgeEA: %s refused for #%I64u - entry %s is inside the broker's %d-point stops level of the market",
+                              cmd, ticket, DoubleToString(price, digits), (int)stopsLevel));
+         return;
+      }
+   }
+
+   // Stops are checked against the entry the order will have AFTER this
+   // modify -- moving the entry can put an unchanged SL on the wrong side.
+   if(sl > 0 && ((isBuy && sl >= price) || (!isBuy && sl <= price) || (minDist > 0 && MathAbs(price - sl) < minDist)))
+   {
+      LogWarn(StringFormat("BridgeEA: %s refused for #%I64u - SL %s is invalid for entry %s (wrong side or inside the %d-point stops level)",
+                           cmd, ticket, DoubleToString(sl, digits), DoubleToString(price, digits), (int)stopsLevel));
+      return;
+   }
+   if(tp > 0 && ((isBuy && tp <= price) || (!isBuy && tp >= price) || (minDist > 0 && MathAbs(tp - price) < minDist)))
+   {
+      LogWarn(StringFormat("BridgeEA: %s refused for #%I64u - TP %s is invalid for entry %s (wrong side or inside the %d-point stops level)",
+                           cmd, ticket, DoubleToString(tp, digits), DoubleToString(price, digits), (int)stopsLevel));
+      return;
+   }
+
+   if(setExpiry)
+   {
+      long minutes = (long)newExpiryD;
+      int  allowed = (int)SymbolInfoInteger(symbol, SYMBOL_EXPIRATION_MODE);
+      if(minutes <= 0)
+      {
+         if((allowed & SYMBOL_EXPIRATION_GTC) == 0)
+         {
+            LogWarn(StringFormat("BridgeEA: %s refused for #%I64u - %s does not allow good-till-cancelled orders", cmd, ticket, symbol));
+            return;
+         }
+         typeTime = ORDER_TIME_GTC;
+         expiry   = 0;
+      }
+      else
+      {
+         if((allowed & SYMBOL_EXPIRATION_SPECIFIED) == 0)
+         {
+            LogWarn(StringFormat("BridgeEA: %s refused for #%I64u - %s does not allow a specified expiry", cmd, ticket, symbol));
+            return;
+         }
+         // Relative to the broker's own clock: the phone doesn't know the
+         // server's timezone, which is why the wire carries minutes.
+         typeTime = ORDER_TIME_SPECIFIED;
+         expiry   = TimeTradeServer() + (datetime)(minutes * 60);
+      }
+   }
+
+   MqlTradeRequest req;
+   MqlTradeResult  res;
+   ZeroMemory(req);
+   ZeroMemory(res);
+   req.action     = TRADE_ACTION_MODIFY;
+   req.order      = ticket;
+   req.symbol     = symbol;
+   req.price      = price;
+   req.stoplimit  = OrderGetDouble(ORDER_PRICE_STOPLIMIT); // re-sent: MODIFY wipes what it isn't given
+   req.sl         = sl;
+   req.tp         = tp;
+   req.type_time  = typeTime;
+   req.expiration = expiry;
+
+   if(!OrderSendAsync(req, res))
+   {
+      LogError(StringFormat("BridgeEA: %s submit failed for #%I64u, err=%d retcode=%d",
+                            cmd, ticket, GetLastError(), res.retcode));
+      return;
+   }
+   LogInfo(StringFormat("BridgeEA: %s - #%I64u entry %s sl %s tp %s expiry %I64d",
+                        cmd, ticket, DoubleToString(price, digits), DoubleToString(sl, digits),
+                        DoubleToString(tp, digits), (long)expiry));
+}
+
 void HandleCloseAll(const string &payloadJson)
 {
    int n = CloseAllPositions();

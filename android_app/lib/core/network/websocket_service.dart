@@ -203,6 +203,18 @@ class WebSocketService {
   bool sendCancelPendings({String? accountId}) =>
       _sendSigned('CANCEL_PENDINGS', const <String, Object?>{}, accountId: accountId);
 
+  /// Signs and sends a CANCEL_PENDING_ORDER envelope: one resting order by
+  /// ticket. Never broadcast -- a ticket belongs to one terminal.
+  bool sendCancelPendingOrder(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('CANCEL_PENDING_ORDER', payloadJson, accountId: accountId);
+  }
+
+  /// Signs and sends a MODIFY_PENDING_ORDER envelope: any of one resting
+  /// order's entry/SL/TP/expiry. Never broadcast, same as above.
+  bool sendModifyPendingOrder(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('MODIFY_PENDING_ORDER', payloadJson, accountId: accountId);
+  }
+
   /// Signs and sends a CLOSE_ALL envelope (no fields).
   bool sendCloseAll({String? accountId}) => _sendSigned('CLOSE_ALL', const <String, Object?>{}, accountId: accountId);
 

@@ -568,3 +568,37 @@ describe("SET_EA_CONFIG globalBreakevenTrail", () => {
     ).toBe(true);
   });
 });
+
+const reversalGuardOk = (reversalGuard: Record<string, unknown>) =>
+  validatePayloadForType("SET_EA_CONFIG", { reversalGuard }).valid;
+
+describe("SET_EA_CONFIG reversalGuard", () => {
+  it("accepts any single field on its own", () => {
+    expect(reversalGuardOk({ enabled: true })).toBe(true);
+    expect(reversalGuardOk({ armMoney: 25 })).toBe(true);
+    expect(reversalGuardOk({ givebackPercent: 40 })).toBe(true);
+    expect(reversalGuardOk({ lockMoney: 0 })).toBe(true);
+    expect(reversalGuardOk({ candleSignal: false })).toBe(true);
+    expect(reversalGuardOk({ timeframe: "M5" })).toBe(true);
+    expect(reversalGuardOk({ minBodyPoints: 30 })).toBe(true);
+  });
+
+  it("is a group of its own -- satisfies the at-least-one-group rule", () => {
+    expect(validatePayloadForType("SET_EA_CONFIG", { reversalGuard: { enabled: false } }).valid).toBe(true);
+  });
+
+  it("rejects an empty group, unknown fields and out-of-range values", () => {
+    expect(reversalGuardOk({})).toBe(false);
+    expect(reversalGuardOk({ peakMoney: 10 })).toBe(false);
+    expect(reversalGuardOk({ armMoney: 0 })).toBe(false);
+    expect(reversalGuardOk({ givebackPercent: 2 })).toBe(false);
+    expect(reversalGuardOk({ givebackPercent: 100 })).toBe(false);
+    expect(reversalGuardOk({ lockMoney: -1 })).toBe(false);
+    expect(reversalGuardOk({ minBodyPoints: -5 })).toBe(false);
+  });
+
+  it("only offers small timeframes -- the point is to react close to the turn", () => {
+    expect(reversalGuardOk({ timeframe: "M15" })).toBe(true);
+    expect(reversalGuardOk({ timeframe: "H1" })).toBe(false);
+  });
+});

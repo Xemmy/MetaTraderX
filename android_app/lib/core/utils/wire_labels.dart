@@ -30,6 +30,8 @@ const Map<String, String> _ackLabels = {
   'DEPLOY_STRATEGY_S_SWING': 'Swing strategy deployed',
   'STOP_STRATEGY_DEPLOY': 'Strategy stop sent',
   'CANCEL_PENDINGS': 'Pending orders cancelled',
+  'CANCEL_PENDING_ORDER': 'Pending order cancelled',
+  'MODIFY_PENDING_ORDER': 'Pending order updated',
   'CLOSE_ALL': 'All positions closed',
   'NUKE_ALL': 'Closed everything',
   'REVERSE_ALL': 'All positions reversed',

@@ -24,6 +24,7 @@ class AccountInfoPayload {
     this.marginSoStopOut,
     this.marginSoMode,
     this.limitOrders,
+    this.tradeMode,
   });
 
   factory AccountInfoPayload.fromJson(Map<String, dynamic> json) {
@@ -47,6 +48,7 @@ class AccountInfoPayload {
       marginSoStopOut: (json['marginSoStopOut'] as num?)?.toDouble(),
       marginSoMode: json['marginSoMode'] as String?,
       limitOrders: json['limitOrders'] as int?,
+      tradeMode: json['tradeMode'] as String?,
     );
   }
 
@@ -85,6 +87,18 @@ class AccountInfoPayload {
   /// ACCOUNT_LIMIT_ORDERS: the broker's cap on pending orders, 0 meaning no
   /// limit. Null when unknown (older EA build).
   final int? limitOrders;
+
+  /// ACCOUNT_TRADE_MODE: `DEMO`, `CONTEST` or `REAL`. Null against an EA
+  /// build older than 4.23, which the badge shows as unknown.
+  final String? tradeMode;
+
+  /// True for a demo or contest account (no real money at stake), false for
+  /// a real one, null when the EA didn't say.
+  bool? get isDemo => switch (tradeMode) {
+        'DEMO' || 'CONTEST' => true,
+        'REAL' => false,
+        _ => null,
+      };
 
   /// Whether the Rescue Hedge control may be offered at all.
   ///
@@ -128,5 +142,6 @@ class AccountInfoPayload {
         if (marginSoStopOut != null) 'marginSoStopOut': marginSoStopOut,
         if (marginSoMode != null) 'marginSoMode': marginSoMode,
         if (limitOrders != null) 'limitOrders': limitOrders,
+        if (tradeMode != null) 'tradeMode': tradeMode,
       };
 }

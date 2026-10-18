@@ -116,6 +116,36 @@ void main() {
     expect(payload.pendingTruncated, isTrue);
   });
 
+  test('labels hand-placed and other-EA orders (EA 4.23 Basket Command Scope)', () {
+    final manual = BasketStatusPayload.fromJson(
+      basket(pendingOrders: [order(tranche: 'Manual', orderId: '', gridId: null, level: null)]),
+    ).pendingOrders.single;
+    final foreign = BasketStatusPayload.fromJson(
+      basket(pendingOrders: [order(tranche: 'Foreign', orderId: '', gridId: null, level: null)]),
+    ).pendingOrders.single;
+    expect(manual.isManual, isTrue);
+    expect(manual.isForeign, isFalse);
+    expect(foreign.isForeign, isTrue);
+    expect(manual.canCancelOrMove, isTrue);
+  });
+
+  test('a grid leg cannot be cancelled or moved per-order', () {
+    final leg = BasketStatusPayload.fromJson(basket(pendingOrders: [order()])).pendingOrders.single;
+    expect(leg.canCancelOrMove, isFalse);
+  });
+
+  test('parses typeTime/expiry, tolerating an EA that omits them', () {
+    final parsed = BasketStatusPayload.fromJson(basket(pendingOrders: [order()])).pendingOrders.single;
+    expect(parsed.typeTime, 'GTC');
+    expect(parsed.expiry, 0);
+    final bare = Map<String, dynamic>.from(order())
+      ..remove('typeTime')
+      ..remove('expiry');
+    final old = BasketStatusPayload.fromJson(basket(pendingOrders: [bare])).pendingOrders.single;
+    expect(old.typeTime, isNull);
+    expect(old.expiry, isNull);
+  });
+
   test('PendingOrderType.label renders the wire value readably', () {
     expect(PendingOrderType.buyLimit.label, 'BUY LIMIT');
     expect(PendingOrderType.sellStopLimit.label, 'SELL STOP LIMIT');

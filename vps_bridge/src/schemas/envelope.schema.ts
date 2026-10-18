@@ -21,6 +21,8 @@ export const envelopeSchema = {
         "DEPLOY_STRATEGY_S_SWING",
         "STOP_STRATEGY_DEPLOY",
         "CANCEL_PENDINGS",
+        "CANCEL_PENDING_ORDER",
+        "MODIFY_PENDING_ORDER",
         "CLOSE_ALL",
         "NUKE_ALL",
         "REVERSE_ALL",

@@ -16,7 +16,7 @@
 /// them -- which can only ever refuse a further hedge, never close one.
 library;
 
-import 'ea_config.dart' show ManualTpMode;
+import 'ea_config.dart' show ManualTpMode, ReversalTimeframe;
 import 'set_global_breakeven_trail.dart' show BreakevenTrailCoverage;
 
 class SetEaConfigPayload {
@@ -53,6 +53,13 @@ class SetEaConfigPayload {
     this.manualTpGuardPips,
     this.manualTpGuardMoney,
     this.manualTpGuardVirtual,
+    this.reversalGuardEnabled,
+    this.reversalGuardArmMoney,
+    this.reversalGuardGivebackPercent,
+    this.reversalGuardLockMoney,
+    this.reversalGuardCandleSignal,
+    this.reversalGuardTimeframe,
+    this.reversalGuardMinBodyPoints,
     this.virtualSlTpEnabled,
   });
 
@@ -162,6 +169,17 @@ class SetEaConfigPayload {
   /// even with the Virtual SL/TP master switch off (`manualTpGuard.virtual`).
   final bool? manualTpGuardVirtual;
 
+  /// Close on Reversal (`reversalGuard`, mt5_ea/ReversalGuard.mqh) -- see
+  /// [EaReversalGuardConfigValues] for what each field means. Enabling only
+  /// starts watching; nothing closes until a group arms and then reverses.
+  final bool? reversalGuardEnabled;
+  final double? reversalGuardArmMoney;
+  final double? reversalGuardGivebackPercent;
+  final double? reversalGuardLockMoney;
+  final bool? reversalGuardCandleSignal;
+  final ReversalTimeframe? reversalGuardTimeframe;
+  final double? reversalGuardMinBodyPoints;
+
   /// Virtual SL/TP master switch (`virtualSlTp.enabled`): whether NEW
   /// positions get their SL/TP held inside the EA instead of at the broker.
   /// Levels already held stay enforced either way -- turning it off never
@@ -171,7 +189,7 @@ class SetEaConfigPayload {
   /// Whether this carries any change at all. The schema sets
   /// `minProperties: 1` on each of the `rescue`, `killSwitch`,
   /// `gridBreakeven`, `basketScope`, `globalBreakeven`, `globalBreakevenTrail`,
-  /// `manualRiskGuard`, `manualTpGuard` and `virtualSlTp` objects, so an update with none
+  /// `manualRiskGuard`, `manualTpGuard`, `reversalGuard` and `virtualSlTp` objects, so an update with none
   /// populated is refused rather than treated as a no-op read.
   bool get isEmpty =>
       _rescue().isEmpty &&
@@ -182,6 +200,7 @@ class SetEaConfigPayload {
       _globalBreakevenTrail().isEmpty &&
       _manualRiskGuard().isEmpty &&
       _manualTpGuard().isEmpty &&
+      _reversalGuard().isEmpty &&
       _virtualSlTp().isEmpty;
 
   Map<String, Object?> _rescue() => {
@@ -241,6 +260,16 @@ class SetEaConfigPayload {
         if (manualTpGuardVirtual != null) 'virtual': manualTpGuardVirtual,
       };
 
+  Map<String, Object?> _reversalGuard() => {
+        if (reversalGuardEnabled != null) 'enabled': reversalGuardEnabled,
+        if (reversalGuardArmMoney != null) 'armMoney': reversalGuardArmMoney,
+        if (reversalGuardGivebackPercent != null) 'givebackPercent': reversalGuardGivebackPercent,
+        if (reversalGuardLockMoney != null) 'lockMoney': reversalGuardLockMoney,
+        if (reversalGuardCandleSignal != null) 'candleSignal': reversalGuardCandleSignal,
+        if (reversalGuardTimeframe != null) 'timeframe': reversalGuardTimeframe!.wireValue,
+        if (reversalGuardMinBodyPoints != null) 'minBodyPoints': reversalGuardMinBodyPoints,
+      };
+
   Map<String, Object?> _virtualSlTp() => {
         if (virtualSlTpEnabled != null) 'enabled': virtualSlTpEnabled,
       };
@@ -255,6 +284,7 @@ class SetEaConfigPayload {
         if (_globalBreakevenTrail().isNotEmpty) 'globalBreakevenTrail': _globalBreakevenTrail(),
         if (_manualRiskGuard().isNotEmpty) 'manualRiskGuard': _manualRiskGuard(),
         if (_manualTpGuard().isNotEmpty) 'manualTpGuard': _manualTpGuard(),
+        if (_reversalGuard().isNotEmpty) 'reversalGuard': _reversalGuard(),
         if (_virtualSlTp().isNotEmpty) 'virtualSlTp': _virtualSlTp(),
       };
 
@@ -286,6 +316,29 @@ class SetEaConfigPayload {
         globalBreakevenTrailStepPips: stepPips,
         globalBreakevenTrailDistancePips: distancePips,
         globalBreakevenTrailCoverage: coverage,
+      );
+
+  /// Builds a reversalGuard-only payload: the Close on Reversal card's own
+  /// draft, same reasoning as [manualTpGuard].
+  static SetEaConfigPayload reversalGuard({
+    String? requestId,
+    bool? enabled,
+    double? armMoney,
+    double? givebackPercent,
+    double? lockMoney,
+    bool? candleSignal,
+    ReversalTimeframe? timeframe,
+    double? minBodyPoints,
+  }) =>
+      SetEaConfigPayload(
+        requestId: requestId,
+        reversalGuardEnabled: enabled,
+        reversalGuardArmMoney: armMoney,
+        reversalGuardGivebackPercent: givebackPercent,
+        reversalGuardLockMoney: lockMoney,
+        reversalGuardCandleSignal: candleSignal,
+        reversalGuardTimeframe: timeframe,
+        reversalGuardMinBodyPoints: minBodyPoints,
       );
 
   /// Builds a manualTpGuard-only payload: its own Settings card, its own

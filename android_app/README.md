@@ -703,6 +703,8 @@ release key instead -- out of scope while distributing via GitHub Releases.
   | Reduce | `REDUCE_POSITION` | `widgets/unmanaged_position_card.dart` | yes |
   | Stop rescue | `RESCUE_HEDGE` | `widgets/rescue_panel.dart` | yes — asks *which* ending |
   | Stop Cycle | `STOP_PROFIT_CYCLE` | `widgets/unmanaged_position_card.dart` | yes |
+  | Cancel order (per pending order) | `CANCEL_PENDING_ORDER` | `widgets/position_group_card.dart` (via `sheets/pending_order_sheet.dart`) | yes — names ticket, type, lots, symbol, entry |
+  | Close on Reversal (enable) | `SET_EA_CONFIG` `reversalGuard` | `settings/widgets/reversal_guard_section.dart` | yes — states the arm/give-back/floor it will close at; the EA closes on its own afterwards |
 
   Two of those were unguarded until this audit. **PANIC** fired `NUKE_ALL` on a
   single tap from the AppBar of every tab, beside the account dropdown —

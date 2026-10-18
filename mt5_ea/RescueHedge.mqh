@@ -2294,6 +2294,7 @@ void SendEaConfig(const string requestId, const string notes)
       "\"globalBreakevenTrail\":%s,"
       "\"manualRiskGuard\":%s,"
       "\"manualTpGuard\":%s,"
+      "\"reversalGuard\":%s,"
       "\"virtualSlTp\":%s,"
       "\"symbolBreakevenDefaults\":%s,"
       "\"activeRescues\":%d,\"persisted\":true%s%s,\"timestamp\":%d}",
@@ -2305,6 +2306,7 @@ void SendEaConfig(const string requestId, const string notes)
       globalBETrailJson,
       manualRiskJson,
       manualTpJson,
+      BuildReversalGuardConfigJson(),
       virtualSlTpJson,
       symbolBEDefaultsJson,
       CountActiveRescues(), requestIdField, notesField, EpochMillis());
@@ -2337,6 +2339,8 @@ void HandleSetEaConfig(const string &payloadJson)
    bool haveManualRisk = JsonExtractObject(payloadJson, "manualRiskGuard", manualRiskJson);
    string manualTpJson = "";
    bool haveManualTp = JsonExtractObject(payloadJson, "manualTpGuard", manualTpJson);
+   string reversalJson = "";
+   bool haveReversal = JsonExtractObject(payloadJson, "reversalGuard", reversalJson);
    string virtualSlTpJson = "";
    bool haveVirtualSlTp = JsonExtractObject(payloadJson, "virtualSlTp", virtualSlTpJson);
    // The key search matches the full quoted name, so "globalBreakeven" above
@@ -2344,9 +2348,9 @@ void HandleSetEaConfig(const string &payloadJson)
    string globalBETrailJson = "";
    bool haveGlobalBETrail = JsonExtractObject(payloadJson, "globalBreakevenTrail", globalBETrailJson);
    if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven && !haveManualRisk && !haveManualTp
-      && !haveGlobalBETrail && !haveVirtualSlTp)
+      && !haveGlobalBETrail && !haveVirtualSlTp && !haveReversal)
    {
-      LogError("BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch, gridBreakeven, basketScope, globalBreakeven, manualRiskGuard, manualTpGuard, globalBreakevenTrail or virtualSlTp object: " + payloadJson);
+      LogError("BridgeEA: SET_EA_CONFIG rejected - no rescue, killSwitch, gridBreakeven, basketScope, globalBreakeven, manualRiskGuard, manualTpGuard, reversalGuard, globalBreakevenTrail or virtualSlTp object: " + payloadJson);
       return;
    }
 
@@ -2548,6 +2552,17 @@ void HandleSetEaConfig(const string &payloadJson)
                   g_manualTpVirtual ? "true" : "false"));
    }
 
+   // reversalGuard (Close on Reversal): applies live. Enabling only starts
+   // WATCHING -- nothing closes until a group arms and then reverses -- and
+   // disabling drops every remembered peak (ReversalGuard.mqh).
+   if(haveReversal)
+   {
+      ReversalGuardReadGroup(reversalJson, notes, true);
+      LogInfo(StringFormat("BridgeEA: SET_EA_CONFIG applied - reversalGuard enabled %s, armMoney %.2f, givebackPercent %.1f, lockMoney %.2f, candle %s %s, minBodyPoints %.0f",
+                  g_reversalEnabled ? "true" : "false", g_reversalArmMoney, g_reversalGivebackPct, g_reversalLockMoney,
+                  g_reversalCandle ? "on" : "off", ReversalTfName(g_reversalTf), g_reversalMinBodyPoints));
+   }
+
    // virtualSlTp: only gates whether NEW positions get their SL/TP held in the
    // EA instead of at the broker. It never moves, opens or closes anything
    // already open, and a level already held stays enforced either way
@@ -2725,7 +2740,7 @@ string EaConfigStateFilename()
 
 string BuildEaConfigStateJson()
 {
-   return StringFormat(
+   string base = StringFormat(
       "{\"schemaVersion\":%d,"
       "\"rescue\":{\"maxConcurrent\":%d,\"defaultHedgeRatio\":%s,\"defaultHedgeSlDistance\":%s,"
       "\"defaultHarvest\":%s,\"defaultHarvestGiveBackPct\":%s,\"defaultDeleverage\":%s,"
@@ -2759,6 +2774,9 @@ string BuildEaConfigStateJson()
       g_virtualSlTpEnabled ? "true" : "false",
       g_globalBE.IsTrailEnabled() ? "true" : "false", DoubleToString(g_globalBE.TrailStepPips(), 8),
       DoubleToString(g_globalBE.TrailDistancePips(), 8), BETrailCoverageName(g_globalBE.TrailCoverage()));
+   // Close on Reversal appended outside the format above, which is already
+   // near StringFormat's argument limit. Same object, one more group.
+   return StringSubstr(base, 0, StringLen(base) - 1) + ",\"reversalGuard\":" + BuildReversalGuardStateJson() + "}";
 }
 
 // Called after every accepted SET_EA_CONFIG -- and after
@@ -2845,12 +2863,14 @@ void RestoreEaConfigState()
    bool haveManualRisk = JsonExtractObject(json, "manualRiskGuard", manualRiskJson);
    string manualTpJson = "";
    bool haveManualTp = JsonExtractObject(json, "manualTpGuard", manualTpJson);
+   string reversalJson = "";
+   bool haveReversal = JsonExtractObject(json, "reversalGuard", reversalJson);
    string virtualSlTpJson = "";
    bool haveVirtualSlTp = JsonExtractObject(json, "virtualSlTp", virtualSlTpJson);
    string globalBETrailJson = "";
    bool haveGlobalBETrail = JsonExtractObject(json, "globalBreakevenTrail", globalBETrailJson);
    if(!haveRescue && !haveKillSwitch && !haveGridBreakeven && !haveBasketScope && !haveGlobalBreakeven && !haveManualRisk && !haveManualTp
-      && !haveGlobalBETrail && !haveVirtualSlTp)
+      && !haveGlobalBETrail && !haveVirtualSlTp && !haveReversal)
    {
       LogWarn(StringFormat("BridgeEA: WARNING - EA_CONFIG snapshot %s has no readable group; running with Inputs-seeded defaults", filename));
       return;
@@ -2976,6 +2996,14 @@ void RestoreEaConfigState()
          g_manualTpVirtual = b;
    }
 
+   // Close on Reversal. An older snapshot has no such group and keeps the
+   // Inputs seed; remembered peaks live in their own GlobalVariables.
+   if(haveReversal)
+   {
+      string ignored = "";
+      ReversalGuardReadGroup(reversalJson, ignored, false);
+   }
+
    // Virtual SL/TP switch. An older snapshot has no such group and leaves the
    // Inputs-seeded value alone. Levels already held are restored separately
    // (VirtualSlTpRestore) and are not governed by this switch.
@@ -3023,6 +3051,13 @@ void RestoreEaConfigState()
    EaConfigNoteDiffD(diffs, overrideCount, "manualTpGuard.pips", g_manualTpPips, g_manualTpPipsSeed);
    EaConfigNoteDiffD(diffs, overrideCount, "manualTpGuard.money", g_manualTpMoney, g_manualTpMoneySeed);
    EaConfigNoteDiffB(diffs, overrideCount, "manualTpGuard.virtual", g_manualTpVirtual, g_manualTpVirtualSeed);
+   EaConfigNoteDiffB(diffs, overrideCount, "reversalGuard.enabled", g_reversalEnabled, g_reversalEnabledSeed);
+   EaConfigNoteDiffD(diffs, overrideCount, "reversalGuard.armMoney", g_reversalArmMoney, g_reversalArmMoneySeed);
+   EaConfigNoteDiffD(diffs, overrideCount, "reversalGuard.givebackPercent", g_reversalGivebackPct, g_reversalGivebackPctSeed);
+   EaConfigNoteDiffD(diffs, overrideCount, "reversalGuard.lockMoney", g_reversalLockMoney, g_reversalLockMoneySeed);
+   EaConfigNoteDiffB(diffs, overrideCount, "reversalGuard.candleSignal", g_reversalCandle, g_reversalCandleSeed);
+   EaConfigNoteDiffI(diffs, overrideCount, "reversalGuard.timeframe", (int)g_reversalTf, (int)g_reversalTfSeed);
+   EaConfigNoteDiffD(diffs, overrideCount, "reversalGuard.minBodyPoints", g_reversalMinBodyPoints, g_reversalMinBodyPointsSeed);
    EaConfigNoteDiffB(diffs, overrideCount, "virtualSlTp.enabled", g_virtualSlTpEnabled, g_virtualSlTpEnabledSeed);
    EaConfigNoteDiffB(diffs, overrideCount, "globalBreakevenTrail.enabled", g_globalBETrailEnabled, g_globalBETrailEnabledSeed);
    EaConfigNoteDiffD(diffs, overrideCount, "globalBreakevenTrail.stepPips", g_globalBETrailStepPips, g_globalBETrailStepPipsSeed);

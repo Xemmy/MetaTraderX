@@ -177,6 +177,8 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   `currency`, `leverage`, `server`), plus an additional `symbol` object with the chart symbol's
   specs (`SymbolInfoDouble`: point, tick value/size, volume min/max/step, contract size) and
   current spread. The bridge doesn't schema-validate this direction, so the extra field is safe.
+  Since 4.23 it also carries `tradeMode` (`DEMO` / `CONTEST` / `REAL`, from `ACCOUNT_TRADE_MODE`;
+  anything unrecognised reports `REAL`) for the app's DEMO / LIVE badge.
   Since 4.20 it also carries `marginSoCall`/`marginSoStopOut`/`marginSoMode` (the broker's
   margin-call and stop-out levels), `limitOrders` (`ACCOUNT_LIMIT_ORDERS`, 0 = no cap) and, in the
   `symbol` block, `stopsLevelPoints` (`SYMBOL_TRADE_STOPS_LEVEL`) -- all read by the app's Max Lot
@@ -248,7 +250,10 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   Strategy X legs, `level` being what `MODIFY_GRID`'s `legVolumes` addresses a leg by;
   `typeTime`/`expiry` are carried for round-trip fidelity rather than display, since
   `TRADE_ACTION_MODIFY` wipes any field it isn't given. The array is capped at
-  `InpMaxGridLevels * 4` entries, with `pendingTruncated: true` when that trips.
+  `InpMaxGridLevels * 4` entries, with `pendingTruncated: true` when that trips. Since 4.23 the
+  list follows the Basket Command Scope (`IsCommandableMagic`), the same set `CANCEL_PENDINGS`
+  sweeps: an order placed by hand reports `tranche: "Manual"`, another EA's `"Foreign"`, both with
+  an empty `orderId`.
 
   The "or one working order" half of the send condition is what makes a **fully unfilled grid
   visible at all**: such a grid has nothing in `positions`, so before working orders were
@@ -379,6 +384,19 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
 - `CANCEL_PENDINGS` — `{}`. Cancels every pending order carrying one of this EA's magic numbers via
   `OrderSendAsync` (`TRADE_ACTION_REMOVE`). Never touches pending orders placed manually or by
   another EA.
+- `CANCEL_PENDING_ORDER` — `{ ticket }`. Cancels ONE resting order (`TRADE_ACTION_REMOVE`) inside
+  the Basket Command Scope. Refused (logged) for a Strategy X grid leg — the grid owns its levels,
+  and Zone Exhaustion re-arm would re-place a leg cancelled from outside; use `MODIFY_GRID` /
+  `STOP_STRATEGY_DEPLOY` — and inside the broker's freeze level.
+- `MODIFY_PENDING_ORDER` — `{ ticket, price?, sl?, tp?, expiresInMinutes? }`, at least one of the
+  optional fields. Every field is read from the live order and only the named ones replaced
+  (`TRADE_ACTION_MODIFY` is not a partial update). `sl`/`tp` `0` removes that stop;
+  `expiresInMinutes` `0` makes the order GTC, otherwise it expires that many minutes after
+  `TimeTradeServer()` — relative because the phone doesn't know the broker's timezone. Validated
+  EA-side with a logged reason: entry on the correct side of the market for the order type and
+  outside the stops level, SL/TP on the correct side of the (new) entry and outside the stops
+  level, the symbol's allowed expiry modes, the freeze level. Grid legs accept `sl`/`tp` only;
+  stop-limit orders refuse an entry change.
 - `CLOSE_ALL` — `{}`. Force-closes every open position carrying one of this EA's magic numbers,
   reusing the same `ClosePositionAsync` path as `CLOSE_POSITION`.
 - `NUKE_ALL` — `{}`. `CANCEL_PENDINGS` + `CLOSE_ALL` in one call — the whole-basket kill switch.
@@ -985,6 +1003,46 @@ or TP (`ManualRiskPendingSl` / `ManualTpPendingTp`).
 **Reported:** `BASKET_STATUS.manualTpGroups` while enabled (one entry per group: lots, avg entry,
 TP, profit at TP, count of positions keeping your own TP, state `OK` / `PENDING` / `BEYOND_PRICE` /
 `ERROR`). `EA_CONFIG.manualTpGuard` reports `effective` / `seed` / `settable` / `bounds`.
+
+## Close on Reversal
+
+`ReversalGuard.mqh`. Closes a whole symbol + side group **while it is still in profit** once
+price starts to turn, instead of riding it back to breakeven or the stop. Off by default
+(`InpReversalGuardEnabled`); the app's Settings -> Close on Reversal changes it at runtime
+(`SET_EA_CONFIG`'s `reversalGuard` group), persisted like every other override.
+
+**Scope:** every position the Basket Command Scope covers (`IsCommandableMagic`), grouped by
+symbol + side. Rescue-adopted legs, rescue hedges and kill-switch hedges are never closed — doing
+so would un-hedge the account.
+
+**Rule:** `net = Σ(profit + swap) + 2 × entry commission` (exit commission estimated as equal to
+entry). The group **arms** at `net ≥ armMoney` and tracks its peak (kept in a terminal
+GlobalVariable, so a restart mid-trade keeps it). An armed group closes in full when either:
+
+- **Giveback** — `net ≤ max(peak × (1 − givebackPercent/100), lockMoney)`. Checked on every chart
+  tick and on every 100 ms `OnTimer` pass for all other symbols.
+- **Candle** (`candleSignal`) — a new closed `timeframe` bar (`M1` / `M5` / `M15`) breaks against
+  the group: a BUY group's bar closes below the previous bar's low as a bearish candle (SELL:
+  above its high, bullish), with a body of at least `minBodyPoints`. Only while `net ≥ lockMoney`.
+
+**Floor:** nothing is closed at `net ≤ 0` or below `lockMoney`. If price gaps through the floor
+the guard stands aside (`BELOW_FLOOR`) and leaves the trade to its own stop. `lockMoney` must be
+below `armMoney`; the EA lowers it (with a note) otherwise. It only ever closes positions — never
+opens, never moves a stop, never touches a pending order. A submitted close is retried after 3 s
+if the group is still open.
+
+| Input | Default | Bounds |
+|---|---|---|
+| `InpReversalGuardArmMoney` | 20 | 0.01 – 1000000 |
+| `InpReversalGuardGivebackPct` | 40 | 5 – 95 |
+| `InpReversalGuardLockMoney` | 5 | 0 – below arm |
+| `InpReversalGuardCandleSignal` | true | |
+| `InpReversalGuardTimeframe` | M1 | M1 / M5 / M15 |
+| `InpReversalGuardMinBodyPoints` | 0 | 0 – 100000 |
+
+**Reported:** `BASKET_STATUS.reversalGroups` while enabled (`symbol`, `side`, `count`, `volume`,
+`netMoney`, `armed`, `peakMoney`, `closeAtMoney`, state `WATCHING` / `ARMED` / `CLOSING` /
+`BELOW_FLOOR`). `EA_CONFIG.reversalGuard` reports `effective` / `seed` / `settable` / `bounds`.
 
 ## Virtual SL/TP
 

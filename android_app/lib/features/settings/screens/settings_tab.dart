@@ -21,6 +21,7 @@ import '../widgets/breakeven_trail_section.dart';
 import '../widgets/ea_tuning_section.dart';
 import '../widgets/manual_risk_guard_section.dart';
 import '../widgets/manual_tp_guard_section.dart';
+import '../widgets/reversal_guard_section.dart';
 import '../widgets/virtual_sl_tp_section.dart';
 import '../../onboarding/screens/setup_screen.dart';
 
@@ -197,6 +198,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                             ManualRiskGuardSection(),
                             Divider(height: 24),
                             ManualTpGuardSection(),
+                            Divider(height: 24),
+                            ReversalGuardSection(),
                             Divider(height: 24),
                             VirtualSlTpSection(),
                           ],

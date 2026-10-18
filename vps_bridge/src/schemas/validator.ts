@@ -13,6 +13,8 @@ import { deployStrategyNNightScalpSchema } from "./deployStrategyNNightScalp.sch
 import { deployStrategySSwingSchema } from "./deployStrategySSwing.schema";
 import { stopStrategyDeploySchema } from "./stopStrategyDeploy.schema";
 import { cancelPendingsSchema } from "./cancelPendings.schema";
+import { cancelPendingOrderSchema } from "./cancelPendingOrder.schema";
+import { modifyPendingOrderSchema } from "./modifyPendingOrder.schema";
 import { closeAllSchema } from "./closeAll.schema";
 import { nukeAllSchema } from "./nukeAll.schema";
 import { reverseAllSchema } from "./reverseAll.schema";
@@ -75,6 +77,8 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   DEPLOY_STRATEGY_S_SWING: ajv.compile(deployStrategySSwingSchema),
   STOP_STRATEGY_DEPLOY: ajv.compile(stopStrategyDeploySchema),
   CANCEL_PENDINGS: ajv.compile(cancelPendingsSchema),
+  CANCEL_PENDING_ORDER: ajv.compile(cancelPendingOrderSchema),
+  MODIFY_PENDING_ORDER: ajv.compile(modifyPendingOrderSchema),
   CLOSE_ALL: ajv.compile(closeAllSchema),
   NUKE_ALL: ajv.compile(nukeAllSchema),
   REVERSE_ALL: ajv.compile(reverseAllSchema),

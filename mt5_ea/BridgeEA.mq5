@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.22"
+#property version   "4.23"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -196,6 +196,7 @@
 #include "MaxLotLadder.mqh"
 #include "ManualRiskGuard.mqh"
 #include "ManualTpGuard.mqh"
+#include "ReversalGuard.mqh"
 #include "ProfitCycle.mqh"
 #include "MarketRegimeAnalyzer.mqh"
 #include "MtfStructureAnalyzer.mqh"
@@ -429,6 +430,21 @@ input ENUM_MANUAL_TP_MODE InpManualTpGuardMode    = MANUAL_TP_PIPS; // TP as pip
 input double              InpManualTpGuardPips    = 20.0;           // pips from the average entry (clamped to 0.1-10000)
 input double              InpManualTpGuardMoney   = 10.0;           // group profit, account currency (clamped to 0.01-1000000)
 input bool                InpManualTpGuardVirtual = false;          // hold the guard's TP in the EA (virtual), not at the broker -- even with Virtual SL/TP off
+
+input group "=== Close on Reversal ==="
+// Close a whole symbol + side group while it is still in profit once price
+// starts to turn (ReversalGuard.mqh): arms at a net profit, then closes on a
+// giveback from the peak (checked every tick) or on a small-timeframe candle
+// breaking against the group -- never at a loss. Follows the Basket Command
+// Scope. Seeds only -- the app's Settings changes them at runtime
+// (SET_EA_CONFIG's `reversalGuard` group), persisted like every other override.
+input bool             InpReversalGuardEnabled       = false;           // close in-profit groups on a reversal
+input double           InpReversalGuardArmMoney      = 20.0;            // group net profit (account currency) that arms the guard (clamped to 0.01-1000000)
+input double           InpReversalGuardGivebackPct   = 40.0;            // close once this % of the peak profit is given back (clamped to 5-95)
+input double           InpReversalGuardLockMoney     = 5.0;             // minimum net profit kept; must be below the arming level
+input bool             InpReversalGuardCandleSignal  = true;            // also close when a closed candle breaks against the group
+input ENUM_REVERSAL_TF InpReversalGuardTimeframe     = REVERSAL_TF_M1;  // candle timeframe for that signal
+input double           InpReversalGuardMinBodyPoints = 0.0;             // ignore reversal candles with a smaller body (points); 0 = any
 
 input group "=== Virtual SL/TP ==="
 // Keep the SL/TP of hand-opened positions and of app-placed (EXECUTE_ORDER)
@@ -1162,6 +1178,26 @@ int OnInit()
    g_manualTpVirtual     = InpManualTpGuardVirtual;
    g_manualTpVirtualSeed = g_manualTpVirtual;
 
+   // Close on Reversal (ReversalGuard.mqh): same seeding again --
+   // RestoreEaConfigState may override, the first tick/timer pass evaluates.
+   g_reversalEnabled       = InpReversalGuardEnabled;
+   g_reversalArmMoney      = ReversalClampArm(InpReversalGuardArmMoney);
+   g_reversalGivebackPct   = ReversalClampGiveback(InpReversalGuardGivebackPct);
+   g_reversalLockMoney     = ReversalClampLock(InpReversalGuardLockMoney, g_reversalArmMoney);
+   g_reversalCandle        = InpReversalGuardCandleSignal;
+   g_reversalTf            = InpReversalGuardTimeframe;
+   g_reversalMinBodyPoints = ReversalClampMinBody(InpReversalGuardMinBodyPoints);
+   if(g_reversalLockMoney != InpReversalGuardLockMoney)
+      LogWarn(StringFormat("BridgeEA: InpReversalGuardLockMoney %.2f must be below the arming level %.2f - using %.2f",
+                  InpReversalGuardLockMoney, g_reversalArmMoney, g_reversalLockMoney));
+   g_reversalEnabledSeed       = g_reversalEnabled;
+   g_reversalArmMoneySeed      = g_reversalArmMoney;
+   g_reversalGivebackPctSeed   = g_reversalGivebackPct;
+   g_reversalLockMoneySeed     = g_reversalLockMoney;
+   g_reversalCandleSeed        = g_reversalCandle;
+   g_reversalTfSeed            = g_reversalTf;
+   g_reversalMinBodyPointsSeed = g_reversalMinBodyPoints;
+
    // Virtual SL/TP (VirtualSlTp.mqh): seeded like the guards above;
    // RestoreEaConfigState may override the switch. The levels themselves are
    // restored from terminal GlobalVariables further down, once the open
@@ -1326,6 +1362,10 @@ void OnTick()
    // is a price test, and re-testing a price that did not move is harmless.
    VirtualSlTpCheck();
 
+   // Close on Reversal at quote rate, same reasoning: the giveback test is a
+   // price test, and the faster it runs the closer to the peak it closes.
+   ReversalGuardOnTick();
+
    // Phase 13: cheap on every tick (one TimeCurrent() comparison) except
    // the tick a fresh M1 candle closes or InpRegimeBroadcastSeconds
    // elapses, matching the Chandelier trail's own "only do the real work
@@ -1465,6 +1505,10 @@ void OnTimer()
    // After the risk guard on purpose -- an SL it just sent is in its pending
    // table, which a TP write carries along (see ManualTpGuard.mqh's header).
    ManualTpGuardOnTimer();
+
+   // Close on Reversal for every symbol (OnTick covers only the chart's own,
+   // at quote rate). A no-op while disabled.
+   ReversalGuardOnTick();
 
    if(!IsTesterMode())
    {
@@ -2551,6 +2595,19 @@ void HandleIncomingMessage(const string &line)
    else if(type == "CANCEL_PENDINGS")
    {
       HandleCancelPendings("{}");
+   }
+   else if(type == "CANCEL_PENDING_ORDER" || type == "MODIFY_PENDING_ORDER")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         LogError("BridgeEA: " + type + " missing payload object: " + line);
+         return;
+      }
+      if(type == "CANCEL_PENDING_ORDER")
+         HandleCancelPendingOrder(payload);
+      else
+         HandleModifyPendingOrder(payload);
    }
    else if(type == "CLOSE_ALL")
    {
@@ -4404,6 +4461,19 @@ string AccountMarginModeName()
    return "UNKNOWN";
 }
 
+// ACCOUNT_TRADE_MODE as the wire's tradeMode enum (ACCOUNT_INFO). Anything
+// unrecognised reports REAL: the badge must never call a real-money account
+// a demo one, so the unknown case fails toward the more careful label.
+string AccountTradeModeName()
+{
+   switch((ENUM_ACCOUNT_TRADE_MODE)AccountInfoInteger(ACCOUNT_TRADE_MODE))
+   {
+      case ACCOUNT_TRADE_MODE_DEMO:    return "DEMO";
+      case ACCOUNT_TRADE_MODE_CONTEST: return "CONTEST";
+   }
+   return "REAL";
+}
+
 // Resolves the orderId/deployId string and a human display label for any
 // EA-owned magic number, whether it's a tranche-group leg or a Strategy X
 // Grid leg -- shared by SendBasketStatus and MODIFY_SL_TP's orderId scope
@@ -5142,7 +5212,12 @@ void SendBasketStatus()
       if(ticket == 0)
          continue;
       long magic = (long)OrderGetInteger(ORDER_MAGIC);
-      if(!IsOurMagic(magic))
+      // IsCommandableMagic, not IsOurMagic (4.23): the list is what the app
+      // offers per-order cancel/edit on (CANCEL_PENDING_ORDER /
+      // MODIFY_PENDING_ORDER), and CANCEL_PENDINGS already sweeps exactly
+      // this scope -- so a hand-placed order the trader has put in scope is
+      // both listed and editable, and one out of scope is neither.
+      if(!IsCommandableMagic(magic))
          continue;
 
       if(pendingCount >= maxPending)
@@ -5151,8 +5226,10 @@ void SendBasketStatus()
          break;
       }
 
-      string label;
-      string orderId = ResolveOrderIdForMagic(magic, label);
+      // Only our own magics decode to a deploy/tranche (see IsCommandableMagic's
+      // header); anything else is labelled by where it came from, with no orderId.
+      string label   = (magic == 0) ? "Manual" : "Foreign";
+      string orderId = IsOurMagic(magic) ? ResolveOrderIdForMagic(magic, label) : "";
       string symbol  = OrderGetString(ORDER_SYMBOL);
       int    digits  = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
 
@@ -5264,6 +5341,9 @@ void SendBasketStatus()
    // off rule. Rides in the same format slot as manualRiskGroups.
    if(g_manualTpEnabled)
       manualRiskJson += ",\"manualTpGroups\":[" + BuildManualTpGroupsJson() + "]";
+   // Close on Reversal's per-group view (ReversalGuard.mqh), same rule again.
+   if(g_reversalEnabled)
+      manualRiskJson += ",\"reversalGroups\":[" + BuildReversalGroupsJson() + "]";
 
    // Symbol Breakeven Auto-Close: only the CURRENTLY ARMED symbols, same
    // "only what's live now" convention as positions/pendingOrders above --
@@ -5463,7 +5543,7 @@ string BuildAccountInfoJson()
    string symbolBlock = BuildSymbolInfoJson(_Symbol);
 
    return StringFormat(
-      "{\"broker\":\"%s\",\"accountId\":\"%s\",\"balance\":%s,\"equity\":%s,\"currency\":\"%s\",\"leverage\":%d,\"server\":\"%s\",\"symbol\":%s,\"marginFree\":%s,\"marginMode\":\"%s\",\"hedgingSupported\":%s,\"marginSoCall\":%s,\"marginSoStopOut\":%s,\"marginSoMode\":\"%s\",\"limitOrders\":%d}",
+      "{\"broker\":\"%s\",\"accountId\":\"%s\",\"balance\":%s,\"equity\":%s,\"currency\":\"%s\",\"leverage\":%d,\"server\":\"%s\",\"symbol\":%s,\"marginFree\":%s,\"marginMode\":\"%s\",\"hedgingSupported\":%s,\"marginSoCall\":%s,\"marginSoStopOut\":%s,\"marginSoMode\":\"%s\",\"limitOrders\":%d,\"tradeMode\":\"%s\"}",
       JsonEscape(AccountInfoString(ACCOUNT_COMPANY)),
       JsonEscape(EaAccountId()),
       DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2),
@@ -5490,7 +5570,9 @@ string BuildAccountInfoJson()
       DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_CALL), 2),
       DoubleToString(AccountInfoDouble(ACCOUNT_MARGIN_SO_SO), 2),
       ((ENUM_ACCOUNT_STOPOUT_MODE)AccountInfoInteger(ACCOUNT_MARGIN_SO_MODE) == ACCOUNT_STOPOUT_MODE_MONEY) ? "MONEY" : "PERCENT",
-      (int)AccountInfoInteger(ACCOUNT_LIMIT_ORDERS));
+      (int)AccountInfoInteger(ACCOUNT_LIMIT_ORDERS),
+      // 4.23: demo/contest/real, for the app's DEMO/LIVE badge.
+      AccountTradeModeName());
 }
 
 long EpochMillis()

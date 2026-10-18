@@ -23,5 +23,8 @@ export const accountInfoSchema = {
     // fails closed (hides the hedge control) rather than guessing.
     marginMode: { type: "string", enum: ["HEDGING", "NETTING", "EXCHANGE", "UNKNOWN"] },
     hedgingSupported: { type: "boolean" },
+    // DEMO/LIVE badge -- see AccountInfoPayload.tradeMode. Optional: EA
+    // builds older than 4.23 omit it and the app shows "unknown".
+    tradeMode: { type: "string", enum: ["DEMO", "CONTEST", "REAL"] },
   },
 } as const;

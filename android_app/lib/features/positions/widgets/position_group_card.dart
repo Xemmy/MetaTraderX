@@ -7,6 +7,7 @@ import '../../../core/models/ea_config.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/grid_zone_status.dart';
 import '../../../core/models/modify_grid.dart';
+import '../../../core/models/modify_pending_order.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/rescue_ended.dart';
 import '../../../core/models/rescue_hedge.dart';
@@ -16,6 +17,7 @@ import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/utils/group_exposure_calculator.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../widgets/confirm_destructive_action.dart';
 import '../../activity/screens/tradingview_chart_screen.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 import 'position_card.dart';
@@ -23,6 +25,7 @@ import 'rescue_arm_dialog.dart';
 import 'rescue_panel.dart';
 import 'sheets/edit_sheet_row.dart';
 import 'sheets/modify_grid_sheet.dart';
+import 'sheets/pending_order_sheet.dart';
 import 'sheets/modify_sl_tp_sheet.dart';
 import 'sheets/scale_in_sheet.dart';
 
@@ -118,9 +121,21 @@ class PositionGroupCard extends StatelessWidget {
     this.gridZoneStatus,
     this.onOpenCloseAtProfit,
     this.onOpenLockSlBe,
+    this.onCancelPendingOrder,
+    this.onModifyPendingOrder,
+    this.reversalGroup,
   });
 
+  /// Close on Reversal's view of this card's symbol + side, when the guard is
+  /// on and watching it. Shown as one status line; null hides it.
+  final ReversalGroupStatus? reversalGroup;
+
   final String groupKey;
+
+  /// Per-order pending actions (CANCEL_PENDING_ORDER / MODIFY_PENDING_ORDER).
+  /// Null leaves resting rows read-only, as they were before these existed.
+  final bool Function(int ticket)? onCancelPendingOrder;
+  final bool Function(ModifyPendingOrderPayload payload)? onModifyPendingOrder;
 
   /// Bumped by the Positions tab's "Collapse all" action. The tile is keyed
   /// off this value (see [build]), so a change retires the old
@@ -588,6 +603,30 @@ class PositionGroupCard extends StatelessWidget {
                     ? null
                     : () => onOpenLockSlBe!(position.symbol),
               ),
+            if (reversalGroup != null && positions.isNotEmpty)
+              Padding(
+                key: const ValueKey('reversal-status-line'),
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.undo,
+                      size: 14,
+                      color: reversalGroup!.armed ? context.tokens.positive : theme.colorScheme.outline,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        reversalGroup!.armed
+                            ? 'Close on reversal armed · peak ${formatMoney(reversalGroup!.peakMoney, currency)}'
+                                ' · closes at ≤ ${formatMoney(reversalGroup!.closeAtMoney, currency)}'
+                            : 'Close on reversal watching · net ${formatMoney(reversalGroup!.netMoney, currency)}',
+                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (restingLegs.isNotEmpty) ...[
               const Divider(height: 1),
               Padding(
@@ -600,12 +639,43 @@ class PositionGroupCard extends StatelessWidget {
                   ),
                 ),
               ),
-              for (final order in restingLegs) PendingOrderRow(order: order),
+              for (final order in restingLegs)
+                PendingOrderRow(
+                  order: order,
+                  onTap: enabled && onModifyPendingOrder != null ? () => _openPendingOrderSheet(context, order) : null,
+                ),
             ],
           ],
         ),
       ),
     );
+  }
+
+  /// Opens [PendingOrderSheet] for one resting order and sends what it
+  /// resolves to. Cancel goes through [confirmDestructiveAction] with the
+  /// order's size and entry named, like every other control that cancels.
+  Future<void> _openPendingOrderSheet(BuildContext context, PendingOrder order) async {
+    final result = await showModalBottomSheet<PendingOrderSheetResult>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => PendingOrderSheet(order: order, symbolInfo: symbolInfo, currency: currency),
+    );
+    if (result == null || !context.mounted) return;
+    if (result.cancel) {
+      final digits = symbolInfo?.digits ?? (order.price >= 50 ? 2 : 5);
+      final confirmed = await confirmDestructiveAction(
+        context,
+        title: 'Cancel pending order',
+        body: 'Cancels #${order.ticket}: ${order.type?.label ?? 'pending'} ${order.volume.toStringAsFixed(2)} lots '
+            '${order.symbol} at ${order.price.toStringAsFixed(digits)}. It will not fill.',
+        confirmLabel: 'Cancel order',
+      );
+      if (confirmed) onCancelPendingOrder?.call(order.ticket);
+      return;
+    }
+    final modify = result.modify;
+    if (modify != null) onModifyPendingOrder?.call(modify);
   }
 
   /// "2 tranche(s) open · 3 pending", dropping whichever half is zero.
@@ -1141,19 +1211,23 @@ class TranchePositionRow extends StatelessWidget {
   }
 }
 
-/// One resting grid leg inside a group card -- an order waiting at the
+/// One resting order inside a group card -- an order waiting at the
 /// broker, not a position.
 ///
 /// Deliberately quieter than [TranchePositionRow] and with no swipe
-/// actions: it has no floating P&L to badge (it has cost nothing yet), and
-/// the only edits offered on a resting leg go through the group's Edit grid
-/// sheet, which can price the change against the whole ladder. A per-row
-/// cancel would be the one destructive action on this screen with no risk
-/// figure attached to it.
+/// actions: it has no floating P&L to badge (it has cost nothing yet), and a
+/// swipe-to-cancel would be the one destructive action on this screen with
+/// no risk figure attached to it. Instead [onTap] opens [PendingOrderSheet],
+/// which prices the order at its SL/TP as it is edited and puts Cancel
+/// behind a confirmation. Grid legs open the same sheet with only SL/TP
+/// editable -- their level belongs to the grid's Edit grid sheet.
 class PendingOrderRow extends StatelessWidget {
-  const PendingOrderRow({super.key, required this.order});
+  const PendingOrderRow({super.key, required this.order, this.onTap});
 
   final PendingOrder order;
+
+  /// Null (disconnected, or no handler) leaves the row read-only.
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1163,7 +1237,7 @@ class PendingOrderRow extends StatelessWidget {
     // digit count either.
     final digits = order.price >= 50 ? 2 : 5;
 
-    return Opacity(
+    final row = Opacity(
       // Resting, not working for you yet -- dimmed so a glance down the card
       // separates committed legs from waiting ones without reading labels.
       opacity: 0.72,
@@ -1183,6 +1257,7 @@ class PendingOrderRow extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
+                if (onTap != null) Icon(Icons.edit_outlined, size: 14, color: muted),
               ],
             ),
             const SizedBox(height: 4),
@@ -1201,6 +1276,8 @@ class PendingOrderRow extends StatelessWidget {
         ),
       ),
     );
+    if (onTap == null) return row;
+    return InkWell(key: ValueKey('pending-row-${order.ticket}'), onTap: onTap, child: row);
   }
 }
 

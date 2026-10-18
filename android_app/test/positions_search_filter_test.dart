@@ -228,7 +228,8 @@ void main() {
   testWidgets('the Pending filter shows only the dormant grid', (tester) async {
     await pump(tester);
 
-    await tester.tap(find.widgetWithText(FilterChip, 'Pending'));
+    // The chip carries the resting-order count (one leg in this fixture).
+    await tester.tap(find.widgetWithText(FilterChip, 'Pending · 1'));
     await tester.pumpAndSettle();
 
     expect(jpyCard, findsOneWidget);

@@ -51,6 +51,8 @@ export const forwardedToEa: MessageType[] = [
   "DEPLOY_MAX_LOT_LADDER",
   "STOP_STRATEGY_DEPLOY",
   "CANCEL_PENDINGS",
+  "CANCEL_PENDING_ORDER",
+  "MODIFY_PENDING_ORDER",
   "CLOSE_ALL",
   "NUKE_ALL",
   "REVERSE_ALL",

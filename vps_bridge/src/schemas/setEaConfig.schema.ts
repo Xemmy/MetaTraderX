@@ -70,7 +70,7 @@
  * The `rescue` nesting leaves room for a future `envelopes` group without
  * minting a second message type -- `gridBreakeven` below was the first group
  * added that way, then `basketScope`, `globalBreakeven`, `manualRiskGuard`,
- * `manualTpGuard`, `globalBreakevenTrail` and `virtualSlTp`.
+ * `manualTpGuard`, `reversalGuard`, `globalBreakevenTrail` and `virtualSlTp`.
  */
 export const setEaConfigSchema = {
   $id: "SET_EA_CONFIG",
@@ -89,6 +89,7 @@ export const setEaConfigSchema = {
     { required: ["globalBreakeven"] },
     { required: ["manualRiskGuard"] },
     { required: ["manualTpGuard"] },
+    { required: ["reversalGuard"] },
     { required: ["globalBreakevenTrail"] },
     { required: ["virtualSlTp"] },
   ],
@@ -305,6 +306,44 @@ export const setEaConfigSchema = {
          * EA then closes the position itself at the TP.
          */
         virtual: { type: "boolean" },
+      },
+    },
+    /**
+     * Close on Reversal (mt5_ea/ReversalGuard.mqh): closes a whole symbol +
+     * side group while it is STILL in profit once price starts to turn.
+     * Covers every position the Basket Command Scope covers (minus rescue and
+     * kill-switch hedge legs, which it never closes).
+     *
+     * Arms once the group's net profit (swap and estimated round-trip
+     * commission included) reaches `armMoney`, then tracks the peak. An armed
+     * group closes in full when it gives back `givebackPercent` of the peak
+     * (checked at quote rate), or -- with `candleSignal` -- when a closed
+     * `timeframe` bar breaks against it. It never closes below `lockMoney`
+     * or at a loss: a gap through the floor is left to the trade's own stop.
+     *
+     * Only ever closes positions; never opens, modifies stops or touches
+     * pending orders. Off by default. `lockMoney` must be below `armMoney`
+     * -- the EA lowers it (with a note) when it isn't, since otherwise a group
+     * would arm already below its floor.
+     */
+    reversalGuard: {
+      type: "object",
+      additionalProperties: false,
+      minProperties: 1,
+      properties: {
+        enabled: { type: "boolean" },
+        /** Group net profit, account currency, that arms the guard. Re-clamped EA-side to [0.01, 1000000]. */
+        armMoney: { type: "number", minimum: 0.01, maximum: 1000000 },
+        /** Percent of the peak profit that may be given back before closing. Re-clamped EA-side to [5, 95]. */
+        givebackPercent: { type: "number", minimum: 5, maximum: 95 },
+        /** Minimum net profit kept; below it the guard stands aside. 0 = just "not a loss". */
+        lockMoney: { type: "number", minimum: 0, maximum: 1000000 },
+        /** Also close when a closed bar breaks against the group (BUY: close below the previous low). */
+        candleSignal: { type: "boolean" },
+        /** Bar size for that signal -- small on purpose, so the exit reacts close to the turn. */
+        timeframe: { type: "string", enum: ["M1", "M5", "M15"] },
+        /** Ignore reversal bars whose body is smaller than this many points; 0 = any. */
+        minBodyPoints: { type: "number", minimum: 0, maximum: 100000 },
       },
     },
     /**

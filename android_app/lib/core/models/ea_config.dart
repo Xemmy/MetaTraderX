@@ -473,6 +473,84 @@ class EaManualTpGuardConfigValues {
   }
 }
 
+/// Candle timeframe for Close on Reversal's reversal-bar signal -- the wire's
+/// `timeframe`. Deliberately only small ones: the point of the signal is to
+/// react close to the turn.
+enum ReversalTimeframe {
+  m1('M1'),
+  m5('M5'),
+  m15('M15');
+
+  const ReversalTimeframe(this.wireValue);
+
+  final String wireValue;
+
+  static ReversalTimeframe? fromWire(Object? wire) {
+    for (final tf in ReversalTimeframe.values) {
+      if (tf.wireValue == wire) return tf;
+    }
+    return null;
+  }
+}
+
+/// Mirrors the `reversalGuard` group of an EA_CONFIG broadcast: Close on
+/// Reversal (mt5_ea/ReversalGuard.mqh). An armed symbol + side group closes
+/// in full while still in profit when it gives back [givebackPercent] of its
+/// peak, or -- with [candleSignal] -- when a closed [timeframe] bar breaks
+/// against it. Never below [lockMoney], never at a loss.
+class EaReversalGuardConfigValues {
+  const EaReversalGuardConfigValues({
+    required this.enabled,
+    required this.armMoney,
+    required this.givebackPercent,
+    required this.lockMoney,
+    required this.candleSignal,
+    required this.timeframe,
+    required this.minBodyPoints,
+  });
+
+  final bool enabled;
+
+  /// Group net profit (account currency) that arms the guard.
+  final double armMoney;
+
+  /// Percent of the peak profit that may be given back before closing.
+  final double givebackPercent;
+
+  /// Minimum net profit kept; below it the guard stands aside.
+  final double lockMoney;
+
+  final bool candleSignal;
+  final ReversalTimeframe timeframe;
+
+  /// Reversal bars with a smaller body (points) are ignored; 0 = any.
+  final double minBodyPoints;
+
+  static EaReversalGuardConfigValues? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final enabled = json['enabled'];
+    final arm = (json['armMoney'] as num?)?.toDouble();
+    final give = (json['givebackPercent'] as num?)?.toDouble();
+    final lock = (json['lockMoney'] as num?)?.toDouble();
+    final candle = json['candleSignal'];
+    final tf = ReversalTimeframe.fromWire(json['timeframe']);
+    // Same all-or-nothing reading as the guards above: a partial group would
+    // let the app show a confident half-truth about when trades get closed.
+    if (enabled is! bool || arm == null || give == null || lock == null || candle is! bool || tf == null) {
+      return null;
+    }
+    return EaReversalGuardConfigValues(
+      enabled: enabled,
+      armMoney: arm,
+      givebackPercent: give,
+      lockMoney: lock,
+      candleSignal: candle,
+      timeframe: tf,
+      minBodyPoints: (json['minBodyPoints'] as num?)?.toDouble() ?? 0,
+    );
+  }
+}
+
 /// Mirrors the `virtualSlTp` group of an EA_CONFIG broadcast: whether the EA
 /// holds the SL/TP of new hand-opened / app-placed positions itself instead of
 /// at the broker (mt5_ea/VirtualSlTp.mqh). The switch only gates creating new
@@ -576,6 +654,10 @@ class EaConfigPayload {
     this.manualTpGuardSeed,
     this.manualTpGuardSettable = const [],
     this.manualTpGuardBounds = const {},
+    this.reversalGuardEffective,
+    this.reversalGuardSeed,
+    this.reversalGuardSettable = const [],
+    this.reversalGuardBounds = const {},
     this.virtualSlTpEffective,
     this.virtualSlTpSeed,
     this.virtualSlTpSettable = const [],
@@ -668,6 +750,14 @@ class EaConfigPayload {
   final Map<String, EaConfigBound> manualTpGuardBounds;
 
   bool isManualTpGuardSettable(String key) => manualTpGuardSettable.contains(key);
+
+  /// Close on Reversal's runtime state. Null on an EA build older than 4.23.
+  final EaReversalGuardConfigValues? reversalGuardEffective;
+  final EaReversalGuardConfigValues? reversalGuardSeed;
+  final List<String> reversalGuardSettable;
+  final Map<String, EaConfigBound> reversalGuardBounds;
+
+  bool isReversalGuardSettable(String key) => reversalGuardSettable.contains(key);
 
   /// Null against an EA build older than Virtual SL/TP: not reported, which
   /// the app must not read as "off".
@@ -863,6 +953,27 @@ class EaConfigPayload {
       }
     }
 
+    final reversalGuard = json['reversalGuard'];
+    EaReversalGuardConfigValues? reversalGuardEffective;
+    EaReversalGuardConfigValues? reversalGuardSeed;
+    var reversalGuardSettable = const <String>[];
+    var reversalGuardBounds = const <String, EaConfigBound>{};
+    if (reversalGuard is Map) {
+      reversalGuardEffective = EaReversalGuardConfigValues.fromJson(reversalGuard['effective']);
+      reversalGuardSeed = EaReversalGuardConfigValues.fromJson(reversalGuard['seed']);
+      reversalGuardSettable =
+          (reversalGuard['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+      final rawBounds = reversalGuard['bounds'];
+      if (rawBounds is Map) {
+        final parsed = <String, EaConfigBound>{};
+        rawBounds.forEach((key, value) {
+          final bound = EaConfigBound.fromJson(value);
+          if (bound != null) parsed[key.toString()] = bound;
+        });
+        reversalGuardBounds = parsed;
+      }
+    }
+
     final virtualSlTp = json['virtualSlTp'];
     EaVirtualSlTpConfigValues? virtualSlTpEffective;
     EaVirtualSlTpConfigValues? virtualSlTpSeed;
@@ -920,6 +1031,10 @@ class EaConfigPayload {
       manualTpGuardSeed: manualTpGuardSeed,
       manualTpGuardSettable: manualTpGuardSettable,
       manualTpGuardBounds: manualTpGuardBounds,
+      reversalGuardEffective: reversalGuardEffective,
+      reversalGuardSeed: reversalGuardSeed,
+      reversalGuardSettable: reversalGuardSettable,
+      reversalGuardBounds: reversalGuardBounds,
       virtualSlTpEffective: virtualSlTpEffective,
       virtualSlTpSeed: virtualSlTpSeed,
       virtualSlTpSettable: virtualSlTpSettable,

@@ -199,6 +199,8 @@ class PendingOrder {
     this.tp,
     this.gridId,
     this.level,
+    this.typeTime,
+    this.expiry,
   });
 
   factory PendingOrder.fromJson(Map<String, dynamic> json) {
@@ -224,6 +226,8 @@ class PendingOrder {
               : null,
       gridId: json['gridId'] as int?,
       level: json['level'] as int?,
+      typeTime: json['typeTime'] as String?,
+      expiry: json['expiry'] as int?,
     );
   }
 
@@ -254,6 +258,24 @@ class PendingOrder {
   /// Whether this order is a leg of a Strategy X grid, and so can be resized
   /// and re-stopped through MODIFY_GRID.
   bool get isGridLeg => level != null && tranche.startsWith('Grid-L');
+
+  /// `GTC`, `DAY`, `SPECIFIED` or `SPECIFIED_DAY`; null on an older EA build.
+  final String? typeTime;
+
+  /// ORDER_TIME_EXPIRATION as the EA reports it (broker server time, epoch
+  /// seconds), 0 for none. Only meaningful for display alongside [typeTime].
+  final int? expiry;
+
+  /// Placed by hand in the terminal (magic 0). Listed since EA 4.23 when the
+  /// Basket Command Scope covers manual trades.
+  bool get isManual => tranche == 'Manual' && orderId.isEmpty;
+
+  /// Placed by another EA on the same account; same scope rule as [isManual].
+  bool get isForeign => tranche == 'Foreign' && orderId.isEmpty;
+
+  /// Whether the EA accepts a per-order cancel / entry or expiry change.
+  /// A grid leg's level belongs to the grid -- see [isGridLeg].
+  bool get canCancelOrMove => !isGridLeg;
 }
 
 /// One symbol currently armed for Symbol Breakeven Auto-Close -- see
@@ -645,6 +667,85 @@ enum ManualTpGroupState {
   }
 }
 
+/// Close on Reversal's state for one group -- see [ReversalGroupStatus.state].
+enum ReversalGroupState {
+  watching('WATCHING'),
+  armed('ARMED'),
+  closing('CLOSING'),
+  belowFloor('BELOW_FLOOR');
+
+  const ReversalGroupState(this.wireValue);
+
+  final String wireValue;
+
+  /// An unknown state from a newer EA reads as [watching]: the least
+  /// committal one, which claims nothing about an imminent close.
+  static ReversalGroupState fromWire(String? wire) {
+    for (final state in ReversalGroupState.values) {
+      if (state.wireValue == wire) return state;
+    }
+    return ReversalGroupState.watching;
+  }
+}
+
+/// One symbol + side group under Close on Reversal (mt5_ea/ReversalGuard.mqh),
+/// from BASKET_STATUS's `reversalGroups`.
+class ReversalGroupStatus {
+  const ReversalGroupStatus({
+    required this.symbol,
+    required this.side,
+    required this.count,
+    required this.volume,
+    required this.netMoney,
+    required this.armed,
+    required this.peakMoney,
+    required this.closeAtMoney,
+    required this.state,
+  });
+
+  /// Null when an entry is malformed -- skipped, same as the TP groups.
+  static ReversalGroupStatus? fromJson(Map<String, dynamic> json) {
+    final symbol = json['symbol'];
+    final side = json['side'] == 'BUY'
+        ? OrderSide.buy
+        : json['side'] == 'SELL'
+            ? OrderSide.sell
+            : null;
+    final net = (json['netMoney'] as num?)?.toDouble();
+    if (symbol is! String || side == null || net == null) return null;
+    return ReversalGroupStatus(
+      symbol: symbol,
+      side: side,
+      count: (json['count'] as num?)?.toInt() ?? 0,
+      volume: (json['volume'] as num?)?.toDouble() ?? 0,
+      netMoney: net,
+      armed: json['armed'] == true,
+      peakMoney: (json['peakMoney'] as num?)?.toDouble() ?? 0,
+      closeAtMoney: (json['closeAtMoney'] as num?)?.toDouble() ?? 0,
+      state: ReversalGroupState.fromWire(json['state'] as String?),
+    );
+  }
+
+  final String symbol;
+  final OrderSide side;
+  final int count;
+  final double volume;
+
+  /// Group P&L net of swap and an estimated round-trip commission.
+  final double netMoney;
+
+  /// Whether the group has reached the arming profit.
+  final bool armed;
+
+  /// Highest [netMoney] since arming; 0 while not armed.
+  final double peakMoney;
+
+  /// The giveback close level; 0 while not armed.
+  final double closeAtMoney;
+
+  final ReversalGroupState state;
+}
+
 /// One symbol + side group of hand-opened positions under the Manual TP
 /// Guard (mt5_ea/ManualTpGuard.mqh), from BASKET_STATUS's `manualTpGroups`.
 /// Every position without a trader-set TP shares one take profit [tp].
@@ -786,6 +887,7 @@ class BasketStatusPayload {
     this.killSwitch,
     this.manualRiskGroups,
     this.manualTpGroups,
+    this.reversalGroups,
   });
 
   factory BasketStatusPayload.fromJson(Map<String, dynamic> json) {
@@ -798,6 +900,7 @@ class BasketStatusPayload {
     final killSwitchJson = json['killSwitch'];
     final manualRiskJson = json['manualRiskGroups'];
     final manualTpJson = json['manualTpGroups'];
+    final reversalJson = json['reversalGroups'];
     return BasketStatusPayload(
       totalFloatingPnl: (json['totalFloatingPnl'] as num).toDouble(),
       breakevenEnabled: json['breakevenEnabled'] as bool,
@@ -868,6 +971,14 @@ class BasketStatusPayload {
               .whereType<Map>()
               .map((g) => ManualTpGroupStatus.fromJson(g.cast<String, dynamic>()))
               .whereType<ManualTpGroupStatus>()
+              .toList()
+          : null,
+      // And for Close on Reversal.
+      reversalGroups: reversalJson is List
+          ? reversalJson
+              .whereType<Map>()
+              .map((g) => ReversalGroupStatus.fromJson(g.cast<String, dynamic>()))
+              .whereType<ReversalGroupStatus>()
               .toList()
           : null,
       timestamp: json['timestamp'] as int,
@@ -1021,6 +1132,20 @@ class BasketStatusPayload {
   /// The TP guard group a hand-opened position belongs to, or null.
   ManualTpGroupStatus? manualTpGroupFor(String symbol, OrderSide? side) {
     final groups = manualTpGroups;
+    if (groups == null || side == null) return null;
+    for (final group in groups) {
+      if (group.symbol == symbol && group.side == side) return group;
+    }
+    return null;
+  }
+
+  /// Close on Reversal groups (see [ReversalGroupStatus]). Null while the
+  /// guard is off, or against an EA build older than 4.23.
+  final List<ReversalGroupStatus>? reversalGroups;
+
+  /// The reversal group for one symbol + side, or null.
+  ReversalGroupStatus? reversalGroupFor(String symbol, OrderSide? side) {
+    final groups = reversalGroups;
     if (groups == null || side == null) return null;
     for (final group in groups) {
       if (group.symbol == symbol && group.side == side) return group;

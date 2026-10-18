@@ -16,6 +16,7 @@ import '../../../core/models/grid_zone_status.dart';
 import '../../../core/models/bridge_inbound_message.dart';
 import '../../../core/models/broker_profile.dart';
 import '../../../core/models/broker_symbol.dart';
+import '../../../core/models/cancel_pending_order.dart';
 import '../../../core/models/close_position.dart';
 import '../../../core/models/copy_trade.dart';
 import '../../../core/models/deploy_strategy_x.dart';
@@ -33,6 +34,7 @@ import '../../../core/models/market_regime.dart';
 import '../../../core/notifications/alert_notifier.dart';
 import '../../../core/models/message_type.dart';
 import '../../../core/models/modify_grid.dart';
+import '../../../core/models/modify_pending_order.dart';
 import '../../../core/models/profit_cycle.dart';
 import '../../../core/models/profit_cycle_ended.dart';
 import '../../../core/models/start_profit_cycle.dart';
@@ -424,6 +426,23 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// sending if there is no live connection.
   bool cancelPendings() =>
       _sendOrReportDisconnected(() => _webSocketService.sendCancelPendings(accountId: state.selectedAccountId));
+
+  /// Cancels ONE resting pending order (CANCEL_PENDING_ORDER). Returns false
+  /// without sending if there is no live connection; the order disappears
+  /// from the next BASKET_STATUS once the EA has removed it.
+  bool cancelPendingOrder(int ticket) => _sendOrReportDisconnected(
+        () => _webSocketService.sendCancelPendingOrder(
+          CancelPendingOrderPayload(ticket: ticket).toJson(),
+          accountId: state.selectedAccountId,
+        ),
+      );
+
+  /// Edits ONE resting pending order (MODIFY_PENDING_ORDER) -- see
+  /// [ModifyPendingOrderPayload] for the null/0 conventions. Returns false
+  /// without sending if there is no live connection.
+  bool modifyPendingOrder(ModifyPendingOrderPayload payload) => _sendOrReportDisconnected(
+        () => _webSocketService.sendModifyPendingOrder(payload.toJson(), accountId: state.selectedAccountId),
+      );
 
   /// Force-closes every open position this EA owns.
   bool closeAllPositions() =>

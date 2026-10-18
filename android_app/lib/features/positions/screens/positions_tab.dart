@@ -739,7 +739,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
 
     final positionsWidgets = <Widget>[
       if (showFilterBar && filterBarOn == PositionsBlocks.positions) ...[
-        _buildFilterBar(context),
+        _buildFilterBar(context, pendingCount: pendingOrders.length),
         const SizedBox(height: 10),
       ],
       if (positions.isEmpty && pendingOrders.isEmpty)
@@ -807,6 +807,13 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
             ),
             onResetZone: (orderId) => notifier.resetZone(ResetZonePayload(orderId: orderId)),
             onModifyGrid: notifier.modifyGrid,
+            onCancelPendingOrder: notifier.cancelPendingOrder,
+            onModifyPendingOrder: notifier.modifyPendingOrder,
+            // The group spans the whole symbol + side, not just this card's
+            // deploy -- the line says so by quoting the group's own figures.
+            reversalGroup: (grouped[key]?.isNotEmpty ?? false)
+                ? state.basketStatus?.reversalGroupFor(grouped[key]!.first.symbol, grouped[key]!.first.direction)
+                : null,
             rescueForTicket: state.rescueForTicket,
             canHedge: state.canHedge,
             hedgeUnavailableReason: hedgeUnavailableReasonFor(state.marginMode),
@@ -833,7 +840,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
       if (showFilterBar && filterBarOn == PositionsBlocks.handOpened)
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-          sliver: SliverToBoxAdapter(child: _buildFilterBar(context)),
+          sliver: SliverToBoxAdapter(child: _buildFilterBar(context, pendingCount: pendingOrders.length)),
         ),
       // Split from the SliverList above so a big hand-opened count only
       // costs what is actually on screen: SliverList.builder asks for an
@@ -1088,7 +1095,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
 
   /// Search (icon that expands into a field) + All/Open/Pending/Unmanaged
   /// filter chips + New Tranche + grid/layout toggle + sort + "Collapse all".
-  Widget _buildFilterBar(BuildContext context) {
+  Widget _buildFilterBar(BuildContext context, {int pendingCount = 0}) {
     final searching = _query.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1133,7 +1140,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                   children: [
                     for (final option in _PositionsFilter.values) ...[
                       _FilterChip(
-                        label: _filterLabel(option),
+                        label: _filterLabel(option, pendingCount: pendingCount),
                         selected: _filter == option,
                         // Only "All" gets the checkmark -- it's the resting
                         // state, so a check reads as "showing everything"
@@ -1201,14 +1208,16 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
     );
   }
 
-  String _filterLabel(_PositionsFilter filter) {
+  /// The Pending chip carries the resting-order count, so the number of
+  /// orders waiting at the broker is one glance (and one tap) away.
+  String _filterLabel(_PositionsFilter filter, {int pendingCount = 0}) {
     switch (filter) {
       case _PositionsFilter.all:
         return 'All';
       case _PositionsFilter.open:
         return 'Open';
       case _PositionsFilter.pending:
-        return 'Pending';
+        return pendingCount > 0 ? 'Pending · $pendingCount' : 'Pending';
       case _PositionsFilter.unmanaged:
         return 'Unmanaged';
     }

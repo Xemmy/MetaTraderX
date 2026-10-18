@@ -9,6 +9,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
+import '../../../widgets/account_mode_badge.dart';
 import '../../../widgets/pnl_text.dart';
 import '../providers/dashboard_providers.dart';
 
@@ -112,6 +113,8 @@ class AccountRow extends StatelessWidget {
                       style: context.text.labelLarge?.copyWith(color: selected ? tokens.brand : null),
                     ),
                   ),
+                  AccountModeBadge(isDemo: snapshot.accountInfo?.isDemo),
+                  const SizedBox(width: AppSpacing.sm),
                   if (copyTarget) ...[
                     Tooltip(
                       message: 'Orders you place are copied here',
@@ -217,8 +220,10 @@ class AccountSwitcherButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
-    final (selected, count, status) = ref.watch(
-      dashboardProvider.select((s) => (s.selectedAccountId, s.accounts.length, s.connectionStatus)),
+    final (selected, count, status, isDemo) = ref.watch(
+      dashboardProvider.select(
+        (s) => (s.selectedAccountId, s.accounts.length, s.connectionStatus, s.accountInfo?.isDemo),
+      ),
     );
     if (count == 0 || selected == null) {
       return const Padding(
@@ -244,7 +249,17 @@ class AccountSwitcherButton extends ConsumerWidget {
           height: 8,
           decoration: BoxDecoration(shape: BoxShape.circle, color: dotColor),
         ),
-        label: Text(count > 1 ? '$label  ·  $count' : label),
+        label: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(count > 1 ? '$label  ·  $count' : label),
+            const SizedBox(width: 6),
+            // Always beside the account it describes, on every tab: which
+            // kind of account a command is about to hit is not something the
+            // trader should have to open a sheet to find out.
+            AccountModeBadge(isDemo: isDemo),
+          ],
+        ),
         onPressed: () => showModalBottomSheet<void>(
           context: context,
           isScrollControlled: true,
