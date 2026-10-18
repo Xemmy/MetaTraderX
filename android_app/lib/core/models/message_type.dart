@@ -33,6 +33,12 @@ enum MessageType {
   /// unlike [marketRegime], no guard on either side reads it.
   mtfStructure('MTF_STRUCTURE'),
 
+  /// The EA's explicit failure answer to a REQUEST_STRUCTURE_ANALYSIS it could
+  /// not satisfy (mt5_ea/MtfStructureAnalyzer.mqh's SendStructureError):
+  /// engine disabled, unknown symbol, throttled, or no history yet. Echoes the
+  /// request's `requestId`. Point-in-time -- not cached or replayed.
+  structureAnalysisError('STRUCTURE_ANALYSIS_ERROR'),
+
   /// Bridge's point-to-point reply to a GET_STRUCTURE_SNAPSHOT -- the cached
   /// [mtfStructure] for one symbol plus availability and freshness. Not an EA
   /// broadcast, same status as [regimeSnapshot]/[availableSymbols].

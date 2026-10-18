@@ -299,6 +299,33 @@ export interface MtfPoi {
 }
 
 /**
+ * EA->bridge->app only (mt5_ea/MtfStructureAnalyzer.mqh's SendStructureError),
+ * not app-originated -- not part of MessageType/payloadValidators, same as
+ * MtfStructurePayload above.
+ *
+ * The EA's answer to a REQUEST_STRUCTURE_ANALYSIS it could NOT satisfy, so the
+ * app can say why immediately instead of timing out and guessing. Point-in-time
+ * event: NOT cached or replayed by the bridge (a client connecting later would
+ * render a stale failure as news). Advisory only, like the rest of the engine;
+ * nothing reads it for a guard decision.
+ *
+ * `requestId` is echoed from the request and is optional for the same reason
+ * it is there: an app that sent none is not waiting on a specific reply.
+ * `retryAfterSeconds` is present only for THROTTLED. An EA build predating
+ * this frame simply never sends it, and the app falls back to its timeout.
+ */
+export interface StructureAnalysisErrorPayload {
+  requestId?: string;
+  symbol: string;
+  preset: StructurePreset;
+  /** DISABLED: InpMtfEnabled off or engine not initialised. UNKNOWN_SYMBOL: the terminal does not carry it. THROTTLED: inside the manual re-run gap. NO_HISTORY: bars not available yet. */
+  reason: "DISABLED" | "UNKNOWN_SYMBOL" | "THROTTLED" | "NO_HISTORY";
+  message: string;
+  retryAfterSeconds?: number;
+  timestamp: number;
+}
+
+/**
  * EA->bridge->app only (mt5_ea/MtfStructureAnalyzer.mqh's BroadcastStructure),
  * not app-originated -- not part of MessageType/payloadValidators, same as
  * TickPayload/MarketRegimePayload above.

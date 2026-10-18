@@ -12,6 +12,7 @@ import '../../../core/models/grid_zone_status.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/models/max_lot_ladder_status.dart';
 import '../../../core/models/mtf_structure.dart';
+import '../../../core/models/structure_analysis_error.dart';
 import '../../../core/models/profit_cycle.dart';
 import '../../../core/models/profit_cycle_ended.dart';
 import '../../../core/models/regime_history.dart';
@@ -352,6 +353,9 @@ class DashboardState {
   /// Multi-Timeframe Structure & POI Engine map for the currently selected
   /// account. See [AccountSnapshot.mtfStructure].
   MtfStructureMap? get mtfStructure => _selected.mtfStructure;
+
+  /// See [AccountSnapshot.structureError].
+  StructureAnalysisError? get structureError => _selected.structureError;
 
   /// The bridge's cached-map reply for the currently selected account. See
   /// [AccountSnapshot.structureSnapshot].

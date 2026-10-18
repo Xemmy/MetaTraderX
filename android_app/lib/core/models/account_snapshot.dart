@@ -12,6 +12,7 @@ import 'grid_zone_status.dart';
 import 'market_regime.dart';
 import 'max_lot_ladder_status.dart';
 import 'mtf_structure.dart';
+import 'structure_analysis_error.dart';
 import 'profit_cycle.dart';
 import 'profit_cycle_ended.dart';
 import 'regime_history.dart';
@@ -78,6 +79,7 @@ class AccountSnapshot {
     this.strategyRecommendation,
     this.mtfStructure,
     this.structureSnapshot,
+    this.structureError,
     this.autoStrategyActive = false,
     this.strategyDeploys = const [],
     this.symbolCatalog = const SymbolCatalog(),
@@ -432,6 +434,10 @@ class AccountSnapshot {
   /// bridge's own availability/freshness verdict alongside the map.
   final MtfStructureSnapshot? structureSnapshot;
 
+  /// Latest STRUCTURE_ANALYSIS_ERROR: why the EA could not answer a Structure
+  /// Map re-run. Matched to a request by `requestId` on the screen.
+  final StructureAnalysisError? structureError;
+
   /// Dashboard Auto-Strategy toggle: mirrors the EA's confirmed
   /// g_AutoStrategyActive state (see [AutoStrategyStatus]). Updated
   /// optimistically on toggle, then reconciled by the next
@@ -527,6 +533,7 @@ class AccountSnapshot {
     StrategyRecommendation? strategyRecommendation,
     MtfStructureMap? mtfStructure,
     MtfStructureSnapshot? structureSnapshot,
+    StructureAnalysisError? structureError,
     bool? autoStrategyActive,
     List<StrategyDeployStatus>? strategyDeploys,
     SymbolCatalog? symbolCatalog,
@@ -589,6 +596,7 @@ class AccountSnapshot {
       strategyRecommendation: strategyRecommendation ?? this.strategyRecommendation,
       mtfStructure: mtfStructure ?? this.mtfStructure,
       structureSnapshot: structureSnapshot ?? this.structureSnapshot,
+      structureError: structureError ?? this.structureError,
       autoStrategyActive: autoStrategyActive ?? this.autoStrategyActive,
       strategyDeploys: strategyDeploys ?? this.strategyDeploys,
       symbolCatalog: symbolCatalog ?? this.symbolCatalog,

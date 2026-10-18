@@ -290,6 +290,12 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   per `REQUEST_STRUCTURE_ANALYSIS` answered. Read-only — nothing here selects, modifies or trades a
   symbol. See Multi-Timeframe Structure & POI Engine below.
 
+- `STRUCTURE_ANALYSIS_ERROR` — `{ requestId?, symbol, preset, reason, message, retryAfterSeconds?,
+  timestamp }`. The EA's explicit answer to a `REQUEST_STRUCTURE_ANALYSIS` it could not satisfy,
+  instead of staying silent: `reason` is `DISABLED` (engine off / not initialised),
+  `UNKNOWN_SYMBOL`, `THROTTLED` (carries `retryAfterSeconds`) or `NO_HISTORY`. Point-in-time — the
+  bridge does not cache or replay it. Read-only.
+
   It additionally carries the **Indicator Confluence Layer**, all measured on `entryTf`:
   `entryAtr` (the entry-TF ATR, the same reading the macro/swing tiers already report for theirs,
   and the unit every level below is sized in), `vwap`
@@ -693,8 +699,8 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
 - `REQUEST_STRUCTURE_ANALYSIS` — `{ symbol, preset, requestId? }`. Re-runs the structural read on a
   different timeframe preset (`"SWING"`/`"INTRADAY"`/`"SCALP"`). The only analysis message the
   bridge relays here rather than answering itself, because a different preset reads bars the bridge
-  has never seen. Answered with one `MTF_STRUCTURE` line echoing `requestId`, and nothing else —
-  it places no order. An unrecognized preset is rejected and logged, never defaulted. See below.
+  has never seen. Answered with one `MTF_STRUCTURE` line echoing `requestId` (or one
+  `STRUCTURE_ANALYSIS_ERROR` saying why not), and nothing else — it places no order. An unrecognized preset is rejected and logged, never defaulted. See below.
 
 ## Multi-Timeframe Structure & POI Engine
 

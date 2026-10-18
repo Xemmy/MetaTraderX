@@ -624,16 +624,21 @@ public:
    // that.
    void RunOnDemand(string symbol, ENUM_MTF_PRESET preset, string requestId)
    {
+      string target = (StringLen(symbol) == 0) ? m_symbol : symbol;
+
       if(!InpMtfEnabled || !m_ready)
       {
          LogDebug("BridgeEA: MTF Structure re-run ignored -- engine disabled or not initialized");
+         SendStructureError(requestId, target, preset, "DISABLED",
+                            "Structure engine is disabled or not initialized", 0);
          return;
       }
 
-      string target = (StringLen(symbol) == 0) ? m_symbol : symbol;
       if(target != m_symbol && !SymbolSelect(target, true))
       {
          LogError(StringFormat("BridgeEA: MTF Structure re-run rejected -- unknown symbol %s", target));
+         SendStructureError(requestId, target, preset, "UNKNOWN_SYMBOL",
+                            StringFormat("Symbol %s is not available in the terminal", target), 0);
          return;
       }
 
@@ -647,20 +652,29 @@ public:
       int minGap = (InpMtfMinManualIntervalSeconds > 0) ? InpMtfMinManualIntervalSeconds : 0;
       if(m_lastManualRunTime != 0 && (now - m_lastManualRunTime) < minGap)
       {
+         int retryAfter = minGap - (int)(now - m_lastManualRunTime);
          LogDebug(StringFormat("BridgeEA: MTF Structure re-run throttled (%d s since last, minimum %d s)",
                             (int)(now - m_lastManualRunTime), minGap));
+         SendStructureError(requestId, target, preset, "THROTTLED",
+                            "Re-run requested too soon", retryAfter);
          return;
       }
+
+      // Stamped before Evaluate, not after: a run that finds no history
+      // still spent the CopyRates calls, and stamping only on success left
+      // repeated failures completely unthrottled.
+      m_lastManualRunTime = now;
 
       MtfStructure s;
       if(!Evaluate(s, target, preset))
       {
          LogDebug(StringFormat("BridgeEA: MTF Structure re-run for %s preset %s produced no reading (history may still be downloading)",
                             target, MtfPresetToString(preset)));
+         SendStructureError(requestId, target, preset, "NO_HISTORY",
+                            StringFormat("No price history available yet for %s", target), 0);
          return;
       }
 
-      m_lastManualRunTime = now;
       BroadcastStructure(s, target, requestId, true);
    }
 
@@ -1330,6 +1344,30 @@ private:
    }
 
    //--- wire ----------------------------------------------------------------
+
+   // Explicit failure answer to a REQUEST_STRUCTURE_ANALYSIS (see
+   // StructureAnalysisErrorPayload in vps_bridge/src/schemas/types.ts). Keys
+   // must match that interface and structure_analysis_error.dart exactly.
+   // requestId/retryAfterSeconds are omitted when empty/zero, the same
+   // optional-field stance the app parser takes. Reports only; never trades.
+   bool SendStructureError(string requestId, string symbol, ENUM_MTF_PRESET preset,
+                           string reason, string message, int retryAfterSeconds)
+   {
+      string payload = "{";
+      if(StringLen(requestId) > 0)
+         payload += StringFormat("\"requestId\":\"%s\",", JsonEscape(requestId));
+      payload += StringFormat("\"symbol\":\"%s\",\"preset\":\"%s\",\"reason\":\"%s\",\"message\":\"%s\"",
+                              JsonEscape(symbol), MtfPresetToString(preset), reason, JsonEscape(message));
+      if(retryAfterSeconds > 0)
+         payload += StringFormat(",\"retryAfterSeconds\":%d", retryAfterSeconds);
+      payload += StringFormat(",\"timestamp\":%d}", EpochMillis());
+
+      bool sent = SendLine(BuildEnvelope("STRUCTURE_ANALYSIS_ERROR", payload));
+      if(!sent)
+         LogError(StringFormat("BridgeEA: STRUCTURE_ANALYSIS_ERROR (%s) for %s not delivered -- socket write failed (err %d)",
+                               reason, symbol, GetLastError()));
+      return sent;
+   }
 
    bool BroadcastStructure(const MtfStructure &s, string symbol, string requestId, bool onDemand)
    {

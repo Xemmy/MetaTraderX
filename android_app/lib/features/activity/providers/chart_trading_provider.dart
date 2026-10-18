@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/models/market_regime.dart';
 import '../../../core/models/mtf_structure.dart';
+import '../../../core/models/structure_analysis_error.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 
 /// Phase RISK: Account Capital Protection & Hard Emergency Kill-Switch --
@@ -91,3 +92,9 @@ class ChartTradingController {
     return _ref.read(dashboardProvider.notifier).nukeAll();
   }
 }
+
+/// The EA's latest STRUCTURE_ANALYSIS_ERROR, if any. The Structure Map screen
+/// settles its in-flight re-run with it only when the `requestId` matches.
+final structureErrorProvider = Provider<StructureAnalysisError?>((ref) {
+  return ref.watch(dashboardProvider.select((s) => s.structureError));
+});

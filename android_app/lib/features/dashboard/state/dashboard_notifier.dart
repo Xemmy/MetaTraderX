@@ -41,6 +41,7 @@ import '../../../core/models/start_profit_cycle.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/models/tp_ladder.dart';
 import '../../../core/models/mtf_structure.dart';
+import '../../../core/models/structure_analysis_error.dart';
 import '../../../core/models/ea_config.dart';
 import '../../../core/models/rescue_ended.dart';
 import '../../../core/models/rescue_hedge.dart';
@@ -2005,6 +2006,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // whether a given arrival settles its in-flight request.
         final structure = MtfStructureMap.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(mtfStructure: structure));
+      case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.structureAnalysisError:
+        // The EA's explicit "could not run that" for a Structure Map re-run.
+        // The screen matches it to its in-flight request by requestId.
+        final structureError = StructureAnalysisError.fromJson(payload);
+        _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(structureError: structureError));
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.structureSnapshot:
         // Reply to this app's own GET_STRUCTURE_SNAPSHOT, not an EA
         // broadcast -- same routing as REGIME_SNAPSHOT below.

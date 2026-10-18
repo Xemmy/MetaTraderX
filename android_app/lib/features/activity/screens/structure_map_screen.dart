@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/mtf_structure.dart';
+import '../../../core/models/structure_analysis_error.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
@@ -179,11 +180,30 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
     });
   }
 
+  /// Settles the in-flight re-run with the EA's stated reason when, and only
+  /// when, the failure frame echoes the requestId we are waiting on. The
+  /// timeout stays as the fallback for an EA build that never sends one.
+  void _failIfMatching(StructureAnalysisError? error) {
+    final pending = _pendingRequestId;
+    if (pending == null || error == null) return;
+    if (error.requestId != pending) return;
+
+    _rerunTimeout_?.cancel();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pendingRequestId != pending) return;
+      setState(() {
+        _pendingRequestId = null;
+        _rerunError = error.displayMessage;
+      });
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final map = ref.watch(mtfStructureProvider);
     final snapshot = ref.watch(structureSnapshotProvider);
     _settleIfMatching(map);
+    _failIfMatching(ref.watch(structureErrorProvider));
 
     final selected = _selectedSymbol;
     // Guarded by symbol, not just presence: the EA's own periodic broadcast
