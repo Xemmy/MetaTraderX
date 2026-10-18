@@ -290,6 +290,24 @@ void main() {
     );
   });
 
+  testWidgets('falls back to the bridge-cached snapshot when no live reading', (
+    tester,
+  ) async {
+    final snapshot = MtfStructureSnapshot.fromJson({
+      ...broadcast(),
+      'available': true,
+      'message': '',
+      'asOfMs': DateTime.now().millisecondsSinceEpoch,
+      'ageMs': 1000,
+      'stale': false,
+    });
+
+    await tester.pumpWidget(screenWith(snapshot: snapshot));
+    await tester.pumpAndSettle();
+
+    expect(find.text('D1 — Macro Baseline'), findsOneWidget);
+  });
+
   testWidgets('switching to a different symbol hides the previous reading', (
     tester,
   ) async {

@@ -133,7 +133,7 @@
 // analyzer's 60s because D1/H4 structure does not move minute to minute and
 // the CopyRates cost is real.
 //
-// Relies on helpers already defined in BridgeEA.mq5: SendLine,
+// Relies on helpers already defined in BridgeEA.mq5: SendLine, BridgeLinkUp,
 // BuildEnvelope, JsonEscape, EpochMillis, LogDebug/LogInfo/LogWarn/LogError, PipSize. MQL5 resolves
 // calls across the whole compiled module, so declaration order between this
 // file and BridgeEA.mq5 does not matter.
@@ -570,19 +570,37 @@ public:
       if(!intervalElapsed && !newBar)
          return false;
 
+      // No link to the bridge: stay armed instead of evaluating (D1 CopyRates
+      // on every tick) and consuming this bar/interval on a frame that
+      // cannot be delivered. The reconnect path re-arms via ForceBroadcastNext.
+      if(!BridgeLinkUp())
+         return false;
+
       MtfStructure s;
       if(!Evaluate(s, m_symbol, InpMtfDefaultPreset))
          return false;
 
-      // Stamped only once a reading was actually produced -- a history
-      // series still downloading right after attach leaves both armed so
-      // the very next tick retries, instead of consuming this bar/interval
-      // and going quiet until the next one.
+      // Stamped only once the reading was actually produced AND sent -- a
+      // history series still downloading right after attach, or a socket
+      // write that failed, leaves both armed so the very next tick retries,
+      // instead of consuming this bar/interval and going quiet until the
+      // next one.
+      if(!BroadcastStructure(s, m_symbol, "", false))
+         return false;
+
       m_lastBroadcastTime = now;
       m_lastBarTime       = newBar ? barTime : iTime(m_symbol, entryTf, 0);
-
-      BroadcastStructure(s, m_symbol, "", false);
       return true;
+   }
+
+   // The bridge drops its cached MTF_STRUCTURE the moment the EA's socket
+   // closes, so after a reconnect the app would otherwise see an empty map
+   // until the next interval/new bar. Re-arms the periodic gate so the very
+   // next Update() broadcasts.
+   void ForceBroadcastNext()
+   {
+      m_lastBroadcastTime = 0;
+      m_lastBarTime       = 0;
    }
 
    // On-demand re-run, driven by the app's REQUEST_STRUCTURE_ANALYSIS (see
@@ -1313,7 +1331,7 @@ private:
 
    //--- wire ----------------------------------------------------------------
 
-   void BroadcastStructure(const MtfStructure &s, string symbol, string requestId, bool onDemand)
+   bool BroadcastStructure(const MtfStructure &s, string symbol, string requestId, bool onDemand)
    {
       int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
 
@@ -1378,7 +1396,9 @@ private:
 
       string payload = core + confluence + StringFormat(",\"timestamp\":%d}", EpochMillis());
 
-      SendLine(BuildEnvelope("MTF_STRUCTURE", payload));
+      bool sent = SendLine(BuildEnvelope("MTF_STRUCTURE", payload));
+      if(!sent)
+         LogError(StringFormat("BridgeEA: MTF Structure %s not delivered -- socket write failed (err %d)", symbol, GetLastError()));
       LogDebug(StringFormat("BridgeEA: MTF Structure %s [%s %s/%s/%s] -> %s / %s / %s, %d POI(s), Asian %s (%d bars), offset %+d min%s | %s conf %s, SL %s TP %s/%s",
                          symbol, MtfPresetToString(s.preset),
                          MtfTimeframeToString(s.macroTf), MtfTimeframeToString(s.swingTf), MtfTimeframeToString(s.entryTf),
@@ -1387,6 +1407,7 @@ private:
                          s.serverGmtOffsetMinutes, onDemand ? " (on demand)" : "",
                          MtfDirectionalBiasToString(s.directionalBias), MtfConfidenceToString(s.confidence),
                          DoubleToString(s.stopLoss, digits), DoubleToString(s.takeProfit1, digits), DoubleToString(s.takeProfit2, digits)));
+      return sent;
    }
 };
 

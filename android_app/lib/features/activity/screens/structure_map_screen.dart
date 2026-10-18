@@ -191,16 +191,21 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
     // from) must never be rendered as if it were about the selected pair --
     // that would be the exact fabrication this screen's "real data only"
     // rule exists to prevent.
-    final matchedMap =
-        (map != null && selected != null && _symbolsMatch(map.symbol, selected))
-        ? map
-        : null;
     final matchedSnapshot =
         (snapshot != null &&
             selected != null &&
             _symbolsMatch(snapshot.symbol, selected))
         ? snapshot
         : null;
+    // Falls back to the bridge-cached reading from GET_STRUCTURE_SNAPSHOT
+    // when no live broadcast for this symbol has arrived (fresh connect,
+    // bridge restart). Same symbol guard as above, so it is still real data
+    // about the selected pair -- and it carries its own age, so staleness is
+    // flagged rather than hidden.
+    final matchedMap =
+        (map != null && selected != null && _symbolsMatch(map.symbol, selected))
+        ? map
+        : matchedSnapshot?.map;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Structure Map')),

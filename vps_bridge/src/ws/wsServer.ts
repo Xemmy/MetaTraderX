@@ -771,7 +771,9 @@ export class WsRelayServer {
       // defensively rather than trusted, then cached only when it is the
       // EA's own periodic reading -- see lastMtfStructureByAccount.
       const structure = this.narrowMtfStructure(payload);
-      if (structure && !structure.onDemand) {
+      if (!structure) {
+        logger.warn("Dropped unusable MTF_STRUCTURE frame from EA (not cached)", { accountId });
+      } else if (!structure.onDemand) {
         this.lastMtfStructureByAccount.set(accountId, structure);
       }
     } else if ((type as string) === "AUTO_STRATEGY_STATUS") {

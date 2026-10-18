@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.23"
+#property version   "4.24"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -2335,6 +2335,7 @@ void TryReconnect()
       SendMarketWatchSymbols(); // same fresh-connect handshake as OnInit
       SendEaConfig("", "");
       SendStrategyDeploysStatus(); // restored Strategy N/S deploys, so the app's Stop controls are right at once
+      g_mtfStructure.ForceBroadcastNext(); // bridge cleared its structure cache on our disconnect
    }
    else
    {
@@ -2439,6 +2440,13 @@ void CheckBridgeWatchdog()
    {
       LogWarn(StringFormat("BridgeEA: Watchdog - %s (auto-cancel disabled)", tierMsg));
    }
+}
+
+// True while the socket to vps_bridge is open. Lets analyzers skip expensive
+// work for a frame SendLine could not deliver anyway.
+bool BridgeLinkUp()
+{
+   return (g_socket != INVALID_HANDLE && SocketIsConnected(g_socket));
 }
 
 bool SendLine(const string json)
