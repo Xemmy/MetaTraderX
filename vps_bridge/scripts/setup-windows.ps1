@@ -95,23 +95,43 @@ if (-not (Test-Path $envPath)) {
     Write-Host ".env already exists -- leaving it alone"
 }
 
-$placeholder = "HMAC_SECRET=change-me-to-a-long-random-secret"
-$envContent = Get-Content -Path $envPath -Raw
-if ($envContent.Contains($placeholder)) {
-    # RandomNumberGenerator.Create() + GetBytes() (rather than the newer
-    # static ::Fill()) works on both Windows PowerShell 5.1 (.NET Framework)
-    # and PowerShell 7 (.NET/.NET Core), since many Windows VPS images still
-    # default to 5.1.
+# RandomNumberGenerator.Create() + GetBytes() (rather than the newer static
+# ::Fill()) works on both Windows PowerShell 5.1 (.NET Framework) and
+# PowerShell 7 (.NET/.NET Core), since many Windows VPS images still default
+# to 5.1.
+function New-RandomHexSecret {
     $secretBytes = New-Object byte[] 32
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
     try { $rng.GetBytes($secretBytes) } finally { $rng.Dispose() }
-    $secret = -join ($secretBytes | ForEach-Object { $_.ToString('x2') })
-    $envContent = $envContent.Replace($placeholder, "HMAC_SECRET=$secret")
+    return -join ($secretBytes | ForEach-Object { $_.ToString('x2') })
+}
+
+$envContent = Get-Content -Path $envPath -Raw
+
+$hmacPlaceholder = "HMAC_SECRET=change-me-to-a-long-random-secret"
+if ($envContent.Contains($hmacPlaceholder)) {
+    $secret = New-RandomHexSecret
+    $envContent = $envContent.Replace($hmacPlaceholder, "HMAC_SECRET=$secret")
     Set-Content -Path $envPath -Value $envContent -NoNewline
     Write-Host "Generated a random HMAC_SECRET into .env"
     Write-Warn "Copy this exact secret into the Android app's setup screen (Settings icon on first run): $secret"
 } else {
     Write-Host "HMAC_SECRET in .env is already customized -- leaving it alone"
+}
+
+# The JWT secret signs the WSS handshake token. Left at the public
+# .env.example placeholder, anyone can mint a valid token, so the JWT layer
+# (and its per-device account scoping) would protect nothing.
+$jwtPlaceholder = "JWT_SECRET=change-me-to-a-different-long-random-secret"
+$envContent = Get-Content -Path $envPath -Raw
+if ($envContent.Contains($jwtPlaceholder)) {
+    $jwtSecret = New-RandomHexSecret
+    $envContent = $envContent.Replace($jwtPlaceholder, "JWT_SECRET=$jwtSecret")
+    Set-Content -Path $envPath -Value $envContent -NoNewline
+    Write-Host "Generated a random JWT_SECRET into .env"
+    Write-Warn "Mint a token for each paired device with: npm run issue-token -- --sub <id>"
+} else {
+    Write-Host "JWT_SECRET in .env is already customized -- leaving it alone"
 }
 
 Write-Step "Checking for a TLS certificate"

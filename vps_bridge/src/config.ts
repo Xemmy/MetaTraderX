@@ -3,6 +3,21 @@ import path from "node:path";
 
 const isProd = process.env.NODE_ENV === "production";
 
+// Numeric env vars: unset or blank falls back to the default; anything else
+// must parse to a finite number or startup fails. Plain Number(env ?? d) let
+// "3s" become NaN (every NaN comparison is false, so the HMAC skew check, the
+// nonce cache and the risk guards all silently stopped enforcing) and "" become
+// 0 (which disables the drawdown and daily-loss caps).
+function envNumber(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) {
+    throw new Error(`${name} must be a finite number, got "${raw}"`);
+  }
+  return value;
+}
+
 const hmacSecret = process.env.HMAC_SECRET;
 if (!hmacSecret) {
   if (isProd) {
@@ -12,6 +27,25 @@ if (!hmacSecret) {
   console.warn(
     "[config] HMAC_SECRET not set - using an insecure development default. Do not use this in production."
   );
+}
+
+// The .env.example placeholders. A .env copied from the template without
+// replacing them is as bad as an unset secret: the value is public.
+const PLACEHOLDER_SECRETS = new Set([
+  "change-me-to-a-long-random-secret",
+  "change-me-to-a-different-long-random-secret",
+]);
+for (const [name, value] of [
+  ["HMAC_SECRET", hmacSecret],
+  ["JWT_SECRET", process.env.JWT_SECRET],
+] as const) {
+  if (value !== undefined && PLACEHOLDER_SECRETS.has(value)) {
+    if (isProd) {
+      throw new Error(`${name} is still the .env.example placeholder; set a real secret`);
+    }
+    // eslint-disable-next-line no-console
+    console.warn(`[config] ${name} is still the .env.example placeholder. Do not use this in production.`);
+  }
 }
 
 const jwtSecret = process.env.JWT_SECRET;
@@ -65,12 +99,12 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.18.1";
+export const BRIDGE_VERSION = "1.18.2";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
   wss: {
-    port: Number(process.env.WSS_PORT ?? 8443),
+    port: envNumber("WSS_PORT", 8443),
     tlsCertPath: path.resolve(process.env.TLS_CERT_PATH ?? "./certs/server.crt"),
     tlsKeyPath: path.resolve(process.env.TLS_KEY_PATH ?? "./certs/server.key"),
     // Phase 8 hardening: pin the minimum negotiated TLS version. Defaults to
@@ -80,7 +114,7 @@ export const config = {
   },
   tcp: {
     host: process.env.TCP_HOST ?? "127.0.0.1",
-    port: Number(process.env.TCP_PORT ?? 5555),
+    port: envNumber("TCP_PORT", 5555),
     // Phase 8 hardening: only these remote IPs may complete the EA's INIT
     // handshake (src/security/ipAllowlist.ts). Defaults to loopback-only,
     // matching the existing TCP_HOST=127.0.0.1 default -- widen this (and
@@ -93,7 +127,7 @@ export const config = {
   },
   hmac: {
     secret: hmacSecret ?? "dev-only-insecure-secret-change-me",
-    maxSkewMs: Number(process.env.HMAC_MAX_SKEW_MS ?? 3000),
+    maxSkewMs: envNumber("HMAC_MAX_SKEW_MS", 3000),
   },
   auth: {
     // Phase 8: JWT bearer-token auth gating the WSS handshake itself, on
@@ -105,10 +139,10 @@ export const config = {
     issuer: process.env.JWT_ISSUER ?? "mtx-vps-bridge",
     audience: process.env.JWT_AUDIENCE ?? "mtx-android-app",
     // Default validity for tokens minted by scripts/issue-token.ts.
-    defaultExpiresInDays: Number(process.env.JWT_EXPIRES_IN_DAYS ?? 365),
+    defaultExpiresInDays: envNumber("JWT_EXPIRES_IN_DAYS", 365),
   },
   heartbeat: {
-    intervalMs: Number(process.env.HEARTBEAT_INTERVAL_MS ?? 3000),
+    intervalMs: envNumber("HEARTBEAT_INTERVAL_MS", 3000),
   },
   logging: {
     // pino level name: "debug" | "info" | "warn" | "error" (also accepts
@@ -125,7 +159,7 @@ export const config = {
           ? ""
           : "logs/bridge.log",
     // Rolled to <file>.1 at startup once larger than this.
-    maxFileBytes: Number(process.env.LOG_MAX_FILE_BYTES ?? 20 * 1024 * 1024),
+    maxFileBytes: envNumber("LOG_MAX_FILE_BYTES", 20 * 1024 * 1024),
   },
   sentry: {
     // Unset disables Sentry entirely (index.ts skips Sentry.init) -- error
@@ -138,23 +172,23 @@ export const config = {
     // bridge independent of (and in addition to) the EA's own hard lot cap
     // (CLAUDE.md: "Enforce hard position-size limits ... inside the MQL5 EA
     // directly" -- this is the bridge-side layer of that same defense).
-    maxGridRiskPercent: Number(process.env.MAX_GRID_RISK_PERCENT ?? 15),
+    maxGridRiskPercent: envNumber("MAX_GRID_RISK_PERCENT", 15),
     // Max-slippage guard (risk/slippageGuard.ts): rejects EXECUTE_ORDER if
     // its client-observed price has drifted more than this many pips from
     // the broker's live tick by the time it reaches the bridge.
-    maxSlippagePips: Number(process.env.MAX_SLIPPAGE_PIPS ?? 10),
+    maxSlippagePips: envNumber("MAX_SLIPPAGE_PIPS", 10),
     // Max-drawdown guard (risk/drawdownGuard.ts): hard-blocks new
     // EXECUTE_ORDER/DEPLOY_STRATEGY_X commands once an account's floating
     // loss exceeds this percent of its balance. <=0 disables the guard
     // entirely, mirroring maxDailyLossMoney below -- kept aligned with the
     // EA's own equity kill-switch ceiling (see maxAccountDrawdownPercent).
-    maxDrawdownPercent: Number(process.env.MAX_DRAWDOWN_PERCENT ?? 80),
+    maxDrawdownPercent: envNumber("MAX_DRAWDOWN_PERCENT", 80),
     // Free Margin Ratio guard (risk/gridRiskGuard.ts's
     // checkGridMarginRequirement): rejects a DEPLOY_STRATEGY_X whose
     // estimated total margin requirement across every proposed grid level
     // would leave free margin below this percent of that requirement
     // (Phase RISK: "Reject deployment payloads if Free Margin Ratio < 300%").
-    minFreeMarginRatioPercent: Number(process.env.MIN_FREE_MARGIN_RATIO_PERCENT ?? 300),
+    minFreeMarginRatioPercent: envNumber("MIN_FREE_MARGIN_RATIO_PERCENT", 300),
     // Rolling 24h daily-loss cap (risk/gridRiskGuard.ts's
     // checkDailyLossLimit + DailyRealizedLossTracker): hard-blocks new
     // EXECUTE_ORDER/DEPLOY_STRATEGY_X commands once an account's realized
@@ -162,7 +196,7 @@ export const config = {
     // currency. 0 (or negative) disables the check -- unlike the
     // percent-based guards above, a money ceiling is account-size-relative
     // and has no universally sane always-on default.
-    maxDailyLossMoney: Number(process.env.MAX_DAILY_LOSS_MONEY ?? 500),
+    maxDailyLossMoney: envNumber("MAX_DAILY_LOSS_MONEY", 500),
     // The account-level hard drawdown ceiling the whole ecosystem is built
     // around (CLAUDE.md / the EA's own equity kill-switch, and the app's
     // persistent "SAFETY: n% MAX DRAWDOWN" badge, which renders whatever
@@ -175,12 +209,12 @@ export const config = {
     // the account; the EA's live value (which can be 0 = disabled) always
     // takes precedence once seen -- see strategyRecommender.ts's
     // computeRiskBudget.
-    maxAccountDrawdownPercent: Number(process.env.MAX_ACCOUNT_DRAWDOWN_PERCENT ?? 80),
+    maxAccountDrawdownPercent: envNumber("MAX_ACCOUNT_DRAWDOWN_PERCENT", 80),
     // High-Frequency Risk Guard (risk/zVwapRiskGuard.ts): blocks further
     // DEPLOY_STRATEGY_Z_VWAP deploys for an account once this many
     // consecutive realized losses on that strategy land on the same server
     // day, until midnight server time.
-    maxZVwapConsecutiveLosses: Number(process.env.MAX_ZVWAP_CONSECUTIVE_LOSSES ?? 3),
+    maxZVwapConsecutiveLosses: envNumber("MAX_ZVWAP_CONSECUTIVE_LOSSES", 3),
   },
   analysis: {
     // Smart Strategy Recommendation Engine (analysis/strategyRecommender.ts):
@@ -192,13 +226,13 @@ export const config = {
     // that broadcast, and the two disagreeing just makes the app's
     // recommendation more conservative than the EA's own verdict, never
     // less (see recommendStrategy's doc comment).
-    adxTrendThreshold: Number(process.env.ADX_TREND_THRESHOLD ?? 25),
+    adxTrendThreshold: envNumber("ADX_TREND_THRESHOLD", 25),
     // A cached MARKET_REGIME older than this is still returned by
     // GET_REGIME_SNAPSHOT, but flagged `stale` so the app can say "this
     // reading is from N minutes ago" instead of presenting it as live. The
     // EA rebroadcasts at least once a minute (InpRegimeBroadcastSeconds),
     // so anything past a few minutes means the EA link is degraded.
-    regimeStaleAfterMs: Number(process.env.REGIME_STALE_AFTER_MS ?? 5 * 60 * 1000),
+    regimeStaleAfterMs: envNumber("REGIME_STALE_AFTER_MS", 5 * 60 * 1000),
     // Multi-Timeframe Structure & POI Engine (analysis/structureSnapshot.ts):
     // the same idea as regimeStaleAfterMs, but a longer window because the
     // EA's structural broadcast is far slower -- InpMtfBroadcastSeconds
@@ -208,7 +242,7 @@ export const config = {
     // healthy reading as stale on most polls. Keep this comfortably above
     // InpMtfBroadcastSeconds; 15 minutes is three broadcast intervals, so it
     // only trips once the EA link has actually degraded.
-    structureStaleAfterMs: Number(process.env.STRUCTURE_STALE_AFTER_MS ?? 15 * 60 * 1000),
+    structureStaleAfterMs: envNumber("STRUCTURE_STALE_AFTER_MS", 15 * 60 * 1000),
   },
   assistant: {
     // "anthropic" | "openai_compatible" | undefined (feature off). The
@@ -225,35 +259,35 @@ export const config = {
     // targets Anthropic's own API. Unset falls back to OpenAI's own base URL
     // (src/assistant/openAiCompatibleProvider.ts).
     baseUrl: process.env.ASSISTANT_LLM_BASE_URL,
-    requestTimeoutMs: Number(process.env.ASSISTANT_LLM_TIMEOUT_MS ?? 20_000),
+    requestTimeoutMs: envNumber("ASSISTANT_LLM_TIMEOUT_MS", 20_000),
     // Per-connection cap, not global -- an LLM call has real per-request
     // cost, unlike everything else this bridge relays. Deliberately coarse
     // (a fixed window count, not a token bucket): this only needs to stop a
     // runaway client loop, not shape traffic precisely.
-    maxRequestsPerMinutePerConnection: Number(process.env.ASSISTANT_MAX_REQUESTS_PER_MINUTE ?? 6),
+    maxRequestsPerMinutePerConnection: envNumber("ASSISTANT_MAX_REQUESTS_PER_MINUTE", 6),
   },
   news: {
     // "gdelt" (keyless) | any other string (feature off) | undefined
     // (feature off). See news/providerFactory.ts.
     provider: newsProviderRaw,
     apiKey: newsApiKey,
-    requestTimeoutMs: Number(process.env.NEWS_REQUEST_TIMEOUT_MS ?? 15_000),
+    requestTimeoutMs: envNumber("NEWS_REQUEST_TIMEOUT_MS", 15_000),
     // How often news/newsPoller.ts refetches both the calendar and
     // headlines. 15 minutes: a calendar changes hourly at most and
     // headlines are not a real-time ticker here (docs/NEWS_FEED_PLAN.md's
     // "purely informational" stance) -- this only needs to stay ahead of
     // how often a trader is likely to reopen the Analytics tab.
-    refreshIntervalMs: Number(process.env.NEWS_REFRESH_INTERVAL_MS ?? 15 * 60 * 1000),
+    refreshIntervalMs: envNumber("NEWS_REFRESH_INTERVAL_MS", 15 * 60 * 1000),
     // Same "flag, don't evict" stance as regimeStaleAfterMs: a cached
     // reading older than this is still returned by GET_NEWS, flagged
     // `stale`, rather than dropped. Comfortably above refreshIntervalMs so
     // one missed refresh doesn't immediately read as stale.
-    staleAfterMs: Number(process.env.NEWS_STALE_AFTER_MS ?? 45 * 60 * 1000),
+    staleAfterMs: envNumber("NEWS_STALE_AFTER_MS", 45 * 60 * 1000),
     // Per-connection cap, not global -- same reasoning as
     // assistant.maxRequestsPerMinutePerConnection, with its own counter
     // (checkNewsRateLimit) so a burst of GET_NEWS calls can't starve the
     // assistant's or trade-text's budget or vice versa.
-    maxRequestsPerMinutePerConnection: Number(process.env.NEWS_MAX_REQUESTS_PER_MINUTE ?? 12),
+    maxRequestsPerMinutePerConnection: envNumber("NEWS_MAX_REQUESTS_PER_MINUTE", 12),
   },
   criticalEventNotifier: {
     // Off by default -- both unset means the notifier is a no-op, same
@@ -268,8 +302,8 @@ export const config = {
     // session can't spam the channel -- the same alert-storm concern
     // android_app's own alert rules already guard against with edge-
     // triggering and cooldowns.
-    dedupeWindowMs: Number(process.env.CRITICAL_EVENT_DEDUPE_WINDOW_MS ?? 60_000),
-    requestTimeoutMs: Number(process.env.CRITICAL_EVENT_TIMEOUT_MS ?? 10_000),
+    dedupeWindowMs: envNumber("CRITICAL_EVENT_DEDUPE_WINDOW_MS", 60_000),
+    requestTimeoutMs: envNumber("CRITICAL_EVENT_TIMEOUT_MS", 10_000),
   },
   tradeJournal: {
     // Deliberate, narrowly-scoped exception to this bridge otherwise being

@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.27"
+#property version   "4.28"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -1760,6 +1760,12 @@ void HedgeOrCloseAllOwnedPositions(int &positionsHedged, int &positionsClosed)
       // the two disagree about how much of the host is covered, and
       // RescueCheckAbort already reacts to g_emergencyHalt on its own terms.
       if(IsRescueMagic(magic) || IsRescueAdoptedTicket(ticket))
+         continue;
+      // Also unconditional: SweepResidualHaltExposure re-enters here every
+      // kHaltSweepIntervalMs while anything is left. Without this a host that
+      // is already frozen (hedged) would get a second opposite hedge, flipping
+      // its net, and a kill-switch hedge would itself be hedged.
+      if(IsKillSwitchHedgeMagic(magic) || IsKillSwitchFrozenHost(ticket))
          continue;
       int n = ArraySize(tickets);
       ArrayResize(tickets, n + 1);

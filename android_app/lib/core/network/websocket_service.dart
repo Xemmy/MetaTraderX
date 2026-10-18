@@ -44,6 +44,7 @@ class WebSocketService {
   Timer? _appPingTimer;
   Duration _reconnectDelay = AppConfig.initialReconnectDelay;
   bool _manuallyClosed = true;
+  bool _disposed = false;
 
   final _statusController = StreamController<WebSocketConnectionStatus>.broadcast();
   final _errorController = StreamController<String?>.broadcast();
@@ -126,6 +127,7 @@ class WebSocketService {
   }
 
   void dispose() {
+    _disposed = true;
     disconnect();
     _statusController.close();
     _errorController.close();
@@ -521,19 +523,30 @@ class WebSocketService {
       headers: _authToken.isEmpty ? null : {'Authorization': 'Bearer $_authToken'},
     );
     _channel = channel;
+    // Every callback below belongs to this one attempt. reconnectAfterResume
+    // and _handleDisconnect null out `_channel` and open a replacement, but the
+    // old attempt's `onDone`/`onError`/`ready` can still fire afterwards (and a
+    // failed connect fires both `ready` and the stream error). Without the
+    // identity check a stale one marks the new socket connected or tears it
+    // down, and a failed connect backs off twice.
+    bool isCurrent() => !_disposed && identical(channel, _channel);
     _subscription = channel.stream.listen(
       _handleData,
-      onDone: () => _handleDisconnect(describeCloseEvent(channel.closeCode, channel.closeReason)),
-      onError: (Object error) => _handleDisconnect(formatConnectionError(error)),
+      onDone: () {
+        if (isCurrent()) _handleDisconnect(describeCloseEvent(channel.closeCode, channel.closeReason));
+      },
+      onError: (Object error) {
+        if (isCurrent()) _handleDisconnect(formatConnectionError(error));
+      },
       cancelOnError: true,
     );
 
     channel.ready.then((_) {
-      if (_manuallyClosed) return;
+      if (_manuallyClosed || !isCurrent()) return;
       _reconnectDelay = AppConfig.initialReconnectDelay;
       _setStatus(WebSocketConnectionStatus.connected);
     }).catchError((Object error) {
-      _handleDisconnect(formatConnectionError(error));
+      if (isCurrent()) _handleDisconnect(formatConnectionError(error));
     });
   }
 
