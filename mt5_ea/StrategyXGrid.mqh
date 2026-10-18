@@ -986,7 +986,7 @@ bool SubmitGridLevel(int gridId, int level, string symbolName, const MqlTick &ti
    req.deviation    = PipsToPoints(symbolName, InpGridSlippagePips);
    req.magic        = (ulong)MagicForGridLevel(gridId, level);
    string tag       = StringFormat("GridX-%d", level);
-   req.comment      = StringSubstr(tag, 0, MathMin(31, StringLen(tag)));
+   req.comment      = TruncateComment(tag);
    req.type_filling = GetFillingMode(symbolName);
    req.type_time    = ORDER_TIME_GTC;
 
@@ -1092,7 +1092,7 @@ bool SubmitStaggerSlice(int qi)
    req.deviation    = PipsToPoints(symbolName, InpGridSlippagePips);
    req.magic        = (ulong)MagicForGridLevel(g_staggerQueues[qi].gridId, g_staggerQueues[qi].level);
    string tag       = StringFormat("GridX-%d-Stg", g_staggerQueues[qi].level);
-   req.comment      = StringSubstr(tag, 0, MathMin(31, StringLen(tag)));
+   req.comment      = TruncateComment(tag);
    req.type_filling = GetFillingMode(symbolName);
    req.type_time    = ORDER_TIME_GTC;
 
@@ -1233,6 +1233,16 @@ void ParseGridMagic(long magic, int &gridId, int &level)
    level  = (int)(rel % 1000);
 }
 
+// True when `magic` is a leg (position or pending) of grid `gridId`.
+bool MagicInGrid(long magic, int gridId)
+{
+   if(!IsGridMagic(magic))
+      return false;
+   int legGridId, legLevel;
+   ParseGridMagic(magic, legGridId, legLevel);
+   return legGridId == gridId;
+}
+
 //+------------------------------------------------------------------+
 //| Grid Breakeven Lock                                                |
 //|                                                                    |
@@ -1271,18 +1281,11 @@ bool   g_gridBESeedEnabled       = false;
 double g_gridBESeedTriggerPoints = 0.0;
 double g_gridBESeedTriggerMoney  = 0.0;
 
-double GridBEClamp(double value, double lo, double hi)
-{
-   if(value < lo) return lo;
-   if(value > hi) return hi;
-   return value;
-}
-
 void GridBreakevenInitConfig()
 {
    g_gridBEEnabled       = InpGridBEEnabled;
-   g_gridBETriggerPoints = GridBEClamp(InpGridBETriggerPoints, kGridBEMinTrigger, kGridBEMaxTriggerPoints);
-   g_gridBETriggerMoney  = GridBEClamp(InpGridBETriggerMoney, kGridBEMinTrigger, kGridBEMaxTriggerMoney);
+   g_gridBETriggerPoints = ClampD(InpGridBETriggerPoints, kGridBEMinTrigger, kGridBEMaxTriggerPoints);
+   g_gridBETriggerMoney  = ClampD(InpGridBETriggerMoney, kGridBEMinTrigger, kGridBEMaxTriggerMoney);
 
    // Loudly, for the same reason every other clamp here is loud: silently
    // enforcing a different number than the Inputs dialog shows is exactly the
@@ -1356,9 +1359,7 @@ void GridBreakevenUpdate()
       // so "profit" means the same thing everywhere in this EA.
       double profitPoints = (type == POSITION_TYPE_BUY) ? (tick.bid - openPrice) / point
                                                         : (openPrice - tick.ask) / point;
-      double profitMoney  = PositionGetDouble(POSITION_PROFIT)
-                            + PositionGetDouble(POSITION_SWAP)
-                            + GetPositionCommission(ticket);
+      double profitMoney  = PositionFloatingProfitContribution(ticket);
 
       bool fire = (g_gridBETriggerPoints > 0 && profitPoints >= g_gridBETriggerPoints)
                   || (g_gridBETriggerMoney > 0 && profitMoney >= g_gridBETriggerMoney);
@@ -1537,19 +1538,6 @@ string GridStateFilename()
                         InpMagicBase);
 }
 
-// Reads an entire (small, single-line) text file into one string. Only used
-// for the grid state snapshot below.
-string ReadWholeFile(string filename)
-{
-   int handle = FileOpen(filename, FILE_READ | FILE_TXT | FILE_ANSI, 0, CP_UTF8);
-   if(handle == INVALID_HANDLE)
-      return "";
-   string content = "";
-   while(!FileIsEnding(handle))
-      content += FileReadString(handle);
-   FileClose(handle);
-   return content;
-}
 
 string BuildGridLevelJson(int idx)
 {
@@ -1644,15 +1632,7 @@ string BuildGridStateJson()
 // worst-case staleness window.
 void PersistGridState()
 {
-   string filename = GridStateFilename();
-   int handle = FileOpen(filename, FILE_WRITE | FILE_TXT | FILE_ANSI, 0, CP_UTF8);
-   if(handle == INVALID_HANDLE)
-   {
-      LogError(StringFormat("BridgeEA: WARNING - could not open %s for writing grid state (error %d)", filename, GetLastError()));
-      return;
-   }
-   FileWriteString(handle, BuildGridStateJson());
-   FileClose(handle);
+   WriteStateFile(GridStateFilename(), BuildGridStateJson(), "grid state");
 }
 
 bool ArrayContainsInt(const int &arr[], int v)
@@ -2404,11 +2384,7 @@ int CollectGridLegsRanked(int gridId, ulong &tickets[], double &pnlPerLot[])
       if(ticket == 0)
          continue;
       long magic = (long)PositionGetInteger(POSITION_MAGIC);
-      if(!IsGridMagic(magic))
-         continue;
-      int legGridId, legLevel;
-      ParseGridMagic(magic, legGridId, legLevel);
-      if(legGridId != gridId)
+      if(!MagicInGrid(magic, gridId))
          continue;
 
       double volume = PositionGetDouble(POSITION_VOLUME);
@@ -3354,11 +3330,7 @@ double ComputeGridFloatingProfit(int gridId, int &openLegs)
       if(ticket == 0)
          continue;
       long magic = (long)PositionGetInteger(POSITION_MAGIC);
-      if(!IsGridMagic(magic))
-         continue;
-      int legGridId, legLevel;
-      ParseGridMagic(magic, legGridId, legLevel);
-      if(legGridId != gridId)
+      if(!MagicInGrid(magic, gridId))
          continue;
 
       openLegs++;
@@ -3386,11 +3358,7 @@ int CancelGridPendings(int gridId)
       if(ticket == 0)
          continue;
       long magic = (long)OrderGetInteger(ORDER_MAGIC);
-      if(!IsGridMagic(magic))
-         continue;
-      int orderGridId, orderLevel;
-      ParseGridMagic(magic, orderGridId, orderLevel);
-      if(orderGridId != gridId)
+      if(!MagicInGrid(magic, gridId))
          continue;
 
       MqlTradeRequest req;
@@ -3462,11 +3430,7 @@ bool GridIsEmpty(int gridId)
       if(ticket == 0)
          continue;
       long magic = (long)PositionGetInteger(POSITION_MAGIC);
-      if(!IsGridMagic(magic))
-         continue;
-      int legGridId, legLevel;
-      ParseGridMagic(magic, legGridId, legLevel);
-      if(legGridId == gridId)
+      if(MagicInGrid(magic, gridId))
          return false;
    }
 
@@ -3477,11 +3441,7 @@ bool GridIsEmpty(int gridId)
       if(ticket == 0)
          continue;
       long magic = (long)OrderGetInteger(ORDER_MAGIC);
-      if(!IsGridMagic(magic))
-         continue;
-      int orderGridId, orderLevel;
-      ParseGridMagic(magic, orderGridId, orderLevel);
-      if(orderGridId == gridId)
+      if(MagicInGrid(magic, gridId))
          return false;
    }
 

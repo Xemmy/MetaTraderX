@@ -325,20 +325,6 @@ int    g_rescueSeedMaxCyclesCeiling  = 10;
 int    g_rescueSeedMaxHedgesCeiling  = 12;
 double g_rescueSeedMaxLossMoney      = 50.0;
 
-double RescueClampD(double value, double lo, double hi)
-{
-   if(value < lo) return lo;
-   if(value > hi) return hi;
-   return value;
-}
-
-int RescueClampI(int value, int lo, int hi)
-{
-   if(value < lo) return lo;
-   if(value > hi) return hi;
-   return value;
-}
-
 //+------------------------------------------------------------------+
 //| Seeds every runtime global from its input, clamping into the hard |
 //| bounds and saying so loudly when the clamp bites. Mirrors the     |
@@ -349,17 +335,17 @@ int RescueClampI(int value, int lo, int hi)
 //+------------------------------------------------------------------+
 void RescueInitConfig()
 {
-   g_rescueMaxConcurrent     = RescueClampI(InpRescueMaxConcurrent, kRescueMinConcurrent, kRescueMaxConcurrentCap);
-   g_rescueDefaultHedgeRatio = RescueClampD(InpRescueDefaultHedgeRatio, kRescueMinHedgeRatio, kRescueMaxHedgeRatio);
-   g_rescueDefaultHedgeSlDistance = RescueClampD(InpRescueDefaultHedgeSlDistance, kRescueMinHedgeSlDistance, kRescueMaxHedgeSlDistance);
-   g_rescueDefaultHarvest    = RescueClampD(InpRescueDefaultHarvest, kRescueMinHarvest, kRescueMaxHarvest);
-   g_rescueHarvestGiveBackPct = RescueClampD(InpRescueHarvestGiveBackPct, kRescueMinGiveBackPct, kRescueMaxGiveBackPct);
+   g_rescueMaxConcurrent     = ClampI(InpRescueMaxConcurrent, kRescueMinConcurrent, kRescueMaxConcurrentCap);
+   g_rescueDefaultHedgeRatio = ClampD(InpRescueDefaultHedgeRatio, kRescueMinHedgeRatio, kRescueMaxHedgeRatio);
+   g_rescueDefaultHedgeSlDistance = ClampD(InpRescueDefaultHedgeSlDistance, kRescueMinHedgeSlDistance, kRescueMaxHedgeSlDistance);
+   g_rescueDefaultHarvest    = ClampD(InpRescueDefaultHarvest, kRescueMinHarvest, kRescueMaxHarvest);
+   g_rescueHarvestGiveBackPct = ClampD(InpRescueHarvestGiveBackPct, kRescueMinGiveBackPct, kRescueMaxGiveBackPct);
    g_rescueDeleverageDefault = InpRescueDeleverageDefault; // a bool has no range to clamp
-   g_rescueDeleverageReinvestPct = RescueClampD(InpRescueDeleverageReinvestPct, kRescueMinReinvestPct, kRescueMaxReinvestPct);
-   g_rescueRehedgeUsd        = RescueClampD(InpRescueRehedgeUsd, kRescueMinRehedgeUsd, kRescueMaxRehedgeUsd);
-   g_rescueMaxCyclesCeiling  = RescueClampI(InpRescueMaxCyclesCeiling, kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap);
-   g_rescueMaxHedgesCeiling  = RescueClampI(InpRescueMaxHedgesCeiling, kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap);
-   g_rescueMaxLossMoney      = RescueClampD(InpRescueMaxLossMoney, kRescueMinLossMoney, kRescueMaxLossMoney);
+   g_rescueDeleverageReinvestPct = ClampD(InpRescueDeleverageReinvestPct, kRescueMinReinvestPct, kRescueMaxReinvestPct);
+   g_rescueRehedgeUsd        = ClampD(InpRescueRehedgeUsd, kRescueMinRehedgeUsd, kRescueMaxRehedgeUsd);
+   g_rescueMaxCyclesCeiling  = ClampI(InpRescueMaxCyclesCeiling, kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap);
+   g_rescueMaxHedgesCeiling  = ClampI(InpRescueMaxHedgesCeiling, kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap);
+   g_rescueMaxLossMoney      = ClampD(InpRescueMaxLossMoney, kRescueMinLossMoney, kRescueMaxLossMoney);
 
    if(g_rescueMaxConcurrent != InpRescueMaxConcurrent)
       LogWarn(StringFormat("BridgeEA: InpRescueMaxConcurrent %d is outside [%d, %d]; enforcing %d.",
@@ -1064,7 +1050,7 @@ bool RescueSubmitHedge(int ri)
    req.magic        = (ulong)MagicForRescue(g_rescues[ri].slotIdx);
    req.type_filling = GetFillingMode(symbol);
    string tag       = StringFormat("Rescue-%d", g_rescues[ri].slotIdx);
-   req.comment      = StringSubstr(tag, 0, MathMin(31, StringLen(tag)));
+   req.comment      = TruncateComment(tag);
 
    // Reserve against the ceiling BEFORE sending: if the fill beats
    // OrderSendAsync's return, G1 is already defending the reserved amount.
@@ -2401,14 +2387,14 @@ void HandleSetEaConfig(const string &payloadJson)
       double gv = 0;
       if(JsonExtractNumber(gridBreakevenJson, "triggerPoints", gv))
       {
-         double c = GridBEClamp(gv, kGridBEMinTrigger, kGridBEMaxTriggerPoints);
+         double c = ClampD(gv, kGridBEMinTrigger, kGridBEMaxTriggerPoints);
          if(c != gv)
             notes += StringFormat("gridBreakeven.triggerPoints %.2f clamped to %.2f; ", gv, c);
          g_gridBETriggerPoints = c;
       }
       if(JsonExtractNumber(gridBreakevenJson, "triggerMoney", gv))
       {
-         double c = GridBEClamp(gv, kGridBEMinTrigger, kGridBEMaxTriggerMoney);
+         double c = ClampD(gv, kGridBEMinTrigger, kGridBEMaxTriggerMoney);
          if(c != gv)
             notes += StringFormat("gridBreakeven.triggerMoney %.2f clamped to %.2f; ", gv, c);
          g_gridBETriggerMoney = c;
@@ -2597,14 +2583,14 @@ void HandleSetEaConfig(const string &payloadJson)
 
    if(JsonExtractNumber(rescueJson, "maxConcurrent", v))
    {
-      int c = RescueClampI((int)MathRound(v), kRescueMinConcurrent, kRescueMaxConcurrentCap);
+      int c = ClampI((int)MathRound(v), kRescueMinConcurrent, kRescueMaxConcurrentCap);
       if(c != (int)MathRound(v))
          notes += StringFormat("maxConcurrent %d clamped to %d; ", (int)MathRound(v), c);
       g_rescueMaxConcurrent = c;
    }
    if(JsonExtractNumber(rescueJson, "defaultHedgeRatio", v))
    {
-      double c = RescueClampD(v, kRescueMinHedgeRatio, kRescueMaxHedgeRatio);
+      double c = ClampD(v, kRescueMinHedgeRatio, kRescueMaxHedgeRatio);
       if(c != v)
          notes += StringFormat("defaultHedgeRatio %.4f clamped to %.4f; ", v, c);
       g_rescueDefaultHedgeRatio = c;
@@ -2615,21 +2601,21 @@ void HandleSetEaConfig(const string &payloadJson)
    if(JsonExtractNumber(rescueJson, "defaultHedgeSlDistance", v) ||
       JsonExtractNumber(rescueJson, "defaultHedgeSlUsd", v))
    {
-      double c = RescueClampD(v, kRescueMinHedgeSlDistance, kRescueMaxHedgeSlDistance);
+      double c = ClampD(v, kRescueMinHedgeSlDistance, kRescueMaxHedgeSlDistance);
       if(c != v)
          notes += StringFormat("defaultHedgeSlDistance %.2f clamped to %.2f; ", v, c);
       g_rescueDefaultHedgeSlDistance = c;
    }
    if(JsonExtractNumber(rescueJson, "defaultHarvest", v))
    {
-      double c = RescueClampD(v, kRescueMinHarvest, kRescueMaxHarvest);
+      double c = ClampD(v, kRescueMinHarvest, kRescueMaxHarvest);
       if(c != v)
          notes += StringFormat("defaultHarvest %.2f clamped to %.2f; ", v, c);
       g_rescueDefaultHarvest = c;
    }
    if(JsonExtractNumber(rescueJson, "defaultHarvestGiveBackPct", v))
    {
-      double c = RescueClampD(v, kRescueMinGiveBackPct, kRescueMaxGiveBackPct);
+      double c = ClampD(v, kRescueMinGiveBackPct, kRescueMaxGiveBackPct);
       if(c != v)
          notes += StringFormat("defaultHarvestGiveBackPct %.2f clamped to %.2f; ", v, c);
       g_rescueHarvestGiveBackPct = c;
@@ -2643,35 +2629,35 @@ void HandleSetEaConfig(const string &payloadJson)
       g_rescueDeleverageDefault = b;
    if(JsonExtractNumber(rescueJson, "defaultDeleverageReinvestPct", v))
    {
-      double c = RescueClampD(v, kRescueMinReinvestPct, kRescueMaxReinvestPct);
+      double c = ClampD(v, kRescueMinReinvestPct, kRescueMaxReinvestPct);
       if(c != v)
          notes += StringFormat("defaultDeleverageReinvestPct %.2f clamped to %.2f; ", v, c);
       g_rescueDeleverageReinvestPct = c;
    }
    if(JsonExtractNumber(rescueJson, "rehedgeUsd", v))
    {
-      double c = RescueClampD(v, kRescueMinRehedgeUsd, kRescueMaxRehedgeUsd);
+      double c = ClampD(v, kRescueMinRehedgeUsd, kRescueMaxRehedgeUsd);
       if(c != v)
          notes += StringFormat("rehedgeUsd %.2f clamped to %.2f; ", v, c);
       g_rescueRehedgeUsd = c;
    }
    if(JsonExtractNumber(rescueJson, "maxHedgesCeiling", v))
    {
-      int c = RescueClampI((int)MathRound(v), kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap);
+      int c = ClampI((int)MathRound(v), kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap);
       if(c != (int)MathRound(v))
          notes += StringFormat("maxHedgesCeiling %d clamped to %d; ", (int)MathRound(v), c);
       g_rescueMaxHedgesCeiling = c;
    }
    if(JsonExtractNumber(rescueJson, "maxLossMoney", v))
    {
-      double c = RescueClampD(v, kRescueMinLossMoney, kRescueMaxLossMoney);
+      double c = ClampD(v, kRescueMinLossMoney, kRescueMaxLossMoney);
       if(c != v)
          notes += StringFormat("maxLossMoney %.2f clamped to %.2f; ", v, c);
       g_rescueMaxLossMoney = c;
    }
    if(JsonExtractNumber(rescueJson, "maxCyclesCeiling", v))
    {
-      int c = RescueClampI((int)MathRound(v), kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap);
+      int c = ClampI((int)MathRound(v), kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap);
       if(c != (int)MathRound(v))
          notes += StringFormat("maxCyclesCeiling %d clamped to %d; ", (int)MathRound(v), c);
       cyclesCeilingLowered = (c < g_rescueMaxCyclesCeiling);
@@ -2785,15 +2771,7 @@ string BuildEaConfigStateJson()
 // whatever EA_CONFIG last confirmed to the app.
 void PersistEaConfigState()
 {
-   string filename = EaConfigStateFilename();
-   int handle = FileOpen(filename, FILE_WRITE | FILE_TXT | FILE_ANSI, 0, CP_UTF8);
-   if(handle == INVALID_HANDLE)
-   {
-      LogError(StringFormat("BridgeEA: WARNING - could not open %s for writing EA_CONFIG state (error %d)", filename, GetLastError()));
-      return;
-   }
-   FileWriteString(handle, BuildEaConfigStateJson());
-   FileClose(handle);
+   WriteStateFile(EaConfigStateFilename(), BuildEaConfigStateJson(), "EA_CONFIG state");
 }
 
 // Accumulates one "label effective (Inputs seed); " note per field that
@@ -2880,28 +2858,28 @@ void RestoreEaConfigState()
    {
       double v = 0;
       if(JsonExtractNumber(rescueJson, "maxConcurrent", v))
-         g_rescueMaxConcurrent = RescueClampI((int)MathRound(v), kRescueMinConcurrent, kRescueMaxConcurrentCap);
+         g_rescueMaxConcurrent = ClampI((int)MathRound(v), kRescueMinConcurrent, kRescueMaxConcurrentCap);
       if(JsonExtractNumber(rescueJson, "defaultHedgeRatio", v))
-         g_rescueDefaultHedgeRatio = RescueClampD(v, kRescueMinHedgeRatio, kRescueMaxHedgeRatio);
+         g_rescueDefaultHedgeRatio = ClampD(v, kRescueMinHedgeRatio, kRescueMaxHedgeRatio);
       if(JsonExtractNumber(rescueJson, "defaultHedgeSlDistance", v))
-         g_rescueDefaultHedgeSlDistance = RescueClampD(v, kRescueMinHedgeSlDistance, kRescueMaxHedgeSlDistance);
+         g_rescueDefaultHedgeSlDistance = ClampD(v, kRescueMinHedgeSlDistance, kRescueMaxHedgeSlDistance);
       if(JsonExtractNumber(rescueJson, "defaultHarvest", v))
-         g_rescueDefaultHarvest = RescueClampD(v, kRescueMinHarvest, kRescueMaxHarvest);
+         g_rescueDefaultHarvest = ClampD(v, kRescueMinHarvest, kRescueMaxHarvest);
       if(JsonExtractNumber(rescueJson, "defaultHarvestGiveBackPct", v))
-         g_rescueHarvestGiveBackPct = RescueClampD(v, kRescueMinGiveBackPct, kRescueMaxGiveBackPct);
+         g_rescueHarvestGiveBackPct = ClampD(v, kRescueMinGiveBackPct, kRescueMaxGiveBackPct);
       bool b = false;
       if(JsonExtractBool(rescueJson, "defaultDeleverage", b))
          g_rescueDeleverageDefault = b;
       if(JsonExtractNumber(rescueJson, "defaultDeleverageReinvestPct", v))
-         g_rescueDeleverageReinvestPct = RescueClampD(v, kRescueMinReinvestPct, kRescueMaxReinvestPct);
+         g_rescueDeleverageReinvestPct = ClampD(v, kRescueMinReinvestPct, kRescueMaxReinvestPct);
       if(JsonExtractNumber(rescueJson, "rehedgeUsd", v))
-         g_rescueRehedgeUsd = RescueClampD(v, kRescueMinRehedgeUsd, kRescueMaxRehedgeUsd);
+         g_rescueRehedgeUsd = ClampD(v, kRescueMinRehedgeUsd, kRescueMaxRehedgeUsd);
       if(JsonExtractNumber(rescueJson, "maxCyclesCeiling", v))
-         g_rescueMaxCyclesCeiling = RescueClampI((int)MathRound(v), kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap);
+         g_rescueMaxCyclesCeiling = ClampI((int)MathRound(v), kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap);
       if(JsonExtractNumber(rescueJson, "maxHedgesCeiling", v))
-         g_rescueMaxHedgesCeiling = RescueClampI((int)MathRound(v), kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap);
+         g_rescueMaxHedgesCeiling = ClampI((int)MathRound(v), kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap);
       if(JsonExtractNumber(rescueJson, "maxLossMoney", v))
-         g_rescueMaxLossMoney = RescueClampD(v, kRescueMinLossMoney, kRescueMaxLossMoney);
+         g_rescueMaxLossMoney = ClampD(v, kRescueMinLossMoney, kRescueMaxLossMoney);
    }
 
    if(haveKillSwitch)
@@ -2931,9 +2909,9 @@ void RestoreEaConfigState()
          g_gridBEEnabled = b;
       double v = 0;
       if(JsonExtractNumber(gridBreakevenJson, "triggerPoints", v))
-         g_gridBETriggerPoints = GridBEClamp(v, kGridBEMinTrigger, kGridBEMaxTriggerPoints);
+         g_gridBETriggerPoints = ClampD(v, kGridBEMinTrigger, kGridBEMaxTriggerPoints);
       if(JsonExtractNumber(gridBreakevenJson, "triggerMoney", v))
-         g_gridBETriggerMoney = GridBEClamp(v, kGridBEMinTrigger, kGridBEMaxTriggerMoney);
+         g_gridBETriggerMoney = ClampD(v, kGridBEMinTrigger, kGridBEMaxTriggerMoney);
    }
 
    if(haveBasketScope)
@@ -3188,7 +3166,7 @@ void HandleRescueHedge(const string &payloadJson)
       // governing invariant at the top of this file forbids outright.
       double giveBack = g_rescueHarvestGiveBackPct;
       JsonExtractNumber(payloadJson, "harvestGiveBackPct", giveBack);
-      g_rescues[ri].harvestGiveBackPct = RescueClampD(giveBack, kRescueMinGiveBackPct, kRescueMaxGiveBackPct);
+      g_rescues[ri].harvestGiveBackPct = ClampD(giveBack, kRescueMinGiveBackPct, kRescueMaxGiveBackPct);
 
       // Same reasoning, and more sharply: switching deleveraging on mid-
       // rescue would make a settings edit start CLOSING part of the
@@ -3199,7 +3177,7 @@ void HandleRescueHedge(const string &payloadJson)
 
       double reinvest = g_rescueDeleverageReinvestPct;
       JsonExtractNumber(payloadJson, "deleverageReinvestPct", reinvest);
-      g_rescues[ri].deleverageReinvestPct = RescueClampD(reinvest, kRescueMinReinvestPct, kRescueMaxReinvestPct);
+      g_rescues[ri].deleverageReinvestPct = ClampD(reinvest, kRescueMinReinvestPct, kRescueMaxReinvestPct);
 
       double target = 0; // 0 = flat, the shipped default
       JsonExtractNumber(payloadJson, "netTargetMoney", target);

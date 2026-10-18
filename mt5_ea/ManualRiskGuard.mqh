@@ -47,6 +47,7 @@
 #define MANUAL_RISK_GUARD_MQH
 
 #include "Logging.mqh"
+#include "Common.mqh"
 
 // Hard bounds for the risk budget, applied to the input in OnInit, to every
 // SET_EA_CONFIG write and to a restored snapshot. Deliberately wide: the
@@ -110,9 +111,7 @@ ManualRiskPendingModify g_manualRiskPending[];
 //+------------------------------------------------------------------+
 double ManualRiskClampPercent(double pct)
 {
-   if(pct < kManualRiskMinPercent) return kManualRiskMinPercent;
-   if(pct > kManualRiskMaxPercent) return kManualRiskMaxPercent;
-   return pct;
+   return ClampD(pct, kManualRiskMinPercent, kManualRiskMaxPercent);
 }
 
 // The one place this guard writes a stop. Carries the Manual TP Guard's
@@ -184,20 +183,6 @@ int ManualRiskFindGroup(const string symbol, bool isBuy)
       if(g_manualRiskGroups[i].symbol == symbol && g_manualRiskGroups[i].isBuy == isBuy)
          return i;
    return -1;
-}
-
-// Money per 1.0 price move per 1.0 lot. Prefers the loss-side tick value,
-// which is the one that applies when a stop is hit (it differs from the
-// plain tick value on cross pairs).
-double ManualRiskMoneyPerPriceUnit(const string symbol)
-{
-   double tickSize  = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE);
-   double tickValue = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE_LOSS);
-   if(tickValue <= 0)
-      tickValue = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE);
-   if(tickSize <= 0 || tickValue <= 0)
-      return 0;
-   return tickValue / tickSize;
 }
 
 //+------------------------------------------------------------------+
@@ -333,7 +318,7 @@ void ManualRiskGuardSweep()
       double V      = g_manualRiskGroups[g].volume;
       g_manualRiskGroups[g].budgetMoney = budget;
 
-      double k        = ManualRiskMoneyPerPriceUnit(symbol);
+      double k        = MoneyPerPriceUnitLoss(symbol);
       double tickSize = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE);
       double point    = SymbolInfoDouble(symbol, SYMBOL_POINT);
       int    digits   = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
@@ -478,17 +463,7 @@ void ManualRiskGuardSweep()
 // longer exist, so terminal globals don't accumulate across sessions.
 void ManualRiskPruneTicketVars()
 {
-   string prefix = ManualRiskTicketVarPrefix();
-   int prefixLen = StringLen(prefix);
-   for(int i = GlobalVariablesTotal() - 1; i >= 0; i--)
-   {
-      string name = GlobalVariableName(i);
-      if(StringSubstr(name, 0, prefixLen) != prefix)
-         continue;
-      ulong ticket = (ulong)StringToInteger(StringSubstr(name, prefixLen));
-      if(ticket == 0 || !PositionSelectByTicket(ticket))
-         GlobalVariableDel(name);
-   }
+   PruneClosedTicketVars(ManualRiskTicketVarPrefix());
 }
 
 // BASKET_STATUS's `manualRiskGroups` array body (without brackets), as of

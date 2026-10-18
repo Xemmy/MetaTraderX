@@ -181,6 +181,27 @@ double ComputeOwnedFloatingProfit()
    return total;
 }
 
+// Shared loop behind ComputeBasketFloatingProfit/ComputeSymbolFloatingProfit.
+// `bySymbol` is explicit rather than "empty symbol means all", so a symbol
+// that resolved to "" can never widen a per-symbol sum to the whole basket.
+double ComputeCommandableFloatingProfit(bool bySymbol, string symbol)
+{
+   double total = 0.0;
+   int totalPositions = PositionsTotal();
+   for(int i = 0; i < totalPositions; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         continue;
+      if(bySymbol && PositionGetString(POSITION_SYMBOL) != symbol)
+         continue;
+      total += PositionFloatingProfitContribution(ticket);
+   }
+   return total;
+}
+
 //+------------------------------------------------------------------+
 //| Shared basket-wide floating profit sum (P&L + swap + commission), |
 //| across every position the Basket Command Scope lets a command act |
@@ -199,18 +220,7 @@ double ComputeOwnedFloatingProfit()
 //+------------------------------------------------------------------+
 double ComputeBasketFloatingProfit()
 {
-   double total = 0.0;
-   int totalPositions = PositionsTotal();
-   for(int i = 0; i < totalPositions; i++)
-   {
-      ulong ticket = PositionGetTicket(i);
-      if(ticket == 0)
-         continue;
-      if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
-         continue;
-      total += PositionFloatingProfitContribution(ticket);
-   }
-   return total;
+   return ComputeCommandableFloatingProfit(false, "");
 }
 
 //+------------------------------------------------------------------+
@@ -222,20 +232,7 @@ double ComputeBasketFloatingProfit()
 //+------------------------------------------------------------------+
 double ComputeSymbolFloatingProfit(string symbol)
 {
-   double total = 0.0;
-   int totalPositions = PositionsTotal();
-   for(int i = 0; i < totalPositions; i++)
-   {
-      ulong ticket = PositionGetTicket(i);
-      if(ticket == 0)
-         continue;
-      if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
-         continue;
-      if(PositionGetString(POSITION_SYMBOL) != symbol)
-         continue;
-      total += PositionFloatingProfitContribution(ticket);
-   }
-   return total;
+   return ComputeCommandableFloatingProfit(true, symbol);
 }
 
 //+------------------------------------------------------------------+
@@ -463,7 +460,11 @@ int CancelAllPendingOrders(bool sweepAllMagics = false)
    return cancelled;
 }
 
-int CloseAllPositions()
+// Shared sweep behind CloseAllPositions/CloseAllPositionsForSymbol.
+// `bySymbol` is explicit for the same reason as
+// ComputeCommandableFloatingProfit: an empty symbol must never turn a
+// one-symbol close into a basket-wide one.
+int CloseCommandablePositions(bool bySymbol, string symbol)
 {
    int closed = 0;
    int total = PositionsTotal();
@@ -473,6 +474,8 @@ int CloseAllPositions()
       if(ticket == 0)
          continue;
       if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
+         continue;
+      if(bySymbol && PositionGetString(POSITION_SYMBOL) != symbol)
          continue;
       if(IsRescueAdoptedTicket(ticket))
          // A live rescue is managing this ticket (InpRescueAdoptOwnTranche).
@@ -486,28 +489,17 @@ int CloseAllPositions()
    return closed;
 }
 
+int CloseAllPositions()
+{
+   return CloseCommandablePositions(false, "");
+}
+
 // Same sweep as CloseAllPositions, narrowed to ONE symbol -- Symbol
 // Breakeven Auto-Close's close path. Never NukeAll(), which is basket-wide:
 // this rule's whole point is that one symbol tripping never touches another.
 int CloseAllPositionsForSymbol(string symbol)
 {
-   int closed = 0;
-   int total = PositionsTotal();
-   for(int i = 0; i < total; i++)
-   {
-      ulong ticket = PositionGetTicket(i);
-      if(ticket == 0)
-         continue;
-      if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
-         continue;
-      if(PositionGetString(POSITION_SYMBOL) != symbol)
-         continue;
-      if(IsRescueAdoptedTicket(ticket))
-         continue; // see CloseAllPositions's comment
-      if(ClosePositionAsync(ticket))
-         closed++;
-   }
-   return closed;
+   return CloseCommandablePositions(true, symbol);
 }
 
 void NukeAll()

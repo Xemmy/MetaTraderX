@@ -242,12 +242,7 @@ void StrategyZVwapUpdate()
 //+------------------------------------------------------------------+
 double ComputeDailyVwap(string symbolName, datetime closedBarTime)
 {
-   MqlDateTime dt;
-   TimeToStruct(closedBarTime, dt);
-   dt.hour = 0;
-   dt.min  = 0;
-   dt.sec  = 0;
-   datetime dayStart = StructToTime(dt);
+   datetime dayStart = DayStart(closedBarTime);
 
    long shiftClosed   = iBarShift(symbolName, InpZVwapTimeframe, closedBarTime, false);
    long shiftDayStart = iBarShift(symbolName, InpZVwapTimeframe, dayStart, false);

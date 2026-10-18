@@ -120,20 +120,6 @@ int    g_pcMaxConcurrent    = 2;
 int    g_pcMaxCycles        = 20;
 int    g_pcTpAtrMult        = 1;
 
-double PcClampD(double value, double lo, double hi)
-{
-   if(value < lo) return lo;
-   if(value > hi) return hi;
-   return value;
-}
-
-int PcClampI(int value, int lo, int hi)
-{
-   if(value < lo) return lo;
-   if(value > hi) return hi;
-   return value;
-}
-
 //+------------------------------------------------------------------+
 //| Seeds every runtime global from its input, clamping into the hard  |
 //| bounds and saying so loudly when the clamp bites. Same shape and   |
@@ -143,14 +129,14 @@ int PcClampI(int value, int lo, int hi)
 //+------------------------------------------------------------------+
 void ProfitCycleInitConfig()
 {
-   g_pcReinvestRatio = PcClampD(InpProfitCycleReinvestRatio, kPcMinReinvestRatio, kPcMaxReinvestRatio);
-   g_pcAdxMax        = PcClampD(InpProfitCycleAdxMax, kPcMinAdxMax, kPcMaxAdxMax);
-   g_pcAtrGridMult   = PcClampD(InpProfitCycleAtrGridMult, kPcMinAtrGridMult, kPcMaxAtrGridMult);
-   g_pcScalpVolume   = PcClampD(InpProfitCycleScalpVolume, kPcMinScalpVolume, kPcMaxScalpVolume);
-   g_pcMaxScalpLoss  = PcClampD(InpProfitCycleMaxScalpLoss, kPcMinScalpLossMoney, kPcMaxScalpLossMoney);
-   g_pcMaxConcurrent = PcClampI(InpProfitCycleMaxConcurrent, kPcMinConcurrentScalps, kPcMaxConcurrentScalps);
-   g_pcMaxCycles     = PcClampI(InpProfitCycleMaxCycles, kPcMinCycles, kPcMaxCycles);
-   g_pcTpAtrMult     = PcClampI(InpProfitCycleTpAtrMult, kPcMinTpAtrMult, kPcMaxTpAtrMult);
+   g_pcReinvestRatio = ClampD(InpProfitCycleReinvestRatio, kPcMinReinvestRatio, kPcMaxReinvestRatio);
+   g_pcAdxMax        = ClampD(InpProfitCycleAdxMax, kPcMinAdxMax, kPcMaxAdxMax);
+   g_pcAtrGridMult   = ClampD(InpProfitCycleAtrGridMult, kPcMinAtrGridMult, kPcMaxAtrGridMult);
+   g_pcScalpVolume   = ClampD(InpProfitCycleScalpVolume, kPcMinScalpVolume, kPcMaxScalpVolume);
+   g_pcMaxScalpLoss  = ClampD(InpProfitCycleMaxScalpLoss, kPcMinScalpLossMoney, kPcMaxScalpLossMoney);
+   g_pcMaxConcurrent = ClampI(InpProfitCycleMaxConcurrent, kPcMinConcurrentScalps, kPcMaxConcurrentScalps);
+   g_pcMaxCycles     = ClampI(InpProfitCycleMaxCycles, kPcMinCycles, kPcMaxCycles);
+   g_pcTpAtrMult     = ClampI(InpProfitCycleTpAtrMult, kPcMinTpAtrMult, kPcMaxTpAtrMult);
 
    if(g_pcReinvestRatio != InpProfitCycleReinvestRatio)
       LogWarn(StringFormat("BridgeEA: InpProfitCycleReinvestRatio %.4f is outside [%.2f, %.2f]; enforcing %.4f.",
@@ -686,7 +672,7 @@ bool PcSubmitScalp(int ci, bool isBuy, double gridStep)
    req.magic        = (ulong)MagicForProfitCycle(g_profitCycles[ci].slotIdx);
    req.type_filling = GetFillingMode(symbol);
    string tag       = StringFormat("PC-%d", g_profitCycles[ci].slotIdx);
-   req.comment      = StringSubstr(tag, 0, MathMin(31, StringLen(tag)));
+   req.comment      = TruncateComment(tag);
 
    RecordPendingEntrySubmit((long)req.magic, GetTickCount());
 
@@ -1115,23 +1101,23 @@ void HandleStartProfitCycle(const string &payloadJson)
    // cycle does with money.
    double ratio = g_pcReinvestRatio;
    JsonExtractNumber(payloadJson, "reinvestmentRatio", ratio);
-   g_profitCycles[ci].reinvestmentRatio = PcClampD(ratio, kPcMinReinvestRatio, kPcMaxReinvestRatio);
+   g_profitCycles[ci].reinvestmentRatio = ClampD(ratio, kPcMinReinvestRatio, kPcMaxReinvestRatio);
 
    double gridMult = g_pcAtrGridMult;
    JsonExtractNumber(payloadJson, "atrGridMult", gridMult);
-   g_profitCycles[ci].atrGridMult = PcClampD(gridMult, kPcMinAtrGridMult, kPcMaxAtrGridMult);
+   g_profitCycles[ci].atrGridMult = ClampD(gridMult, kPcMinAtrGridMult, kPcMaxAtrGridMult);
 
    double scalpVol = g_pcScalpVolume;
    JsonExtractNumber(payloadJson, "scalpVolume", scalpVol);
-   g_profitCycles[ci].scalpVolume = PcClampD(scalpVol, kPcMinScalpVolume, kPcMaxScalpVolume);
+   g_profitCycles[ci].scalpVolume = ClampD(scalpVol, kPcMinScalpVolume, kPcMaxScalpVolume);
 
    double lossLimit = g_pcMaxScalpLoss;
    JsonExtractNumber(payloadJson, "maxScalpLossMoney", lossLimit);
-   g_profitCycles[ci].maxScalpLossMoney = PcClampD(lossLimit, kPcMinScalpLossMoney, kPcMaxScalpLossMoney);
+   g_profitCycles[ci].maxScalpLossMoney = ClampD(lossLimit, kPcMinScalpLossMoney, kPcMaxScalpLossMoney);
 
    double tpMult = (double)g_pcTpAtrMult;
    JsonExtractNumber(payloadJson, "tpAtrMult", tpMult);
-   g_profitCycles[ci].tpAtrMult = PcClampI((int)tpMult, kPcMinTpAtrMult, kPcMaxTpAtrMult);
+   g_profitCycles[ci].tpAtrMult = ClampI((int)tpMult, kPcMinTpAtrMult, kPcMaxTpAtrMult);
 
    g_profitCycles[ci].state     = PC_RUNNING;
    g_profitCycles[ci].startedAt = TimeCurrent();

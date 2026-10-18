@@ -184,20 +184,6 @@ void RejectLadder(string ladderId, string symbol, int riskPercent, string reason
    SendLadderStatusFields(ladderId, symbol, "REJECTED", 0, 0, 0, 0, riskPercent, reason);
 }
 
-// Money lost per lot for a 1.0 price move against the position. The
-// loss-side tick value where the broker reports one (same as
-// ManualRiskGuard.mqh), since that is what the stop will actually cost.
-double LadderMoneyPerPricePerLot(string symbol)
-{
-   double tickSize = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE);
-   double tickValue = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE_LOSS);
-   if(tickValue <= 0)
-      tickValue = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_VALUE);
-   if(tickSize <= 0 || tickValue <= 0)
-      return 0;
-   return tickValue / tickSize;
-}
-
 void HandleDeployMaxLotLadder(const string &payloadJson)
 {
    string ladderId, symbol, direction;
@@ -283,7 +269,7 @@ void HandleDeployMaxLotLadder(const string &payloadJson)
    // order price. A level within a spread of the stop is refused as "bad
    // stops" even with a zero stops level (Exness XAUUSDm, 10006).
    double spread = tick.ask - tick.bid;
-   double moneyPerPrice = LadderMoneyPerPricePerLot(symbol);
+   double moneyPerPrice = MoneyPerPriceUnitLoss(symbol);
    if(moneyPerPrice <= 0)
    {
       RejectLadder(ladderId, symbol, riskPercent, "symbol tick value unavailable", payloadJson);
@@ -396,7 +382,7 @@ void HandleDeployMaxLotLadder(const string &payloadJson)
       req.tp           = 0;
       req.magic        = (ulong)MagicForLadderLevel(slot, i);
       string tag       = StringFormat("MaxLot-%d", i);
-      req.comment      = StringSubstr(tag, 0, MathMin(31, StringLen(tag)));
+      req.comment      = TruncateComment(tag);
       req.type_filling = GetFillingMode(symbol);
       if(atMarket[i])
       {

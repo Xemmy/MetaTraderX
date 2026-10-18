@@ -181,11 +181,12 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.25"
+#property version   "4.26"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
 #include "MagicBands.mqh"
+#include "Common.mqh"
 #include "VirtualSlTp.mqh"
 #include "StrategyXGrid.mqh"
 #include "StrategyZ_VWAP.mqh"
@@ -699,20 +700,12 @@ const double kGlobalBETrailMaxDistancePips = 10000.0;
 
 double GlobalBETrailClampStep(double stepPips)
 {
-   if(stepPips < kGlobalBETrailMinStepPips)
-      return kGlobalBETrailMinStepPips;
-   if(stepPips > kGlobalBETrailMaxStepPips)
-      return kGlobalBETrailMaxStepPips;
-   return stepPips;
+   return ClampD(stepPips, kGlobalBETrailMinStepPips, kGlobalBETrailMaxStepPips);
 }
 
 double GlobalBETrailClampDistance(double distancePips)
 {
-   if(distancePips < kGlobalBETrailMinDistancePips)
-      return kGlobalBETrailMinDistancePips;
-   if(distancePips > kGlobalBETrailMaxDistancePips)
-      return kGlobalBETrailMaxDistancePips;
-   return distancePips;
+   return ClampD(distancePips, kGlobalBETrailMinDistancePips, kGlobalBETrailMaxDistancePips);
 }
 
 // Host tickets the kill-switch has frozen with an opposite-side hedge rather
@@ -3390,7 +3383,7 @@ bool SendTrancheAsync(int groupId, int trancheIdx, string symbolName, ENUM_ORDER
    }
    req.deviation    = PipsToPoints(symbolName, InpSlippagePips);
    string tag       = label + (StringLen(userComment) > 0 ? (":" + userComment) : "");
-   req.comment      = StringSubstr(tag, 0, MathMin(31, StringLen(tag)));
+   req.comment      = TruncateComment(tag);
    req.type_filling = GetFillingMode(symbolName);
    req.type_time    = ORDER_TIME_GTC;
 

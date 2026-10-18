@@ -864,12 +864,7 @@ private:
 
    datetime ResolveSessionDayStart()
    {
-      MqlDateTime dt;
-      TimeToStruct(TimeCurrent(), dt);
-      dt.hour = 0;
-      dt.min  = 0;
-      dt.sec  = 0;
-      return StructToTime(dt);
+      return DayStart(TimeCurrent());
    }
 
    // Session VWAP: volume-weighted from the current server day's open
@@ -1188,12 +1183,7 @@ private:
 
    void ResolveAsianSession(int offsetMinutes, datetime &startOut, datetime &endOut)
    {
-      MqlDateTime dt;
-      TimeToStruct(TimeCurrent(), dt);
-      dt.hour = 0;
-      dt.min  = 0;
-      dt.sec  = 0;
-      datetime serverMidnight = StructToTime(dt);
+      datetime serverMidnight = ResolveSessionDayStart();
 
       // Arithmetic done in `long`, not by casting the shift to datetime: a
       // west-of-GMT broker makes the shift negative, and casting a negative

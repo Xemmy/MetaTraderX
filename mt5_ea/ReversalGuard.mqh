@@ -41,6 +41,7 @@
 #define REVERSAL_GUARD_MQH
 
 #include "Logging.mqh"
+#include "Common.mqh"
 
 enum ENUM_REVERSAL_TF
 {
@@ -111,16 +112,12 @@ ReversalCommission g_reversalCommissions[];
 //+------------------------------------------------------------------+
 double ReversalClampArm(double v)
 {
-   if(v < kReversalMinArmMoney) return kReversalMinArmMoney;
-   if(v > kReversalMaxArmMoney) return kReversalMaxArmMoney;
-   return v;
+   return ClampD(v, kReversalMinArmMoney, kReversalMaxArmMoney);
 }
 
 double ReversalClampGiveback(double v)
 {
-   if(v < kReversalMinGivebackPct) return kReversalMinGivebackPct;
-   if(v > kReversalMaxGivebackPct) return kReversalMaxGivebackPct;
-   return v;
+   return ClampD(v, kReversalMinGivebackPct, kReversalMaxGivebackPct);
 }
 
 // The floor has to sit below the arming level, or a group could arm already
@@ -134,9 +131,7 @@ double ReversalClampLock(double v, double armMoney)
 
 double ReversalClampMinBody(double v)
 {
-   if(v < 0) return 0;
-   if(v > kReversalMaxMinBodyPoints) return kReversalMaxMinBodyPoints;
-   return v;
+   return ClampD(v, 0, kReversalMaxMinBodyPoints);
 }
 
 string ReversalTfName(ENUM_REVERSAL_TF tf)

@@ -699,15 +699,7 @@ void PersistStandingStrategyState()
    string json = StringFormat("{\"schemaVersion\":1,\"nsSeq\":%d,\"swSeq\":%d,\"nightScalp\":[%s],\"swing\":[%s]}",
                               g_nsSeq, g_swSeq, ns, sw);
 
-   string filename = StandingStrategyStateFilename();
-   int handle = FileOpen(filename, FILE_WRITE | FILE_TXT | FILE_ANSI, 0, CP_UTF8);
-   if(handle == INVALID_HANDLE)
-   {
-      LogError(StringFormat("BridgeEA: WARNING - could not open %s for writing standing-strategy state (error %d)", filename, GetLastError()));
-      return;
-   }
-   FileWriteString(handle, json);
-   FileClose(handle);
+   WriteStateFile(StandingStrategyStateFilename(), json, "standing-strategy state");
 }
 
 bool NsRestoreFromJson(const string obj)

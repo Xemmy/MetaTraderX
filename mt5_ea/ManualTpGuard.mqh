@@ -54,6 +54,7 @@
 #define MANUAL_TP_GUARD_MQH
 
 #include "Logging.mqh"
+#include "Common.mqh"
 
 enum ENUM_MANUAL_TP_MODE
 {
@@ -123,16 +124,12 @@ ManualTpPendingModify g_manualTpPending[];
 //+------------------------------------------------------------------+
 double ManualTpClampPips(double pips)
 {
-   if(pips < kManualTpMinPips) return kManualTpMinPips;
-   if(pips > kManualTpMaxPips) return kManualTpMaxPips;
-   return pips;
+   return ClampD(pips, kManualTpMinPips, kManualTpMaxPips);
 }
 
 double ManualTpClampMoney(double money)
 {
-   if(money < kManualTpMinMoney) return kManualTpMinMoney;
-   if(money > kManualTpMaxMoney) return kManualTpMaxMoney;
-   return money;
+   return ClampD(money, kManualTpMinMoney, kManualTpMaxMoney);
 }
 
 string ManualTpModeName(ENUM_MANUAL_TP_MODE mode)
@@ -493,17 +490,7 @@ void ManualTpGuardSweep()
 // longer exist, so terminal globals don't accumulate across sessions.
 void ManualTpPruneTicketVars()
 {
-   string prefix = ManualTpTicketVarPrefix();
-   int prefixLen = StringLen(prefix);
-   for(int i = GlobalVariablesTotal() - 1; i >= 0; i--)
-   {
-      string name = GlobalVariableName(i);
-      if(StringSubstr(name, 0, prefixLen) != prefix)
-         continue;
-      ulong ticket = (ulong)StringToInteger(StringSubstr(name, prefixLen));
-      if(ticket == 0 || !PositionSelectByTicket(ticket))
-         GlobalVariableDel(name);
-   }
+   PruneClosedTicketVars(ManualTpTicketVarPrefix());
 }
 
 // BASKET_STATUS's `manualTpGroups` array body (without brackets), as of the

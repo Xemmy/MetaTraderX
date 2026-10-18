@@ -168,13 +168,7 @@ void UpdateControlPanelStatus()
       ChartRedraw(0);
       return;
    }
-   int handle = FileOpen(CP_STATUS_FILE, FILE_READ | FILE_COMMON | FILE_TXT | FILE_ANSI, 0, CP_UTF8);
-   if(handle == INVALID_HANDLE)
-      return;
-   string content = "";
-   while(!FileIsEnding(handle))
-      content += FileReadString(handle);
-   FileClose(handle);
+   string content = ReadWholeFile(CP_STATUS_FILE, FILE_COMMON);
 
    int keyPos = StringFind(content, "\"state\":\"");
    if(keyPos < 0)

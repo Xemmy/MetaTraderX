@@ -18,7 +18,7 @@ vps_bridge  <--TCP (127.0.0.1:5555, loopback, newline-JSON)-->  BridgeEA.mq5  <-
 Auto-detects your MetaTrader 5 terminal's data folder (asks you to pick if more than one is
 installed) and copies `BridgeEA.mq5` plus every `.mqh` header it `#include`s -- `StrategyXGrid.mqh`,
 `StrategyZ_VWAP.mqh`, `StrategyN_NightScalp.mqh`, `StrategyS_Swing.mqh`, `Logging.mqh`,
-`MagicBands.mqh`, `BasketManager.mqh`, `RescueHedge.mqh`, `ProfitCycle.mqh`,
+`MagicBands.mqh`, `Common.mqh`, `BasketManager.mqh`, `RescueHedge.mqh`, `ProfitCycle.mqh`,
 `MarketRegimeAnalyzer.mqh`, `MtfStructureAnalyzer.mqh` and `ControlPanel.mqh` (the compile fails without every one of them sitting alongside `BridgeEA.mq5`) --
 into its `MQL5/Experts/` folder. Pass
 `-MetaEditorPath` to also have
@@ -70,7 +70,7 @@ preload.
 
 1. Copy `BridgeEA.mq5` and every `.mqh` file in this directory (`StrategyXGrid.mqh`,
    `StrategyZ_VWAP.mqh`, `StrategyN_NightScalp.mqh`, `StrategyS_Swing.mqh`, `Logging.mqh`,
-   `MagicBands.mqh`, `BasketManager.mqh`, `RescueHedge.mqh`, `ProfitCycle.mqh`, `MarketRegimeAnalyzer.mqh`, `MtfStructureAnalyzer.mqh`,
+   `MagicBands.mqh`, `Common.mqh`, `BasketManager.mqh`, `RescueHedge.mqh`, `ProfitCycle.mqh`, `MarketRegimeAnalyzer.mqh`, `MtfStructureAnalyzer.mqh`,
    `ControlPanel.mqh`) into `MQL5/Experts/` in your terminal's data folder, then compile
    **`BridgeEA.mq5`** in MetaEditor (not any `.mqh` file -- see above).
 2. In the terminal: **Tools > Options > Expert Advisors**
