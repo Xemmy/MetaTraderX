@@ -63,10 +63,12 @@ class ColorAccentExpansionPanel extends StatelessWidget {
     final panelFill = isDark ? tokens.surfaceRaised : tokens.fillOf(accent);
     return Theme(
       data: theme.copyWith(dividerColor: AppColors.transparent),
-      child: Container(
-        decoration: BoxDecoration(
-          color: panelFill,
-          border: Border.all(color: tokens.strokeOf(accent)),
+      // Material, not a coloured DecoratedBox: ListTile paints its ink
+      // splashes on the nearest Material, which the fill would otherwise hide.
+      child: Material(
+        color: panelFill,
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: tokens.strokeOf(accent)),
           borderRadius: BorderRadius.circular(12),
         ),
         clipBehavior: Clip.antiAlias,

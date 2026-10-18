@@ -66,33 +66,38 @@ class CollapsibleSectionCard extends StatelessWidget {
 
     return Theme(
       data: theme.copyWith(dividerColor: AppColors.transparent),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        decoration: BoxDecoration(
+      // A Material (not a coloured DecoratedBox) carries the fill: ListTile
+      // paints its ink splashes on the nearest Material, so a decorated
+      // box in between would hide them (and Flutter asserts on it).
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Material(
           color: panelFill,
-          border: Border.all(color: borderColor),
-          borderRadius: context.shape.chipRadius,
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: ExpansionTile(
-          key: ValueKey('section-$title-${forceExpanded ? 'forced' : 'free'}'),
-          initiallyExpanded: forceExpanded || initiallyExpanded,
-          leading: Icon(icon, color: accent),
-          iconColor: accent,
-          collapsedIconColor: accent,
-          title: Text(
-            title,
-            style: theme.textTheme.titleSmall?.copyWith(color: accent, fontWeight: FontWeight.bold),
+          shape: RoundedRectangleBorder(
+            side: BorderSide(color: borderColor),
+            borderRadius: context.shape.chipRadius,
           ),
-          subtitle: subtitle != null
-              ? Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: accent))
-              : null,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+          clipBehavior: Clip.antiAlias,
+          child: ExpansionTile(
+            key: ValueKey('section-$title-${forceExpanded ? 'forced' : 'free'}'),
+            initiallyExpanded: forceExpanded || initiallyExpanded,
+            leading: Icon(icon, color: accent),
+            iconColor: accent,
+            collapsedIconColor: accent,
+            title: Text(
+              title,
+              style: theme.textTheme.titleSmall?.copyWith(color: accent, fontWeight: FontWeight.bold),
             ),
-          ],
+            subtitle: subtitle != null
+                ? Text(subtitle!, style: theme.textTheme.bodySmall?.copyWith(color: accent))
+                : null,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+              ),
+            ],
+          ),
         ),
       ),
     );
