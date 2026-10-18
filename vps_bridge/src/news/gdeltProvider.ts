@@ -1,3 +1,4 @@
+import { fetchJson } from "../utils/fetchJson";
 import type { CalendarEventPayload, HeadlinePayload } from "../schemas/types";
 import { NewsProvider, NewsProviderError, narrowHeadline } from "./newsProvider";
 
@@ -55,24 +56,13 @@ export class GdeltProvider implements NewsProvider {
     url.searchParams.set("format", "json");
     url.searchParams.set("sort", "datedesc");
 
-    let response: Response;
-    try {
-      response = await fetch(url, { signal: AbortSignal.timeout(this.requestTimeoutMs) });
-    } catch (error) {
-      throw new NewsProviderError("Could not reach the GDELT DOC API", error);
-    }
-
-    if (!response.ok) {
-      const bodyText = await response.text().catch(() => "");
-      throw new NewsProviderError(`GDELT DOC API returned ${response.status}`, bodyText);
-    }
-
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch (error) {
-      throw new NewsProviderError("GDELT DOC API returned a non-JSON response", error);
-    }
+    const body = await fetchJson(
+      url,
+      {},
+      this.requestTimeoutMs,
+      { reachLabel: "the GDELT DOC API", label: "GDELT DOC API" },
+      (message, cause) => new NewsProviderError(message, cause)
+    );
 
     const articles = extractArticles(body);
     if (articles === null) {

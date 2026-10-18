@@ -1,3 +1,4 @@
+import { fetchJson } from "../utils/fetchJson";
 import { LlmProvider, LlmProviderError } from "./llmProvider";
 
 const ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages";
@@ -16,9 +17,9 @@ export class AnthropicProvider implements LlmProvider {
   ) {}
 
   async complete(system: string, userMessage: string): Promise<string> {
-    let response: Response;
-    try {
-      response = await fetch(ANTHROPIC_API_URL, {
+    const body = await fetchJson(
+      ANTHROPIC_API_URL,
+      {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -31,23 +32,11 @@ export class AnthropicProvider implements LlmProvider {
           system,
           messages: [{ role: "user", content: userMessage }],
         }),
-        signal: AbortSignal.timeout(this.requestTimeoutMs),
-      });
-    } catch (error) {
-      throw new LlmProviderError("Could not reach the Anthropic API", error);
-    }
-
-    if (!response.ok) {
-      const bodyText = await response.text().catch(() => "");
-      throw new LlmProviderError(`Anthropic API returned ${response.status}`, bodyText);
-    }
-
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch (error) {
-      throw new LlmProviderError("Anthropic API returned a non-JSON response", error);
-    }
+      },
+      this.requestTimeoutMs,
+      { reachLabel: "the Anthropic API", label: "Anthropic API" },
+      (message, cause) => new LlmProviderError(message, cause)
+    );
 
     const text = extractText(body);
     if (text === null) {

@@ -1,54 +1,62 @@
-export type MessageType =
-  | "ACCOUNT_INFO"
-  | "EXECUTE_ORDER"
-  | "TRADE_UPDATE"
-  | "CLOSE_POSITION"
-  | "SET_GLOBAL_BREAKEVEN"
-  | "SET_GLOBAL_BREAKEVEN_TRAIL"
-  | "DEPLOY_STRATEGY_X"
-  | "DEPLOY_STRATEGY_Z_VWAP"
-  | "DEPLOY_STRATEGY_N_NIGHT_SCALP"
-  | "DEPLOY_STRATEGY_S_SWING"
-  | "DEPLOY_MAX_LOT_LADDER"
-  | "STOP_STRATEGY_DEPLOY"
-  | "CANCEL_PENDINGS"
-  | "CANCEL_PENDING_ORDER"
-  | "MODIFY_PENDING_ORDER"
-  | "CLOSE_ALL"
-  | "NUKE_ALL"
-  | "REVERSE_ALL"
-  | "PANIC_BREAKEVEN"
-  | "SET_BASKET_TARGET"
-  | "SET_BASKET_EQUITY_TRAIL"
-  | "SET_SYMBOL_BREAKEVEN_CLOSE"
-  | "SET_SYMBOL_BREAKEVEN_LOCK"
-  | "SCALE_OUT"
-  | "REDUCE_POSITION"
-  | "CLOSE_POSITIONS"
-  | "RESCUE_HEDGE"
-  | "SET_TIME_EXIT_RULE"
-  | "MODIFY_SL_TP"
-  | "SET_TP_LADDER"
-  | "MODIFY_GRID"
-  | "SET_RUNNER_ISOLATION"
-  | "SET_GRID_RUN_MODE"
-  | "GET_REGIME_SNAPSHOT"
-  | "GET_STRUCTURE_SNAPSHOT"
-  | "REQUEST_STRUCTURE_ANALYSIS"
-  | "GET_AVAILABLE_SYMBOLS"
-  | "RESET_ZONE"
-  | "RESET_SAFETY_LOCKOUT"
-  | "ACTIVATE_DORMANT_GRID"
-  | "ENABLE_AUTO_STRATEGY"
-  | "DISABLE_AUTO_STRATEGY"
-  | "SUBSCRIBE_SYMBOLS"
-  | "SET_EA_CONFIG"
-  | "START_PROFIT_CYCLE"
-  | "STOP_PROFIT_CYCLE"
-  | "Q_ASSISTANT"
-  | "GET_NEWS"
-  | "GET_TRADE_HISTORY"
-  | "PING";
+/**
+ * Every wire message type the bridge validates. The single list behind
+ * `MessageType`, the envelope schema's `type` enum (envelope.schema.ts) and
+ * -- via `Record<MessageType, ...>` -- validator.ts's payloadValidators.
+ */
+export const MESSAGE_TYPES = [
+  "ACCOUNT_INFO",
+  "EXECUTE_ORDER",
+  "TRADE_UPDATE",
+  "CLOSE_POSITION",
+  "SET_GLOBAL_BREAKEVEN",
+  "SET_GLOBAL_BREAKEVEN_TRAIL",
+  "DEPLOY_STRATEGY_X",
+  "DEPLOY_STRATEGY_Z_VWAP",
+  "DEPLOY_STRATEGY_N_NIGHT_SCALP",
+  "DEPLOY_STRATEGY_S_SWING",
+  "DEPLOY_MAX_LOT_LADDER",
+  "STOP_STRATEGY_DEPLOY",
+  "CANCEL_PENDINGS",
+  "CANCEL_PENDING_ORDER",
+  "MODIFY_PENDING_ORDER",
+  "CLOSE_ALL",
+  "NUKE_ALL",
+  "REVERSE_ALL",
+  "PANIC_BREAKEVEN",
+  "SET_BASKET_TARGET",
+  "SET_BASKET_EQUITY_TRAIL",
+  "SET_SYMBOL_BREAKEVEN_CLOSE",
+  "SET_SYMBOL_BREAKEVEN_LOCK",
+  "SCALE_OUT",
+  "REDUCE_POSITION",
+  "CLOSE_POSITIONS",
+  "RESCUE_HEDGE",
+  "SET_TIME_EXIT_RULE",
+  "MODIFY_SL_TP",
+  "SET_TP_LADDER",
+  "MODIFY_GRID",
+  "SET_RUNNER_ISOLATION",
+  "SET_GRID_RUN_MODE",
+  "GET_REGIME_SNAPSHOT",
+  "GET_STRUCTURE_SNAPSHOT",
+  "REQUEST_STRUCTURE_ANALYSIS",
+  "GET_AVAILABLE_SYMBOLS",
+  "RESET_ZONE",
+  "RESET_SAFETY_LOCKOUT",
+  "ACTIVATE_DORMANT_GRID",
+  "ENABLE_AUTO_STRATEGY",
+  "DISABLE_AUTO_STRATEGY",
+  "SUBSCRIBE_SYMBOLS",
+  "SET_EA_CONFIG",
+  "START_PROFIT_CYCLE",
+  "STOP_PROFIT_CYCLE",
+  "Q_ASSISTANT",
+  "GET_NEWS",
+  "GET_TRADE_HISTORY",
+  "PING",
+] as const;
+
+export type MessageType = (typeof MESSAGE_TYPES)[number];
 
 /**
  * One symbol's trading specs -- nested under ACCOUNT_INFO's `symbol` field
@@ -257,11 +265,15 @@ export interface MarketRegimePayload {
  *   INTRADAY -> H4  / M15 / M5
  *   SCALP    -> M15 / M5  / M1
  */
-export type StructurePreset = "SWING" | "INTRADAY" | "SCALP";
+export const STRUCTURE_PRESETS = ["SWING", "INTRADAY", "SCALP"] as const;
+export type StructurePreset = (typeof STRUCTURE_PRESETS)[number];
 
-export type StructureMacroBias = "RANGE_COMPRESSION" | "EXPANSION" | "UNKNOWN";
-export type StructureSwingBias = "CONSOLIDATION" | "NEUTRAL" | "UNKNOWN";
-export type StructureEntryBias = "SWEEP_REVERT" | "NEUTRAL" | "UNKNOWN";
+export const STRUCTURE_MACRO_BIASES = ["RANGE_COMPRESSION", "EXPANSION", "UNKNOWN"] as const;
+export type StructureMacroBias = (typeof STRUCTURE_MACRO_BIASES)[number];
+export const STRUCTURE_SWING_BIASES = ["CONSOLIDATION", "NEUTRAL", "UNKNOWN"] as const;
+export type StructureSwingBias = (typeof STRUCTURE_SWING_BIASES)[number];
+export const STRUCTURE_ENTRY_BIASES = ["SWEEP_REVERT", "NEUTRAL", "UNKNOWN"] as const;
+export type StructureEntryBias = (typeof STRUCTURE_ENTRY_BIASES)[number];
 
 /** Whether the entry-TF 9/21 EMA just crossed, are pinched together (ratio-tested against entry ATR, same idiom as macro/swing bias), or neither. */
 export type StructureTrendStatus = "BULLISH_CROSSOVER" | "BEARISH_CROSSOVER" | "COMPRESSION" | "NEUTRAL" | "UNKNOWN";
@@ -271,12 +283,14 @@ export type StructureDirectionalBias = "BULLISH" | "BEARISH" | "NEUTRAL" | "UNKN
 /** HIGH: VWAP position, EMA trend and StochRSI all agree. MEDIUM: two of three. LOW: the NEUTRAL case. */
 export type StructureConfidence = "HIGH" | "MEDIUM" | "LOW";
 
-export type StructurePoiKind =
-  | "SESSION_SWEEP_HIGH"
-  | "SESSION_SWEEP_LOW"
-  | "MID_RANGE_EQUILIBRIUM"
-  | "HTF_SUPPORT_DEMAND"
-  | "HTF_RESISTANCE_SUPPLY";
+export const STRUCTURE_POI_KINDS = [
+  "SESSION_SWEEP_HIGH",
+  "SESSION_SWEEP_LOW",
+  "MID_RANGE_EQUILIBRIUM",
+  "HTF_SUPPORT_DEMAND",
+  "HTF_RESISTANCE_SUPPLY",
+] as const;
+export type StructurePoiKind = (typeof STRUCTURE_POI_KINDS)[number];
 
 /**
  * One point of interest on the structural map.
@@ -1260,6 +1274,9 @@ export interface GridCyclePayload {
  * (see resetZone.schema.ts). `level` omitted resets every currently-exhausted
  * level in the grid; given, resets just that one. Whether `orderId` names a
  * live grid, and whether `level` (if given) exists on it, are EA-side checks.
+ * The EA immediately resubmits a fresh pending order at each level actually
+ * reset. Scoped strictly to the one named grid -- never account-wide, never
+ * broadcast, same stance as SET_RUNNER_ISOLATION/MODIFY_SL_TP.
  */
 export interface ResetZonePayload {
   /** The grid's deployId. */
@@ -2413,20 +2430,6 @@ export interface SetGridRunModePayload {
 }
 
 /**
- * Manually clears the EA's Zone Exhaustion Guard ("Last Trade Trap" cap,
- * mt5_ea/StrategyXGrid.mqh) for one grid: `orderId` (the grid's deployId)
- * is required, `level` optional -- given, resets just that one grid level;
- * omitted, resets every currently-exhausted level in the grid. The EA
- * immediately resubmits a fresh pending order at each level actually
- * reset. Scoped strictly to the one named grid -- never account-wide,
- * never broadcast, same stance as SET_RUNNER_ISOLATION/MODIFY_SL_TP.
- */
-export interface ResetZonePayload {
-  orderId: string;
-  level?: number;
-}
-
-/**
  * Dashboard Auto-Strategy toggle: arms/disarms the EA's autonomous entry
  * logic (Distance-Aware Grid Deployment Guard activation, Strategy Z VWAP
  * signal evaluation, and the Staggered/TWAP Execution Engine's slice
@@ -2695,6 +2698,7 @@ export interface TradeHistoryEntryPayload {
   accountId: string;
   ticket: number;
   orderId: string;
+  /** "UNKNOWN" when the ticket wasn't found in the last cached BASKET_STATUS positions snapshot -- flagged, never silently dropped or guessed. */
   symbol: string;
   status: "FILLED" | "CLOSED";
   price?: number;
@@ -2702,6 +2706,7 @@ export interface TradeHistoryEntryPayload {
   profit?: number;
   commission?: number;
   swap?: number;
+  /** profit + commission + swap on a CLOSED entry, same accounting DailyRealizedLossTracker uses; absent on FILLED. */
   netRealizedPnl?: number;
   timestamp: number;
   tranche?: string;

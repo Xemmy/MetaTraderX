@@ -1,10 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GdeltProvider } from "../src/news/gdeltProvider";
 import { NewsProviderError } from "../src/news/newsProvider";
-
-function jsonResponse(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-}
+import { jsonResponse } from "./helpers/jsonResponse";
 
 describe("GdeltProvider", () => {
   afterEach(() => {

@@ -2,6 +2,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { config } from "../config";
 import { createLogger } from "../logger";
 import { isIpAllowed } from "../security/ipAllowlist";
+import { asRecord } from "../utils/asRecord";
 
 const logger = createLogger("tcp");
 
@@ -351,8 +352,8 @@ interface InitHandshake {
 }
 
 function isInitHandshake(value: unknown): value is InitHandshake {
-  if (typeof value !== "object" || value === null) return false;
-  const candidate = value as Record<string, unknown>;
+  const candidate = asRecord(value);
+  if (!candidate) return false;
   return (
     candidate.action === "INIT" &&
     (typeof candidate.account_id === "number" || typeof candidate.account_id === "string") &&
@@ -362,5 +363,5 @@ function isInitHandshake(value: unknown): value is InitHandshake {
 
 /** The EA's heartbeat reply to our PING (see startHeartbeat) -- consumed here, never forwarded to messageHandler. */
 function isPong(value: unknown): boolean {
-  return typeof value === "object" && value !== null && (value as Record<string, unknown>).type === "PONG";
+  return asRecord(value)?.type === "PONG";
 }

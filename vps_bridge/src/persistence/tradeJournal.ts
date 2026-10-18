@@ -1,6 +1,8 @@
 import * as fs from "fs";
 import * as path from "path";
 import { config } from "../config";
+import type { GetTradeHistoryPayload, TradeHistoryEntryPayload } from "../schemas/types";
+import { TRADE_HISTORY_MAX_LIMIT } from "../schemas/getTradeHistory.schema";
 
 /**
  * Minimal trade journal -- vps_bridge's only durable state.
@@ -27,34 +29,16 @@ import { config } from "../config";
  * resolved -- this class only ever writes what it's handed.
  */
 
-export type TradeJournalStatus = "FILLED" | "CLOSED";
+export type TradeJournalStatus = TradeHistoryEntryPayload["status"];
 
-export interface TradeJournalEntry {
-  accountId: string;
-  ticket: number;
-  orderId: string;
-  /** "UNKNOWN" when the ticket wasn't found in the last cached BASKET_STATUS positions snapshot -- flagged, never silently dropped or guessed. */
-  symbol: string;
-  status: TradeJournalStatus;
-  price?: number;
-  volume?: number;
-  profit?: number;
-  commission?: number;
-  swap?: number;
-  /** profit + commission + swap on a CLOSED entry, same accounting DailyRealizedLossTracker uses; absent on FILLED. */
-  netRealizedPnl?: number;
-  timestamp: number;
-  tranche?: string;
-}
+/** The journal stores exactly the TRADE_HISTORY wire entry shape. */
+export type TradeJournalEntry = TradeHistoryEntryPayload;
 
-export interface TradeJournalFilter {
-  symbol?: string;
-  since?: number;
-  limit?: number;
-}
+/** GET_TRADE_HISTORY's optional filters, applied as-is by `read`. */
+export type TradeJournalFilter = GetTradeHistoryPayload;
 
 const DEFAULT_LIMIT = 200;
-const MAX_LIMIT = 1000;
+const MAX_LIMIT = TRADE_HISTORY_MAX_LIMIT;
 
 export class TradeJournal {
   private readonly enabled: boolean;

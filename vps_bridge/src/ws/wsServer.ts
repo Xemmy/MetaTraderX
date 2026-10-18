@@ -42,7 +42,15 @@ import type {
   TickPayload,
   TradeUpdatePayload,
 } from "../schemas/types";
+import {
+  STRUCTURE_PRESETS as STRUCTURE_PRESET_VALUES,
+  STRUCTURE_MACRO_BIASES,
+  STRUCTURE_SWING_BIASES,
+  STRUCTURE_ENTRY_BIASES,
+  STRUCTURE_POI_KINDS,
+} from "../schemas/types";
 import { symbolCatalog, withResolvedSymbol } from "../utils/symbolMapper";
+import { asRecord } from "../utils/asRecord";
 import { recommendStrategy } from "../analysis/strategyRecommender";
 import { buildStructureSnapshot } from "../analysis/structureSnapshot";
 import { createAssistantProvider } from "../assistant/providerFactory";
@@ -79,17 +87,11 @@ const logger = createLogger("wss");
 // explicit sets rather than trusting the payload's own strings, so a future
 // EA build emitting an unrecognized bias is dropped at the boundary instead
 // of reaching the app as a state its enums can't represent.
-const STRUCTURE_PRESETS = new Set(["SWING", "INTRADAY", "SCALP"]);
-const MACRO_BIASES = new Set(["RANGE_COMPRESSION", "EXPANSION", "UNKNOWN"]);
-const SWING_BIASES = new Set(["CONSOLIDATION", "NEUTRAL", "UNKNOWN"]);
-const ENTRY_BIASES = new Set(["SWEEP_REVERT", "NEUTRAL", "UNKNOWN"]);
-const POI_KINDS = new Set([
-  "SESSION_SWEEP_HIGH",
-  "SESSION_SWEEP_LOW",
-  "MID_RANGE_EQUILIBRIUM",
-  "HTF_SUPPORT_DEMAND",
-  "HTF_RESISTANCE_SUPPLY",
-]);
+const STRUCTURE_PRESETS = new Set<string>(STRUCTURE_PRESET_VALUES);
+const MACRO_BIASES = new Set<string>(STRUCTURE_MACRO_BIASES);
+const SWING_BIASES = new Set<string>(STRUCTURE_SWING_BIASES);
+const ENTRY_BIASES = new Set<string>(STRUCTURE_ENTRY_BIASES);
+const POI_KINDS = new Set<string>(STRUCTURE_POI_KINDS);
 
 /**
  * The EA emits at most 5 (MTF_POI_MAX). The extra headroom absorbs a future
@@ -97,6 +99,33 @@ const POI_KINDS = new Set([
  * runaway build can push into the connect-time replay burst.
  */
 const MAX_RELAYED_POIS = 8;
+
+/** profit + commission + swap of a closing TRADE_UPDATE, each missing figure counted as 0. */
+function netRealizedPnlOf(update: Partial<TradeUpdatePayload>): number {
+  return (update.profit ?? 0) + (update.commission ?? 0) + (update.swap ?? 0);
+}
+
+/**
+ * Sliding 60s rate limit, per clientId, over one request kind's timestamp
+ * map. Records this attempt and returns whether it's allowed -- true also
+ * records it, so a caller never needs a separate "now count it" step (and
+ * can't forget to). Each kind (Q_ASSISTANT, GET_NEWS) keeps its own map and
+ * limit, so they are counted separately.
+ */
+function checkSlidingMinute(timestampsByClient: Map<string, number[]>, clientId: string, maxPerMinute: number): boolean {
+  const now = Date.now();
+  const windowStart = now - 60_000;
+  const recent = (timestampsByClient.get(clientId) ?? []).filter((ts) => ts > windowStart);
+
+  if (recent.length >= maxPerMinute) {
+    timestampsByClient.set(clientId, recent);
+    return false;
+  }
+
+  recent.push(now);
+  timestampsByClient.set(clientId, recent);
+  return true;
+}
 
 /**
  * Consecutive heartbeat intervals a client may go without a pong before its
@@ -154,16 +183,6 @@ export interface DeliveryResult {
 }
 
 export type MessageHandler = (type: MessageType, payload: unknown, meta: MessageMeta) => DeliveryResult;
-
-/**
- * Narrows one entry of an EA-originated `unknown[]` (BASKET_STATUS's
- * `positions`/`pendingOrders`) to a plain record, or null if it isn't one.
- * Field-level types are still checked at each use site -- this only gets
- * callers past the object check without repeating it.
- */
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
-}
 
 /**
  * Pulls `killSwitch.effective.maxDrawdownPercent` out of a cached EA_CONFIG
@@ -688,7 +707,7 @@ export class WsRelayServer {
       // final realized figure yet.
       const update = payload as Partial<TradeUpdatePayload> | undefined;
       if (update?.status === "CLOSED") {
-        const netProfit = (update.profit ?? 0) + (update.commission ?? 0) + (update.swap ?? 0);
+        const netProfit = netRealizedPnlOf(update);
         this.dailyLossTracker.recordRealizedPnl(accountId, netProfit);
         // High-Frequency Risk Guard: a no-op for any orderId that isn't a
         // registered STRATEGY_Z_VWAP deploy (see zVwapLossGuard.registerDeploy).
@@ -702,7 +721,7 @@ export class WsRelayServer {
       // already uses on that array).
       if (update?.ticket !== undefined && (update.status === "FILLED" || update.status === "CLOSED")) {
         const netRealizedPnl =
-          update.status === "CLOSED" ? (update.profit ?? 0) + (update.commission ?? 0) + (update.swap ?? 0) : undefined;
+          update.status === "CLOSED" ? netRealizedPnlOf(update) : undefined;
         const entry: TradeJournalEntry = {
           accountId,
           ticket: update.ticket,
@@ -971,6 +990,14 @@ export class WsRelayServer {
     return legs;
   }
 
+  /** Every cached open position and resting pending order for one account, positions first. */
+  private cachedLegs(accountId: string): unknown[] {
+    return [
+      ...(this.lastBasketPositionsByAccount.get(accountId) ?? []),
+      ...(this.lastPendingOrdersByAccount.get(accountId) ?? []),
+    ];
+  }
+
   /**
    * The stop this grid's legs currently carry, read off whichever leg
    * reports one. Every leg of a grid shares the one outer SL by
@@ -980,11 +1007,7 @@ export class WsRelayServer {
    */
   private currentGridOuterSl(accountId: string | undefined, orderId: string): number | undefined {
     if (!accountId) return undefined;
-    const all = [
-      ...(this.lastBasketPositionsByAccount.get(accountId) ?? []),
-      ...(this.lastPendingOrdersByAccount.get(accountId) ?? []),
-    ];
-    for (const raw of all) {
+    for (const raw of this.cachedLegs(accountId)) {
       const leg = asRecord(raw);
       if (!leg || leg.orderId !== orderId) continue;
       if (typeof leg.sl === "number" && leg.sl > 0) return leg.sl;
@@ -1001,11 +1024,7 @@ export class WsRelayServer {
    */
   private gridSymbolMeta(accountId: string | undefined, orderId: string): SymbolExposureMeta | undefined {
     if (!accountId) return undefined;
-    const all = [
-      ...(this.lastBasketPositionsByAccount.get(accountId) ?? []),
-      ...(this.lastPendingOrdersByAccount.get(accountId) ?? []),
-    ];
-    for (const raw of all) {
+    for (const raw of this.cachedLegs(accountId)) {
       const leg = asRecord(raw);
       if (!leg || leg.orderId !== orderId || typeof leg.symbol !== "string") continue;
       return this.lastSymbolMetaBySymbolByAccount.get(accountId)?.get(leg.symbol);
@@ -1016,8 +1035,8 @@ export class WsRelayServer {
   private broadcastSymbolExposure(accountId: string, rawPositions: unknown[], rawPendingOrders: unknown[] = []): void {
     const positions: ExposurePosition[] = [];
     for (const raw of rawPositions) {
-      if (typeof raw !== "object" || raw === null) continue;
-      const candidate = raw as Record<string, unknown>;
+      const candidate = asRecord(raw);
+      if (!candidate) continue;
       if (typeof candidate.symbol !== "string" || typeof candidate.volume !== "number") continue;
       positions.push({
         symbol: candidate.symbol,
@@ -1029,8 +1048,8 @@ export class WsRelayServer {
 
     const pendingOrders: ExposurePendingOrder[] = [];
     for (const raw of rawPendingOrders) {
-      if (typeof raw !== "object" || raw === null) continue;
-      const candidate = raw as Record<string, unknown>;
+      const candidate = asRecord(raw);
+      if (!candidate) continue;
       if (typeof candidate.symbol !== "string" || typeof candidate.volume !== "number") continue;
       pendingOrders.push({
         symbol: candidate.symbol,
@@ -1685,16 +1704,7 @@ export class WsRelayServer {
         : undefined,
     });
 
-    if (socket.readyState === WebSocket.OPEN) {
-      socket.send(
-        JSON.stringify({
-          type: "REGIME_SNAPSHOT",
-          accountId: resolvedAccountId,
-          payload: snapshot,
-          timestamp: Date.now(),
-        })
-      );
-    }
+    this.sendReply(socket, "REGIME_SNAPSHOT", resolvedAccountId, snapshot);
     logger.debug("Answered GET_REGIME_SNAPSHOT", {
       clientId,
       accountId: resolvedAccountId,
@@ -1732,16 +1742,7 @@ export class WsRelayServer {
       structure: resolvedAccountId ? this.lastMtfStructureByAccount.get(resolvedAccountId) : undefined,
     });
 
-    if (socket.readyState === WebSocket.OPEN) {
-      socket.send(
-        JSON.stringify({
-          type: "STRUCTURE_SNAPSHOT",
-          accountId: resolvedAccountId,
-          payload: snapshot,
-          timestamp: Date.now(),
-        })
-      );
-    }
+    this.sendReply(socket, "STRUCTURE_SNAPSHOT", resolvedAccountId, snapshot);
     logger.debug("Answered GET_STRUCTURE_SNAPSHOT", {
       clientId,
       accountId: resolvedAccountId,
@@ -1779,7 +1780,8 @@ export class WsRelayServer {
       return;
     }
 
-    if (!this.checkAssistantRateLimit(clientId)) {
+    const assistantLimit = config.assistant.maxRequestsPerMinutePerConnection;
+    if (!checkSlidingMinute(this.assistantRequestTimestampsByClient, clientId, assistantLimit)) {
       this.sendError(
         socket,
         "ASSISTANT_UNAVAILABLE",
@@ -1800,37 +1802,8 @@ export class WsRelayServer {
       return;
     }
 
-    if (socket.readyState === WebSocket.OPEN) {
-      socket.send(
-        JSON.stringify({
-          type: "ASSISTANT_RESPONSE",
-          accountId,
-          payload: { answer } satisfies AssistantResponsePayload,
-          timestamp: Date.now(),
-        })
-      );
-    }
+    this.sendReply(socket, "ASSISTANT_RESPONSE", accountId, { answer } satisfies AssistantResponsePayload);
     logger.debug("Answered Q_ASSISTANT", { clientId, accountId, questionLength: payload.question.length });
-  }
-
-  /**
-   * Sliding 60s window, per clientId. Records this attempt and returns
-   * whether it's allowed -- true also records it, so a caller never needs a
-   * separate "now count it" step (and can't forget to).
-   */
-  private checkAssistantRateLimit(clientId: string): boolean {
-    const now = Date.now();
-    const windowStart = now - 60_000;
-    const recent = (this.assistantRequestTimestampsByClient.get(clientId) ?? []).filter((ts) => ts > windowStart);
-
-    if (recent.length >= config.assistant.maxRequestsPerMinutePerConnection) {
-      this.assistantRequestTimestampsByClient.set(clientId, recent);
-      return false;
-    }
-
-    recent.push(now);
-    this.assistantRequestTimestampsByClient.set(clientId, recent);
-    return true;
   }
 
   /**
@@ -1861,8 +1834,8 @@ export class WsRelayServer {
     const rawPois: unknown[] = Array.isArray(s.pois) ? s.pois : [];
     const pois: MtfPoi[] = [];
     for (const raw of rawPois) {
-      if (typeof raw !== "object" || raw === null) continue;
-      const poi = raw as Record<string, unknown>;
+      const poi = asRecord(raw);
+      if (!poi) continue;
       if (!POI_KINDS.has(poi.kind as string)) continue;
       if (typeof poi.price !== "number" || typeof poi.distancePips !== "number") continue;
       if (poi.side !== "ABOVE" && poi.side !== "BELOW" && poi.side !== "AT") continue;
@@ -1924,11 +1897,7 @@ export class WsRelayServer {
       timestamp: Date.now(),
     };
 
-    if (socket.readyState === WebSocket.OPEN) {
-      socket.send(
-        JSON.stringify({ type: "AVAILABLE_SYMBOLS", accountId: resolvedAccountId, payload, timestamp: Date.now() })
-      );
-    }
+    this.sendReply(socket, "AVAILABLE_SYMBOLS", resolvedAccountId, payload);
     logger.debug("Answered GET_AVAILABLE_SYMBOLS", {
       clientId,
       accountId: resolvedAccountId,
@@ -1976,11 +1945,7 @@ export class WsRelayServer {
       entries,
     };
 
-    if (socket.readyState === WebSocket.OPEN) {
-      socket.send(
-        JSON.stringify({ type: "TRADE_HISTORY", accountId: resolvedAccountId, payload: responsePayload, timestamp: Date.now() })
-      );
-    }
+    this.sendReply(socket, "TRADE_HISTORY", resolvedAccountId, responsePayload);
     logger.debug("Answered GET_TRADE_HISTORY", { clientId, accountId: resolvedAccountId, count: entries.length });
   }
 
@@ -2004,7 +1969,7 @@ export class WsRelayServer {
       return;
     }
 
-    if (!this.checkNewsRateLimit(clientId)) {
+    if (!checkSlidingMinute(this.newsRequestTimestampsByClient, clientId, config.news.maxRequestsPerMinutePerConnection)) {
       this.sendError(
         socket,
         "NEWS_UNAVAILABLE",
@@ -2015,9 +1980,8 @@ export class WsRelayServer {
 
     const payload: NewsFeedPayload = newsCache.get();
 
-    if (socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "NEWS_FEED", payload, timestamp: Date.now() }));
-    }
+    // News is account-independent: no accountId key on the frame.
+    this.sendReply(socket, "NEWS_FEED", undefined, payload);
     logger.debug("Answered GET_NEWS", {
       clientId,
       available: payload.available,
@@ -2027,20 +1991,16 @@ export class WsRelayServer {
     });
   }
 
-  /** Same sliding-60s-window shape as checkAssistantRateLimit, counted separately. */
-  private checkNewsRateLimit(clientId: string): boolean {
-    const now = Date.now();
-    const windowStart = now - 60_000;
-    const recent = (this.newsRequestTimestampsByClient.get(clientId) ?? []).filter((ts) => ts > windowStart);
-
-    if (recent.length >= config.news.maxRequestsPerMinutePerConnection) {
-      this.newsRequestTimestampsByClient.set(clientId, recent);
-      return false;
+  /**
+   * Sends a bridge-answered, point-to-point reply frame
+   * (`{type, accountId, payload, timestamp}`). An undefined `accountId` is
+   * dropped by JSON.stringify, so account-independent replies carry no
+   * `accountId` key at all.
+   */
+  private sendReply(socket: WebSocket, type: string, accountId: string | undefined, payload: unknown): void {
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type, accountId, payload, timestamp: Date.now() }));
     }
-
-    recent.push(now);
-    this.newsRequestTimestampsByClient.set(clientId, recent);
-    return true;
   }
 
   /**

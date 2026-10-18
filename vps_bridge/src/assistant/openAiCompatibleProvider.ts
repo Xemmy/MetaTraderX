@@ -1,3 +1,4 @@
+import { fetchJson } from "../utils/fetchJson";
 import { LlmProvider, LlmProviderError } from "./llmProvider";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
@@ -24,9 +25,9 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   }
 
   async complete(system: string, userMessage: string): Promise<string> {
-    let response: Response;
-    try {
-      response = await fetch(`${this.baseUrl}/chat/completions`, {
+    const body = await fetchJson(
+      `${this.baseUrl}/chat/completions`,
+      {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -39,23 +40,11 @@ export class OpenAiCompatibleProvider implements LlmProvider {
             { role: "user", content: userMessage },
           ],
         }),
-        signal: AbortSignal.timeout(this.requestTimeoutMs),
-      });
-    } catch (error) {
-      throw new LlmProviderError(`Could not reach ${this.baseUrl}`, error);
-    }
-
-    if (!response.ok) {
-      const bodyText = await response.text().catch(() => "");
-      throw new LlmProviderError(`${this.baseUrl} returned ${response.status}`, bodyText);
-    }
-
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch (error) {
-      throw new LlmProviderError(`${this.baseUrl} returned a non-JSON response`, error);
-    }
+      },
+      this.requestTimeoutMs,
+      { reachLabel: this.baseUrl, label: this.baseUrl },
+      (message, cause) => new LlmProviderError(message, cause)
+    );
 
     const text = extractText(body);
     if (text === null) {

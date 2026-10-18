@@ -25,6 +25,7 @@
  * and a product would reject sound deploys.
  */
 import { config } from "../config";
+import type { MarketRegimePayload } from "../schemas/types";
 
 export interface GridRiskCheckInput {
   totalRiskPercent: number;
@@ -239,7 +240,7 @@ export function checkGridMarginRequirement({
 
 export interface MarketRegimeCheckInput {
   /** Latest known MARKET_REGIME.regime for this account, if any has been broadcast yet (see wsServer.ts's lastMarketRegimeByAccount). */
-  regime?: "RANGING" | "TRENDING";
+  regime?: MarketRegimePayload["regime"];
   /** Latest known MARKET_REGIME.adx, included only for the rejection message -- not itself compared against the threshold (the EA already applied it -- see MarketRegimeAnalyzer.mqh). */
   adx?: number;
   /** Requested grid boundaries, either order (min/max is taken internally, same as the EA's lo/hi in StrategyXGrid.mqh). */

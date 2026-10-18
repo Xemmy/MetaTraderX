@@ -1,3 +1,6 @@
+/** Upper bound on `maxCycles`; SET_EA_CONFIG's `rescue.maxCyclesCeiling` shares it. */
+export const RESCUE_MAX_CYCLES = 20;
+
 /**
  * Rescue Hedge: freeze a losing position by opening an opposite-side hedge
  * against it, then work that hedge to bank realized profit against the
@@ -130,7 +133,7 @@ export const rescueHedgeSchema = {
      */
     netTargetMoney: { type: "number" },
     /** Hard cap on harvest cycles. Re-clamped EA-side. */
-    maxCycles: { type: "integer", minimum: 1, maximum: 20 },
+    maxCycles: { type: "integer", minimum: 1, maximum: RESCUE_MAX_CYCLES },
     /**
      * Combined-loss abort in account currency. Omit or 0 for no automatic
      * abort, in which case the trader is the only stop -- the app must say

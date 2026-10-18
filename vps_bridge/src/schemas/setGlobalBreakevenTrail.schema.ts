@@ -1,3 +1,9 @@
+/** `stepPips` bound, shared with SET_EA_CONFIG's `globalBreakevenTrail.stepPips`. */
+export const breakevenTrailStepPipsSchema = { type: "number", exclusiveMinimum: 0, maximum: 1000 } as const;
+
+/** `coverage` enum, shared with SET_EA_CONFIG's `globalBreakevenTrail.coverage`. */
+export const breakevenTrailCoverageSchema = { type: "string", enum: ["ALL", "HALF"] } as const;
+
 /**
  * Extends the EA's GlobalBreakevenManager lock (SET_GLOBAL_BREAKEVEN) into a
  * fee-inclusive TRAILING stop. Has no effect on its own: it only ever moves a
@@ -31,7 +37,7 @@ export const setGlobalBreakevenTrailSchema = {
      * SET_GLOBAL_BREAKEVEN_TRAIL last set) unchanged. 1000 is a usability
      * ceiling, not a safety one.
      */
-    stepPips: { type: "number", exclusiveMinimum: 0, maximum: 1000 },
+    stepPips: breakevenTrailStepPipsSchema,
     /**
      * Which locked legs the trail applies to. "ALL" trails every leg the
      * breakeven lock has reached (the original behaviour). "HALF" trails only
@@ -43,6 +49,6 @@ export const setGlobalBreakevenTrailSchema = {
      * stepPips. A closed enum, not a percentage -- the EA only implements
      * these two rules.
      */
-    coverage: { type: "string", enum: ["ALL", "HALF"] },
+    coverage: breakevenTrailCoverageSchema,
   },
 } as const;

@@ -1,3 +1,4 @@
+import { fetchJson } from "../utils/fetchJson";
 import type { CalendarEventPayload } from "../schemas/types";
 import { NewsProviderError, narrowCalendarEvent } from "./newsProvider";
 
@@ -93,24 +94,13 @@ export class FinnhubCalendarProvider {
     url.searchParams.set("to", isoDate(now + FUTURE_DAYS * DAY_MS));
     url.searchParams.set("token", this.apiKey);
 
-    let response: Response;
-    try {
-      response = await fetch(url, { signal: AbortSignal.timeout(this.requestTimeoutMs) });
-    } catch (error) {
-      throw new NewsProviderError("Could not reach the Finnhub economic calendar API", error);
-    }
-
-    if (!response.ok) {
-      const bodyText = await response.text().catch(() => "");
-      throw new NewsProviderError(`Finnhub economic calendar API returned ${response.status}`, bodyText);
-    }
-
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch (error) {
-      throw new NewsProviderError("Finnhub economic calendar API returned a non-JSON response", error);
-    }
+    const body = await fetchJson(
+      url,
+      {},
+      this.requestTimeoutMs,
+      { reachLabel: "the Finnhub economic calendar API", label: "Finnhub economic calendar API" },
+      (message, cause) => new NewsProviderError(message, cause)
+    );
 
     const rawEvents = extractEvents(body);
     if (rawEvents === null) {

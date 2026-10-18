@@ -1,4 +1,5 @@
 import type { CalendarEventPayload, HeadlinePayload, NewsImpact } from "../schemas/types";
+import { asRecord } from "../utils/asRecord";
 
 /**
  * The narrow interface every news adapter implements: fetch the raw
@@ -48,8 +49,8 @@ const VALID_IMPACTS: ReadonlySet<string> = new Set(["high", "medium", "low"]);
  * `undefined` for anything that doesn't hold up; callers filter those out.
  */
 export function narrowCalendarEvent(raw: unknown): CalendarEventPayload | undefined {
-  if (typeof raw !== "object" || raw === null) return undefined;
-  const r = raw as Record<string, unknown>;
+  const r = asRecord(raw);
+  if (!r) return undefined;
   if (typeof r.at !== "number" || !Number.isFinite(r.at)) return undefined;
   if (typeof r.currency !== "string" || r.currency.trim().length === 0) return undefined;
   if (typeof r.title !== "string" || r.title.trim().length === 0) return undefined;
@@ -70,8 +71,8 @@ export function narrowCalendarEvent(raw: unknown): CalendarEventPayload | undefi
 
 /** Same stance as narrowCalendarEvent, for a headline entry. */
 export function narrowHeadline(raw: unknown): HeadlinePayload | undefined {
-  if (typeof raw !== "object" || raw === null) return undefined;
-  const r = raw as Record<string, unknown>;
+  const r = asRecord(raw);
+  if (!r) return undefined;
   if (typeof r.at !== "number" || !Number.isFinite(r.at)) return undefined;
   if (typeof r.source !== "string" || r.source.trim().length === 0) return undefined;
   if (typeof r.title !== "string" || r.title.trim().length === 0) return undefined;

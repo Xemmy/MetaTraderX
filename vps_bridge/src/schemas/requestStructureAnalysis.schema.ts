@@ -1,3 +1,5 @@
+import { STRUCTURE_PRESETS } from "./types";
+
 /**
  * On-demand re-run of the Multi-Timeframe Structure & POI Engine against a
  * different timeframe preset -- "show me the same breakdown as if it were on
@@ -35,7 +37,7 @@ export const requestStructureAnalysisSchema = {
   required: ["symbol", "preset"],
   properties: {
     symbol: { type: "string", minLength: 1, maxLength: 16 },
-    preset: { type: "string", enum: ["SWING", "INTRADAY", "SCALP"] },
+    preset: { type: "string", enum: STRUCTURE_PRESETS },
     requestId: { type: "string", minLength: 1, maxLength: 32 },
   },
 } as const;

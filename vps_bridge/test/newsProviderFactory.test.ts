@@ -1,10 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildNewsProvider, createNewsProvider } from "../src/news/providerFactory";
 import { GdeltProvider } from "../src/news/gdeltProvider";
-
-function jsonResponse(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-}
+import { jsonResponse } from "./helpers/jsonResponse";
 
 /**
  * Mirrors src/assistant/providerFactory.ts's own untested-elsewhere

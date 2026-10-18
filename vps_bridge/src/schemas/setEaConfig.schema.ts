@@ -1,3 +1,6 @@
+import { breakevenTrailCoverageSchema, breakevenTrailStepPipsSchema } from "./setGlobalBreakevenTrail.schema";
+import { RESCUE_MAX_CYCLES } from "./rescueHedge.schema";
+
 /**
  * SET_EA_CONFIG -- runtime override of the EA's Rescue Hedge tuning.
  *
@@ -202,7 +205,7 @@ export const setEaConfigSchema = {
          * `stepPips`; re-clamped EA-side to [0.1, 1000]. 1000 is a usability
          * ceiling, not a safety one.
          */
-        stepPips: { type: "number", exclusiveMinimum: 0, maximum: 1000 },
+        stepPips: breakevenTrailStepPipsSchema,
         /**
          * Extra room, in pips, between the current price and the trailed stop,
          * on top of the fee-inclusive offset (spread + commission + swap +
@@ -214,7 +217,7 @@ export const setEaConfigSchema = {
          */
         distancePips: { type: "number", minimum: 0, maximum: 10000 },
         /** Which locked legs trail -- see setGlobalBreakevenTrail.schema.ts's `coverage`. */
-        coverage: { type: "string", enum: ["ALL", "HALF"] },
+        coverage: breakevenTrailCoverageSchema,
       },
     },
     /**
@@ -491,7 +494,7 @@ export const setEaConfigSchema = {
          * own `maxCycles` maximum -- a ceiling above what the ARM payload can
          * express would be a knob with no effect.
          */
-        maxCyclesCeiling: { type: "integer", minimum: 1, maximum: 20 },
+        maxCyclesCeiling: { type: "integer", minimum: 1, maximum: RESCUE_MAX_CYCLES },
         /** Total hedges one rescue may open (a stopped-out hedge spends one of these but not a cycle). */
         maxHedgesCeiling: { type: "integer", minimum: 1, maximum: 50 },
         /** Combined-loss abort, 0 = disabled. Applies to rescues armed from now on -- never retroactively. */
