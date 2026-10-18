@@ -4,11 +4,11 @@ Follow-ups after the dedup pass (bridge 1.18.1, EA 4.26, app 2.27.1+77).
 
 ## 1. Verify the EA changes
 - [ ] Compile `mt5_ea/BridgeEA.mq5` in MetaEditor. No MQL5 compiler was available; only the deskcheck scripts ran.
-- [ ] Check for name clashes with the new `Common.mqh` helpers: `ClampD`, `ClampI`, `DayStart`, `TruncateComment`, `ReadWholeFile`, `WriteStateFile`, `PruneClosedTicketVars`, `MoneyPerPriceUnitLoss`.
+- [x] Check for name clashes with the new `Common.mqh` helpers (grep: each is defined once, only in `Common.mqh`): `ClampD`, `ClampI`, `DayStart`, `TruncateComment`, `ReadWholeFile`, `WriteStateFile`, `PruneClosedTicketVars`, `MoneyPerPriceUnitLoss`.
 - [ ] Demo/tester run: grid deploy and state persist/restore, Manual Risk/TP guards, Control Panel status label, close-all and per-symbol breakeven close.
 
 ## 2. Known failing test (not caused by the dedup pass)
-- [ ] `android_app/test/structure_map_screen_test.dart`: "falls back to the bridge-cached snapshot when no live reading" fails on the baseline too ("D1 — Macro Baseline" not found).
+- [x] `android_app/test/structure_map_screen_test.dart`: "falls back to the bridge-cached snapshot" was a test bug (no symbol selected, so the symbol guard hid the snapshot). Test now picks the symbol first; passes.
 
 ## 3. Inconsistencies found, deliberately not changed (need a decision)
 - [ ] Comma decimals ("2,5"): rejected in EA Tuning dialogs, accepted in the other settings dialogs.
@@ -59,4 +59,4 @@ Follow-ups after the dedup pass (bridge 1.18.1, EA 4.26, app 2.27.1+77).
 
 ## 6. Housekeeping
 - [ ] `dart format` flags ~350 of 394 files on the baseline (CI step is informational). New code was not reformatted repo-wide.
-- [ ] If any doc besides `mt5_ea/README.md` lists the EA headers, add `Common.mqh`.
+- [x] No doc besides `mt5_ea/README.md` lists the EA headers; it already includes `Common.mqh`.

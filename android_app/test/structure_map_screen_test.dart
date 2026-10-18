@@ -305,6 +305,21 @@ void main() {
     await tester.pumpWidget(screenWith(snapshot: snapshot));
     await tester.pumpAndSettle();
 
+    // No live reading and no account symbol, so nothing is selected yet and
+    // the symbol guard (correctly) hides the cached snapshot. Picking the
+    // snapshot's own symbol is what makes it about the selected pair.
+    expect(find.text('D1 — Macro Baseline'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('symbol-selector-field')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('symbol-picker-search')),
+      'XAUUSD',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('symbol-manual-entry')));
+    await tester.pumpAndSettle();
+
     expect(find.text('D1 — Macro Baseline'), findsOneWidget);
   });
 
