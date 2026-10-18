@@ -1350,7 +1350,7 @@ private:
                               JsonEscape(symbol), MtfPresetToString(preset), reason, JsonEscape(message));
       if(retryAfterSeconds > 0)
          payload += StringFormat(",\"retryAfterSeconds\":%d", retryAfterSeconds);
-      payload += StringFormat(",\"timestamp\":%d}", EpochMillis());
+      payload += StringFormat(",\"timestamp\":%I64d}", EpochMillis());
 
       bool sent = SendLine(BuildEnvelope("STRUCTURE_ANALYSIS_ERROR", payload));
       if(!sent)
@@ -1422,7 +1422,7 @@ private:
          DoubleToString(s.stopLoss, digits), DoubleToString(s.takeProfit1, digits), DoubleToString(s.takeProfit2, digits),
          JsonEscape(s.invalidationNote));
 
-      string payload = core + confluence + StringFormat(",\"timestamp\":%d}", EpochMillis());
+      string payload = core + confluence + StringFormat(",\"timestamp\":%I64d}", EpochMillis());
 
       bool sent = SendLine(BuildEnvelope("MTF_STRUCTURE", payload));
       if(!sent)

@@ -249,7 +249,7 @@ class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
               ),
               FilledButton(
                 onPressed: () {
-                  final parsed = double.tryParse(controller.text.trim());
+                  final parsed = double.tryParse(controller.text.trim().replaceAll(',', '.'));
                   if (parsed == null) {
                     setDialogState(() => error = 'Enter a number');
                     return;
@@ -1010,7 +1010,7 @@ class _KillSwitchTuningSectionState extends ConsumerState<KillSwitchTuningSectio
               ),
               FilledButton(
                 onPressed: () {
-                  final parsed = double.tryParse(controller.text.trim());
+                  final parsed = double.tryParse(controller.text.trim().replaceAll(',', '.'));
                   if (parsed == null) {
                     setDialogState(() => error = 'Enter a number');
                     return;
@@ -1603,7 +1603,7 @@ class _GridBreakevenTuningSectionState extends ConsumerState<GridBreakevenTuning
               ),
               FilledButton(
                 onPressed: () {
-                  final parsed = double.tryParse(controller.text.trim());
+                  final parsed = double.tryParse(controller.text.trim().replaceAll(',', '.'));
                   if (parsed == null) {
                     setDialogState(() => error = 'Enter a number');
                     return;
@@ -2206,7 +2206,7 @@ class _BasketScopeTuningSectionState extends ConsumerState<BasketScopeTuningSect
               ),
               FilledButton(
                 onPressed: () {
-                  final parsed = double.tryParse(controller.text.trim());
+                  final parsed = double.tryParse(controller.text.trim().replaceAll(',', '.'));
                   if (parsed == null) {
                     setDialogState(() => error = 'Enter a number');
                     return;

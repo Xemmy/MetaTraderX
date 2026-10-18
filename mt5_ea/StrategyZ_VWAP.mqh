@@ -136,7 +136,7 @@ void HandleDeployStrategyZVwap(const string &payloadJson)
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
-   if(totalRiskPercent <= 0 || totalRiskPercent > 100)
+   if(totalRiskPercent <= 0 || totalRiskPercent > 20)
    {
       LogError("BridgeEA: rejecting Z-VWAP deploy " + deployId + " - invalid totalRiskPercent");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);

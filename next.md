@@ -10,17 +10,18 @@ Follow-ups after the dedup pass (bridge 1.18.1, EA 4.26, app 2.27.1+77).
 ## 2. Known failing test (not caused by the dedup pass)
 - [x] `android_app/test/structure_map_screen_test.dart`: "falls back to the bridge-cached snapshot" was a test bug (no symbol selected, so the symbol guard hid the snapshot). Test now picks the symbol first; passes.
 
-## 3. Inconsistencies found, deliberately not changed (need a decision)
-- [ ] Comma decimals ("2,5"): rejected in EA Tuning dialogs, accepted in the other settings dialogs.
-- [ ] Manual TP pips: dashboard `_trailPips` shows 20.3, Settings `_trimNumber` shows 20.25.
-- [ ] Signed P/L: `> 0` sites show `0.00`, `PnlText` and `>= 0` sites show `+0.00`.
-- [ ] Price decimals guessed with different cut-offs (>=50, >=20, >=100) in position cards, structure map, safety banner.
-- [ ] `standing_strategy_form_parts._trim` prints full float precision.
-- [ ] Z-VWAP `totalRiskPercent` cap is 100; Night Scalp and Swing cap at 5.
-- [ ] EA timestamps: `"timestamp":%d` with 64-bit `EpochMillis()` almost everywhere vs `%I64d` in `StrategyS_Swing.mqh:643`. Check in MetaEditor whether `%d` truncates, then standardize.
-- [ ] Inline close-position confirms skip `confirmDestructiveAction` (`position_group_card.dart`, `unmanaged_position_card.dart`, `recent_activity_panel.dart`). Switching changes the title `?`, default button label and makes the confirm button red.
+## 3. Inconsistencies (resolved in bridge 1.18.1 / EA 4.27 / app 2.27.2+78)
+- [x] Comma decimals: EA Tuning dialogs now accept "2,5" like the other settings dialogs.
+- [x] Manual TP pips: dashboard `_trailPips` uses `trimDecimals(…, 2)` (20.25), matching Settings.
+- [x] Signed P/L: zero is unsigned everywhere (`PnlText`, activity stats, banner, main screen, command bar), matching `formatSignedMoney`.
+- [x] Price decimals: one `guessPriceDigits` cut-off (>= 50) in `price_format.dart`, used by all seven sites.
+- [x] `standing_strategy_form_parts._trim` uses `trimDecimals(v, 6)`.
+- [x] Risk caps: EA X-Grid and Z-VWAP now reject `totalRiskPercent` > 20, matching their bridge schemas (they accepted up to 100). Night Scalp / Swing stay at 5.
+- [x] EA timestamps: all epoch-ms `StringFormat` args (`timestamp`, `t*Ms`, `latencyMs`, trade-update `ticket`) use `%I64d`. Still worth a MetaEditor run to confirm the output.
+- [x] Inline close-position confirms use `confirmDestructiveAction` (`position_group_card.dart`, `unmanaged_position_card.dart`, `recent_activity_panel.dart`).
 
 ## 4. Unused code
+- Not done: deleting was blocked by the permission classifier, so it needs your go-ahead.
 - [ ] `vps_bridge/src/signals/signalTextParser.ts` and `signalKeywords.ts` (~900 lines) are imported only by their own test. Wire up or delete (`isRecognizedInstrumentId` in `symbolMapper.ts` is exported only for it).
 - [ ] Test-only methods: `SymbolCatalog.isAvailable`, `TcpBridgeServer.isConnected`.
 - ~90 payload interfaces in `vps_bridge/src/schemas/types.ts` have no importers. They document wire frames; treat as docs, not dead code.
@@ -58,5 +59,6 @@ Follow-ups after the dedup pass (bridge 1.18.1, EA 4.26, app 2.27.1+77).
 - Model JSON closures in `ea_config.dart`, `profit_cycle.dart`, `rescue_status.dart` (one-liners; not worth a helper).
 
 ## 6. Housekeeping
+- [ ] 63 Flutter tests fail on the baseline too (`activity_tab`, `grid_pending_edit`, `grid_zone_status`, `let_it_run_control`, `pair_averages_section`, `positions_search_filter`, `settings_tab`, `widget_test`): the framework's "ListTile inside a DecoratedBox with a background color" assertion. Not caused by the dedup pass or this change.
 - [ ] `dart format` flags ~350 of 394 files on the baseline (CI step is informational). New code was not reformatted repo-wide.
 - [x] No doc besides `mt5_ea/README.md` lists the EA headers; it already includes `Common.mqh`.

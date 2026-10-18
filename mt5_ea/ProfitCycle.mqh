@@ -922,7 +922,7 @@ string PcStateName(ENUM_PROFIT_CYCLE_STATE state)
 
 void SendProfitCycleRejected(const string cycleId, ulong ticket, const string reason)
 {
-   string payload = StringFormat("{\"cycleId\":\"%s\",\"ticket\":%I64u,\"reason\":\"%s\",\"timestamp\":%d}",
+   string payload = StringFormat("{\"cycleId\":\"%s\",\"ticket\":%I64u,\"reason\":\"%s\",\"timestamp\":%I64d}",
                                  JsonEscape(cycleId), ticket, JsonEscape(reason), EpochMillis());
    SendLine(BuildEnvelope("PROFIT_CYCLE_REJECTED", payload));
 }
@@ -973,7 +973,7 @@ void SendProfitCycleStatus()
       written++;
    }
 
-   string payload = StringFormat("{\"cycles\":[%s],\"hedgingSupported\":%s,\"timestamp\":%d}",
+   string payload = StringFormat("{\"cycles\":[%s],\"hedgingSupported\":%s,\"timestamp\":%I64d}",
                                  entries, IsHedgingAccount() ? "true" : "false", EpochMillis());
    SendLine(BuildEnvelope("PROFIT_CYCLE_STATUS", payload));
 }
@@ -991,7 +991,7 @@ void SendProfitCycleEnded(int ci)
    double netCashEffect = g_profitCycles[ci].scalpPnlCumulative - g_profitCycles[ci].totalLossRealized;
    string payload = StringFormat(
       "{\"cycleId\":\"%s\",\"targetTicket\":%I64u,\"state\":\"%s\",\"endReason\":\"%s\","
-      "\"shavedVolume\":%s,\"netCashEffect\":%s,\"scalpsOpened\":%d,\"scalpsWon\":%d,\"scalpsLost\":%d,\"timestamp\":%d}",
+      "\"shavedVolume\":%s,\"netCashEffect\":%s,\"scalpsOpened\":%d,\"scalpsWon\":%d,\"scalpsLost\":%d,\"timestamp\":%I64d}",
       JsonEscape(g_profitCycles[ci].cycleId), g_profitCycles[ci].targetTicket,
       PcStateName(g_profitCycles[ci].state), PcEndReasonName(g_profitCycles[ci].endReason),
       DoubleToString(g_profitCycles[ci].totalShavedVolume, 2), DoubleToString(netCashEffect, 2),

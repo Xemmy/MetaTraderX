@@ -6,6 +6,7 @@ import '../../../core/models/grid_cycle.dart';
 import '../../../core/models/trade_update.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../widgets/confirm_destructive_action.dart';
 
 class RecentActivityPanel extends StatelessWidget {
   const RecentActivityPanel({
@@ -161,16 +162,10 @@ class _OpenPositionRow extends StatelessWidget {
   }
 
   Future<void> _confirmClose(BuildContext context) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Close Runner?'),
-        content: Text('This immediately force-closes ${position.symbol} ticket #${position.ticket} at market.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Close Runner')),
-        ],
-      ),
+    final confirmed = await confirmDestructiveAction(
+      context,
+      title: 'Close Runner',
+      body: 'This immediately force-closes ${position.symbol} ticket #${position.ticket} at market.',
     );
     if (confirmed == true) onCloseRunner?.call(position.ticket);
   }

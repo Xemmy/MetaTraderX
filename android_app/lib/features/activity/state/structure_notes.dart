@@ -1,4 +1,5 @@
 import '../../../core/models/mtf_structure.dart';
+import '../../../core/utils/price_format.dart';
 
 /// Which section of the Structure Map screen a note belongs under.
 enum StructureSection { macro, swing, entry, poi, freshness }
@@ -179,5 +180,5 @@ void _addFreshnessNote(List<StructureNote> notes, MtfStructureMap map) {
 int _priceDigits(MtfStructureMap map) {
   final reference = map.midPrice ?? map.macroHigh ?? map.swingHigh;
   if (reference == null) return 5;
-  return reference >= 20 ? 2 : 5;
+  return guessPriceDigits(reference);
 }

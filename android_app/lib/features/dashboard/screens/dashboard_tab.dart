@@ -39,6 +39,7 @@ import '../widgets/breakeven_trail_copy.dart';
 import '../widgets/connection_status_badge.dart';
 import '../widgets/feature_info_icon.dart';
 import '../widgets/market_sessions_card.dart';
+import '../../../core/utils/price_format.dart';
 
 /// Dashboard tab: the answer to "is my account okay right now?", read top to
 /// bottom -- how much money is there and which way it is moving, how much of
@@ -1101,7 +1102,7 @@ class _AutomationRow extends StatelessWidget {
 }
 
 /// A whole pip count without a trailing ".0", otherwise one decimal.
-String _trailPips(double pips) => pips % 1 == 0 ? pips.toStringAsFixed(0) : pips.toStringAsFixed(1);
+String _trailPips(double pips) => trimDecimals(pips, 2);
 
 // Explainer copy for the Automation rows' info icons. Held at file scope so
 // the widget tree above stays readable -- these used to sit inline in the

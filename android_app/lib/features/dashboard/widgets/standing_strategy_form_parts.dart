@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../core/utils/price_format.dart';
 
 /// Shared pieces of the two standing-strategy deploy forms (Night Scalp and
 /// Swing). Both arm a persisted rule on the EA rather than opening a trade,
@@ -27,7 +28,7 @@ String? validateHour(String? value, String label) {
   return null;
 }
 
-String _trim(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
+String _trim(double v) => trimDecimals(v, 6);
 
 /// Compact numeric field used by both forms.
 class StandingNumberField extends StatelessWidget {

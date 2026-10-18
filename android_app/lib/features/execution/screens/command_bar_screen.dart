@@ -791,7 +791,7 @@ class _SpreadAndPnlLabel extends ConsumerWidget {
         Text(
           floatingPnl == null
               ? 'Floating PnL: --'
-              : 'Floating PnL: ${floatingPnl >= 0 ? '+' : ''}${formatMoney(floatingPnl, currency)}',
+              : 'Floating PnL: ${floatingPnl > 0 ? '+' : ''}${formatMoney(floatingPnl, currency)}',
           style: theme.textTheme.bodySmall?.copyWith(color: pnlColor, fontWeight: FontWeight.w600),
         ),
       ],

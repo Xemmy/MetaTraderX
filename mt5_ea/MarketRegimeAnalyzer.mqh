@@ -283,7 +283,7 @@ private:
       string regimeStr = (regime == REGIME_TRENDING) ? "TRENDING" : "RANGING";
       string directionStr = (direction == REGIME_DIR_UP) ? "UP" : (direction == REGIME_DIR_DOWN) ? "DOWN" : "FLAT";
       string payload = StringFormat(
-         "{\"symbol\":\"%s\",\"regime\":\"%s\",\"adx\":%s,\"atr\":%s,\"smaSlopePips\":%s,\"direction\":\"%s\",\"timestamp\":%d}",
+         "{\"symbol\":\"%s\",\"regime\":\"%s\",\"adx\":%s,\"atr\":%s,\"smaSlopePips\":%s,\"direction\":\"%s\",\"timestamp\":%I64d}",
          JsonEscape(m_symbol), regimeStr, DoubleToString(adx, 2), DoubleToString(atr, 8),
          DoubleToString(smaSlopePips, 1), directionStr, EpochMillis());
       SendLine(BuildEnvelope("MARKET_REGIME", payload));

@@ -13,6 +13,7 @@ import '../../../widgets/symbol_selector_widget.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../providers/chart_trading_provider.dart';
 import '../state/structure_notes.dart';
+import '../../../core/utils/price_format.dart';
 
 /// Multi-Timeframe Structure & POI Engine screen, opened from the Activity
 /// tab.
@@ -320,7 +321,7 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
 String _price(MtfStructureMap map, double? value) {
   if (value == null) return '—';
   final reference = map.midPrice ?? map.macroHigh ?? value;
-  return value.toStringAsFixed(reference >= 20 ? 2 : 5);
+  return value.toStringAsFixed(guessPriceDigits(reference));
 }
 
 String _pips(double? value) =>

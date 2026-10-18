@@ -626,7 +626,7 @@ void HandleDeployStrategyX(const string &payloadJson)
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
       return;
    }
-   if(totalRiskPercent <= 0 || totalRiskPercent > 100)
+   if(totalRiskPercent <= 0 || totalRiskPercent > 20)
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - invalid totalRiskPercent");
       SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
@@ -1988,7 +1988,7 @@ void DormantGridUpdate()
 void SendGridWarning(string deployId, string reason, double adx)
 {
    string payload = StringFormat(
-      "{\"deployId\":\"%s\",\"reason\":\"%s\",\"adx\":%s,\"timestamp\":%d}",
+      "{\"deployId\":\"%s\",\"reason\":\"%s\",\"adx\":%s,\"timestamp\":%I64d}",
       JsonEscape(deployId), JsonEscape(reason), DoubleToString(adx, 2), EpochMillis());
    SendLine(BuildEnvelope("GRID_WARNING", payload));
    LogDebug(StringFormat("BridgeEA: grid %s trigger reached but trend still active (ADX %.2f)", deployId, adx));
@@ -2197,7 +2197,7 @@ void HandleResetZone(const string &payloadJson)
    // was actually exhausted. This is the real outcome, so the app stops
    // showing the same cheerful toast for a no-op reset.
    string resultPayload = StringFormat(
-      "{\"deployId\":\"%s\",\"gridId\":%d,\"level\":%d,\"resetCount\":%d,\"timestamp\":%d}",
+      "{\"deployId\":\"%s\",\"gridId\":%d,\"level\":%d,\"resetCount\":%d,\"timestamp\":%I64d}",
       JsonEscape(orderId), gridId, targetLevel, resetCount, EpochMillis());
    SendLine(BuildEnvelope("RESET_ZONE_RESULT", resultPayload));
 }
@@ -3504,7 +3504,7 @@ void SendGridCycle(int gi)
    string reason      = (g_gridDeploys[gi].closeReason == GRID_CLOSE_REASON_TRAIL) ? "TRAIL" : "TARGET";
    string payload = StringFormat(
       "{\"deployId\":\"%s\",\"gridId\":%d,\"cycle\":%d,\"cyclesTotal\":%d,\"reason\":\"%s\","
-      "\"realizedProfit\":%s,\"peakProfit\":%s,\"cyclesRemaining\":%d,\"timestamp\":%d}",
+      "\"realizedProfit\":%s,\"peakProfit\":%s,\"cyclesRemaining\":%d,\"timestamp\":%I64d}",
       JsonEscape(g_gridDeploys[gi].deployId), g_gridDeploys[gi].gridId,
       g_gridDeploys[gi].cyclesDone, cyclesTotal, reason,
       DoubleToString(g_gridDeploys[gi].closeProfit, 2), DoubleToString(g_gridDeploys[gi].closePeak, 2),
@@ -3558,7 +3558,7 @@ void SendGridZoneStatus()
          deploysJson += ",";
       deploysJson += BuildGridZoneDeployJson(gi);
    }
-   string payload = StringFormat("{\"deploys\":[%s],\"timestamp\":%d}", deploysJson, EpochMillis());
+   string payload = StringFormat("{\"deploys\":[%s],\"timestamp\":%I64d}", deploysJson, EpochMillis());
    SendLine(BuildEnvelope("GRID_ZONE_STATUS", payload));
 }
 

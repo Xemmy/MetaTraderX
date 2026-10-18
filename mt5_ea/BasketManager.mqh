@@ -1861,7 +1861,7 @@ void HandleScaleOut(const string &payloadJson)
    // the app can stop showing a success toast for a command that changed
    // nothing.
    string resultPayload = StringFormat(
-      "{\"percent\":%.2f,\"matched\":%d,\"submitted\":%d,\"belowMinimum\":%d,\"submitFailed\":%d,\"timestamp\":%d}",
+      "{\"percent\":%.2f,\"matched\":%d,\"submitted\":%d,\"belowMinimum\":%d,\"submitFailed\":%d,\"timestamp\":%I64d}",
       percent, matched, submitted, belowMinimum, submitFailed, EpochMillis());
    SendLine(BuildEnvelope("SCALE_OUT_RESULT", resultPayload));
 }
@@ -1962,7 +1962,7 @@ void HandleClosePositions(const string &payloadJson)
    // is the real outcome, sent once per CLOSE_POSITIONS. Field names are kept
    // in lockstep with vps_bridge's ClosePositionsResultPayload (types.ts).
    string resultPayload = StringFormat(
-      "{\"requested\":%d,\"submitted\":%d,\"notFound\":%d,\"refusedScope\":%d,\"skippedRescue\":%d,\"submitFailed\":%d,\"timestamp\":%d}",
+      "{\"requested\":%d,\"submitted\":%d,\"notFound\":%d,\"refusedScope\":%d,\"skippedRescue\":%d,\"submitFailed\":%d,\"timestamp\":%I64d}",
       requested, submitted, notFound, refusedScope, skippedRescue, submitFailed, EpochMillis());
    SendLine(BuildEnvelope("CLOSE_POSITIONS_RESULT", resultPayload));
 }
@@ -1977,7 +1977,7 @@ void HandleClosePositions(const string &payloadJson)
 void SendReducePositionResult(ulong ticket, double percent, string status)
 {
    string resultPayload = StringFormat(
-      "{\"ticket\":%I64u,\"percent\":%.2f,\"status\":\"%s\",\"timestamp\":%d}",
+      "{\"ticket\":%I64u,\"percent\":%.2f,\"status\":\"%s\",\"timestamp\":%I64d}",
       ticket, percent, status, EpochMillis());
    SendLine(BuildEnvelope("REDUCE_POSITION_RESULT", resultPayload));
 }

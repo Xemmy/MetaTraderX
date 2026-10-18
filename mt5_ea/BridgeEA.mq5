@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.26"
+#property version   "4.27"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -3149,7 +3149,7 @@ void HandleSetAutoStrategy(bool enabled)
 // here (SendLine no-ops safely if the bridge link happens to be down).
 void SendAutoStrategyStatus()
 {
-   string payload = StringFormat("{\"active\":%s,\"timestamp\":%d}", g_AutoStrategyActive ? "true" : "false", EpochMillis());
+   string payload = StringFormat("{\"active\":%s,\"timestamp\":%I64d}", g_AutoStrategyActive ? "true" : "false", EpochMillis());
    SendLine(BuildEnvelope("AUTO_STRATEGY_STATUS", payload));
 }
 
@@ -4725,7 +4725,7 @@ void SendMarketWatchSymbols()
    // StringFormat: it can run to several kilobytes on a large Market Watch,
    // and there is no reason to push that through a format-string buffer.
    string payload = "{\"symbols\":[" + symbolList + "]"
-                     + StringFormat(",\"count\":%d,\"total\":%d,\"truncated\":%s,\"timestamp\":%d}",
+                     + StringFormat(",\"count\":%d,\"total\":%d,\"truncated\":%s,\"timestamp\":%I64d}",
                                     sent, total, truncated ? "true" : "false", EpochMillis());
 
    if(!SendLine(BuildEnvelope("MARKET_WATCH_SYMBOLS", payload)))
@@ -4882,7 +4882,7 @@ void SendEmergencyHalt(string reason, double equity, double peakEquity, double d
 {
    string payload = StringFormat(
       "{\"reason\":\"%s\",\"equity\":%s,\"peakEquity\":%s,\"drawdownPercent\":%s,\"maxDrawdownPercent\":%s,"
-      "\"positionsHedged\":%d,\"positionsClosed\":%d,\"timestamp\":%d}",
+      "\"positionsHedged\":%d,\"positionsClosed\":%d,\"timestamp\":%I64d}",
       JsonEscape(reason), DoubleToString(equity, 2), DoubleToString(peakEquity, 2),
       DoubleToString(drawdownPercent, 2), DoubleToString(g_maxDrawdownPercent, 2),
       positionsHedged, positionsClosed, EpochMillis());
@@ -4907,7 +4907,7 @@ void SendEmergencyHalt(string reason, double equity, double peakEquity, double d
 void SendSafetyLockoutCleared(double equity, double peakEquity, double previousPeakEquity)
 {
    string payload = StringFormat(
-      "{\"equity\":%s,\"peakEquity\":%s,\"previousPeakEquity\":%s,\"maxDrawdownPercent\":%s,\"timestamp\":%d}",
+      "{\"equity\":%s,\"peakEquity\":%s,\"previousPeakEquity\":%s,\"maxDrawdownPercent\":%s,\"timestamp\":%I64d}",
       DoubleToString(equity, 2), DoubleToString(peakEquity, 2), DoubleToString(previousPeakEquity, 2),
       DoubleToString(g_maxDrawdownPercent, 2), EpochMillis());
    SendLine(BuildEnvelope("SAFETY_LOCKOUT_CLEARED", payload));
@@ -5006,7 +5006,7 @@ void SendInit()
 void SendTickUpdate(string symbol, double bid, double ask, int spreadPoints)
 {
    string payload = StringFormat(
-      "{\"symbol\":\"%s\",\"bid\":%s,\"ask\":%s,\"spreadPoints\":%d,\"timestamp\":%d}",
+      "{\"symbol\":\"%s\",\"bid\":%s,\"ask\":%s,\"spreadPoints\":%d,\"timestamp\":%I64d}",
       JsonEscape(symbol), DoubleToString(bid, 8), DoubleToString(ask, 8), spreadPoints, EpochMillis());
    SendLine(BuildEnvelope("TICK", payload));
 }
@@ -5024,7 +5024,7 @@ string BuildTradeUpdateJson(string orderId, long ticket, string status, double p
                              long tMobileSentMs = -1, long tVpsReceivedMs = -1, long tEaReceivedMs = -1, long tBrokerFilledMs = -1)
 {
    string json = StringFormat(
-      "{\"orderId\":\"%s\",\"ticket\":%d,\"status\":\"%s\",\"price\":%s,\"volume\":%s,\"timestamp\":%d",
+      "{\"orderId\":\"%s\",\"ticket\":%I64d,\"status\":\"%s\",\"price\":%s,\"volume\":%s,\"timestamp\":%I64d",
       JsonEscape(orderId), ticket, status, DoubleToString(price, 8), DoubleToString(volume, 8), EpochMillis());
 
    if(StringLen(tranche) > 0)
@@ -5032,7 +5032,7 @@ string BuildTradeUpdateJson(string orderId, long ticket, string status, double p
    json += StringFormat(",\"profit\":%s,\"commission\":%s,\"swap\":%s",
                          DoubleToString(profit, 2), DoubleToString(commission, 2), DoubleToString(swap, 2));
    if(latencyMs >= 0)
-      json += StringFormat(",\"latencyMs\":%d", latencyMs);
+      json += StringFormat(",\"latencyMs\":%I64d", latencyMs);
 
    // Phase 7 end-to-end execution trace -- present only on a traceable
    // entry fill (see OnTradeTransaction/SendTrancheAsync). The raw stamps
@@ -5049,13 +5049,13 @@ string BuildTradeUpdateJson(string orderId, long ticket, string status, double p
    // without ever differencing against this EA's coarse wall clock.
    if(tMobileSentMs >= 0)
    {
-      json += StringFormat(",\"tMobileSentMs\":%d", tMobileSentMs);
+      json += StringFormat(",\"tMobileSentMs\":%I64d", tMobileSentMs);
       if(tVpsReceivedMs >= 0)
-         json += StringFormat(",\"tVpsReceivedMs\":%d", tVpsReceivedMs);
+         json += StringFormat(",\"tVpsReceivedMs\":%I64d", tVpsReceivedMs);
       if(tEaReceivedMs >= 0)
-         json += StringFormat(",\"tEaReceivedMs\":%d", tEaReceivedMs);
+         json += StringFormat(",\"tEaReceivedMs\":%I64d", tEaReceivedMs);
       if(tBrokerFilledMs >= 0)
-         json += StringFormat(",\"tBrokerFilledMs\":%d", tBrokerFilledMs);
+         json += StringFormat(",\"tBrokerFilledMs\":%I64d", tBrokerFilledMs);
       if(tVpsReceivedMs >= 0 && latencyMs >= 0)
          json += StringFormat(",\"executionLatencyMs\":%d", (int)((tVpsReceivedMs - tMobileSentMs) + latencyMs));
    }
@@ -5437,7 +5437,7 @@ void SendBasketStatus()
    }
 
    string payload = StringFormat(
-      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"basketScope\":\"%s\",\"basketScopeFloatingPnl\":%s,\"breakevenThresholdMoney\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"breakevenTrailEnabled\":%s,\"breakevenTrailStepPips\":%s,\"breakevenTrailCoverage\":\"%s\",\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"symbolBreakevenLock\":[%s],\"tpLadders\":[%s],\"netExposure\":[%s],\"killSwitch\":%s%s,\"timestamp\":%d}",
+      "{\"totalFloatingPnl\":%s,\"unmanagedFloatingPnl\":%s,\"accountFloatingPnl\":%s,\"basketScope\":\"%s\",\"basketScopeFloatingPnl\":%s,\"breakevenThresholdMoney\":%s,\"unmanagedCount\":%d,\"unmanagedTruncated\":%s,\"breakevenEnabled\":%s,\"breakevenLocked\":%s,\"breakevenTrailEnabled\":%s,\"breakevenTrailStepPips\":%s,\"breakevenTrailCoverage\":\"%s\",\"positions\":[%s],\"pendingOrders\":[%s],\"pendingTruncated\":%s,\"symbolBreakevenClose\":[%s],\"symbolBreakevenLock\":[%s],\"tpLadders\":[%s],\"netExposure\":[%s],\"killSwitch\":%s%s,\"timestamp\":%I64d}",
       DoubleToString(ourFloating, 2),
       DoubleToString(unmanagedPnl, 2),
       DoubleToString(ourFloating + unmanagedPnl, 2),

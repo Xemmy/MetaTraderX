@@ -171,7 +171,7 @@ String _newsSubtitle(NewsFeed feed) {
 
 String _performanceSubtitle(SessionTradeStats stats) {
   if (!stats.hasClosedTrades) return 'No closed trades yet';
-  final sign = stats.realizedPnl >= 0 ? '+' : '';
+  final sign = stats.realizedPnl > 0 ? '+' : '';
   final winRate = stats.winRatePercent == null ? '--' : '${stats.winRatePercent!.toStringAsFixed(0)}%';
   return '$sign${stats.realizedPnl.toStringAsFixed(2)} realized · $winRate win rate';
 }

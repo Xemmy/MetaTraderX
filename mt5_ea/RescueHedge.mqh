@@ -1951,7 +1951,7 @@ bool RescueNoticeHostDeal(ulong dealTicket, long magic)
 //+------------------------------------------------------------------+
 void SendRescueRejected(const string &rescueId, ulong ticket, const string &reason)
 {
-   string payload = StringFormat("{\"rescueId\":\"%s\",\"ticket\":%I64u,\"reason\":\"%s\",\"timestamp\":%d}",
+   string payload = StringFormat("{\"rescueId\":\"%s\",\"ticket\":%I64u,\"reason\":\"%s\",\"timestamp\":%I64d}",
                                   JsonEscape(rescueId), ticket, JsonEscape(reason), EpochMillis());
    SendLine(BuildEnvelope("RESCUE_REJECTED", payload));
    LogError(StringFormat("BridgeEA: RESCUE_HEDGE refused for #%I64u - %s", ticket, reason));
@@ -2014,7 +2014,7 @@ void SendRescueStatus()
       count++;
    }
 
-   string payload = StringFormat("{\"rescues\":[%s],\"hedgingSupported\":%s,\"timestamp\":%d}",
+   string payload = StringFormat("{\"rescues\":[%s],\"hedgingSupported\":%s,\"timestamp\":%I64d}",
                                   entries, IsHedgingAccount() ? "true" : "false", EpochMillis());
    SendLine(BuildEnvelope("RESCUE_STATUS", payload));
 }
@@ -2031,7 +2031,7 @@ void SendRescueEnded(int ri)
 {
    string payload = StringFormat(
       "{\"rescueId\":\"%s\",\"hostTicket\":%I64u,\"state\":\"%s\",\"endReason\":\"%s\","
-      "\"realizedPnl\":%s,\"cycles\":%d,\"hedgesOpened\":%d,\"timestamp\":%d}",
+      "\"realizedPnl\":%s,\"cycles\":%d,\"hedgesOpened\":%d,\"timestamp\":%I64d}",
       JsonEscape(g_rescues[ri].rescueId), g_rescues[ri].hostTicket,
       RescueStateName(g_rescues[ri].state), RescueEndReasonName(g_rescues[ri].endReason),
       DoubleToString(g_rescues[ri].realizedHedgePnl, 2),
@@ -2283,7 +2283,7 @@ void SendEaConfig(const string requestId, const string notes)
       "\"reversalGuard\":%s,"
       "\"virtualSlTp\":%s,"
       "\"symbolBreakevenDefaults\":%s,"
-      "\"activeRescues\":%d,\"persisted\":true%s%s,\"timestamp\":%d}",
+      "\"activeRescues\":%d,\"persisted\":true%s%s,\"timestamp\":%I64d}",
       BuildEaRescueConfigJson(false), BuildEaRescueConfigJson(true), settable, bounds,
       killSwitchJson,
       gridBreakevenJson,

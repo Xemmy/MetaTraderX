@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../core/utils/price_format.dart';
 
 /// Phase RISK Safety Lockout: a red banner shown across the trading
 /// overlay/app header the instant the EA's local hard equity kill-switch
@@ -164,14 +165,14 @@ class _ExposureRow extends StatelessWidget {
     final theme = Theme.of(context);
     final labelStyle = theme.textTheme.bodySmall;
     final valueStyle = theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.bold);
-    final digits = exposure.currentPrice >= 100 ? 2 : 5;
+    final digits = guessPriceDigits(exposure.currentPrice);
 
     final String detail;
     if (exposure.isFullyHedged) {
       final locked = exposure.lockedPnl;
       detail = locked == null
           ? 'fully hedged -- P&L locked regardless of price'
-          : 'fully hedged -- locked ${locked >= 0 ? '+' : ''}${locked.toStringAsFixed(2)} regardless of price';
+          : 'fully hedged -- locked ${locked > 0 ? '+' : ''}${locked.toStringAsFixed(2)} regardless of price';
     } else {
       final breakeven = exposure.breakevenPrice!.toStringAsFixed(digits);
       final trigger = exposure.killSwitchTriggerPrice;

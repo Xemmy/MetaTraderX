@@ -11,6 +11,7 @@ import '../../../core/models/rescue_hedge.dart';
 import '../../../core/models/rescue_status.dart';
 import '../../../core/models/symbol_info.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../widgets/confirm_destructive_action.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/utils/profit_cycle_calculator.dart';
 import '../../../core/utils/rank_legs.dart';
@@ -23,6 +24,7 @@ import 'rescue_arm_dialog.dart';
 import 'rescue_panel.dart';
 import 'sheets/edit_sheet_row.dart';
 import 'sheets/modify_sl_tp_sheet.dart';
+import '../../../core/utils/price_format.dart';
 
 /// Why hedging is unavailable on this account, or null when it is fine.
 String hedgeUnavailableReasonFor(String? marginMode) {
@@ -268,7 +270,7 @@ class UnmanagedBucketHeader extends StatelessWidget {
       }
     }
     final avg = weightedLots > 0 ? weighted / weightedLots : null;
-    final avgText = avg?.toStringAsFixed(avg >= 50 ? 2 : 5);
+    final avgText = avg?.toStringAsFixed(guessPriceDigits(avg));
 
     final secondary = theme.textTheme.bodySmall?.copyWith(
       color: tokens.textSecondary,
@@ -695,31 +697,16 @@ class UnmanagedPositionCard extends StatelessWidget {
   }
 
   Future<void> _confirmClose(BuildContext context) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Close position?'),
-        content: Text(
-          position.isHandOpened
-              ? 'Force-closes #${position.ticket} on ${position.symbol} at market. You opened this '
-                  'trade by hand — the EA can close it because you brought hand-opened trades into '
-                  'the basket scope.'
-              : 'Force-closes #${position.ticket} on ${position.symbol} at market. Another EA opened '
-                  'this trade and may react to it disappearing.',
-          style: Theme.of(dialogContext).textTheme.bodySmall,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: dialogContext.tokens.negative),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
+    final confirmed = await confirmDestructiveAction(
+      context,
+      title: 'Close position',
+      confirmLabel: 'Close',
+      body: position.isHandOpened
+          ? 'Force-closes #${position.ticket} on ${position.symbol} at market. You opened this '
+                'trade by hand — the EA can close it because you brought hand-opened trades into '
+                'the basket scope.'
+          : 'Force-closes #${position.ticket} on ${position.symbol} at market. Another EA opened '
+                'this trade and may react to it disappearing.',
     );
     if (confirmed == true) onClose?.call(position.ticket);
   }

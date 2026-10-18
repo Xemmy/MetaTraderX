@@ -6,6 +6,7 @@ import '../../../../core/models/modify_pending_order.dart';
 import '../../../../core/models/symbol_info.dart';
 import '../../../../core/utils/format_money.dart';
 import 'edit_sheet_row.dart';
+import '../../../../core/utils/price_format.dart';
 
 /// What [PendingOrderSheet] resolved to: either a [modify] to send as
 /// MODIFY_PENDING_ORDER, or [cancel] (CANCEL_PENDING_ORDER). Null from the
@@ -47,7 +48,7 @@ class PendingOrderSheet extends StatefulWidget {
 }
 
 class _PendingOrderSheetState extends State<PendingOrderSheet> {
-  late final int _digits = widget.symbolInfo?.digits ?? (widget.order.price >= 50 ? 2 : 5);
+  late final int _digits = widget.symbolInfo?.digits ?? guessPriceDigits(widget.order.price);
   late final TextEditingController _price = TextEditingController(text: widget.order.price.toStringAsFixed(_digits));
   late final TextEditingController _sl = TextEditingController(text: widget.order.sl?.toStringAsFixed(_digits) ?? '');
   late final TextEditingController _tp = TextEditingController(text: widget.order.tp?.toStringAsFixed(_digits) ?? '');

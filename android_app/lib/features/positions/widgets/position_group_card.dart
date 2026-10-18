@@ -28,6 +28,7 @@ import 'sheets/modify_grid_sheet.dart';
 import 'sheets/pending_order_sheet.dart';
 import 'sheets/modify_sl_tp_sheet.dart';
 import 'sheets/scale_in_sheet.dart';
+import '../../../core/utils/price_format.dart';
 
 /// A colorful, collapsed-by-default [ExpansionTile] wrapper for a secondary
 /// control panel (Basket Control, Grid Controls, ...) -- keeps the screen
@@ -663,7 +664,7 @@ class PositionGroupCard extends StatelessWidget {
     );
     if (result == null || !context.mounted) return;
     if (result.cancel) {
-      final digits = symbolInfo?.digits ?? (order.price >= 50 ? 2 : 5);
+      final digits = symbolInfo?.digits ?? guessPriceDigits(order.price);
       final confirmed = await confirmDestructiveAction(
         context,
         title: 'Cancel pending order',
@@ -1155,22 +1156,15 @@ class TranchePositionRow extends StatelessWidget {
   // (indices/crypto quoted with few or no decimals).
   int _priceDigits(BasketPosition position) {
     final reference = position.currentPrice ?? position.openPrice ?? 0;
-    return reference >= 50 ? 2 : 5;
+    return guessPriceDigits(reference);
   }
 
   Future<void> _confirmClose(BuildContext context) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Close position?'),
-        content: Text(
-          'This immediately force-closes ${position.symbol} ${position.tranche} ticket #${position.ticket} at market.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(dialogContext).pop(true), child: const Text('Close')),
-        ],
-      ),
+    final confirmed = await confirmDestructiveAction(
+      context,
+      title: 'Close position',
+      confirmLabel: 'Close',
+      body: 'This immediately force-closes ${position.symbol} ${position.tranche} ticket #${position.ticket} at market.',
     );
     if (confirmed == true) onClose(position.ticket);
   }
@@ -1235,7 +1229,7 @@ class PendingOrderRow extends StatelessWidget {
     final muted = theme.colorScheme.onSurfaceVariant;
     // Same heuristic TranchePositionRow uses -- a pending order carries no
     // digit count either.
-    final digits = order.price >= 50 ? 2 : 5;
+    final digits = guessPriceDigits(order.price);
 
     final row = Opacity(
       // Resting, not working for you yet -- dimmed so a glance down the card

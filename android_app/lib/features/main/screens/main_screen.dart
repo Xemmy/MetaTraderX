@@ -148,7 +148,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
           if (pendings > 0) 'cancels $pendings pending order${pendings == 1 ? '' : 's'}',
           if (positions > 0)
             'force-closes $positions open position${positions == 1 ? '' : 's'} '
-                '(currently ${basket.totalFloatingPnl >= 0 ? '+' : ''}'
+                '(currently ${basket.totalFloatingPnl > 0 ? '+' : ''}'
                 '${basket.totalFloatingPnl.toStringAsFixed(2)})',
         ];
         final unmanaged = basket.unmanagedPositions.length;

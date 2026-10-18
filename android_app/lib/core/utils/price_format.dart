@@ -17,6 +17,11 @@ String formatQuoteDistance(double distance) {
   return distance.toStringAsFixed(5);
 }
 
+/// Decimals to show for a price when the symbol's real SYMBOL_DIGITS is
+/// unknown: 2 at index/crypto/metal scale, 5 at FX scale. One cut-off for
+/// every surface so the same price never prints with different precision.
+int guessPriceDigits(double reference) => reference >= 50 ? 2 : 5;
+
 /// [value] with at most [maxDecimals] decimals and trailing zeros dropped,
 /// so 1.19350 reads as 1.1935 and 20.00 as 20 -- for prices and pip
 /// distances shown in, or seeded into, editable fields.

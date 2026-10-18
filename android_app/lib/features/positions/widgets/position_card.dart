@@ -6,6 +6,7 @@ import '../../../core/models/symbol_info.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
+import '../../../core/utils/price_format.dart';
 
 /// Slim single-position card, built to stay short however large the numbers
 /// get:
@@ -295,7 +296,7 @@ class _StatStrip extends StatelessWidget {
 
   String _price(double value) {
     final reference = entry ?? current ?? value;
-    return value.toStringAsFixed(digits ?? (reference >= 50 ? 2 : 5));
+    return value.toStringAsFixed(digits ?? guessPriceDigits(reference));
   }
 
   @override

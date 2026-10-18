@@ -28,7 +28,7 @@ class PnlText extends StatelessWidget {
   /// of places for the currency itself (yen has none).
   final int decimals;
 
-  /// Whether a non-negative value gets a leading `+`. Off for figures that
+  /// Whether a positive value gets a leading `+`. Off for figures that
   /// read oddly signed, e.g. a plain "Realized P/L" table cell that already
   /// has a minus sign for losses and no convention of a plus for gains.
   final bool showSign;
@@ -39,7 +39,7 @@ class PnlText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final sign = showSign && value >= 0 ? '+' : '';
+    final sign = showSign && value > 0 ? '+' : '';
     // formatMoney already places the minus ahead of the symbol, so only the
     // positive case needs a prefix here.
     final body = currency == null

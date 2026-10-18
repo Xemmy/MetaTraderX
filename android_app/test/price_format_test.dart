@@ -22,4 +22,20 @@ void main() {
       expect(trimDecimals(-2.50, 2), '-2.5');
     });
   });
+
+  group('guessPriceDigits', () {
+    test('uses 2 decimals from 50 up and 5 below', () {
+      expect(guessPriceDigits(1.0850), 5);
+      expect(guessPriceDigits(49.99), 5);
+      expect(guessPriceDigits(50), 2);
+      expect(guessPriceDigits(2350.5), 2);
+    });
+  });
+
+  group('trimDecimals for pip distances', () {
+    test('keeps two-decimal pips, so 20.25 is not rounded to 20.3', () {
+      expect(trimDecimals(20.25, 2), '20.25');
+      expect(trimDecimals(20, 2), '20');
+    });
+  });
 }
