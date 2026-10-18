@@ -12,10 +12,12 @@ import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/utils/manual_risk_sl_calculator.dart';
 import '../../../core/utils/manual_tp_calculator.dart';
+import '../../../core/utils/price_format.dart';
 import '../../../widgets/status_pill.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/state/dashboard_state.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
+import 'ea_write_status.dart';
 
 /// One row of the Manual TP Guard card: a symbol + side group of
 /// hand-opened positions and the TP it gets (or would get).
@@ -338,37 +340,15 @@ class _ManualTpGuardSectionState extends ConsumerState<ManualTpGuardSection> {
             ),
         if (_pendingRequestId != null) ...[
           const SizedBox(height: 10),
-          Row(
-            children: [
-              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  _timedOut ? 'The EA has not confirmed. The values above are the last it reported.' : 'Applying…',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-            ],
-          ),
+          EaApplyingRow(timedOut: _timedOut),
         ],
         if (_hasDraft && _pendingRequestId == null) ...[
           const Divider(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '$_draftCount change${_draftCount == 1 ? '' : 's'} pending',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-                ),
-              ),
-              TextButton(onPressed: () => setState(_clearDraft), child: const Text('Discard')),
-              const SizedBox(width: 4),
-              FilledButton(
-                key: const ValueKey('manual-tp-apply'),
-                onPressed: () => _confirmApply(effective, groups, currency),
-                child: const Text('Apply'),
-              ),
-            ],
+          PendingChangesBar(
+            count: _draftCount,
+            onDiscard: () => setState(_clearDraft),
+            applyKey: const ValueKey('manual-tp-apply'),
+            onApply: () => _confirmApply(effective, groups, currency),
           ),
         ],
       ],
@@ -603,11 +583,7 @@ String _groupSummary(ManualTpGroupView group, String? currency) {
 }
 
 /// Up to five decimals, trailing zeros dropped (2352.95, 1.08431, 20).
-String _trimNumber(double value) {
-  var text = value.toStringAsFixed(5);
-  text = text.replaceFirst(RegExp(r'0+$'), '');
-  return text.endsWith('.') ? text.substring(0, text.length - 1) : text;
-}
+String _trimNumber(double value) => trimDecimals(value, 5);
 
 class _GroupRow extends StatelessWidget {
   const _GroupRow({required this.group, required this.currency});

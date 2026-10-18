@@ -33,6 +33,22 @@ class EaConfigBound {
   bool contains(double value) => value >= min && value <= max;
 }
 
+/// A config group's `settable` key list; empty when the EA sent none.
+List<String> _settableKeys(Map group) =>
+    (group['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+
+/// A config group's `bounds` map, skipping entries that aren't a valid
+/// `{min, max}`; empty when the EA sent no map.
+Map<String, EaConfigBound> _parseBounds(Object? rawBounds) {
+  if (rawBounds is! Map) return const {};
+  final parsed = <String, EaConfigBound>{};
+  rawBounds.forEach((key, value) {
+    final bound = EaConfigBound.fromJson(value);
+    if (bound != null) parsed[key.toString()] = bound;
+  });
+  return parsed;
+}
+
 /// One snapshot of the rescue tuning -- either what is running
 /// (`effective`) or what MT5's Inputs dialog seeded (`seed`).
 class EaRescueConfigValues {
@@ -823,17 +839,8 @@ class EaConfigPayload {
     if (killSwitch is Map) {
       killSwitchEffective = EaKillSwitchConfigValues.fromJson(killSwitch['effective']);
       killSwitchSeed = EaKillSwitchConfigValues.fromJson(killSwitch['seed']);
-      killSwitchSettable =
-          (killSwitch['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
-      final rawKillSwitchBounds = killSwitch['bounds'];
-      if (rawKillSwitchBounds is Map) {
-        final parsed = <String, EaConfigBound>{};
-        rawKillSwitchBounds.forEach((key, value) {
-          final bound = EaConfigBound.fromJson(value);
-          if (bound != null) parsed[key.toString()] = bound;
-        });
-        killSwitchBounds = parsed;
-      }
+      killSwitchSettable = _settableKeys(killSwitch);
+      killSwitchBounds = _parseBounds(killSwitch['bounds']);
     }
 
     final gridBreakeven = json['gridBreakeven'];
@@ -844,17 +851,8 @@ class EaConfigPayload {
     if (gridBreakeven is Map) {
       gridBreakevenEffective = EaGridBreakevenConfigValues.fromJson(gridBreakeven['effective']);
       gridBreakevenSeed = EaGridBreakevenConfigValues.fromJson(gridBreakeven['seed']);
-      gridBreakevenSettable =
-          (gridBreakeven['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
-      final rawGridBreakevenBounds = gridBreakeven['bounds'];
-      if (rawGridBreakevenBounds is Map) {
-        final parsed = <String, EaConfigBound>{};
-        rawGridBreakevenBounds.forEach((key, value) {
-          final bound = EaConfigBound.fromJson(value);
-          if (bound != null) parsed[key.toString()] = bound;
-        });
-        gridBreakevenBounds = parsed;
-      }
+      gridBreakevenSettable = _settableKeys(gridBreakeven);
+      gridBreakevenBounds = _parseBounds(gridBreakeven['bounds']);
     }
 
     final basketScope = json['basketScope'];
@@ -864,8 +862,7 @@ class EaConfigPayload {
     if (basketScope is Map) {
       basketScopeEffective = EaBasketScopeConfigValues.fromJson(basketScope['effective']);
       basketScopeSeed = EaBasketScopeConfigValues.fromJson(basketScope['seed']);
-      basketScopeSettable =
-          (basketScope['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+      basketScopeSettable = _settableKeys(basketScope);
       // No bounds parsed: the EA sends an empty map for this group on purpose.
     }
 
@@ -877,17 +874,8 @@ class EaConfigPayload {
     if (globalBreakeven is Map) {
       globalBreakevenEffective = EaGlobalBreakevenConfigValues.fromJson(globalBreakeven['effective']);
       globalBreakevenSeed = EaGlobalBreakevenConfigValues.fromJson(globalBreakeven['seed']);
-      globalBreakevenSettable =
-          (globalBreakeven['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
-      final rawGlobalBreakevenBounds = globalBreakeven['bounds'];
-      if (rawGlobalBreakevenBounds is Map) {
-        final parsed = <String, EaConfigBound>{};
-        rawGlobalBreakevenBounds.forEach((key, value) {
-          final bound = EaConfigBound.fromJson(value);
-          if (bound != null) parsed[key.toString()] = bound;
-        });
-        globalBreakevenBounds = parsed;
-      }
+      globalBreakevenSettable = _settableKeys(globalBreakeven);
+      globalBreakevenBounds = _parseBounds(globalBreakeven['bounds']);
     }
 
     final globalBreakevenTrail = json['globalBreakevenTrail'];
@@ -898,17 +886,8 @@ class EaConfigPayload {
     if (globalBreakevenTrail is Map) {
       globalBreakevenTrailEffective = EaGlobalBreakevenTrailConfigValues.fromJson(globalBreakevenTrail['effective']);
       globalBreakevenTrailSeed = EaGlobalBreakevenTrailConfigValues.fromJson(globalBreakevenTrail['seed']);
-      globalBreakevenTrailSettable =
-          (globalBreakevenTrail['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
-      final rawGlobalBreakevenTrailBounds = globalBreakevenTrail['bounds'];
-      if (rawGlobalBreakevenTrailBounds is Map) {
-        final parsed = <String, EaConfigBound>{};
-        rawGlobalBreakevenTrailBounds.forEach((key, value) {
-          final bound = EaConfigBound.fromJson(value);
-          if (bound != null) parsed[key.toString()] = bound;
-        });
-        globalBreakevenTrailBounds = parsed;
-      }
+      globalBreakevenTrailSettable = _settableKeys(globalBreakevenTrail);
+      globalBreakevenTrailBounds = _parseBounds(globalBreakevenTrail['bounds']);
     }
 
     final manualRiskGuard = json['manualRiskGuard'];
@@ -919,17 +898,8 @@ class EaConfigPayload {
     if (manualRiskGuard is Map) {
       manualRiskGuardEffective = EaManualRiskGuardConfigValues.fromJson(manualRiskGuard['effective']);
       manualRiskGuardSeed = EaManualRiskGuardConfigValues.fromJson(manualRiskGuard['seed']);
-      manualRiskGuardSettable =
-          (manualRiskGuard['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
-      final rawManualRiskGuardBounds = manualRiskGuard['bounds'];
-      if (rawManualRiskGuardBounds is Map) {
-        final parsed = <String, EaConfigBound>{};
-        rawManualRiskGuardBounds.forEach((key, value) {
-          final bound = EaConfigBound.fromJson(value);
-          if (bound != null) parsed[key.toString()] = bound;
-        });
-        manualRiskGuardBounds = parsed;
-      }
+      manualRiskGuardSettable = _settableKeys(manualRiskGuard);
+      manualRiskGuardBounds = _parseBounds(manualRiskGuard['bounds']);
     }
 
     final manualTpGuard = json['manualTpGuard'];
@@ -940,17 +910,8 @@ class EaConfigPayload {
     if (manualTpGuard is Map) {
       manualTpGuardEffective = EaManualTpGuardConfigValues.fromJson(manualTpGuard['effective']);
       manualTpGuardSeed = EaManualTpGuardConfigValues.fromJson(manualTpGuard['seed']);
-      manualTpGuardSettable =
-          (manualTpGuard['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
-      final rawManualTpGuardBounds = manualTpGuard['bounds'];
-      if (rawManualTpGuardBounds is Map) {
-        final parsed = <String, EaConfigBound>{};
-        rawManualTpGuardBounds.forEach((key, value) {
-          final bound = EaConfigBound.fromJson(value);
-          if (bound != null) parsed[key.toString()] = bound;
-        });
-        manualTpGuardBounds = parsed;
-      }
+      manualTpGuardSettable = _settableKeys(manualTpGuard);
+      manualTpGuardBounds = _parseBounds(manualTpGuard['bounds']);
     }
 
     final reversalGuard = json['reversalGuard'];
@@ -961,17 +922,8 @@ class EaConfigPayload {
     if (reversalGuard is Map) {
       reversalGuardEffective = EaReversalGuardConfigValues.fromJson(reversalGuard['effective']);
       reversalGuardSeed = EaReversalGuardConfigValues.fromJson(reversalGuard['seed']);
-      reversalGuardSettable =
-          (reversalGuard['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
-      final rawBounds = reversalGuard['bounds'];
-      if (rawBounds is Map) {
-        final parsed = <String, EaConfigBound>{};
-        rawBounds.forEach((key, value) {
-          final bound = EaConfigBound.fromJson(value);
-          if (bound != null) parsed[key.toString()] = bound;
-        });
-        reversalGuardBounds = parsed;
-      }
+      reversalGuardSettable = _settableKeys(reversalGuard);
+      reversalGuardBounds = _parseBounds(reversalGuard['bounds']);
     }
 
     final virtualSlTp = json['virtualSlTp'];
@@ -981,8 +933,7 @@ class EaConfigPayload {
     if (virtualSlTp is Map) {
       virtualSlTpEffective = EaVirtualSlTpConfigValues.fromJson(virtualSlTp['effective']);
       virtualSlTpSeed = EaVirtualSlTpConfigValues.fromJson(virtualSlTp['seed']);
-      virtualSlTpSettable =
-          (virtualSlTp['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+      virtualSlTpSettable = _settableKeys(virtualSlTp);
     }
 
     final symbolBreakevenDefaultsGroup = json['symbolBreakevenDefaults'];
@@ -997,7 +948,7 @@ class EaConfigPayload {
     return EaConfigPayload(
       effective: effective,
       seed: seed,
-      settable: (rescue['settable'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+      settable: _settableKeys(rescue),
       bounds: bounds,
       activeRescues: (json['activeRescues'] as num?)?.toInt() ?? 0,
       persisted: json['persisted'] == true,

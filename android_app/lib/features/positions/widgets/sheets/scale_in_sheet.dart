@@ -5,6 +5,7 @@ import '../../../../core/models/execute_order.dart';
 import '../../../../widgets/risk_preview_widget.dart';
 import '../../../dashboard/providers/dashboard_providers.dart';
 import '../../../dashboard/state/dashboard_state.dart';
+import 'edit_sheet_row.dart';
 
 /// Bottom sheet for the group header's Scale In button: fixed
 /// symbol/direction (mirrored from the group), editable lots + Stop Loss.
@@ -88,7 +89,7 @@ class _ScaleInSheetState extends ConsumerState<ScaleInSheet> {
     final volume = double.tryParse(_volumeController.text.trim()) ?? 0;
     return SafeArea(
       child: Padding(
-        padding: EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 20 + MediaQuery.of(context).viewInsets.bottom),
+        padding: editSheetPadding(context),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

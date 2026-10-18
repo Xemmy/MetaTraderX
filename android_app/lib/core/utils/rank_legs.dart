@@ -66,6 +66,9 @@ List<BasketPosition> pickByRank(
 double netPnlOf(Iterable<BasketPosition> legs) =>
     legs.fold<double>(0, (sum, p) => sum + p.floatingPnl + p.swap + p.commission);
 
+/// Total lots across [legs]; a leg with no reported volume counts as 0.
+double totalLotsOf(Iterable<BasketPosition> legs) => legs.fold<double>(0, (sum, p) => sum + (p.volume ?? 0));
+
 /// CLOSE_POSITIONS' per-frame ceiling (closePositions.schema.ts `maxItems`,
 /// re-checked by the EA's HandleClosePositions).
 const int kClosePositionsMaxTickets = 50;

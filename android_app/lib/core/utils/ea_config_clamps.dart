@@ -177,7 +177,6 @@ EaTuningField? eaTuningFieldFor(String key) {
 /// reads the same as the Experts log.
 String formatEaTuningValue(String key, double value) {
   final field = eaTuningFieldFor(key);
-  if (field == null) return value.toStringAsFixed(2);
-  if (field.isInteger) return value.round().toString();
-  return value.toStringAsFixed(key == 'defaultHedgeRatio' ? 2 : 2);
+  if (field == null || !field.isInteger) return value.toStringAsFixed(2);
+  return value.round().toString();
 }

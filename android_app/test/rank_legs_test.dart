@@ -81,4 +81,14 @@ void main() {
     );
     expect(netPnlOf([p]), closeTo(6.5, 1e-9));
   });
+
+  group('totalLotsOf', () {
+    test('sums every leg\'s volume', () {
+      expect(totalLotsOf(xau), closeTo(2.0, 1e-9));
+    });
+
+    test('is 0 for no legs', () {
+      expect(totalLotsOf(const []), 0);
+    });
+  });
 }

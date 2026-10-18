@@ -72,4 +72,18 @@ void main() {
       expect(formatMoney(0, 'USD'), r'$0.00');
     });
   });
+
+  group('formatSignedMoney', () {
+    test('prefixes a gain with +', () {
+      expect(formatSignedMoney(12.5, 'USD'), r'+$12.50');
+    });
+
+    test('keeps formatMoney\'s own minus on a loss', () {
+      expect(formatSignedMoney(-3, 'USD'), r'-$3.00');
+    });
+
+    test('leaves exactly zero unsigned', () {
+      expect(formatSignedMoney(0, 'USD'), r'$0.00');
+    });
+  });
 }

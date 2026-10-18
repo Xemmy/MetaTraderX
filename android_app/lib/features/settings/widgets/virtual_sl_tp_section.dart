@@ -7,6 +7,7 @@ import '../../../core/models/set_ea_config.dart';
 import '../../../core/network/connection_status.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
+import 'ea_write_status.dart';
 
 /// Settings -> EA Tuning -> Virtual SL/TP: keeps the stop loss and take profit
 /// of hand-opened and app-placed positions inside the EA instead of at the
@@ -137,37 +138,18 @@ class _VirtualSlTpSectionState extends ConsumerState<VirtualSlTpSection> {
         ),
         if (_pendingRequestId != null) ...[
           const SizedBox(height: 10),
-          Row(
-            children: [
-              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  _timedOut ? 'The EA has not confirmed. The value above is the last it reported.' : 'Applying…',
-                  style: theme.textTheme.bodySmall,
-                ),
-              ),
-            ],
+          EaApplyingRow(
+            timedOut: _timedOut,
+            timedOutMessage: 'The EA has not confirmed. The value above is the last it reported.',
           ),
         ],
         if (_draftEnabled != null && _pendingRequestId == null) ...[
           const Divider(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '1 change pending',
-                  style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-                ),
-              ),
-              TextButton(onPressed: () => setState(() => _draftEnabled = null), child: const Text('Discard')),
-              const SizedBox(width: 4),
-              FilledButton(
-                key: const ValueKey('virtual-sltp-apply'),
-                onPressed: _confirmApply,
-                child: const Text('Apply'),
-              ),
-            ],
+          PendingChangesBar(
+            count: 1,
+            onDiscard: () => setState(() => _draftEnabled = null),
+            applyKey: const ValueKey('virtual-sltp-apply'),
+            onApply: _confirmApply,
           ),
         ],
       ],

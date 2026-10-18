@@ -27,6 +27,11 @@ String formatMoney(double amount, String? currency, {int? decimals}) {
   return '$sign$formatted $raw';
 }
 
+/// [formatMoney] with an explicit `+` on a gain, as P/L figures read
+/// (`+$12.50`, `-$3.00`). Exactly zero gets no sign.
+String formatSignedMoney(double amount, String? currency) =>
+    '${amount > 0 ? '+' : ''}${formatMoney(amount, currency)}';
+
 /// Inserts thousands separators into an already-rounded decimal string.
 ///
 /// Hand-rolled because `intl` is not a dependency here and pulling it in for

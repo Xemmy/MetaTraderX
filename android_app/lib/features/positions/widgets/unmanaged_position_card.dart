@@ -13,6 +13,7 @@ import '../../../core/models/symbol_info.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/utils/profit_cycle_calculator.dart';
+import '../../../core/utils/rank_legs.dart';
 import '../../activity/screens/tradingview_chart_screen.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 import 'position_card.dart';
@@ -139,10 +140,7 @@ class UnmanagedSectionHeader extends StatelessWidget {
   /// would one at a time.
   Future<void> _confirmHedgeAll(BuildContext context) async {
     final n = eligiblePositions.length;
-    final totalLoss = eligiblePositions.fold<double>(
-      0,
-      (sum, p) => sum + p.floatingPnl + p.swap + p.commission,
-    );
+    final totalLoss = netPnlOf(eligiblePositions);
     final lossColor = context.tokens.negative;
 
     final confirmed = await showDialog<bool>(
@@ -322,7 +320,7 @@ class UnmanagedBucketHeader extends StatelessWidget {
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerRight,
                   child: Text(
-                    '${net > 0 ? '+' : ''}${formatMoney(net, currency)}',
+                    formatSignedMoney(net, currency),
                     style: theme.textTheme.titleSmall?.copyWith(
                       color: tokens.pnl(net),
                       fontWeight: FontWeight.w700,

@@ -210,7 +210,7 @@ class _PnlPill extends StatelessWidget {
         child: FittedBox(
           fit: BoxFit.scaleDown,
           child: Text(
-            '${value > 0 ? '+' : ''}${formatMoney(value, currency)}',
+            formatSignedMoney(value, currency),
             maxLines: 1,
             style: TextStyle(
               color: color,

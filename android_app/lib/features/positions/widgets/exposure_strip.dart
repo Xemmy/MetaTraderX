@@ -231,7 +231,7 @@ class _ExposureRow extends StatelessWidget {
               const Spacer(flex: 4),
             cell(
               'P/L',
-              '${e.netPnl > 0 ? '+' : ''}${formatMoney(e.netPnl, currency)}',
+              formatSignedMoney(e.netPnl, currency),
               tokens.pnl(e.netPnl),
               flex: 4,
             ),

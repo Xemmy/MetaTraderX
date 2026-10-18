@@ -23,3 +23,8 @@ class EditSheetRow extends StatelessWidget {
     );
   }
 }
+
+/// The editor sheets' outer padding: 20 on every side, with the bottom
+/// raised by the on-screen keyboard so the focused field stays visible.
+EdgeInsets editSheetPadding(BuildContext context) =>
+    EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 20 + MediaQuery.of(context).viewInsets.bottom);

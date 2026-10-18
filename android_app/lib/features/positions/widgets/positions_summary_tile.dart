@@ -5,6 +5,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
+import '../../../core/utils/rank_legs.dart';
 import '../../../widgets/app_card.dart';
 
 /// The Positions screen's glance line: floating P&L across every leg, how
@@ -32,8 +33,8 @@ class PositionsSummaryTile extends StatelessWidget {
     // Every leg, managed and hand-opened -- exposure does not care which
     // magic number opened a position. Swap and commission included, same as
     // every other floating figure in the app.
-    final floating = positions.fold<double>(0, (sum, p) => sum + p.floatingPnl + p.swap + p.commission);
-    final lots = positions.fold<double>(0, (sum, p) => sum + (p.volume ?? 0));
+    final floating = netPnlOf(positions);
+    final lots = totalLotsOf(positions);
     final numeric = AppTypography.numericFeatures;
 
     final pnl = Column(

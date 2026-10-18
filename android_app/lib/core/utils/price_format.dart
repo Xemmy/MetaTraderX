@@ -16,3 +16,11 @@ String formatQuoteDistance(double distance) {
   if (magnitude >= 1) return distance.toStringAsFixed(3);
   return distance.toStringAsFixed(5);
 }
+
+/// [value] with at most [maxDecimals] decimals and trailing zeros dropped,
+/// so 1.19350 reads as 1.1935 and 20.00 as 20 -- for prices and pip
+/// distances shown in, or seeded into, editable fields.
+String trimDecimals(double value, int maxDecimals) {
+  final text = value.toStringAsFixed(maxDecimals).replaceFirst(RegExp(r'0+$'), '');
+  return text.endsWith('.') ? text.substring(0, text.length - 1) : text;
+}

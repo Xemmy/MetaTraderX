@@ -162,7 +162,7 @@ class _CloseByRankSheetState extends State<CloseByRankSheet> {
         ? const <BasketPosition>[]
         : pickByRank(widget.legs, side: side, end: _end, count: count);
     final outOfScope = picked.where((p) => !widget.canCommand(p)).length;
-    final pickedLots = picked.fold<double>(0, (sum, p) => sum + (p.volume ?? 0));
+    final pickedLots = totalLotsOf(picked);
     final pickedNet = netPnlOf(picked);
 
     String? blockedReason;
@@ -283,7 +283,7 @@ class _CloseByRankSheetState extends State<CloseByRankSheet> {
                 const Divider(),
                 Text(
                   'Closes ${pickedLots.toStringAsFixed(2)} lots · est. net '
-                  '${pickedNet > 0 ? '+' : ''}${formatMoney(pickedNet, widget.currency)}',
+                  '${formatSignedMoney(pickedNet, widget.currency)}',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: tokens.pnl(pickedNet),
                     fontWeight: FontWeight.w700,
@@ -332,7 +332,7 @@ class _CloseByRankSheetState extends State<CloseByRankSheet> {
       title: 'Close $endLabel ${tickets.length}',
       body:
           'Fully closes these ${widget.symbol} $sideLabel position(s) at market:\n\n$lines\n\n'
-          'Est. net ${net > 0 ? '+' : ''}${formatMoney(net, widget.currency)} on ${lots.toStringAsFixed(2)} lots.',
+          'Est. net ${formatSignedMoney(net, widget.currency)} on ${lots.toStringAsFixed(2)} lots.',
     );
     if (!confirmed || !mounted) return;
     widget.onClose(tickets, 'CLOSE_${_end == RankEnd.top ? 'TOP' : 'BOTTOM'}_${tickets.length}');
@@ -370,7 +370,7 @@ class _LegRow extends StatelessWidget {
           Text('#${position.ticket}', style: numeric?.copyWith(color: tokens.textSecondary)),
           const SizedBox(width: 10),
           Text(
-            '${net > 0 ? '+' : ''}${formatMoney(net, currency)}',
+            formatSignedMoney(net, currency),
             style: numeric?.copyWith(color: tokens.pnl(net), fontWeight: FontWeight.w700),
           ),
         ],

@@ -472,7 +472,7 @@ class _SlimSideLine extends StatelessWidget {
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
-                '${net > 0 ? '+' : ''}${formatMoney(net, currency)}',
+                formatSignedMoney(net, currency),
                 maxLines: 1,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: tokens.pnl(net),

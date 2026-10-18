@@ -135,7 +135,7 @@ class _CloseCombinedSheetState extends State<CloseCombinedSheet> {
     final tokens = context.tokens;
     final picked = _picked();
     final outOfScope = picked.where((p) => !widget.canCommand(p)).length;
-    final lots = picked.fold<double>(0, (sum, p) => sum + (p.volume ?? 0));
+    final lots = totalLotsOf(picked);
     final net = netPnlOf(picked);
 
     String? blockedReason;
@@ -189,7 +189,7 @@ class _CloseCombinedSheetState extends State<CloseCombinedSheet> {
                 Text(
                   'Closes ${picked.length} position${picked.length == 1 ? '' : 's'} · '
                   '${lots.toStringAsFixed(2)} lots · est. net '
-                  '${net > 0 ? '+' : ''}${formatMoney(net, widget.currency)}',
+                  '${formatSignedMoney(net, widget.currency)}',
                   style: theme.textTheme.bodyMedium?.copyWith(color: tokens.pnl(net), fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 2),
@@ -243,7 +243,7 @@ class _CloseCombinedSheetState extends State<CloseCombinedSheet> {
       title: 'Close ${tickets.length} position${tickets.length == 1 ? '' : 's'}',
       body:
           'Fully closes these combined positions at market:\n\n$lines\n\n'
-          'Est. net ${net > 0 ? '+' : ''}${formatMoney(net, widget.currency)} on ${lots.toStringAsFixed(2)} lots.',
+          'Est. net ${formatSignedMoney(net, widget.currency)} on ${lots.toStringAsFixed(2)} lots.',
     );
     if (!confirmed || !mounted) return;
     widget.onClose(tickets, reason);
@@ -298,7 +298,7 @@ class _LegRow extends StatelessWidget {
           Text('#${position.ticket}', style: numeric?.copyWith(color: tokens.textSecondary)),
           const SizedBox(width: 10),
           Text(
-            '${net > 0 ? '+' : ''}${formatMoney(net, currency)}',
+            formatSignedMoney(net, currency),
             style: numeric?.copyWith(color: tokens.pnl(net), fontWeight: FontWeight.w700),
           ),
         ],

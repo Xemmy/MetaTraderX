@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/models/execute_order.dart';
 import '../../../../core/models/modify_sl_tp.dart';
 import '../../../../core/models/tp_ladder.dart';
+import 'edit_sheet_row.dart';
 
 /// Result of [TpLadderSheet]. An empty [levels] means "clear the armed
 /// ladder for this side" -- the same "explicit off" shape
@@ -86,7 +87,7 @@ class _TpLadderSheetState extends State<TpLadderSheet> {
     final isBuy = widget.direction == OrderSide.buy;
     return SafeArea(
       child: Padding(
-        padding: EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 20 + MediaQuery.of(context).viewInsets.bottom),
+        padding: editSheetPadding(context),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

@@ -5,6 +5,7 @@ import '../../../../core/models/execute_order.dart';
 import '../../../../core/models/modify_pending_order.dart';
 import '../../../../core/models/symbol_info.dart';
 import '../../../../core/utils/format_money.dart';
+import 'edit_sheet_row.dart';
 
 /// What [PendingOrderSheet] resolved to: either a [modify] to send as
 /// MODIFY_PENDING_ORDER, or [cancel] (CANCEL_PENDING_ORDER). Null from the
@@ -171,7 +172,7 @@ class _PendingOrderSheetState extends State<PendingOrderSheet> {
 
     return SafeArea(
       child: SingleChildScrollView(
-        padding: EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 20 + MediaQuery.of(context).viewInsets.bottom),
+        padding: editSheetPadding(context),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

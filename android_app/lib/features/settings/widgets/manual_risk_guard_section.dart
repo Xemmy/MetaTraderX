@@ -11,10 +11,12 @@ import '../../../core/network/connection_status.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/utils/manual_risk_sl_calculator.dart';
+import '../../../core/utils/price_format.dart';
 import '../../../widgets/status_pill.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/state/dashboard_state.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
+import 'ea_write_status.dart';
 
 /// One row of the Manual Risk Guard card: a symbol + side group of
 /// hand-opened positions and the stop it gets (or would get).
@@ -322,44 +324,19 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
             ),
         if (_pendingRequestId != null) ...[
           const SizedBox(height: 10),
-          Row(
-            children: [
-              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  _timedOut ? 'The EA has not confirmed. The values above are the last it reported.' : 'Applying…',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-            ],
-          ),
+          EaApplyingRow(timedOut: _timedOut),
         ],
         if (draftCount > 0 && _pendingRequestId == null) ...[
           const Divider(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '$draftCount change${draftCount == 1 ? '' : 's'} pending',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-                ),
-              ),
-              TextButton(
-                onPressed: () => setState(() {
-                  _draftEnabled = null;
-                  _draftPercent = null;
-                  _draftVirtual = null;
-                }),
-                child: const Text('Discard'),
-              ),
-              const SizedBox(width: 4),
-              FilledButton(
-                key: const ValueKey('manual-risk-apply'),
-                onPressed: () => _confirmApply(effective, groups, currency),
-                child: const Text('Apply'),
-              ),
-            ],
+          PendingChangesBar(
+            count: draftCount,
+            onDiscard: () => setState(() {
+              _draftEnabled = null;
+              _draftPercent = null;
+              _draftVirtual = null;
+            }),
+            applyKey: const ValueKey('manual-risk-apply'),
+            onApply: () => _confirmApply(effective, groups, currency),
           ),
         ],
       ],
@@ -600,11 +577,7 @@ String _groupSummary(ManualRiskGroupView group, String? currency) {
 }
 
 /// Up to five decimals, trailing zeros dropped (2352.95, 1.08431).
-String _trimPrice(double price) {
-  var text = price.toStringAsFixed(5);
-  text = text.replaceFirst(RegExp(r'0+$'), '');
-  return text.endsWith('.') ? text.substring(0, text.length - 1) : text;
-}
+String _trimPrice(double price) => trimDecimals(price, 5);
 
 class _GroupRow extends StatelessWidget {
   const _GroupRow({required this.group, required this.currency});

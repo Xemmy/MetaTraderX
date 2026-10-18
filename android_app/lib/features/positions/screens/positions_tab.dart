@@ -14,6 +14,7 @@ import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/position_average_calculator.dart';
 import '../../../core/utils/price_format.dart';
+import '../../../core/utils/rank_legs.dart';
 import '../../../core/utils/symbol_breakeven_calculator.dart';
 import '../../activity/widgets/alerts_panel.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
@@ -90,7 +91,7 @@ Future<void> _editSideSlTp(
         // N different stops) is never what it means.
         combinedMoney: CombinedMoneyContext(
           avgEntry: weightedAverageEntry(legs) ?? 0,
-          totalVolume: legs.fold<double>(0, (sum, p) => sum + (p.volume ?? 0)),
+          totalVolume: totalLotsOf(legs),
           isBuy: side == OrderSide.buy,
           legCount: legs.length,
           symbolInfo: innerRef.watch(dashboardProvider).symbolInfoForSymbol(symbol),
@@ -99,7 +100,7 @@ Future<void> _editSideSlTp(
           EditSheetRow(label: 'Average entry', value: formatQuoteDistance(weightedAverageEntry(legs) ?? 0)),
           EditSheetRow(
             label: 'Total volume',
-            value: legs.fold<double>(0, (sum, p) => sum + (p.volume ?? 0)).toStringAsFixed(2),
+            value: totalLotsOf(legs).toStringAsFixed(2),
           ),
         ],
       ),
@@ -162,7 +163,7 @@ Future<void> _editTpLadder(
           EditSheetRow(label: 'Average entry', value: formatQuoteDistance(weightedAverageEntry(legs) ?? 0)),
           EditSheetRow(
             label: 'Total volume',
-            value: legs.fold<double>(0, (sum, p) => sum + (p.volume ?? 0)).toStringAsFixed(2),
+            value: totalLotsOf(legs).toStringAsFixed(2),
           ),
         ],
       ),
@@ -216,7 +217,7 @@ Future<void> _openCloseAtProfitSheet(
         final legs = (state.basketStatus?.positions ?? positions).where(
           (p) => p.symbol == symbol && p.isManaged == managed,
         );
-        final netPnl = legs.fold<double>(0, (sum, p) => sum + p.floatingPnl + p.swap + p.commission);
+        final netPnl = netPnlOf(legs);
         final info = state.symbolInfoForSymbol(symbol);
         final defaults = state.eaConfig?.symbolBreakevenDefaults;
         return SymbolBreakevenCloseControl(

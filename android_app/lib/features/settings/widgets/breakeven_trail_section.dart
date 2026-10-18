@@ -8,9 +8,11 @@ import '../../../core/models/set_ea_config.dart';
 import '../../../core/models/set_global_breakeven_trail.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../core/utils/price_format.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/breakeven_trail_copy.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
+import 'ea_write_status.dart';
 
 /// Settings -> EA Tuning -> Trail Past Breakeven: the trailing stop layered on
 /// top of Global Basket Breakeven (BridgeEA.mq5's GlobalBreakevenManager),
@@ -289,37 +291,15 @@ class _BreakevenTrailSectionState extends ConsumerState<BreakevenTrailSection> {
             ),
         if (_pendingRequestId != null) ...[
           const SizedBox(height: 10),
-          Row(
-            children: [
-              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  _timedOut ? 'The EA has not confirmed. The values above are the last it reported.' : 'Applying…',
-                  style: theme.textTheme.bodySmall,
-                ),
-              ),
-            ],
-          ),
+          EaApplyingRow(timedOut: _timedOut),
         ],
         if (draftCount > 0 && _pendingRequestId == null) ...[
           const Divider(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '$draftCount change${draftCount == 1 ? '' : 's'} pending',
-                  style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-                ),
-              ),
-              TextButton(onPressed: () => setState(_clearDraft), child: const Text('Discard')),
-              const SizedBox(width: 4),
-              FilledButton(
-                key: const ValueKey('be-trail-apply'),
-                onPressed: () => _confirmApply(effective, baseLockOn: baseLockOn),
-                child: const Text('Apply'),
-              ),
-            ],
+          PendingChangesBar(
+            count: draftCount,
+            onDiscard: () => setState(_clearDraft),
+            applyKey: const ValueKey('be-trail-apply'),
+            onApply: () => _confirmApply(effective, baseLockOn: baseLockOn),
           ),
         ],
       ],
@@ -519,11 +499,7 @@ class _BaseLockLine extends StatelessWidget {
 }
 
 /// A pip count without trailing zeros: 5, 2.5, 0.1.
-String trimPips(double value) {
-  var text = value.toStringAsFixed(2);
-  text = text.replaceFirst(RegExp(r'0+$'), '');
-  return text.endsWith('.') ? text.substring(0, text.length - 1) : text;
-}
+String trimPips(double value) => trimDecimals(value, 2);
 
 /// How far behind price the trailed stop sits, in words. 0 is named rather
 /// than shown as "0 pips", which would read as "the stop sits ON the price".

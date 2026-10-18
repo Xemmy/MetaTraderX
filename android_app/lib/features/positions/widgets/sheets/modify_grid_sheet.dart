@@ -6,6 +6,7 @@ import '../../../../core/models/execute_order.dart';
 import '../../../../core/models/modify_grid.dart';
 import '../../../../core/utils/grid_calculator.dart';
 import '../../../../core/utils/grid_modify_calculator.dart';
+import '../../../../core/utils/price_format.dart';
 import '../../../../widgets/risk_preview_widget.dart';
 import '../../../dashboard/providers/dashboard_providers.dart';
 import '../../../dashboard/state/dashboard_notifier.dart';
@@ -17,11 +18,7 @@ import 'edit_sheet_row.dart';
 /// A price or price distance as an editable string: six decimals (enough for
 /// any FX/metal/index quote -- the EA re-normalizes to the symbol's digits)
 /// with trailing zeros dropped, so 1.1935 reads as 1.1935, not 1.194.
-String _fmt(double value) {
-  final fixed = value.toStringAsFixed(6);
-  final trimmed = fixed.replaceFirst(RegExp(r'0+$'), '');
-  return trimmed.endsWith('.') ? trimmed.substring(0, trimmed.length - 1) : trimmed;
-}
+String _fmt(double value) => trimDecimals(value, 6);
 
 typedef ModifyGridResult = ({ModifyGridPayload payload, String confirmationText});
 
@@ -241,7 +238,7 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
 
     return SafeArea(
       child: Padding(
-        padding: EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 20 + MediaQuery.of(context).viewInsets.bottom),
+        padding: editSheetPadding(context),
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,

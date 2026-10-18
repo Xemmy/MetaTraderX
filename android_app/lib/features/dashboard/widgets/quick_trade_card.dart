@@ -8,6 +8,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/utils/order_validation.dart';
+import '../../../core/utils/price_format.dart';
 import '../../../widgets/app_section_card.dart';
 import '../../copy_trade/copy_trade_ui.dart';
 import '../providers/dashboard_providers.dart';
@@ -146,8 +147,7 @@ class _QuickTradeCardState extends ConsumerState<QuickTradeCard> {
         decoration: InputDecoration(labelText: label, isDense: true),
       );
 
-  static String _fmt(double v) =>
-      v.toStringAsFixed(5).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+  static String _fmt(double v) => trimDecimals(v, 5);
 
   Future<void> _submit(OrderSide side) async {
     setState(() => _error = null);

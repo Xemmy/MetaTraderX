@@ -184,6 +184,13 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     );
   }
 
+  /// After a delivered automation toggle: remembers the pre-toggle state for
+  /// [_automationRevert], then applies [update] to the account optimistically.
+  void _applyAutomationChange(String? accountId, AccountSnapshot Function(AccountSnapshot) update) {
+    _rememberAutomationState(accountId);
+    if (accountId != null) _updateAccount(accountId, update);
+  }
+
   /// Ack types that are pure control-plane housekeeping, not something a
   /// trader submitted and is waiting on -- see the `case AckMessage` arm in
   /// [_handleMessage] for why this is an explicit deny-list rather than an
@@ -269,16 +276,12 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// the Positions tab's swipe-to-close for any tranche row. Returns
   /// false without sending if there is no live connection.
   bool closePosition(int ticket) {
-    final sent = _webSocketService.sendClosePosition(
-      ClosePositionPayload(ticket: ticket).toJson(),
-      accountId: state.selectedAccountId,
+    return _sendOrReportDisconnected(
+      () => _webSocketService.sendClosePosition(
+        ClosePositionPayload(ticket: ticket).toJson(),
+        accountId: state.selectedAccountId,
+      ),
     );
-    if (!sent) {
-      state = state.copyWith(
-        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
-      );
-    }
-    return sent;
   }
 
   /// Alias kept for the Dashboard tab's Recent Activity panel, which only
@@ -291,18 +294,12 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// [_automationRevert].
   void setGlobalBreakeven(bool enabled) {
     final accountId = state.selectedAccountId;
-    final sent = _webSocketService.sendSetGlobalBreakeven(
+    final sent = _sendOrReportDisconnected(() => _webSocketService.sendSetGlobalBreakeven(
       SetGlobalBreakevenPayload(enabled: enabled).toJson(),
       accountId: accountId,
-    );
-    if (!sent) {
-      state = state.copyWith(
-        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
-      );
-      return;
-    }
-    _rememberAutomationState(accountId);
-    if (accountId != null) _updateAccount(accountId, (s) => s.copyWith(globalBreakevenEnabled: enabled));
+    ));
+    if (!sent) return;
+    _applyAutomationChange(accountId, (s) => s.copyWith(globalBreakevenEnabled: enabled));
   }
 
   /// Arms/disarms the fee-inclusive trailing stop layered on top of Global
@@ -313,18 +310,12 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// open; every other trail setting is the Settings card's (SET_EA_CONFIG).
   void setGlobalBreakevenTrail(bool enabled, {double? stepPips}) {
     final accountId = state.selectedAccountId;
-    final sent = _webSocketService.sendSetGlobalBreakevenTrail(
+    final sent = _sendOrReportDisconnected(() => _webSocketService.sendSetGlobalBreakevenTrail(
       SetGlobalBreakevenTrailPayload(enabled: enabled, stepPips: stepPips).toJson(),
       accountId: accountId,
-    );
-    if (!sent) {
-      state = state.copyWith(
-        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
-      );
-      return;
-    }
-    _rememberAutomationState(accountId);
-    if (accountId != null) _updateAccount(accountId, (s) => s.copyWith(globalBreakevenTrailEnabled: enabled));
+    ));
+    if (!sent) return;
+    _applyAutomationChange(accountId, (s) => s.copyWith(globalBreakevenTrailEnabled: enabled));
   }
 
   /// Switches Trail Past Breakeven between trailing every locked leg and only
@@ -333,18 +324,12 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// trail as a side effect; `stepPips` is omitted so the EA keeps its own.
   void setGlobalBreakevenTrailCoverage(BreakevenTrailCoverage coverage) {
     final accountId = state.selectedAccountId;
-    final sent = _webSocketService.sendSetGlobalBreakevenTrail(
+    final sent = _sendOrReportDisconnected(() => _webSocketService.sendSetGlobalBreakevenTrail(
       SetGlobalBreakevenTrailPayload(enabled: state.globalBreakevenTrailEnabled, coverage: coverage).toJson(),
       accountId: accountId,
-    );
-    if (!sent) {
-      state = state.copyWith(
-        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
-      );
-      return;
-    }
-    _rememberAutomationState(accountId);
-    if (accountId != null) _updateAccount(accountId, (s) => s.copyWith(globalBreakevenTrailCoverage: coverage));
+    ));
+    if (!sent) return;
+    _applyAutomationChange(accountId, (s) => s.copyWith(globalBreakevenTrailCoverage: coverage));
   }
 
   /// Arms/disarms the EA's autonomous entry logic (Dashboard Auto-Strategy
@@ -358,17 +343,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// any in-flight staggered execution queue (Emergency Cancel).
   bool setAutoStrategy(bool enabled) {
     final accountId = state.selectedAccountId;
-    final sent = enabled
+    final sent = _sendOrReportDisconnected(() => enabled
         ? _webSocketService.sendEnableAutoStrategy(accountId: accountId)
-        : _webSocketService.sendDisableAutoStrategy(accountId: accountId);
-    if (!sent) {
-      state = state.copyWith(
-        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
-      );
-      return false;
-    }
-    _rememberAutomationState(accountId);
-    if (accountId != null) _updateAccount(accountId, (s) => s.copyWith(autoStrategyActive: enabled));
+        : _webSocketService.sendDisableAutoStrategy(accountId: accountId));
+    if (!sent) return false;
+    _applyAutomationChange(accountId, (s) => s.copyWith(autoStrategyActive: enabled));
     return sent;
   }
 
@@ -1021,13 +1000,8 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       price: price,
     );
     final sourceAccountId = state.selectedAccountId;
-    final sent = _webSocketService.sendExecuteOrder(payload.toJson(), accountId: sourceAccountId);
-    if (!sent) {
-      state = state.copyWith(
-        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
-      );
-      return null;
-    }
+    final sent = _sendOrReportDisconnected(() => _webSocketService.sendExecuteOrder(payload.toJson(), accountId: sourceAccountId));
+    if (!sent) return null;
     if (copy != null && copy.legs.isNotEmpty) {
       _startCopyBatch(
         title: '${side.wireValue} $symbol',
@@ -1077,13 +1051,8 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       levels: plan.levels,
       refPrice: plan.entry,
     );
-    final sent = _webSocketService.sendDeployMaxLotLadder(payload.toJson(), accountId: state.selectedAccountId);
-    if (!sent) {
-      state = state.copyWith(
-        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
-      );
-      return null;
-    }
+    final sent = _sendOrReportDisconnected(() => _webSocketService.sendDeployMaxLotLadder(payload.toJson(), accountId: state.selectedAccountId));
+    if (!sent) return null;
     return ladderId;
   }
 
@@ -1135,13 +1104,8 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     );
     final sourceAccountId = state.selectedAccountId;
     _rememberGridDeploy(deployId, payload, sourceAccountId);
-    final sent = _webSocketService.sendDeployStrategyX(payload.toJson(), accountId: sourceAccountId);
-    if (!sent) {
-      state = state.copyWith(
-        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
-      );
-      return null;
-    }
+    final sent = _sendOrReportDisconnected(() => _webSocketService.sendDeployStrategyX(payload.toJson(), accountId: sourceAccountId));
+    if (!sent) return null;
     // A trail armed by the deploy payload is armed just as much as one armed
     // by the grid card's switch -- record it either way, or the card would
     // show "off" for a grid that is in fact being trailed.
@@ -1194,13 +1158,8 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       timeExitCandles: timeExitCandles,
     );
     final sourceAccountId = state.selectedAccountId;
-    final sent = _webSocketService.sendDeployStrategyZVwap(payload.toJson(), accountId: sourceAccountId);
-    if (!sent) {
-      state = state.copyWith(
-        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
-      );
-      return null;
-    }
+    final sent = _sendOrReportDisconnected(() => _webSocketService.sendDeployStrategyZVwap(payload.toJson(), accountId: sourceAccountId));
+    if (!sent) return null;
     if (copy != null && copy.legs.isNotEmpty) {
       _startCopyBatch(
         title: 'VWAP Fade $symbol',
@@ -1285,24 +1244,12 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// lists it -- never optimistically. Returns false if not connected.
   bool stopStrategyDeploy(String deployId, {bool closePositions = false}) {
     final payload = StopStrategyDeployPayload(deployId: deployId, closePositions: closePositions);
-    final sent = _webSocketService.sendStopStrategyDeploy(payload.toJson(), accountId: state.selectedAccountId);
-    if (!sent) {
-      state = state.copyWith(
-        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
-      );
-    }
-    return sent;
+    return _sendOrReportDisconnected(
+      () => _webSocketService.sendStopStrategyDeploy(payload.toJson(), accountId: state.selectedAccountId),
+    );
   }
 
-  String? _standingDeploySent(bool sent, String deployId) {
-    if (!sent) {
-      state = state.copyWith(
-        lastOrderFeedback: const OrderFeedback(success: false, message: 'Not connected to the bridge'),
-      );
-      return null;
-    }
-    return deployId;
-  }
+  String? _standingDeploySent(bool sent, String deployId) => _sendOrReportDisconnected(() => sent) ? deployId : null;
 
   // ---- Copy trading -------------------------------------------------------
 

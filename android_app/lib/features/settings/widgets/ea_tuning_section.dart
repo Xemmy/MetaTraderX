@@ -13,6 +13,7 @@ import '../../../core/utils/ea_config_clamps.dart';
 import '../../../widgets/status_pill.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
+import 'ea_write_status.dart';
 
 /// The Settings tab's EA Tuning section: the EA's Rescue Hedge parameters,
 /// read from and written to the live EA.
@@ -166,51 +167,17 @@ class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
         ],
         if (_pendingRequestId != null) ...[
           const SizedBox(height: 10),
-          Row(
-            children: [
-              const SizedBox(
-                width: 14,
-                height: 14,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  _timedOut
-                      ? 'The EA has not confirmed. The values above are the last it reported.'
-                      : 'Applying…',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-            ],
-          ),
+          EaApplyingRow(timedOut: _timedOut),
         ],
         if (draftCount > 0 && _pendingRequestId == null) ...[
           const Divider(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '$draftCount change${draftCount == 1 ? '' : 's'} pending',
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodyMedium
-                      ?.copyWith(fontWeight: FontWeight.w600),
-                ),
-              ),
-              TextButton(
-                onPressed: () => setState(() {
-                  _draft.clear();
-                  _deleverageDraft = null;
-                }),
-                child: const Text('Discard'),
-              ),
-              const SizedBox(width: 4),
-              FilledButton(
-                onPressed: () => _confirmApply(config),
-                child: const Text('Apply'),
-              ),
-            ],
+          PendingChangesBar(
+            count: draftCount,
+            onDiscard: () => setState(() {
+              _draft.clear();
+              _deleverageDraft = null;
+            }),
+            onApply: () => _confirmApply(config),
           ),
         ],
         if (_anyOverridden(config) && _draft.isEmpty && _pendingRequestId == null) ...[
@@ -908,51 +875,17 @@ class _KillSwitchTuningSectionState extends ConsumerState<KillSwitchTuningSectio
         ],
         if (_pendingRequestId != null) ...[
           const SizedBox(height: 10),
-          Row(
-            children: [
-              const SizedBox(
-                width: 14,
-                height: 14,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  _timedOut
-                      ? 'The EA has not confirmed. The values above are the last it reported.'
-                      : 'Applying…',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-            ],
-          ),
+          EaApplyingRow(timedOut: _timedOut),
         ],
         if (draftCount > 0 && _pendingRequestId == null) ...[
           const Divider(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '$draftCount change${draftCount == 1 ? '' : 's'} pending',
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodyMedium
-                      ?.copyWith(fontWeight: FontWeight.w600),
-                ),
-              ),
-              TextButton(
-                onPressed: () => setState(() {
-                  _draftMaxDrawdownPercent = null;
-                  _draftPreferHedgeOnTrip = null;
-                }),
-                child: const Text('Discard'),
-              ),
-              const SizedBox(width: 4),
-              FilledButton(
-                onPressed: _confirmApply,
-                child: const Text('Apply'),
-              ),
-            ],
+          PendingChangesBar(
+            count: draftCount,
+            onDiscard: () => setState(() {
+              _draftMaxDrawdownPercent = null;
+              _draftPreferHedgeOnTrip = null;
+            }),
+            onApply: _confirmApply,
           ),
         ],
       ],
@@ -1606,43 +1539,18 @@ class _GridBreakevenTuningSectionState extends ConsumerState<GridBreakevenTuning
         ],
         if (_pendingRequestId != null) ...[
           const SizedBox(height: 10),
-          Row(
-            children: [
-              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  _timedOut
-                      ? 'The EA has not confirmed. The values above are the last it reported.'
-                      : 'Applying…',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-            ],
-          ),
+          EaApplyingRow(timedOut: _timedOut),
         ],
         if (draftCount > 0 && _pendingRequestId == null) ...[
           const Divider(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '$draftCount change${draftCount == 1 ? '' : 's'} pending',
-                  style:
-                      Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-                ),
-              ),
-              TextButton(
-                onPressed: () => setState(() {
-                  _draftEnabled = null;
-                  _draftTriggerPoints = null;
-                  _draftTriggerMoney = null;
-                }),
-                child: const Text('Discard'),
-              ),
-              const SizedBox(width: 4),
-              FilledButton(onPressed: _confirmApply, child: const Text('Apply')),
-            ],
+          PendingChangesBar(
+            count: draftCount,
+            onDiscard: () => setState(() {
+              _draftEnabled = null;
+              _draftTriggerPoints = null;
+              _draftTriggerMoney = null;
+            }),
+            onApply: _confirmApply,
           ),
         ],
       ],
@@ -2177,39 +2085,14 @@ class _BasketScopeTuningSectionState extends ConsumerState<BasketScopeTuningSect
         ],
         if (_pendingRequestId != null) ...[
           const SizedBox(height: 10),
-          Row(
-            children: [
-              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  _timedOut
-                      ? 'The EA has not confirmed. The values above are the last it reported.'
-                      : 'Applying…',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-            ],
-          ),
+          EaApplyingRow(timedOut: _timedOut),
         ],
         if (draftCount > 0 && _pendingRequestId == null) ...[
           const Divider(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '$draftCount change${draftCount == 1 ? '' : 's'} pending',
-                  style:
-                      Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-                ),
-              ),
-              TextButton(
-                onPressed: () => setState(_clearDrafts),
-                child: const Text('Discard'),
-              ),
-              const SizedBox(width: 4),
-              FilledButton(onPressed: _confirmApply, child: const Text('Apply')),
-            ],
+          PendingChangesBar(
+            count: draftCount,
+            onDiscard: () => setState(_clearDrafts),
+            onApply: _confirmApply,
           ),
         ],
       ],

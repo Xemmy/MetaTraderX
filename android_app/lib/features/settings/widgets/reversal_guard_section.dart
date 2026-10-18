@@ -13,6 +13,7 @@ import '../../../core/utils/format_money.dart';
 import '../../../widgets/status_pill.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
+import 'ea_write_status.dart';
 
 /// One line describing a live Close on Reversal group, e.g.
 /// "XAUUSD BUY · 3 pos · net $42.10 · peak $60.00 · closes at ≤ $36.00".
@@ -313,37 +314,15 @@ class _ReversalGuardSectionState extends ConsumerState<ReversalGuardSection> {
             ),
         if (_pendingRequestId != null) ...[
           const SizedBox(height: 10),
-          Row(
-            children: [
-              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  _timedOut ? 'The EA has not confirmed. The values above are the last it reported.' : 'Applying…',
-                  style: theme.textTheme.bodySmall,
-                ),
-              ),
-            ],
-          ),
+          EaApplyingRow(timedOut: _timedOut),
         ],
         if (_hasDraft && _pendingRequestId == null) ...[
           const Divider(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '$_draftCount change${_draftCount == 1 ? '' : 's'} pending',
-                  style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-                ),
-              ),
-              TextButton(onPressed: () => setState(_clearDraft), child: const Text('Discard')),
-              const SizedBox(width: 4),
-              FilledButton(
-                key: const ValueKey('reversal-apply'),
-                onPressed: () => _confirmApply(effective, currency),
-                child: const Text('Apply'),
-              ),
-            ],
+          PendingChangesBar(
+            count: _draftCount,
+            onDiscard: () => setState(_clearDraft),
+            applyKey: const ValueKey('reversal-apply'),
+            onApply: () => _confirmApply(effective, currency),
           ),
         ],
       ],

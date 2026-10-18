@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/models/modify_sl_tp.dart';
 import '../../../../core/models/symbol_info.dart';
+import 'edit_sheet_row.dart';
 
 /// Result of [ModifySlTpSheet]: [sl]/[tp] mean a price under
 /// [SlTpMode.price], a pips distance under [SlTpMode.pips] or an amount of
@@ -132,7 +133,7 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
     final combined = moneyMode ? widget.combinedMoney : null;
     return SafeArea(
       child: Padding(
-        padding: EdgeInsets.only(left: 20, right: 20, top: 20, bottom: 20 + MediaQuery.of(context).viewInsets.bottom),
+        padding: editSheetPadding(context),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
