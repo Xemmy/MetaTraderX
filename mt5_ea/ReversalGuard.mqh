@@ -101,13 +101,13 @@ struct ReversalGroup
 };
 ReversalGroup g_reversalGroups[];
 
-struct ReversalCommission
+struct ReversalCommissionEntry
 {
    ulong  ticket;
    double commission;
    uint   readTick;
 };
-ReversalCommission g_reversalCommissions[];
+ReversalCommissionEntry g_reversalCommissions[];
 
 //+------------------------------------------------------------------+
 double ReversalClampArm(double v)
