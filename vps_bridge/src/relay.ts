@@ -88,7 +88,8 @@ export const forwardedToEa: MessageType[] = [
  * multi-account routing (CLAUDE.md "simultaneous multi-account routing")
  * and Trade Copier broadcast mode layered on top:
  *   - `broadcast: true` on the incoming envelope fans the command out to
- *     every connected MT5 terminal at once.
+ *     every connected MT5 terminal at once -- or, when wsServer ran the
+ *     pre-trade guards per terminal, to just the ones that passed.
  *   - Otherwise `accountId` picks a single terminal to route to.
  *   - If neither is present and exactly one terminal is connected, it's
  *     routed there (single-account setups don't need to specify it).
@@ -121,14 +122,22 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
     // export or no confident match -- see utils/symbolMapper.ts.
     const buildMessage = (targetAccountId: string | undefined) => ({
       type,
-      payload: withResolvedSymbol(type, payload, targetAccountId),
+      // A guard-checked broadcast carries each terminal's own payload copy
+      // (e.g. DEPLOY_STRATEGY_X's per-account `is_dormant`).
+      payload: withResolvedSymbol(
+        type,
+        (targetAccountId !== undefined ? meta.payloadByAccount?.get(targetAccountId) : undefined) ?? payload,
+        targetAccountId
+      ),
       timestamp: meta.timestamp,
       tVpsReceivedMs: meta.vpsReceivedMs,
     });
 
     if (meta.broadcast) {
       let count = 0;
-      for (const targetAccountId of tcpBridge.listAccountIds()) {
+      // Only the terminals whose pre-trade guards passed (wsServer.ts), when
+      // the bridge ran them; otherwise every connected terminal.
+      for (const targetAccountId of meta.deliveryTargets ?? tcpBridge.listAccountIds()) {
         if (tcpBridge.sendToAccount(targetAccountId, buildMessage(targetAccountId))) count++;
       }
       logger.info(`Broadcast ${type} to ${count} terminal(s) (Trade Copier)`, { clientId: meta.clientId });

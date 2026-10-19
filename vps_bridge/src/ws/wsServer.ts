@@ -166,7 +166,34 @@ export interface MessageMeta {
   broadcast: boolean;
   /** Bridge wall-clock time this message cleared HMAC/nonce/schema/risk validation, i.e. Phase 7's t_vps_received hop -- relay.ts forwards it on to the EA. */
   vpsReceivedMs: number;
+  /**
+   * Trade Copier broadcast only: the terminals whose pre-trade guards passed,
+   * which are the only ones relay.ts may deliver to. Undefined means "every
+   * connected terminal" (a broadcast type with no guards).
+   */
+  deliveryTargets?: string[];
+  /** Trade Copier broadcast only: each target's own guard-checked copy of the payload (symbol-resolved, `is_dormant` applied per account). */
+  payloadByAccount?: ReadonlyMap<string, unknown>;
 }
+
+/** A pre-trade guard's refusal: the ERROR frame to send for it. */
+interface GuardRejection {
+  code: string;
+  reason: string | undefined;
+  /** deployId/orderId/ladderId the app correlates the ERROR with. */
+  correlationId: string | undefined;
+}
+
+/** Command types the pre-trade guards in [WsRelayServer.evaluatePreTradeGuards] act on. */
+const PRE_TRADE_GUARDED_TYPES: ReadonlySet<string> = new Set([
+  "EXECUTE_ORDER",
+  "DEPLOY_STRATEGY_X",
+  "DEPLOY_STRATEGY_Z_VWAP",
+  "DEPLOY_STRATEGY_N_NIGHT_SCALP",
+  "DEPLOY_STRATEGY_S_SWING",
+  "DEPLOY_MAX_LOT_LADDER",
+  "MODIFY_GRID",
+]);
 
 /**
  * What became of a command the WSS side accepted and handed on for delivery.
@@ -1213,9 +1240,8 @@ export class WsRelayServer {
      * See [resolveGuardAccountId].
      *
      * Left unresolved for a Trade Copier broadcast, which fans out to every
-     * terminal at once -- there is no single account whose cached balance or
-     * tick would be the right one to check, so the guards fail open there as
-     * they did before.
+     * terminal at once: those are guarded per terminal instead (see the
+     * pre-trade guards call below).
      */
     const guardAccountId = broadcast ? undefined : this.resolveGuardAccountId(accountId);
     const accountBalance = guardAccountId ? this.lastBalanceByAccount.get(guardAccountId) : undefined;
@@ -1345,6 +1371,104 @@ export class WsRelayServer {
       return;
     }
 
+    // Pre-trade guards (drawdown, daily loss, grid risk, margin, regime,
+    // slippage). A single-account command is checked once against its
+    // resolved terminal. A Trade Copier broadcast is checked once PER
+    // connected terminal, each against its own telemetry, and delivered only
+    // to the terminals that pass -- a refused leg gets its own ERROR tagged
+    // with that account so the app can tell which copy was skipped.
+    let deliveryTargets: string[] | undefined;
+    let payloadByAccount: Map<string, unknown> | undefined;
+    if (broadcast && PRE_TRADE_GUARDED_TYPES.has(type)) {
+      deliveryTargets = [];
+      payloadByAccount = new Map();
+      for (const targetAccountId of this.connectedAccountsProvider?.() ?? []) {
+        // Each terminal gets its own copy, symbol-resolved to its own
+        // spelling so the tick/margin lookups match (relay.ts resolves again
+        // at delivery, which is a no-op on an already-resolved symbol).
+        const perAccountPayload = structuredClone(withResolvedSymbol(type, envelope.payload, targetAccountId));
+        const rejection = this.evaluatePreTradeGuards(type, perAccountPayload, targetAccountId, clientId, correlationId);
+        if (rejection) {
+          this.sendError(socket, rejection.code, rejection.reason, rejection.correlationId, targetAccountId);
+          logger.warn("Trade Copier: skipped terminal, pre-trade guard refused", {
+            clientId,
+            type,
+            accountId: targetAccountId,
+            code: rejection.code,
+          });
+          continue;
+        }
+        deliveryTargets.push(targetAccountId);
+        payloadByAccount.set(targetAccountId, perAccountPayload);
+      }
+      if (deliveryTargets.length === 0 && (this.connectedAccountsProvider?.() ?? []).length > 0) {
+        // Every leg was refused and each already told the app why.
+        return;
+      }
+    } else {
+      const rejection = this.evaluatePreTradeGuards(type, envelope.payload, guardAccountId, clientId, correlationId);
+      if (rejection) {
+        this.sendError(socket, rejection.code, rejection.reason, rejection.correlationId, accountId);
+        return;
+      }
+    }
+
+    // Deliver FIRST, then acknowledge what actually happened. The app renders
+    // an ACK as "<TYPE> accepted" order feedback, so ACKing ahead of delivery
+    // told the trader an order had been accepted when the EA was disconnected
+    // and it had reached nothing.
+    //
+    // With no handler wired at all there is nothing to deliver through, which
+    // is a bridge misconfiguration rather than a command the trader can fix --
+    // reported as undeliverable rather than silently ACKed.
+    const delivery = this.messageHandler
+      ? this.messageHandler(type, envelope.payload, {
+          clientId,
+          timestamp: envelope.timestamp,
+          accountId,
+          broadcast,
+          vpsReceivedMs: Date.now(),
+          deliveryTargets,
+          payloadByAccount,
+        })
+      : { delivered: false, reason: "Bridge has no EA relay wired up" };
+
+    if (!delivery.delivered) {
+      this.sendError(socket, "TERMINAL_NOT_CONNECTED", delivery.reason, correlationId, accountId);
+      logger.warn("Command accepted by guards but not delivered to any terminal", {
+        clientId,
+        type,
+        reason: delivery.reason,
+      });
+      return;
+    }
+
+    this.sendAck(socket, type, correlationId, accountId);
+  }
+
+  /**
+   * The pre-trade risk guards, for ONE account.
+   *
+   * Returns the first guard that refuses the command, or undefined when it
+   * may be delivered. Extracted from handleMessage so a Trade Copier
+   * broadcast can run exactly the guards a single-account command does,
+   * once per terminal, against that terminal's own cached balance, drawdown,
+   * daily loss, tick and margin -- previously a broadcast skipped every one
+   * of them (guardAccountId was left undefined and each guard fails open).
+   *
+   * `payload` may be mutated (DEPLOY_STRATEGY_X sets `is_dormant`), so a
+   * caller fanning one payload out to several accounts must hand each its
+   * own copy.
+   */
+  private evaluatePreTradeGuards(
+    type: MessageType,
+    payload: unknown,
+    guardAccountId: string | undefined,
+    clientId: string,
+    correlationId: string | undefined
+  ): GuardRejection | undefined {
+    const accountBalance = guardAccountId ? this.lastBalanceByAccount.get(guardAccountId) : undefined;
+
     // Maximum Drawdown & Position Limits (CLAUDE.md Phase 6): hard-blocks
     // new trades and grid deploys once floating drawdown exceeds the
     // configured ceiling, independent of the per-order/per-grid risk
@@ -1365,19 +1489,19 @@ export class WsRelayServer {
       // A FULL Max Lot ladder may waive this one guard (and only this one --
       // the daily-loss cap below still applies). See maxLotLadderGuard.ts.
       const ladderDrawdownOverride =
-        type === "DEPLOY_MAX_LOT_LADDER" && isLadderDrawdownOverride(envelope.payload as DeployMaxLotLadderPayload);
+        type === "DEPLOY_MAX_LOT_LADDER" && isLadderDrawdownOverride(payload as DeployMaxLotLadderPayload);
       if (!drawdownCheck.allowed && ladderDrawdownOverride) {
         // Deliberate bypass of a capital-protection guard: always logged.
         logger.warn("DEPLOY_MAX_LOT_LADDER: DRAWDOWN_LIMIT_EXCEEDED overridden by client (Full risk ladder)", {
           clientId,
-          ladderId: (envelope.payload as DeployMaxLotLadderPayload).ladderId,
+          ladderId: (payload as DeployMaxLotLadderPayload).ladderId,
           reason: drawdownCheck.reason,
         });
       }
       if (!drawdownCheck.allowed && !ladderDrawdownOverride) {
-        this.sendError(socket, "DRAWDOWN_LIMIT_EXCEEDED", drawdownCheck.reason, correlationId, accountId);
-        logger.warn("Rejected message: drawdown guard tripped", { clientId, type, reason: drawdownCheck.reason });
-        return;
+        const rejection: GuardRejection = { code: "DRAWDOWN_LIMIT_EXCEEDED", reason: drawdownCheck.reason, correlationId: correlationId };
+        logger.warn("Rejected message: drawdown guard tripped", { clientId, type, accountId: guardAccountId, reason: drawdownCheck.reason });
+        return rejection;
       }
 
       // Rolling 24h daily-loss cap (Phase RISK), checked right alongside
@@ -1387,23 +1511,23 @@ export class WsRelayServer {
         realizedLossLast24h: guardAccountId ? this.dailyLossTracker.getRealizedLossLast24h(guardAccountId) : 0,
       });
       if (!dailyLossCheck.allowed) {
-        this.sendError(socket, "DAILY_LOSS_LIMIT_EXCEEDED", dailyLossCheck.reason, correlationId, accountId);
-        logger.warn("Rejected message: daily loss guard tripped", { clientId, type, reason: dailyLossCheck.reason });
-        return;
+        const rejection: GuardRejection = { code: "DAILY_LOSS_LIMIT_EXCEEDED", reason: dailyLossCheck.reason, correlationId: correlationId };
+        logger.warn("Rejected message: daily loss guard tripped", { clientId, type, accountId: guardAccountId, reason: dailyLossCheck.reason });
+        return rejection;
       }
     }
 
     if (type === "DEPLOY_STRATEGY_X") {
-      const gridPayload = envelope.payload as DeployStrategyXPayload;
+      const gridPayload = payload as DeployStrategyXPayload;
 
       // lotWeights carries one weight per level, which JSON Schema can't
       // cross-check against gridLevels. A mismatched array would be refused
       // by the EA anyway; rejecting here gives the trader the reason now.
       if (gridPayload.lotWeights !== undefined && gridPayload.lotWeights.length !== gridPayload.gridLevels) {
         const reason = `lotWeights has ${gridPayload.lotWeights.length} weight(s) but the grid has ${gridPayload.gridLevels} level(s)`;
-        this.sendError(socket, "INVALID_PAYLOAD", reason, gridPayload.deployId, accountId);
+        const rejection: GuardRejection = { code: "INVALID_PAYLOAD", reason: reason, correlationId: gridPayload.deployId };
         logger.warn("Rejected DEPLOY_STRATEGY_X: lotWeights length mismatch", { clientId, reason });
-        return;
+        return rejection;
       }
 
       // Phase 13 Smart Market Regime Detection: pause automated grid
@@ -1433,13 +1557,13 @@ export class WsRelayServer {
       // it -- those have no override path at all.
       const regimeOverridden = isOverridden("MARKET_REGIME_TRENDING", gridPayload.overrideGuard);
       if (!regimeCheck.allowed && !regimeOverridden) {
-        this.sendError(socket, "MARKET_REGIME_TRENDING", regimeCheck.reason, gridPayload.deployId, accountId);
+        const rejection: GuardRejection = { code: "MARKET_REGIME_TRENDING", reason: regimeCheck.reason, correlationId: gridPayload.deployId };
         logger.warn("Rejected DEPLOY_STRATEGY_X: market regime guard tripped", {
           clientId,
           reason: regimeCheck.reason,
           deployId: gridPayload.deployId,
         });
-        return;
+        return rejection;
       }
       if (!regimeCheck.allowed && regimeOverridden) {
         // Deliberate guard bypass -- always audit-visible in the log, even
@@ -1466,12 +1590,12 @@ export class WsRelayServer {
         accountBalance,
       });
       if (!riskCheck.allowed) {
-        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason, correlationId, accountId);
+        const rejection: GuardRejection = { code: "GRID_RISK_EXCEEDED", reason: riskCheck.reason, correlationId: correlationId };
         logger.warn("Rejected DEPLOY_STRATEGY_X: grid risk guard tripped", {
           clientId,
           reason: riskCheck.reason,
         });
-        return;
+        return rejection;
       }
 
       // Free Margin Ratio pre-validation (Phase RISK): estimates the total
@@ -1492,17 +1616,17 @@ export class WsRelayServer {
         lotWeights: gridPayload.lotWeights,
       });
       if (!marginCheck.allowed) {
-        this.sendError(socket, "MARGIN_REQUIREMENT_EXCEEDED", marginCheck.reason, correlationId, accountId);
+        const rejection: GuardRejection = { code: "MARGIN_REQUIREMENT_EXCEEDED", reason: marginCheck.reason, correlationId: correlationId };
         logger.warn("Rejected DEPLOY_STRATEGY_X: free margin ratio guard tripped", {
           clientId,
           reason: marginCheck.reason,
         });
-        return;
+        return rejection;
       }
     }
 
     if (type === "DEPLOY_MAX_LOT_LADDER") {
-      const ladderPayload = envelope.payload as DeployMaxLotLadderPayload;
+      const ladderPayload = payload as DeployMaxLotLadderPayload;
       const marginCheck = checkMaxLotLadderMargin({
         symbol: ladderPayload.symbol,
         levels: ladderPayload.levels,
@@ -1512,14 +1636,14 @@ export class WsRelayServer {
         symbolMeta: guardAccountId ? this.lastSymbolMetaByAccount.get(guardAccountId) : undefined,
       });
       if (!marginCheck.allowed) {
-        this.sendError(socket, "MARGIN_REQUIREMENT_EXCEEDED", marginCheck.reason, ladderPayload.ladderId, accountId);
+        const rejection: GuardRejection = { code: "MARGIN_REQUIREMENT_EXCEEDED", reason: marginCheck.reason, correlationId: ladderPayload.ladderId };
         logger.warn("Rejected DEPLOY_MAX_LOT_LADDER: margin guard tripped", { clientId, reason: marginCheck.reason });
-        return;
+        return rejection;
       }
     }
 
     if (type === "MODIFY_GRID") {
-      const modifyPayload = envelope.payload as ModifyGridPayload;
+      const modifyPayload = payload as ModifyGridPayload;
 
       // Only a stop change or a leg re-price can move the risk figure --
       // re-pricing a TP bucket cannot make a loss larger, and a leg resize
@@ -1541,7 +1665,7 @@ export class WsRelayServer {
           accountBalance,
         });
         if (!riskCheck.allowed) {
-          this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason, modifyPayload.orderId, accountId);
+          const rejection: GuardRejection = { code: "GRID_RISK_EXCEEDED", reason: riskCheck.reason, correlationId: modifyPayload.orderId };
           logger.warn("Rejected MODIFY_GRID: combined open+pending grid risk guard tripped", {
             clientId,
             orderId: modifyPayload.orderId,
@@ -1549,13 +1673,13 @@ export class WsRelayServer {
             projectedRiskUsd: riskCheck.projectedRiskUsd,
             currentRiskUsd: riskCheck.currentRiskUsd,
           });
-          return;
+          return rejection;
         }
       }
     }
 
     if (type === "DEPLOY_STRATEGY_Z_VWAP") {
-      const zVwapPayload = envelope.payload as DeployStrategyZVwapPayload;
+      const zVwapPayload = payload as DeployStrategyZVwapPayload;
 
       // High-Frequency Risk Guard: three consecutive realized losses on
       // this strategy for this account today blocks further deploys until
@@ -1564,12 +1688,12 @@ export class WsRelayServer {
       if (guardAccountId) {
         const lossGuardCheck = this.zVwapLossGuard.checkAllowed(guardAccountId);
         if (!lossGuardCheck.allowed) {
-          this.sendError(socket, "ZVWAP_CONSECUTIVE_LOSS_LIMIT", lossGuardCheck.reason, correlationId, accountId);
+          const rejection: GuardRejection = { code: "ZVWAP_CONSECUTIVE_LOSS_LIMIT", reason: lossGuardCheck.reason, correlationId: correlationId };
           logger.warn("Rejected DEPLOY_STRATEGY_Z_VWAP: consecutive-loss guard tripped", {
             clientId,
             reason: lossGuardCheck.reason,
           });
-          return;
+          return rejection;
         }
       }
 
@@ -1577,9 +1701,9 @@ export class WsRelayServer {
       // is generic over totalRiskPercent/accountBalance, not grid-specific).
       const riskCheck = checkGridRisk({ totalRiskPercent: zVwapPayload.totalRiskPercent, accountBalance });
       if (!riskCheck.allowed) {
-        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason, correlationId, accountId);
+        const rejection: GuardRejection = { code: "GRID_RISK_EXCEEDED", reason: riskCheck.reason, correlationId: correlationId };
         logger.warn("Rejected DEPLOY_STRATEGY_Z_VWAP: risk guard tripped", { clientId, reason: riskCheck.reason });
-        return;
+        return rejection;
       }
 
       // Registered so a later TRADE_UPDATE CLOSED for this deployId can be
@@ -1590,12 +1714,12 @@ export class WsRelayServer {
     if (type === "DEPLOY_STRATEGY_N_NIGHT_SCALP" || type === "DEPLOY_STRATEGY_S_SWING") {
       // Same account-risk ceiling as DEPLOY_STRATEGY_X/Z (checkGridRisk is
       // generic over totalRiskPercent/accountBalance).
-      const standingPayload = envelope.payload as DeployStrategyNNightScalpPayload | DeployStrategySSwingPayload;
+      const standingPayload = payload as DeployStrategyNNightScalpPayload | DeployStrategySSwingPayload;
       const riskCheck = checkGridRisk({ totalRiskPercent: standingPayload.totalRiskPercent, accountBalance });
       if (!riskCheck.allowed) {
-        this.sendError(socket, "GRID_RISK_EXCEEDED", riskCheck.reason, correlationId, accountId);
+        const rejection: GuardRejection = { code: "GRID_RISK_EXCEEDED", reason: riskCheck.reason, correlationId: correlationId };
         logger.warn(`Rejected ${type}: risk guard tripped`, { clientId, reason: riskCheck.reason });
-        return;
+        return rejection;
       }
     }
 
@@ -1607,7 +1731,7 @@ export class WsRelayServer {
       // chart symbol only (see TickPayload's doc comment), so a mismatch
       // just means no live reference price is available yet and the check
       // is skipped rather than compared against the wrong symbol's price.
-      const orderPayload = envelope.payload as ExecuteOrderPayload;
+      const orderPayload = payload as ExecuteOrderPayload;
       const tick = guardAccountId ? this.lastTickByAccount.get(guardAccountId) : undefined;
       const symbolMeta = guardAccountId ? this.lastSymbolMetaByAccount.get(guardAccountId) : undefined;
       const tickMatchesSymbol = tick?.symbol === orderPayload.symbol;
@@ -1622,41 +1746,13 @@ export class WsRelayServer {
         pipSize: symbolMeta ? pipSizeFromDigits(symbolMeta.point, symbolMeta.digits) : undefined,
       });
       if (!slippageCheck.allowed) {
-        this.sendError(socket, "SLIPPAGE_EXCEEDED", slippageCheck.reason, correlationId, accountId);
+        const rejection: GuardRejection = { code: "SLIPPAGE_EXCEEDED", reason: slippageCheck.reason, correlationId: correlationId };
         logger.warn("Rejected EXECUTE_ORDER: slippage guard tripped", { clientId, reason: slippageCheck.reason });
-        return;
+        return rejection;
       }
     }
 
-    // Deliver FIRST, then acknowledge what actually happened. The app renders
-    // an ACK as "<TYPE> accepted" order feedback, so ACKing ahead of delivery
-    // told the trader an order had been accepted when the EA was disconnected
-    // and it had reached nothing.
-    //
-    // With no handler wired at all there is nothing to deliver through, which
-    // is a bridge misconfiguration rather than a command the trader can fix --
-    // reported as undeliverable rather than silently ACKed.
-    const delivery = this.messageHandler
-      ? this.messageHandler(type, envelope.payload, {
-          clientId,
-          timestamp: envelope.timestamp,
-          accountId,
-          broadcast,
-          vpsReceivedMs: Date.now(),
-        })
-      : { delivered: false, reason: "Bridge has no EA relay wired up" };
-
-    if (!delivery.delivered) {
-      this.sendError(socket, "TERMINAL_NOT_CONNECTED", delivery.reason, correlationId, accountId);
-      logger.warn("Command accepted by guards but not delivered to any terminal", {
-        clientId,
-        type,
-        reason: delivery.reason,
-      });
-      return;
-    }
-
-    this.sendAck(socket, type, correlationId, accountId);
+    return undefined;
   }
 
   /**

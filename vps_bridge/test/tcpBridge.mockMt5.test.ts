@@ -314,6 +314,29 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
     expect(t2.received[0].type).toBe("DEPLOY_STRATEGY_X");
   });
 
+  it("Trade Copier broadcast delivers only to the guard-approved terminals, using each one's own payload", async () => {
+    const t1 = terminal({ accountId: "acct-g1" });
+    const t2 = terminal({ accountId: "acct-g2" });
+    await Promise.all([t1.connect(), t2.connect()]);
+    await waitFor(() => bridge.isConnected("acct-g1") && bridge.isConnected("acct-g2"));
+
+    const payload = { deployId: "d2", symbol: "EURUSD", direction: "BUY", rangeStart: 1.09, rangeEnd: 1.1, gridLevels: 5, outerSL: 1.08, totalRiskPercent: 2 };
+    const result = ws.emitFromApp("DEPLOY_STRATEGY_X", payload, {
+      clientId: "client-1",
+      timestamp: Date.now(),
+      broadcast: true,
+      vpsReceivedMs: Date.now(),
+      deliveryTargets: ["acct-g2"],
+      payloadByAccount: new Map([["acct-g2", { ...payload, is_dormant: true }]]),
+    });
+
+    expect(result).toEqual({ delivered: true });
+    await t2.waitForMessages(1);
+    expect(t2.received[0].payload).toMatchObject({ deployId: "d2", is_dormant: true });
+    await sleep(100);
+    expect(t1.received).toHaveLength(0);
+  });
+
   it("with no accountId and multiple terminals connected, the command is dropped rather than guessed", async () => {
     const t1 = terminal({ accountId: "acct-c" });
     const t2 = terminal({ accountId: "acct-d" });
