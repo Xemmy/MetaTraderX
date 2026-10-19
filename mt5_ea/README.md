@@ -1168,6 +1168,15 @@ overrides (rescue hedge, kill-switch ceiling, grid breakeven lock) are deliberat
 this snapshot -- see `RescueHedge.mqh`'s header for why those stay reverting to compiled `Inputs`
 values on every restart.
 
+**EXECUTE_ORDER groups** (the A/B/C tranche registry: `g_groups`, `g_tranches`, `g_groupSeq`) are
+persisted the same way, to `MTX_GroupState_<login>_<magic base>.json`. `RegisterGroup()` writes it
+immediately (a new group id must never be handed out twice, or its magic would be reused), other
+changes (tranche added/removed, FIBL applied) set a dirty flag that `OnTimer` flushes, and `OnDeinit`
+writes it if dirty. `RestoreGroupState()` runs in `OnInit` and keeps a tranche only if its position
+is still open and still carries the magic of the group/tranche the file names; `g_groupSeq` is
+restored even when nothing survives. Without this a restart orphaned every open tranche (no CLOSED
+update, no FIBL, no C-Runner Chandelier trail) and reissued group 1.
+
 `RestoreGridState()` reads that snapshot back in `OnInit`, before the bridge handshake, and
 reconciles it against whatever grid-magic positions/pending orders actually exist live on the
 broker at that moment (walking `PositionsTotal()`/`OrdersTotal()`, same pattern

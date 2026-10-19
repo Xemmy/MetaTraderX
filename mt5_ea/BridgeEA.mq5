@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.28"
+#property version   "4.29"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -499,6 +499,7 @@ struct TrancheInfo
 GroupInfo   g_groups[];
 TrancheInfo g_tranches[];
 int         g_groupSeq = 0;
+bool        g_groupStateDirty = false; // set by every mutation of the three above; cleared by PersistGroupState
 
 //--- Multi-Symbol Price Streaming (SUBSCRIBE_SYMBOLS) ------------------------
 // Extra symbols the app wants live TICK/SYMBOL_INFO for, beyond this EA's own
@@ -1248,6 +1249,12 @@ int OnInit()
    if(!IsTesterMode())
       RestoreGridState();
 
+   // EXECUTE_ORDER groups/tranches (see "EXECUTE_ORDER group / tranche
+   // persistence"): without this an open tranche from before the restart has
+   // no group, so its deals are dropped and group 1 is issued again.
+   if(!IsTesterMode())
+      RestoreGroupState();
+
    // Max Lot ladders live before this restart: rebuilt from their magics so
    // the remaining limits are still cancelled when a ladder position closes,
    // and a FULL ladder keeps the kill-switch paused (MaxLotLadder.mqh).
@@ -1323,6 +1330,8 @@ void OnDeinit(const int reason)
    // state persistence header comment.
    if(!IsTesterMode())
       PersistGridState();
+   if(!IsTesterMode() && g_groupStateDirty)
+      PersistGroupState();
    PersistStandingStrategyState(); // no-op in the Strategy Tester
    ReleaseStandingStrategyHandles();
 
@@ -1535,6 +1544,11 @@ void OnTimer()
       // entirely once no grids are deployed.
       if(!IsTesterMode() && ArraySize(g_gridDeploys) > 0)
          PersistGridState();
+
+      // EXECUTE_ORDER group registry: only when something changed, since
+      // most passes change nothing.
+      if(g_groupStateDirty)
+         PersistGroupState();
 
       // Standing Strategy N/S deploys: drop "stopping" ones once flat, then
       // the same crash safety-net snapshot as the grid's.
@@ -3431,6 +3445,7 @@ void ArmFIBL(int groupId)
 
       ModifyStopLossAsync(g_tranches[i].ticket, be);
       g_tranches[i].fiblApplied = true;
+      g_groupStateDirty = true;
    }
 }
 
@@ -4308,6 +4323,11 @@ void RegisterGroup(int groupId, string orderId)
    ArrayResize(g_groups, n + 1);
    g_groups[n].groupId = groupId;
    g_groups[n].orderId = orderId;
+   g_groupStateDirty = true;
+   // Written now rather than waiting for the timer: g_groupSeq was just
+   // advanced, and a crash inside the timer interval would let the next run
+   // issue the same group id (hence the same magic) again.
+   PersistGroupState();
 }
 
 int FindTrancheByTicket(ulong ticket)
@@ -4326,6 +4346,7 @@ void AddTranche(int groupId, int trancheIdx, ulong ticket)
    g_tranches[n].trancheIdx  = trancheIdx;
    g_tranches[n].ticket       = ticket;
    g_tranches[n].fiblApplied = false;
+   g_groupStateDirty = true;
 }
 
 void RemoveTrancheAt(int idx)
@@ -4335,6 +4356,7 @@ void RemoveTrancheAt(int idx)
    for(int i = idx; i < last; i++)
       g_tranches[i] = g_tranches[i + 1];
    ArrayResize(g_tranches, last);
+   g_groupStateDirty = true;
 
    bool any = false;
    for(int i = 0; i < ArraySize(g_tranches); i++)
@@ -4354,6 +4376,133 @@ void RemoveTrancheAt(int idx)
          ArrayResize(g_groups, glast);
       }
    }
+}
+
+//+------------------------------------------------------------------+
+//| EXECUTE_ORDER group / tranche persistence                          |
+//|                                                                    |
+//| g_groups / g_tranches / g_groupSeq map each live tranche position  |
+//| back to its orderId and drive CLOSED updates, FIBL and the C-Runner|
+//| Chandelier trail. They are in-memory, so without a snapshot a      |
+//| restart orphans every open tranche and group 1 is handed out again |
+//| (reusing magic base+10..12, which a surviving position may still   |
+//| carry). One file per (account, magic base), same boundary as the   |
+//| grid state. Written from OnTimer when dirty and on OnDeinit.       |
+//+------------------------------------------------------------------+
+string GroupStateFilename()
+{
+   return StringFormat("MTX_GroupState_%s_%d.json",
+                        IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN)),
+                        InpMagicBase);
+}
+
+string BuildGroupStateJson()
+{
+   string groups = "";
+   for(int i = 0; i < ArraySize(g_groups); i++)
+   {
+      if(i > 0)
+         groups += ",";
+      groups += StringFormat("{\"groupId\":%d,\"orderId\":\"%s\"}", g_groups[i].groupId, JsonEscape(g_groups[i].orderId));
+   }
+   string tranches = "";
+   for(int i = 0; i < ArraySize(g_tranches); i++)
+   {
+      if(i > 0)
+         tranches += ",";
+      tranches += StringFormat("{\"groupId\":%d,\"trancheIdx\":%d,\"ticket\":%I64u,\"fiblApplied\":%s}",
+                               g_tranches[i].groupId, g_tranches[i].trancheIdx, g_tranches[i].ticket,
+                               g_tranches[i].fiblApplied ? "true" : "false");
+   }
+   return StringFormat("{\"groupSeq\":%d,\"groups\":[%s],\"tranches\":[%s]}", g_groupSeq, groups, tranches);
+}
+
+void PersistGroupState()
+{
+   if(IsTesterMode())
+      return;
+   WriteStateFile(GroupStateFilename(), BuildGroupStateJson(), "order-group state");
+   g_groupStateDirty = false;
+}
+
+// Rebuilds the registries from the snapshot. A tranche survives only if its
+// position is still open AND still carries the magic of the group/tranche the
+// file says it belongs to; everything else is stale and dropped. g_groupSeq is
+// restored from the file even when nothing survives, so a new group never
+// reuses a magic that an old group already handed out.
+void RestoreGroupState()
+{
+   string filename = GroupStateFilename();
+   if(!FileIsExist(filename))
+      return;
+   string json = ReadWholeFile(filename);
+   if(StringLen(json) == 0)
+   {
+      LogWarn(StringFormat("BridgeEA: WARNING - order-group snapshot %s is empty or unreadable; starting with no tracked tranches", filename));
+      return;
+   }
+
+   double seq = 0;
+   if(JsonExtractNumber(json, "groupSeq", seq) && seq > g_groupSeq)
+      g_groupSeq = (int)seq;
+
+   string groupObjs[], trancheObjs[];
+   JsonExtractObjectArray(json, "groups", groupObjs);
+   JsonExtractObjectArray(json, "tranches", trancheObjs);
+
+   int restored = 0, dropped = 0;
+   for(int i = 0; i < ArraySize(trancheObjs); i++)
+   {
+      double gId = 0, tIdx = 0, tkt = 0;
+      bool fibl = false;
+      if(!JsonExtractNumber(trancheObjs[i], "groupId", gId) ||
+         !JsonExtractNumber(trancheObjs[i], "trancheIdx", tIdx) ||
+         !JsonExtractNumber(trancheObjs[i], "ticket", tkt))
+      {
+         dropped++;
+         continue;
+      }
+      JsonExtractBool(trancheObjs[i], "fiblApplied", fibl);
+      ulong ticket = (ulong)tkt;
+      if(ticket == 0 || !PositionSelectByTicket(ticket))
+      {
+         dropped++;
+         continue;
+      }
+      int liveGroup, liveTranche;
+      ParseMagic((long)PositionGetInteger(POSITION_MAGIC), liveGroup, liveTranche);
+      if(liveGroup != (int)gId || liveTranche != (int)tIdx || FindTrancheByTicket(ticket) >= 0)
+      {
+         dropped++;
+         continue;
+      }
+      // Group first: RegisterGroup only for a group that has a live tranche.
+      if(FindGroup((int)gId) < 0)
+      {
+         string orderId = "";
+         bool found = false;
+         for(int g = 0; g < ArraySize(groupObjs) && !found; g++)
+         {
+            double gid2 = 0;
+            if(JsonExtractNumber(groupObjs[g], "groupId", gid2) && (int)gid2 == (int)gId)
+               found = JsonExtractString(groupObjs[g], "orderId", orderId);
+         }
+         if(!found)
+         {
+            dropped++;
+            continue;
+         }
+         RegisterGroup((int)gId, orderId);
+      }
+      AddTranche((int)gId, (int)tIdx, ticket);
+      g_tranches[ArraySize(g_tranches) - 1].fiblApplied = fibl;
+      if((int)gId > g_groupSeq)
+         g_groupSeq = (int)gId;
+      restored++;
+   }
+   g_groupStateDirty = false;
+   LogInfo(StringFormat("BridgeEA: restored %d order tranche(s) across %d group(s) from %s (%d stale dropped)",
+                        restored, ArraySize(g_groups), filename, dropped));
 }
 
 long MagicForTranche(int groupId, int trancheIdx)

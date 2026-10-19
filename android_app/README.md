@@ -553,19 +553,11 @@ constructor params.
 
 ## Release signing
 
-`android/app/ci-release.keystore` is a dedicated, **non-production** signing
-key committed on purpose (see the comment on `signingConfigs.release` in
-`build.gradle.kts`). Without it, release builds fell back to Android
-Gradle Plugin's implicit debug signing config, which auto-generates a new
-random keystore whenever `~/.android/debug.keystore` doesn't already exist
--- true on every GitHub Actions run, since each one is a fresh VM. That
-meant every CI-built APK was signed with a *different* key, and Android
-refuses to install an "update" whose signature doesn't match what's already
-on the device -- forcing an uninstall (and losing saved settings) before
-every single install. This keystore has no access to anything and isn't
-tied to a Play Store listing; it exists purely so consecutive builds share
-a signature. Real Play Store distribution would need a properly managed
-release key instead -- out of scope while distributing via GitHub Releases.
+Release builds use Android's debug signing config; no key is committed. On
+GitHub Actions each run is a fresh VM with a fresh random debug keystore, so
+consecutive CI APKs have different signatures and Android will not install one
+over another: uninstall the app first (saved settings are lost). A stable
+signature needs a managed release key kept in CI secrets.
 
 ## Notes
 

@@ -69,7 +69,7 @@ Audit pass (2026-10-18, bridge 1.18.1 / EA 4.27 / app 2.27.3+79). Severity in br
 ## 7. EA: trade-safety fixes
 Needs you: compile + demo run after each.
 - [x] [high] Kill-switch retry re-hedges frozen hosts and hedges its own hedges: `HedgeOrCloseAllOwnedPositions` (BridgeEA.mq5:1727) skips only Rescue; `SweepResidualHaltExposure` (:1849) calls it every 5 s while residue remains. Skip `IsKillSwitchHedgeMagic`/`IsKillSwitchFrozenHost` there; comment at :711 claims this already happens. Both `configs/*.set` enable PreferHedge. Also `g_killSwitchFrozenHosts` is cleared in OnInit (:1115) – rebuild from hedge magics. **Fixed (EA 4.28): retry now skips frozen hosts and kill-switch hedges. Still open: rebuild `g_killSwitchFrozenHosts` after a restart. Needs MetaEditor compile + demo run.**
-- [ ] [high] EXECUTE_ORDER groups/tranches/`g_groupSeq` not persisted (:499, BasketManager.mqh:1796): after restart old tranches lose CLOSED/FIBL/Chandelier and new group 1 reuses magic base+10..12.
+- [x] [high] EXECUTE_ORDER groups/tranches/`g_groupSeq` not persisted (:499, BasketManager.mqh:1796): after restart old tranches lose CLOSED/FIBL/Chandelier and new group 1 reuses magic base+10..12. **Fixed (EA 4.29): `MTX_GroupState_<login>_<magic>.json`, restored in OnInit, validated against live position magic. Deskcheck clean; needs MetaEditor compile + demo restart test (open A/B/C order, remove/reattach EA, check CLOSED update + FIBL + new group id).**
 - [ ] [med] Grid id space exhausts after ~100 lifetime deploys (StrategyXGrid.mqh:766) and lands in the Martingale band; add a deploy-time check / wrap.
 - [ ] [med] Z-VWAP lifecycle: no STOP_STRATEGY_DEPLOY, no removal/cap, duplicate deployIds accepted, not persisted, `g_zVwapSeq` resets, ATR handle (:164) never released, trailing armed before validation (:112).
 - [ ] [med] Auto-Strategy off also disables Z (and likely N/S) time exits on open positions (BridgeEA.mq5:1387; StrategyZ_VWAP.mqh:217).
@@ -109,7 +109,7 @@ Needs you: compile + demo run after each.
 - [ ] [low] `tsconfig` excludes `test/` and `scripts/` from type checking; `noUncheckedIndexedAccess` off. `LADDER_DRAWDOWN_OVERRIDE` unused export. `@sentry/node` v7.
 
 ## 9. App: safety and robustness
-- [ ] [high] Release keystore + passwords committed (`android/app/ci-release.keystore`, build.gradle.kts:60-63). Move to Actions secrets, rotate the key. (Rotation means users reinstall once.)
+- [x] [high] Release keystore removed from the repo (app 2.27.5+81); release builds use debug signing, so CI APKs no longer update in place. The old key is still in git history; treat it as burned.
 - [x] [high] `websocket_service.dart` callbacks (onDone/onError/ready, :524-537) don't check the channel is still current; a stale attempt after `reconnectAfterResume` can mark the new socket connected or tear it down. **Fixed (app 2.27.4+80): callbacks check the channel is current. Also covers the double-disconnect and late-after-dispose items. New `websocket_service_reconnect_test.dart`; Flutter isn't installed here, so not run.**
 - [ ] [med] A failed connect runs `_handleDisconnect` twice (ready + stream error) → double backoff, double events; add jitter.
 - [ ] [med] Late `ready.catchError` after `dispose()` adds to closed controllers (StateError → Sentry).
