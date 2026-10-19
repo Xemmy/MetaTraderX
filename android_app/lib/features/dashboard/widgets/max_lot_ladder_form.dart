@@ -35,6 +35,7 @@ class MaxLotLadderForm extends ConsumerStatefulWidget {
 class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
   final _slController = TextEditingController();
   final _maxOrdersController = TextEditingController();
+  final _slDistanceController = TextEditingController();
 
   String _symbol = '';
   OrderSide _side = OrderSide.buy;
@@ -50,6 +51,7 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
     super.initState();
     _symbol = ref.read(dashboardProvider).symbolInfo?.name ?? '';
     _maxOrdersController.text = ref.read(maxLotMaxOrdersProvider).toString();
+    _slDistanceController.text = _formatPips(ref.read(maxLotSlDistanceProvider));
     _slController.addListener(() => setState(() {}));
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbolSubscription());
   }
@@ -60,8 +62,11 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
     if (symbol != null) ref.read(dashboardProvider.notifier).unwatchSymbol(symbol);
     _slController.dispose();
     _maxOrdersController.dispose();
+    _slDistanceController.dispose();
     super.dispose();
   }
+
+  static String _formatPips(double pips) => pips == pips.roundToDouble() ? pips.toInt().toString() : pips.toString();
 
   void _syncSymbolSubscription() {
     if (!mounted) return;
@@ -91,7 +96,7 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
     return cap.clamp(0, MaxLotPrefsRepository.maxAllowed);
   }
 
-  MaxLotLadderResult? _compute(DashboardState state, int maxOrdersSetting) {
+  MaxLotLadderResult? _compute(DashboardState state, int maxOrdersSetting, double slDistancePips) {
     final symbol = _symbol.trim();
     final sl = double.tryParse(_slController.text.trim());
     if (symbol.isEmpty || sl == null) return null;
@@ -119,6 +124,7 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
         maxOrders: _maxOrders(state, maxOrdersSetting),
         stopOutLevel: account.marginSoStopOut ?? MaxLotLadderInput.defaultStopOutPercent,
         stopOutIsMoney: stopOutIsMoney,
+        lastOrderSlDistancePips: slDistancePips,
       ),
     );
   }
@@ -168,6 +174,10 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
     ref.listen<int>(maxLotMaxOrdersProvider, (_, next) {
       if (int.tryParse(_maxOrdersController.text) != next) _maxOrdersController.text = next.toString();
     });
+    final slDistancePips = ref.watch(maxLotSlDistanceProvider);
+    ref.listen<double>(maxLotSlDistanceProvider, (_, next) {
+      if (double.tryParse(_slDistanceController.text) != next) _slDistanceController.text = _formatPips(next);
+    });
     // The form can open before the EA's first ACCOUNT_INFO; adopt the chart
     // symbol once it arrives rather than leaving the pair blank.
     final chartSymbol = state.symbolInfo?.name;
@@ -177,7 +187,7 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
     }
     final theme = Theme.of(context);
     final tick = _symbol.isEmpty ? null : state.tickForSymbol(_symbol);
-    final result = _compute(state, maxOrdersSetting);
+    final result = _compute(state, maxOrdersSetting, slDistancePips);
     final plan = result?.plan;
     final connected = state.connectionStatus == WebSocketConnectionStatus.connected;
     final halted = state.emergencyHalt != null;
@@ -249,6 +259,21 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
             onChanged: (text) {
               final value = int.tryParse(text.trim());
               if (value != null && value > 0) ref.read(maxLotMaxOrdersProvider.notifier).set(value);
+            },
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('maxLotSlDistance'),
+            controller: _slDistanceController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'Last order to SL distance (pips)',
+              helperText: '0 = closest the broker allows. The last order never sits nearer the stop than this.',
+              border: OutlineInputBorder(),
+            ),
+            onChanged: (text) {
+              final value = double.tryParse(text.trim());
+              if (value != null && value >= 0) ref.read(maxLotSlDistanceProvider.notifier).set(value);
             },
           ),
           const SizedBox(height: 16),

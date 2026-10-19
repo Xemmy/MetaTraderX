@@ -867,7 +867,9 @@ symbol with "unavailable" rather than another instrument's levels.
 BUY/SELL, Full (lose 100% of balance at the stop) or Half (50%), and types the stop price. The app
 sizes the ladder -- minimum-size orders spaced evenly from the market to just short of the stop,
 as many as the risk, the free margin, the broker stop-out and the "Max ladder orders" setting
-allow -- and sends the exact prices in one `DEPLOY_MAX_LOT_LADDER`.
+allow -- and sends the exact prices in one `DEPLOY_MAX_LOT_LADDER`. "Last order to SL distance
+(pips)" (app-only, default 0) sets how far the deepest order stays from the stop; it can only widen
+the broker-minimum gap, so the EA's stop-distance check is unaffected.
 
 The EA does not re-size it. It re-checks against live data and **refuses the whole ladder** (a
 `REJECTED` status with the reason) rather than trim it, when:

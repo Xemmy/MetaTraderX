@@ -40,6 +40,7 @@ MaxLotLadderInput _in({
   double? freeMargin = 200,
   int maxOrders = 500,
   double stopOut = 50,
+  double slDistancePips = 0,
 }) {
   final isGold = symbol.name == 'XAUUSD';
   final bid = isGold ? 2400.20 : 1.08510;
@@ -57,6 +58,7 @@ MaxLotLadderInput _in({
     symbol: symbol,
     maxOrders: maxOrders,
     stopOutLevel: stopOut,
+    lastOrderSlDistancePips: slDistancePips,
   );
 }
 
@@ -242,6 +244,39 @@ void main() {
       final p = _plan(_in(symbol: wide, risk: MaxLotRisk.half, leverage: 1000));
       // 30-point stops level + 10-point spread above the 1.08300 stop.
       expect(p.levels.last, 1.08340);
+    });
+
+    test('last order to SL distance moves the last BUY order away from the stop', () {
+      final base = _plan(_in(risk: MaxLotRisk.half, leverage: 1000));
+      final p = _plan(_in(risk: MaxLotRisk.half, leverage: 1000, slDistancePips: 10));
+      // Stop 1.08300 + 10 pips + 1 pip spread.
+      expect(p.levels.last, 1.08410);
+      expect(p.levels.first, 1.08520);
+      expect(p.orderCount, lessThan(base.orderCount), reason: 'a shorter range holds fewer orders');
+      expect(p.effectiveRiskPercent, lessThanOrEqualTo(50.0 + 1e-9));
+    });
+
+    test('last order to SL distance moves the last SELL order away from the stop', () {
+      final p = _plan(_in(side: OrderSide.sell, risk: MaxLotRisk.half, leverage: 1000, slDistancePips: 10));
+      // Stop 1.08740 - 10 pips - 1 pip spread.
+      expect(p.levels.last, 1.08630);
+      expect(p.levels.first, 1.08510);
+    });
+
+    test('a distance under the broker minimum changes nothing', () {
+      final base = _plan(_in(risk: MaxLotRisk.half, leverage: 1000));
+      final p = _plan(_in(risk: MaxLotRisk.half, leverage: 1000, slDistancePips: 0.5));
+      expect(p.levels, base.levels);
+    });
+
+    test('a distance wider than the room to the stop is slTooClose', () {
+      expect(computeMaxLotLadder(_in(slDistancePips: 30)).error, MaxLotLadderError.slTooClose);
+    });
+
+    test('a negative distance is ignored', () {
+      final base = _plan(_in(risk: MaxLotRisk.half, leverage: 1000));
+      final p = _plan(_in(risk: MaxLotRisk.half, leverage: 1000, slDistancePips: -5));
+      expect(p.levels, base.levels);
     });
 
     test('gold Half at 1:1000 is set by risk and spends nearly all of the half', () {

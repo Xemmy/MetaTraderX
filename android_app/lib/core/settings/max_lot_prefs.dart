@@ -32,6 +32,26 @@ class MaxLotPrefsRepository {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_maxOrdersKey, clamp(value));
   }
+
+  static const _slDistanceKey = 'max_lot_sl_distance_pips';
+
+  /// 0 keeps the sizer's own minimum (broker stop distance, never under a pip).
+  static const double defaultSlDistancePips = 0;
+
+  static const double maxSlDistancePips = 10000;
+
+  static double clampSlDistance(double value) =>
+      value.isNaN ? defaultSlDistancePips : value.clamp(0, maxSlDistancePips).toDouble();
+
+  Future<double> loadSlDistancePips() async {
+    final prefs = await SharedPreferences.getInstance();
+    return clampSlDistance(prefs.getDouble(_slDistanceKey) ?? defaultSlDistancePips);
+  }
+
+  Future<void> saveSlDistancePips(double value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_slDistanceKey, clampSlDistance(value));
+  }
 }
 
 final maxLotPrefsRepositoryProvider = Provider<MaxLotPrefsRepository>((ref) => MaxLotPrefsRepository());
@@ -55,5 +75,29 @@ class MaxLotMaxOrdersNotifier extends StateNotifier<int> {
   void set(int value) {
     state = MaxLotPrefsRepository.clamp(value);
     unawaited(_repository.saveMaxOrders(state));
+  }
+}
+
+/// "Last order to SL distance" in pips: how far the deepest ladder order
+/// stays from the stop loss. A floor on the sizer's own minimum gap.
+final maxLotSlDistanceProvider = StateNotifierProvider<MaxLotSlDistanceNotifier, double>((ref) {
+  return MaxLotSlDistanceNotifier(ref.watch(maxLotPrefsRepositoryProvider));
+});
+
+class MaxLotSlDistanceNotifier extends StateNotifier<double> {
+  MaxLotSlDistanceNotifier(this._repository) : super(MaxLotPrefsRepository.defaultSlDistancePips) {
+    _load();
+  }
+
+  final MaxLotPrefsRepository _repository;
+
+  Future<void> _load() async {
+    final loaded = await _repository.loadSlDistancePips();
+    if (mounted) state = loaded;
+  }
+
+  void set(double value) {
+    state = MaxLotPrefsRepository.clampSlDistance(value);
+    unawaited(_repository.saveSlDistancePips(state));
   }
 }

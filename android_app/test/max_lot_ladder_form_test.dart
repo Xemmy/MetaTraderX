@@ -155,6 +155,22 @@ void main() {
     expect(find.text('Place 83 BUY orders'), findsOneWidget);
   });
 
+  testWidgets('last order to SL distance moves the previewed last level and is remembered', (tester) async {
+    await pump(tester);
+    await enterSl(tester, '1.08300');
+    // Default 0: a pip plus the 1-pip spread above the stop.
+    expect(find.text('1.08320'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('maxLotSlDistance')), '10');
+    await tester.pumpAndSettle();
+
+    // 10 pips plus the 1-pip spread above the stop.
+    expect(find.text('1.08410'), findsOneWidget);
+    expect(find.text('1.08320'), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getDouble('max_lot_sl_distance_pips'), 10);
+  });
+
   testWidgets('sends nothing until the trader confirms, then exactly the previewed ladder', (tester) async {
     await pump(tester);
     await enterSl(tester, '1.08300');
