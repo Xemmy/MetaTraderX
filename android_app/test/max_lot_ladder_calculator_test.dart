@@ -40,7 +40,7 @@ MaxLotLadderInput _in({
   double? freeMargin = 200,
   int maxOrders = 500,
   double stopOut = 50,
-  double slDistancePips = 0,
+  double slDistance = 0,
 }) {
   final isGold = symbol.name == 'XAUUSD';
   final bid = isGold ? 2400.20 : 1.08510;
@@ -58,7 +58,7 @@ MaxLotLadderInput _in({
     symbol: symbol,
     maxOrders: maxOrders,
     stopOutLevel: stopOut,
-    lastOrderSlDistancePips: slDistancePips,
+    lastOrderSlDistance: slDistance,
   );
 }
 
@@ -248,7 +248,7 @@ void main() {
 
     test('last order to SL distance moves the last BUY order away from the stop', () {
       final base = _plan(_in(risk: MaxLotRisk.half, leverage: 1000));
-      final p = _plan(_in(risk: MaxLotRisk.half, leverage: 1000, slDistancePips: 10));
+      final p = _plan(_in(risk: MaxLotRisk.half, leverage: 1000, slDistance: 0.0010));
       // Stop 1.08300 + 10 pips + 1 pip spread.
       expect(p.levels.last, 1.08410);
       expect(p.levels.first, 1.08520);
@@ -257,25 +257,31 @@ void main() {
     });
 
     test('last order to SL distance moves the last SELL order away from the stop', () {
-      final p = _plan(_in(side: OrderSide.sell, risk: MaxLotRisk.half, leverage: 1000, slDistancePips: 10));
+      final p = _plan(_in(side: OrderSide.sell, risk: MaxLotRisk.half, leverage: 1000, slDistance: 0.0010));
       // Stop 1.08740 - 10 pips - 1 pip spread.
       expect(p.levels.last, 1.08630);
       expect(p.levels.first, 1.08510);
     });
 
+    test('gold: a distance of 5 keeps the last BUY order \$5 plus the spread above the stop', () {
+      final p = _plan(_in(symbol: xauusd, risk: MaxLotRisk.half, leverage: 1000, slDistance: 5));
+      // Stop 2395.00 + 5.00 + 0.30 spread.
+      expect(p.levels.last, 2400.30);
+    });
+
     test('a distance under the broker minimum changes nothing', () {
       final base = _plan(_in(risk: MaxLotRisk.half, leverage: 1000));
-      final p = _plan(_in(risk: MaxLotRisk.half, leverage: 1000, slDistancePips: 0.5));
+      final p = _plan(_in(risk: MaxLotRisk.half, leverage: 1000, slDistance: 0.00005));
       expect(p.levels, base.levels);
     });
 
     test('a distance wider than the room to the stop is slTooClose', () {
-      expect(computeMaxLotLadder(_in(slDistancePips: 30)).error, MaxLotLadderError.slTooClose);
+      expect(computeMaxLotLadder(_in(slDistance: 0.0030)).error, MaxLotLadderError.slTooClose);
     });
 
     test('a negative distance is ignored', () {
       final base = _plan(_in(risk: MaxLotRisk.half, leverage: 1000));
-      final p = _plan(_in(risk: MaxLotRisk.half, leverage: 1000, slDistancePips: -5));
+      final p = _plan(_in(risk: MaxLotRisk.half, leverage: 1000, slDistance: -0.0005));
       expect(p.levels, base.levels);
     });
 

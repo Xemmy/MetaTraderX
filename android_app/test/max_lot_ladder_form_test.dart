@@ -161,14 +161,14 @@ void main() {
     // Default 0: a pip plus the 1-pip spread above the stop.
     expect(find.text('1.08320'), findsOneWidget);
 
-    await tester.enterText(find.byKey(const Key('maxLotSlDistance')), '10');
+    await tester.enterText(find.byKey(const Key('maxLotSlDistance')), '0.001');
     await tester.pumpAndSettle();
 
-    // 10 pips plus the 1-pip spread above the stop.
+    // 0.001 (10 pips) plus the 1-pip spread above the stop.
     expect(find.text('1.08410'), findsOneWidget);
     expect(find.text('1.08320'), findsNothing);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getDouble('max_lot_sl_distance_pips'), 10);
+    expect(prefs.getDouble('max_lot_sl_distance'), 0.001);
   });
 
   testWidgets('sends nothing until the trader confirms, then exactly the previewed ladder', (tester) async {

@@ -60,7 +60,7 @@ class MaxLotLadderInput {
     required this.maxOrders,
     this.stopOutLevel = defaultStopOutPercent,
     this.stopOutIsMoney = false,
-    this.lastOrderSlDistancePips = 0,
+    this.lastOrderSlDistance = 0,
   });
 
   /// Assumed when the EA doesn't report ACCOUNT_MARGIN_SO_SO (an EA build
@@ -91,9 +91,10 @@ class MaxLotLadderInput {
   final double stopOutLevel;
   final bool stopOutIsMoney;
 
-  /// Wanted distance, in pips, between the last (deepest) order and the stop.
-  /// A floor on the sizer's own minimum gap, never a way under it.
-  final double lastOrderSlDistancePips;
+  /// Wanted distance, in price units (5 = $5 on gold, 0.0010 on EURUSD),
+  /// between the last (deepest) order and the stop. A floor on the sizer's own
+  /// minimum gap, never a way under it.
+  final double lastOrderSlDistance;
 }
 
 /// A sized ladder, ready to send.
@@ -197,10 +198,10 @@ MaxLotLadderResult computeMaxLotLadder(MaxLotLadderInput input) {
   // distance is measured where the stop triggers -- a BUY limit's bid sits a
   // spread below its price -- so the spread is added on top; without it the
   // broker refuses the last levels as "bad stops" (the EA re-checks this).
-  // The trader's own distance (pips) can only widen that gap, never narrow it.
+  // The trader's own distance (price units) can only widen that gap, never narrow it.
   final stopsLevel = (s.stopsLevelPoints ?? 0) * s.point;
   final minGap = math.max(stopsLevel, s.pipSize);
-  final wantedGap = math.max(0.0, input.lastOrderSlDistancePips) * s.pipSize;
+  final wantedGap = math.max(0.0, input.lastOrderSlDistance);
   final gap = math.max(minGap, wantedGap) + (input.ask - input.bid);
   final towardSl = isBuy ? -1.0 : 1.0;
   final lastLevel = _roundToTick(input.slPrice - towardSl * gap, s.tickSize, s.digits);
