@@ -202,7 +202,7 @@ the same mechanism as `mt5_ea/scripts/run-headless.ps1`, moved into the bridge.
 - The bridge writes a `/config:` startup ini (`[Common]` login/password/server, `[StartUp]`
   BridgeEA + preset + chart), then launches `terminal64.exe /portable`. It ACKs once launched.
 - When that terminal's EA sends its TCP `INIT` for the login, the account is `running` (pushed as
-  `TERMINAL_STATUS`) and appears in the app like any other. The current `BridgeEA.ex5` (from `TERMINAL_EA_DIR`, default `../mt5_ea`; falls back to the template's own copy) is copied into every clone on each add/restart, so run `mt5_ea/scripts/compile-ea.ps1` after EA changes. If no EA connects within
+  `TERMINAL_STATUS`) and appears in the app like any other. The current `BridgeEA.ex5` (from `TERMINAL_EA_DIR`, default `../mt5_ea`; falls back to the template's own copy) is copied into every clone on each add/restart, so run `mt5_ea/scripts/compile-ea.ps1` after EA changes. Algo Trading and the `127.0.0.1` allow-list are also pre-set in the clone's `config\common.ini` before launch (`TERMINAL_AUTO_CONFIGURE_EXPERTS`, default on; existing allowed URLs are kept). If no EA connects within
   `TERMINAL_LOGIN_TIMEOUT_MS`, the bridge stops the terminal, forgets the account and reports
   `failed`, so the trader can correct the details and add it again.
 

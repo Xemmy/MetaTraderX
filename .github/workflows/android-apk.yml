@@ -111,6 +111,24 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release
 
+      - name: Verify APK signature
+        # "App not installed" on a phone is usually a signature/versionCode
+        # clash; print what this build actually carries so it isn't guessed.
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          out=$("$apksigner" verify --verbose --print-certs "$apk")
+          echo "$out"
+          echo "$out" | grep -q "v2 scheme.*true\|v3 scheme.*true" || { echo "::error::APK has no v2/v3 signature"; exit 1; }
+          fp=$(echo "$out" | grep -m1 "SHA-256 digest" | awk '{print $NF}')
+          subject=$(echo "$out" | grep -m1 "certificate DN")
+          {
+            echo "### APK signature"
+            echo "- cert SHA-256: \`$fp\`"
+            echo "- $subject"
+            echo "- Keep this fingerprint stable: a different one cannot be installed over an older build."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build release AAB
         # Opt-in (manual run with build_aab) -- it compiles the whole app a
         # second time, and the sideloaded APK is what gets installed.

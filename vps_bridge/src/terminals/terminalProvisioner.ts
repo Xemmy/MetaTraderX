@@ -68,6 +68,8 @@ export interface TerminalProvisionerOptions {
   presetsDir: string;
   /** Folder holding the freshly compiled BridgeEA.ex5 (mt5_ea/); copied into each clone on every launch. */
   eaDir?: string;
+  /** Pre-set Algo Trading + the 127.0.0.1 allow-list in each clone's config/common.ini (default on). */
+  autoConfigureExperts?: boolean;
   registryPath: string;
   maxTerminals: number;
   /** TESTING ONLY, see TerminalRecord.password. Off unless the operator opts in. */
@@ -158,6 +160,56 @@ export function renderStartupIni(params: {
 /** UTF-16LE with a BOM -- what run-headless.ps1's `Set-Content -Encoding Unicode` writes, and what MT5's ini reader expects. */
 export function encodeIni(text: string): Buffer {
   return Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]);
+}
+
+const EXPERTS_ALLOW_HOST = "127.0.0.1";
+
+/** Decodes a common.ini as MT5 writes it (UTF-16LE with BOM), tolerating UTF-8. */
+function decodeIni(buf: Buffer): string {
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) return buf.subarray(2).toString("utf16le");
+  return buf.toString("utf8").replace(/^\uFEFF/, "");
+}
+
+/**
+ * Sets the [Experts] keys the EA needs in a terminal's config/common.ini:
+ * Algo Trading on, WebRequest on and 127.0.0.1 in the allow-list (MT5 gates
+ * the native Socket* calls by that same list). Every other section/key, and
+ * any URLs already allowed, are kept. Pure; `existing` is undefined when the
+ * file does not exist yet.
+ */
+export function mergeCommonIniExperts(existing: string | undefined): string {
+  const wanted: Record<string, string> = { Enabled: "1", AllowLiveTrading: "1", WebRequest: "1" };
+  const lines = existing ? existing.split(/\r?\n/) : [];
+  if (lines.length && lines[lines.length - 1] === "") lines.pop();
+
+  let start = lines.findIndex((l) => l.trim().toLowerCase() === "[experts]");
+  if (start < 0) {
+    if (lines.length) lines.push("");
+    lines.push("[Experts]");
+    start = lines.length - 1;
+  }
+  let end = lines.findIndex((l, i) => i > start && /^\s*\[/.test(l));
+  if (end < 0) end = lines.length;
+
+  const setKey = (key: string, valueOf: (current: string | undefined) => string): void => {
+    for (let i = start + 1; i < end; i++) {
+      const m = /^\s*([^=;\s][^=]*?)\s*=(.*)$/.exec(lines[i]);
+      if (m && m[1].toLowerCase() === key.toLowerCase()) {
+        lines[i] = `${key}=${valueOf(m[2].trim())}`;
+        return;
+      }
+    }
+    lines.splice(end, 0, `${key}=${valueOf(undefined)}`);
+    end++;
+  };
+
+  for (const [key, value] of Object.entries(wanted)) setKey(key, () => value);
+  setKey("WebRequestUrl", (current) => {
+    const urls = (current ?? "").split(/[;,]/).map((u) => u.trim()).filter(Boolean);
+    if (!urls.some((u) => u.toLowerCase() === EXPERTS_ALLOW_HOST)) urls.push(EXPERTS_ALLOW_HOST);
+    return urls.join(";");
+  });
+  return lines.join("\r\n") + "\r\n";
 }
 
 /** The login part of an EA account_id ("12345678" or "12345678:XGrid", see BridgeEA.mq5's BuildAccountId). */
@@ -436,6 +488,14 @@ export class TerminalProvisioner {
     fs.mkdirSync(presetsTarget, { recursive: true });
     fs.copyFileSync(presetFile, path.join(presetsTarget, `${record.preset}.set`));
 
+    if (this.options.autoConfigureExperts !== false) {
+      // Before launch: MT5 rewrites common.ini on exit, so this must not race a running terminal.
+      const commonIni = path.join(dir, "config", "common.ini");
+      const existing = fs.existsSync(commonIni) ? decodeIni(fs.readFileSync(commonIni)) : undefined;
+      fs.mkdirSync(path.dirname(commonIni), { recursive: true });
+      fs.writeFileSync(commonIni, encodeIni(mergeCommonIniExperts(existing)));
+    }
+
     const iniPath = path.join(dir, STARTUP_INI);
     const ini = renderStartupIni({
       login: record.login,
@@ -489,7 +549,8 @@ export class TerminalProvisioner {
     const seconds = Math.round(this.options.loginTimeoutMs / 1000);
     const reason =
       `No EA connected for ${login} within ${seconds}s (${EA_FILE} was installed). Check the password and server, ` +
-      "and that the template terminal has Algo Trading allowed and 127.0.0.1 allow-listed.";
+      "and the terminal's Experts tab log (Algo Trading and 127.0.0.1 are pre-set in config/common.ini unless " +
+      "TERMINAL_AUTO_CONFIGURE_EXPERTS=false).";
 
     if (!live.adding) {
       this.setState(login, "not_connected", reason);

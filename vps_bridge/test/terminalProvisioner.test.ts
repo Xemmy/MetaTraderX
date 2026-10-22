@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   encodeIni,
+  mergeCommonIniExperts,
   loginOfAccountId,
   ProvisioningError,
   renderStartupIni,
@@ -171,6 +172,30 @@ describe("TerminalProvisioner", () => {
       fs.writeFileSync(path.join(eaDir, "BridgeEA.ex5"), "newer-ea");
       await p.restart(add.login);
       expect(fs.readFileSync(installed, "utf8")).toBe("newer-ea");
+    });
+
+    it("pre-sets Algo Trading and the 127.0.0.1 allow-list in the clone's common.ini, keeping other keys", async () => {
+      const tpl = template;
+      fs.mkdirSync(path.join(tpl, "config"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tpl, "config", "common.ini"),
+        encodeIni("[Common]\r\nLogin=1\r\n[Experts]\r\nEnabled=0\r\nWebRequestUrl=https://example.com\r\n[Other]\r\nA=b\r\n")
+      );
+      await make().addAccount(add);
+      const raw = fs.readFileSync(path.join(terminalDir(add.login), "config", "common.ini"));
+      expect([raw[0], raw[1]]).toEqual([0xff, 0xfe]);
+      const text = raw.subarray(2).toString("utf16le");
+      expect(text).toContain("Enabled=1");
+      expect(text).toContain("AllowLiveTrading=1");
+      expect(text).toContain("WebRequest=1");
+      expect(text).toContain("WebRequestUrl=https://example.com;127.0.0.1");
+      expect(text).toContain("[Common]\r\nLogin=1");
+      expect(text).toContain("[Other]\r\nA=b");
+    });
+
+    it("leaves common.ini alone when autoConfigureExperts is off", async () => {
+      await make({ autoConfigureExperts: false }).addAccount(add);
+      expect(fs.existsSync(path.join(terminalDir(add.login), "config", "common.ini"))).toBe(false);
     });
 
     it("never writes the password into the registry", async () => {
@@ -455,5 +480,18 @@ describe("encodeIni / loginOfAccountId", () => {
   it("strips the instance label", () => {
     expect(loginOfAccountId("123:XGrid")).toBe("123");
     expect(loginOfAccountId("123")).toBe("123");
+  });
+});
+
+describe("mergeCommonIniExperts", () => {
+  it("creates an [Experts] section from nothing", () => {
+    const out = mergeCommonIniExperts(undefined);
+    expect(out).toBe("[Experts]\r\nEnabled=1\r\nAllowLiveTrading=1\r\nWebRequest=1\r\nWebRequestUrl=127.0.0.1\r\n");
+  });
+
+  it("is idempotent and does not duplicate 127.0.0.1", () => {
+    const once = mergeCommonIniExperts("[Experts]\r\nWebRequestUrl=127.0.0.1\r\n");
+    expect(mergeCommonIniExperts(once)).toBe(once);
+    expect(once.match(/127\.0\.0\.1/g)).toHaveLength(1);
   });
 });
