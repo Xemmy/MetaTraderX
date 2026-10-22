@@ -111,7 +111,22 @@ interface LiveState {
   iniTimer?: NodeJS.Timeout;
   /** Set while the launch is the account's first one (ADD_ACCOUNT): a timeout then removes it again. */
   adding: boolean;
+  /** this.now() at launch, so a timeout only reports handshake events from its own wait. */
+  launchedAt?: number;
 }
+
+/**
+ * EA handshake outcomes the TCP layer reports before it knows which login a
+ * socket belongs to. A failed add reads back the ones from its own wait, so
+ * "no EA connected" can say how far the EA got.
+ */
+export type HandshakeEventKind = "unmatched_init" | "init_timeout" | "closed_before_init" | "rejected_ip";
+interface HandshakeEvent {
+  at: number;
+  kind: HandshakeEventKind;
+  accountId?: string;
+}
+const MAX_HANDSHAKE_EVENTS = 50;
 
 export type TerminalStatusListener = (status: ManagedTerminalPayload) => void;
 
@@ -252,6 +267,7 @@ export function loginOfAccountId(accountId: string): string {
 export class TerminalProvisioner {
   private readonly records = new Map<string, TerminalRecord>();
   private readonly live = new Map<string, LiveState>();
+  private readonly handshakeEvents: HandshakeEvent[] = [];
   /** Logins with an add/restart in flight, so two taps can't launch two terminals into one folder. */
   private readonly busy = new Set<string>();
   private readonly listeners: TerminalStatusListener[] = [];
@@ -467,7 +483,10 @@ export class TerminalProvisioner {
   /** tcpBridge INIT for `accountId`: a managed terminal's EA is up, so its login worked. */
   handleEaConnected(accountId: string): void {
     const login = loginOfAccountId(accountId);
-    if (!this.records.has(login)) return;
+    if (!this.records.has(login)) {
+      this.recordHandshake("unmatched_init", accountId);
+      return;
+    }
     const live = this.live.get(login);
     if (live?.loginTimer) clearTimeout(live.loginTimer);
     if (live) {
@@ -485,6 +504,43 @@ export class TerminalProvisioner {
     if (!this.records.has(login) || this.isConnected(login)) return;
     if (this.live.get(login)?.state !== "running") return;
     this.setState(login, "not_connected", "The EA lost its connection to the bridge.");
+  }
+
+  /** tcpBridge: an EA socket was dropped before (or instead of) a valid INIT. */
+  handleHandshakeDropped(kind: Exclude<HandshakeEventKind, "unmatched_init">): void {
+    this.recordHandshake(kind);
+  }
+
+  private recordHandshake(kind: HandshakeEventKind, accountId?: string): void {
+    this.handshakeEvents.push({ at: this.now(), kind, accountId });
+    if (this.handshakeEvents.length > MAX_HANDSHAKE_EVENTS) this.handshakeEvents.shift();
+  }
+
+  /**
+   * What the bridge itself saw of EA handshakes since `since`. Unmatched
+   * INITs can be another, unmanaged terminal reconnecting, so they are
+   * listed rather than blamed -- except account_id 0, which is always an EA
+   * that connected before its terminal had logged in.
+   */
+  private describeHandshakes(login: string, since: number): string {
+    const recent = this.handshakeEvents.filter((e) => e.at >= since);
+    const count = (kind: HandshakeEventKind) => recent.filter((e) => e.kind === kind).length;
+    const ids = [...new Set(recent.filter((e) => e.kind === "unmatched_init").map((e) => e.accountId ?? ""))];
+    const parts: string[] = [];
+    if (ids.some((id) => loginOfAccountId(id) === "0")) {
+      parts.push(`An EA registered with account 0 (it connected before the terminal had logged in to ${login}).`);
+    }
+    const others = ids.filter((id) => loginOfAccountId(id) !== "0");
+    if (others.length > 0) {
+      parts.push(`EAs that registered meanwhile: ${others.join(", ")} (none as ${login}).`);
+    }
+    const noInit = count("init_timeout") + count("closed_before_init");
+    if (noInit > 0) parts.push(`${noInit} EA socket(s) reached the bridge but never sent INIT.`);
+    if (count("rejected_ip") > 0) {
+      parts.push("The bridge rejected an EA connection from an address not in TCP_ALLOWED_IPS.");
+    }
+    if (parts.length === 0) parts.push("No EA socket reached the bridge during the wait.");
+    return parts.join(" ");
   }
 
   stop(): void {
@@ -564,6 +620,7 @@ export class TerminalProvisioner {
     }
 
     live.stage = "logging_in";
+    live.launchedAt = this.now();
     live.iniTimer = setTimeout(() => this.deleteIni(record.login), this.options.iniDeleteAfterMs);
     live.loginTimer = setTimeout(() => void this.handleLoginTimeout(record.login), this.options.loginTimeoutMs);
 
@@ -597,6 +654,7 @@ export class TerminalProvisioner {
     }
     const reason =
       `No EA connected for ${login} within ${seconds}s (${EA_FILE} was installed). ` +
+      `${this.describeHandshakes(login, live.launchedAt ?? 0)} ` +
       (diagnosis ??
         "Check the password and server, and the terminal's Experts tab log (Algo Trading and 127.0.0.1 are " +
           "pre-set in config/common.ini unless TERMINAL_AUTO_CONFIGURE_EXPERTS=false).");
@@ -609,7 +667,7 @@ export class TerminalProvisioner {
     // A first-time add that never connected: stop what we started and forget
     // the account, so the trader can simply add it again with corrected
     // details. The cloned folder is kept and reused by that retry.
-    logger.warn("New account never connected; removing it", { login });
+    logger.warn("New account never connected; removing it", { login, reason });
     try {
       await this.killManaged(login);
     } catch (err) {

@@ -81,6 +81,18 @@ export function diagnoseLogLines(journal: string[], experts: string[]): string |
   if (has(/SocketConnect .* failed/i)) {
     return "The EA loaded but could not reach vps_bridge: check TCP_PORT and the EA's bridge host/port.";
   }
+  // The Journal's own record of the EA, newest wins: MT5 re-initialises an
+  // expert when the account logs in, so a cancelled first init followed by a
+  // fresh load is normal and must not be reported as the failure.
+  const eaEvents = journal.filter((l) => /expert BridgeEA .*(loaded successfully|removed)|initializing of BridgeEA .*failed/i.test(l));
+  const lastEa = eaEvents.at(-1);
+  if (lastEa && /initializing of BridgeEA .*failed/i.test(lastEa)) {
+    return `BridgeEA failed to initialise (${lastEa.replace(/^.*?(initializing of)/i, "$1").trim()}): check the terminal's Experts tab.`;
+  }
+  if (lastEa && /loaded successfully/i.test(lastEa)) {
+    const loggedIn = has(/authorized on/i) ? "The terminal logged in and " : "";
+    return `${loggedIn}BridgeEA loaded on its chart but never completed its handshake with the bridge: check the terminal's Experts tab for BridgeEA lines.`;
+  }
   if (has(/symbol .*not found|unknown symbol|cannot (?:open|load) .*symbol/i)) {
     return "The chart symbol does not exist on this server (brokers like Exness use suffixes such as EURUSDm): retry with the exact symbol from Market Watch.";
   }
@@ -91,7 +103,9 @@ export function diagnoseLogLines(journal: string[], experts: string[]): string |
 }
 
 export function diagnoseTerminalLogs(cloneDir: string): string | undefined {
-  const journal = tailNewestLog(path.join(cloneDir, "logs"));
-  const experts = tailNewestLog(path.join(cloneDir, "MQL5", "Logs"));
+  // Generous tails: after login the Journal fills with sync lines, and the
+  // EA's own lines can sit well above the last few.
+  const journal = tailNewestLog(path.join(cloneDir, "logs"), 300);
+  const experts = tailNewestLog(path.join(cloneDir, "MQL5", "Logs"), 300);
   return diagnoseLogLines(journal, experts);
 }

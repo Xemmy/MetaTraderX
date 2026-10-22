@@ -216,6 +216,8 @@ export function wireRelay(
     terminalProvisioner?.handleEaConnected(accountId);
   });
 
+  tcpBridge.onHandshakeDropped((reason) => terminalProvisioner?.handleHandshakeDropped(reason));
+
   tcpBridge.onTerminalDisconnected((accountId) => {
     logger.info("Terminal unregistered", { accountId, activeTerminals: tcpBridge.listAccountIds().length });
     terminalProvisioner?.handleEaDisconnected(accountId);

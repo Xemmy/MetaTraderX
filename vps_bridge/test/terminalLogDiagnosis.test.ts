@@ -14,6 +14,27 @@ describe("diagnoseLogLines", () => {
     expect(diagnoseLogLines(["Network\t'1': authorized on Exness-MT5Trial16"], [])).toMatch(/never attached/);
   });
 
+  it("reports a loaded EA that never handshook, even after a cancelled first init", () => {
+    const journal = [
+      "Network\t'1': authorized on Exness-MT5Trial16",
+      "Experts\texpert BridgeEA (EURUSDm,M15) loaded successfully",
+      "Experts\tinitializing of BridgeEA (EURUSDm,M15) failed with code 0 (execution canceled)",
+      "Experts\texpert BridgeEA (EURUSDm,M15) removed",
+      "Experts\texpert BridgeEA (EURUSDm,M15) loaded successfully",
+    ];
+    const msg = diagnoseLogLines(journal, []);
+    expect(msg).toMatch(/logged in and BridgeEA loaded/);
+    expect(msg).not.toMatch(/never attached/);
+  });
+
+  it("reports a failed init when nothing loaded after it", () => {
+    const journal = [
+      "Experts\texpert BridgeEA (EURUSDm,M15) loaded successfully",
+      "Experts\tinitializing of BridgeEA (EURUSDm,M15) failed with code 1",
+    ];
+    expect(diagnoseLogLines(journal, [])).toMatch(/failed to initialise \(initializing of BridgeEA/);
+  });
+
   it("reports an EA socket failure", () => {
     expect(diagnoseLogLines([], ["BridgeEA: SocketConnect to 127.0.0.1:5555 failed, err=4014"])).toMatch(
       /could not reach vps_bridge/

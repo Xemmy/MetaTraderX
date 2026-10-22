@@ -9,6 +9,9 @@ const logger = createLogger("tcp");
 export type TcpMessageHandler = (accountId: string, message: unknown) => void;
 export type TerminalConnectedHandler = (accountId: string, broker: string) => void;
 export type TerminalDisconnectedHandler = (accountId: string) => void;
+/** An EA socket that ended without a valid INIT (terminalProvisioner reads these back on a failed add). */
+export type HandshakeDroppedReason = "init_timeout" | "closed_before_init" | "rejected_ip";
+export type HandshakeDroppedHandler = (reason: HandshakeDroppedReason) => void;
 
 const RECONNECT_BASE_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 15000;
@@ -55,6 +58,8 @@ interface TerminalConnection {
   missedHeartbeats: number;
   /** Cleared once INIT lands; fires and drops the socket if it never does. See INIT_HANDSHAKE_TIMEOUT_MS. */
   initTimer?: NodeJS.Timeout;
+  /** Set when the INIT timeout already reported this socket, so its "close" isn't reported again. */
+  handshakeDropped?: boolean;
 }
 
 /**
@@ -80,6 +85,7 @@ export class TcpBridgeServer {
   private messageHandler?: TcpMessageHandler;
   private connectedHandler?: TerminalConnectedHandler;
   private disconnectedHandler?: TerminalDisconnectedHandler;
+  private handshakeDroppedHandler?: HandshakeDroppedHandler;
   private reconnectDelay = RECONNECT_BASE_DELAY_MS;
   private reconnectTimer?: NodeJS.Timeout;
   private heartbeatTimer?: NodeJS.Timeout;
@@ -95,6 +101,10 @@ export class TcpBridgeServer {
 
   onTerminalDisconnected(handler: TerminalDisconnectedHandler): void {
     this.disconnectedHandler = handler;
+  }
+
+  onHandshakeDropped(handler: HandshakeDroppedHandler): void {
+    this.handshakeDroppedHandler = handler;
   }
 
   start(): void {
@@ -230,6 +240,7 @@ export class TcpBridgeServer {
         remoteAddress: socket.remoteAddress,
       });
       socket.destroy();
+      this.handshakeDroppedHandler?.("rejected_ip");
       return;
     }
 
@@ -246,7 +257,10 @@ export class TcpBridgeServer {
       logger.warn("Dropping EA socket that never completed the INIT handshake", {
         remoteAddress: socket.remoteAddress,
       });
+      // Counted here, not by the "close" that destroy() fires next.
+      conn.handshakeDropped = true;
       socket.destroy();
+      this.handshakeDroppedHandler?.("init_timeout");
     }, INIT_HANDSHAKE_TIMEOUT_MS);
 
     socket.on("data", (chunk) => this.handleData(conn, chunk));
@@ -265,6 +279,7 @@ export class TcpBridgeServer {
         logger.warn("EA terminal disconnected", { accountId: conn.accountId });
       } else {
         logger.warn("EA socket disconnected before INIT");
+        if (!conn.handshakeDropped) this.handshakeDroppedHandler?.("closed_before_init");
       }
     });
 

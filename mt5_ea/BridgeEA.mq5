@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.31"
+#property version   "4.32"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -2328,7 +2328,10 @@ bool ConnectBridge()
       return false;
    }
 
-   LogInfo(StringFormat("BridgeEA: connected to vps_bridge at %s:%d", InpBridgeHost, InpBridgePort));
+   // Printed at every log level, like SendInit's line: these two are what
+   // tells "never reached the bridge" from "reached it but never registered"
+   // when a bridge-launched terminal fails to show up in the app.
+   Print(StringFormat("BridgeEA: connected to vps_bridge at %s:%d", InpBridgeHost, InpBridgePort));
    return true;
 }
 
@@ -5155,7 +5158,11 @@ void SendInit()
       "{\"action\":\"INIT\",\"account_id\":\"%s\",\"broker\":\"%s\"}",
       JsonEscape(EaAccountId()),
       JsonEscape(TerminalInfoString(TERMINAL_COMPANY)));
-   SendLine(json);
+   if(SendLine(json))
+      Print(StringFormat("BridgeEA: INIT sent to vps_bridge as account_id %s", EaAccountId()));
+   else
+      LogError(StringFormat("BridgeEA: INIT to vps_bridge failed (account_id %s), err=%d - will retry on reconnect",
+                  EaAccountId(), GetLastError()));
 }
 
 void SendTickUpdate(string symbol, double bid, double ask, int spreadPoints)

@@ -379,6 +379,36 @@ describe("TerminalProvisioner", () => {
       expect(ops.launches).toHaveLength(2);
       p.stop();
     });
+
+    it("a failed add says no EA socket reached the bridge when none did", async () => {
+      vi.useFakeTimers();
+      const p = make();
+      await p.addAccount(add);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(statuses.at(-1)?.lastError).toMatch(/No EA socket reached the bridge/);
+      p.stop();
+    });
+
+    it("a failed add reports handshakes seen during its own wait only", async () => {
+      vi.useFakeTimers();
+      const p = make();
+      p.handleHandshakeDropped("init_timeout"); // before the launch: not this add's
+      await vi.advanceTimersByTimeAsync(1_000);
+      await p.addAccount(add);
+      p.handleEaConnected("0");
+      p.handleEaConnected("1515046807");
+      p.handleHandshakeDropped("closed_before_init");
+      p.handleHandshakeDropped("rejected_ip");
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      const reason = statuses.at(-1)?.lastError ?? "";
+      expect(reason).toMatch(/registered with account 0/);
+      expect(reason).toMatch(/EAs that registered meanwhile: 1515046807/);
+      expect(reason).toMatch(/1 EA socket\(s\) reached the bridge but never sent INIT/);
+      expect(reason).toMatch(/TCP_ALLOWED_IPS/);
+      expect(reason).not.toMatch(/No EA socket reached/);
+      p.stop();
+    });
   });
 
   describe("restart", () => {
