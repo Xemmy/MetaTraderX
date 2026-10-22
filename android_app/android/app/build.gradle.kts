@@ -43,12 +43,27 @@ android {
         versionName = flutter.versionName
     }
 
+    // A stable release key so each APK installs over the previous one. It
+    // comes from the environment (CI: GitHub Actions secrets) and is never
+    // committed. Without it the build falls back to the debug key, which on
+    // CI is a fresh random one per run, so those APKs can't update each other.
+    val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    val hasReleaseKey = !releaseKeystorePath.isNullOrEmpty() && file(releaseKeystorePath).exists()
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // No committed release key. This falls back to the debug signing
-            // config, so APKs are signed with whatever debug keystore the
-            // build machine has (CI: a fresh random one per run).
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (hasReleaseKey) "release" else "debug")
         }
     }
 }

@@ -571,11 +571,15 @@ constructor params.
 
 ## Release signing
 
-Release builds use Android's debug signing config; no key is committed. On
-GitHub Actions each run is a fresh VM with a fresh random debug keystore, so
-consecutive CI APKs have different signatures and Android will not install one
-over another: uninstall the app first (saved settings are lost). A stable
-signature needs a managed release key kept in CI secrets.
+Release builds are signed with a stable key supplied through the environment
+(`ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+`ANDROID_KEY_PASSWORD`); no key is committed. On GitHub Actions the workflow
+restores it from the repo secrets `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`, so
+each APK installs over the previous one and keeps saved settings. Keep a backup
+of the keystore: a new key means uninstalling first. Without the secrets (or
+locally) the build falls back to the debug key, which on CI is random per run
+and cannot update an installed app.
 
 ## Notes
 
