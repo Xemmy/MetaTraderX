@@ -60,6 +60,45 @@ class CombinedMoneyContext {
   String format(double price) => price.toStringAsFixed(symbolInfo?.digits ?? 2);
 }
 
+/// Tappable `−` / `+` chip at the start of the $ Max loss box.
+class _SignChip extends StatelessWidget {
+  const _SignChip({required this.negative, required this.onTap});
+
+  final bool negative;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = negative ? scheme.error : scheme.outline;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
+      child: Material(
+        color: color.withValues(alpha: 0.16),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: color.withValues(alpha: 0.55)),
+        ),
+        child: InkWell(
+          key: const ValueKey('sl-sign-chip'),
+          customBorder: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          onTap: onTap,
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Center(
+              child: Text(
+                negative ? '−' : '+',
+                style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Shared SL/TP editor bottom sheet for the single-ticket
 /// ([ModifySlTpPayload.ticket]) and whole-group ([ModifySlTpPayload.orderId])
 /// scopes. A [SegmentedButton] switches between [SlTpMode.price] (an
@@ -118,6 +157,23 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
   bool _applyToAll = false;
   String? _error;
 
+  /// Sign chip of the $ Max loss box. A max loss is a loss, so it defaults to
+  /// negative; a leading `-` typed in the box counts as negative too.
+  bool _slNegative = true;
+
+  bool get _slIsNegative => _slNegative || _slController.text.trim().startsWith('-');
+
+  void _toggleSlSign() => setState(() {
+    final text = _slController.text.trim();
+    if (text.startsWith('-')) {
+      _slController.text = text.substring(1);
+      _slNegative = false;
+    } else {
+      _slNegative = !_slNegative;
+    }
+    _error = null;
+  });
+
   @override
   void dispose() {
     _slController.dispose();
@@ -173,12 +229,15 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
             ],
             TextField(
               controller: _slController,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              onChanged: combined != null ? (_) => setState(() {}) : null,
+              keyboardType: TextInputType.numberWithOptions(decimal: true, signed: moneyMode),
+              onChanged: moneyMode || combined != null ? (_) => setState(() {}) : null,
               decoration: InputDecoration(
-                helperText: combined != null ? _preview(combined, _slController.text, isStop: true) : null,
+                prefixIcon: moneyMode ? _SignChip(negative: _slIsNegative, onTap: _toggleSlSign) : null,
+                helperText: combined != null && _slIsNegative
+                    ? _preview(combined, _slController.text, isStop: true)
+                    : null,
                 labelText: moneyMode
-                    ? r'Max loss ($, blank = unchanged)'
+                    ? r'Max loss ($, e.g. -100)'
                     : pipsMode
                     ? 'Stop loss (pips, blank = unchanged)'
                     : 'Stop loss (price, blank = unchanged)',
@@ -230,7 +289,7 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
   }
 
   String? _preview(CombinedMoneyContext combined, String text, {required bool isStop}) {
-    final money = double.tryParse(text.trim());
+    final money = double.tryParse(text.trim())?.abs();
     if (money == null || money <= 0) return null;
     final price = combined.previewPrice(money, isStop: isStop);
     if (price == null) return null;
@@ -252,7 +311,20 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
     double? sl;
     if (slText.isNotEmpty) {
       sl = double.tryParse(slText);
-      if (sl == null || sl <= 0) {
+      if (moneyMode) {
+        // Shown as a negative loss, sent as its positive magnitude (the wire
+        // schema requires slMoney > 0). A positive amount would mean locking
+        // in profit, which MODIFY_SL_TP's money mode can't express.
+        if (sl == null || sl == 0) {
+          setState(() => _error = 'Max loss must be a number like -100');
+          return;
+        }
+        if (!_slIsNegative) {
+          setState(() => _error = r"Max loss must be negative (a loss); locking in profit via $ isn't supported");
+          return;
+        }
+        sl = sl.abs();
+      } else if (sl == null || sl <= 0) {
         setState(() => _error = 'Stop loss $unit must be a positive number');
         return;
       }

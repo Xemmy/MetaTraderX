@@ -40,7 +40,7 @@ void main() {
     final result = await run(tester, () async {
       await tester.tap(find.text(r'$'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.widgetWithText(TextField, r'Max loss ($, blank = unchanged)'), '50');
+      await tester.enterText(find.widgetWithText(TextField, r'Max loss ($, e.g. -100)'), '50');
       await tester.enterText(find.widgetWithText(TextField, r'Target profit ($, blank = unchanged)'), '120');
       await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
@@ -50,6 +50,33 @@ void main() {
     expect(result.tpMoney, 120);
     expect(result.wireSl, isNull);
     expect(result.wireTp, isNull);
+  });
+
+  testWidgets('typed -100 max loss is sent as positive 100', (tester) async {
+    final result = await run(tester, () async {
+      await tester.tap(find.text(r'$'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, r'Max loss ($, e.g. -100)'), '-100');
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+    });
+    expect(result!.slMoney, 100);
+  });
+
+  testWidgets('flipping the sign chip to + rejects a max loss', (tester) async {
+    final result = await run(tester, () async {
+      await tester.tap(find.text(r'$'));
+      await tester.pumpAndSettle();
+      expect(find.text('−'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('sl-sign-chip')));
+      await tester.pump();
+      expect(find.text('+'), findsOneWidget);
+      await tester.enterText(find.widgetWithText(TextField, r'Max loss ($, e.g. -100)'), '100');
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('must be negative'), findsOneWidget);
+    });
+    expect(result, isNull);
   });
 
   testWidgets(r'$ mode is available even when pips fields are hidden', (tester) async {
@@ -119,7 +146,7 @@ void main() {
           await tester.tap(find.text(r'$'));
           await tester.pumpAndSettle();
           expect(find.textContaining('One price for the whole BUY side'), findsOneWidget);
-          await tester.enterText(find.widgetWithText(TextField, r'Max loss ($, blank = unchanged)'), '500');
+          await tester.enterText(find.widgetWithText(TextField, r'Max loss ($, e.g. -100)'), '500');
           await tester.pump();
           expect(find.text('≈ SL 30002.65 for all 32'), findsOneWidget);
         },
