@@ -125,6 +125,13 @@ describe("TerminalProvisioner", () => {
       expect(make().availability().available).toBe(false);
     });
 
+    it("is unavailable when no BridgeEA.ex5 exists anywhere", () => {
+      fs.rmSync(path.join(template, "MQL5", "Experts", "BridgeEA.ex5"));
+      const p = make({ eaDir: path.join(root, "ea") });
+      expect(p.availability().available).toBe(false);
+      expect(p.availability().reason).toContain("BridgeEA.ex5");
+    });
+
     it("refuses ADD_ACCOUNT with PROVISIONING_UNAVAILABLE", async () => {
       await expect(make({ platform: "linux" }).addAccount(add)).rejects.toMatchObject({
         code: "PROVISIONING_UNAVAILABLE",
@@ -150,6 +157,20 @@ describe("TerminalProvisioner", () => {
       expect(launch.iniAtLaunch).toContain("Expert=BridgeEA\r\nExpertParameters=Standard_Account.set");
       expect(launch.iniAtLaunch).toContain("Symbol=EURUSD\r\nPeriod=M15");
       expect(statuses.at(-1)).toMatchObject({ login: add.login, state: "starting" });
+    });
+
+    it("installs the freshly built EA into the clone, and refreshes it on restart", async () => {
+      const eaDir = path.join(root, "ea");
+      fs.mkdirSync(eaDir);
+      fs.writeFileSync(path.join(eaDir, "BridgeEA.ex5"), "new-ea");
+      const p = make({ eaDir });
+      const installed = path.join(terminalDir(add.login), "MQL5", "Experts", "BridgeEA.ex5");
+      await p.addAccount(add);
+      expect(fs.readFileSync(installed, "utf8")).toBe("new-ea");
+
+      fs.writeFileSync(path.join(eaDir, "BridgeEA.ex5"), "newer-ea");
+      await p.restart(add.login);
+      expect(fs.readFileSync(installed, "utf8")).toBe("newer-ea");
     });
 
     it("never writes the password into the registry", async () => {

@@ -99,7 +99,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.21.0";
+export const BRIDGE_VERSION = "1.22.0";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
@@ -322,6 +322,10 @@ export const config = {
     // mt5_ea/configs/*.set, copied into each clone's MQL5\Presets on every
     // launch so a redeployed preset takes effect on the next restart.
     presetsDir: path.resolve(process.env.TERMINAL_PRESETS_DIR ?? "../mt5_ea/configs"),
+    // Folder with the freshly compiled BridgeEA.ex5, copied into each clone's
+    // MQL5\Experts on every launch so new accounts (and restarts) always run
+    // the current EA. Falls back to the template's own copy if absent.
+    eaDir: path.resolve(process.env.TERMINAL_EA_DIR ?? "../mt5_ea"),
     // Login/server/preset per managed account -- never the password.
     registryPath: path.resolve(process.env.TERMINAL_REGISTRY_PATH ?? "./data/terminals.json"),
     // Each MT5 terminal holds a few hundred MB of RAM; this stops a runaway

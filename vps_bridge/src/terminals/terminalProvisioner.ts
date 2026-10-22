@@ -66,6 +66,8 @@ export interface TerminalProvisionerOptions {
   templateDir?: string;
   rootDir: string;
   presetsDir: string;
+  /** Folder holding the freshly compiled BridgeEA.ex5 (mt5_ea/); copied into each clone on every launch. */
+  eaDir?: string;
   registryPath: string;
   maxTerminals: number;
   /** TESTING ONLY, see TerminalRecord.password. Off unless the operator opts in. */
@@ -107,6 +109,7 @@ interface LiveState {
 export type TerminalStatusListener = (status: ManagedTerminalPayload) => void;
 
 const TERMINAL_EXE = "terminal64.exe";
+const EA_FILE = "BridgeEA.ex5";
 const STARTUP_INI = "mtx-startup.ini";
 const DEFAULT_CHART_SYMBOL = "EURUSD";
 const DEFAULT_CHART_PERIOD = "M15";
@@ -185,6 +188,14 @@ export class TerminalProvisioner {
     }
     if (!fs.existsSync(path.join(template, TERMINAL_EXE))) {
       return { available: false, reason: `No ${TERMINAL_EXE} in TERMINAL_TEMPLATE_DIR (${template}).` };
+    }
+    if (!this.findEaSource()) {
+      return {
+        available: false,
+        reason:
+          `No ${EA_FILE} found in TERMINAL_EA_DIR or ${path.join(template, "MQL5", "Experts")}. ` +
+          "Compile it first (mt5_ea/scripts/compile-ea.ps1).",
+      };
     }
     return { available: true };
   }
@@ -398,12 +409,29 @@ export class TerminalProvisioner {
     if (!available) throw new ProvisioningError("PROVISIONING_UNAVAILABLE", reason ?? "Provisioning is unavailable.");
   }
 
+  /** The compiled EA to install: the freshly built one if present, else whatever the template already carries. */
+  private findEaSource(): string | undefined {
+    const candidates = [
+      this.options.eaDir ? path.join(this.options.eaDir, EA_FILE) : undefined,
+      this.options.templateDir ? path.join(this.options.templateDir, "MQL5", "Experts", EA_FILE) : undefined,
+    ];
+    return candidates.find((c): c is string => !!c && fs.existsSync(c));
+  }
+
   private async launch(record: TerminalRecord, password: string | undefined, adding: boolean): Promise<void> {
     const dir = this.dirFor(record.login);
     const presetFile = path.join(this.options.presetsDir, `${record.preset}.set`);
     if (!fs.existsSync(presetFile)) {
       throw new ProvisioningError("PROVISIONING_FAILED", `Preset ${record.preset}.set not found in ${this.options.presetsDir}.`);
     }
+    const eaSource = this.findEaSource();
+    if (!eaSource) {
+      throw new ProvisioningError("PROVISIONING_FAILED", `${EA_FILE} not found; compile the EA (mt5_ea/scripts/compile-ea.ps1).`);
+    }
+    const expertsTarget = path.join(dir, "MQL5", "Experts");
+    fs.mkdirSync(expertsTarget, { recursive: true });
+    fs.copyFileSync(eaSource, path.join(expertsTarget, EA_FILE));
+
     const presetsTarget = path.join(dir, "MQL5", "Presets");
     fs.mkdirSync(presetsTarget, { recursive: true });
     fs.copyFileSync(presetFile, path.join(presetsTarget, `${record.preset}.set`));
@@ -460,7 +488,7 @@ export class TerminalProvisioner {
     this.deleteIni(login);
     const seconds = Math.round(this.options.loginTimeoutMs / 1000);
     const reason =
-      `No EA connected for ${login} within ${seconds}s. Check the password and server, ` +
+      `No EA connected for ${login} within ${seconds}s (${EA_FILE} was installed). Check the password and server, ` +
       "and that the template terminal has Algo Trading allowed and 127.0.0.1 allow-listed.";
 
     if (!live.adding) {
