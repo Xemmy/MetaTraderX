@@ -212,6 +212,71 @@ describe("TerminalProvisioner", () => {
       expect(JSON.stringify(p.list())).not.toContain(add.password);
     });
 
+    it("leaves run-time data (price history, logs, tester) out of the clone", async () => {
+      for (const dir of ["Bases/MetaQuotes-Demo/history/EURUSD", "logs", "tester/cache", "MQL5/Logs", "config"]) {
+        fs.mkdirSync(path.join(template, dir), { recursive: true });
+        fs.writeFileSync(path.join(template, dir, "data.bin"), "x");
+      }
+      await make().addAccount(add);
+      const clone = terminalDir(add.login);
+      expect(fs.existsSync(path.join(clone, "Bases"))).toBe(false);
+      expect(fs.existsSync(path.join(clone, "logs"))).toBe(false);
+      expect(fs.existsSync(path.join(clone, "tester"))).toBe(false);
+      expect(fs.existsSync(path.join(clone, "MQL5", "Logs"))).toBe(false);
+      expect(fs.existsSync(path.join(clone, "config", "data.bin"))).toBe(true);
+      expect(fs.existsSync(path.join(clone, "MQL5", "Experts", "BridgeEA.ex5"))).toBe(true);
+    });
+
+    it("reports each step to the app, in order, and drops the step once it is running", async () => {
+      const p = make();
+      await p.addAccount(add);
+      const stages = statuses.map((s) => s.stage).filter((stage, i, all) => stage !== all[i - 1]);
+      expect(stages).toEqual(["cloning", "configuring", "launching", "logging_in"]);
+      expect(statuses.every((s) => s.state === "starting")).toBe(true);
+      expect(statuses.find((s) => s.stage === "cloning")?.progress).toBe(0);
+      expect(statuses.filter((s) => s.stage === "cloning").at(-1)?.progress).toBe(100);
+      expect(statuses.filter((s) => s.stage !== "cloning").every((s) => s.progress === undefined)).toBe(true);
+
+      connected = [add.login];
+      p.handleEaConnected(add.login);
+      expect(statuses.at(-1)).toMatchObject({ state: "running" });
+      expect(statuses.at(-1)?.stage).toBeUndefined();
+    });
+
+    it("a locked template file fails the add cleanly, leaves no half-clone, and the retry re-clones", async () => {
+      const realCopy = fs.promises.copyFile.bind(fs.promises);
+      const spy = vi.spyOn(fs.promises, "copyFile").mockImplementation(async (src, dest, mode) => {
+        if (String(src).endsWith("BridgeEA.ex5")) {
+          throw Object.assign(new Error("EBUSY: resource busy or locked, copyfile"), { code: "EBUSY" });
+        }
+        return realCopy(src, dest, mode);
+      });
+      const p = make();
+      await expect(p.addAccount(add)).rejects.toMatchObject({ code: "PROVISIONING_FAILED", message: expect.stringMatching(/locked/) });
+      expect(fs.existsSync(terminalDir(add.login))).toBe(false);
+      expect(fs.existsSync(`${terminalDir(add.login)}.partial`)).toBe(false);
+      expect(p.list().terminals).toHaveLength(0);
+      expect(statuses.at(-1)).toMatchObject({ login: add.login, state: "failed" });
+      expect(statuses.at(-1)?.lastError).toMatch(/locked/);
+      expect(ops.launches).toHaveLength(0);
+
+      spy.mockRestore();
+      await p.addAccount(add);
+      expect(fs.existsSync(path.join(terminalDir(add.login), "MQL5", "Experts", "BridgeEA.ex5"))).toBe(true);
+      expect(ops.launches).toHaveLength(1);
+    });
+
+    it("clears the leftovers of an earlier failed clone before copying again", async () => {
+      fs.mkdirSync(terminalDir(add.login), { recursive: true });
+      fs.writeFileSync(path.join(terminalDir(add.login), "junk.txt"), "x");
+      fs.mkdirSync(`${terminalDir(add.login)}.partial`, { recursive: true });
+      fs.writeFileSync(path.join(`${terminalDir(add.login)}.partial`, "junk.txt"), "x");
+      await make().addAccount(add);
+      expect(fs.existsSync(path.join(terminalDir(add.login), "junk.txt"))).toBe(false);
+      expect(fs.existsSync(`${terminalDir(add.login)}.partial`)).toBe(false);
+      expect(fs.existsSync(path.join(terminalDir(add.login), "terminal64.exe"))).toBe(true);
+    });
+
     it("refuses an account that is already managed", async () => {
       const p = make();
       await p.addAccount(add);

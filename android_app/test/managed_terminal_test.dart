@@ -96,6 +96,25 @@ void main() {
       expect(t.state, ManagedTerminalState.notConnected);
     });
 
+    test('parses the starting step and clone progress', () {
+      final t = ManagedTerminal.fromJson({..._terminalJson, 'state': 'starting', 'stage': 'cloning', 'progress': 50});
+      expect(t.stage, ManagedTerminalStage.cloning);
+      expect(t.progress, 50);
+      // Step 1 of 4, half-way through the copy.
+      expect(t.startProgress, closeTo(0.125, 1e-9));
+      expect(ManagedTerminal.fromJson({..._terminalJson, 'state': 'starting', 'stage': 'logging_in'}).stage,
+          ManagedTerminalStage.loggingIn);
+    });
+
+    test('an unknown step reads as none, and a running terminal has no start progress', () {
+      final unknown = ManagedTerminal.fromJson({..._terminalJson, 'state': 'starting', 'stage': 'teleporting'});
+      expect(unknown.stage, isNull);
+      expect(unknown.startProgress, isNull);
+      final running = ManagedTerminal.fromJson({..._terminalJson, 'stage': 'cloning', 'progress': 10});
+      expect(running.startProgress, isNull);
+      expect(ManagedTerminal.fromJson({..._terminalJson, 'state': 'starting', 'stage': 'cloning', 'progress': 400}).progress, 100);
+    });
+
     test('tolerates a reply with no terminals key', () {
       final list = ManagedTerminals.fromJson({'available': false, 'reason': 'not windows'});
       expect(list.available, isFalse);
@@ -257,6 +276,36 @@ void main() {
       await tester.pump();
       expect(find.byKey(const ValueKey('add-account-button')), findsOneWidget);
       expect(find.byKey(const ValueKey('managed-terminal-25049779')), findsOneWidget);
+      expect(find.textContaining('Running'), findsOneWidget);
+    });
+
+    testWidgets('a starting terminal shows its step and progress, which go away once running', (tester) async {
+      await pump(tester);
+      service.emitMessage(_list({'available': true, 'maxTerminals': 10, 'terminals': []}));
+      service.emitMessage(BridgeBroadcastMessage(
+        type: MessageType.terminalStatus,
+        payload: {..._terminalJson, 'state': 'starting', 'stage': 'cloning', 'progress': 40},
+        timestamp: 2,
+      ));
+      await tester.pump();
+      expect(find.text('Copying terminal… 40% · Step 1 of 4'), findsOneWidget);
+      expect(find.byKey(const ValueKey('managed-terminal-progress-25049779')), findsOneWidget);
+
+      service.emitMessage(BridgeBroadcastMessage(
+        type: MessageType.terminalStatus,
+        payload: {..._terminalJson, 'state': 'starting', 'stage': 'logging_in'},
+        timestamp: 3,
+      ));
+      await tester.pump();
+      expect(find.text('Logging in… · Step 4 of 4'), findsOneWidget);
+
+      service.emitMessage(BridgeBroadcastMessage(
+        type: MessageType.terminalStatus,
+        payload: _terminalJson,
+        timestamp: 4,
+      ));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('managed-terminal-progress-25049779')), findsNothing);
       expect(find.textContaining('Running'), findsOneWidget);
     });
 

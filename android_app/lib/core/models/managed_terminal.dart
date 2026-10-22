@@ -36,6 +36,36 @@ enum ManagedTerminalState {
       };
 }
 
+/// Which step a "starting" terminal is on (vps_bridge's `ManagedTerminalStage`),
+/// in the order the bridge goes through them. A value from a newer bridge
+/// reads as null on [ManagedTerminal.stage], i.e. a plain "Starting".
+enum ManagedTerminalStage {
+  cloning,
+  configuring,
+  launching,
+  loggingIn;
+
+  static ManagedTerminalStage? fromWire(String? value) => switch (value) {
+        'cloning' => ManagedTerminalStage.cloning,
+        'configuring' => ManagedTerminalStage.configuring,
+        'launching' => ManagedTerminalStage.launching,
+        'logging_in' => ManagedTerminalStage.loggingIn,
+        _ => null,
+      };
+
+  String get label => switch (this) {
+        ManagedTerminalStage.cloning => 'Copying terminal…',
+        ManagedTerminalStage.configuring => 'Applying preset…',
+        ManagedTerminalStage.launching => 'Launching MetaTrader 5…',
+        ManagedTerminalStage.loggingIn => 'Logging in…',
+      };
+
+  /// 1-based position, for "Step 2 of 4".
+  int get step => index + 1;
+
+  static const int total = 4;
+}
+
 /// One bridge-managed terminal (vps_bridge's `ManagedTerminalPayload`). The
 /// bridge never sends the password back, so there is none here.
 class ManagedTerminal {
@@ -46,6 +76,8 @@ class ManagedTerminal {
     required this.state,
     required this.addedAt,
     this.lastError,
+    this.stage,
+    this.progress,
   });
 
   factory ManagedTerminal.fromJson(Map<String, dynamic> json) {
@@ -56,6 +88,8 @@ class ManagedTerminal {
       state: ManagedTerminalState.fromWire(json['state'] as String?),
       addedAt: DateTime.fromMillisecondsSinceEpoch((json['addedAt'] as num?)?.toInt() ?? 0, isUtc: true),
       lastError: json['lastError'] as String?,
+      stage: ManagedTerminalStage.fromWire(json['stage'] as String?),
+      progress: (json['progress'] as num?)?.clamp(0, 100).toInt(),
     );
   }
 
@@ -67,6 +101,22 @@ class ManagedTerminal {
 
   /// Why it isn't running, when the bridge knows. Null while healthy.
   final String? lastError;
+
+  /// The step a [ManagedTerminalState.starting] terminal is on; null otherwise
+  /// (or for a step this app doesn't know).
+  final ManagedTerminalStage? stage;
+
+  /// 0-100 while [stage] is [ManagedTerminalStage.cloning]; null for the other steps.
+  final int? progress;
+
+  /// 0.0-1.0 across all steps while starting with a known [stage]; null when
+  /// there is nothing to show (the row then falls back to a spinner).
+  double? get startProgress {
+    final current = stage;
+    if (state != ManagedTerminalState.starting || current == null) return null;
+    final within = current == ManagedTerminalStage.cloning ? (progress ?? 0) / 100 : 0.5;
+    return ((current.index + within) / ManagedTerminalStage.total).clamp(0.0, 1.0);
+  }
 }
 
 /// The bridge's MANAGED_TERMINALS reply.

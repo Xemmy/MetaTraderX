@@ -56,6 +56,17 @@ class _ManagedTerminalRow extends ConsumerWidget {
 
   final ManagedTerminal terminal;
 
+  /// "Copying terminal… 42% · Step 1 of 4" while starting on a known step,
+  /// otherwise the plain state.
+  String get _subtitle {
+    final stage = terminal.stage;
+    if (terminal.state != ManagedTerminalState.starting || stage == null) {
+      return 'VPS terminal · ${terminal.state.label}';
+    }
+    final percent = stage == ManagedTerminalStage.cloning && terminal.progress != null ? ' ${terminal.progress}%' : '';
+    return '${stage.label}$percent · Step ${stage.step} of ${ManagedTerminalStage.total}';
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
@@ -80,9 +91,18 @@ class _ManagedTerminalRow extends ConsumerWidget {
               children: [
                 Text('${terminal.login} · ${terminal.server}', style: context.text.labelLarge),
                 Text(
-                  terminal.lastError ?? 'VPS terminal · ${terminal.state.label}',
+                  terminal.lastError ?? _subtitle,
                   style: context.text.labelSmall?.copyWith(color: terminal.lastError == null ? null : tokens.negative),
                 ),
+                if (terminal.startProgress != null) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  LinearProgressIndicator(
+                    key: ValueKey('managed-terminal-progress-${terminal.login}'),
+                    value: terminal.startProgress,
+                    minHeight: 4,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ],
               ],
             ),
           ),

@@ -2778,6 +2778,16 @@ export interface ListManagedTerminalsPayload {}
 export type ManagedTerminalState = "starting" | "running" | "not_connected" | "stopped" | "failed";
 
 /**
+ * Which step a "starting" terminal is on, in order:
+ *   - "cloning": copying the template install into the account's folder
+ *     (the only slow step, so it alone carries `progress`).
+ *   - "configuring": installing the EA + preset and writing the startup ini.
+ *   - "launching": starting terminal64.exe.
+ *   - "logging_in": the process is up; waiting for its EA to connect (INIT).
+ */
+export type ManagedTerminalStage = "cloning" | "configuring" | "launching" | "logging_in";
+
+/**
  * One bridge-managed terminal. Never carries the password. Bridge-built,
  * bridge->app only (not part of MessageType/payloadValidators): the whole
  * payload of a TERMINAL_STATUS push, and one entry of MANAGED_TERMINALS.
@@ -2790,6 +2800,10 @@ export interface ManagedTerminalPayload {
   addedAt: number;
   /** Operator-readable reason for "failed"/"not_connected"/"stopped"; absent while healthy. */
   lastError?: string;
+  /** Only while `state` is "starting"; absent otherwise. Apps must tolerate values they don't know. */
+  stage?: ManagedTerminalStage;
+  /** 0-100 within "cloning"; absent for the other stages. */
+  progress?: number;
 }
 
 /**

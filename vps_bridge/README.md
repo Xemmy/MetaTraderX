@@ -198,7 +198,14 @@ the same mechanism as `mt5_ea/scripts/run-headless.ps1`, moved into the bridge.
 **What happens on `ADD_ACCOUNT`** (login, server, password, preset, optional chart symbol/period):
 
 - The template is copied to `TERMINALS_ROOT_DIR\<login>\` and the preset from
-  `mt5_ea/configs/` into its `MQL5\Presets\`.
+  `mt5_ea/configs/` into its `MQL5\Presets\`. The copy is built in `<login>.partial` and renamed
+  into place only when complete, so a failed copy leaves no half-clone behind. Run-time data
+  (`Bases\`, `logs\`, `tester\`, `MQL5\Logs\`) is not copied: MT5 re-syncs history from the broker
+  on login, and the template terminal keeps those files locked while it is open. Keep the template
+  terminal closed anyway; a locked file elsewhere fails the add with a message saying so.
+- Every step is pushed to the app as a `TERMINAL_STATUS` with `state: "starting"` plus a `stage`
+  (`cloning` with `progress` 0-100, then `configuring`, `launching`, `logging_in`), which the app
+  shows as "Step n of 4". `stage`/`progress` are absent once the terminal is `running` or `failed`.
 - The bridge writes a `/config:` startup ini (`[Common]` login/password/server, `[StartUp]`
   BridgeEA + preset + chart), then launches `terminal64.exe /portable`. It ACKs once launched.
 - When that terminal's EA sends its TCP `INIT` for the login, the account is `running` (pushed as

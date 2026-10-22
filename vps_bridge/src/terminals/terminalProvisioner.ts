@@ -6,6 +6,7 @@ import { createLogger } from "../logger";
 import type {
   AddAccountPayload,
   ManagedTerminalPayload,
+  ManagedTerminalStage,
   ManagedTerminalState,
   ManagedTerminalsPayload,
 } from "../schemas/types";
@@ -102,6 +103,9 @@ interface TerminalRecord {
 interface LiveState {
   state: ManagedTerminalState;
   lastError?: string;
+  /** Only meaningful while state is "starting". */
+  stage?: ManagedTerminalStage;
+  progress?: number;
   loginTimer?: NodeJS.Timeout;
   iniTimer?: NodeJS.Timeout;
   /** Set while the launch is the account's first one (ADD_ACCOUNT): a timeout then removes it again. */
@@ -118,6 +122,33 @@ const DEFAULT_CHART_PERIOD = "M15";
 /** How long a restart waits for the old process to go away before launching the new one. */
 const KILL_WAIT_MS = 10_000;
 const KILL_POLL_MS = 500;
+/**
+ * Template folders (relative to the template root, lower-case, "/" separated)
+ * left out of a clone. They are run-time data MT5 rebuilds on its own -- the
+ * broker's price history is re-synced at login -- and the template terminal
+ * keeps them locked while it is open, which is what made Windows refuse the
+ * copy with EBUSY.
+ */
+const CLONE_EXCLUDED_DIRS = new Set(["bases", "logs", "tester", "mql5/logs"]);
+/** Suffix of the folder a clone is built in; renamed into place only once complete. */
+const PARTIAL_SUFFIX = ".partial";
+/** Minimum gap between two clone-progress pushes to the app. */
+const PROGRESS_EMIT_INTERVAL_MS = 250;
+
+/** Every file under `root` that belongs in a clone, as paths relative to `root`. */
+function collectCloneFiles(root: string, relative = ""): string[] {
+  const files: string[] = [];
+  for (const entry of fs.readdirSync(path.join(root, relative), { withFileTypes: true })) {
+    const rel = relative ? `${relative}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      if (CLONE_EXCLUDED_DIRS.has(rel.toLowerCase())) continue;
+      files.push(...collectCloneFiles(root, rel));
+    } else if (entry.isFile()) {
+      files.push(rel);
+    }
+  }
+  return files;
+}
 
 /**
  * Renders the `/config:` startup ini, the same keys run-headless.ps1 writes.
@@ -371,7 +402,8 @@ export class TerminalProvisioner {
 
     this.busy.add(login);
     try {
-      await this.ensureClone(login);
+      this.reportStage(record, "cloning", 0, true);
+      await this.ensureClone(login, (percent) => this.reportStage(record, "cloning", percent, true));
       // A leftover process from an earlier failed attempt would hold the
       // folder; launching a second copy into it is undefined behaviour.
       await this.killManaged(login);
@@ -382,13 +414,18 @@ export class TerminalProvisioner {
       await this.launch(record, request.password, true);
       logger.info("Managed terminal launched for new account", { login, server: record.server, preset: record.preset });
     } catch (err) {
+      const failure =
+        err instanceof ProvisioningError ? err : new ProvisioningError("PROVISIONING_FAILED", (err as Error).message);
       // Nothing was launched, so there is nothing to track: forget it again.
+      this.live.delete(login);
       if (this.records.get(login) === record) {
         this.records.delete(login);
-        this.live.delete(login);
         this.saveRegistry();
       }
-      throw err instanceof ProvisioningError ? err : new ProvisioningError("PROVISIONING_FAILED", (err as Error).message);
+      // The app has been showing this add's progress; close the row out as
+      // failed instead of leaving it on its last step.
+      this.emitPayload({ ...this.describe(record), state: "failed", lastError: failure.message });
+      throw failure;
     } finally {
       this.busy.delete(login);
     }
@@ -480,6 +517,7 @@ export class TerminalProvisioner {
     if (!eaSource) {
       throw new ProvisioningError("PROVISIONING_FAILED", `${EA_FILE} not found; compile the EA (mt5_ea/scripts/compile-ea.ps1).`);
     }
+    this.reportStage(record, "configuring", undefined, adding);
     const expertsTarget = path.join(dir, "MQL5", "Experts");
     fs.mkdirSync(expertsTarget, { recursive: true });
     fs.copyFileSync(eaSource, path.join(expertsTarget, EA_FILE));
@@ -510,8 +548,9 @@ export class TerminalProvisioner {
     const previous = this.live.get(record.login);
     if (previous?.loginTimer) clearTimeout(previous.loginTimer);
     if (previous?.iniTimer) clearTimeout(previous.iniTimer);
-    const live: LiveState = { state: "starting", adding };
+    const live: LiveState = { state: "starting", adding, stage: "launching" };
     this.live.set(record.login, live);
+    this.emitPayload(this.describe(record));
 
     let child: LaunchedTerminal;
     try {
@@ -523,6 +562,7 @@ export class TerminalProvisioner {
       throw new ProvisioningError("PROVISIONING_FAILED", `Could not start MetaTrader 5: ${(err as Error).message}`);
     }
 
+    live.stage = "logging_in";
     live.iniTimer = setTimeout(() => this.deleteIni(record.login), this.options.iniDeleteAfterMs);
     live.loginTimer = setTimeout(() => void this.handleLoginTimeout(record.login), this.options.loginTimeoutMs);
 
@@ -580,16 +620,63 @@ export class TerminalProvisioner {
     if (record) this.emitPayload({ ...this.describe(record), state: "failed", lastError: reason });
   }
 
-  /** Copies the template into this login's folder the first time; later adds of the same login reuse it. */
-  private async ensureClone(login: string): Promise<void> {
+  /**
+   * Copies the template into this login's folder the first time; later adds of
+   * the same login reuse it.
+   *
+   * The copy is built in `<login>.partial` and renamed into place only when
+   * every file made it, so a failure (a locked file, a full disk) can never
+   * leave a half-copied folder that already contains terminal64.exe and would
+   * be mistaken for a finished clone on the retry.
+   */
+  private async ensureClone(login: string, onProgress: (percent: number) => void): Promise<void> {
     const dir = this.dirFor(login);
     if (!fs.existsSync(path.join(dir, TERMINAL_EXE))) {
+      const template = this.options.templateDir!;
+      const partial = `${dir}${PARTIAL_SUFFIX}`;
       fs.mkdirSync(this.options.rootDir, { recursive: true });
-      await fs.promises.cp(this.options.templateDir!, dir, { recursive: true, force: false, errorOnExist: false });
+      // Leftovers of an earlier failed attempt (no terminal64.exe, so never a usable clone).
+      fs.rmSync(partial, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true });
+      try {
+        const files = collectCloneFiles(template);
+        let lastEmit = 0;
+        for (const [index, rel] of files.entries()) {
+          const target = path.join(partial, rel);
+          await fs.promises.mkdir(path.dirname(target), { recursive: true });
+          await fs.promises.copyFile(path.join(template, rel), target);
+          const now = this.now();
+          if (now - lastEmit >= PROGRESS_EMIT_INTERVAL_MS) {
+            lastEmit = now;
+            onProgress(Math.floor(((index + 1) / files.length) * 100));
+          }
+        }
+        fs.renameSync(partial, dir);
+        onProgress(100);
+      } catch (err) {
+        fs.rmSync(partial, { recursive: true, force: true });
+        const code = (err as NodeJS.ErrnoException).code;
+        const hint =
+          code === "EBUSY" || code === "EPERM"
+            ? " -- a file in the template is locked; close MetaTrader 5 in TERMINAL_TEMPLATE_DIR (and any antivirus scan of it) and retry."
+            : "";
+        throw new ProvisioningError("PROVISIONING_FAILED", `Cloning the template failed: ${(err as Error).message}${hint}`);
+      }
     }
     if (!fs.existsSync(path.join(dir, TERMINAL_EXE))) {
       throw new ProvisioningError("PROVISIONING_FAILED", `Cloning the template into ${dir} produced no ${TERMINAL_EXE}.`);
     }
+  }
+
+  /** Marks `record` as "starting" on `stage` and pushes it to the app. Works before the record is registered (a clone in progress). */
+  private reportStage(record: TerminalRecord, stage: ManagedTerminalStage, progress: number | undefined, adding: boolean): void {
+    const live = this.live.get(record.login) ?? { state: "starting" as const, adding };
+    live.state = "starting";
+    live.lastError = undefined;
+    live.stage = stage;
+    live.progress = progress;
+    this.live.set(record.login, live);
+    this.emitPayload(this.describe(record));
   }
 
   /** Stops every process running this login's clone, and waits for them to go. */
@@ -634,6 +721,8 @@ export class TerminalProvisioner {
     const live = this.live.get(login) ?? { state, adding: false };
     live.state = state;
     live.lastError = lastError;
+    live.stage = undefined;
+    live.progress = undefined;
     this.live.set(login, live);
     this.emit(login);
   }
@@ -657,6 +746,7 @@ export class TerminalProvisioner {
       state,
       addedAt: record.addedAt,
       lastError: live?.lastError,
+      ...(state === "starting" && live?.stage ? { stage: live.stage, progress: live.progress } : {}),
     };
   }
 
