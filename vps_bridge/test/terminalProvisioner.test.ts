@@ -481,6 +481,44 @@ describe("TerminalProvisioner", () => {
     });
   });
 
+  describe("server list refresh", () => {
+    const templateServers = () => path.join(template, "config", "servers.dat");
+    const cloneServers = () => path.join(terminalDir(add.login), "config", "servers.dat");
+    const writeAt = (file: string, content: string, secondsAgo: number) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content);
+      const t = new Date(Date.now() - secondsAgo * 1000);
+      fs.utimesSync(file, t, t);
+    };
+
+    it("copies a template server list that is newer than the clone's into it on the next launch", async () => {
+      writeAt(templateServers(), "old-list", 600);
+      const p = make();
+      await p.addAccount(add);
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe("old-list");
+
+      // The trader adds the broker's server to the template afterwards.
+      writeAt(templateServers(), "list-with-exness", 0);
+      p.handleEaConnected(add.login);
+      await p.restart(add.login);
+
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe("list-with-exness");
+      p.stop();
+    });
+
+    it("keeps a clone's server list that is newer than the template's", async () => {
+      writeAt(templateServers(), "template-list", 600);
+      const p = make();
+      await p.addAccount(add);
+      writeAt(cloneServers(), "added-inside-the-clone", 0);
+      p.handleEaConnected(add.login);
+      await p.restart(add.login);
+
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe("added-inside-the-clone");
+      p.stop();
+    });
+  });
+
   describe("restart", () => {
     it("refuses a terminal the bridge didn't start", async () => {
       await expect(make().restart("123")).rejects.toMatchObject({ code: "TERMINAL_NOT_MANAGED" });

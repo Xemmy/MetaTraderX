@@ -135,6 +135,8 @@ export type TerminalStatusListener = (status: ManagedTerminalPayload) => void;
 const TERMINAL_EXE = "terminal64.exe";
 const EA_FILE = "BridgeEA.ex5";
 const STARTUP_INI = "mtx-startup.ini";
+/** MT5's broker server list (config/servers.dat): login needs the server's name in it. */
+const SERVERS_DAT = "servers.dat";
 const DEFAULT_CHART_SYMBOL = "EURUSD";
 const DEFAULT_CHART_PERIOD = "M15";
 /** How long a restart waits for the old process to go away before launching the new one. */
@@ -570,6 +572,33 @@ export class TerminalProvisioner {
     if (!available) throw new ProvisioningError("PROVISIONING_UNAVAILABLE", reason ?? "Provisioning is unavailable.");
   }
 
+  /**
+   * The clone is copied from the template once and reused by every retry, so
+   * a broker server added to the template afterwards (File > Open an
+   * Account) would never reach it. Copy the template's server list over when
+   * it is newer; an older one is left alone so a server the trader added
+   * inside the clone itself survives. Best effort: a failure here only means
+   * the terminal keeps the list it had.
+   */
+  private refreshServerList(login: string): void {
+    if (!this.options.templateDir) return;
+    const source = path.join(this.options.templateDir, "config", SERVERS_DAT);
+    const target = path.join(this.dirFor(login), "config", SERVERS_DAT);
+    try {
+      if (!fs.existsSync(source)) return;
+      if (fs.existsSync(target) && fs.statSync(target).mtimeMs >= fs.statSync(source).mtimeMs) return;
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(source, target);
+      // copyFileSync stamps "now"; carry the template's time so the next
+      // launch compares like with like.
+      const { atime, mtime } = fs.statSync(source);
+      fs.utimesSync(target, atime, mtime);
+      logger.info("Refreshed the terminal's server list from the template", { login });
+    } catch (err) {
+      logger.warn("Could not refresh the terminal's server list", { login, error: (err as Error).message });
+    }
+  }
+
   /** The compiled EA to install: the freshly built one if present, else whatever the template already carries. */
   private findEaSource(): string | undefined {
     const candidates = [
@@ -597,6 +626,8 @@ export class TerminalProvisioner {
     const presetsTarget = path.join(dir, "MQL5", "Presets");
     fs.mkdirSync(presetsTarget, { recursive: true });
     fs.copyFileSync(presetFile, path.join(presetsTarget, `${record.preset}.set`));
+
+    this.refreshServerList(record.login);
 
     if (this.options.autoConfigureExperts !== false) {
       // Before launch: MT5 rewrites common.ini on exit, so this must not race a running terminal.
