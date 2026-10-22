@@ -89,9 +89,15 @@ export function diagnoseLogLines(journal: string[], experts: string[]): string |
   if (lastEa && /initializing of BridgeEA .*failed/i.test(lastEa)) {
     return `BridgeEA failed to initialise (${lastEa.replace(/^.*?(initializing of)/i, "$1").trim()}): check the terminal's Experts tab.`;
   }
+  // The ini's Login/Server only become a session once the terminal reaches
+  // the broker. With a server missing from config/servers.dat (a template
+  // that never saw this broker) the terminal makes no attempt at all -- no
+  // "authorized", no "no connection" -- and the EA runs without an account.
+  if (lastEa && /loaded successfully/i.test(lastEa) && !has(/authorized on/i)) {
+    return "The terminal never logged in to the broker (its Journal has no login attempt), so the server is probably unknown to it: in the template terminal use File > Open an Account, search the broker, add the server once, then retry.";
+  }
   if (lastEa && /loaded successfully/i.test(lastEa)) {
-    const loggedIn = has(/authorized on/i) ? "The terminal logged in and " : "";
-    return `${loggedIn}BridgeEA loaded on its chart but never completed its handshake with the bridge: check the terminal's Experts tab for BridgeEA lines.`;
+    return "The terminal logged in and BridgeEA loaded on its chart but never completed its handshake with the bridge: check the terminal's Experts tab for BridgeEA lines.";
   }
   if (has(/symbol .*not found|unknown symbol|cannot (?:open|load) .*symbol/i)) {
     return "The chart symbol does not exist on this server (brokers like Exness use suffixes such as EURUSDm): retry with the exact symbol from Market Watch.";

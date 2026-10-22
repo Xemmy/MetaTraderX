@@ -27,6 +27,18 @@ describe("diagnoseLogLines", () => {
     expect(msg).not.toMatch(/never attached/);
   });
 
+  it("reports a terminal that loaded the EA but never attempted a login", () => {
+    // The 20:36 Exness-MT5Trial16 Journal, verbatim apart from the paths.
+    const journal = [
+      "2026.10.22 20:36:07.762\tStartup\tsuccessfully initialized from start config \"C:\\x\\mtx-startup.ini\"",
+      "2026.10.22 20:36:07.837\tTerminal\tMetaTrader 5 x64 build 6230 started for MetaQuotes Ltd.",
+      "2026.10.22 20:36:07.839\tMCP\tbind error on 127.0.0.1:22346 [Only one usage of each socket address (protocol/network address/port) is normally permitted. (10048)]",
+      "2026.10.22 20:36:16.667\tMQL5\t21 inputs read from expert 'BridgeEA' set file \"C:\\x\\Standard_Account.set\"",
+      "2026.10.22 20:36:16.689\tExperts\texpert BridgeEA (EURUSD,M15) loaded successfully",
+    ];
+    expect(diagnoseLogLines(journal, [])).toMatch(/never logged in to the broker/);
+  });
+
   it("reports a failed init when nothing loaded after it", () => {
     const journal = [
       "Experts\texpert BridgeEA (EURUSDm,M15) loaded successfully",
