@@ -68,6 +68,8 @@ export interface TerminalProvisionerOptions {
   presetsDir: string;
   registryPath: string;
   maxTerminals: number;
+  /** TESTING ONLY, see TerminalRecord.password. Off unless the operator opts in. */
+  storePasswordsInsecure?: boolean;
   loginTimeoutMs: number;
   iniDeleteAfterMs: number;
   platform: NodeJS.Platform;
@@ -80,6 +82,12 @@ export interface TerminalProvisionerOptions {
 /** What survives a bridge restart. Never the password. */
 interface TerminalRecord {
   login: string;
+  // TODO(security): TESTING ONLY. Present only when
+  // TERMINAL_STORE_PASSWORDS_INSECURE is on, and then sits in PLAINTEXT in
+  // the registry file. Must be replaced before production (encrypted store
+  // such as Windows DPAPI, or force the trader to re-enter it) -- tracked in
+  // next.md section 8.
+  password?: string;
   server: string;
   preset: string;
   chartSymbol: string;
@@ -197,6 +205,11 @@ export class TerminalProvisioner {
 
   /** Reads the registry written by earlier runs. A missing file is an empty registry; a corrupt one is logged and treated the same. */
   load(): void {
+    if (this.options.storePasswordsInsecure) {
+      logger.warn(
+        "TERMINAL_STORE_PASSWORDS_INSECURE is on: account passwords are kept in PLAINTEXT in the terminal registry. TESTING ONLY -- turn off before production."
+      );
+    }
     let raw: string;
     try {
       raw = fs.readFileSync(this.options.registryPath, "utf8");
@@ -215,6 +228,11 @@ export class TerminalProvisioner {
           chartSymbol: String(record.chartSymbol ?? DEFAULT_CHART_SYMBOL),
           chartPeriod: String(record.chartPeriod ?? DEFAULT_CHART_PERIOD),
           addedAt: typeof record.addedAt === "number" ? record.addedAt : this.now(),
+          // TODO(security): TESTING ONLY plaintext password, see TerminalRecord.password.
+          // Ignored when the flag is off, so turning it off stops using (and,
+          // at the next save, drops) any password left in the file.
+          password:
+            this.options.storePasswordsInsecure && typeof record.password === "string" ? record.password : undefined,
         });
       }
     } catch (err) {
@@ -239,7 +257,7 @@ export class TerminalProvisioner {
           this.setState(record.login, this.isConnected(record.login) ? "running" : "not_connected");
           continue;
         }
-        await this.launch(record, undefined, false);
+        await this.launch(record, record.password, false);
       } catch (err) {
         this.setState(record.login, "not_connected", (err as Error).message);
       }
@@ -284,6 +302,8 @@ export class TerminalProvisioner {
       chartSymbol: request.chartSymbol ?? DEFAULT_CHART_SYMBOL,
       chartPeriod: request.chartPeriod ?? DEFAULT_CHART_PERIOD,
       addedAt: this.now(),
+      // TODO(security): TESTING ONLY plaintext password at rest, see TerminalRecord.password.
+      password: this.options.storePasswordsInsecure ? request.password : undefined,
     };
 
     this.busy.add(login);
@@ -327,7 +347,14 @@ export class TerminalProvisioner {
     this.busy.add(login);
     try {
       await this.killManaged(login);
-      await this.launch(record, password, false);
+      // TODO(security): TESTING ONLY. A password the trader re-supplies here
+      // replaces the stored one; with none supplied, the stored one (if the
+      // testing flag saved it) is used so a plain restart can still log in.
+      if (password !== undefined && this.options.storePasswordsInsecure) {
+        record.password = password;
+        this.saveRegistry();
+      }
+      await this.launch(record, password ?? record.password, false);
       logger.info("Managed terminal restarted", { login, withCredentials: password !== undefined });
     } catch (err) {
       throw err instanceof ProvisioningError ? err : new ProvisioningError("PROVISIONING_FAILED", (err as Error).message);
@@ -508,7 +535,9 @@ export class TerminalProvisioner {
     const body = JSON.stringify({ version: 1, terminals: [...this.records.values()] }, null, 2);
     fs.mkdirSync(path.dirname(this.options.registryPath), { recursive: true });
     const tmp = `${this.options.registryPath}.tmp`;
-    fs.writeFileSync(tmp, body);
+    // 0o600: the registry may hold a plaintext password in testing mode. (Windows
+    // ignores the mode bits, so this alone is not protection -- see TODO(security).)
+    fs.writeFileSync(tmp, body, { mode: 0o600 });
     fs.renameSync(tmp, this.options.registryPath);
   }
 

@@ -99,7 +99,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.20.0";
+export const BRIDGE_VERSION = "1.20.1";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
@@ -327,6 +327,12 @@ export const config = {
     // Each MT5 terminal holds a few hundred MB of RAM; this stops a runaway
     // client (or a typo loop) from exhausting the VPS.
     maxTerminals: envNumber("MAX_MANAGED_TERMINALS", 10),
+    // TODO(security): TESTING ONLY. Keeps each added account's password in
+    // PLAINTEXT in registryPath so restarts and VPS reboots can log in again
+    // without it being re-typed. Off unless explicitly enabled; must be
+    // replaced with an encrypted store (Windows DPAPI) or removed before
+    // production -- see next.md section 8.
+    storePasswordsInsecure: (process.env.TERMINAL_STORE_PASSWORDS_INSECURE ?? "false") === "true",
     // How long a launched terminal has to log in and get its EA connected
     // before it counts as failed. A first launch of a fresh clone also
     // fetches the broker's server list, so this is generous.

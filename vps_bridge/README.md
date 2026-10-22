@@ -216,9 +216,14 @@ any registered terminal that isn't already running.
 
 - Only an **unrestricted** device token (no `--accounts` scope) may send these. A scoped device gets
   `TERMINAL_MANAGEMENT_NOT_AUTHORIZED`, and only unrestricted devices receive `TERMINAL_STATUS`.
-- The password is never logged, never written to `TERMINAL_REGISTRY_PATH`, and never sent back.
-  The startup ini that holds it is deleted as soon as the EA connects, or after
-  `TERMINAL_INI_DELETE_AFTER_MS` at most. Every field is pattern-checked with no line breaks
+- The password is never logged and never sent back to the app. By default it is also never written
+  to `TERMINAL_REGISTRY_PATH`. The startup ini that holds it is deleted as soon as the EA connects,
+  or after `TERMINAL_INI_DELETE_AFTER_MS` at most. **Testing exception, to be fixed:** with
+  `TERMINAL_STORE_PASSWORDS_INSECURE=true` (set in `.env.example` for now) the password is kept in
+  **plaintext** in `data/terminals.json`, so Restart and VPS reboots log in again without
+  re-typing it. Anyone who can read that file can read the passwords. This must be replaced with an
+  encrypted store (e.g. Windows DPAPI) or removed before production (`next.md`, section 8). The
+  bridge logs a warning at startup while it is on. Every field is pattern-checked with no line breaks
   allowed, so a value can't inject extra ini keys.
 - Only processes whose executable is the bridge's own clone (`<root>\<login>\terminal64.exe`) are
   ever stopped. A terminal you started by hand is never touched, and `ADD_ACCOUNT` for a login whose

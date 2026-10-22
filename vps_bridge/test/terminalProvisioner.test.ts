@@ -311,6 +311,68 @@ describe("TerminalProvisioner", () => {
     });
   });
 
+  // TODO(security): TESTING ONLY feature -- delete with TERMINAL_STORE_PASSWORDS_INSECURE.
+  describe("storePasswordsInsecure (testing only)", () => {
+    const registry = () => fs.readFileSync(path.join(root, "data", "terminals.json"), "utf8");
+
+    it("keeps the password in the registry and uses it for a plain restart", async () => {
+      const p = make({ storePasswordsInsecure: true });
+      await p.addAccount(add);
+      expect(registry()).toContain(add.password);
+
+      p.handleEaConnected(add.login);
+      await p.restart(add.login);
+      expect(ops.launches[1].iniAtLaunch).toContain("Login=25049779\r\nPassword=s3cret!Pass\r\nServer=Exness-MT5Real8");
+      p.stop();
+    });
+
+    it("relaunches a registered terminal with its stored password after a bridge restart", async () => {
+      const first = make({ storePasswordsInsecure: true });
+      await first.addAccount(add);
+      first.stop();
+      ops.running.clear();
+
+      const second = make({ storePasswordsInsecure: true });
+      second.load();
+      await second.resumeAll();
+
+      expect(ops.launches.at(-1)!.iniAtLaunch).toContain("Password=s3cret!Pass");
+      second.stop();
+    });
+
+    it("a password supplied on restart replaces the stored one", async () => {
+      const p = make({ storePasswordsInsecure: true });
+      await p.addAccount(add);
+      p.handleEaConnected(add.login);
+      await p.restart(add.login, "new-pass");
+      expect(registry()).toContain("new-pass");
+      expect(registry()).not.toContain(add.password);
+      await p.restart(add.login);
+      expect(ops.launches[2].iniAtLaunch).toContain("Password=new-pass");
+      p.stop();
+    });
+
+    it("still never exposes the password to the app", async () => {
+      const p = make({ storePasswordsInsecure: true });
+      await p.addAccount(add);
+      expect(JSON.stringify(statuses)).not.toContain(add.password);
+      expect(JSON.stringify(p.list())).not.toContain(add.password);
+    });
+
+    it("ignores a password left in the file once the flag is off", async () => {
+      const on = make({ storePasswordsInsecure: true });
+      await on.addAccount(add);
+      on.stop();
+      ops.running.clear();
+
+      const off = make();
+      off.load();
+      await off.resumeAll();
+      expect(ops.launches.at(-1)!.iniAtLaunch).not.toContain("Password=");
+      off.stop();
+    });
+  });
+
   describe("registry across bridge restarts", () => {
     it("reloads accounts and relaunches only the ones not already running", async () => {
       const first = make();
