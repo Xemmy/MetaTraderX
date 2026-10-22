@@ -8,7 +8,11 @@ import 'edit_sheet_row.dart';
 /// [SlTpMode.price], a pips distance under [SlTpMode.pips] or an amount of
 /// money under [SlTpMode.money]; [applyToAll] is only ever true when the sheet
 /// was built with `showApplyToAll: true`.
-typedef ModifySlTpResult = ({double? sl, double? tp, SlTpMode mode, bool applyToAll});
+///
+/// [slLocksProfit] is only ever true under [SlTpMode.money], when the Max loss
+/// box was given a positive amount: the stop then locks that profit in
+/// instead of capping a loss.
+typedef ModifySlTpResult = ({double? sl, double? tp, SlTpMode mode, bool applyToAll, bool slLocksProfit});
 
 /// Maps a [ModifySlTpResult] onto the wire fields: money amounts travel in
 /// `slMoney`/`tpMoney`, never in `sl`/`tp`.
@@ -18,6 +22,9 @@ extension ModifySlTpResultWire on ModifySlTpResult {
   double? get wireTp => _isMoney ? null : tp;
   double? get slMoney => _isMoney ? sl : null;
   double? get tpMoney => _isMoney ? tp : null;
+
+  /// Null when there is no money stop, or it is a plain loss (the wire default).
+  SlMoneySide? get slMoneySide => _isMoney && sl != null && slLocksProfit ? SlMoneySide.profit : null;
 }
 
 /// One side of one symbol, for a sheet whose $ amount is the side's TOTAL
@@ -47,14 +54,18 @@ class CombinedMoneyContext {
   /// money / (lots * tickValue / tickSize), at least one tick, rounded to a
   /// tick. Approximate: the EA uses the loss/profit-side tick value, which
   /// differs slightly on cross pairs. Null when it can't be computed.
-  double? previewPrice(double money, {required bool isStop}) {
+  /// [lockProfit] puts a stop on the profit side of the entry instead (the
+  /// level where the side still makes [money]).
+  double? previewPrice(double money, {required bool isStop, bool lockProfit = false}) {
     final info = symbolInfo;
     if (info == null || info.tickSize <= 0 || info.tickValue <= 0 || totalVolume <= 0 || money <= 0) return null;
     var dist = money / (totalVolume * (info.tickValue / info.tickSize));
     if (dist < info.tickSize) dist = info.tickSize;
     dist = (dist / info.tickSize).round() * info.tickSize;
-    // A long's stop and a short's target sit below the average entry.
-    return isBuy == isStop ? avgEntry - dist : avgEntry + dist;
+    // A long's stop and a short's target sit below the average entry; a
+    // profit-locking stop sits on the target side.
+    final lossSide = isStop && !lockProfit;
+    return isBuy == lossSide ? avgEntry - dist : avgEntry + dist;
   }
 
   String format(double price) => price.toStringAsFixed(symbolInfo?.digits ?? 2);
@@ -158,7 +169,8 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
   String? _error;
 
   /// Sign chip of the $ Max loss box. A max loss is a loss, so it defaults to
-  /// negative; a leading `-` typed in the box counts as negative too.
+  /// negative; a leading `-` typed in the box counts as negative too. A
+  /// positive amount locks that profit in instead.
   bool _slNegative = true;
 
   bool get _slIsNegative => _slNegative || _slController.text.trim().startsWith('-');
@@ -233,11 +245,11 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
               onChanged: moneyMode || combined != null ? (_) => setState(() {}) : null,
               decoration: InputDecoration(
                 prefixIcon: moneyMode ? _SignChip(negative: _slIsNegative, onTap: _toggleSlSign) : null,
-                helperText: combined != null && _slIsNegative
-                    ? _preview(combined, _slController.text, isStop: true)
+                helperText: combined != null
+                    ? _preview(combined, _slController.text, isStop: true, lockProfit: !_slIsNegative)
                     : null,
                 labelText: moneyMode
-                    ? r'Max loss ($, e.g. -100)'
+                    ? r'Stop ($: -100 = max loss, 100 = lock profit)'
                     : pipsMode
                     ? 'Stop loss (pips, blank = unchanged)'
                     : 'Stop loss (price, blank = unchanged)',
@@ -288,10 +300,10 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
     );
   }
 
-  String? _preview(CombinedMoneyContext combined, String text, {required bool isStop}) {
+  String? _preview(CombinedMoneyContext combined, String text, {required bool isStop, bool lockProfit = false}) {
     final money = double.tryParse(text.trim())?.abs();
     if (money == null || money <= 0) return null;
-    final price = combined.previewPrice(money, isStop: isStop);
+    final price = combined.previewPrice(money, isStop: isStop, lockProfit: lockProfit);
     if (price == null) return null;
     return '≈ ${isStop ? 'SL' : 'TP'} ${combined.format(price)} for all ${combined.legCount}';
   }
@@ -309,20 +321,18 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
       return;
     }
     double? sl;
+    var slLocksProfit = false;
     if (slText.isNotEmpty) {
       sl = double.tryParse(slText);
       if (moneyMode) {
-        // Shown as a negative loss, sent as its positive magnitude (the wire
-        // schema requires slMoney > 0). A positive amount would mean locking
-        // in profit, which MODIFY_SL_TP's money mode can't express.
+        // Negative = a loss, positive = profit locked in. Either way it is sent
+        // as its positive magnitude (the wire schema requires slMoney > 0);
+        // slLocksProfit carries the sign as slMoneySide.
         if (sl == null || sl == 0) {
-          setState(() => _error = 'Max loss must be a number like -100');
+          setState(() => _error = 'Enter an amount like -100 (max loss) or 100 (lock profit)');
           return;
         }
-        if (!_slIsNegative) {
-          setState(() => _error = r"Max loss must be negative (a loss); locking in profit via $ isn't supported");
-          return;
-        }
+        slLocksProfit = !_slIsNegative;
         sl = sl.abs();
       } else if (sl == null || sl <= 0) {
         setState(() => _error = 'Stop loss $unit must be a positive number');
@@ -337,6 +347,6 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
         return;
       }
     }
-    Navigator.of(context).pop((sl: sl, tp: tp, mode: _mode, applyToAll: _applyToAll));
+    Navigator.of(context).pop((sl: sl, tp: tp, mode: _mode, applyToAll: _applyToAll, slLocksProfit: slLocksProfit));
   }
 }

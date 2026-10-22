@@ -479,6 +479,9 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   resting order. It is refused, changing nothing, when that level is already past the current
   bid (BUY) / ask (SELL) -- the side is already beyond the budget, and the trader must see that
   rather than believe the cap was set. The app's "Averages per pair" sheet sends this basis.
+  `slMoneySide: "profit"` (default `"loss"`, requires `slMoney`) makes `slMoney` the profit the SL
+  **locks in** instead of the loss it caps: same distance, stop on the profit side of the entry.
+  It only works once the position/side already shows more than that profit.
 - `SET_RUNNER_ISOLATION` — `{ enabled, orderId }`. Arms/disarms the per-grid **Runner Isolation**
   standing rule for the Strategy X grid whose deploy is `orderId` (required even for disarm — the
   rule is per grid; an `orderId` that doesn't name a known grid deploy is rejected). See the

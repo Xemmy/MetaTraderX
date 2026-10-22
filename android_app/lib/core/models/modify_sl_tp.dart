@@ -24,6 +24,16 @@ enum MoneyBasis {
   final String wireValue;
 }
 
+/// Which side of the entry a money-mode stop ([ModifySlTpPayload.slMoney])
+/// lands on -- see [ModifySlTpPayload.slMoneySide].
+enum SlMoneySide {
+  loss('loss'),
+  profit('profit');
+
+  const SlMoneySide(this.wireValue);
+  final String wireValue;
+}
+
 /// Granular TP/SL modification (matches vps_bridge's MODIFY_SL_TP schema).
 /// Exactly one of [ticket]/[orderId] may be set for a narrow scope --
 /// [ticket] targets one position (or, with [applyToAll], every position on
@@ -53,12 +63,14 @@ class ModifySlTpPayload {
     this.slMoney,
     this.tpMoney,
     this.moneyBasis,
+    this.slMoneySide,
   }) : assert(ticket == null || orderId == null, 'ticket and orderId are mutually exclusive'),
        assert(orderId == null || applyToAll != true, 'applyToAll is not supported with orderId scope'),
        assert(direction == null || applyToAll == true,
            'direction narrows an applyToAll batch; it means nothing on a single ticket'),
        assert(moneyBasis != MoneyBasis.combined || (applyToAll == true && direction != null && ticket != null),
-           'a combined money amount needs one side of one symbol: ticket + applyToAll + direction');
+           'a combined money amount needs one side of one symbol: ticket + applyToAll + direction'),
+       assert(slMoneySide == null || slMoney != null, 'slMoneySide qualifies slMoney; it means nothing without it');
 
   final int? ticket;
   final String? orderId;
@@ -94,6 +106,12 @@ class ModifySlTpPayload {
   /// 32 legs would be 32 different stops and $16,000 of risk.
   final MoneyBasis? moneyBasis;
 
+  /// Which side [slMoney] puts the stop on. Null = [SlMoneySide.loss] (what
+  /// money mode always meant). [SlMoneySide.profit] makes [slMoney] the profit
+  /// the stop locks in. An EA build that predates the field ignores it and
+  /// would place a loss stop instead.
+  final SlMoneySide? slMoneySide;
+
   Map<String, Object?> toJson() => {
         if (ticket != null) 'ticket': ticket,
         if (orderId != null) 'orderId': orderId,
@@ -107,5 +125,6 @@ class ModifySlTpPayload {
         if (slMoney != null) 'slMoney': slMoney,
         if (tpMoney != null) 'tpMoney': tpMoney,
         if (moneyBasis != null) 'moneyBasis': moneyBasis!.wireValue,
+        if (slMoneySide != null) 'slMoneySide': slMoneySide!.wireValue,
       };
 }

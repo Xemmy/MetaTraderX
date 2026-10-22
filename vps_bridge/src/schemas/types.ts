@@ -2268,6 +2268,12 @@ export interface ModifySlTpPayload {
    * build ignores it and falls back to per-position.
    */
   moneyBasis?: "perPosition" | "combined";
+  /**
+   * Which side of the entry `slMoney` puts the stop on. Omitted = "loss" (the
+   * amount lost at the SL). "profit" = the amount still made at the SL, i.e. a
+   * profit-locking stop. `slMoney` stays a positive magnitude either way.
+   */
+  slMoneySide?: "loss" | "profit";
 }
 
 /**

@@ -75,6 +75,12 @@
 //     lots (distance = money / (lots * tickValue / tickSize), from its entry
 //     price). A position whose tick data can't be resolved is skipped, never
 //     given a 0 (which would clear its stop).
+//     slMoneySide:"profit" (default "loss") turns slMoney into the profit the
+//     SL LOCKS IN rather than the loss it caps: same distance, but the stop
+//     sits on the profit side of the entry. Only satisfiable once the
+//     position/side already shows more than that profit -- the combined path
+//     refuses a level already past the market, the per-position path leaves
+//     it to the broker's stops check.
 //     With moneyBasis:"combined" (only valid with ticket + applyToAll +
 //     direction) the amount is instead the batch's TOTAL: ONE shared price,
 //     placed from the volume-weighted average entry of the matched
@@ -2241,9 +2247,12 @@ bool ResolveModifyStopsFromAnchor(const string symbol, bool isBuy, double anchor
    {
       if(hasSlValue)
       {
-         slDist = ModifyMoneyToPriceDistance(symbol, volume, slValue, true);
+         // slValue < 0 = profit-locking stop: same distance, opposite side.
+         slDist = ModifyMoneyToPriceDistance(symbol, volume, MathAbs(slValue), true);
          if(slDist <= 0)
             return false;
+         if(slValue < 0)
+            slDist = -slDist;
       }
       if(hasTpValue)
       {
@@ -2300,7 +2309,7 @@ bool ResolveModifyStopsForSelectedOrder(int unit, double slValue, bool hasSlValu
 void HandleModifySlTp(const string &payloadJson)
 {
    double ticketField = 0, sl = 0, tp = 0, slPips = 0, tpPips = 0, slMoney = 0, tpMoney = 0;
-   string orderId = "", modeStr = "", directionStr = "", moneyBasisStr = "";
+   string orderId = "", modeStr = "", directionStr = "", moneyBasisStr = "", slMoneySideStr = "";
    bool   applyToAll = false;
 
    bool hasTicket    = JsonExtractNumber(payloadJson, "ticket", ticketField);
@@ -2315,6 +2324,12 @@ void HandleModifySlTp(const string &payloadJson)
    JsonExtractBool(payloadJson, "applyToAll", applyToAll);
    JsonExtractString(payloadJson, "moneyBasis", moneyBasisStr);
    bool combinedMoney = (moneyBasisStr == "combined");
+   // slMoneySide: "loss" (default) = slMoney is lost at the SL, "profit" = it is
+   // the profit the SL locks in. Internally a money SL is signed: positive =
+   // loss, negative = locked profit, so the positive-only slMoney validation
+   // above stays as is.
+   bool hasSlMoneySide = JsonExtractString(payloadJson, "slMoneySide", slMoneySideStr);
+   bool slLocksProfit  = (hasSlMoneySide && slMoneySideStr == "profit");
 
    // Optional side filter for the applyToAll sweeps below. On a hedging
    // account a symbol can hold buys and sells at once, and they need opposite
@@ -2350,6 +2365,18 @@ void HandleModifySlTp(const string &payloadJson)
    if((hasSlMoney && slMoney <= 0) || (hasTpMoney && tpMoney <= 0))
    {
       LogError("BridgeEA: MODIFY_SL_TP rejected - slMoney/tpMoney must be positive: " + payloadJson);
+      return;
+   }
+   if(hasSlMoneySide && slMoneySideStr != "loss" && slMoneySideStr != "profit")
+   {
+      LogError("BridgeEA: MODIFY_SL_TP rejected - slMoneySide must be \"loss\" or \"profit\": " + payloadJson);
+      return;
+   }
+   if(slLocksProfit && !hasSlMoney)
+   {
+      // A profit side without a money amount would silently place nothing the
+      // trader asked for -- refuse rather than guess.
+      LogError("BridgeEA: MODIFY_SL_TP rejected - slMoneySide \"profit\" requires slMoney: " + payloadJson);
       return;
    }
    if(hasTicket && hasOrderId)
@@ -2390,7 +2417,7 @@ void HandleModifySlTp(const string &payloadJson)
    bool   hasSlValue = false, hasTpValue = false;
    if(unit == MODIFY_UNIT_MONEY)
    {
-      if(hasSlMoney) { slValue = slMoney; hasSlValue = true; }
+      if(hasSlMoney) { slValue = slLocksProfit ? -slMoney : slMoney; hasSlValue = true; }
       if(hasTpMoney) { tpValue = tpMoney; hasTpValue = true; }
    }
    else if(unit == MODIFY_UNIT_PIPS)
@@ -2489,8 +2516,10 @@ void HandleModifySlTp(const string &payloadJson)
          double combinedSL = 0, combinedTP = 0;
          if(hasSlValue)
          {
-            double slDist = ModifyMoneyToPriceDistance(refSymbol, sumVol, slValue, true);
-            if(slDist <= 0)
+            double slDist = ModifyMoneyToPriceDistance(refSymbol, sumVol, MathAbs(slValue), true);
+            if(slDist > 0 && slValue < 0)
+               slDist = -slDist;   // locked profit: the stop sits on the target side of the entry
+            if(slDist == 0)
             {
                LogError(StringFormat("BridgeEA: MODIFY_SL_TP combined (%s %s) rejected - cannot convert money to a price distance (symbol tick data unavailable)",
                                      refSymbol, directionStr));

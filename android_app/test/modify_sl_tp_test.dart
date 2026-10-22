@@ -54,6 +54,17 @@ void main() {
       expect(payload.toJson(), {'ticket': 123, 'mode': 'pips', 'applyToAll': true, 'sl': 20.0, 'tp': 40.0});
     });
 
+    test('slMoneySide is sent only when set', () {
+      final locked = ModifySlTpPayload(ticket: 1, mode: SlTpMode.money, slMoney: 100, slMoneySide: SlMoneySide.profit);
+      expect(locked.toJson()['slMoneySide'], 'profit');
+      final plain = ModifySlTpPayload(ticket: 1, mode: SlTpMode.money, slMoney: 100);
+      expect(plain.toJson().containsKey('slMoneySide'), isFalse);
+      expect(
+        () => ModifySlTpPayload(ticket: 1, mode: SlTpMode.money, tpMoney: 100, slMoneySide: SlMoneySide.profit),
+        throwsAssertionError,
+      );
+    });
+
     test('money mode sends slMoney/tpMoney and not sl/tp', () {
       final payload = ModifySlTpPayload(ticket: 123, mode: SlTpMode.money, applyToAll: true, slMoney: 50, tpMoney: 100);
       expect(payload.toJson(), {'ticket': 123, 'mode': 'money', 'applyToAll': true, 'slMoney': 50.0, 'tpMoney': 100.0});

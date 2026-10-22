@@ -40,7 +40,7 @@ void main() {
     final result = await run(tester, () async {
       await tester.tap(find.text(r'$'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.widgetWithText(TextField, r'Max loss ($, e.g. -100)'), '50');
+      await tester.enterText(find.widgetWithText(TextField, r'Stop ($: -100 = max loss, 100 = lock profit)'), '50');
       await tester.enterText(find.widgetWithText(TextField, r'Target profit ($, blank = unchanged)'), '120');
       await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
@@ -56,14 +56,14 @@ void main() {
     final result = await run(tester, () async {
       await tester.tap(find.text(r'$'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.widgetWithText(TextField, r'Max loss ($, e.g. -100)'), '-100');
+      await tester.enterText(find.widgetWithText(TextField, r'Stop ($: -100 = max loss, 100 = lock profit)'), '-100');
       await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
     });
     expect(result!.slMoney, 100);
   });
 
-  testWidgets('flipping the sign chip to + rejects a max loss', (tester) async {
+  testWidgets('flipping the sign chip to + locks the amount in as profit', (tester) async {
     final result = await run(tester, () async {
       await tester.tap(find.text(r'$'));
       await tester.pumpAndSettle();
@@ -71,12 +71,24 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('sl-sign-chip')));
       await tester.pump();
       expect(find.text('+'), findsOneWidget);
-      await tester.enterText(find.widgetWithText(TextField, r'Max loss ($, e.g. -100)'), '100');
+      await tester.enterText(find.widgetWithText(TextField, r'Stop ($: -100 = max loss, 100 = lock profit)'), '100');
       await tester.tap(find.text('Apply'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('must be negative'), findsOneWidget);
     });
-    expect(result, isNull);
+    expect(result!.slMoney, 100);
+    expect(result.slMoneySide, SlMoneySide.profit);
+  });
+
+  testWidgets('a negative max loss carries no profit side', (tester) async {
+    final result = await run(tester, () async {
+      await tester.tap(find.text(r'$'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, r'Stop ($: -100 = max loss, 100 = lock profit)'), '-100');
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+    });
+    expect(result!.slMoney, 100);
+    expect(result.slMoneySide, isNull);
   });
 
   testWidgets(r'$ mode is available even when pips fields are hidden', (tester) async {
@@ -134,6 +146,25 @@ void main() {
       expect(sell.previewPrice(500, isStop: false), closeTo(30002.65, 1e-9));
     });
 
+    test('a profit-locking stop sits on the target side of the entry', () {
+      const sell = CombinedMoneyContext(
+        avgEntry: 30005.64,
+        totalVolume: 167,
+        isBuy: false,
+        legCount: 32,
+        symbolInfo: info,
+      );
+      expect(sell.previewPrice(500, isStop: true, lockProfit: true), closeTo(30002.65, 1e-9));
+      const buy = CombinedMoneyContext(
+        avgEntry: 30005.64,
+        totalVolume: 167,
+        isBuy: true,
+        legCount: 32,
+        symbolInfo: info,
+      );
+      expect(buy.previewPrice(500, isStop: true, lockProfit: true), closeTo(30008.63, 1e-9));
+    });
+
     test('no preview without symbol info', () {
       const ctx = CombinedMoneyContext(avgEntry: 30005.64, totalVolume: 167, isBuy: true, legCount: 32);
       expect(ctx.previewPrice(500, isStop: true), isNull);
@@ -146,7 +177,7 @@ void main() {
           await tester.tap(find.text(r'$'));
           await tester.pumpAndSettle();
           expect(find.textContaining('One price for the whole BUY side'), findsOneWidget);
-          await tester.enterText(find.widgetWithText(TextField, r'Max loss ($, e.g. -100)'), '500');
+          await tester.enterText(find.widgetWithText(TextField, r'Stop ($: -100 = max loss, 100 = lock profit)'), '500');
           await tester.pump();
           expect(find.text('≈ SL 30002.65 for all 32'), findsOneWidget);
         },

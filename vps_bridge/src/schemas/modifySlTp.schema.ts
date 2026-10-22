@@ -31,6 +31,13 @@
  *     a "$500 max loss" on a 32-position pair put 32 different stops on and
  *     risked 32 x $500.
  *
+ * `slMoneySide` ("loss" default | "profit") says whether `slMoney` is the
+ * amount lost at the stop or the profit it locks in. "profit" is only
+ * satisfiable once the position/side already shows more than that profit; the
+ * EA/broker refuses a stop on the wrong side of the market. An EA build that
+ * predates the field ignores it and would place a loss stop, so the app should
+ * only send "profit" to an EA that supports it.
+ *
  * `applyToAll` batches the modification across every one of this EA's
  * positions sharing `ticket`'s symbol (when `ticket` is given), or across
  * literally every position this EA owns (when neither `ticket` nor
@@ -79,5 +86,12 @@ export const modifySlTpSchema = {
     tpMoney: { type: "number", exclusiveMinimum: 0 },
     /** What slMoney/tpMoney are measured against -- see the header. Omitted = perPosition. */
     moneyBasis: { type: "string", enum: ["perPosition", "combined"] },
+    /**
+     * Which side of the entry `slMoney` puts the stop on. "loss" (default when
+     * omitted) = the amount lost at the SL; "profit" = the amount still made at
+     * the SL, i.e. a stop that locks that profit in. `slMoney` stays a positive
+     * magnitude either way.
+     */
+    slMoneySide: { type: "string", enum: ["loss", "profit"] },
   },
 } as const;

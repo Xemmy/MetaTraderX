@@ -119,6 +119,7 @@ Future<void> _editSideSlTp(
           sl: result.wireSl,
           tp: result.wireTp,
           slMoney: result.slMoney,
+          slMoneySide: result.slMoneySide,
           tpMoney: result.tpMoney,
           moneyBasis: result.mode == SlTpMode.money ? MoneyBasis.combined : null,
         ),

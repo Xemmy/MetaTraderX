@@ -902,6 +902,7 @@ class PositionGroupCard extends StatelessWidget {
           sl: result.wireSl,
           tp: result.wireTp,
           slMoney: result.slMoney,
+          slMoneySide: result.slMoneySide,
           tpMoney: result.tpMoney,
         ),
       );
@@ -1200,6 +1201,7 @@ class TranchePositionRow extends StatelessWidget {
           sl: result.wireSl,
           tp: result.wireTp,
           slMoney: result.slMoney,
+          slMoneySide: result.slMoneySide,
           tpMoney: result.tpMoney,
         ),
       );

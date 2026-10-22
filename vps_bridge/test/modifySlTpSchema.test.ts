@@ -84,6 +84,25 @@ describe("MODIFY_SL_TP", () => {
     });
   });
 
+  describe("slMoneySide (loss vs profit-locking money stop)", () => {
+    const base = { ticket: 1, applyToAll: true, direction: "SELL", mode: "money", slMoney: 100 };
+
+    it("accepts loss and profit with a positive slMoney", () => {
+      expect(ok({ ...base, slMoneySide: "loss" })).toBe(true);
+      expect(ok({ ...base, slMoneySide: "profit" })).toBe(true);
+    });
+
+    it("rejects anything else, and still rejects a non-positive slMoney", () => {
+      expect(ok({ ...base, slMoneySide: "gain" })).toBe(false);
+      expect(ok({ ...base, slMoneySide: true })).toBe(false);
+      expect(ok({ ...base, slMoney: -100, slMoneySide: "profit" })).toBe(false);
+    });
+
+    it("is optional -- omitting it keeps the loss meaning", () => {
+      expect(ok(base)).toBe(true);
+    });
+  });
+
   describe("moneyBasis (per-position vs combined money amounts)", () => {
     it("accepts perPosition and combined", () => {
       const base = { ticket: 1, applyToAll: true, direction: "BUY", mode: "money", slMoney: 500 };
