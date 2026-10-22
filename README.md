@@ -52,9 +52,12 @@ It'll keep retrying its connection every few seconds until step 4 is running.
 
 ### 4. Deploy `vps_bridge`
 
-Run `vps_bridge\scripts\setup-windows.ps1` — it checks for Node.js, runs `npm install`, creates
-`.env` with a freshly generated `HMAC_SECRET`, generates a self-signed dev TLS cert if `openssl`
-is available, and builds. Add `-RegisterStartupTask` to have it auto-start at logon. See
+Double-click `vps_bridge\scripts\0_Setup-Bridge.bat` (right-click > *Run as administrator* so it can
+open the firewall port). It installs Node.js and OpenSSL via winget if missing, runs `npm install`,
+creates `.env` with random `HMAC_SECRET`/`JWT_SECRET`, generates a self-signed TLS cert (with a
+proper SAN for your public IP/hostname), builds, mints your first app access token, and then walks
+you through the manual steps (provider firewall, starting the bridge, filling in the app, installing
+the EA), pausing for Enter after each. Pass `-RegisterStartupTask` to auto-start at logon. See
 [vps_bridge/README.md](vps_bridge/README.md#setup) for the manual steps, and for production, put
 it behind Nginx reverse-proxying port 443 → the bridge's WSS port (per `CLAUDE.md`'s stated
 protocol) instead of exposing the dev port directly.

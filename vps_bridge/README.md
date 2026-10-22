@@ -10,16 +10,22 @@ Android client  <--WSS/TLS + HMAC-SHA256-->  vps_bridge  <--TCP (loopback, newli
 
 ### Windows (production -- same machine as MetaTrader 5)
 
-```powershell
-.\scripts\setup-windows.ps1
-```
+Double-click `scripts\0_Setup-Bridge.bat` (or run `.\scripts\setup-windows.ps1`; right-click >
+*Run as administrator* lets it create the firewall rule itself). It:
 
-Checks for Node.js (offers to install via winget if missing), runs `npm install`, creates `.env`
-with a freshly generated `HMAC_SECRET` (only if you haven't customized it already), generates a
-self-signed dev TLS certificate if `openssl` can be found, and builds. Pass
-`-RegisterStartupTask` to also register a Scheduled Task that starts the bridge at logon. See
-`scripts/setup-windows.ps1 -?` for details, and the root [README.md](../README.md) for how this
-fits into the full setup (EA + bridge + app).
+- installs Node.js and OpenSSL via winget if missing,
+- runs `npm install` and `npm run build`,
+- creates `.env` with freshly generated `HMAC_SECRET` and `JWT_SECRET` (never overwriting customized ones),
+- generates a self-signed TLS certificate with a Subject Alternative Name covering `localhost`, this
+  machine and the `-PublicHost` you give it (`-RegenerateCert` replaces an old/expiring one),
+- opens the WSS port in Windows Firewall,
+- mints a first device token (`-DeviceId`, default `my-phone`),
+- prints the URL / HMAC secret / token for the Android app and walks you through the manual steps
+  (provider firewall, starting the bridge, app setup, EA install), waiting for Enter after each.
+
+Pass `-RegisterStartupTask` to also register a Scheduled Task that starts the bridge at logon, and
+`-Unattended` to never pause. See `scripts/setup-windows.ps1 -?` for all options, and the root
+[README.md](../README.md) for how this fits into the full setup (EA + bridge + app).
 
 ### Manual / other platforms
 

@@ -1,21 +1,42 @@
 <#
 .SYNOPSIS
-  Sets up vps_bridge on a Windows machine (the same VPS/PC that runs
-  MetaTrader 5 -- see mt5_ea/scripts/install-ea.ps1 for the EA side).
+  First-time setup of vps_bridge on a Windows machine (the same VPS/PC that
+  runs MetaTrader 5 -- see mt5_ea/scripts/install-ea.ps1 for the EA side).
 
 .DESCRIPTION
-  - Checks for Node.js (offers to install via winget if missing).
-  - Runs `npm install`.
-  - Creates .env from .env.example if it doesn't exist yet, and fills in a
-    freshly generated random HMAC_SECRET (only if the placeholder value is
-    still there -- never overwrites a secret you've already customized).
-  - Generates a self-signed dev TLS certificate via openssl, if openssl can
-    be found (PATH, or Git for Windows' bundled copy) and no certs exist yet.
-  - Runs `npm run build`.
-  - Optionally registers a Scheduled Task to start the bridge at logon.
+  Double-click 0_Setup-Bridge.bat in this folder (or run this script from
+  PowerShell). It does everything that can be automated and, for the few
+  things that can't be, shows you exactly what to click/type and waits for
+  you to press Enter before moving on.
 
-  This script is idempotent: re-running it after the first successful run
-  just re-installs/rebuilds without touching your .env or certs.
+  Automated:
+  - Node.js: checks for it, installs it via winget if missing.
+  - `npm install`.
+  - .env: created from .env.example, with freshly generated random
+    HMAC_SECRET and JWT_SECRET (only while the placeholder is still there --
+    a secret you've already customized is never overwritten).
+  - OpenSSL: looked for on PATH, in Git for Windows, and in the standard
+    OpenSSL for Windows folders; installed via winget if missing.
+  - TLS certificate (certs/server.crt + certs/server.key): a self-signed one
+    with a proper Subject Alternative Name (localhost, this machine's name
+    and IPs, and -PublicHost), so the phone can validate it. An existing
+    certificate is kept (with a warning if it is about to expire or has no
+    SAN) unless you pass -RegenerateCert.
+  - `npm run build`.
+  - Windows Firewall rule for the WSS port (needs an elevated PowerShell;
+    otherwise you are walked through doing it by hand).
+  - A first device access token (JWT) for the Android app.
+  - Optionally a Scheduled Task to start the bridge at logon.
+
+  Guided (you do these; the script waits after each):
+  - Opening the WSS port in your VPS provider's own firewall, if it has one.
+  - Starting the bridge.
+  - Entering the URL / secret / token in the Android app.
+  - The MT5 GUI-only steps (Algo Trading, hedging account, attach the EA).
+
+  Idempotent: re-running after a successful run just re-installs/rebuilds
+  and re-shows the values to paste into the app, without touching your .env
+  or certs.
 
 .PARAMETER RegisterStartupTask
   Also registers a Scheduled Task ("MetaTraderX-vps_bridge") that runs
@@ -30,11 +51,27 @@
   account routed through it, so this is an explicit opt-in, not the default
   startup path.
 
+.PARAMETER PublicHost
+  The public IP address or DNS name the phone will use to reach this
+  machine. Added to the certificate's SAN and used to print the wss:// URL.
+  If omitted you are asked for it (Enter to skip).
+
+.PARAMETER DeviceId
+  Label for the first access token (JWT "sub"). Default: my-phone.
+
+.PARAMETER RegenerateCert
+  Replace an existing certs/server.crt + server.key (the old pair is kept as
+  *.bak). Use this when the certificate expired or lacks a SAN.
+
+.PARAMETER Unattended
+  Never pause for Enter and never ask questions; manual steps are only
+  printed. For scripted/CI use.
+
 .EXAMPLE
   .\setup-windows.ps1
 
 .EXAMPLE
-  .\setup-windows.ps1 -RegisterStartupTask
+  .\setup-windows.ps1 -PublicHost 203.0.113.10 -RegisterStartupTask
 
 .EXAMPLE
   .\setup-windows.ps1 -RegisterStartupTask -EnableBridgeControlPanel
@@ -42,7 +79,11 @@
 [CmdletBinding()]
 param(
     [switch]$RegisterStartupTask,
-    [switch]$EnableBridgeControlPanel
+    [switch]$EnableBridgeControlPanel,
+    [string]$PublicHost,
+    [string]$DeviceId = "my-phone",
+    [switch]$RegenerateCert,
+    [switch]$Unattended
 )
 
 $ErrorActionPreference = 'Stop'
@@ -58,6 +99,111 @@ function Write-Warn {
     Write-Host "!! $Message" -ForegroundColor Yellow
 }
 
+function Write-Ok {
+    param([string]$Message)
+    Write-Host "OK $Message" -ForegroundColor Green
+}
+
+# Shows a numbered to-do list for something only the user can do, then waits
+# for Enter. In -Unattended mode it only prints.
+function Show-ManualStep {
+    param(
+        [string]$Title,
+        [string[]]$Instructions
+    )
+    Write-Host ""
+    Write-Host "------------------------------------------------------------" -ForegroundColor Yellow
+    Write-Host " MANUAL STEP: $Title" -ForegroundColor Yellow
+    Write-Host "------------------------------------------------------------" -ForegroundColor Yellow
+    $n = 1
+    foreach ($line in $Instructions) {
+        if ($line -eq "") { Write-Host ""; continue }
+        if ($line.StartsWith("   ")) { Write-Host "      $($line.Trim())" }
+        else { Write-Host "  $n. $line"; $n++ }
+    }
+    if (-not $Unattended) {
+        Write-Host ""
+        [void](Read-Host "When you have done this, press Enter to continue")
+    }
+}
+
+function Confirm-Yes {
+    param([string]$Question)
+    if ($Unattended) { return $false }
+    $answer = Read-Host "$Question [y/N]"
+    return ($answer -match '^(y|yes)$')
+}
+
+# Winget installs update PATH in the registry but not in this running
+# session; re-read it so a freshly installed tool is usable straight away.
+function Update-SessionPath {
+    $machine = [Environment]::GetEnvironmentVariable("Path", "Machine")
+    $user = [Environment]::GetEnvironmentVariable("Path", "User")
+    $env:Path = (@($machine, $user) | Where-Object { $_ }) -join ";"
+}
+
+function Test-IsAdmin {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Find-OpenSsl {
+    $cmd = Get-Command openssl -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $roots = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, (Join-Path $env:LOCALAPPDATA "Programs")) | Where-Object { $_ }
+    $relative = @(
+        "Git\usr\bin\openssl.exe",
+        "Git\mingw64\bin\openssl.exe",
+        "OpenSSL-Win64\bin\openssl.exe",
+        "OpenSSL-Win32\bin\openssl.exe",
+        "OpenSSL\bin\openssl.exe",
+        "FireDaemon OpenSSL 3\bin\openssl.exe"
+    )
+    foreach ($root in $roots) {
+        foreach ($rel in $relative) {
+            $candidate = Join-Path $root $rel
+            if (Test-Path $candidate) { return $candidate }
+        }
+    }
+    return $null
+}
+
+function Install-OpenSsl {
+    $found = Find-OpenSsl
+    if ($found) { return $found }
+
+    Write-Warn "OpenSSL was not found (checked PATH, Git for Windows and the standard OpenSSL folders)."
+    $winget = Get-Command winget -ErrorAction SilentlyContinue
+    if ($winget) {
+        Write-Host "Installing OpenSSL via winget (ShiningLight.OpenSSL.Light)..."
+        winget install -e --id ShiningLight.OpenSSL.Light --silent --accept-source-agreements --accept-package-agreements
+        Update-SessionPath
+        $found = Find-OpenSsl
+        if ($found) { return $found }
+        Write-Warn "winget finished but OpenSSL still can't be found."
+    } else {
+        Write-Warn "winget isn't available on this machine, so OpenSSL can't be installed automatically."
+    }
+
+    while (-not $found) {
+        Show-ManualStep -Title "Install OpenSSL" -Instructions @(
+            "Open https://slproweb.com/products/Win32OpenSSL.html in a browser.",
+            "Download 'Win64 OpenSSL v3.x Light' (the .exe installer, NOT the .msi if both are offered).",
+            "Run the installer and accept the defaults (it installs to C:\Program Files\OpenSSL-Win64).",
+            "   Alternative: installing Git for Windows (https://git-scm.com/download/win) also provides openssl."
+        )
+        Update-SessionPath
+        $found = Find-OpenSsl
+        if (-not $found) {
+            if ($Unattended) { break }
+            Write-Warn "Still can't find openssl.exe."
+            if (-not (Confirm-Yes "Try again?")) { break }
+        }
+    }
+    return $found
+}
+
 # vps_bridge/ -- this script lives in vps_bridge/scripts/
 $bridgeRoot = Split-Path -Parent $PSScriptRoot
 
@@ -67,16 +213,22 @@ if (-not $node) {
     Write-Warn "Node.js was not found on PATH."
     $winget = Get-Command winget -ErrorAction SilentlyContinue
     if ($winget) {
-        Write-Host "Attempting to install Node.js LTS via winget..."
-        winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements
-        Write-Warn "Node.js was just installed. Close this window and re-run this script from a NEW PowerShell session so PATH picks it up."
-        exit 0
-    } else {
-        throw "Node.js is required. Install the LTS release from https://nodejs.org/ and re-run this script."
+        Write-Host "Installing Node.js LTS via winget..."
+        winget install -e --id OpenJS.NodeJS.LTS --silent --accept-source-agreements --accept-package-agreements
+        Update-SessionPath
+        $node = Get-Command node -ErrorAction SilentlyContinue
     }
-} else {
-    Write-Host "Found node $(node --version)"
+    if (-not $node) {
+        Show-ManualStep -Title "Install Node.js" -Instructions @(
+            "Open https://nodejs.org/ in a browser.",
+            "Download the LTS installer (the big green button) and run it with the defaults.",
+            "Make sure 'Add to PATH' stays ticked.",
+            "   Then close this window and run 0_Setup-Bridge.bat again (a NEW window is needed so PATH updates)."
+        )
+        exit 0
+    }
 }
+Write-Ok "Found node $(node --version)"
 
 Set-Location $bridgeRoot
 
@@ -106,6 +258,15 @@ function New-RandomHexSecret {
     return -join ($secretBytes | ForEach-Object { $_.ToString('x2') })
 }
 
+function Get-EnvValue {
+    param([string]$Name, [string]$Default = "")
+    $line = Get-Content -Path $envPath | Where-Object { $_ -match "^\s*$Name=" } | Select-Object -First 1
+    if (-not $line) { return $Default }
+    $value = ($line -replace "^\s*$Name=", "").Trim()
+    if ($value -eq "") { return $Default }
+    return $value
+}
+
 $envContent = Get-Content -Path $envPath -Raw
 
 $hmacPlaceholder = "HMAC_SECRET=change-me-to-a-long-random-secret"
@@ -113,8 +274,7 @@ if ($envContent.Contains($hmacPlaceholder)) {
     $secret = New-RandomHexSecret
     $envContent = $envContent.Replace($hmacPlaceholder, "HMAC_SECRET=$secret")
     Set-Content -Path $envPath -Value $envContent -NoNewline
-    Write-Host "Generated a random HMAC_SECRET into .env"
-    Write-Warn "Copy this exact secret into the Android app's setup screen (Settings icon on first run): $secret"
+    Write-Ok "Generated a random HMAC_SECRET into .env"
 } else {
     Write-Host "HMAC_SECRET in .env is already customized -- leaving it alone"
 }
@@ -128,10 +288,19 @@ if ($envContent.Contains($jwtPlaceholder)) {
     $jwtSecret = New-RandomHexSecret
     $envContent = $envContent.Replace($jwtPlaceholder, "JWT_SECRET=$jwtSecret")
     Set-Content -Path $envPath -Value $envContent -NoNewline
-    Write-Host "Generated a random JWT_SECRET into .env"
-    Write-Warn "Mint a token for each paired device with: npm run issue-token -- --sub <id>"
+    Write-Ok "Generated a random JWT_SECRET into .env"
 } else {
     Write-Host "JWT_SECRET in .env is already customized -- leaving it alone"
+}
+
+# Where the phone will reach us. Needed for the certificate's SAN and the
+# wss:// URL printed at the end.
+$wssPort = [int](Get-EnvValue -Name "WSS_PORT" -Default "8443")
+if (-not $PublicHost -and -not $Unattended) {
+    Write-Host ""
+    Write-Host "What public IP address or DNS name will your phone use to reach this machine?"
+    Write-Host "(Your VPS provider's dashboard shows the IP. Press Enter to skip -- you can re-run later with -PublicHost.)"
+    $PublicHost = (Read-Host "Public IP / hostname").Trim()
 }
 
 Write-Step "Checking for a TLS certificate"
@@ -140,33 +309,136 @@ $certPath = Join-Path $certDir "server.crt"
 $keyPath = Join-Path $certDir "server.key"
 New-Item -ItemType Directory -Force -Path $certDir | Out-Null
 
-if ((Test-Path $certPath) -and (Test-Path $keyPath)) {
+$haveCert = (Test-Path $certPath) -and (Test-Path $keyPath)
+if ($haveCert -and -not $RegenerateCert) {
     Write-Host "certs/server.crt and certs/server.key already exist -- leaving them alone"
-} else {
-    $openssl = Get-Command openssl -ErrorAction SilentlyContinue
-    if (-not $openssl) {
-        $gitOpenssl = Join-Path $env:ProgramFiles "Git\usr\bin\openssl.exe"
-        if (Test-Path $gitOpenssl) {
-            $openssl = Get-Item -Path $gitOpenssl
+    try {
+        $existing = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($certPath)
+        $daysLeft = [int]($existing.NotAfter - (Get-Date)).TotalDays
+        $hasSan = ($existing.Extensions | Where-Object { $_.Oid.Value -eq "2.5.29.17" }) -ne $null
+        if ($daysLeft -lt 30) {
+            Write-Warn "The certificate expires in $daysLeft day(s) -- re-run with -RegenerateCert before then, or the bridge won't be reachable."
         }
+        if (-not $hasSan) {
+            Write-Warn "The certificate has no Subject Alternative Name, so modern clients may reject it. Re-run with -RegenerateCert."
+        }
+    } catch {
+        Write-Warn "Could not inspect the existing certificate: $($_.Exception.Message)"
     }
-
-    if ($openssl) {
-        $opensslPath = if ($openssl -is [System.Management.Automation.CommandInfo]) { $openssl.Source } else { $openssl.FullName }
-        Write-Host "Generating a self-signed dev certificate with $opensslPath"
-        & $opensslPath req -x509 -newkey rsa:2048 -nodes -keyout $keyPath -out $certPath -days 365 -subj "/CN=localhost"
-        if ($LASTEXITCODE -ne 0) { throw "openssl failed to generate the certificate (exit code $LASTEXITCODE)" }
-        Write-Host "Wrote $certPath and $keyPath"
-        Write-Warn "This is a self-signed DEV certificate. For production, replace it with a real certificate and set ALLOW_INSECURE_CERTIFICATES=false in the app."
+} else {
+    $opensslPath = Install-OpenSsl
+    if (-not $opensslPath) {
+        Write-Warn "No OpenSSL -- skipping certificate generation. Install it and re-run this script, or put your own certs/server.crt + certs/server.key in place (see README.md)."
     } else {
-        Write-Warn "openssl not found (checked PATH and Git for Windows' bundled copy)."
-        Write-Warn "Install Git for Windows (https://git-scm.com/) or OpenSSL for Windows, then re-run this script -- or generate certs/server.crt + certs/server.key yourself (see README.md) before starting the bridge."
+        if ($haveCert) {
+            Copy-Item -Path $certPath -Destination "$certPath.bak" -Force
+            Copy-Item -Path $keyPath -Destination "$keyPath.bak" -Force
+            Write-Host "Backed up the old pair to server.crt.bak / server.key.bak"
+        }
+
+        # Subject Alternative Names: localhost, this machine, its IPv4
+        # addresses, and the public host the user gave us.
+        $dns = New-Object System.Collections.Generic.List[string]
+        $ips = New-Object System.Collections.Generic.List[string]
+        $dns.Add("localhost"); $ips.Add("127.0.0.1")
+        if ($env:COMPUTERNAME) { $dns.Add($env:COMPUTERNAME.ToLower()) }
+        try {
+            Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop |
+                Where-Object { $_.IPAddress -and $_.IPAddress -notlike "169.254.*" } |
+                ForEach-Object { if (-not $ips.Contains($_.IPAddress)) { $ips.Add($_.IPAddress) } }
+        } catch { }
+        if ($PublicHost) {
+            $parsed = $null
+            if ([System.Net.IPAddress]::TryParse($PublicHost, [ref]$parsed)) {
+                if (-not $ips.Contains($PublicHost)) { $ips.Add($PublicHost) }
+            } elseif (-not $dns.Contains($PublicHost)) {
+                $dns.Add($PublicHost)
+            }
+        }
+        $altNames = @()
+        $i = 1; foreach ($d in $dns) { $altNames += "DNS.$i = $d"; $i++ }
+        $i = 1; foreach ($ip in $ips) { $altNames += "IP.$i = $ip"; $i++ }
+
+        # An explicit -config file: older OpenSSL builds fail `req` outright
+        # when they can't locate their default openssl.cnf, which is common
+        # for a Windows install.
+        $cnfPath = Join-Path $env:TEMP "mtx-openssl-$([guid]::NewGuid().ToString('N')).cnf"
+        $cnf = @(
+            "[req]",
+            "distinguished_name = dn",
+            "x509_extensions = v3",
+            "prompt = no",
+            "[dn]",
+            "CN = $(if ($PublicHost) { $PublicHost } else { 'localhost' })",
+            "[v3]",
+            "basicConstraints = CA:FALSE",
+            "keyUsage = digitalSignature, keyEncipherment",
+            "extendedKeyUsage = serverAuth",
+            "subjectAltName = @alt",
+            "[alt]"
+        ) + $altNames
+        Set-Content -Path $cnfPath -Value $cnf -Encoding ASCII
+        try {
+            Write-Host "Generating a self-signed certificate with $opensslPath"
+            Write-Host "  SAN: $((@($dns | ForEach-Object { "DNS:$_" }) + @($ips | ForEach-Object { "IP:$_" })) -join ', ')"
+            & $opensslPath req -x509 -newkey rsa:2048 -nodes -keyout $keyPath -out $certPath -days 825 -config $cnfPath
+            if ($LASTEXITCODE -ne 0) { throw "openssl failed to generate the certificate (exit code $LASTEXITCODE)" }
+        } finally {
+            Remove-Item -Path $cnfPath -Force -ErrorAction SilentlyContinue
+        }
+        Write-Ok "Wrote $certPath and $keyPath (valid 825 days)"
+        Write-Warn "This is a self-signed certificate: in the Android app, turn on 'Allow self-signed certificates' (or replace it with a real certificate later)."
     }
 }
 
 Write-Step "Building"
 npm run build
 if ($LASTEXITCODE -ne 0) { throw "npm run build failed (exit code $LASTEXITCODE)" }
+
+Write-Step "Windows Firewall: allow inbound TCP $wssPort (phone -> bridge)"
+$ruleName = "MetaTraderX vps_bridge WSS ($wssPort)"
+$ruleExists = $false
+try { $ruleExists = [bool](Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue) } catch { }
+if ($ruleExists) {
+    Write-Ok "Firewall rule '$ruleName' already exists"
+} elseif (Test-IsAdmin) {
+    New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Protocol TCP -LocalPort $wssPort -Action Allow -Profile Any | Out-Null
+    Write-Ok "Created firewall rule '$ruleName'"
+} else {
+    Write-Warn "Not running as Administrator, so the firewall rule can't be created automatically."
+    Show-ManualStep -Title "Open port $wssPort in Windows Firewall" -Instructions @(
+        "Press the Windows key, type 'PowerShell', right-click 'Windows PowerShell' and choose 'Run as administrator'.",
+        "Paste this single line and press Enter:",
+        "   New-NetFirewallRule -DisplayName '$ruleName' -Direction Inbound -Protocol TCP -LocalPort $wssPort -Action Allow",
+        "You can close that window afterwards.",
+        "   (Or just re-run 0_Setup-Bridge.bat by right-clicking it > 'Run as administrator'.)"
+    )
+}
+
+Show-ManualStep -Title "Open port $wssPort at your VPS provider (skip if you run this at home / have no provider firewall)" -Instructions @(
+    "Log in to your VPS provider's website (AWS, Azure, Contabo, Hetzner, ...).",
+    "Find 'Firewall', 'Security group' or 'Network rules' for this server.",
+    "Add an INBOUND rule: protocol TCP, port $wssPort, source 'Any' (or just your phone's/ISP's range).",
+    "   Do NOT open port 5555 -- that is the bridge<->MT5 port and must stay local."
+)
+
+Write-Step "Creating the first device access token"
+$token = $null
+# Windows PowerShell 5.1 turns native stderr output into a terminating error
+# under 'Stop'; npm warnings must not abort setup.
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try { $tokenOutput = & npm run --silent issue-token -- --sub $DeviceId 2>&1 | Out-String } finally { $ErrorActionPreference = $prevEap }
+# ts-node-dev prints a "[INFO] ... ts-node-dev ver." banner before the token;
+# the token is always the last line.
+$tokenLine = ($tokenOutput -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 1)
+if ($LASTEXITCODE -eq 0 -and $tokenLine -and $tokenLine.Trim() -match '^[\w-]+\.[\w-]+\.[\w-]+$') {
+    $token = $tokenLine.Trim()
+    Write-Ok "Minted a token for device '$DeviceId'"
+} else {
+    Write-Warn "Could not mint a token automatically: $($tokenOutput.Trim())"
+    Write-Warn "Do it by hand later: npm run issue-token -- --sub $DeviceId"
+}
 
 if ($RegisterStartupTask) {
     $startupArg = if ($EnableBridgeControlPanel) { "run supervise" } else { "start" }
@@ -183,12 +455,45 @@ if ($RegisterStartupTask) {
     }
 }
 
-Write-Step "Done"
-Write-Host "Next steps:"
-Write-Host "  1. Start it:  npm start   (from $bridgeRoot)"
-Write-Host "     ...or npm run supervise to also enable mt5_ea's on-chart Bridge Control Panel (stop/restart from the EA)."
-if (-not $RegisterStartupTask) {
-    Write-Host "     ...or re-run this script with -RegisterStartupTask (add -EnableBridgeControlPanel for the panel) to auto-start it at logon."
+# ---- Summary + guided hand-off ------------------------------------------
+$hmacNow = Get-EnvValue -Name "HMAC_SECRET"
+$hostForUrl = if ($PublicHost) { $PublicHost } else { "<your-server-ip>" }
+$wssUrl = "wss://${hostForUrl}:$wssPort"
+
+Write-Step "Setup finished -- values for the Android app"
+Write-Host "  Bridge URL   : $wssUrl"
+Write-Host "  HMAC secret  : $hmacNow"
+if ($token) { Write-Host "  Access token : $token" }
+else { Write-Host "  Access token : (not created -- see warning above)" }
+Write-Host ""
+Write-Warn "Treat the secret and token like passwords: don't screenshot or share them. Copy them to your phone via a password manager or a private note."
+
+Show-ManualStep -Title "Start the bridge" -Instructions @(
+    "Open the folder $bridgeRoot in File Explorer.",
+    "Click the address bar, type 'cmd' and press Enter (a black window opens in that folder).",
+    "Type:  npm start   and press Enter.",
+    "Wait until you see 'WSS server listening'. Keep that window open (or re-run this setup with -RegisterStartupTask to start it automatically at logon)."
+)
+
+Show-ManualStep -Title "Connect the Android app" -Instructions @(
+    "Install and open the MetaTraderX app on your phone; on first run the Setup screen appears (otherwise tap the Settings gear).",
+    "Bridge URL: $wssUrl",
+    "HMAC secret: paste the 'HMAC secret' value shown above.",
+    "Access token: paste the 'Access token' value shown above.",
+    "Turn ON 'Allow self-signed certificates' (needed for the certificate this script created).",
+    "Tap Save / Connect. The dashboard should show the bridge as connected (the account stays empty until the EA is attached)."
+)
+
+if (-not $Unattended -and (Confirm-Yes "Install the MT5 Expert Advisor on this machine now?")) {
+    $installEa = Join-Path (Split-Path -Parent $bridgeRoot) "mt5_ea\scripts\install-ea.ps1"
+    if (Test-Path $installEa) {
+        & $installEa
+    } else {
+        Write-Warn "Could not find $installEa"
+    }
+} else {
+    Write-Host "Later: run mt5_ea\scripts\install-ea.ps1 (it also prints the MetaTrader GUI steps)."
 }
-Write-Host "  2. Set up the EA on this same machine: mt5_ea/scripts/install-ea.ps1"
-Write-Host "  3. In the Android app's setup screen, enter this bridge's wss:// URL and the HMAC_SECRET printed above."
+
+Write-Step "Done"
+Write-Host "Updating later: double-click 1_Restart-Bridge.bat. Re-show these values any time by re-running 0_Setup-Bridge.bat (nothing is overwritten)."
