@@ -1,5 +1,6 @@
 import type { WsRelayServer } from "./ws/wsServer";
 import type { TcpBridgeServer } from "./tcp/tcpBridge";
+import type { TerminalProvisioner } from "./terminals/terminalProvisioner";
 import { createLogger } from "./logger";
 import type { MessageType } from "./schemas/types";
 import { symbolCatalog, withResolvedSymbol } from "./utils/symbolMapper";
@@ -31,6 +32,11 @@ interface EaEnvelope {
  *     request -- it has nothing to do with any of them. News in particular
  *     never reaches MT5 at all, by design (docs/NEWS_FEED_PLAN.md): it is
  *     purely informational and carries no order-path implication.
+ *   - ADD_ACCOUNT, RESTART_TERMINAL and LIST_MANAGED_TERMINALS are absent
+ *     too, but they are not reads: wsServer.ts hands them to
+ *     terminals/terminalProvisioner.ts, which starts and stops MT5
+ *     terminals on the VPS. No EA can act on them -- an account being added
+ *     has no EA yet, and a terminal being restarted is the EA's own host.
  *   - REQUEST_STRUCTURE_ANALYSIS *is* forwarded, and is the only analysis
  *     type that is. It cannot be answered from cache: the bridge holds one
  *     structural reading per account (the EA's default preset), and a re-run
@@ -95,7 +101,11 @@ export const forwardedToEa: MessageType[] = [
  *     routed there (single-account setups don't need to specify it).
  */
 
-export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): void {
+export function wireRelay(
+  wsServer: WsRelayServer,
+  tcpBridge: TcpBridgeServer,
+  terminalProvisioner?: TerminalProvisioner
+): void {
   // Lets the WSS side resolve an omitted accountId to the same terminal this
   // file would route to, so the pre-trade guards read the telemetry of the
   // account that is actually about to receive the order. See
@@ -202,10 +212,13 @@ export function wireRelay(wsServer: WsRelayServer, tcpBridge: TcpBridgeServer): 
 
   tcpBridge.onTerminalConnected((accountId, broker) => {
     logger.info("Terminal registered", { accountId, broker, activeTerminals: tcpBridge.listAccountIds().length });
+    // A bridge-launched terminal's INIT is also the proof its login worked.
+    terminalProvisioner?.handleEaConnected(accountId);
   });
 
   tcpBridge.onTerminalDisconnected((accountId) => {
     logger.info("Terminal unregistered", { accountId, activeTerminals: tcpBridge.listAccountIds().length });
+    terminalProvisioner?.handleEaDisconnected(accountId);
     // Drop the cached Market Watch with the terminal that owned it: a
     // reconnecting EA re-exports on INIT, and a terminal that's gone should
     // not keep answering the app's symbol picker with a stale list (the

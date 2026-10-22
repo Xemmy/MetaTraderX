@@ -178,6 +178,56 @@ since journal entries are stored under whatever the EA itself reported.
 Set `TRADE_JOURNAL_ENABLED=false` to disable entirely and get the original fully-in-memory bridge
 back. The journal file grows unbounded — no rotation yet; add one if it's ever actually needed.
 
+## Adding accounts from the app
+
+One MT5 terminal can be logged into exactly one account, and MQL5 has no call to switch it, so a
+new account always needs another terminal. Terminal provisioning (`src/terminals/terminalProvisioner.ts`)
+lets the bridge start that terminal when the app asks, instead of you logging one in over RDP. It is
+the same mechanism as `mt5_ea/scripts/run-headless.ps1`, moved into the bridge.
+
+**One-time setup (Windows only):**
+
+1. Install MetaTrader 5 in **portable** mode into its own folder, e.g. `C:\MT5-Template`.
+2. Open it once and, under *Tools > Options > Expert Advisors*, allow Algo Trading and add
+   `127.0.0.1` to the allow-list. `/config:` startup can't set these, so they have to be in the
+   template.
+3. Copy the compiled `BridgeEA.ex5` into its `MQL5\Experts\`, then close the terminal.
+4. Set `TERMINAL_TEMPLATE_DIR=C:\MT5-Template` in `.env` (other `TERMINAL_*` settings are in
+   `.env.example`) and restart the bridge.
+
+**What happens on `ADD_ACCOUNT`** (login, server, password, preset, optional chart symbol/period):
+
+- The template is copied to `TERMINALS_ROOT_DIR\<login>\` and the preset from
+  `mt5_ea/configs/` into its `MQL5\Presets\`.
+- The bridge writes a `/config:` startup ini (`[Common]` login/password/server, `[StartUp]`
+  BridgeEA + preset + chart), then launches `terminal64.exe /portable`. It ACKs once launched.
+- When that terminal's EA sends its TCP `INIT` for the login, the account is `running` (pushed as
+  `TERMINAL_STATUS`) and appears in the app like any other. If no EA connects within
+  `TERMINAL_LOGIN_TIMEOUT_MS`, the bridge stops the terminal, forgets the account and reports
+  `failed`, so the trader can correct the details and add it again.
+
+`RESTART_TERMINAL` stops and relaunches one managed terminal. By default it doesn't send credentials,
+so the terminal resumes the login it saved itself; an optional `password` re-sends them.
+`LIST_MANAGED_TERMINALS` returns `MANAGED_TERMINALS`, including `available: false` (and a `reason`)
+when this bridge can't provision. The app then hides "Add account". On startup the bridge relaunches
+any registered terminal that isn't already running.
+
+**Safety and security:**
+
+- Only an **unrestricted** device token (no `--accounts` scope) may send these. A scoped device gets
+  `TERMINAL_MANAGEMENT_NOT_AUTHORIZED`, and only unrestricted devices receive `TERMINAL_STATUS`.
+- The password is never logged, never written to `TERMINAL_REGISTRY_PATH`, and never sent back.
+  The startup ini that holds it is deleted as soon as the EA connects, or after
+  `TERMINAL_INI_DELETE_AFTER_MS` at most. Every field is pattern-checked with no line breaks
+  allowed, so a value can't inject extra ini keys.
+- Only processes whose executable is the bridge's own clone (`<root>\<login>\terminal64.exe`) are
+  ever stopped. A terminal you started by hand is never touched, and `ADD_ACCOUNT` for a login whose
+  EA is already connected from elsewhere is refused (`ACCOUNT_ALREADY_CONNECTED`).
+- `MAX_MANAGED_TERMINALS` and `TERMINAL_MAX_REQUESTS_PER_MINUTE` bound how much a client can start.
+- Restarting a terminal takes its EA offline until it reconnects. Positions stay with the broker,
+  but EA-side virtual SL/TP and basket guards aren't enforced in that window. The app's confirmation
+  dialog says this.
+
 ## Critical-Event Notifier
 
 `android_app`'s own alert rules (price/trend/P&L) only evaluate while the app is running or inside

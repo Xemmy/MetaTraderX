@@ -49,6 +49,24 @@ it's auto-detected from the MT5 EA's `ACCOUNT_INFO.broker` field once
 connected (`BrokerProfile.fromAccountCompany`), shown as "Waiting for
 account..." until then.
 
+### Adding MT5 accounts from the app
+
+When the bridge has terminal provisioning set up (`vps_bridge/README.md`, "Adding accounts from the
+app"), an **Add account** button shows under the account list. It appears on the Dashboard's
+Accounts block, in the account-switcher sheet, and on the empty "Waiting for a connected account"
+screen. The form (`features/dashboard/screens/add_account_screen.dart`) sends `ADD_ACCOUNT` with
+login, server, password, EA preset and optional chart symbol/timeframe. The bridge starts a new
+MetaTrader 5 terminal on the VPS for it, and the account then joins the list the usual way once its
+EA connects. The password is held only in the form's text field, cleared right after sending, and
+never stored on the phone.
+
+Accounts added this way are listed with their state (`TERMINAL_STATUS`), each with a menu for
+**Restart terminal** (optionally re-sending the password). Restart goes through
+`confirmDestructiveAction`, because the EA is offline while MT5 relaunches. State lives in
+`features/dashboard/state/managed_terminals_provider.dart`, a bridge-wide provider like
+`newsFeedProvider`. The button stays hidden until the bridge reports `available: true`, and it needs
+an unrestricted access token.
+
 ## Symbol selection
 
 Symbols are picked, not typed (`widgets/symbol_selector_widget.dart`). MQL5's
@@ -697,6 +715,7 @@ signature needs a managed release key kept in CI secrets.
   | Stop Cycle | `STOP_PROFIT_CYCLE` | `widgets/unmanaged_position_card.dart` | yes |
   | Cancel order (per pending order) | `CANCEL_PENDING_ORDER` | `widgets/position_group_card.dart` (via `sheets/pending_order_sheet.dart`) | yes — names ticket, type, lots, symbol, entry |
   | Close on Reversal (enable) | `SET_EA_CONFIG` `reversalGuard` | `settings/widgets/reversal_guard_section.dart` | yes — states the arm/give-back/floor it will close at; the EA closes on its own afterwards |
+  | Restart terminal | `RESTART_TERMINAL` | `dashboard/widgets/managed_terminals_section.dart` | yes — says the EA (virtual SL/TP, basket targets, kill-switch) is offline until it reconnects |
 
   Two of those were unguarded until this audit. **PANIC** fired `NUKE_ALL` on a
   single tap from the AppBar of every tab, beside the account dropdown —

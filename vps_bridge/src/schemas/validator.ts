@@ -1,5 +1,8 @@
 import Ajv, { type ErrorObject, type ValidateFunction } from "ajv";
 import { envelopeSchema } from "./envelope.schema";
+import { addAccountSchema } from "./addAccount.schema";
+import { restartTerminalSchema } from "./restartTerminal.schema";
+import { listManagedTerminalsSchema } from "./listManagedTerminals.schema";
 import { accountInfoSchema } from "./accountInfo.schema";
 import { executeOrderSchema } from "./executeOrder.schema";
 import { tradeUpdateSchema } from "./tradeUpdate.schema";
@@ -113,6 +116,9 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   Q_ASSISTANT: ajv.compile(qAssistantSchema),
   GET_NEWS: ajv.compile(getNewsSchema),
   GET_TRADE_HISTORY: ajv.compile(getTradeHistorySchema),
+  ADD_ACCOUNT: ajv.compile(addAccountSchema),
+  RESTART_TERMINAL: ajv.compile(restartTerminalSchema),
+  LIST_MANAGED_TERMINALS: ajv.compile(listManagedTerminalsSchema),
   PING: ajv.compile(pingSchema),
 };
 

@@ -4,6 +4,7 @@ import { createLogger } from "./logger";
 import { WsRelayServer } from "./ws/wsServer";
 import { TcpBridgeServer } from "./tcp/tcpBridge";
 import { wireRelay } from "./relay";
+import { createTerminalProvisioner } from "./terminals/terminalProvisioner";
 
 const logger = createLogger("bootstrap");
 
@@ -15,10 +16,17 @@ function main(): void {
   const wsServer = new WsRelayServer();
   const tcpBridge = new TcpBridgeServer();
 
-  wireRelay(wsServer, tcpBridge);
+  const terminalProvisioner = createTerminalProvisioner(() => tcpBridge.listAccountIds());
+  terminalProvisioner.load();
+  wsServer.attachTerminalProvisioner(terminalProvisioner);
+
+  wireRelay(wsServer, tcpBridge, terminalProvisioner);
 
   wsServer.start();
   tcpBridge.start();
+  // Relaunch any app-added terminal that isn't running (e.g. after a VPS
+  // reboot). A no-op unless TERMINAL_TEMPLATE_DIR is configured.
+  void terminalProvisioner.resumeAll();
 
   /** Bounds how long a shutdown waits on Sentry, so a slow/unreachable DSN can't wedge the exit. */
   const SENTRY_FLUSH_TIMEOUT_MS = 2000;
@@ -31,6 +39,7 @@ function main(): void {
     shuttingDown = true;
 
     logger.info("Shutting down", { signal });
+    terminalProvisioner.stop();
     wsServer.stop();
     tcpBridge.stop();
     // Otherwise the exit below discards whatever crash report prompted it --

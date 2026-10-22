@@ -1,0 +1,319 @@
+import 'dart:async';
+
+import 'package:android_app/core/models/bridge_inbound_message.dart';
+import 'package:android_app/core/models/managed_terminal.dart';
+import 'package:android_app/core/models/message_type.dart';
+import 'package:android_app/core/network/connection_status.dart';
+import 'package:android_app/core/network/websocket_service.dart';
+import 'package:android_app/core/utils/wire_labels.dart';
+import 'package:android_app/features/dashboard/providers/dashboard_providers.dart';
+import 'package:android_app/features/dashboard/state/managed_terminals_provider.dart';
+import 'package:android_app/features/dashboard/widgets/managed_terminals_section.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// Captures the terminal-management sends; everything else is inert.
+class _FakeWebSocketService extends WebSocketService {
+  final _status = StreamController<WebSocketConnectionStatus>.broadcast();
+  final _msgs = StreamController<BridgeInboundMessage>.broadcast();
+  final _err = StreamController<String?>.broadcast();
+  final _latency = StreamController<int>.broadcast();
+
+  int listCalls = 0;
+  final List<AddAccountRequest> adds = [];
+  final List<({String login, String? password})> restarts = [];
+  bool connected = true;
+
+  @override
+  Stream<WebSocketConnectionStatus> get statusStream => _status.stream;
+  @override
+  Stream<BridgeInboundMessage> get messages => _msgs.stream;
+  @override
+  Stream<String?> get errorStream => _err.stream;
+  @override
+  Stream<int> get latencyStream => _latency.stream;
+
+  void emitMessage(BridgeInboundMessage message) => _msgs.add(message);
+  void emitStatus(WebSocketConnectionStatus status) => _status.add(status);
+
+  @override
+  bool sendListManagedTerminals() {
+    listCalls++;
+    return connected;
+  }
+
+  @override
+  bool sendAddAccount(AddAccountRequest request) {
+    if (!connected) return false;
+    adds.add(request);
+    return true;
+  }
+
+  @override
+  bool sendRestartTerminal(String login, {String? password}) {
+    if (!connected) return false;
+    restarts.add((login: login, password: password));
+    return true;
+  }
+
+  Future<void> disposeFake() async {
+    await _status.close();
+    await _msgs.close();
+    await _err.close();
+    await _latency.close();
+  }
+}
+
+BridgeBroadcastMessage _list(Map<String, dynamic> payload) =>
+    BridgeBroadcastMessage(type: MessageType.managedTerminals, payload: payload, timestamp: 1);
+
+const _terminalJson = {
+  'login': '25049779',
+  'server': 'Exness-MT5Real8',
+  'preset': 'Standard_Account',
+  'state': 'running',
+  'addedAt': 1700000000000,
+};
+
+void main() {
+  group('ManagedTerminal models', () {
+    test('parses a MANAGED_TERMINALS payload', () {
+      final list = ManagedTerminals.fromJson({
+        'available': true,
+        'maxTerminals': 10,
+        'terminals': [_terminalJson],
+      });
+      expect(list.available, isTrue);
+      expect(list.maxTerminals, 10);
+      expect(list.terminals.single.login, '25049779');
+      expect(list.terminals.single.state, ManagedTerminalState.running);
+      expect(list.terminals.single.lastError, isNull);
+    });
+
+    test('an unknown state from a newer bridge reads as not connected, never running', () {
+      final t = ManagedTerminal.fromJson({..._terminalJson, 'state': 'hibernating'});
+      expect(t.state, ManagedTerminalState.notConnected);
+    });
+
+    test('tolerates a reply with no terminals key', () {
+      final list = ManagedTerminals.fromJson({'available': false, 'reason': 'not windows'});
+      expect(list.available, isFalse);
+      expect(list.reason, 'not windows');
+      expect(list.terminals, isEmpty);
+    });
+
+    test('AddAccountRequest.toJson matches the bridge schema field names', () {
+      const request = AddAccountRequest(
+        login: '1',
+        server: 'S',
+        password: 'p',
+        preset: AccountPreset.ftmoChallenge,
+        chartSymbol: 'XAUUSDm',
+        chartPeriod: 'H1',
+      );
+      expect(request.toJson(), {
+        'login': '1',
+        'server': 'S',
+        'password': 'p',
+        'preset': 'FTMO_Challenge',
+        'chartSymbol': 'XAUUSDm',
+        'chartPeriod': 'H1',
+      });
+    });
+
+    test('AddAccountRequest.toJson omits an empty chart symbol', () {
+      const request = AddAccountRequest(login: '1', server: 'S', password: 'p', preset: AccountPreset.standardAccount);
+      expect(request.toJson().containsKey('chartSymbol'), isFalse);
+      expect(request.toJson().containsKey('chartPeriod'), isFalse);
+    });
+
+    test('validators mirror the bridge patterns', () {
+      expect(AddAccountRequest.validateLogin('25049779'), isNull);
+      expect(AddAccountRequest.validateLogin('../x'), isNotNull);
+      expect(AddAccountRequest.validateServer('Broker Live (2)'), isNull);
+      expect(AddAccountRequest.validateServer('a\nLogin=1'), isNotNull);
+      expect(AddAccountRequest.validatePassword('s3cret!'), isNull);
+      expect(AddAccountRequest.validatePassword('a\nb'), isNotNull);
+      expect(AddAccountRequest.validatePassword(''), isNotNull);
+      expect(AddAccountRequest.validateChartSymbol(''), isNull);
+      expect(AddAccountRequest.validateChartSymbol('XAU USD'), isNotNull);
+    });
+
+    test('ACK labels exist for the new commands', () {
+      expect(humanAckLabel('ADD_ACCOUNT'), isNot(contains('ADD_ACCOUNT')));
+      expect(humanAckLabel('RESTART_TERMINAL'), 'Terminal restarting');
+    });
+  });
+
+  group('ManagedTerminalsNotifier', () {
+    late _FakeWebSocketService service;
+    late ManagedTerminalsNotifier notifier;
+
+    setUp(() {
+      service = _FakeWebSocketService();
+      notifier = ManagedTerminalsNotifier(service);
+    });
+
+    tearDown(() async {
+      notifier.dispose();
+      await service.disposeFake();
+    });
+
+    test('availability is unknown until the bridge answers', () {
+      expect(notifier.state.available, isNull);
+    });
+
+    test('asks for the list on every connect', () async {
+      service.emitStatus(WebSocketConnectionStatus.connected);
+      await Future<void>.delayed(Duration.zero);
+      service.emitStatus(WebSocketConnectionStatus.reconnecting);
+      service.emitStatus(WebSocketConnectionStatus.connected);
+      await Future<void>.delayed(Duration.zero);
+      expect(service.listCalls, 2);
+    });
+
+    test('a MANAGED_TERMINALS reply replaces the list', () async {
+      service.emitMessage(_list({'available': true, 'maxTerminals': 10, 'terminals': [_terminalJson]}));
+      await Future<void>.delayed(Duration.zero);
+      expect(notifier.state.available, isTrue);
+      expect(notifier.state.terminals.keys, ['25049779']);
+    });
+
+    test('a TERMINAL_STATUS push upserts one terminal', () async {
+      service.emitMessage(_list({'available': true, 'maxTerminals': 10, 'terminals': [_terminalJson]}));
+      service.emitMessage(BridgeBroadcastMessage(
+        type: MessageType.terminalStatus,
+        payload: {..._terminalJson, 'login': '111', 'state': 'starting'},
+        timestamp: 2,
+      ));
+      service.emitMessage(BridgeBroadcastMessage(
+        type: MessageType.terminalStatus,
+        payload: {..._terminalJson, 'state': 'failed', 'lastError': 'No EA connected'},
+        timestamp: 3,
+      ));
+      await Future<void>.delayed(Duration.zero);
+      expect(notifier.state.terminals['111']!.state, ManagedTerminalState.starting);
+      expect(notifier.state.terminals['25049779']!.state, ManagedTerminalState.failed);
+      expect(notifier.state.terminals['25049779']!.lastError, 'No EA connected');
+    });
+
+    test('a provisioning ERROR is recorded, and PROVISIONING_UNAVAILABLE hides the feature', () async {
+      service.emitMessage(_list({'available': true, 'maxTerminals': 10, 'terminals': []}));
+      service.emitMessage(const BridgeErrorMessage(
+        code: 'PROVISIONING_UNAVAILABLE',
+        detail: 'TERMINAL_TEMPLATE_DIR is not set',
+        timestamp: 1,
+      ));
+      await Future<void>.delayed(Duration.zero);
+      expect(notifier.state.available, isFalse);
+      expect(notifier.state.lastError, 'TERMINAL_TEMPLATE_DIR is not set');
+    });
+
+    test('ignores unrelated errors', () async {
+      service.emitMessage(const BridgeErrorMessage(code: 'DRAWDOWN_LIMIT_EXCEEDED', timestamp: 1));
+      await Future<void>.delayed(Duration.zero);
+      expect(notifier.state.lastError, isNull);
+    });
+
+    test('addAccount and restart pass through, and report a dead connection', () {
+      const request = AddAccountRequest(login: '1', server: 'S', password: 'p', preset: AccountPreset.standardAccount);
+      expect(notifier.addAccount(request), isTrue);
+      expect(notifier.restart('1', password: 'new'), isTrue);
+      expect(service.adds.single.login, '1');
+      expect(service.restarts.single, (login: '1', password: 'new'));
+      service.connected = false;
+      expect(notifier.addAccount(request), isFalse);
+    });
+  });
+
+  group('ManagedTerminalsSection', () {
+    late _FakeWebSocketService service;
+
+    setUp(() => service = _FakeWebSocketService());
+    tearDown(() async => service.disposeFake());
+
+    Future<void> pump(WidgetTester tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [webSocketServiceProvider.overrideWithValue(service)],
+          child: const MaterialApp(home: Scaffold(body: SingleChildScrollView(child: ManagedTerminalsSection()))),
+        ),
+      );
+    }
+
+    testWidgets('renders nothing until the bridge says it can provision', (tester) async {
+      await pump(tester);
+      expect(find.byKey(const ValueKey('add-account-button')), findsNothing);
+
+      service.emitMessage(_list({'available': false, 'reason': 'not windows', 'maxTerminals': 0}));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('add-account-button')), findsNothing);
+    });
+
+    testWidgets('shows Add account and the managed terminals once available', (tester) async {
+      await pump(tester);
+      service.emitMessage(_list({'available': true, 'maxTerminals': 10, 'terminals': [_terminalJson]}));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('add-account-button')), findsOneWidget);
+      expect(find.byKey(const ValueKey('managed-terminal-25049779')), findsOneWidget);
+      expect(find.textContaining('Running'), findsOneWidget);
+    });
+
+    testWidgets('Restart confirms first, and only sends on confirm', (tester) async {
+      await pump(tester);
+      service.emitMessage(_list({'available': true, 'maxTerminals': 10, 'terminals': [_terminalJson]}));
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('managed-terminal-menu-25049779')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Restart terminal'));
+      await tester.pumpAndSettle();
+      expect(find.text('Restart terminal?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(service.restarts, isEmpty);
+
+      await tester.tap(find.byKey(const ValueKey('managed-terminal-menu-25049779')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Restart terminal'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Restart'));
+      await tester.pumpAndSettle();
+      expect(service.restarts.single, (login: '25049779', password: null));
+    });
+
+    testWidgets('the Add account form validates before sending, then sends and closes', (tester) async {
+      // Tall enough for the whole form, so every field and the submit
+      // button are on screen without scrolling.
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pump(tester);
+      service.emitMessage(_list({'available': true, 'maxTerminals': 10, 'terminals': []}));
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('add-account-button')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('add-account-submit')));
+      await tester.pumpAndSettle();
+      expect(service.adds, isEmpty);
+      expect(find.text('Enter the MT5 login number'), findsOneWidget);
+
+      await tester.enterText(find.byKey(const ValueKey('add-account-login')), '25049779');
+      await tester.enterText(find.byKey(const ValueKey('add-account-server')), 'Exness-MT5Real8');
+      await tester.enterText(find.byKey(const ValueKey('add-account-password')), 'hunter2!');
+      await tester.tap(find.byKey(const ValueKey('add-account-submit')));
+      await tester.pumpAndSettle();
+
+      final sent = service.adds.single;
+      expect(sent.login, '25049779');
+      expect(sent.server, 'Exness-MT5Real8');
+      expect(sent.password, 'hunter2!');
+      expect(sent.preset, AccountPreset.standardAccount);
+      // The form popped back to the section.
+      expect(find.byKey(const ValueKey('add-account-submit')), findsNothing);
+    });
+  });
+}

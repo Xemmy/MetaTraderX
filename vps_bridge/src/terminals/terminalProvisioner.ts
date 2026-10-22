@@ -1,0 +1,627 @@
+import { execFile, spawn } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { config } from "../config";
+import { createLogger } from "../logger";
+import type {
+  AddAccountPayload,
+  ManagedTerminalPayload,
+  ManagedTerminalState,
+  ManagedTerminalsPayload,
+} from "../schemas/types";
+
+const logger = createLogger("terminals");
+
+/**
+ * Terminal provisioning: adding an MT5 account from the app instead of over
+ * RDP.
+ *
+ * One MT5 terminal process can be logged into exactly one account, and MQL5
+ * has no call to switch it to another -- so "add an account" can only mean
+ * "start another terminal". This does what mt5_ea/scripts/run-headless.ps1
+ * does by hand: clone a portable template install into
+ * TERMINALS_ROOT_DIR/<login>/, drop a `/config:` startup ini into it that
+ * logs in and attaches BridgeEA with a preset, and launch it. The account
+ * then shows up in the app the ordinary way -- its EA connects over TCP and
+ * sends INIT -- which is also how this class learns the login worked.
+ *
+ * What it deliberately never does:
+ *   - store the password. It goes into the startup ini and nowhere else, and
+ *     that file is deleted as soon as the EA connects (or after
+ *     iniDeleteAfterMs, whichever is first). The registry file holds login,
+ *     server and preset only.
+ *   - touch a terminal it did not start. Only processes whose executable is
+ *     this class's own clone of the template are ever killed; a terminal
+ *     somebody launched by hand is out of reach by construction.
+ */
+
+export class ProvisioningError extends Error {
+  constructor(
+    readonly code: string,
+    message: string
+  ) {
+    super(message);
+    this.name = "ProvisioningError";
+  }
+}
+
+/** A launched terminal process. `pid` can be undefined when the spawn itself failed. */
+export interface LaunchedTerminal {
+  pid?: number;
+  onExit(callback: (code: number | null) => void): void;
+}
+
+/**
+ * The OS-facing half, injected so tests never spawn anything. The default
+ * (windowsProcessOps) is Windows-only, like MT5 itself on a VPS.
+ */
+export interface TerminalProcessOps {
+  launch(exePath: string, args: string[], cwd: string): LaunchedTerminal;
+  /** PIDs of running processes whose executable is exactly `exePath`. */
+  findPids(exePath: string): Promise<number[]>;
+  kill(pid: number): void;
+}
+
+export interface TerminalProvisionerOptions {
+  templateDir?: string;
+  rootDir: string;
+  presetsDir: string;
+  registryPath: string;
+  maxTerminals: number;
+  loginTimeoutMs: number;
+  iniDeleteAfterMs: number;
+  platform: NodeJS.Platform;
+  ops: TerminalProcessOps;
+  /** Live EA connections (tcpBridge.listAccountIds), to spot a login that is already running somewhere. */
+  connectedAccounts: () => string[];
+  now?: () => number;
+}
+
+/** What survives a bridge restart. Never the password. */
+interface TerminalRecord {
+  login: string;
+  server: string;
+  preset: string;
+  chartSymbol: string;
+  chartPeriod: string;
+  addedAt: number;
+}
+
+interface LiveState {
+  state: ManagedTerminalState;
+  lastError?: string;
+  loginTimer?: NodeJS.Timeout;
+  iniTimer?: NodeJS.Timeout;
+  /** Set while the launch is the account's first one (ADD_ACCOUNT): a timeout then removes it again. */
+  adding: boolean;
+}
+
+export type TerminalStatusListener = (status: ManagedTerminalPayload) => void;
+
+const TERMINAL_EXE = "terminal64.exe";
+const STARTUP_INI = "mtx-startup.ini";
+const DEFAULT_CHART_SYMBOL = "EURUSD";
+const DEFAULT_CHART_PERIOD = "M15";
+/** How long a restart waits for the old process to go away before launching the new one. */
+const KILL_WAIT_MS = 10_000;
+const KILL_POLL_MS = 500;
+
+/**
+ * Renders the `/config:` startup ini, the same keys run-headless.ps1 writes.
+ * [Common] only when credentials are being supplied; without it the terminal
+ * resumes whatever login it saved itself.
+ *
+ * The schema patterns keep CR/LF out of every value, but this re-checks:
+ * a newline here would let a value write extra ini keys, and this function
+ * must stay safe even if a future caller skips the schema.
+ */
+export function renderStartupIni(params: {
+  login?: string;
+  password?: string;
+  server?: string;
+  preset: string;
+  chartSymbol: string;
+  chartPeriod: string;
+}): string {
+  for (const value of Object.values(params)) {
+    if (value !== undefined && /[\r\n]/.test(value)) {
+      throw new ProvisioningError("INVALID_PAYLOAD", "Account details may not contain line breaks");
+    }
+  }
+  const lines: string[] = [];
+  if (params.login && params.password) {
+    lines.push("[Common]", `Login=${params.login}`, `Password=${params.password}`);
+    if (params.server) lines.push(`Server=${params.server}`);
+  }
+  lines.push(
+    "[StartUp]",
+    "Expert=BridgeEA",
+    `ExpertParameters=${params.preset}.set`,
+    `Symbol=${params.chartSymbol}`,
+    `Period=${params.chartPeriod}`,
+    "ShutdownTerminal=0"
+  );
+  return lines.join("\r\n") + "\r\n";
+}
+
+/** UTF-16LE with a BOM -- what run-headless.ps1's `Set-Content -Encoding Unicode` writes, and what MT5's ini reader expects. */
+export function encodeIni(text: string): Buffer {
+  return Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]);
+}
+
+/** The login part of an EA account_id ("12345678" or "12345678:XGrid", see BridgeEA.mq5's BuildAccountId). */
+export function loginOfAccountId(accountId: string): string {
+  return accountId.split(":")[0];
+}
+
+export class TerminalProvisioner {
+  private readonly records = new Map<string, TerminalRecord>();
+  private readonly live = new Map<string, LiveState>();
+  /** Logins with an add/restart in flight, so two taps can't launch two terminals into one folder. */
+  private readonly busy = new Set<string>();
+  private readonly listeners: TerminalStatusListener[] = [];
+  private readonly now: () => number;
+
+  constructor(private readonly options: TerminalProvisionerOptions) {
+    this.now = options.now ?? Date.now;
+  }
+
+  /** Whether this bridge can provision at all, and if not, why -- the app hides "Add account" when not. */
+  availability(): { available: boolean; reason?: string } {
+    if (this.options.platform !== "win32") {
+      return { available: false, reason: "Adding accounts needs the bridge to run on Windows, next to MetaTrader 5." };
+    }
+    const template = this.options.templateDir;
+    if (!template) {
+      return { available: false, reason: "TERMINAL_TEMPLATE_DIR is not set in the bridge's .env." };
+    }
+    if (!fs.existsSync(path.join(template, TERMINAL_EXE))) {
+      return { available: false, reason: `No ${TERMINAL_EXE} in TERMINAL_TEMPLATE_DIR (${template}).` };
+    }
+    return { available: true };
+  }
+
+  onStatus(listener: TerminalStatusListener): void {
+    this.listeners.push(listener);
+  }
+
+  list(): ManagedTerminalsPayload {
+    const { available, reason } = this.availability();
+    return {
+      available,
+      reason,
+      maxTerminals: this.options.maxTerminals,
+      terminals: [...this.records.values()].map((record) => this.describe(record)),
+    };
+  }
+
+  /** Reads the registry written by earlier runs. A missing file is an empty registry; a corrupt one is logged and treated the same. */
+  load(): void {
+    let raw: string;
+    try {
+      raw = fs.readFileSync(this.options.registryPath, "utf8");
+    } catch {
+      return;
+    }
+    try {
+      const parsed = JSON.parse(raw) as { terminals?: unknown };
+      for (const entry of Array.isArray(parsed.terminals) ? parsed.terminals : []) {
+        const record = entry as Partial<TerminalRecord>;
+        if (typeof record.login !== "string" || !/^[0-9]{1,20}$/.test(record.login)) continue;
+        this.records.set(record.login, {
+          login: record.login,
+          server: String(record.server ?? ""),
+          preset: String(record.preset ?? "Standard_Account"),
+          chartSymbol: String(record.chartSymbol ?? DEFAULT_CHART_SYMBOL),
+          chartPeriod: String(record.chartPeriod ?? DEFAULT_CHART_PERIOD),
+          addedAt: typeof record.addedAt === "number" ? record.addedAt : this.now(),
+        });
+      }
+    } catch (err) {
+      logger.error("Managed-terminal registry is unreadable; starting with none", {
+        path: this.options.registryPath,
+        error: (err as Error).message,
+      });
+    }
+  }
+
+  /**
+   * Bridge startup: relaunch every registered terminal that isn't already
+   * running. One already running (the bridge restarted, MT5 didn't) is left
+   * alone -- its EA reconnects on its own and flips it to "running".
+   */
+  async resumeAll(): Promise<void> {
+    if (!this.availability().available) return;
+    for (const record of this.records.values()) {
+      try {
+        const pids = await this.options.ops.findPids(this.exePathFor(record.login));
+        if (pids.length > 0) {
+          this.setState(record.login, this.isConnected(record.login) ? "running" : "not_connected");
+          continue;
+        }
+        await this.launch(record, undefined, false);
+      } catch (err) {
+        this.setState(record.login, "not_connected", (err as Error).message);
+      }
+    }
+  }
+
+  /**
+   * ADD_ACCOUNT. Resolves once the terminal has been launched (state
+   * "starting"); whether the login actually worked arrives later as a
+   * TERMINAL_STATUS push. Throws ProvisioningError for anything refused up
+   * front, which the caller reports to the app as an ERROR.
+   */
+  async addAccount(request: AddAccountPayload): Promise<void> {
+    this.assertAvailable();
+    const login = request.login;
+    if (this.records.has(login)) {
+      throw new ProvisioningError(
+        "ACCOUNT_ALREADY_MANAGED",
+        `Account ${login} is already set up on this bridge -- restart it instead.`
+      );
+    }
+    if (this.busy.has(login)) {
+      throw new ProvisioningError("TERMINAL_BUSY", `Account ${login} is already being set up.`);
+    }
+    if (this.isConnected(login)) {
+      throw new ProvisioningError(
+        "ACCOUNT_ALREADY_CONNECTED",
+        `An EA for account ${login} is already connected from a terminal this bridge didn't start.`
+      );
+    }
+    if (this.records.size + this.addsInFlight() >= this.options.maxTerminals) {
+      throw new ProvisioningError(
+        "TERMINAL_LIMIT_REACHED",
+        `This bridge already runs ${this.options.maxTerminals} terminals (MAX_MANAGED_TERMINALS).`
+      );
+    }
+
+    const record: TerminalRecord = {
+      login,
+      server: request.server,
+      preset: request.preset,
+      chartSymbol: request.chartSymbol ?? DEFAULT_CHART_SYMBOL,
+      chartPeriod: request.chartPeriod ?? DEFAULT_CHART_PERIOD,
+      addedAt: this.now(),
+    };
+
+    this.busy.add(login);
+    try {
+      await this.ensureClone(login);
+      // A leftover process from an earlier failed attempt would hold the
+      // folder; launching a second copy into it is undefined behaviour.
+      await this.killManaged(login);
+      // Registered before launch, so a bridge crash mid-add still knows this
+      // terminal is its own and can stop or resume it.
+      this.records.set(login, record);
+      this.saveRegistry();
+      await this.launch(record, request.password, true);
+      logger.info("Managed terminal launched for new account", { login, server: record.server, preset: record.preset });
+    } catch (err) {
+      // Nothing was launched, so there is nothing to track: forget it again.
+      if (this.records.get(login) === record) {
+        this.records.delete(login);
+        this.live.delete(login);
+        this.saveRegistry();
+      }
+      throw err instanceof ProvisioningError ? err : new ProvisioningError("PROVISIONING_FAILED", (err as Error).message);
+    } finally {
+      this.busy.delete(login);
+    }
+  }
+
+  /** RESTART_TERMINAL: stop the managed terminal if it's up, then launch it again. */
+  async restart(login: string, password?: string): Promise<void> {
+    this.assertAvailable();
+    const record = this.records.get(login);
+    if (!record) {
+      throw new ProvisioningError(
+        "TERMINAL_NOT_MANAGED",
+        `Account ${login} wasn't added from the app, so this bridge won't restart its terminal.`
+      );
+    }
+    if (this.busy.has(login)) {
+      throw new ProvisioningError("TERMINAL_BUSY", `Account ${login} is already being restarted.`);
+    }
+    this.busy.add(login);
+    try {
+      await this.killManaged(login);
+      await this.launch(record, password, false);
+      logger.info("Managed terminal restarted", { login, withCredentials: password !== undefined });
+    } catch (err) {
+      throw err instanceof ProvisioningError ? err : new ProvisioningError("PROVISIONING_FAILED", (err as Error).message);
+    } finally {
+      this.busy.delete(login);
+    }
+  }
+
+  /** tcpBridge INIT for `accountId`: a managed terminal's EA is up, so its login worked. */
+  handleEaConnected(accountId: string): void {
+    const login = loginOfAccountId(accountId);
+    if (!this.records.has(login)) return;
+    const live = this.live.get(login);
+    if (live?.loginTimer) clearTimeout(live.loginTimer);
+    if (live) {
+      live.loginTimer = undefined;
+      live.adding = false;
+    }
+    // The EA only runs once the terminal has read the ini, so the plaintext
+    // password can go now rather than waiting out iniDeleteAfterMs.
+    this.deleteIni(login);
+    this.setState(login, "running");
+  }
+
+  handleEaDisconnected(accountId: string): void {
+    const login = loginOfAccountId(accountId);
+    if (!this.records.has(login) || this.isConnected(login)) return;
+    if (this.live.get(login)?.state !== "running") return;
+    this.setState(login, "not_connected", "The EA lost its connection to the bridge.");
+  }
+
+  stop(): void {
+    for (const live of this.live.values()) {
+      if (live.loginTimer) clearTimeout(live.loginTimer);
+      if (live.iniTimer) clearTimeout(live.iniTimer);
+    }
+  }
+
+  private assertAvailable(): void {
+    const { available, reason } = this.availability();
+    if (!available) throw new ProvisioningError("PROVISIONING_UNAVAILABLE", reason ?? "Provisioning is unavailable.");
+  }
+
+  private async launch(record: TerminalRecord, password: string | undefined, adding: boolean): Promise<void> {
+    const dir = this.dirFor(record.login);
+    const presetFile = path.join(this.options.presetsDir, `${record.preset}.set`);
+    if (!fs.existsSync(presetFile)) {
+      throw new ProvisioningError("PROVISIONING_FAILED", `Preset ${record.preset}.set not found in ${this.options.presetsDir}.`);
+    }
+    const presetsTarget = path.join(dir, "MQL5", "Presets");
+    fs.mkdirSync(presetsTarget, { recursive: true });
+    fs.copyFileSync(presetFile, path.join(presetsTarget, `${record.preset}.set`));
+
+    const iniPath = path.join(dir, STARTUP_INI);
+    const ini = renderStartupIni({
+      login: record.login,
+      password,
+      server: record.server,
+      preset: record.preset,
+      chartSymbol: record.chartSymbol,
+      chartPeriod: record.chartPeriod,
+    });
+    fs.writeFileSync(iniPath, encodeIni(ini), { mode: 0o600 });
+
+    const previous = this.live.get(record.login);
+    if (previous?.loginTimer) clearTimeout(previous.loginTimer);
+    if (previous?.iniTimer) clearTimeout(previous.iniTimer);
+    const live: LiveState = { state: "starting", adding };
+    this.live.set(record.login, live);
+
+    let child: LaunchedTerminal;
+    try {
+      child = this.options.ops.launch(this.exePathFor(record.login), ["/portable", `/config:"${iniPath}"`], dir);
+    } catch (err) {
+      this.deleteIni(record.login);
+      live.state = "not_connected";
+      live.lastError = `Could not start MetaTrader 5: ${(err as Error).message}`;
+      throw new ProvisioningError("PROVISIONING_FAILED", `Could not start MetaTrader 5: ${(err as Error).message}`);
+    }
+
+    live.iniTimer = setTimeout(() => this.deleteIni(record.login), this.options.iniDeleteAfterMs);
+    live.loginTimer = setTimeout(() => void this.handleLoginTimeout(record.login), this.options.loginTimeoutMs);
+
+    child.onExit((code) => {
+      // Not a verdict on its own: MT5's live updater exits and relaunches
+      // the terminal, and a still-"starting" login gets its answer from the
+      // timeout above either way. Only a terminal that was otherwise idle
+      // is reported as stopped.
+      logger.info("Managed terminal process exited", { login: record.login, code });
+      const current = this.live.get(record.login);
+      if (current === live && current.state === "not_connected" && !this.isConnected(record.login)) {
+        this.setState(record.login, "stopped", "The MetaTrader 5 process exited.");
+      }
+    });
+
+    this.emit(record.login);
+  }
+
+  private async handleLoginTimeout(login: string): Promise<void> {
+    const live = this.live.get(login);
+    if (!live || live.state !== "starting") return;
+    live.loginTimer = undefined;
+    this.deleteIni(login);
+    const seconds = Math.round(this.options.loginTimeoutMs / 1000);
+    const reason =
+      `No EA connected for ${login} within ${seconds}s. Check the password and server, ` +
+      "and that the template terminal has Algo Trading allowed and 127.0.0.1 allow-listed.";
+
+    if (!live.adding) {
+      this.setState(login, "not_connected", reason);
+      return;
+    }
+
+    // A first-time add that never connected: stop what we started and forget
+    // the account, so the trader can simply add it again with corrected
+    // details. The cloned folder is kept and reused by that retry.
+    logger.warn("New account never connected; removing it", { login });
+    try {
+      await this.killManaged(login);
+    } catch (err) {
+      logger.warn("Could not stop the failed terminal", { login, error: (err as Error).message });
+    }
+    const record = this.records.get(login);
+    this.records.delete(login);
+    this.live.delete(login);
+    // Runs off a timer: a throw here would be an unhandled rejection, which
+    // index.ts treats as fatal. A stale registry entry is far cheaper than
+    // a bridge restart -- it only means the next startup relaunches it.
+    try {
+      this.saveRegistry();
+    } catch (err) {
+      logger.error("Could not update the managed-terminal registry", { error: (err as Error).message });
+    }
+    if (record) this.emitPayload({ ...this.describe(record), state: "failed", lastError: reason });
+  }
+
+  /** Copies the template into this login's folder the first time; later adds of the same login reuse it. */
+  private async ensureClone(login: string): Promise<void> {
+    const dir = this.dirFor(login);
+    if (!fs.existsSync(path.join(dir, TERMINAL_EXE))) {
+      fs.mkdirSync(this.options.rootDir, { recursive: true });
+      await fs.promises.cp(this.options.templateDir!, dir, { recursive: true, force: false, errorOnExist: false });
+    }
+    if (!fs.existsSync(path.join(dir, TERMINAL_EXE))) {
+      throw new ProvisioningError("PROVISIONING_FAILED", `Cloning the template into ${dir} produced no ${TERMINAL_EXE}.`);
+    }
+  }
+
+  /** Stops every process running this login's clone, and waits for them to go. */
+  private async killManaged(login: string): Promise<void> {
+    const exe = this.exePathFor(login);
+    const pids = await this.options.ops.findPids(exe);
+    if (pids.length === 0) return;
+    for (const pid of pids) this.options.ops.kill(pid);
+    const deadline = this.now() + KILL_WAIT_MS;
+    for (;;) {
+      if ((await this.options.ops.findPids(exe)).length === 0) return;
+      if (this.now() >= deadline) break;
+      await new Promise((resolve) => setTimeout(resolve, KILL_POLL_MS));
+    }
+    throw new ProvisioningError("PROVISIONING_FAILED", `The terminal for ${login} did not stop within ${KILL_WAIT_MS / 1000}s.`);
+  }
+
+  private deleteIni(login: string): void {
+    const live = this.live.get(login);
+    if (live?.iniTimer) {
+      clearTimeout(live.iniTimer);
+      live.iniTimer = undefined;
+    }
+    try {
+      fs.rmSync(path.join(this.dirFor(login), STARTUP_INI), { force: true });
+    } catch (err) {
+      logger.error("Could not delete a startup ini that may hold a password", { login, error: (err as Error).message });
+    }
+  }
+
+  private saveRegistry(): void {
+    const body = JSON.stringify({ version: 1, terminals: [...this.records.values()] }, null, 2);
+    fs.mkdirSync(path.dirname(this.options.registryPath), { recursive: true });
+    const tmp = `${this.options.registryPath}.tmp`;
+    fs.writeFileSync(tmp, body);
+    fs.renameSync(tmp, this.options.registryPath);
+  }
+
+  private setState(login: string, state: ManagedTerminalState, lastError?: string): void {
+    const live = this.live.get(login) ?? { state, adding: false };
+    live.state = state;
+    live.lastError = lastError;
+    this.live.set(login, live);
+    this.emit(login);
+  }
+
+  private emit(login: string): void {
+    const record = this.records.get(login);
+    if (record) this.emitPayload(this.describe(record));
+  }
+
+  private emitPayload(payload: ManagedTerminalPayload): void {
+    for (const listener of this.listeners) listener(payload);
+  }
+
+  private describe(record: TerminalRecord): ManagedTerminalPayload {
+    const live = this.live.get(record.login);
+    const state = live?.state ?? (this.isConnected(record.login) ? "running" : "not_connected");
+    return {
+      login: record.login,
+      server: record.server,
+      preset: record.preset,
+      state,
+      addedAt: record.addedAt,
+      lastError: live?.lastError,
+    };
+  }
+
+  private isConnected(login: string): boolean {
+    return this.options.connectedAccounts().some((accountId) => loginOfAccountId(accountId) === login);
+  }
+
+  private addsInFlight(): number {
+    return [...this.busy].filter((login) => !this.records.has(login)).length;
+  }
+
+  private dirFor(login: string): string {
+    return path.join(this.options.rootDir, login);
+  }
+
+  private exePathFor(login: string): string {
+    return path.join(this.dirFor(login), TERMINAL_EXE);
+  }
+}
+
+/**
+ * Real process handling, Windows only (MT5 on a VPS). `findPids` matches on
+ * the full executable path, which is unique per clone -- that is what keeps
+ * kill() away from every terminal this bridge didn't start.
+ */
+export const windowsProcessOps: TerminalProcessOps = {
+  launch(exePath, args, cwd) {
+    const child = spawn(exePath, args, {
+      cwd,
+      detached: true,
+      stdio: "ignore",
+      // args already carry their own quoting (`/config:"<path>"`, the form
+      // run-headless.ps1 passes); Node's automatic quoting would wrap the
+      // whole argument instead.
+      windowsVerbatimArguments: true,
+    });
+    child.unref();
+    return {
+      pid: child.pid,
+      onExit: (callback) => {
+        child.on("exit", (code) => callback(code));
+        child.on("error", (err) => {
+          logger.error("Managed terminal failed to start", { exePath, error: err.message });
+          callback(null);
+        });
+      },
+    };
+  },
+  findPids(exePath) {
+    const literal = exePath.replace(/'/g, "''");
+    const script =
+      "Get-Process -Name terminal64 -ErrorAction SilentlyContinue | " +
+      `Where-Object { $_.Path -eq '${literal}' } | ForEach-Object { $_.Id }`;
+    return new Promise((resolve) => {
+      execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], (err, stdout) => {
+        if (err) {
+          logger.warn("Could not list terminal processes", { error: err.message });
+          resolve([]);
+          return;
+        }
+        resolve(
+          stdout
+            .split(/\s+/)
+            .map((s) => Number(s))
+            .filter((n) => Number.isInteger(n) && n > 0)
+        );
+      });
+    });
+  },
+  kill(pid) {
+    try {
+      process.kill(pid);
+    } catch (err) {
+      logger.warn("Could not stop terminal process", { pid, error: (err as Error).message });
+    }
+  },
+};
+
+export function createTerminalProvisioner(connectedAccounts: () => string[]): TerminalProvisioner {
+  return new TerminalProvisioner({
+    ...config.terminals,
+    platform: process.platform,
+    ops: windowsProcessOps,
+    connectedAccounts,
+  });
+}

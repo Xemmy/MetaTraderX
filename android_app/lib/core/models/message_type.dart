@@ -194,7 +194,17 @@ enum MessageType {
   /// every account, unlike every other reply type above. Not an EA
   /// broadcast; the EA has no concept of news at all
   /// (docs/NEWS_FEED_PLAN.md).
-  newsFeed('NEWS_FEED');
+  newsFeed('NEWS_FEED'),
+
+  /// Bridge's point-to-point reply to LIST_MANAGED_TERMINALS: the MT5
+  /// terminals it launched for accounts added from this app, and whether it
+  /// can add more at all. Not an EA broadcast -- see managed_terminal.dart.
+  managedTerminals('MANAGED_TERMINALS'),
+
+  /// Bridge push whenever one managed terminal changes state (starting ->
+  /// running once its EA connects, or failed). Sent only to unrestricted
+  /// devices, the same ones allowed to add accounts.
+  terminalStatus('TERMINAL_STATUS');
 
   const MessageType(this.wireValue);
 

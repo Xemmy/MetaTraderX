@@ -11,6 +11,7 @@ import { NonceCache } from "../security/nonceCache";
 import { validateEnvelopeShape, validatePayloadForType } from "../schemas/validator";
 import type {
   AccountInfoPayload,
+  AddAccountPayload,
   AssistantResponsePayload,
   AutoStrategyStatusPayload,
   AvailableSymbolsPayload,
@@ -37,6 +38,7 @@ import type {
   ModifyGridPayload,
   NewsFeedPayload,
   QAssistantPayload,
+  RestartTerminalPayload,
   SymbolExposurePayload,
   SymbolInfoPayload,
   TickPayload,
@@ -80,6 +82,7 @@ import { checkDrawdown } from "../risk/drawdownGuard";
 import { isOverridden } from "../risk/overridableGuards";
 import { checkMaxLotLadderMargin, isLadderDrawdownOverride } from "../risk/maxLotLadderGuard";
 import { ZVwapConsecutiveLossGuard } from "../risk/zVwapRiskGuard";
+import { ProvisioningError, type TerminalProvisioner } from "../terminals/terminalProvisioner";
 
 const logger = createLogger("wss");
 
@@ -245,6 +248,15 @@ export function extractLiveMaxDrawdownPercent(cachedEaConfig: unknown): number |
 function describeValidationFailure(noun: "message" | "command", errors: string[] | undefined): string {
   const detail = `The ${noun} didn't match the expected format`;
   return errors && errors.length > 0 ? `${detail}: ${errors.join("; ")}` : detail;
+}
+
+/**
+ * Whether a device may add/restart MT5 terminals: only an unrestricted one
+ * (no `accounts` claim on its token). Standalone so the rule is unit-
+ * testable without a live WsRelayServer -- see handleTerminalManagement.
+ */
+export function mayManageTerminals(deviceAccounts: ReadonlySet<string> | undefined): boolean {
+  return deviceAccounts === undefined;
 }
 
 /**
@@ -475,6 +487,21 @@ export class WsRelayServer {
    */
   private readonly lastMarketWatchByAccount = new Map<string, MarketWatchSymbolsPayload>();
 
+  /**
+   * Terminal provisioning (ADD_ACCOUNT / RESTART_TERMINAL /
+   * LIST_MANAGED_TERMINALS). Undefined until index.ts attaches one; until
+   * then ADD/RESTART answer PROVISIONING_UNAVAILABLE and LIST answers
+   * `available: false`.
+   */
+  private terminalProvisioner?: TerminalProvisioner;
+
+  /**
+   * Per-connection ADD_ACCOUNT + RESTART_TERMINAL timestamps, same sliding
+   * window as the assistant/news limits -- see
+   * config.terminals.maxRequestsPerMinutePerConnection.
+   */
+  private readonly terminalRequestTimestampsByClient = new Map<string, number[]>();
+
   /** Rolling 24h realized-loss ledger backing the daily-loss cap guard (see checkDailyLossLimit). */
   private readonly dailyLossTracker = new DailyRealizedLossTracker();
 
@@ -538,6 +565,22 @@ export class WsRelayServer {
    */
   onConnectedAccounts(provider: ConnectedAccountsProvider): void {
     this.connectedAccountsProvider = provider;
+  }
+
+  /**
+   * Hooks up terminal provisioning, and pushes its TERMINAL_STATUS changes
+   * to every unrestricted device -- the same audience allowed to send the
+   * commands that cause them (see handleTerminalManagement).
+   */
+  attachTerminalProvisioner(provisioner: TerminalProvisioner): void {
+    this.terminalProvisioner = provisioner;
+    provisioner.onStatus((status) => {
+      const message = JSON.stringify({ type: "TERMINAL_STATUS", payload: status, timestamp: Date.now() });
+      for (const [socket, state] of this.clients) {
+        if (socket.readyState !== WebSocket.OPEN || !mayManageTerminals(state.accounts)) continue;
+        socket.send(message);
+      }
+    });
   }
 
   /**
@@ -1174,6 +1217,7 @@ export class WsRelayServer {
       // let the map grow for the life of the process across reconnects.
       this.assistantRequestTimestampsByClient.delete(id);
       this.newsRequestTimestampsByClient.delete(id);
+      this.terminalRequestTimestampsByClient.delete(id);
       logger.info("Client disconnected", { clientId: id });
     });
 
@@ -1245,6 +1289,17 @@ export class WsRelayServer {
      */
     const guardAccountId = broadcast ? undefined : this.resolveGuardAccountId(accountId);
     const accountBalance = guardAccountId ? this.lastBalanceByAccount.get(guardAccountId) : undefined;
+
+    // Terminal provisioning: answered by the bridge, never forwarded to the
+    // EA (there is no EA yet for an account being added). Ahead of the
+    // account-scope check below because its rule is stricter, not looser:
+    // only an unrestricted device may manage terminals at all, whichever
+    // account it names. Nothing here ever logs the payload -- it can carry
+    // a password.
+    if (type === "ADD_ACCOUNT" || type === "RESTART_TERMINAL" || type === "LIST_MANAGED_TERMINALS") {
+      this.handleTerminalManagement(socket, clientId, type, envelope.payload);
+      return;
+    }
 
     // Scoping has to cut both ways. Filtering what a device can SEE while
     // still letting it command any account would be no protection at all --
@@ -2085,6 +2140,78 @@ export class WsRelayServer {
       events: payload.events.length,
       headlines: payload.headlines.length,
     });
+  }
+
+  /**
+   * ADD_ACCOUNT / RESTART_TERMINAL / LIST_MANAGED_TERMINALS.
+   *
+   * Admin-only: a device whose token is scoped to specific accounts is
+   * refused outright. Launching and killing MT5 processes on the VPS is not
+   * an account-level act -- a scoped device that could add terminals could
+   * fill the VPS's memory, and one that could restart them could take
+   * another trader's EA offline.
+   *
+   * ADD/RESTART get an ACK once the terminal has been launched; whether the
+   * login worked arrives afterwards as TERMINAL_STATUS. Refusals (already
+   * set up, limit reached, no template) come back as ERROR with the
+   * provisioner's own code. The login rides on both as `accountId` so the
+   * app can file them under the right row.
+   */
+  private handleTerminalManagement(socket: WebSocket, clientId: string, type: MessageType, payload: unknown): void {
+    if (!mayManageTerminals(this.clients.get(socket)?.accounts)) {
+      this.sendError(
+        socket,
+        "TERMINAL_MANAGEMENT_NOT_AUTHORIZED",
+        "Only a device with an unrestricted access token can add or restart MT5 terminals."
+      );
+      logger.warn("Rejected terminal management from a scoped device", { clientId, type });
+      return;
+    }
+
+    const provisioner = this.terminalProvisioner;
+    if (type === "LIST_MANAGED_TERMINALS") {
+      const reply = provisioner
+        ? provisioner.list()
+        : { available: false, reason: "Terminal provisioning is not set up on this bridge.", maxTerminals: 0, terminals: [] };
+      this.sendReply(socket, "MANAGED_TERMINALS", undefined, reply);
+      return;
+    }
+
+    const login = (payload as { login: string }).login;
+    if (!provisioner) {
+      this.sendError(socket, "PROVISIONING_UNAVAILABLE", "Terminal provisioning is not set up on this bridge.", undefined, login);
+      return;
+    }
+    if (
+      !checkSlidingMinute(
+        this.terminalRequestTimestampsByClient,
+        clientId,
+        config.terminals.maxRequestsPerMinutePerConnection
+      )
+    ) {
+      this.sendError(
+        socket,
+        "TERMINAL_RATE_LIMITED",
+        `Too many terminal requests -- wait a moment (max ${config.terminals.maxRequestsPerMinutePerConnection}/minute).`,
+        undefined,
+        login
+      );
+      return;
+    }
+
+    const operation =
+      type === "ADD_ACCOUNT"
+        ? provisioner.addAccount(payload as AddAccountPayload)
+        : provisioner.restart(login, (payload as RestartTerminalPayload).password);
+    operation.then(
+      () => this.sendAck(socket, type, undefined, login),
+      (err: unknown) => {
+        const code = err instanceof ProvisioningError ? err.code : "PROVISIONING_FAILED";
+        const detail = err instanceof Error ? err.message : String(err);
+        logger.warn("Terminal management request refused", { clientId, type, login, code, detail });
+        this.sendError(socket, code, detail, undefined, login);
+      }
+    );
   }
 
   /**

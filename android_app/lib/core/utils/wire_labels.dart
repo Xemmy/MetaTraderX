@@ -58,6 +58,8 @@ const Map<String, String> _ackLabels = {
   'SET_EA_CONFIG': 'EA settings updated',
   'START_PROFIT_CYCLE': 'Profit cycle started',
   'STOP_PROFIT_CYCLE': 'Profit cycle stopped',
+  'ADD_ACCOUNT': 'MetaTrader 5 is starting for the new account',
+  'RESTART_TERMINAL': 'Terminal restarting',
 };
 
 /// Short, scannable label for a guard `code`, prefixed onto its `detail`
@@ -83,6 +85,9 @@ const Map<String, String> _guardLabels = {
   'INVALID_PAYLOAD': 'Message was rejected',
   'ASSISTANT_UNAVAILABLE': 'Assistant is unavailable',
   'ASSISTANT_PROVIDER_ERROR': 'Assistant could not answer',
+  'TERMINAL_MANAGEMENT_NOT_AUTHORIZED': 'Not authorized to manage terminals',
+  'PROVISIONING_UNAVAILABLE': 'Adding accounts is not set up',
+  'PROVISIONING_FAILED': 'Could not start the terminal',
 };
 
 /// `SOME_WIRE_TOKEN` -> `Some wire token`. Used only as the deny-list

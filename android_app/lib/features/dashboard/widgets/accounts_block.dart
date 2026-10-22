@@ -12,6 +12,7 @@ import '../../../core/utils/format_money.dart';
 import '../../../widgets/account_mode_badge.dart';
 import '../../../widgets/pnl_text.dart';
 import '../providers/dashboard_providers.dart';
+import 'managed_terminals_section.dart';
 
 /// Every connected account as one full-width row each, stacked vertically --
 /// all of them visible at once, nothing scrolled sideways or cut off. Tap a
@@ -273,6 +274,8 @@ class AccountSwitcherButton extends ConsumerWidget {
                   Text('Accounts', style: sheetContext.text.titleLarge),
                   const SizedBox(height: AppSpacing.md),
                   AccountList(size: BlockSize.large, onSelected: () => Navigator.of(sheetContext).pop()),
+                  AppSpacing.gapLg,
+                  const ManagedTerminalsSection(),
                 ],
               ),
             ),

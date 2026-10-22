@@ -7,6 +7,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../config/app_config.dart';
 import '../models/bridge_inbound_message.dart';
+import '../models/managed_terminal.dart';
 import '../security/hmac_signer.dart';
 import 'connection_error_formatter.dart';
 import 'connection_status.dart';
@@ -427,6 +428,26 @@ class WebSocketService {
   /// the bridge has no provider configured.
   bool sendGetNews({String? accountId}) =>
       _sendSigned('GET_NEWS', const <String, Object?>{}, accountId: accountId);
+
+  /// Signs and sends an ADD_ACCOUNT envelope (terminal provisioning): asks
+  /// the bridge to clone its template MT5 terminal, log it into
+  /// [request]'s account and attach BridgeEA. Never routed by `accountId`
+  /// or `broadcast` -- there is no terminal for this account yet. The ACK
+  /// means "launched"; whether the login worked arrives later as
+  /// TERMINAL_STATUS. Only an unrestricted device token may send it.
+  bool sendAddAccount(AddAccountRequest request) => _sendSigned('ADD_ACCOUNT', request.toJson());
+
+  /// Signs and sends a RESTART_TERMINAL envelope: the bridge stops and
+  /// relaunches the terminal it started for [login]. [password] re-sends
+  /// the credential (e.g. after a change at the broker); omitted, the
+  /// terminal resumes the login it saved. Takes the EA offline for as long
+  /// as the relaunch takes -- callers confirm first.
+  bool sendRestartTerminal(String login, {String? password}) =>
+      _sendSigned('RESTART_TERMINAL', {'login': login, if (password != null) 'password': password});
+
+  /// Signs and sends a LIST_MANAGED_TERMINALS envelope. Answered by the
+  /// bridge with MANAGED_TERMINALS, never relayed to MT5.
+  bool sendListManagedTerminals() => _sendSigned('LIST_MANAGED_TERMINALS', const <String, Object?>{});
 
   /// Signs and sends a SUBSCRIBE_SYMBOLS envelope (Multi-Symbol Price
   /// Streaming): asks the EA to also stream TICK/SYMBOL_INFO for [symbols],

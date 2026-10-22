@@ -53,6 +53,9 @@ export const MESSAGE_TYPES = [
   "Q_ASSISTANT",
   "GET_NEWS",
   "GET_TRADE_HISTORY",
+  "ADD_ACCOUNT",
+  "RESTART_TERMINAL",
+  "LIST_MANAGED_TERMINALS",
   "PING",
 ] as const;
 
@@ -2721,4 +2724,79 @@ export interface TradeHistoryEntryPayload {
 export interface TradeHistoryPayload {
   accountId: string;
   entries: TradeHistoryEntryPayload[];
+}
+
+/**
+ * Terminal provisioning (terminals/terminalProvisioner.ts): add an MT5
+ * account from the app. App->bridge only, answered by the bridge -- never
+ * forwarded to the EA (relay.ts's forwardedToEa omits it), since no EA
+ * exists for the account until the bridge has launched its terminal.
+ * Accepted only from an unrestricted device token (no `accounts` claim):
+ * starting a terminal is a bridge-admin act, not something one scoped
+ * trader's device should be able to do to a shared VPS.
+ *
+ * `password` must never be logged, cached or echoed -- see
+ * addAccount.schema.ts.
+ */
+export interface AddAccountPayload {
+  login: string;
+  server: string;
+  password: string;
+  preset: "Standard_Account" | "FTMO_Challenge";
+  chartSymbol?: string;
+  chartPeriod?: "M1" | "M5" | "M15" | "M30" | "H1" | "H4" | "D1" | "W1" | "MN1";
+}
+
+/** Relaunch one bridge-managed terminal. Same routing and admin-only stance as AddAccountPayload. */
+export interface RestartTerminalPayload {
+  login: string;
+  /** Optional re-supplied credential; omitted means "resume the login the terminal saved". */
+  password?: string;
+}
+
+/** No fields: the managed-terminal list is bridge-wide, same reasoning as GetNewsPayload. */
+export interface ListManagedTerminalsPayload {}
+
+/**
+ * Lifecycle of one bridge-managed terminal:
+ *   - "starting": launched, waiting for its EA's INIT handshake.
+ *   - "running": the EA for this login has connected.
+ *   - "not_connected": the process was started (or found already running)
+ *     but no EA is connected for it right now -- it timed out after a
+ *     restart, or its EA dropped the link.
+ *   - "stopped": the terminal process exited.
+ *   - "failed": an ADD_ACCOUNT did not end with a connected EA. The bridge
+ *     has stopped the process and dropped the account from its registry, so
+ *     the trader can add it again; `lastError` says why.
+ */
+export type ManagedTerminalState = "starting" | "running" | "not_connected" | "stopped" | "failed";
+
+/**
+ * One bridge-managed terminal. Never carries the password. Bridge-built,
+ * bridge->app only (not part of MessageType/payloadValidators): the whole
+ * payload of a TERMINAL_STATUS push, and one entry of MANAGED_TERMINALS.
+ */
+export interface ManagedTerminalPayload {
+  login: string;
+  server: string;
+  preset: string;
+  state: ManagedTerminalState;
+  addedAt: number;
+  /** Operator-readable reason for "failed"/"not_connected"/"stopped"; absent while healthy. */
+  lastError?: string;
+}
+
+/**
+ * Bridge->app reply to LIST_MANAGED_TERMINALS, point-to-point to the asking
+ * socket. Not part of MessageType/payloadValidators.
+ *
+ * `available: false` means this bridge cannot provision at all (not Windows,
+ * or TERMINAL_TEMPLATE_DIR unset/missing) -- the app hides "Add account"
+ * rather than offer a control that can only fail. `reason` says which.
+ */
+export interface ManagedTerminalsPayload {
+  available: boolean;
+  reason?: string;
+  maxTerminals: number;
+  terminals: ManagedTerminalPayload[];
 }

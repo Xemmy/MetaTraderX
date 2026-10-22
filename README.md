@@ -104,6 +104,13 @@ restart MetaTrader 5 itself.
 Each script has full `Get-Help`-style documentation -- run any of them with `-?` for every
 parameter and a longer explanation of what it does and why.
 
+## Adding more accounts from the app
+
+Once step 1-6 work for one account, the bridge can also start more MetaTrader 5 terminals for you,
+so further accounts are added from the phone (**Add account** under the account list) instead of
+over RDP. That needs one portable MT5 "template" install set up by hand once. See
+[vps_bridge/README.md](vps_bridge/README.md#adding-accounts-from-the-app).
+
 ## Reconfiguring later
 
 Tap the settings icon on the dashboard's app bar to re-enter the bridge URL/secret (e.g. after

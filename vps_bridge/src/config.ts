@@ -99,7 +99,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.19.0";
+export const BRIDGE_VERSION = "1.20.0";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
@@ -304,6 +304,40 @@ export const config = {
     // triggering and cooldowns.
     dedupeWindowMs: envNumber("CRITICAL_EVENT_DEDUPE_WINDOW_MS", 60_000),
     requestTimeoutMs: envNumber("CRITICAL_EVENT_TIMEOUT_MS", 10_000),
+  },
+  terminals: {
+    // Terminal provisioning (terminals/terminalProvisioner.ts): ADD_ACCOUNT /
+    // RESTART_TERMINAL from the app. Off unless TERMINAL_TEMPLATE_DIR is set
+    // -- same opt-in posture as the assistant/news sections above, and the
+    // bridge behaves exactly as before this feature existed without it.
+    //
+    // The template is ONE portable MT5 install set up by hand once: Algo
+    // Trading allowed, 127.0.0.1 in the Expert Advisors allow-list, and
+    // BridgeEA.ex5 compiled into its MQL5\Experts. Those settings are
+    // GUI-only (/config: cannot set them -- see run-headless.ps1), so every
+    // clone inherits them by being a copy of a folder that already has them.
+    templateDir: process.env.TERMINAL_TEMPLATE_DIR ? path.resolve(process.env.TERMINAL_TEMPLATE_DIR) : undefined,
+    // One clone per account lives at <rootDir>/<login>/.
+    rootDir: path.resolve(process.env.TERMINALS_ROOT_DIR ?? "./terminals"),
+    // mt5_ea/configs/*.set, copied into each clone's MQL5\Presets on every
+    // launch so a redeployed preset takes effect on the next restart.
+    presetsDir: path.resolve(process.env.TERMINAL_PRESETS_DIR ?? "../mt5_ea/configs"),
+    // Login/server/preset per managed account -- never the password.
+    registryPath: path.resolve(process.env.TERMINAL_REGISTRY_PATH ?? "./data/terminals.json"),
+    // Each MT5 terminal holds a few hundred MB of RAM; this stops a runaway
+    // client (or a typo loop) from exhausting the VPS.
+    maxTerminals: envNumber("MAX_MANAGED_TERMINALS", 10),
+    // How long a launched terminal has to log in and get its EA connected
+    // before it counts as failed. A first launch of a fresh clone also
+    // fetches the broker's server list, so this is generous.
+    loginTimeoutMs: envNumber("TERMINAL_LOGIN_TIMEOUT_MS", 120_000),
+    // How long the startup ini (which holds the plaintext password) stays
+    // on disk when no EA connection arrives first -- same 20s grace
+    // run-headless.ps1 gives the terminal to read it.
+    iniDeleteAfterMs: envNumber("TERMINAL_INI_DELETE_AFTER_MS", 20_000),
+    // Per-connection cap on ADD_ACCOUNT + RESTART_TERMINAL together; each
+    // one spawns or kills a whole terminal.
+    maxRequestsPerMinutePerConnection: envNumber("TERMINAL_MAX_REQUESTS_PER_MINUTE", 6),
   },
   tradeJournal: {
     // Deliberate, narrowly-scoped exception to this bridge otherwise being

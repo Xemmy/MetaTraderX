@@ -1,0 +1,376 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  encodeIni,
+  loginOfAccountId,
+  ProvisioningError,
+  renderStartupIni,
+  TerminalProvisioner,
+  type TerminalProcessOps,
+} from "../src/terminals/terminalProvisioner";
+import type { ManagedTerminalPayload } from "../src/schemas/types";
+
+/**
+ * Real filesystem (a temp dir) with fake process handling: nothing is ever
+ * spawned. `running` stands in for the OS process table, keyed by
+ * executable path, which is exactly what the real findPids matches on.
+ */
+class FakeOps implements TerminalProcessOps {
+  readonly launches: { exePath: string; args: string[]; cwd: string; iniAtLaunch: string }[] = [];
+  readonly killed: number[] = [];
+  readonly running = new Map<string, number>();
+  private nextPid = 1000;
+  private readonly exitCallbacks = new Map<number, (code: number | null) => void>();
+
+  launch(exePath: string, args: string[], cwd: string) {
+    const iniPath = path.join(cwd, "mtx-startup.ini");
+    const iniAtLaunch = fs.existsSync(iniPath) ? decodeIni(fs.readFileSync(iniPath)) : "";
+    this.launches.push({ exePath, args, cwd, iniAtLaunch });
+    const pid = this.nextPid++;
+    this.running.set(exePath, pid);
+    return {
+      pid,
+      onExit: (cb: (code: number | null) => void) => {
+        this.exitCallbacks.set(pid, cb);
+      },
+    };
+  }
+
+  async findPids(exePath: string): Promise<number[]> {
+    const pid = this.running.get(exePath);
+    return pid === undefined ? [] : [pid];
+  }
+
+  kill(pid: number): void {
+    this.killed.push(pid);
+    for (const [exe, p] of this.running) if (p === pid) this.running.delete(exe);
+    this.exitCallbacks.get(pid)?.(1);
+  }
+}
+
+function decodeIni(buffer: Buffer): string {
+  expect([...buffer.subarray(0, 2)]).toEqual([0xff, 0xfe]);
+  return buffer.subarray(2).toString("utf16le");
+}
+
+const add = {
+  login: "25049779",
+  server: "Exness-MT5Real8",
+  password: "s3cret!Pass",
+  preset: "Standard_Account" as const,
+};
+
+describe("TerminalProvisioner", () => {
+  let root: string;
+  let template: string;
+  let ops: FakeOps;
+  let connected: string[];
+  let statuses: ManagedTerminalPayload[];
+
+  const make = (overrides: Partial<ConstructorParameters<typeof TerminalProvisioner>[0]> = {}) => {
+    const provisioner = new TerminalProvisioner({
+      templateDir: template,
+      rootDir: path.join(root, "terminals"),
+      presetsDir: path.join(root, "configs"),
+      registryPath: path.join(root, "data", "terminals.json"),
+      maxTerminals: 3,
+      loginTimeoutMs: 60_000,
+      iniDeleteAfterMs: 20_000,
+      platform: "win32",
+      ops,
+      connectedAccounts: () => connected,
+      ...overrides,
+    });
+    provisioner.onStatus((s) => statuses.push(s));
+    return provisioner;
+  };
+
+  const terminalDir = (login: string) => path.join(root, "terminals", login);
+  const iniPath = (login: string) => path.join(terminalDir(login), "mtx-startup.ini");
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "mtx-prov-"));
+    template = path.join(root, "template");
+    fs.mkdirSync(path.join(template, "MQL5", "Experts"), { recursive: true });
+    fs.writeFileSync(path.join(template, "terminal64.exe"), "exe");
+    fs.writeFileSync(path.join(template, "MQL5", "Experts", "BridgeEA.ex5"), "ea");
+    fs.mkdirSync(path.join(root, "configs"));
+    fs.writeFileSync(path.join(root, "configs", "Standard_Account.set"), "InpMaxLotCap=30");
+    fs.writeFileSync(path.join(root, "configs", "FTMO_Challenge.set"), "InpMaxLotCap=5");
+    ops = new FakeOps();
+    connected = [];
+    statuses = [];
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  describe("availability", () => {
+    it("is unavailable off Windows", () => {
+      const p = make({ platform: "linux" });
+      expect(p.availability().available).toBe(false);
+      expect(p.list().available).toBe(false);
+    });
+
+    it("is unavailable without a template dir", () => {
+      expect(make({ templateDir: undefined }).availability().available).toBe(false);
+    });
+
+    it("is unavailable when the template has no terminal64.exe", () => {
+      fs.rmSync(path.join(template, "terminal64.exe"));
+      expect(make().availability().available).toBe(false);
+    });
+
+    it("refuses ADD_ACCOUNT with PROVISIONING_UNAVAILABLE", async () => {
+      await expect(make({ platform: "linux" }).addAccount(add)).rejects.toMatchObject({
+        code: "PROVISIONING_UNAVAILABLE",
+      });
+      expect(ops.launches).toHaveLength(0);
+    });
+  });
+
+  describe("addAccount", () => {
+    it("clones the template, writes the startup ini, and launches the clone portable", async () => {
+      const p = make();
+      await p.addAccount(add);
+
+      expect(fs.existsSync(path.join(terminalDir(add.login), "MQL5", "Experts", "BridgeEA.ex5"))).toBe(true);
+      expect(fs.readFileSync(path.join(terminalDir(add.login), "MQL5", "Presets", "Standard_Account.set"), "utf8")).toBe(
+        "InpMaxLotCap=30"
+      );
+      expect(ops.launches).toHaveLength(1);
+      const launch = ops.launches[0];
+      expect(launch.exePath).toBe(path.join(terminalDir(add.login), "terminal64.exe"));
+      expect(launch.args).toEqual(["/portable", `/config:"${iniPath(add.login)}"`]);
+      expect(launch.iniAtLaunch).toContain("Login=25049779\r\nPassword=s3cret!Pass\r\nServer=Exness-MT5Real8");
+      expect(launch.iniAtLaunch).toContain("Expert=BridgeEA\r\nExpertParameters=Standard_Account.set");
+      expect(launch.iniAtLaunch).toContain("Symbol=EURUSD\r\nPeriod=M15");
+      expect(statuses.at(-1)).toMatchObject({ login: add.login, state: "starting" });
+    });
+
+    it("never writes the password into the registry", async () => {
+      await make().addAccount(add);
+      const registry = fs.readFileSync(path.join(root, "data", "terminals.json"), "utf8");
+      expect(registry).toContain(add.login);
+      expect(registry).not.toContain(add.password);
+    });
+
+    it("never puts the password on a status payload", async () => {
+      const p = make();
+      await p.addAccount(add);
+      expect(JSON.stringify(statuses)).not.toContain(add.password);
+      expect(JSON.stringify(p.list())).not.toContain(add.password);
+    });
+
+    it("refuses an account that is already managed", async () => {
+      const p = make();
+      await p.addAccount(add);
+      await expect(p.addAccount(add)).rejects.toMatchObject({ code: "ACCOUNT_ALREADY_MANAGED" });
+      expect(ops.launches).toHaveLength(1);
+    });
+
+    it("refuses a login whose EA is already connected from an unmanaged terminal", async () => {
+      connected = [`${add.login}:XGrid`];
+      await expect(make().addAccount(add)).rejects.toMatchObject({ code: "ACCOUNT_ALREADY_CONNECTED" });
+      expect(ops.launches).toHaveLength(0);
+    });
+
+    it("refuses once MAX_MANAGED_TERMINALS is reached", async () => {
+      const p = make({ maxTerminals: 1 });
+      await p.addAccount(add);
+      await expect(p.addAccount({ ...add, login: "111" })).rejects.toMatchObject({ code: "TERMINAL_LIMIT_REACHED" });
+    });
+
+    it("refuses a second add of the same login while the first is in flight", async () => {
+      const p = make();
+      const first = p.addAccount(add);
+      await expect(p.addAccount(add)).rejects.toMatchObject({ code: "TERMINAL_BUSY" });
+      await first;
+      expect(ops.launches).toHaveLength(1);
+    });
+
+    it("forgets the account again when the launch itself throws", async () => {
+      ops.launch = () => {
+        throw new Error("spawn ENOENT");
+      };
+      const p = make();
+      await expect(p.addAccount(add)).rejects.toBeInstanceOf(ProvisioningError);
+      expect(p.list().terminals).toHaveLength(0);
+      expect(fs.existsSync(iniPath(add.login))).toBe(false);
+    });
+  });
+
+  describe("the EA's INIT completes the add", () => {
+    it("goes running and deletes the startup ini immediately", async () => {
+      const p = make();
+      await p.addAccount(add);
+      expect(fs.existsSync(iniPath(add.login))).toBe(true);
+
+      p.handleEaConnected(add.login);
+
+      expect(fs.existsSync(iniPath(add.login))).toBe(false);
+      expect(statuses.at(-1)).toMatchObject({ login: add.login, state: "running" });
+      expect(p.list().terminals[0].state).toBe("running");
+    });
+
+    it("matches an instance-labelled account_id to its login", async () => {
+      const p = make();
+      await p.addAccount(add);
+      p.handleEaConnected(`${add.login}:Rescue`);
+      expect(p.list().terminals[0].state).toBe("running");
+    });
+
+    it("ignores INIT from logins it doesn't manage", async () => {
+      const p = make();
+      p.handleEaConnected("999");
+      expect(statuses).toHaveLength(0);
+    });
+
+    it("reports not_connected when the EA drops", async () => {
+      const p = make();
+      await p.addAccount(add);
+      p.handleEaConnected(add.login);
+      p.handleEaDisconnected(add.login);
+      expect(statuses.at(-1)).toMatchObject({ state: "not_connected" });
+    });
+  });
+
+  describe("timers", () => {
+    it("deletes the ini after iniDeleteAfterMs even with no EA connection", async () => {
+      vi.useFakeTimers();
+      const p = make();
+      await p.addAccount(add);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(fs.existsSync(iniPath(add.login))).toBe(false);
+      p.stop();
+    });
+
+    it("a first-time add that never connects is killed, forgotten, and reported failed", async () => {
+      vi.useFakeTimers();
+      const p = make();
+      await p.addAccount(add);
+      const pid = ops.running.get(path.join(terminalDir(add.login), "terminal64.exe"));
+
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(ops.killed).toContain(pid);
+      expect(statuses.at(-1)).toMatchObject({ login: add.login, state: "failed" });
+      expect(statuses.at(-1)?.lastError).toMatch(/password and server/);
+      expect(p.list().terminals).toHaveLength(0);
+      const registry = JSON.parse(fs.readFileSync(path.join(root, "data", "terminals.json"), "utf8"));
+      expect(registry.terminals).toHaveLength(0);
+      // ...and can simply be added again, reusing the clone.
+      await p.addAccount(add);
+      expect(ops.launches).toHaveLength(2);
+      p.stop();
+    });
+  });
+
+  describe("restart", () => {
+    it("refuses a terminal the bridge didn't start", async () => {
+      await expect(make().restart("123")).rejects.toMatchObject({ code: "TERMINAL_NOT_MANAGED" });
+    });
+
+    it("kills the managed process and relaunches without credentials by default", async () => {
+      const p = make();
+      await p.addAccount(add);
+      p.handleEaConnected(add.login);
+      const oldPid = ops.running.get(path.join(terminalDir(add.login), "terminal64.exe"))!;
+
+      await p.restart(add.login);
+
+      expect(ops.killed).toEqual([oldPid]);
+      expect(ops.launches).toHaveLength(2);
+      expect(ops.launches[1].iniAtLaunch).not.toContain("[Common]");
+      expect(ops.launches[1].iniAtLaunch).toContain("Expert=BridgeEA");
+      expect(statuses.at(-1)).toMatchObject({ state: "starting" });
+    });
+
+    it("re-sends credentials when a password is supplied", async () => {
+      const p = make();
+      await p.addAccount(add);
+      p.handleEaConnected(add.login);
+      await p.restart(add.login, "new-pass");
+      expect(ops.launches[1].iniAtLaunch).toContain("Login=25049779\r\nPassword=new-pass\r\nServer=Exness-MT5Real8");
+    });
+
+    it("a restart that never reconnects stays registered as not_connected", async () => {
+      vi.useFakeTimers();
+      const p = make();
+      await p.addAccount(add);
+      p.handleEaConnected(add.login);
+      await p.restart(add.login);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(p.list().terminals).toHaveLength(1);
+      expect(p.list().terminals[0].state).toBe("not_connected");
+      p.stop();
+    });
+  });
+
+  describe("registry across bridge restarts", () => {
+    it("reloads accounts and relaunches only the ones not already running", async () => {
+      const first = make();
+      await first.addAccount(add);
+      await first.addAccount({ ...add, login: "111", preset: "FTMO_Challenge" });
+      first.stop();
+      // Bridge restarted; terminal 25049779 kept running, 111 didn't.
+      ops.running.delete(path.join(terminalDir("111"), "terminal64.exe"));
+      const launchesBefore = ops.launches.length;
+
+      const second = make();
+      second.load();
+      await second.resumeAll();
+
+      expect(second.list().terminals.map((t) => t.login).sort()).toEqual(["111", "25049779"]);
+      expect(ops.launches.length - launchesBefore).toBe(1);
+      const relaunch = ops.launches.at(-1)!;
+      expect(relaunch.cwd).toBe(terminalDir("111"));
+      expect(relaunch.iniAtLaunch).not.toContain("Password=");
+      expect(relaunch.iniAtLaunch).toContain("ExpertParameters=FTMO_Challenge.set");
+      second.stop();
+    });
+
+    it("treats a corrupt registry as empty", () => {
+      fs.mkdirSync(path.join(root, "data"), { recursive: true });
+      fs.writeFileSync(path.join(root, "data", "terminals.json"), "{not json");
+      const p = make();
+      p.load();
+      expect(p.list().terminals).toHaveLength(0);
+    });
+  });
+});
+
+describe("renderStartupIni", () => {
+  it("omits [Common] without a password", () => {
+    const ini = renderStartupIni({ login: "1", preset: "Standard_Account", chartSymbol: "EURUSD", chartPeriod: "M15" });
+    expect(ini).not.toContain("[Common]");
+    expect(ini.startsWith("[StartUp]\r\n")).toBe(true);
+  });
+
+  it("refuses a value containing a line break even if the schema was bypassed", () => {
+    expect(() =>
+      renderStartupIni({
+        login: "1",
+        password: "x\r\n[StartUp]",
+        preset: "Standard_Account",
+        chartSymbol: "EURUSD",
+        chartPeriod: "M15",
+      })
+    ).toThrow(ProvisioningError);
+  });
+});
+
+describe("encodeIni / loginOfAccountId", () => {
+  it("writes UTF-16LE with a BOM", () => {
+    expect([...encodeIni("A")]).toEqual([0xff, 0xfe, 0x41, 0x00]);
+  });
+
+  it("strips the instance label", () => {
+    expect(loginOfAccountId("123:XGrid")).toBe("123");
+    expect(loginOfAccountId("123")).toBe("123");
+  });
+});

@@ -38,6 +38,7 @@ import '../widgets/strategy_deploys_card.dart';
 import '../widgets/breakeven_trail_copy.dart';
 import '../widgets/connection_status_badge.dart';
 import '../widgets/feature_info_icon.dart';
+import '../widgets/managed_terminals_section.dart';
 import '../widgets/market_sessions_card.dart';
 import '../../../core/utils/price_format.dart';
 
@@ -89,6 +90,10 @@ class DashboardTab extends ConsumerWidget {
             _ConnectionHeader(),
             AppSpacing.gapLg,
             AppCard(child: _waitingForAccount),
+            // The one way to get a first account without RDP-ing into the
+            // VPS -- renders nothing unless the bridge can provision.
+            AppSpacing.gapLg,
+            ManagedTerminalsSection(),
           ],
         ),
       );
@@ -147,6 +152,8 @@ class _AccountsBlock extends StatelessWidget {
           child: Text('ACCOUNTS', style: context.text.labelSmall),
         ),
         AccountList(size: size),
+        AppSpacing.gapMd,
+        const ManagedTerminalsSection(),
       ],
     );
   }

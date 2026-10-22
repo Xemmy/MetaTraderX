@@ -1,6 +1,9 @@
 node_modules/
 dist/
 .env
+# Per-account MT5 terminal clones made by terminal provisioning
+# (TERMINALS_ROOT_DIR's default) -- whole MetaTrader installs, never source.
+/terminals/
 *.log
 npm-debug.log*
 
