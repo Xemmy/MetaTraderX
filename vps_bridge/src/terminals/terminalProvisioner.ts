@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { config } from "../config";
 import { createLogger } from "../logger";
-import { diagnoseTerminalLogs } from "./terminalLogDiagnosis";
+import { diagnoseTerminalLogsDetailed } from "./terminalLogDiagnosis";
 import type {
   AddAccountPayload,
   ManagedTerminalPayload,
@@ -108,6 +108,8 @@ interface LiveState {
   stage?: ManagedTerminalStage;
   progress?: number;
   loginTimer?: NodeJS.Timeout;
+  /** Polls the terminal's Journal for a login failure that makes waiting out loginTimer pointless. */
+  earlyTimer?: NodeJS.Timeout;
   iniTimer?: NodeJS.Timeout;
   /** Set while the launch is the account's first one (ADD_ACCOUNT): a timeout then removes it again. */
   adding: boolean;
@@ -137,6 +139,16 @@ const DEFAULT_CHART_SYMBOL = "EURUSD";
 const DEFAULT_CHART_PERIOD = "M15";
 /** How long a restart waits for the old process to go away before launching the new one. */
 const KILL_WAIT_MS = 10_000;
+/** Log stamps are the terminal's clock, rounded down to the second. */
+const LOG_CLOCK_SLACK_MS = 2_000;
+/** How often a starting terminal's Journal is checked for a login that has already failed. */
+const EARLY_CHECK_MS = 5_000;
+/**
+ * A terminal that has loaded the EA but logged nothing about a login is only
+ * called broken after this long: a healthy first login (server list fetch,
+ * history sync) can take a while to print its first Network line.
+ */
+const NO_LOGIN_ATTEMPT_GRACE_MS = 45_000;
 const KILL_POLL_MS = 500;
 /**
  * Template folders (relative to the template root, lower-case, "/" separated)
@@ -489,7 +501,9 @@ export class TerminalProvisioner {
     }
     const live = this.live.get(login);
     if (live?.loginTimer) clearTimeout(live.loginTimer);
+    if (live?.earlyTimer) clearInterval(live.earlyTimer);
     if (live) {
+      live.earlyTimer = undefined;
       live.loginTimer = undefined;
       live.adding = false;
     }
@@ -546,6 +560,7 @@ export class TerminalProvisioner {
   stop(): void {
     for (const live of this.live.values()) {
       if (live.loginTimer) clearTimeout(live.loginTimer);
+      if (live.earlyTimer) clearInterval(live.earlyTimer);
       if (live.iniTimer) clearTimeout(live.iniTimer);
     }
   }
@@ -604,6 +619,7 @@ export class TerminalProvisioner {
 
     const previous = this.live.get(record.login);
     if (previous?.loginTimer) clearTimeout(previous.loginTimer);
+    if (previous?.earlyTimer) clearInterval(previous.earlyTimer);
     if (previous?.iniTimer) clearTimeout(previous.iniTimer);
     const live: LiveState = { state: "starting", adding, stage: "launching" };
     this.live.set(record.login, live);
@@ -623,6 +639,7 @@ export class TerminalProvisioner {
     live.launchedAt = this.now();
     live.iniTimer = setTimeout(() => this.deleteIni(record.login), this.options.iniDeleteAfterMs);
     live.loginTimer = setTimeout(() => void this.handleLoginTimeout(record.login), this.options.loginTimeoutMs);
+    live.earlyTimer = setInterval(() => void this.checkEarlyFailure(record.login), EARLY_CHECK_MS);
 
     child.onExit((code) => {
       // Not a verdict on its own: MT5's live updater exits and relaunches
@@ -639,15 +656,43 @@ export class TerminalProvisioner {
     this.emit(record.login);
   }
 
+  /**
+   * Fails a still-starting terminal as soon as its Journal says the login
+   * cannot succeed, instead of idling until the full login timeout. Only
+   * definitive evidence counts; anything ambiguous keeps waiting.
+   */
+  private async checkEarlyFailure(login: string): Promise<void> {
+    const live = this.live.get(login);
+    if (!live || live.state !== "starting") {
+      if (live?.earlyTimer) clearInterval(live.earlyTimer);
+      return;
+    }
+    let found: ReturnType<typeof diagnoseTerminalLogsDetailed>;
+    try {
+      found = diagnoseTerminalLogsDetailed(this.dirFor(login), (live.launchedAt ?? 0) - LOG_CLOCK_SLACK_MS);
+    } catch {
+      return;
+    }
+    const elapsed = this.now() - (live.launchedAt ?? this.now());
+    // Only a first-time add is failed early: a restart resumes a saved login
+    // and is judged by the full timeout, as before.
+    if (!live.adding || !found) return;
+    const definitive =
+      found.kind === "login_rejected" || (found.kind === "no_login_attempt" && elapsed >= NO_LOGIN_ATTEMPT_GRACE_MS);
+    if (!definitive) return;
+    // Re-check: the EA may have connected while the logs were being read.
+    if (this.live.get(login) !== live || live.state !== "starting") return;
+    const seconds = Math.round(elapsed / 1000);
+    await this.failStart(login, live, `No EA connected for ${login} after ${seconds}s. ${found.message}`);
+  }
+
   private async handleLoginTimeout(login: string): Promise<void> {
     const live = this.live.get(login);
     if (!live || live.state !== "starting") return;
-    live.loginTimer = undefined;
-    this.deleteIni(login);
     const seconds = Math.round(this.options.loginTimeoutMs / 1000);
     let diagnosis: string | undefined;
     try {
-      diagnosis = diagnoseTerminalLogs(this.dirFor(login));
+      diagnosis = diagnoseTerminalLogsDetailed(this.dirFor(login), (live.launchedAt ?? 0) - LOG_CLOCK_SLACK_MS)?.message;
     } catch (err) {
       // Diagnostics must never break the timeout path (it runs off a timer).
       logger.warn("Could not read the terminal logs", { login, error: (err as Error).message });
@@ -658,6 +703,16 @@ export class TerminalProvisioner {
       (diagnosis ??
         "Check the password and server, and the terminal's Experts tab log (Algo Trading and 127.0.0.1 are " +
           "pre-set in config/common.ini unless TERMINAL_AUTO_CONFIGURE_EXPERTS=false).");
+    await this.failStart(login, live, reason);
+  }
+
+  /** Shared end of a start that is not going to produce an EA: the timeout path and the early-failure path. */
+  private async failStart(login: string, live: LiveState, reason: string): Promise<void> {
+    if (live.loginTimer) clearTimeout(live.loginTimer);
+    if (live.earlyTimer) clearInterval(live.earlyTimer);
+    live.loginTimer = undefined;
+    live.earlyTimer = undefined;
+    this.deleteIni(login);
 
     if (!live.adding) {
       this.setState(login, "not_connected", reason);

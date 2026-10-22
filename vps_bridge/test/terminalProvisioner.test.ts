@@ -389,6 +389,76 @@ describe("TerminalProvisioner", () => {
       p.stop();
     });
 
+    describe("early failure from the terminal's Journal", () => {
+      const stamp = (d: Date) => {
+        const pad = (n: number, w = 2) => String(n).padStart(w, "0");
+        return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+      };
+      const writeJournal = (login: string, lines: string[]) => {
+        const dir = path.join(terminalDir(login), "logs");
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(
+          path.join(dir, "20261022.log"),
+          Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(lines.join("\r\n") + "\r\n", "utf16le")])
+        );
+      };
+
+      it("fails a rejected login at the next check, not after the full timeout", async () => {
+        vi.useFakeTimers();
+        const p = make();
+        await p.addAccount(add);
+        writeJournal(add.login, [`${stamp(new Date())}\tNetwork\t'${add.login}': invalid account`]);
+
+        await vi.advanceTimersByTimeAsync(5_000);
+
+        expect(statuses.at(-1)).toMatchObject({ login: add.login, state: "failed" });
+        expect(statuses.at(-1)?.lastError).toMatch(/could not log in/);
+        expect(p.list().terminals).toHaveLength(0);
+        p.stop();
+      });
+
+      it("ignores a rejection logged before this launch (a retry reuses the clone's log)", async () => {
+        vi.useFakeTimers();
+        const p = make();
+        const old = new Date(Date.now() - 10 * 60_000);
+        await p.addAccount(add);
+        writeJournal(add.login, [`${stamp(old)}\tNetwork\t'${add.login}': invalid account`]);
+
+        await vi.advanceTimersByTimeAsync(30_000);
+
+        expect(statuses.at(-1)?.state).not.toBe("failed");
+        p.stop();
+      });
+
+      it("calls a terminal that never tries to log in broken only after the grace period", async () => {
+        vi.useFakeTimers();
+        const p = make();
+        await p.addAccount(add);
+        writeJournal(add.login, [`${stamp(new Date())}\tExperts\texpert BridgeEA (EURUSD,M15) loaded successfully`]);
+
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(statuses.at(-1)?.state).not.toBe("failed");
+
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(statuses.at(-1)).toMatchObject({ state: "failed" });
+        expect(statuses.at(-1)?.lastError).toMatch(/never logged in to the broker/);
+        p.stop();
+      });
+
+      it("an EA that connects first cancels the check", async () => {
+        vi.useFakeTimers();
+        const p = make();
+        await p.addAccount(add);
+        p.handleEaConnected(add.login);
+        writeJournal(add.login, [`${stamp(new Date())}\tNetwork\t'${add.login}': invalid account`]);
+
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(statuses.at(-1)?.state).toBe("running");
+        p.stop();
+      });
+    });
+
     it("a failed add reports handshakes seen during its own wait only", async () => {
       vi.useFakeTimers();
       const p = make();
