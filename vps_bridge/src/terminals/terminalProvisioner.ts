@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { config } from "../config";
 import { createLogger } from "../logger";
+import { diagnoseTerminalLogs } from "./terminalLogDiagnosis";
 import type {
   AddAccountPayload,
   ManagedTerminalPayload,
@@ -587,10 +588,18 @@ export class TerminalProvisioner {
     live.loginTimer = undefined;
     this.deleteIni(login);
     const seconds = Math.round(this.options.loginTimeoutMs / 1000);
+    let diagnosis: string | undefined;
+    try {
+      diagnosis = diagnoseTerminalLogs(this.dirFor(login));
+    } catch (err) {
+      // Diagnostics must never break the timeout path (it runs off a timer).
+      logger.warn("Could not read the terminal logs", { login, error: (err as Error).message });
+    }
     const reason =
-      `No EA connected for ${login} within ${seconds}s (${EA_FILE} was installed). Check the password and server, ` +
-      "and the terminal's Experts tab log (Algo Trading and 127.0.0.1 are pre-set in config/common.ini unless " +
-      "TERMINAL_AUTO_CONFIGURE_EXPERTS=false).";
+      `No EA connected for ${login} within ${seconds}s (${EA_FILE} was installed). ` +
+      (diagnosis ??
+        "Check the password and server, and the terminal's Experts tab log (Algo Trading and 127.0.0.1 are " +
+          "pre-set in config/common.ini unless TERMINAL_AUTO_CONFIGURE_EXPERTS=false).");
 
     if (!live.adding) {
       this.setState(login, "not_connected", reason);

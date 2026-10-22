@@ -1,0 +1,97 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+/**
+ * Reads back the logs a managed terminal wrote while we waited for its EA, so
+ * a failed add can say *why* instead of only "no EA connected". MT5 writes
+ * logs/YYYYMMDD.log (Journal) and MQL5/Logs/YYYYMMDD.log (Experts) as UTF-16LE
+ * (some builds write UTF-8), so both are decoded by BOM/NUL sniffing.
+ */
+
+const TAIL_BYTES = 64 * 1024;
+
+/** Newest *.log under `dir`, or undefined when the folder or any log is missing. */
+function newestLog(dir: string): string | undefined {
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir).filter((n) => n.toLowerCase().endsWith(".log"));
+  } catch {
+    return undefined;
+  }
+  let best: { file: string; mtime: number } | undefined;
+  for (const name of names) {
+    const file = path.join(dir, name);
+    try {
+      const mtime = fs.statSync(file).mtimeMs;
+      if (!best || mtime > best.mtime) best = { file, mtime };
+    } catch {
+      // Raced with the terminal rotating the file; skip it.
+    }
+  }
+  return best?.file;
+}
+
+export function decodeLogBuffer(buf: Buffer): string {
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) return buf.subarray(2).toString("utf16le");
+  // UTF-16LE of ASCII text has a NUL in every second byte.
+  const sample = buf.subarray(0, Math.min(buf.length, 64));
+  let nuls = 0;
+  for (let i = 1; i < sample.length; i += 2) if (sample[i] === 0) nuls++;
+  if (sample.length >= 4 && nuls >= sample.length / 4) return buf.toString("utf16le");
+  return buf.toString("utf8");
+}
+
+/** Last `maxLines` lines of the newest log in `dir`; empty when unreadable. */
+export function tailNewestLog(dir: string, maxLines = 20): string[] {
+  const file = newestLog(dir);
+  if (!file) return [];
+  try {
+    const fd = fs.openSync(file, "r");
+    try {
+      const size = fs.fstatSync(fd).size;
+      // Keep the read start 2-byte aligned so UTF-16 pairs are not split.
+      const start = Math.max(0, size - TAIL_BYTES) & ~1;
+      const buf = Buffer.alloc(size - start);
+      fs.readSync(fd, buf, 0, buf.length, start);
+      // A tail read loses the BOM; decodeLogBuffer falls back to NUL sniffing.
+      const lines = decodeLogBuffer(buf).split(/\r?\n/).filter((l) => l.trim().length > 0);
+      return lines.slice(-maxLines);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * One-line explanation from Journal + Experts log lines, most specific first.
+ * Returns undefined when nothing recognisable was logged.
+ */
+export function diagnoseLogLines(journal: string[], experts: string[]): string | undefined {
+  const all = [...journal, ...experts];
+  const has = (re: RegExp): boolean => all.some((l) => re.test(l));
+
+  if (has(/invalid account|authorization failed/i)) {
+    return "The terminal could not log in (invalid account or authorization failed): check the login, password and server.";
+  }
+  if (has(/no connection|network problem|connection .*failed/i) && !has(/authorized on/i)) {
+    return "The terminal could not reach the broker server: check the server name and the VPS's network.";
+  }
+  if (has(/SocketConnect .* failed/i)) {
+    return "The EA loaded but could not reach vps_bridge: check TCP_PORT and the EA's bridge host/port.";
+  }
+  if (has(/symbol .*not found|unknown symbol|cannot (?:open|load) .*symbol/i)) {
+    return "The chart symbol does not exist on this server (brokers like Exness use suffixes such as EURUSDm): retry with the exact symbol from Market Watch.";
+  }
+  if (has(/authorized on/i)) {
+    return "The terminal logged in but BridgeEA never attached: the chart symbol is probably not available on this server (e.g. EURUSDm on Exness), so retry with the exact symbol from Market Watch.";
+  }
+  return undefined;
+}
+
+export function diagnoseTerminalLogs(cloneDir: string): string | undefined {
+  const journal = tailNewestLog(path.join(cloneDir, "logs"));
+  const experts = tailNewestLog(path.join(cloneDir, "MQL5", "Logs"));
+  return diagnoseLogLines(journal, experts);
+}

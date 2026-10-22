@@ -1,0 +1,59 @@
+import { afterEach, describe, expect, it } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { decodeLogBuffer, diagnoseLogLines, diagnoseTerminalLogs } from "../src/terminals/terminalLogDiagnosis";
+
+describe("diagnoseLogLines", () => {
+  it("reports a failed login", () => {
+    expect(diagnoseLogLines(["Network\t'1': authorization failed"], [])).toMatch(/could not log in/);
+    expect(diagnoseLogLines(["Network\t'1': invalid account"], [])).toMatch(/could not log in/);
+  });
+
+  it("reports a logged-in terminal with no EA as a symbol problem", () => {
+    expect(diagnoseLogLines(["Network\t'1': authorized on Exness-MT5Trial16"], [])).toMatch(/never attached/);
+  });
+
+  it("reports an EA socket failure", () => {
+    expect(diagnoseLogLines([], ["BridgeEA: SocketConnect to 127.0.0.1:5555 failed, err=4014"])).toMatch(
+      /could not reach vps_bridge/
+    );
+  });
+
+  it("returns undefined for unrecognised logs", () => {
+    expect(diagnoseLogLines(["something else"], [])).toBeUndefined();
+  });
+});
+
+describe("decodeLogBuffer", () => {
+  it("decodes UTF-16LE with and without a BOM, and UTF-8", () => {
+    const text = "authorized on X";
+    const utf16 = Buffer.from(text, "utf16le");
+    expect(decodeLogBuffer(Buffer.concat([Buffer.from([0xff, 0xfe]), utf16]))).toBe(text);
+    expect(decodeLogBuffer(utf16)).toBe(text);
+    expect(decodeLogBuffer(Buffer.from(text, "utf8"))).toBe(text);
+  });
+});
+
+describe("diagnoseTerminalLogs", () => {
+  let dir: string | undefined;
+  afterEach(() => {
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    dir = undefined;
+  });
+
+  it("reads the newest Journal log of a clone", () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "mtx-clone-"));
+    fs.mkdirSync(path.join(dir, "logs"));
+    fs.writeFileSync(
+      path.join(dir, "logs", "20261022.log"),
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("Network\t'1': invalid account\r\n", "utf16le")])
+    );
+    expect(diagnoseTerminalLogs(dir)).toMatch(/could not log in/);
+  });
+
+  it("returns undefined when the clone has no logs", () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "mtx-clone-"));
+    expect(diagnoseTerminalLogs(dir)).toBeUndefined();
+  });
+});
