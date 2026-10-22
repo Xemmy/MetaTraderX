@@ -192,6 +192,16 @@ Total Risk %.
   up to 12 levels).
 - The preview shows lots and risk per level before you deploy.
 
+## Backup & restore
+
+Settings › **Backup & restore** exports the bridge connection (WSS URL, JWT
+access token, HMAC secret) and all app preferences to a `.mtxbak` file,
+encrypted with a passphrase you choose (AES-256-GCM, PBKDF2-HMAC-SHA256), and
+shares it via the Android share sheet. **Import settings** restores it on a
+new phone or after a reinstall. App Lock PINs are device-specific and are not
+included. Keep the file and passphrase private: together they unlock your
+bridge credentials.
+
 ## Settings tab
 
 Grouped by **which screen each option changes** -- sections named after the

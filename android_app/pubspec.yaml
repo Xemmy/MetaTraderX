@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.31.0+87
+version: 2.32.0+88
 
 environment:
   sdk: ^3.9.2
@@ -81,6 +81,15 @@ dependencies:
   # HMAC secret gating the WSS connection, so anyone holding an unlocked
   # phone could fire NUKE_ALL/RESCUE_HEDGE with nothing stopping them.
   local_auth: ^2.3.0
+
+  # Settings -> Backup & restore: passphrase-encrypted export/import of the
+  # bridge connection (URL, JWT, HMAC secret) and app preferences.
+  # `cryptography` gives AES-256-GCM + PBKDF2 (`crypto` only has HMAC/SHA).
+  # No Flutter SDK in the authoring container: CI's `flutter pub get` is the
+  # first real check that these resolve against the rest of this file.
+  cryptography: ^2.7.0
+  share_plus: ^10.1.4
+  file_picker: ^8.1.6
 
   # IANA timezone database, for the Market Sessions screen
   # (core/market/session_clock.dart). Already present transitively via

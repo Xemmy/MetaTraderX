@@ -17,6 +17,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/design_providers.dart';
 import '../../copy_trade/copy_trade_ui.dart';
 import '../widgets/app_lock_section.dart';
+import '../widgets/backup_section.dart';
 import '../widgets/breakeven_trail_section.dart';
 import '../widgets/ea_tuning_section.dart';
 import '../widgets/manual_risk_guard_section.dart';
@@ -74,7 +75,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         !_eaTuningMatches(_query) &&
         !_appearanceMatches(_query) &&
         !_copyTradingMatches(_query) &&
-        !_appLockMatches(_query);
+        !_appLockMatches(_query) &&
+        !_backupMatches(_query);
 
     return SafeArea(
       child: Column(
@@ -170,6 +172,15 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                           forceExpanded: searching,
                           children: const [AppLockSection()],
                         ),
+                      if (_backupMatches(_query))
+                        CollapsibleSectionCard(
+                          accent: context.tokens.brand,
+                          icon: Icons.backup_outlined,
+                          title: 'Backup & restore',
+                          subtitle: 'Export or import settings and the bridge token as an encrypted file',
+                          forceExpanded: searching,
+                          children: const [BackupSection()],
+                        ),
                       if (_eaTuningMatches(_query))
                         CollapsibleSectionCard(
                           accent: context.tokens.brand,
@@ -247,6 +258,11 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   bool _appLockMatches(String query) {
     if (query.isEmpty) return true;
     return 'app lock pin biometric biometrics fingerprint face security password'.contains(query.toLowerCase());
+  }
+
+  bool _backupMatches(String query) {
+    if (query.isEmpty) return true;
+    return 'backup restore export import jwt token secret hmac transfer encrypted file'.contains(query.toLowerCase());
   }
 
   bool _eaTuningMatches(String query) {
