@@ -287,6 +287,18 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
         '(ASSISTANT_LLM_API_KEY and related variables). Without that key it replies that it is '
         'unavailable, so leave this off until the bridge is set up.',
   ),
+  FeatureFlagDescriptor(
+    id: 'experimental_design',
+    title: 'Experimental design (test)',
+    subtitle: 'Try the new Dashboard layout. Look only -- trading is unchanged. Off by default.',
+    section: SettingsSection.dashboard,
+    read: _readExperimentalDesign,
+    write: _writeExperimentalDesign,
+    infoExplanation:
+        'Replaces the customizable Dashboard blocks with a single new layout: a hero equity card, '
+        'an account-risk meter and the open positions. It only changes how existing numbers are '
+        'drawn; it sends nothing and changes no guard. Turn it off to get your block layout back.',
+  ),
 ];
 
 /// The catalogue grouped by section, in section-declaration order, skipping
@@ -352,3 +364,6 @@ void _writePipsFields(FeatureFlagsNotifier n, bool v) => n.setShowPipsFields(v);
 
 bool _readAssistant(FeatureFlags f) => f.showAssistant;
 void _writeAssistant(FeatureFlagsNotifier n, bool v) => n.setShowAssistant(v);
+
+bool _readExperimentalDesign(FeatureFlags f) => f.useExperimentalDesign;
+void _writeExperimentalDesign(FeatureFlagsNotifier n, bool v) => n.setUseExperimentalDesign(v);

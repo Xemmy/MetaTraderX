@@ -31,6 +31,7 @@ import '../../settings/widgets/breakeven_trail_section.dart';
 import '../../settings/widgets/ea_tuning_section.dart';
 import '../../settings/widgets/manual_tp_guard_section.dart';
 import '../widgets/automation_edit_sheet.dart';
+import '../widgets/experimental_dashboard.dart';
 import '../widgets/bank_partial_card.dart';
 import '../widgets/live_monitor_card.dart';
 import '../widgets/quick_trade_card.dart';
@@ -79,6 +80,7 @@ class DashboardTab extends ConsumerWidget {
     final showAlerts = ref.watch(featureFlagsProvider.select((f) => f.showAlerts));
     final showMarketSessions = ref.watch(featureFlagsProvider.select((f) => f.showMarketSessions));
     final layout = ref.watch(blockLayoutProvider(kDashboardScreen));
+    final experimental = ref.watch(featureFlagsProvider.select((f) => f.useExperimentalDesign));
 
     // Nothing connected yet: say so once, in place of every block that would
     // otherwise be a screen of dashes -- whatever the layout.
@@ -96,6 +98,14 @@ class DashboardTab extends ConsumerWidget {
             ManagedTerminalsSection(),
           ],
         ),
+      );
+    }
+
+    // TEST ONLY (Settings > Dashboard > Experimental design). Strategy deploys
+    // stay pinned above it: hiding a running strategy's Stop button is never OK.
+    if (experimental) {
+      return const SafeArea(
+        child: ExperimentalDashboard(),
       );
     }
 

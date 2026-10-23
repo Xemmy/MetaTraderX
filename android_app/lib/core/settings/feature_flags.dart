@@ -22,6 +22,7 @@ class FeatureFlags {
     this.showNews = true,
     this.showMarketSessions = true,
     this.showAssistant = false,
+    this.useExperimentalDesign = false,
   });
 
   /// Execution tab: the Price <-> Points calculator card.
@@ -125,6 +126,11 @@ class FeatureFlags {
   /// wire handling stays in place either way.
   final bool showAssistant;
 
+  /// TEST ONLY. Dashboard: swaps the block layout for the experimental
+  /// "Midnight mockup" screen (docs: see experimental_dashboard.dart). Defaults
+  /// OFF and changes presentation only -- no wire traffic, no trading logic.
+  final bool useExperimentalDesign;
+
   FeatureFlags copyWith({
     bool? showPricePointsCalc,
     bool? showStrategyXMode,
@@ -143,6 +149,7 @@ class FeatureFlags {
     bool? showNews,
     bool? showMarketSessions,
     bool? showAssistant,
+    bool? useExperimentalDesign,
   }) {
     return FeatureFlags(
       showPricePointsCalc: showPricePointsCalc ?? this.showPricePointsCalc,
@@ -162,6 +169,7 @@ class FeatureFlags {
       showNews: showNews ?? this.showNews,
       showMarketSessions: showMarketSessions ?? this.showMarketSessions,
       showAssistant: showAssistant ?? this.showAssistant,
+      useExperimentalDesign: useExperimentalDesign ?? this.useExperimentalDesign,
     );
   }
 }
