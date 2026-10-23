@@ -2204,7 +2204,10 @@ export class WsRelayServer {
         ? provisioner.addAccount(payload as AddAccountPayload)
         : provisioner.restart(login, (payload as RestartTerminalPayload).password);
     operation.then(
-      () => this.sendAck(socket, type, undefined, login),
+      (outcome) => {
+        if (outcome === "attached") logger.info("ADD_ACCOUNT attached to an existing account", { clientId, login });
+        this.sendAck(socket, type, undefined, login);
+      },
       (err: unknown) => {
         const code = err instanceof ProvisioningError ? err.code : "PROVISIONING_FAILED";
         const detail = err instanceof Error ? err.message : String(err);

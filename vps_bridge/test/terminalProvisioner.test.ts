@@ -282,16 +282,25 @@ describe("TerminalProvisioner", () => {
       expect(fs.existsSync(path.join(terminalDir(add.login), "terminal64.exe"))).toBe(true);
     });
 
-    it("refuses an account that is already managed", async () => {
+    it("attaches a second add of an already-managed account without launching again", async () => {
       const p = make();
-      await p.addAccount(add);
-      await expect(p.addAccount(add)).rejects.toMatchObject({ code: "ACCOUNT_ALREADY_MANAGED" });
+      await expect(p.addAccount(add)).resolves.toBe("started");
+      await expect(p.addAccount(add)).resolves.toBe("attached");
       expect(ops.launches).toHaveLength(1);
     });
 
-    it("refuses a login whose EA is already connected from an unmanaged terminal", async () => {
+    it("refuses an already-managed login given with a different server", async () => {
+      const p = make();
+      await p.addAccount(add);
+      await expect(p.addAccount({ ...add, server: "Other-Server" })).rejects.toMatchObject({
+        code: "ACCOUNT_ALREADY_MANAGED",
+      });
+      expect(ops.launches).toHaveLength(1);
+    });
+
+    it("attaches to a login whose EA is already connected from an unmanaged terminal", async () => {
       connected = [`${add.login}:XGrid`];
-      await expect(make().addAccount(add)).rejects.toMatchObject({ code: "ACCOUNT_ALREADY_CONNECTED" });
+      await expect(make().addAccount(add)).resolves.toBe("attached");
       expect(ops.launches).toHaveLength(0);
     });
 
@@ -301,11 +310,11 @@ describe("TerminalProvisioner", () => {
       await expect(p.addAccount({ ...add, login: "111" })).rejects.toMatchObject({ code: "TERMINAL_LIMIT_REACHED" });
     });
 
-    it("refuses a second add of the same login while the first is in flight", async () => {
+    it("attaches a second add of the same login while the first is in flight", async () => {
       const p = make();
       const first = p.addAccount(add);
-      await expect(p.addAccount(add)).rejects.toMatchObject({ code: "TERMINAL_BUSY" });
-      await first;
+      await expect(p.addAccount(add)).resolves.toBe("attached");
+      await expect(first).resolves.toBe("started");
       expect(ops.launches).toHaveLength(1);
     });
 

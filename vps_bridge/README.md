@@ -233,8 +233,12 @@ any registered terminal that isn't already running.
   bridge logs a warning at startup while it is on. Every field is pattern-checked with no line breaks
   allowed, so a value can't inject extra ini keys.
 - Only processes whose executable is the bridge's own clone (`<root>\<login>\terminal64.exe`) are
-  ever stopped. A terminal you started by hand is never touched, and `ADD_ACCOUNT` for a login whose
-  EA is already connected from elsewhere is refused (`ACCOUNT_ALREADY_CONNECTED`).
+  ever stopped. A terminal you started by hand is never touched.
+- `ADD_ACCOUNT` is idempotent per login, so two devices adding the same account both succeed: if the
+  account is already managed, being set up, or its EA is already connected from elsewhere, the add is
+  ACKed and attaches to what exists (nothing is launched, the second request's password is unused).
+  The exception is a managed login given with a different server, which is refused
+  (`ACCOUNT_ALREADY_MANAGED`) as a likely typo.
 - `MAX_MANAGED_TERMINALS` and `TERMINAL_MAX_REQUESTS_PER_MINUTE` bound how much a client can start.
 - Restarting a terminal takes its EA offline until it reconnects. Positions stay with the broker,
   but EA-side virtual SL/TP and basket guards aren't enforced in that window. The app's confirmation

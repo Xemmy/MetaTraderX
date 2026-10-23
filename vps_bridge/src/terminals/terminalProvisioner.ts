@@ -436,25 +436,35 @@ export class TerminalProvisioner {
    * "starting"); whether the login actually worked arrives later as a
    * TERMINAL_STATUS push. Throws ProvisioningError for anything refused up
    * front, which the caller reports to the app as an ERROR.
+   *
+   * Idempotent per login so two devices adding the same account both end up
+   * with it: when the account is already managed, being set up, or already
+   * connected, this resolves "attached" without launching, killing or
+   * restarting anything and without using the request's password or preset.
+   * The one refusal is a different broker server for a managed login -- the
+   * same number on another server is almost certainly a typo, and silently
+   * attaching would show the trader the wrong account.
    */
-  async addAccount(request: AddAccountPayload): Promise<void> {
+  async addAccount(request: AddAccountPayload): Promise<"started" | "attached"> {
     this.assertAvailable();
     const login = request.login;
-    if (this.records.has(login)) {
-      throw new ProvisioningError(
-        "ACCOUNT_ALREADY_MANAGED",
-        `Account ${login} is already set up on this bridge -- restart it instead.`
-      );
+    const existing = this.records.get(login);
+    if (existing) {
+      if (existing.server !== request.server) {
+        throw new ProvisioningError(
+          "ACCOUNT_ALREADY_MANAGED",
+          `Account ${login} is already set up on this bridge on server ${existing.server}, not ${request.server}.`
+        );
+      }
+      this.emitPayload(this.describe(existing));
+      return "attached";
     }
-    if (this.busy.has(login)) {
-      throw new ProvisioningError("TERMINAL_BUSY", `Account ${login} is already being set up.`);
-    }
-    if (this.isConnected(login)) {
-      throw new ProvisioningError(
-        "ACCOUNT_ALREADY_CONNECTED",
-        `An EA for account ${login} is already connected from a terminal this bridge didn't start.`
-      );
-    }
+    // First add still cloning/launching: its own TERMINAL_STATUS stream
+    // reaches every unrestricted device, so this one just follows it.
+    if (this.busy.has(login)) return "attached";
+    // An EA this bridge didn't start; nothing to describe, and the account
+    // already reaches the app through ordinary telemetry.
+    if (this.isConnected(login)) return "attached";
     if (this.records.size + this.addsInFlight() >= this.options.maxTerminals) {
       throw new ProvisioningError(
         "TERMINAL_LIMIT_REACHED",
@@ -486,6 +496,7 @@ export class TerminalProvisioner {
       this.saveRegistry();
       await this.launch(record, request.password, true);
       logger.info("Managed terminal launched for new account", { login, server: record.server, preset: record.preset });
+      return "started";
     } catch (err) {
       const failure =
         err instanceof ProvisioningError ? err : new ProvisioningError("PROVISIONING_FAILED", (err as Error).message);
