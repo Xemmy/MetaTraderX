@@ -481,6 +481,25 @@ describe("TerminalProvisioner", () => {
     });
   });
 
+  describe("common.ini decoding", () => {
+    it("keeps the trader's settings when common.ini is UTF-16 without a BOM", async () => {
+      fs.mkdirSync(path.join(template, "config"), { recursive: true });
+      fs.writeFileSync(
+        path.join(template, "config", "common.ini"),
+        Buffer.from("[Charts]\r\nProfileLast=Default\r\n[Experts]\r\nAllowDllImport=0\r\n", "utf16le")
+      );
+      const p = make();
+      await p.addAccount(add);
+
+      const written = decodeIni(fs.readFileSync(path.join(terminalDir(add.login), "config", "common.ini")));
+      expect(written).toContain("ProfileLast=Default");
+      expect(written).toContain("AllowDllImport=0");
+      expect(written).toContain("WebRequestUrl=127.0.0.1");
+      expect(written).not.toMatch(/\u0000/);
+      p.stop();
+    });
+  });
+
   describe("server list refresh", () => {
     const templateServers = () => path.join(template, "config", "servers.dat");
     const cloneServers = () => path.join(terminalDir(add.login), "config", "servers.dat");

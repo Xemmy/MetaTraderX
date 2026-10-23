@@ -98,6 +98,11 @@ export function diagnoseLogLinesDetailed(
   if (has(/no connection|network problem|connection .*failed/i) && !has(/authorized on/i)) {
     return { kind: "other", message: "The terminal could not reach the broker server: check the server name and the VPS's network." };
   }
+  // 4014 is MT5 itself refusing the call (host not in "Allow WebRequest for
+  // listed URL"), not the bridge being down -- the fix is in the terminal.
+  if (has(/SocketConnect .* failed, err=4014/i)) {
+    return { kind: "other", message: "MetaTrader blocked the EA's connection to the bridge (error 4014): in that terminal open Tools > Options > Expert Advisors, tick Allow WebRequest for listed URL and add 127.0.0.1." };
+  }
   if (has(/SocketConnect .* failed/i)) {
     return { kind: "other", message: "The EA loaded but could not reach vps_bridge: check TCP_PORT and the EA's bridge host/port." };
   }

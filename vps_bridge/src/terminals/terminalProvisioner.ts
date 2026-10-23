@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { config } from "../config";
 import { createLogger } from "../logger";
-import { diagnoseTerminalLogsDetailed } from "./terminalLogDiagnosis";
+import { decodeLogBuffer, diagnoseTerminalLogsDetailed } from "./terminalLogDiagnosis";
 import type {
   AddAccountPayload,
   ManagedTerminalPayload,
@@ -225,10 +225,14 @@ export function encodeIni(text: string): Buffer {
 
 const EXPERTS_ALLOW_HOST = "127.0.0.1";
 
-/** Decodes a common.ini as MT5 writes it (UTF-16LE with BOM), tolerating UTF-8. */
-function decodeIni(buf: Buffer): string {
-  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) return buf.subarray(2).toString("utf16le");
-  return buf.toString("utf8").replace(/^\uFEFF/, "");
+/**
+ * Decodes a common.ini as MT5 writes it (UTF-16LE with BOM), tolerating UTF-8
+ * and UTF-16 without a BOM. Misreading UTF-16 as UTF-8 would have the merge
+ * below rewrite the trader's settings as garbage, so the NUL-byte sniff in
+ * decodeLogBuffer is used for the BOM-less case.
+ */
+export function decodeIni(buf: Buffer): string {
+  return decodeLogBuffer(buf).replace(/^\uFEFF/, "");
 }
 
 /**

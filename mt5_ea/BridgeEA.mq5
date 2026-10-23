@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.32"
+#property version   "4.33"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -1038,6 +1038,101 @@ int    g_atrHandles[];
 //+------------------------------------------------------------------+
 //| Event handlers                                                    |
 //+------------------------------------------------------------------+
+//+------------------------------------------------------------------+
+//| Broker chart-symbol guard                                         |
+//+------------------------------------------------------------------+
+// A bridge-launched terminal attaches this EA to a chart named in its startup
+// ini, and that name is whatever the trader typed or the bridge's default
+// (EURUSD) -- MT5 will happily load an EA on a symbol the broker does not
+// have (Exness spells it EURUSDm, ICMarkets EURUSD.a, ...), and the EA then
+// runs on a dead chart. Once the account is logged in and the broker's
+// catalogue is readable, this moves the chart onto the broker's own spelling.
+//
+// Touches nothing but this chart's symbol: no order, risk or position code.
+// ChartSetSymbolPeriod re-initialises the EA on the new symbol, so a switch
+// runs OnDeinit/OnInit again -- which is why it is requested only once.
+#define CHART_SYMBOL_CHECK_MS   5000
+#define CHART_SYMBOL_CHECK_MAX  60   // ~5 minutes of waiting for the login to finish
+
+bool   g_chartSymbolSettled   = false;
+uint   g_lastChartSymbolCheck = 0;
+int    g_chartSymbolChecks    = 0;
+
+// The broker symbol that is `wanted`, else the shortest one that starts with
+// it ("EURUSD" -> "EURUSDm", "EURUSD.a"), compared ignoring case. "" if none.
+string FindBrokerSymbol(const string wanted)
+{
+   string wantLower = wanted;
+   StringToLower(wantLower);
+   if(StringLen(wantLower) == 0)
+      return "";
+
+   string best = "";
+   int total = SymbolsTotal(false); // the broker's full catalogue, not just Market Watch
+   for(int i = 0; i < total; i++)
+   {
+      string name = SymbolName(i, false);
+      string low  = name;
+      StringToLower(low);
+      if(low == wantLower)
+         return name;
+      if(StringFind(low, wantLower) == 0 && (best == "" || StringLen(name) < StringLen(best)))
+         best = name;
+   }
+   return best;
+}
+
+void EnsureBrokerChartSymbol()
+{
+   if(g_chartSymbolSettled || IsTesterMode())
+      return;
+   // Empty until the terminal has logged in and loaded the broker's symbols.
+   if(SymbolsTotal(false) <= 0)
+      return;
+
+   bool isCustom = false;
+   if(SymbolExist(_Symbol, isCustom))
+   {
+      g_chartSymbolSettled = true;
+      return;
+   }
+
+   g_chartSymbolSettled = true; // decided either way; do not retry into a loop
+   string match = FindBrokerSymbol(_Symbol);
+   if(match == "")
+   {
+      string sample = "";
+      for(int i = 0; i < 5 && i < SymbolsTotal(false); i++)
+         sample += (i > 0 ? ", " : "") + SymbolName(i, false);
+      LogError(StringFormat("BridgeEA: chart symbol %s does not exist on this broker and has no close match (broker symbols start: %s) - re-add the account with the broker's own symbol name.",
+                  _Symbol, sample));
+      return;
+   }
+
+   Print(StringFormat("BridgeEA: chart symbol %s is not on this broker's list - moving the chart to %s", _Symbol, match));
+   if(!ChartSetSymbolPeriod(ChartID(), match, _Period))
+      LogError(StringFormat("BridgeEA: could not move the chart to %s, err=%d", match, GetLastError()));
+}
+
+// OnTimer entry: the broker's symbols are not there until the login finishes,
+// so keep asking (cheaply) for a while instead of deciding at OnInit.
+void CheckBrokerChartSymbolDeferred()
+{
+   if(g_chartSymbolSettled || IsTesterMode())
+      return;
+   uint now = GetTickCount();
+   if(now - g_lastChartSymbolCheck < CHART_SYMBOL_CHECK_MS)
+      return;
+   g_lastChartSymbolCheck = now;
+   if(++g_chartSymbolChecks > CHART_SYMBOL_CHECK_MAX)
+   {
+      g_chartSymbolSettled = true;
+      LogWarn(StringFormat("BridgeEA: gave up checking whether %s is on this broker's list (no symbols loaded - is the account logged in?)", _Symbol));
+      return;
+   }
+   EnsureBrokerChartSymbol();
+}
+
 int OnInit()
 {
    NormalizeTranchePercents();
@@ -1315,6 +1410,9 @@ int OnInit()
    if(!IsTesterMode())
       InitControlPanel();
 
+   // Last, with everything initialised: a switch re-runs OnDeinit/OnInit.
+   EnsureBrokerChartSymbol();
+
    return(INIT_SUCCEEDED);
 }
 
@@ -1474,6 +1572,8 @@ void OnTick()
 
 void OnTimer()
 {
+   CheckBrokerChartSymbolDeferred();
+
    // Account Capital Protection, evaluated here as well as in OnTick.
    //
    // OnTick only fires when the ATTACHED CHART SYMBOL quotes. Positions are

@@ -47,8 +47,16 @@ describe("diagnoseLogLines", () => {
     expect(diagnoseLogLines(journal, [])).toMatch(/failed to initialise \(initializing of BridgeEA/);
   });
 
+  it("tells a blocked socket (4014) apart from a bridge that is down", () => {
+    const line = "2026.10.23 06:21:37.961\tBridgeEA (XAUUSDm,M15)\tBridgeEA: SocketConnect to 127.0.0.1:5555 failed, err=4014 (check vps_bridge is running and 127.0.0.1 is in Allow WebRequest for listed URL)";
+    const msg = diagnoseLogLines([], [line]);
+    expect(msg).toMatch(/blocked the EA's connection/);
+    expect(msg).toMatch(/Allow WebRequest for listed URL/);
+    expect(msg).not.toMatch(/TCP_PORT/);
+  });
+
   it("reports an EA socket failure", () => {
-    expect(diagnoseLogLines([], ["BridgeEA: SocketConnect to 127.0.0.1:5555 failed, err=4014"])).toMatch(
+    expect(diagnoseLogLines([], ["BridgeEA: SocketConnect to 127.0.0.1:5555 failed, err=5272"])).toMatch(
       /could not reach vps_bridge/
     );
   });
