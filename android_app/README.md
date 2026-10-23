@@ -581,15 +581,13 @@ constructor params.
 
 ## Release signing
 
-Release builds are signed with a stable key supplied through the environment
-(`ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
-`ANDROID_KEY_PASSWORD`); no key is committed. On GitHub Actions the workflow
-restores it from the repo secrets `ANDROID_KEYSTORE_BASE64`,
-`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`, so
-each APK installs over the previous one and keeps saved settings. Keep a backup
-of the keystore: a new key means uninstalling first. Without the secrets (or
-locally) the build falls back to the debug key, which on CI is random per run
-and cannot update an installed app.
+Release builds are signed with the committed sideload key
+`android/app/ci-release.keystore` (not a Play Store key), so every APK installs
+over the previous one and keeps saved settings with no setup. A keystore
+supplied through the environment (`ANDROID_KEYSTORE_PATH`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`; on CI
+restored from the `ANDROID_KEYSTORE_BASE64` secret and friends) overrides it.
+Changing the key means uninstalling the app once. The debug key is never used.
 
 ## Notes
 

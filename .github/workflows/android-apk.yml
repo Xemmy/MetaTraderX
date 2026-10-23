@@ -13,10 +13,6 @@ on:
         description: "Also build the Play Store app bundle (AAB). Adds several minutes."
         type: boolean
         default: false
-      allow_debug_key:
-        description: "Build with a throwaway debug key when the signing secrets are missing (cannot update an installed app)."
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -94,20 +90,15 @@ jobs:
       - run: flutter test
 
       - name: Restore release signing key
-        # Stable key from repo secrets so every APK installs over the last.
-        # A missing secret fails the build: the per-run debug key it would
-        # fall back to can't update an installed app ("App not installed").
+        # Optional override from repo secrets. Without it the build signs with
+        # the committed ci-release.keystore, so every APK still installs over
+        # the last.
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ALLOW_DEBUG_KEY: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_debug_key }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ]; then
-            if [ "$ALLOW_DEBUG_KEY" = "true" ]; then
-              echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set; APK will be debug-signed and cannot update an installed build."
-              exit 0
-            fi
-            echo "::error::ANDROID_KEYSTORE_BASE64 secret not set; this APK could not update an installed build. Add the ANDROID_KEYSTORE_* secrets (or run manually with allow_debug_key)."
-            exit 1
+            echo "No ANDROID_KEYSTORE_BASE64 secret; using the committed ci-release.keystore."
+            exit 0
           fi
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           {

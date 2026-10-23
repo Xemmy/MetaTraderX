@@ -43,27 +43,34 @@ android {
         versionName = flutter.versionName
     }
 
-    // A stable release key so each APK installs over the previous one. It
-    // comes from the environment (CI: GitHub Actions secrets) and is never
-    // committed. Without it the build falls back to the debug key, which on
-    // CI is a fresh random one per run, so those APKs can't update each other.
-    val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
-    val hasReleaseKey = !releaseKeystorePath.isNullOrEmpty() && file(releaseKeystorePath).exists()
+    // A stable release key so each APK installs over the previous one. An
+    // environment keystore wins when provided; otherwise the committed
+    // ci-release.keystore is used. It is NOT a Play Store key -- it only keeps
+    // sideloaded builds signed identically. The debug key is never used: on CI
+    // it is a fresh random one per run, so those APKs can't update each other
+    // ("App not installed").
+    val envKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    val hasEnvKey = !envKeystorePath.isNullOrEmpty() && file(envKeystorePath).exists()
 
     signingConfigs {
-        if (hasReleaseKey) {
-            create("release") {
-                storeFile = file(releaseKeystorePath!!)
+        create("release") {
+            if (hasEnvKey) {
+                storeFile = file(envKeystorePath!!)
                 storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("ANDROID_KEY_ALIAS")
                 keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            } else {
+                storeFile = file("ci-release.keystore")
+                storePassword = "metatraderx-ci-debug-signing"
+                keyAlias = "metatraderx-ci"
+                keyPassword = "metatraderx-ci-debug-signing"
             }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName(if (hasReleaseKey) "release" else "debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }
