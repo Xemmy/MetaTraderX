@@ -1,0 +1,74 @@
+# android_app (Flutter / Dart, Riverpod)
+
+## Contents
+- Layout
+- Navigation and screens
+- Networking and signing
+- State
+- Feature notes
+- Tests, CI, release
+- Rules when changing Dart
+
+Long-form doc: `android_app/README.md`. Design system: `docs/DESIGN_SYSTEM.md` and `docs/design/`.
+
+## Layout (`android_app/lib/`)
+
+| Path | Contents |
+|---|---|
+| `main.dart`, `app.dart` | Bootstrap (Sentry, Riverpod `ProviderScope`), app lock gate, theme |
+| `core/network/` | `websocket_service.dart` (connect, backoff reconnect 1→15 s, 3 s ping, `send*` methods that sign envelopes), `connection_status.dart`, `connection_error_formatter.dart` |
+| `core/security/` | `hmac_signer.dart`, `canonical_json.dart`, `nonce_generator.dart` (wire auth); `pin_hasher.dart`, `app_lock_service.dart` (App Lock) |
+| `core/models/` | One Dart model per wire payload (`execute_order.dart`, `deploy_strategy_x.dart`, `basket_status.dart`, `ea_config.dart`, `managed_terminal.dart`, `bridge_inbound_message.dart`, `message_type.dart`, …). Mirrors `vps_bridge/src/schemas/`. |
+| `core/settings/` | `BridgeSettings` (URL, HMAC secret, JWT) in `flutter_secure_storage`; repositories for presets, watchlist, alert rules, copy trade, feature flags; `settings_backup_service.dart` (encrypted `.mtxbak`) |
+| `core/utils/` | Pure calculators: `risk_calculator.dart`, `grid_calculator.dart`, `grid_modify_calculator.dart`, `max_lot_ladder_calculator.dart`, `manual_risk_sl_calculator.dart`, `manual_tp_calculator.dart`, `profit_cycle_calculator.dart`, `rescue_calculator.dart`, `symbol_normalizer.dart`, `price_format.dart`, `format_money.dart`, `wire_labels.dart` (ACK/ERROR → plain language), `assistant_context.dart` (redacted LLM context), `alert_evaluator.dart` |
+| `core/theme/` | Design tokens: four designs (Classic, Midnight, Carbon, Aurora) × light/dark, `app_tokens.dart`, `app_colors.dart` |
+| `core/background/` | Android foreground-service keep-alive |
+| `core/notifications/` | Local alerts and session reminders |
+| `core/market/` | Market session clock |
+| `core/layout/` | Customizable dashboard/positions block layouts |
+| `features/` | `onboarding` (SetupScreen), `main` (shell), `dashboard` (+ `add_account_screen.dart`, `state/dashboard_notifier.dart`), `positions`, `execution` (`execution_tab.dart`, `command_bar_screen.dart`, strategy forms), `activity` (Analytics: news, structure map, TradingView chart), `market` (sessions), `assistant`, `settings` (EA Tuning etc.), `copy_trade`, `lock` |
+| `widgets/` | Shared widgets (`symbol_selector_widget.dart`, `confirm_destructive_action.dart`, `risk_preview_widget.dart`, `pnl_text.dart`, …) |
+
+## Navigation and screens
+
+The bottom bar (`features/main/screens/main_screen.dart`) has **Dashboard**, **Positions**, a centre FAB for **Execution**, **Analytics**, and **Assistant** (or **Market** when the assistant flag is off). Settings opens from the app bar. First launch shows `SetupScreen`, which takes the WSS URL, HMAC secret and optional JWT access token.
+
+## Networking and signing
+
+- `WebSocketService` opens `wss://…` with `Authorization: Bearer <JWT>` on the upgrade. Every command is signed with `HmacSigner`: `type.timestamp.nonce.accountId.broadcast.canonicalPayload`, HMAC-SHA256 hex.
+- `test/hmac_signer_test.dart` pins reference vectors computed by the Node implementation. **Any change to signing must keep both sides identical.**
+- Inbound frames are parsed into `BridgeInboundMessage` variants and handled in `DashboardNotifier`.
+- Clock skew greater than the bridge's `HMAC_MAX_SKEW_MS` makes every command fail. The phone and the VPS need NTP.
+- "Allow insecure certificates" exists for self-signed dev certs.
+
+## State
+
+- `DashboardNotifier` (Riverpod `StateNotifier`, ~2100 lines) holds the per-account snapshots (`AccountSnapshot`), positions, regime and structure, order feedback, copy-trade batches, assistant conversation and EA config.
+- The selected account picks which `accountId` commands are routed to.
+- Bridge-wide providers: `managed_terminals_provider.dart` (ADD_ACCOUNT/TERMINAL_STATUS) and the news feed provider.
+
+## Feature notes
+
+- **Copy trading** sends one signed order per target account with per-account sizing (equity-scaled / lot × multiplier / fixed). `reanchorStops` handles cross-broker legs. There is a per-leg results view.
+- **Symbol selection:** the bridge supplies the broker catalog (`AVAILABLE_SYMBOLS`). The app keeps canonical ids, and the bridge maps them to broker spellings.
+- **EA Tuning** (Settings) sends `SET_EA_CONFIG` groups and shows the `EA_CONFIG` effective and seed values. A "waiting for EA write" state settles on `requestId`.
+- **Trade Anyway:** only for codes in `kOverridableGuardCodes` (`core/models/blocked_action.dart`), which today is just the market-regime guard.
+- **Plain language:** `wire_labels.dart` maps ack types and guard codes to sentences. Unknown codes are humanized, never dropped.
+- **Backup & restore:** `.mtxbak` uses AES-256-GCM + PBKDF2 and holds the URL, JWT, HMAC secret and preferences. PINs are excluded.
+- **Assistant:** `Q_ASSISTANT` with an allow-listed context and no trading path.
+- **Destructive actions** (close, nuke, restart terminal, …) go through `confirmDestructiveAction`.
+
+## Tests, CI, release
+
+- `cd android_app && flutter pub get && flutter analyze && flutter test`. There are about 150 test files in `android_app/test/`. Guard tests to know about: `no_raw_colors_test.dart` (use theme tokens), `no_hardcoded_currency_test.dart`, `design_token_parity_test.dart`, `hmac_signer_test.dart`.
+- CI: `.github/workflows/flutter-ci.yml` runs on PRs with Flutter 3.35.5. `android-apk.yml` builds and publishes a **prerelease** APK (tag `android-apk-N`) on pushes to `claude/trade-manager-ecosystem-ydk7np` that touch `android_app/**`.
+- Release signing uses the committed sideload key `android/app/ci-release.keystore` unless `ANDROID_KEYSTORE_*` env vars are set. It is not a Play Store key.
+- Version: `pubspec.yaml` `version: x.y.z+build`. Bump the build number on every release.
+- `dart format` isn't enforced repo-wide (deliberately), so format the files you touch.
+
+## Rules when changing Dart
+
+- New wire field: update the Dart model in `core/models/` together with the TS schema and the EA parser (wire-command skill).
+- Add or update tests in `android_app/test/` for every logic change.
+- Use theme tokens, not raw `Color(...)`. Use currency from the account, never a hardcoded one.
+- Never store the MT5 password. The add-account form clears it after sending.
