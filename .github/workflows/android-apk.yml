@@ -13,6 +13,15 @@ on:
         description: "Also build the Play Store app bundle (AAB). Adds several minutes."
         type: boolean
         default: false
+      all_abis:
+        description: "Build a fat APK (arm64 + arm32 + x86_64) instead of arm64 only. Roughly doubles compile time."
+        type: boolean
+        default: false
+
+# A newer push supersedes an older, still-running build of the same branch.
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -85,9 +94,10 @@ jobs:
 
       - run: flutter pub get
 
-      - run: flutter analyze
-
-      - run: flutter test
+      # analyze + test live in flutter-ci.yml (it also runs on every push to
+      # this branch, in parallel with this build). They used to run here first,
+      # so a single failing test -- or just their ~4 minutes -- held the APK
+      # back even though neither affects the binary.
 
       - name: Restore release signing key
         # Optional override from repo secrets. Without it the build signs with
@@ -109,7 +119,15 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build release APK
-        run: flutter build apk --release
+        # arm64 only by default: every current phone is arm64, and each extra
+        # ABI is another full AOT compile of the app. Run manually with
+        # all_abis for a fat APK that also covers 32-bit/x86 devices.
+        run: |
+          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.all_abis }}" = "true" ]; then
+            flutter build apk --release
+          else
+            flutter build apk --release --target-platform android-arm64
+          fi
 
       - name: Verify APK signature
         # "App not installed" on a phone is usually a signature/versionCode

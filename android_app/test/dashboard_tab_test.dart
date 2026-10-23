@@ -1063,4 +1063,35 @@ void main() {
       expect(tester.widget<FilledButton>(find.byKey(const Key('quickTradeSell'))).onPressed, isNull);
     });
   });
+
+  group('experimental design (test-only flag)', () {
+    Future<void> pumpExperimental(WidgetTester tester, {required bool on}) async {
+      SharedPreferences.setMockInitialValues({'feature_experimental_design': on});
+      await tester.binding.setSurfaceSize(const Size(1000, 3000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [webSocketServiceProvider.overrideWithValue(fake)],
+          child: const MaterialApp(home: Scaffold(body: DashboardTab())),
+        ),
+      );
+      await tester.pump();
+      fake.emitAccountInfo(accountId: 'acct-1');
+      fake.emitBasket(positions: [_position(ticket: 1, symbol: 'EURUSD')]);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('flag on swaps in the experimental layout', (tester) async {
+      await pumpExperimental(tester, on: true);
+      expect(find.byKey(const Key('exp_hero')), findsOneWidget);
+      expect(find.byKey(const Key('exp_risk')), findsOneWidget);
+      expect(find.byKey(const Key('exp_positions')), findsOneWidget);
+      expect(find.text('EURUSD'), findsOneWidget);
+    });
+
+    testWidgets('flag off keeps the classic block layout', (tester) async {
+      await pumpExperimental(tester, on: false);
+      expect(find.byKey(const Key('exp_hero')), findsNothing);
+    });
+  });
 }

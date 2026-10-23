@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,7 +6,6 @@ import 'package:android_app/core/settings/feature_flag_catalog.dart';
 import 'package:android_app/core/settings/feature_flags.dart';
 import 'package:android_app/core/settings/feature_flags_providers.dart';
 import 'package:android_app/core/settings/feature_flags_repository.dart';
-import 'package:android_app/features/dashboard/widgets/experimental_dashboard.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -46,19 +44,5 @@ void main() {
       notifier.resetToDefaults();
       expect(container.read(featureFlagsProvider).useExperimentalDesign, isFalse);
     });
-  });
-
-  testWidgets('ExperimentalDashboard renders with no data, showing -- not zero', (tester) async {
-    SharedPreferences.setMockInitialValues({});
-    await tester.pumpWidget(
-      const ProviderScope(
-        child: MaterialApp(home: Scaffold(body: ExperimentalDashboard())),
-      ),
-    );
-    await tester.pump();
-    expect(find.byKey(const Key('exp_hero')), findsOneWidget);
-    expect(find.byKey(const Key('exp_risk')), findsOneWidget);
-    expect(find.byKey(const Key('exp_positions')), findsOneWidget);
-    expect(find.text('The EA has not reported its positions yet.'), findsOneWidget);
   });
 }

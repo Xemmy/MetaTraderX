@@ -5,11 +5,24 @@ name: android_app CI
 # to run on every PR.
 
 on:
+  # Also on every push to the working branch: android-apk.yml no longer runs
+  # analyze/test, so this is where a push gets checked (in parallel with the
+  # APK build, not in front of it).
+  push:
+    branches:
+      - claude/trade-manager-ecosystem-ydk7np
+    paths:
+      - "android_app/**"
+      - ".github/workflows/flutter-ci.yml"
   pull_request:
     paths:
       - "android_app/**"
       - ".github/workflows/flutter-ci.yml"
   workflow_dispatch:
+
+concurrency:
+  group: flutter-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   FLUTTER_VERSION: "3.35.5"
