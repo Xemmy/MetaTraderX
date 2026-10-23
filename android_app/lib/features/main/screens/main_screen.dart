@@ -192,6 +192,17 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
     };
   }
 
+  void _openSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Settings')),
+          body: const SettingsTab(),
+        ),
+      ),
+    );
+  }
+
   void _onTabTapped(int index) {
     setState(() => _index = index);
     _syncSelectedTabProvider(index);
@@ -283,20 +294,12 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
               tooltip: 'Customize this screen',
               onPressed: () => showEditLayoutSheet(context, screen, unavailable: _unavailableBlocks(screen)),
             ),
-          // Settings left the bottom bar to make room for a fifth tab.
-          // This is the entry point README.md already documented ("Tap the
-          // settings icon on the dashboard's app bar").
+          // Market (or the Assistant) moved up here when Settings took its
+          // bottom-bar slot.
           IconButton(
-            icon: const Icon(Icons.settings_outlined),
-            tooltip: 'Settings',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => Scaffold(
-                  appBar: AppBar(title: const Text('Settings')),
-                  body: const SettingsTab(),
-                ),
-              ),
-            ),
+            icon: Icon(showAssistant ? Icons.auto_awesome_outlined : Icons.public),
+            tooltip: showAssistant ? 'Assistant' : 'Market',
+            onPressed: () => _onTabTapped(kMarketTabIndex),
           ),
           const AccountSwitcherButton(),
         ],
@@ -362,12 +365,14 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
               label: 'Analytics',
               onTap: _onTabTapped,
             ),
+            // Not a tab: index -1 never reads as selected, and the tap pushes
+            // the Settings route instead of paging.
             _NavItem(
-              index: kMarketTabIndex,
+              index: -1,
               current: _index,
-              icon: showAssistant ? Icons.auto_awesome_outlined : Icons.public,
-              label: showAssistant ? 'Assistant' : 'Market',
-              onTap: _onTabTapped,
+              icon: Icons.settings_outlined,
+              label: 'Settings',
+              onTap: (_) => _openSettings(),
             ),
           ],
         ),

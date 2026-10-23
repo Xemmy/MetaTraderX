@@ -145,14 +145,13 @@ void main() {
     // Market fills the fifth slot; the Assistant is hidden unless enabled in
     // Settings (showAssistant defaults off).
     expect(find.text('Assistant', skipOffstage: false), findsNothing);
-    await tester.tap(find.text('Market'));
+    await tester.tap(find.byTooltip('Market'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Market'), findsOneWidget);
     expect(find.text('Charts', skipOffstage: false), findsOneWidget);
 
-    // Settings left the bar for a fifth tab, and opens as a pushed route
-    // from the AppBar gear -- the entry point README.md already documented.
-    await tester.tap(find.byTooltip('Settings'));
+    // Settings takes the fifth bottom-bar slot and opens as a pushed route.
+    await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
     // The search field, not a section heading. It sits OUTSIDE the tab's
