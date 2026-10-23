@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/layout/block_layout.dart';
 import '../../../core/models/account_snapshot.dart';
+import '../../../core/models/copy_trade.dart';
+import '../../../core/models/managed_terminal.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/copy_trade_settings_repository.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -12,6 +14,7 @@ import '../../../core/utils/format_money.dart';
 import '../../../widgets/account_mode_badge.dart';
 import '../../../widgets/pnl_text.dart';
 import '../providers/dashboard_providers.dart';
+import '../state/managed_terminals_provider.dart';
 import 'managed_terminals_section.dart';
 
 /// Every connected account as one full-width row each, stacked vertically --
@@ -36,6 +39,9 @@ class AccountList extends ConsumerWidget {
     final selectedId = ref.watch(dashboardProvider.select((s) => s.selectedAccountId));
     final stale = ref.watch(dashboardProvider.select((s) => s.staleAccountIds));
     final copy = ref.watch(copyTradeSettingsProvider);
+    // Only accounts the bridge started get terminal controls; a manually
+    // attached account has no managed terminal to restart.
+    final managed = ref.watch(managedTerminalsProvider);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -48,6 +54,7 @@ class AccountList extends ConsumerWidget {
             snapshot: accounts[i].value,
             selected: accounts[i].key == selectedId,
             stale: stale.contains(accounts[i].key),
+            terminal: managed.available == true ? managed.terminals[copyLoginOf(accounts[i].key)] : null,
             copyTarget: copy.enabled && accounts[i].key != selectedId && copy.targetFor(accounts[i].key).included,
             detailed: size == BlockSize.large,
             onTap: () {
@@ -68,6 +75,7 @@ class AccountRow extends StatelessWidget {
     required this.snapshot,
     required this.selected,
     required this.stale,
+    this.terminal,
     required this.copyTarget,
     required this.detailed,
     required this.onTap,
@@ -77,6 +85,9 @@ class AccountRow extends StatelessWidget {
   final AccountSnapshot snapshot;
   final bool selected;
   final bool stale;
+
+  /// The bridge-managed terminal behind this account, if it was added from the app.
+  final ManagedTerminal? terminal;
 
   /// Orders placed on the selected account are copied here.
   final bool copyTarget;
@@ -127,6 +138,7 @@ class AccountRow extends StatelessWidget {
                     snapshot.equity == null ? '--' : formatMoney(snapshot.equity!, snapshot.currency),
                     style: context.text.titleSmall?.copyWith(fontFeatures: AppTypography.numericFeatures),
                   ),
+                  if (terminal != null) ManagedTerminalMenu(terminal: terminal!),
                 ],
               ),
               const SizedBox(height: AppSpacing.xs),
@@ -137,8 +149,10 @@ class AccountRow extends StatelessWidget {
                     child: Text(
                       stale
                           ? 'No data recently -- terminal may be offline'
-                          : (selected ? 'Showing on every tab' : 'Tap to view'),
-                      style: context.text.labelSmall?.copyWith(color: stale ? tokens.negative : null),
+                          : (terminal?.lastError ?? (selected ? 'Showing on every tab' : 'Tap to view')),
+                      style: context.text.labelSmall?.copyWith(
+                        color: stale || terminal?.lastError != null ? tokens.negative : null,
+                      ),
                     ),
                   ),
                   if (floating != null)

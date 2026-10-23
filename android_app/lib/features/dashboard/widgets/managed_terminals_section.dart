@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/models/copy_trade.dart';
 import '../../../core/models/managed_terminal.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../widgets/confirm_destructive_action.dart';
+import '../providers/dashboard_providers.dart';
 import '../screens/add_account_screen.dart';
 import '../state/managed_terminals_provider.dart';
 
 /// "Add account" plus the terminals the bridge runs for accounts added from
-/// this app, each with a Restart control.
+/// this app that are not connected yet (starting, or failed with a reason).
+/// Once an account connects, its terminal controls live on its AccountRow
+/// instead, so the same login is never listed twice.
 ///
 /// Renders nothing until the bridge has said it can provision at all
 /// (LIST_MANAGED_TERMINALS `available`): a bridge on Linux, or one with no
@@ -21,7 +25,14 @@ class ManagedTerminalsSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(managedTerminalsProvider);
     if (state.available != true) return const SizedBox.shrink();
-    final terminals = state.sortedTerminals;
+    // A String so select() can compare by value and not rebuild on every snapshot.
+    final connectedLogins = ref
+        .watch(dashboardProvider.select((s) => s.accounts.keys.map(copyLoginOf).join(',')))
+        .split(',');
+    final terminals = [
+      for (final t in state.sortedTerminals)
+        if (!connectedLogins.contains(t.login)) t,
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -110,20 +121,33 @@ class _ManagedTerminalRow extends ConsumerWidget {
             const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
           else
             Icon(Icons.circle, size: 10, color: color),
-          // A failed add was already stopped and forgotten by the bridge;
-          // there is nothing left to restart -- adding it again is the fix.
-          if (terminal.state != ManagedTerminalState.failed)
-            PopupMenuButton<_RestartMode>(
-              key: ValueKey('managed-terminal-menu-${terminal.login}'),
-              tooltip: 'Terminal actions',
-              onSelected: (mode) => _restart(context, ref, mode),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: _RestartMode.plain, child: Text('Restart terminal')),
-                PopupMenuItem(value: _RestartMode.withPassword, child: Text('Restart with password…')),
-              ],
-            ),
+          ManagedTerminalMenu(terminal: terminal),
         ],
       ),
+    );
+  }
+}
+
+enum _RestartMode { plain, withPassword }
+
+/// Restart actions for one managed terminal; renders nothing for a failed add
+/// (already stopped and forgotten by the bridge -- adding it again is the fix).
+class ManagedTerminalMenu extends ConsumerWidget {
+  const ManagedTerminalMenu({super.key, required this.terminal});
+
+  final ManagedTerminal terminal;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (terminal.state == ManagedTerminalState.failed) return const SizedBox.shrink();
+    return PopupMenuButton<_RestartMode>(
+      key: ValueKey('managed-terminal-menu-${terminal.login}'),
+      tooltip: 'Terminal actions',
+      onSelected: (mode) => _restart(context, ref, mode),
+      itemBuilder: (_) => const [
+        PopupMenuItem(value: _RestartMode.plain, child: Text('Restart terminal')),
+        PopupMenuItem(value: _RestartMode.withPassword, child: Text('Restart with password…')),
+      ],
     );
   }
 
@@ -179,5 +203,3 @@ class _ManagedTerminalRow extends ConsumerWidget {
     ).whenComplete(controller.dispose);
   }
 }
-
-enum _RestartMode { plain, withPassword }
