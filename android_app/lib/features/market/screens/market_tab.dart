@@ -6,6 +6,7 @@ import '../../../core/settings/watchlist_repository.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../widgets/collapsible_section_card.dart';
+import '../../../widgets/exp/exp_tab_headers.dart';
 import '../../activity/screens/news_screen.dart';
 import '../../activity/screens/structure_map_screen.dart';
 import '../../activity/screens/tradingview_chart_screen.dart';
@@ -31,6 +32,7 @@ class MarketTab extends ConsumerWidget {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          const ExpTabHeader(ExpTab.market),
           if (flags.showMarketSessions)
             _LinkTile(
               icon: Icons.schedule_outlined,

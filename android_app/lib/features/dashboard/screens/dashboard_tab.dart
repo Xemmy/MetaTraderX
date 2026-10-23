@@ -101,14 +101,6 @@ class DashboardTab extends ConsumerWidget {
       );
     }
 
-    // TEST ONLY (Settings > Dashboard > Experimental design). Strategy deploys
-    // stay pinned above it: hiding a running strategy's Stop button is never OK.
-    if (experimental) {
-      return const SafeArea(
-        child: ExperimentalDashboard(),
-      );
-    }
-
     final builders = <String, BlockBuilder>{
       DashboardBlocks.connection: (_, size) => const BlockContent.box(_ConnectionHeader()),
       // One account needs no list -- the hero already states its equity and
@@ -129,6 +121,24 @@ class DashboardTab extends ConsumerWidget {
       DashboardBlocks.automation: (_, size) => const BlockContent.box(_AutomationCard()),
     };
 
+    // TEST ONLY (Settings > "Experimental design"): swap just the three
+    // headline blocks. Everything else -- Automation (Breakeven, Trail, Manual
+    // TP Guard, Auto-Strategy), Quick trade, Bank partial -- and the pinned
+    // Strategy deploys stay, so the design never hides a control.
+    var effectiveLayout = layout;
+    if (experimental) {
+      builders[DashboardBlocks.equity] = (_, __) => const BlockContent.box(ExpHero());
+      builders[DashboardBlocks.risk] = (_, __) => const BlockContent.box(ExpRiskMeter());
+      builders[DashboardBlocks.workingSet] = (_, __) => const BlockContent.box(ExpPositions());
+      // The new risk and positions cards are full-width: a half-width tile
+      // is too narrow for their rows.
+      const fullWidth = {DashboardBlocks.risk, DashboardBlocks.workingSet};
+      effectiveLayout = BlockLayout([
+        for (final e in layout.entries)
+          fullWidth.contains(e.id) && e.size == BlockSize.small ? e.copyWith(size: BlockSize.medium) : e,
+      ]);
+    }
+
     return SafeArea(
       child: CustomScrollView(
         slivers: [
@@ -139,7 +149,7 @@ class DashboardTab extends ConsumerWidget {
             padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
             sliver: SliverToBoxAdapter(child: StrategyDeploysCard()),
           ),
-          ...buildBlockSlivers(context: context, layout: layout, builders: builders),
+          ...buildBlockSlivers(context: context, layout: effectiveLayout, builders: builders),
         ],
       ),
     );

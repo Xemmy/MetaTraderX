@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/settings/app_lock_providers.dart';
+import '../../../core/theme/app_experimental.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../widgets/exp/exp_widgets.dart';
 
 /// Full-screen gate shown by `app.dart` whenever App Lock is enabled and the
 /// session is locked (fresh launch, or resumed from background). Tries
@@ -80,9 +82,17 @@ class _LockScreenState extends ConsumerState<LockScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.lock_outline, size: 48, color: context.tokens.brand),
-                const SizedBox(height: 16),
-                Text('MetaTraderX is locked', style: theme.textTheme.titleLarge),
+                if (context.isExperimental)
+                  const ExpScreenHeader(
+                    icon: Icons.lock_outline,
+                    title: 'MetaTraderX is locked',
+                    subtitle: 'Enter your PIN or use biometrics',
+                  )
+                else ...[
+                  Icon(Icons.lock_outline, size: 48, color: context.tokens.brand),
+                  const SizedBox(height: 16),
+                  Text('MetaTraderX is locked', style: theme.textTheme.titleLarge),
+                ],
                 const SizedBox(height: 24),
                 SizedBox(
                   width: 240,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/settings/app_lock_providers.dart';
+import 'core/settings/feature_flags_providers.dart';
 import 'core/settings/settings_providers.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/design_providers.dart';
@@ -22,12 +23,14 @@ class MetaTraderXApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final design = ref.watch(designProvider);
+    final experimental = ref.watch(featureFlagsProvider.select((f) => f.useExperimentalDesign));
     return MaterialApp(
       title: 'MetaTraderX',
       debugShowCheckedModeBanner: false,
       themeMode: ref.watch(themeModeProvider),
-      theme: AppTheme.light(ref.watch(designProvider)),
-      darkTheme: AppTheme.dark(ref.watch(designProvider)),
+      theme: AppTheme.light(design, experimental),
+      darkTheme: AppTheme.dark(design, experimental),
       home: const _AppRoot(),
     );
   }

@@ -1089,6 +1089,21 @@ void main() {
       expect(find.text('EURUSD'), findsOneWidget);
     });
 
+    testWidgets('flag on keeps Breakeven, Trail, Manual TP Guard and Auto-Strategy', (tester) async {
+      await pumpExperimental(tester, on: true);
+      expect(find.text('Automation'), findsOneWidget);
+      expect(find.text('Global Basket Breakeven'), findsOneWidget);
+      expect(find.text('Trail Past Breakeven'), findsOneWidget);
+      expect(find.text('Manual TP Guard'), findsOneWidget);
+      expect(find.text('Auto-Strategy'), findsOneWidget);
+    });
+
+    testWidgets('flag on keeps the other Dashboard blocks', (tester) async {
+      await pumpExperimental(tester, on: true);
+      expect(find.byKey(const Key('block-quick_trade')), findsOneWidget);
+      expect(find.byKey(const Key('block-bank_partial')), findsOneWidget);
+    });
+
     testWidgets('flag off keeps the classic block layout', (tester) async {
       await pumpExperimental(tester, on: false);
       expect(find.byKey(const Key('exp_hero')), findsNothing);

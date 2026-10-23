@@ -10,6 +10,7 @@ import '../../../core/theme/theme_context.dart';
 import '../../../core/theme/theme_mode_providers.dart';
 import '../../../core/utils/ea_config_clamps.dart';
 import '../../../widgets/collapsible_section_card.dart';
+import '../../../widgets/exp/exp_tab_headers.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 import '../../main/state/selected_tab_provider.dart';
 import '../../../core/theme/app_design.dart';
@@ -120,6 +121,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                 : ListView(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                     children: [
+                      const ExpTabHeader(ExpTab.settings),
                       for (final entry in grouped.entries)
                         CollapsibleSectionCard(
                           accent: _sectionAccent(context, entry.key),

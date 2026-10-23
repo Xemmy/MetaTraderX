@@ -290,14 +290,16 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
   FeatureFlagDescriptor(
     id: 'experimental_design',
     title: 'Experimental design (test)',
-    subtitle: 'Try the new Dashboard layout. Look only -- trading is unchanged. Off by default.',
+    subtitle: 'Try the new look on every screen. Look only -- trading is unchanged. Off by default.',
     section: SettingsSection.dashboard,
     read: _readExperimentalDesign,
     write: _writeExperimentalDesign,
     infoExplanation:
-        'Replaces the customizable Dashboard blocks with a single new layout: a hero equity card, '
-        'an account-risk meter and the open positions. It only changes how existing numbers are '
-        'drawn; it sends nothing and changes no guard. Turn it off to get your block layout back.',
+        'Restyles the whole app: softer cards, pill buttons and a tinted navigation bar, a header '
+        'with live figures on every tab, and on the Dashboard a new equity hero, risk meter and '
+        'open-positions card. Every Dashboard block stays, including Breakeven, Trail Past Breakeven, '
+        'Manual TP Guard and Auto-Strategy. It only changes how existing numbers are drawn; it '
+        'sends nothing and changes no guard. Turn it off to get the classic look back.',
   ),
 ];
 

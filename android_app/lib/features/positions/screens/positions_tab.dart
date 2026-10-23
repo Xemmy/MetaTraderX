@@ -16,6 +16,7 @@ import '../../../core/utils/position_average_calculator.dart';
 import '../../../core/utils/price_format.dart';
 import '../../../core/utils/rank_legs.dart';
 import '../../../core/utils/symbol_breakeven_calculator.dart';
+import '../../../widgets/exp/exp_tab_headers.dart';
 import '../../activity/widgets/alerts_panel.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/state/dashboard_notifier.dart';
@@ -1024,13 +1025,18 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
       // every other block is a box, and the blocks are arranged -- ordered,
       // sized, shown or hidden -- by the trader (see positions_blocks.dart).
       child: CustomScrollView(
-        slivers: buildBlockSlivers(
-          context: context,
-          layout: layout,
-          builders: builders,
-          padding: const EdgeInsets.all(12),
-          gap: 10,
-        ),
+        slivers: [
+          const SliverToBoxAdapter(
+            child: ExpTabHeader(ExpTab.positions, padding: EdgeInsets.fromLTRB(12, 12, 12, 0)),
+          ),
+          ...buildBlockSlivers(
+            context: context,
+            layout: layout,
+            builders: builders,
+            padding: const EdgeInsets.all(12),
+            gap: 10,
+          ),
+        ],
       ),
     );
   }

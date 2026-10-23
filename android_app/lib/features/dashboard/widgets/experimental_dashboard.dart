@@ -2,17 +2,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/basket_status.dart';
-import '../../../core/models/execute_order.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../widgets/app_card.dart';
+import '../../../widgets/exp/exp_widgets.dart';
 import '../providers/dashboard_providers.dart';
-import 'strategy_deploys_card.dart';
 
-/// TEST ONLY: the experimental Dashboard layout, shown instead of the block
-/// layout while Settings > Dashboard > "Experimental design (test)" is on.
+/// TEST ONLY: the experimental Dashboard's three headline blocks, swapped in
+/// for the classic Equity, Risk and Open positions blocks while Settings >
+/// "Experimental design (test)" is on.
+///
+/// Only those three are replaced. Every other Dashboard block -- connection,
+/// accounts, Automation (Global Basket Breakeven, Trail Past Breakeven,
+/// Manual TP Guard, Auto-Strategy), Quick trade, Bank partial, Live monitor
+/// and the pinned Strategy deploys -- stays exactly as it is, so switching
+/// designs never removes a control. Customize still reorders, hides and
+/// re-adds all of them.
 ///
 /// Presentation only. It reads the same `dashboardProvider` selects as the
 /// classic cards, sends nothing, and changes no guard. Colours, radii and
@@ -20,29 +27,9 @@ import 'strategy_deploys_card.dart';
 /// (Classic, Midnight, Carbon, Aurora) and light/dark.
 ///
 /// Unknown stays unknown: a figure the bridge has not reported renders as
-/// `--`, never as a zero. Strategy deploys stay pinned on top, so a running
-/// strategy's Stop button can never be hidden by a layout switch.
-class ExperimentalDashboard extends ConsumerWidget {
-  const ExperimentalDashboard({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return ListView(
-      padding: AppSpacing.pagePadding,
-      children: const [
-        StrategyDeploysCard(),
-        _ExpHero(),
-        AppSpacing.gapMd,
-        _ExpRiskMeter(),
-        AppSpacing.gapMd,
-        _ExpPositions(),
-      ],
-    );
-  }
-}
-
-class _ExpHero extends ConsumerWidget {
-  const _ExpHero();
+/// `--`, never as a zero.
+class ExpHero extends ConsumerWidget {
+  const ExpHero({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -53,15 +40,8 @@ class _ExpHero extends ConsumerWidget {
 
     String money(double? v) => v == null ? '--' : formatMoney(v, currency);
 
-    return Container(
+    return ExpHeroCard(
       key: const Key('exp_hero'),
-      padding: const EdgeInsets.all(AppSpacing.xl - 4),
-      decoration: BoxDecoration(
-        gradient: tokens.heroGradient,
-        color: tokens.heroGradient == null ? tokens.surface : null,
-        borderRadius: context.shape.heroRadius,
-        border: Border.all(color: tokens.border),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -86,56 +66,12 @@ class _ExpHero extends ConsumerWidget {
               ),
             ),
           AppSpacing.gapLg,
-          Row(
-            children: [
-              Expanded(child: _Tile(label: 'Balance', value: money(balance))),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: _Tile(
-                  label: 'Floating',
-                  value: money(floating),
-                  color: floating == null ? null : tokens.pnl(floating),
-                ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(child: _Tile(label: 'Equity / balance', value: ratio == null ? '--' : '${ratio.toStringAsFixed(1)}%')),
+          ExpStatRow(
+            stats: [
+              ExpStat('Balance', money(balance)),
+              ExpStat('Floating', money(floating), color: floating == null ? null : tokens.pnl(floating)),
+              ExpStat('Equity / balance', ratio == null ? '--' : '${ratio.toStringAsFixed(1)}%'),
             ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Tile extends StatelessWidget {
-  const _Tile({required this.label, required this.value, this.color});
-
-  final String label;
-  final String value;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: tokens.surfaceRaised.withValues(alpha: 0.7),
-        borderRadius: context.shape.chipRadius,
-        border: Border.all(color: tokens.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: context.text.labelSmall),
-          const SizedBox(height: 2),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              value,
-              style: context.text.titleSmall?.copyWith(color: color, fontFeatures: AppTypography.numericFeatures),
-            ),
           ),
         ],
       ),
@@ -145,8 +81,8 @@ class _Tile extends StatelessWidget {
 
 /// Drawdown used against the EA's kill-switch ceiling. Only the live
 /// kill-switch feeds it; with no armed guard it says `--`, not 0%.
-class _ExpRiskMeter extends ConsumerWidget {
-  const _ExpRiskMeter();
+class ExpRiskMeter extends ConsumerWidget {
+  const ExpRiskMeter({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -171,32 +107,27 @@ class _ExpRiskMeter extends ConsumerWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text('Account risk', style: context.text.titleSmall),
-              Text(
-                known
-                    ? '${ks.drawdownPercent.toStringAsFixed(1)}% of ${ks.maxDrawdownPercent.toStringAsFixed(0)}% kill-switch'
-                    : '--',
-                style: context.text.labelMedium,
+              Flexible(
+                child: Text(
+                  known
+                      ? '${ks.drawdownPercent.toStringAsFixed(1)}% of ${ks.maxDrawdownPercent.toStringAsFixed(0)}% kill-switch'
+                      : '--',
+                  style: context.text.labelMedium,
+                  textAlign: TextAlign.end,
+                ),
               ),
             ],
           ),
           AppSpacing.gapSm,
-          ClipRRect(
-            borderRadius: BorderRadius.circular(AppRadius.pill),
-            child: LinearProgressIndicator(
-              value: fraction,
-              minHeight: 8,
-              color: color,
-              backgroundColor: tokens.surfaceRaised,
-            ),
-          ),
+          ExpMeter(fraction: fraction, color: color),
         ],
       ),
     );
   }
 }
 
-class _ExpPositions extends ConsumerWidget {
-  const _ExpPositions();
+class ExpPositions extends ConsumerWidget {
+  const ExpPositions({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -250,16 +181,13 @@ class _ExpPositionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final side = position.direction;
-    final sideColor = side == OrderSide.sell ? tokens.negative : tokens.positive;
     final volume = position.volume;
     return Row(
       children: [
         if (side != null)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 2),
-            margin: const EdgeInsets.only(right: AppSpacing.sm),
-            decoration: BoxDecoration(color: tokens.fillOf(sideColor), borderRadius: context.shape.chipRadius),
-            child: Text(side.wireValue, style: context.text.labelSmall?.copyWith(color: sideColor)),
+          Padding(
+            padding: const EdgeInsets.only(right: AppSpacing.sm),
+            child: SidePill(side: side),
           ),
         Expanded(
           child: Column(

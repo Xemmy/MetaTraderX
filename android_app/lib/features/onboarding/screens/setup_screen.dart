@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/settings/bridge_settings.dart';
 import '../../../core/settings/settings_providers.dart';
+import '../../../core/theme/app_experimental.dart';
+import '../../../widgets/exp/exp_widgets.dart';
 
 /// First-run onboarding (no persisted settings yet) and the "reconfigure"
 /// screen reachable from the dashboard's settings icon. Either way, saving
@@ -90,6 +92,14 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
             key: _formKey,
             child: ListView(
               children: [
+                if (context.isExperimental) ...[
+                  const ExpScreenHeader(
+                    icon: Icons.link,
+                    title: 'Bridge connection',
+                    subtitle: 'Your VPS bridge, over an encrypted connection',
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 Text(
                   'Enter the WSS address and shared secret from your vps_bridge '
                   'deployment. These are stored securely on this device only.',

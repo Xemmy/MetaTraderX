@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_design.dart';
+import 'app_experimental.dart';
 import 'app_shape.dart';
 import 'app_spacing.dart';
 import 'app_tokens.dart';
@@ -21,13 +22,24 @@ abstract final class AppTheme {
   /// [design] defaults to the classic look, whose tokens are exactly
   /// `AppTokens.light`/`AppTokens.dark` -- so a bare `AppTheme.light()` is
   /// what it always was.
-  static ThemeData light([AppDesign design = AppDesign.classic]) =>
-      _build(design.tokens(Brightness.light), design.shape);
+  ///
+  /// [experimental] layers the experimental design's component styling on top
+  /// of the chosen design: larger radii, flat bordered cards, a tinted
+  /// app/nav bar, pill buttons and segmented controls. Colours still come
+  /// from the design's tokens.
+  static ThemeData light([AppDesign design = AppDesign.classic, bool experimental = false]) =>
+      _build(design.tokens(Brightness.light), design.shape, experimental);
 
-  static ThemeData dark([AppDesign design = AppDesign.classic]) =>
-      _build(design.tokens(Brightness.dark), design.shape);
+  static ThemeData dark([AppDesign design = AppDesign.classic, bool experimental = false]) =>
+      _build(design.tokens(Brightness.dark), design.shape, experimental);
 
-  static ThemeData _build(AppTokens t, AppShape shape) {
+  static ThemeData _build(AppTokens t, AppShape baseShape, bool experimental) {
+    // Experimental: every container steps up one radius so cards read as the
+    // mockup's soft panels. Widgets read `context.shape`, so this reaches
+    // them without being touched.
+    final shape = experimental
+        ? AppShape(card: baseShape.card + 4, chip: baseShape.chip + 4, hero: baseShape.hero + 4)
+        : baseShape;
     final textTheme = AppTypography.build(t);
 
     final colorScheme = ColorScheme(
@@ -73,7 +85,7 @@ abstract final class AppTheme {
       scaffoldBackgroundColor: t.background,
       canvasColor: t.background,
       dividerColor: t.border,
-      extensions: <ThemeExtension<dynamic>>[t, shape],
+      extensions: <ThemeExtension<dynamic>>[t, shape, AppExperimental(enabled: experimental)],
 
       dividerTheme: DividerThemeData(color: t.border, thickness: AppStroke.hairline, space: AppSpacing.xl),
 
@@ -83,7 +95,8 @@ abstract final class AppTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
-        titleTextStyle: textTheme.titleLarge,
+        titleTextStyle: experimental ? textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700) : textTheme.titleLarge,
+        centerTitle: experimental ? false : null,
       ),
 
       cardTheme: CardThemeData(
@@ -91,14 +104,14 @@ abstract final class AppTheme {
         surfaceTintColor: Colors.transparent,
         // Dark mode separates surfaces with a border, light mode with a
         // shadow -- a shadow on an obsidian ground is invisible.
-        elevation: t.isDark ? 0 : 1,
-        shadowColor: t.isDark ? Colors.transparent : null,
+        elevation: experimental || t.isDark ? 0 : 1,
+        shadowColor: experimental || t.isDark ? Colors.transparent : null,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(borderRadius: shape.cardRadius, side: border),
       ),
 
       bottomAppBarTheme: BottomAppBarThemeData(
-        color: t.surface,
+        color: experimental ? t.surfaceRaised : t.surface,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         height: 64,
@@ -176,7 +189,7 @@ abstract final class AppTheme {
 
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          shape: RoundedRectangleBorder(borderRadius: shape.chipRadius),
+          shape: experimental ? const StadiumBorder() : RoundedRectangleBorder(borderRadius: shape.chipRadius),
           textStyle: textTheme.labelLarge,
         ),
       ),
@@ -190,6 +203,37 @@ abstract final class AppTheme {
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(textStyle: textTheme.labelLarge),
       ),
+
+      // The experimental design's remaining controls. Left at Material's
+      // defaults otherwise, so the classic look is byte-for-byte unchanged.
+      segmentedButtonTheme: experimental
+          ? SegmentedButtonThemeData(
+              style: ButtonStyle(
+                shape: WidgetStatePropertyAll(const StadiumBorder()),
+                side: WidgetStatePropertyAll(border),
+                backgroundColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.selected) ? t.fillOf(t.brand) : t.surfaceRaised,
+                ),
+                foregroundColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.selected) ? t.brand : t.textSecondary,
+                ),
+              ),
+            )
+          : null,
+      switchTheme: experimental
+          ? SwitchThemeData(
+              thumbColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.selected) ? t.onBrand : t.textSecondary,
+              ),
+              trackColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.selected) ? t.brand : t.surfaceRaised,
+              ),
+              trackOutlineColor: WidgetStatePropertyAll(t.border),
+            )
+          : null,
+      progressIndicatorTheme: experimental
+          ? ProgressIndicatorThemeData(color: t.brand, linearTrackColor: t.surfaceRaised)
+          : null,
     );
   }
 }

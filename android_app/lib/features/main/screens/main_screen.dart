@@ -8,6 +8,7 @@ import '../../../core/layout/block_layout_providers.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/settings/settings_providers.dart';
+import '../../../core/theme/app_experimental.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../activity/providers/chart_trading_provider.dart';
@@ -438,7 +439,20 @@ class _NavItem extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(icon, size: 22, color: color),
+                // Experimental design: the active destination sits in a
+                // tinted pill instead of only changing colour.
+                if (context.isExperimental)
+                  AnimatedContainer(
+                    duration: AppMotion.tabSlide,
+                    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: selected ? tokens.fillOf(tokens.brand) : null,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                    ),
+                    child: Icon(icon, size: 22, color: color),
+                  )
+                else
+                  Icon(icon, size: 22, color: color),
                 const SizedBox(height: 2),
                 Text(
                   label,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../widgets/exp/exp_tab_headers.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/max_lot_ladder_form.dart';
 import '../../dashboard/widgets/strategy_x_grid_form.dart';
@@ -125,6 +126,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
 
     return Column(
       children: [
+        const ExpTabHeader(ExpTab.execution, padding: EdgeInsets.fromLTRB(12, 12, 12, 0)),
         const _DrawdownBadgeRow(),
         // With only one mode available there is no choice to present, and a
         // one-segment control would be pure chrome.

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../widgets/exp/exp_tab_headers.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/state/dashboard_notifier.dart';
 import '../state/assistant_quick_questions.dart';
@@ -64,6 +65,7 @@ class _AssistantTabState extends ConsumerState<AssistantTab> {
             child: ListView(
               padding: AppSpacing.pagePadding,
               children: [
+                const ExpTabHeader(ExpTab.assistant, padding: EdgeInsets.only(bottom: AppSpacing.lg)),
                 const _Preamble(),
                 AppSpacing.gapLg,
                 for (final turn in conversation) ...[

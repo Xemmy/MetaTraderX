@@ -3,7 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/managed_terminal.dart';
+import '../../../core/theme/app_experimental.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../widgets/exp/exp_widgets.dart';
 import '../state/managed_terminals_provider.dart';
 
 /// Add an MT5 account from the phone: the bridge starts a new MetaTrader 5
@@ -81,6 +83,14 @@ class _AddAccountScreenState extends ConsumerState<AddAccountScreen> {
           child: ListView(
             padding: AppSpacing.pagePadding,
             children: [
+              if (context.isExperimental) ...[
+                const ExpScreenHeader(
+                  icon: Icons.add_card_outlined,
+                  title: 'Add MT5 account',
+                  subtitle: 'A new terminal on your VPS, EA attached',
+                ),
+                AppSpacing.gapLg,
+              ],
               Text(
                 'Your bridge starts a new MetaTrader 5 terminal on the VPS for this account and attaches '
                 'the EA. The password goes to your bridge once over the encrypted connection and is not '

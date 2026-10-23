@@ -126,9 +126,10 @@ class FeatureFlags {
   /// wire handling stays in place either way.
   final bool showAssistant;
 
-  /// TEST ONLY. Dashboard: swaps the block layout for the experimental
-  /// "Midnight mockup" screen (docs: see experimental_dashboard.dart). Defaults
-  /// OFF and changes presentation only -- no wire traffic, no trading logic.
+  /// TEST ONLY. App-wide: restyles every screen with the experimental design
+  /// (theme: app_experimental.dart; headers: exp_tab_headers.dart; Dashboard
+  /// hero/risk/positions: experimental_dashboard.dart). Defaults OFF and
+  /// changes presentation only -- no wire traffic, no trading logic.
   final bool useExperimentalDesign;
 
   FeatureFlags copyWith({

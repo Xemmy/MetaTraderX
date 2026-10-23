@@ -20,6 +20,7 @@ import '../../../widgets/charts/regime_timeline_bar.dart';
 import '../../../widgets/charts/ring_progress_chart.dart';
 import '../../../widgets/charts/segmented_bar_chart.dart';
 import '../../../widgets/collapsible_section_card.dart';
+import '../../../widgets/exp/exp_tab_headers.dart';
 import '../../../widgets/metric_tile.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/state/dashboard_state.dart';
@@ -90,6 +91,7 @@ class _ActivityTabState extends ConsumerState<ActivityTab> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          const ExpTabHeader(ExpTab.analytics),
           CollapsibleSectionCard(
             accent: context.tokens.brand,
             icon: Icons.candlestick_chart_outlined,
