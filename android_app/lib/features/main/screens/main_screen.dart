@@ -192,13 +192,76 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
     };
   }
 
+  /// Shared by the tab shell and the pushed Settings route so both show the
+  /// same bar. [current] is -1 when Settings is the selected destination.
+  Widget _navBar({required int current, required ValueChanged<int> onTab, required VoidCallback onSettings}) {
+    // BottomAppBar + centerDocked: the notch and FAB stay in agreement and
+    // the Scaffold keeps displacing SnackBars above the bar.
+    return BottomAppBar(
+        shape: const CircularNotchedRectangle(),
+        notchMargin: 8,
+        padding: EdgeInsets.zero,
+        child: Row(
+          children: [
+            _NavItem(
+              index: kDashboardTabIndex,
+              current: current,
+              icon: Icons.dashboard_outlined,
+              label: 'Dashboard',
+              onTap: onTab,
+            ),
+            _NavItem(
+              index: kPositionsTabIndex,
+              current: current,
+              icon: Icons.list_alt_outlined,
+              label: 'Positions',
+              onTap: onTab,
+            ),
+            // The notch the FAB sits in. Execution lives here visually while
+            // keeping index 1.
+            const SizedBox(width: 72),
+            _NavItem(
+              index: kActivityTabIndex,
+              current: current,
+              icon: Icons.insights_outlined,
+              label: 'Analytics',
+              onTap: onTab,
+            ),
+            // Not a tab: index -1 never reads as selected, and the tap pushes
+            // the Settings route instead of paging.
+            _NavItem(
+              index: -1,
+              current: current,
+              icon: Icons.settings_outlined,
+              label: 'Settings',
+              onTap: (_) => onSettings(),
+            ),
+          ],
+        ),
+      );
+  }
+
+  Widget _fab({required bool active, required ValueChanged<int> onTab}) =>
+      _ExecutionFab(active: active, onPressed: () => onTab(kExecutionTabIndex));
+
   void _openSettings() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
-          appBar: AppBar(title: const Text('Settings')),
-          body: const SettingsTab(),
-        ),
+        builder: (routeContext) {
+          // A tab (or the FAB) leaves Settings and lands on that tab.
+          void goTab(int index) {
+            Navigator.of(routeContext).pop();
+            _onTabTapped(index);
+          }
+
+          return Scaffold(
+            appBar: AppBar(title: const Text('Settings')),
+            body: const SettingsTab(),
+            floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
+            floatingActionButton: _fab(active: false, onTab: goTab),
+            bottomNavigationBar: _navBar(current: -1, onTab: goTab, onSettings: () {}),
+          );
+        },
       ),
     );
   }
@@ -326,57 +389,9 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         },
         children: tabs,
       ),
-      // BottomAppBar + centerDocked rather than a hand-rolled Stack: the
-      // notch and the FAB stay in agreement, and the Scaffold keeps
-      // displacing SnackBars above the bar -- which matters, because the
-      // lastOrderFeedback listener above shows one on every order result.
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
-      floatingActionButton: _ExecutionFab(
-        active: _index == kExecutionTabIndex,
-        onPressed: () => _onTabTapped(kExecutionTabIndex),
-      ),
-      bottomNavigationBar: BottomAppBar(
-        shape: const CircularNotchedRectangle(),
-        notchMargin: 8,
-        padding: EdgeInsets.zero,
-        child: Row(
-          children: [
-            _NavItem(
-              index: kDashboardTabIndex,
-              current: _index,
-              icon: Icons.dashboard_outlined,
-              label: 'Dashboard',
-              onTap: _onTabTapped,
-            ),
-            _NavItem(
-              index: kPositionsTabIndex,
-              current: _index,
-              icon: Icons.list_alt_outlined,
-              label: 'Positions',
-              onTap: _onTabTapped,
-            ),
-            // The notch the FAB sits in. Execution lives here visually while
-            // keeping index 1.
-            const SizedBox(width: 72),
-            _NavItem(
-              index: kActivityTabIndex,
-              current: _index,
-              icon: Icons.insights_outlined,
-              label: 'Analytics',
-              onTap: _onTabTapped,
-            ),
-            // Not a tab: index -1 never reads as selected, and the tap pushes
-            // the Settings route instead of paging.
-            _NavItem(
-              index: -1,
-              current: _index,
-              icon: Icons.settings_outlined,
-              label: 'Settings',
-              onTap: (_) => _openSettings(),
-            ),
-          ],
-        ),
-      ),
+      floatingActionButton: _fab(active: _index == kExecutionTabIndex, onTab: _onTabTapped),
+      bottomNavigationBar: _navBar(current: _index, onTab: _onTabTapped, onSettings: _openSettings),
     );
   }
 }
