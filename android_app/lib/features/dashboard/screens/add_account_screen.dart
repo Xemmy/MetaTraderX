@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/managed_terminal.dart';
@@ -91,7 +92,10 @@ class _AddAccountScreenState extends ConsumerState<AddAccountScreen> {
                 key: const ValueKey('add-account-login'),
                 controller: _loginController,
                 decoration: const InputDecoration(labelText: 'Login', hintText: 'e.g. 25049779'),
-                keyboardType: TextInputType.number,
+                // Plain text keyboard (number row + suggestion strip) rather
+                // than the bare numeric keypad; digits-only is enforced here.
+                keyboardType: TextInputType.text,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 validator: AddAccountRequest.validateLogin,
               ),
               AppSpacing.gapLg,
@@ -102,7 +106,7 @@ class _AddAccountScreenState extends ConsumerState<AddAccountScreen> {
                   labelText: 'Server',
                   hintText: 'Exactly as in MT5, e.g. Exness-MT5Real8',
                 ),
-                autocorrect: false,
+                keyboardType: TextInputType.text,
                 validator: AddAccountRequest.validateServer,
               ),
               AppSpacing.gapLg,
@@ -143,7 +147,7 @@ class _AddAccountScreenState extends ConsumerState<AddAccountScreen> {
                     child: TextFormField(
                       controller: _symbolController,
                       decoration: const InputDecoration(labelText: 'Chart symbol (optional)', hintText: 'EURUSD'),
-                      autocorrect: false,
+                      keyboardType: TextInputType.text,
                       validator: AddAccountRequest.validateChartSymbol,
                     ),
                   ),

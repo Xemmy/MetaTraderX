@@ -364,5 +364,27 @@ void main() {
       // The form popped back to the section.
       expect(find.byKey(const ValueKey('add-account-submit')), findsNothing);
     });
+
+    testWidgets('Add account fields use the full text keyboard; login stays digits-only', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pump(tester);
+      service.emitMessage(_list({'available': true, 'maxTerminals': 10, 'terminals': []}));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('add-account-button')));
+      await tester.pumpAndSettle();
+
+      EditableText editable(String key) => tester.widget<EditableText>(
+            find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(EditableText)),
+          );
+
+      expect(editable('add-account-login').keyboardType, TextInputType.text);
+      expect(editable('add-account-server').keyboardType, TextInputType.text);
+      expect(editable('add-account-server').autocorrect, isTrue);
+
+      await tester.enterText(find.byKey(const ValueKey('add-account-login')), '25ab49');
+      expect(editable('add-account-login').controller.text, '2549');
+    });
   });
 }
