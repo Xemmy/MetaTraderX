@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   encodeIni,
+  hasWebRequestAllowList,
   mergeCommonIniExperts,
   loginOfAccountId,
   ProvisioningError,
@@ -174,12 +175,12 @@ describe("TerminalProvisioner", () => {
       expect(fs.readFileSync(installed, "utf8")).toBe("newer-ea");
     });
 
-    it("pre-sets Algo Trading and the 127.0.0.1 allow-list in the clone's common.ini, keeping other keys", async () => {
+    it("pre-sets Algo Trading in the clone's common.ini, keeping other keys and never composing the allow-list", async () => {
       const tpl = template;
       fs.mkdirSync(path.join(tpl, "config"), { recursive: true });
       fs.writeFileSync(
         path.join(tpl, "config", "common.ini"),
-        encodeIni("[Common]\r\nLogin=1\r\n[Experts]\r\nEnabled=0\r\nWebRequestUrl=https://example.com\r\n[Other]\r\nA=b\r\n")
+        encodeIni("[Common]\r\nLogin=1\r\n[Experts]\r\nEnabled=0\r\nAccount=1\r\nWebRequestUrl=C426976CD3F5AA92CE74980072BF98E02D8F966CD0F2\r\n[Other]\r\nA=b\r\n")
       );
       await make().addAccount(add);
       const raw = fs.readFileSync(path.join(terminalDir(add.login), "config", "common.ini"));
@@ -188,7 +189,11 @@ describe("TerminalProvisioner", () => {
       expect(text).toContain("Enabled=1");
       expect(text).toContain("AllowLiveTrading=1");
       expect(text).toContain("WebRequest=1");
-      expect(text).toContain("WebRequestUrl=https://example.com;127.0.0.1");
+      expect(text).toContain("Account=0");
+      expect(text).toContain("Profile=0");
+      // MT5's own encoded allow-list is carried through untouched -- appending to it would corrupt it.
+      expect(text).toContain("WebRequestUrl=C426976CD3F5AA92CE74980072BF98E02D8F966CD0F2\r\n");
+      expect(text).not.toContain("127.0.0.1");
       expect(text).toContain("[Common]\r\nLogin=1");
       expect(text).toContain("[Other]\r\nA=b");
     });
@@ -494,7 +499,6 @@ describe("TerminalProvisioner", () => {
       const written = decodeIni(fs.readFileSync(path.join(terminalDir(add.login), "config", "common.ini")));
       expect(written).toContain("ProfileLast=Default");
       expect(written).toContain("AllowDllImport=0");
-      expect(written).toContain("WebRequestUrl=127.0.0.1");
       expect(written).not.toMatch(/\u0000/);
       p.stop();
     });
@@ -706,14 +710,29 @@ describe("encodeIni / loginOfAccountId", () => {
 });
 
 describe("mergeCommonIniExperts", () => {
-  it("creates an [Experts] section from nothing", () => {
+  const BLOB = "C426976CD3F5AA92CE74980072BF98E02D8F966CD0F2";
+
+  it("creates an [Experts] section from nothing, without inventing an allow-list", () => {
     const out = mergeCommonIniExperts(undefined);
-    expect(out).toBe("[Experts]\r\nEnabled=1\r\nAllowLiveTrading=1\r\nWebRequest=1\r\nWebRequestUrl=127.0.0.1\r\n");
+    expect(out).toBe("[Experts]\r\nEnabled=1\r\nAllowLiveTrading=1\r\nWebRequest=1\r\nAccount=0\r\nProfile=0\r\n");
+    expect(hasWebRequestAllowList(out)).toBe(false);
   });
 
-  it("is idempotent and does not duplicate 127.0.0.1", () => {
-    const once = mergeCommonIniExperts("[Experts]\r\nWebRequestUrl=127.0.0.1\r\n");
+  it("leaves an MT5-written allow-list exactly as it is, and is idempotent", () => {
+    const once = mergeCommonIniExperts(`[Experts]\r\nWebRequestUrl=${BLOB}\r\n`, "AAAAAAAAAAAAAAAAAAAA");
+    expect(once).toContain(`WebRequestUrl=${BLOB}\r\n`);
     expect(mergeCommonIniExperts(once)).toBe(once);
-    expect(once.match(/127\.0\.0\.1/g)).toHaveLength(1);
+    expect(hasWebRequestAllowList(once)).toBe(true);
+  });
+
+  it("takes the template's MT5-written allow-list when the clone has none or a hand-typed one", () => {
+    expect(mergeCommonIniExperts("[Experts]\r\nEnabled=1\r\n", BLOB)).toContain(`WebRequestUrl=${BLOB}`);
+    const repaired = mergeCommonIniExperts(`[Experts]\r\nWebRequestUrl=${BLOB};127.0.0.1\r\n`, BLOB);
+    expect(repaired).toContain(`WebRequestUrl=${BLOB}\r\n`);
+    expect(repaired).not.toContain("127.0.0.1");
+  });
+
+  it("does not copy a template value that MT5 did not write", () => {
+    expect(mergeCommonIniExperts("[Experts]\r\nEnabled=1\r\n", "https://example.com")).not.toContain("WebRequestUrl");
   });
 });

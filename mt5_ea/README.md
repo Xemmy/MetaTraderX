@@ -66,7 +66,7 @@ MT5 has no true background mode, but `/config:` startup opens it already logged 
 inputs -- nothing to click once the window appears. `-All` launches every detected terminal at
 once. See `scripts/run-headless.ps1 -?` for credentials handling and every parameter. Algo Trading
 and the `127.0.0.1` WebRequest allow-list (below) are still one-time GUI-only settings this cannot
-preload. (Accounts added from the app via `vps_bridge` get both pre-set in their `config\common.ini`.)
+preload. (Accounts added from the app via `vps_bridge` get Algo Trading pre-set, and the allow-list copied from the template terminal's `config\common.ini`, so set it once in the template.)
 
 ### Manual steps (or what the script above automates)
 

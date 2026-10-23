@@ -223,7 +223,35 @@ export function encodeIni(text: string): Buffer {
   return Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]);
 }
 
-const EXPERTS_ALLOW_HOST = "127.0.0.1";
+/**
+ * MT5 does not keep "Allow WebRequest for listed URL" as readable text: it
+ * writes `WebRequestUrl=` as a hex blob (e.g. C426976C...) it encodes
+ * itself, and a plain `127.0.0.1` -- or `<blob>;127.0.0.1` -- is not read
+ * back. The bridge therefore never composes this value; it only carries one
+ * MT5 wrote (from the template, set once through Tools > Options) forward.
+ */
+const WEBREQUEST_BLOB = /^[0-9a-f]{16,}$/i;
+
+/** The raw value of [Experts] WebRequestUrl in a common.ini text, if any. */
+export function webRequestUrlOf(ini: string | undefined): string | undefined {
+  if (!ini) return undefined;
+  let inExperts = false;
+  for (const line of ini.split(/\r?\n/)) {
+    const section = /^\s*\[([^\]]*)\]/.exec(line);
+    if (section) {
+      inExperts = section[1].trim().toLowerCase() === "experts";
+      continue;
+    }
+    const m = inExperts ? /^\s*WebRequestUrl\s*=(.*)$/i.exec(line) : null;
+    if (m) return m[1].trim();
+  }
+  return undefined;
+}
+
+/** True when this common.ini carries an allow-list MT5 itself wrote (see WEBREQUEST_BLOB). */
+export function hasWebRequestAllowList(ini: string | undefined): boolean {
+  return WEBREQUEST_BLOB.test(webRequestUrlOf(ini) ?? "");
+}
 
 /**
  * Decodes a common.ini as MT5 writes it (UTF-16LE with BOM), tolerating UTF-8
@@ -237,13 +265,25 @@ export function decodeIni(buf: Buffer): string {
 
 /**
  * Sets the [Experts] keys the EA needs in a terminal's config/common.ini:
- * Algo Trading on, WebRequest on and 127.0.0.1 in the allow-list (MT5 gates
- * the native Socket* calls by that same list). Every other section/key, and
- * any URLs already allowed, are kept. Pure; `existing` is undefined when the
- * file does not exist yet.
+ * Algo Trading on, WebRequest on, and no "disable algo trading when the
+ * account/profile changes" (the login at startup is an account change, which
+ * would otherwise reload the EA with trading switched off). Every other
+ * section/key is kept.
+ *
+ * The allow-list (MT5 gates the native Socket* calls by it) is a value MT5
+ * encodes itself, so it is never composed here: an existing MT5-written value
+ * is left untouched, and a missing or unreadable one is replaced by
+ * `templateWebRequestUrl` when that is MT5-written. Pure; `existing` is
+ * undefined when the file does not exist yet.
  */
-export function mergeCommonIniExperts(existing: string | undefined): string {
-  const wanted: Record<string, string> = { Enabled: "1", AllowLiveTrading: "1", WebRequest: "1" };
+export function mergeCommonIniExperts(existing: string | undefined, templateWebRequestUrl?: string): string {
+  const wanted: Record<string, string> = {
+    Enabled: "1",
+    AllowLiveTrading: "1",
+    WebRequest: "1",
+    Account: "0",
+    Profile: "0",
+  };
   const lines = existing ? existing.split(/\r?\n/) : [];
   if (lines.length && lines[lines.length - 1] === "") lines.pop();
 
@@ -269,11 +309,9 @@ export function mergeCommonIniExperts(existing: string | undefined): string {
   };
 
   for (const [key, value] of Object.entries(wanted)) setKey(key, () => value);
-  setKey("WebRequestUrl", (current) => {
-    const urls = (current ?? "").split(/[;,]/).map((u) => u.trim()).filter(Boolean);
-    if (!urls.some((u) => u.toLowerCase() === EXPERTS_ALLOW_HOST)) urls.push(EXPERTS_ALLOW_HOST);
-    return urls.join(";");
-  });
+  if (!WEBREQUEST_BLOB.test(webRequestUrlOf(existing) ?? "") && WEBREQUEST_BLOB.test(templateWebRequestUrl ?? "")) {
+    setKey("WebRequestUrl", () => templateWebRequestUrl!.trim());
+  }
   return lines.join("\r\n") + "\r\n";
 }
 
@@ -637,8 +675,25 @@ export class TerminalProvisioner {
       // Before launch: MT5 rewrites common.ini on exit, so this must not race a running terminal.
       const commonIni = path.join(dir, "config", "common.ini");
       const existing = fs.existsSync(commonIni) ? decodeIni(fs.readFileSync(commonIni)) : undefined;
+      const templateIni = path.join(this.options.templateDir ?? "", "config", "common.ini");
+      let templateUrl: string | undefined;
+      try {
+        if (this.options.templateDir && fs.existsSync(templateIni)) {
+          templateUrl = webRequestUrlOf(decodeIni(fs.readFileSync(templateIni)));
+        }
+      } catch {
+        // Unreadable template ini: carry on with what the clone has.
+      }
+      const merged = mergeCommonIniExperts(existing, templateUrl);
       fs.mkdirSync(path.dirname(commonIni), { recursive: true });
-      fs.writeFileSync(commonIni, encodeIni(mergeCommonIniExperts(existing)));
+      fs.writeFileSync(commonIni, encodeIni(merged));
+      if (!hasWebRequestAllowList(merged)) {
+        logger.warn(
+          "No allow-list for 127.0.0.1 in this terminal: the EA's socket will be refused (error 4014). In the template " +
+            "terminal tick Tools > Options > Expert Advisors > Allow WebRequest for listed URL, add 127.0.0.1, and re-add.",
+          { login: record.login }
+        );
+      }
     }
 
     const iniPath = path.join(dir, STARTUP_INI);

@@ -99,7 +99,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.24.6";
+export const BRIDGE_VERSION = "1.24.7";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
@@ -326,8 +326,8 @@ export const config = {
     // MQL5\Experts on every launch so new accounts (and restarts) always run
     // the current EA. Falls back to the template's own copy if absent.
     eaDir: path.resolve(process.env.TERMINAL_EA_DIR ?? "../mt5_ea"),
-    // Pre-sets Algo Trading and the 127.0.0.1 allow-list in each clone's
-    // config/common.ini before launch. Set to "false" to leave them to the template.
+    // Pre-sets Algo Trading in each clone's config/common.ini and carries the
+    // template's (MT5-encoded) 127.0.0.1 allow-list into it before launch. Set to "false" to leave them to the template.
     autoConfigureExperts: process.env.TERMINAL_AUTO_CONFIGURE_EXPERTS !== "false",
     // Login/server/preset per managed account -- never the password.
     registryPath: path.resolve(process.env.TERMINAL_REGISTRY_PATH ?? "./data/terminals.json"),
