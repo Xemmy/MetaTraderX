@@ -25,7 +25,10 @@ class FeatureFlagsRepository {
   static const _showNewsKey = 'feature_show_news';
   static const _showMarketSessionsKey = 'feature_show_market_sessions';
   static const _showAssistantKey = 'feature_show_assistant';
-  static const _useExperimentalDesignKey = 'feature_experimental_design';
+  // `_v2`: the design became the default, and every earlier save wrote an
+  // explicit `false` for the old key (save() writes all flags), which would
+  // have pinned existing installs to the classic look.
+  static const _useExperimentalDesignKey = 'feature_new_design_v2';
 
   Future<FeatureFlags> load() async {
     final prefs = await SharedPreferences.getInstance();

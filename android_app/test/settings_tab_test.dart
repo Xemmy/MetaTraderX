@@ -259,7 +259,7 @@ void main() {
       // Connection settings are their own screen, not another tab.
       await pump(tester);
 
-      await tester.tap(find.text('Also configured elsewhere'));
+      await tester.tap(find.text('Connection & security'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Bridge connection'));
       await tester.pumpAndSettle();

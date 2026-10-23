@@ -121,7 +121,7 @@ class DashboardTab extends ConsumerWidget {
       DashboardBlocks.automation: (_, size) => const BlockContent.box(_AutomationCard()),
     };
 
-    // TEST ONLY (Settings > "Experimental design"): swap just the three
+    // Settings > Appearance > "New look" (on by default): swap just the three
     // headline blocks. Everything else -- Automation (Breakeven, Trail, Manual
     // TP Guard, Auto-Strategy), Quick trade, Bank partial -- and the pinned
     // Strategy deploys stay, so the design never hides a control.

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Whether the experimental design (Settings > "Experimental design (test)")
+/// Whether the experimental design (Settings > Appearance > "New look")
 /// is on. Carried in the theme -- rather than read from the feature flags by
 /// every widget -- so the whole app restyles from one place and a widget
 /// pumped in a bare test harness simply falls back to the classic look.

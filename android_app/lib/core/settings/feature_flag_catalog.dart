@@ -8,10 +8,11 @@ import 'feature_flags_providers.dart';
 /// it happen to call the section". The old single "Dashboard & Execution"
 /// heading covered nine toggles, of which only four were about either of
 /// those screens.
-enum SettingsSection { execution, positions, activity, dashboard, everywhere }
+enum SettingsSection { appearance, execution, positions, activity, dashboard, everywhere }
 
 extension SettingsSectionLabel on SettingsSection {
   String get label => switch (this) {
+        SettingsSection.appearance => 'Appearance',
         SettingsSection.execution => 'Execution',
         SettingsSection.positions => 'Positions',
         SettingsSection.activity => 'Activity',
@@ -20,6 +21,7 @@ extension SettingsSectionLabel on SettingsSection {
       };
 
   String get description => switch (this) {
+        SettingsSection.appearance => 'Design, and light, dark or follow the system',
         SettingsSection.execution => 'What the order ticket and strategy forms offer',
         SettingsSection.positions => 'Controls on open trades and the basket',
         SettingsSection.activity => 'What the Activity tab shows',
@@ -238,7 +240,7 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
     id: 'show_network_latency',
     title: 'Network Latency',
     subtitle: 'Show live latency (ms) next to the VPS connection status, and in the Activity tab stats.',
-    section: SettingsSection.dashboard,
+    section: SettingsSection.everywhere,
     read: _readNetworkLatency,
     write: _writeNetworkLatency,
   ),
@@ -289,9 +291,10 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
   ),
   FeatureFlagDescriptor(
     id: 'experimental_design',
-    title: 'Experimental design (test)',
-    subtitle: 'Try the new look on every screen. Look only -- trading is unchanged. Off by default.',
-    section: SettingsSection.dashboard,
+    title: 'New look',
+    subtitle: 'Softer cards, pill buttons and a live header on every tab. Look only -- trading is unchanged. '
+        'Turn off for the classic look.',
+    section: SettingsSection.appearance,
     read: _readExperimentalDesign,
     write: _writeExperimentalDesign,
     infoExplanation:
@@ -299,7 +302,8 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
         'with live figures on every tab, and on the Dashboard a new equity hero, risk meter and '
         'open-positions card. Every Dashboard block stays, including Breakeven, Trail Past Breakeven, '
         'Manual TP Guard and Auto-Strategy. It only changes how existing numbers are drawn; it '
-        'sends nothing and changes no guard. Turn it off to get the classic look back.',
+        'sends nothing and changes no guard. Turn it off to get the classic look back. The colour '
+        'design below still applies either way.',
   ),
 ];
 

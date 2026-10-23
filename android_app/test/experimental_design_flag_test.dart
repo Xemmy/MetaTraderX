@@ -11,38 +11,43 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('FeatureFlags.useExperimentalDesign', () {
-    test('defaults to off', () {
-      expect(const FeatureFlags().useExperimentalDesign, isFalse);
+    test('defaults to on', () {
+      expect(const FeatureFlags().useExperimentalDesign, isTrue);
     });
 
     test('copyWith toggles it without touching other flags', () {
-      final on = const FeatureFlags().copyWith(useExperimentalDesign: true);
-      expect(on.useExperimentalDesign, isTrue);
+      final off = const FeatureFlags().copyWith(useExperimentalDesign: false);
+      expect(off.useExperimentalDesign, isFalse);
       expect(on.showNews, const FeatureFlags().showNews);
     });
 
     test('persists and reloads', () async {
       SharedPreferences.setMockInitialValues({});
       final repo = FeatureFlagsRepository();
-      expect((await repo.load()).useExperimentalDesign, isFalse);
-      await repo.save(const FeatureFlags(useExperimentalDesign: true));
       expect((await repo.load()).useExperimentalDesign, isTrue);
+      await repo.save(const FeatureFlags(useExperimentalDesign: false));
+      expect((await repo.load()).useExperimentalDesign, isFalse);
     });
 
-    test('is listed under the Dashboard section of the catalogue', () {
+    test('a pre-default install that saved the old key still gets the new look', () async {
+      SharedPreferences.setMockInitialValues({'feature_experimental_design': false});
+      expect((await FeatureFlagsRepository().load()).useExperimentalDesign, isTrue);
+    });
+
+    test('is listed under the Appearance section of the catalogue', () {
       final d = kFeatureFlagCatalog.singleWhere((f) => f.id == 'experimental_design');
-      expect(d.section, SettingsSection.dashboard);
+      expect(d.section, SettingsSection.appearance);
       expect(d.read(const FeatureFlags(useExperimentalDesign: true)), isTrue);
     });
 
-    test('reset to defaults turns it off', () {
+    test('reset to defaults turns it back on', () {
       final container = ProviderContainer();
       addTearDown(container.dispose);
       final notifier = container.read(featureFlagsProvider.notifier);
-      notifier.setUseExperimentalDesign(true);
-      expect(container.read(featureFlagsProvider).useExperimentalDesign, isTrue);
-      notifier.resetToDefaults();
+      notifier.setUseExperimentalDesign(false);
       expect(container.read(featureFlagsProvider).useExperimentalDesign, isFalse);
+      notifier.resetToDefaults();
+      expect(container.read(featureFlagsProvider).useExperimentalDesign, isTrue);
     });
   });
 }

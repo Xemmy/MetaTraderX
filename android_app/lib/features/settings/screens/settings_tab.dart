@@ -76,8 +76,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         !_eaTuningMatches(_query) &&
         !_appearanceMatches(_query) &&
         !_copyTradingMatches(_query) &&
-        !_appLockMatches(_query) &&
-        !_backupMatches(_query);
+        !_connectionMatches(_query);
 
     return SafeArea(
       child: Column(
@@ -122,7 +121,26 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                     children: [
                       const ExpTabHeader(ExpTab.settings),
-                      for (final entry in grouped.entries)
+                      if (_appearanceMatches(_query) || grouped.containsKey(SettingsSection.appearance))
+                        CollapsibleSectionCard(
+                          accent: context.tokens.brand,
+                          icon: Icons.palette_outlined,
+                          title: SettingsSection.appearance.label,
+                          subtitle: SettingsSection.appearance.description,
+                          forceExpanded: searching,
+                          children: [
+                            const _DesignTile(),
+                            for (final descriptor in kFeatureFlagCatalog.where((f) => f.section == SettingsSection.appearance))
+                              _FlagTile(
+                                key: ValueKey('flag-${descriptor.id}'),
+                                descriptor: descriptor,
+                                flags: flags,
+                                notifier: notifier,
+                              ),
+                            const _ThemeModeTile(),
+                          ],
+                        ),
+                      for (final entry in grouped.entries.where((e) => e.key != SettingsSection.appearance))
                         CollapsibleSectionCard(
                           accent: _sectionAccent(context, entry.key),
                           icon: _sectionIcon(entry.key),
@@ -147,15 +165,6 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                               ),
                           ],
                         ),
-                      if (_appearanceMatches(_query))
-                        CollapsibleSectionCard(
-                          accent: context.tokens.brand,
-                          icon: Icons.palette_outlined,
-                          title: 'Appearance',
-                          subtitle: 'Design, and light, dark or follow the system',
-                          forceExpanded: searching,
-                          children: const [_DesignTile(), _ThemeModeTile()],
-                        ),
                       if (_copyTradingMatches(_query))
                         CollapsibleSectionCard(
                           accent: context.tokens.brand,
@@ -165,32 +174,14 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                           forceExpanded: searching,
                           children: const [CopyTargetsEditor()],
                         ),
-                      if (_appLockMatches(_query))
-                        CollapsibleSectionCard(
-                          accent: context.tokens.brand,
-                          icon: Icons.lock_outline,
-                          title: 'App Lock',
-                          subtitle: 'PIN or biometrics before the app is usable',
-                          forceExpanded: searching,
-                          children: const [AppLockSection()],
-                        ),
-                      if (_backupMatches(_query))
-                        CollapsibleSectionCard(
-                          accent: context.tokens.brand,
-                          icon: Icons.backup_outlined,
-                          title: 'Backup & restore',
-                          subtitle: 'Export or import settings and the bridge token as an encrypted file',
-                          forceExpanded: searching,
-                          children: const [BackupSection()],
-                        ),
                       if (_eaTuningMatches(_query))
                         CollapsibleSectionCard(
                           accent: context.tokens.brand,
                           icon: Icons.memory,
-                          title: 'EA Tuning',
+                          title: 'Risk & automation (EA)',
                           subtitle:
-                              'Rescue Hedge, kill switch, grid breakeven, basket scope, breakeven trail and manual '
-                              'risk/TP guards and virtual SL/TP, inside the EA itself',
+                              'Limits and automatic behaviour that run inside the EA on MT5: Rescue Hedge, kill '
+                              'switch, breakeven, trail, SL/TP guards. Writes to the live EA.',
                           // Starts collapsed even though it is the newest
                           // section: it is the only one that writes to a
                           // live EA, so it should be opened deliberately.
@@ -215,6 +206,21 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                             ReversalGuardSection(),
                             Divider(height: 24),
                             VirtualSlTpSection(),
+                          ],
+                        ),
+                      if (_connectionMatches(_query))
+                        CollapsibleSectionCard(
+                          accent: context.tokens.brand,
+                          icon: Icons.shield_outlined,
+                          title: 'Connection & security',
+                          subtitle: 'Bridge link, app lock, and settings backup',
+                          forceExpanded: searching,
+                          children: const [
+                            _BridgeTile(),
+                            Divider(height: 24),
+                            AppLockSection(),
+                            Divider(height: 24),
+                            BackupSection(),
                           ],
                         ),
                       if (links.isNotEmpty)
@@ -249,7 +255,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   /// searching for a flag never drags the Appearance card along with it.
   bool _appearanceMatches(String query) {
     if (query.isEmpty) return true;
-    return 'appearance theme design skin style look light dark system colour color display'.contains(query.toLowerCase());
+    return 'appearance new look theme design skin style light dark system colour color display'.contains(query.toLowerCase());
   }
 
   bool _copyTradingMatches(String query) {
@@ -257,14 +263,12 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     return 'copy trading copier accounts mirror multiplier lot size equity broadcast'.contains(query.toLowerCase());
   }
 
-  bool _appLockMatches(String query) {
+  bool _connectionMatches(String query) {
     if (query.isEmpty) return true;
-    return 'app lock pin biometric biometrics fingerprint face security password'.contains(query.toLowerCase());
-  }
-
-  bool _backupMatches(String query) {
-    if (query.isEmpty) return true;
-    return 'backup restore export import jwt token secret hmac transfer encrypted file'.contains(query.toLowerCase());
+    return 'connection security bridge wss url hmac secret access token keep-alive background '
+            'app lock pin biometric biometrics fingerprint face password '
+            'backup restore export import jwt transfer encrypted file'
+        .contains(query.toLowerCase());
   }
 
   bool _eaTuningMatches(String query) {
@@ -284,6 +288,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   }
 
   Color _sectionAccent(BuildContext context, SettingsSection section) => switch (section) {
+        SettingsSection.appearance => context.tokens.brand,
         SettingsSection.execution => context.tokens.brand,
         SettingsSection.positions => context.tokens.positive,
         SettingsSection.activity => AppColors.categoryIndigo,
@@ -292,6 +297,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       };
 
   IconData _sectionIcon(SettingsSection section) => switch (section) {
+        SettingsSection.appearance => Icons.palette_outlined,
         SettingsSection.execution => Icons.bolt_outlined,
         SettingsSection.positions => Icons.list_alt_outlined,
         SettingsSection.activity => Icons.history_outlined,
@@ -310,14 +316,12 @@ class _CrossLink {
     required this.subtitle,
     required this.icon,
     this.tabIndex,
-    this.pushesSetupScreen = false,
   });
 
   final String title;
   final String subtitle;
   final IconData icon;
   final int? tabIndex;
-  final bool pushesSetupScreen;
 
   bool matches(String query) {
     if (query.isEmpty) return true;
@@ -327,12 +331,6 @@ class _CrossLink {
 }
 
 const _crossLinks = <_CrossLink>[
-  _CrossLink(
-    title: 'Bridge connection',
-    subtitle: 'WSS URL, HMAC secret, access token, background keep-alive.',
-    icon: Icons.dns_outlined,
-    pushesSetupScreen: true,
-  ),
   _CrossLink(
     title: 'Basket breakeven & Auto-Strategy',
     subtitle: 'Lock winning legs at breakeven, and arm autonomous entry logic. On the Dashboard tab.',
@@ -353,7 +351,7 @@ const _crossLinks = <_CrossLink>[
   ),
   _CrossLink(
     title: 'Market Watch symbols',
-    subtitle: 'Add, remove and reorder the symbols you follow. On the Activity tab.',
+    subtitle: 'Add, remove and reorder the symbols you follow. On the Activity tab (and the Market screen).',
     icon: Icons.star_outline,
     tabIndex: kActivityTabIndex,
   ),
@@ -365,6 +363,26 @@ const _crossLinks = <_CrossLink>[
     tabIndex: kExecutionTabIndex,
   ),
 ];
+
+/// Opens the bridge setup screen. Not a cross-link: nothing else in the app
+/// edits the connection, so it belongs with the other security settings.
+class _BridgeTile extends StatelessWidget {
+  const _BridgeTile();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.dns_outlined),
+      title: const Text('Bridge connection'),
+      subtitle: const Text('WSS URL, HMAC secret, access token, background keep-alive.'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const SetupScreen(isReconfigure: true)),
+      ),
+    );
+  }
+}
 
 class _CrossLinkTile extends ConsumerWidget {
   const _CrossLinkTile({required this.link});
@@ -380,12 +398,6 @@ class _CrossLinkTile extends ConsumerWidget {
       subtitle: Text(link.subtitle),
       trailing: const Icon(Icons.chevron_right),
       onTap: () {
-        if (link.pushesSetupScreen) {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const SetupScreen(isReconfigure: true)),
-          );
-          return;
-        }
         final index = link.tabIndex;
         if (index == null) return;
         // Settings is a pushed route now, not a bottom-nav tab, so switching

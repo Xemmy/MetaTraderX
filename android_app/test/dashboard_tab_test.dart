@@ -306,8 +306,13 @@ Map<String, Object?> _position({required int ticket, required String symbol, boo
 void main() {
   late _FakeWebSocketService fake;
 
+  // The classic layout is pinned here: the new design is the default now, and
+  // these tests exercise the blocks both designs share through the classic
+  // ones. The new design has its own group at the bottom.
+  const classic = {'feature_new_design_v2': false};
+
   setUp(() {
-    SharedPreferences.setMockInitialValues(const {});
+    SharedPreferences.setMockInitialValues(classic);
     fake = _FakeWebSocketService();
   });
 
@@ -566,6 +571,7 @@ void main() {
     setUp(() {
       final layout = BlockLayout.defaults(kDashboardScreen.specs);
       SharedPreferences.setMockInitialValues({
+        ...classic,
         'ui_layout_dashboard_v1': jsonEncode(
           BlockLayout([
             for (final e in layout.entries) e.id == DashboardBlocks.exposure ? e.copyWith(visible: true) : e,
@@ -575,7 +581,7 @@ void main() {
     });
 
     testWidgets('is not on the Dashboard out of the box', (tester) async {
-      SharedPreferences.setMockInitialValues(const {});
+      SharedPreferences.setMockInitialValues(classic);
       await pump(tester);
       fake.emitAccountInfo(accountId: 'acct-1');
       await tester.pumpAndSettle();
@@ -1064,9 +1070,9 @@ void main() {
     });
   });
 
-  group('experimental design (test-only flag)', () {
+  group('new design (default-on flag)', () {
     Future<void> pumpExperimental(WidgetTester tester, {required bool on}) async {
-      SharedPreferences.setMockInitialValues({'feature_experimental_design': on});
+      SharedPreferences.setMockInitialValues({'feature_new_design_v2': on});
       await tester.binding.setSurfaceSize(const Size(1000, 3000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
