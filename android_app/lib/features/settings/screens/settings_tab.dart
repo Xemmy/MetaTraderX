@@ -53,6 +53,9 @@ class SettingsTab extends ConsumerStatefulWidget {
   ConsumerState<SettingsTab> createState() => _SettingsTabState();
 }
 
+const _rescueHedgeId = 'show_rescue_hedge';
+final _rescueHedge = kFeatureFlagCatalog.singleWhere((f) => f.id == _rescueHedgeId);
+
 class _SettingsTabState extends ConsumerState<SettingsTab> {
   final _searchController = TextEditingController();
   String _query = '';
@@ -68,7 +71,12 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     final flags = ref.watch(featureFlagsProvider);
     final notifier = ref.read(featureFlagsProvider.notifier);
 
-    final grouped = groupedFlags(query: _query);
+    // Rescue Hedge's switch is rendered inside the Risk & automation card, next
+    // to the numbers it governs, so it is dropped from its catalogue section.
+    final grouped = {
+      for (final e in groupedFlags(query: _query).entries)
+        e.key: [for (final d in e.value) if (d.id != _rescueHedgeId) d],
+    }..removeWhere((_, v) => v.isEmpty);
     final links = _crossLinks.where((l) => l.matches(_query)).toList();
     final searching = _query.isNotEmpty;
     final nothingMatched = grouped.isEmpty &&
@@ -186,8 +194,14 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                           // section: it is the only one that writes to a
                           // live EA, so it should be opened deliberately.
                           forceExpanded: searching,
-                          children: const [
-                            EaTuningSection(),
+                          children: [
+                            _FlagTile(
+                              key: const ValueKey('flag-$_rescueHedgeId'),
+                              descriptor: _rescueHedge,
+                              flags: flags,
+                              notifier: notifier,
+                            ),
+                            const EaTuningSection(),
                             Divider(height: 24),
                             KillSwitchTuningSection(),
                             Divider(height: 24),

@@ -163,7 +163,8 @@ void main() {
       await tester.enterText(find.byType(TextField), 'rescue');
       await settle(tester);
 
-      expect(find.text('Positions'), findsOneWidget);
+      // Rescue Hedge's switch lives in the Risk & automation card, beside its numbers.
+      expect(find.text('Risk & automation (EA)'), findsOneWidget);
       expect(find.text('Activity'), findsNothing);
       expect(find.text('Price ↔ Points Calculator'), findsNothing);
       disposeContainer();

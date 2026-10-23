@@ -129,7 +129,7 @@ class SafetyLockoutBanner extends StatelessWidget {
             Text(
               limitUnknown
                   ? 'This EA build did not report the ceiling that fired, so no equity floor can be '
-                      'shown here -- check Settings -> EA Tuning -> Kill Switch for the value actually '
+                      'shown here -- check Settings -> Risk & automation -> Kill Switch for the value actually '
                       'running before resetting. Protection reactivates immediately on reset.'
                   : 'The guard re-arms from your current equity, not the old peak -- so the next '
                       'drawdown limit is measured from this lower balance. Protection reactivates '

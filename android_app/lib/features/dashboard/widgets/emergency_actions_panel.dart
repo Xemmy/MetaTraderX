@@ -163,7 +163,7 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
                   'blank to leave that stop unchanged. This never touches other connected accounts, '
                   'only the one currently selected.\n\n'
                   '"Every position" means whatever the EA\'s Basket Command Scope currently allows '
-                  '-- Settings > EA Tuning > Basket Command Scope. With it at its default, trades '
+                  '-- Settings > Risk & automation > Basket Command Scope. With it at its default, trades '
                   'you opened by hand in MT5 are skipped.',
               example: 'Pips mode, SL 20 / TP 40: a EURUSD BUY entered at 1.1000 gets '
                   'SL 1.0980 / TP 1.1040. A GBPUSD SELL entered at 1.2650 gets SL 1.2670 / '

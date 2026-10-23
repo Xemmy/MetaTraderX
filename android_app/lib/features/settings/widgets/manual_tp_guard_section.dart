@@ -109,7 +109,7 @@ List<ManualTpGroupView> previewManualTpGroups({
   return views;
 }
 
-/// Settings -> EA Tuning -> Manual TP Guard: automatic take profit on
+/// Settings -> Risk & automation -> Manual TP Guard: automatic take profit on
 /// positions opened by hand (mt5_ea/ManualTpGuard.mqh), written through
 /// SET_EA_CONFIG's `manualTpGuard` group.
 ///

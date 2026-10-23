@@ -25,7 +25,7 @@ String reversalGroupSummary(ReversalGroupStatus group, String? currency) {
   return '$head · peak ${formatMoney(group.peakMoney, currency)} · closes at ≤ ${formatMoney(group.closeAtMoney, currency)}';
 }
 
-/// Settings -> EA Tuning -> Close on Reversal (mt5_ea/ReversalGuard.mqh),
+/// Settings -> Risk & automation -> Close on Reversal (mt5_ea/ReversalGuard.mqh),
 /// written through SET_EA_CONFIG's `reversalGuard` group.
 ///
 /// Same honesty rules as [ManualTpGuardSection]: values are only ever what

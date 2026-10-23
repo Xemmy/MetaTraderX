@@ -175,7 +175,7 @@ class _CloseByRankSheetState extends State<CloseByRankSheet> {
     } else if (outOfScope > 0) {
       blockedReason =
           '$outOfScope of the picked leg(s) are outside the Basket Command Scope — '
-          'widen it in Settings > EA Tuning > Basket Command Scope.';
+          'widen it in Settings > Risk & automation > Basket Command Scope.';
     }
     final canSubmit = widget.enabled && blockedReason == null && picked.isNotEmpty;
 

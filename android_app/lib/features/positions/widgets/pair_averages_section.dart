@@ -601,7 +601,7 @@ class _SymbolBlock extends StatelessWidget {
               ),
               modifyDisabledReason: commandable
                   ? null
-                  : 'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
+                  : 'Out of Basket Command Scope — turn this on in Settings > Risk & automation > '
                         'Basket Command Scope to modify hand-opened trades.',
               tickInfoSourceProvided: tickInfoSourceProvided,
               onQuickAddAlert: onQuickAddAlert == null
@@ -616,7 +616,7 @@ class _SymbolBlock extends StatelessWidget {
               child: Tooltip(
                 message: commandable
                     ? 'Close the highest or lowest entries on $symbol'
-                    : 'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
+                    : 'Out of Basket Command Scope — turn this on in Settings > Risk & automation > '
                           'Basket Command Scope.',
                 child: OutlinedButton.icon(
                   icon: const Icon(Icons.low_priority, size: 16),
@@ -631,7 +631,7 @@ class _SymbolBlock extends StatelessWidget {
               child: Tooltip(
                 message: commandable
                     ? 'Close every $symbol position this panel counts'
-                    : 'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
+                    : 'Out of Basket Command Scope — turn this on in Settings > Risk & automation > '
                           'Basket Command Scope.',
                 child: OutlinedButton.icon(
                   icon: const Icon(Icons.close, size: 16),
@@ -1401,7 +1401,7 @@ class _SymbolBreakevenCloseControlState extends State<SymbolBreakevenCloseContro
                                 'can still slip past it.\n\n'
                                 'To MOVE stops to breakeven instead, use Move SL to breakeven below '
                                 '(this symbol only), Global Basket Breakeven (Positions → Basket '
-                                'Control) for the whole basket, or Settings → EA Tuning → Grid '
+                                'Control) for the whole basket, or Settings → Risk & automation → Grid '
                                 'Breakeven Lock for Strategy X grid legs.\n\n'
                                 'Arming lives in the EA\'s memory only. If the EA restarts, is '
                                 'recompiled or is reattached to the chart, this switches itself off '
@@ -1411,7 +1411,7 @@ class _SymbolBreakevenCloseControlState extends State<SymbolBreakevenCloseContro
                       ),
                       if (widget.outOfScope && !armed)
                         Text(
-                          'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
+                          'Out of Basket Command Scope — turn this on in Settings > Risk & automation > '
                           'Basket Command Scope, or these stay hand-managed.',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.error,
@@ -1698,7 +1698,7 @@ class _SymbolBreakevenLockControlState extends State<SymbolBreakevenLockControl>
                                 'Scoped to this symbol only. Global Basket Breakeven (Positions → '
                                 'Basket Control) is the equivalent whole-basket version, summing every '
                                 'symbol\'s profit against one shared threshold. Grid legs with Grid '
-                                'Breakeven Lock enabled (Settings → EA Tuning) are left alone by both.\n\n'
+                                'Breakeven Lock enabled (Settings → Risk & automation) are left alone by both.\n\n'
                                 'Unlike Close at profit, this does not disarm once it fires — the '
                                 'position is still open afterward, so it keeps showing as locked until '
                                 'you turn it off or the position closes.\n\n'
@@ -1710,7 +1710,7 @@ class _SymbolBreakevenLockControlState extends State<SymbolBreakevenLockControl>
                       ),
                       if (widget.outOfScope && !armed)
                         Text(
-                          'Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
+                          'Out of Basket Command Scope — turn this on in Settings > Risk & automation > '
                           'Basket Command Scope, or these stay hand-managed.',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.error,

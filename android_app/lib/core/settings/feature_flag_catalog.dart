@@ -95,7 +95,7 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
     // Renaming it would silently reset everyone's saved preference.
     id: 'show_strategy_x_mode',
     title: 'Grid Mode',
-    subtitle: 'Show the Manual / Grid toggle on the Execution tab, and the grid deploy form.',
+    subtitle: 'Show the Manual / Grid toggle and the grid deploy form on the Execution tab. Grid settings are in that form.',
     section: SettingsSection.execution,
     read: _readStrategyXMode,
     write: _writeStrategyXMode,
@@ -104,7 +104,7 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
     // Persisted key, same reasoning as `show_strategy_x_mode` above.
     id: 'show_strategy_z_vwap_mode',
     title: 'VWAP Fade Mode',
-    subtitle: 'Show the VWAP Fade toggle on the Execution tab, and its XAUUSD VWAP-fade deploy form.',
+    subtitle: 'Show the VWAP Fade toggle and its XAUUSD deploy form on the Execution tab. Its settings are in that form.',
     section: SettingsSection.execution,
     read: _readStrategyZVwapMode,
     write: _writeStrategyZVwapMode,
@@ -112,7 +112,7 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
   FeatureFlagDescriptor(
     id: 'show_night_scalp_mode',
     title: 'Night Scalp Mode',
-    subtitle: 'Show the Night Scalp deploy form on the Execution tab. A deployed Night Scalp trades on its own every night until you stop it.',
+    subtitle: 'Show the Night Scalp deploy form on the Execution tab. Hiding it does not stop a deployed Night Scalp: it keeps trading every night until you press Stop on the Dashboard.',
     section: SettingsSection.execution,
     read: _readNightScalpMode,
     write: _writeNightScalpMode,
@@ -120,7 +120,7 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
   FeatureFlagDescriptor(
     id: 'show_swing_mode',
     title: 'Swing Mode',
-    subtitle: 'Show the Swing deploy form on the Execution tab. A deployed Swing strategy trades on its own until you stop it.',
+    subtitle: 'Show the Swing deploy form on the Execution tab. Hiding it does not stop a deployed Swing strategy: it keeps trading until you press Stop on the Dashboard.',
     section: SettingsSection.execution,
     read: _readSwingMode,
     write: _writeSwingMode,

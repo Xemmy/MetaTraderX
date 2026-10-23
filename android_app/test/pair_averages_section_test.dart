@@ -380,7 +380,7 @@ void main() {
 
       final button = tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.tune));
       expect(button.onPressed, isNull);
-      expect(find.byTooltip('Out of Basket Command Scope — turn this on in Settings > EA Tuning > '
+      expect(find.byTooltip('Out of Basket Command Scope — turn this on in Settings > Risk & automation > '
           'Basket Command Scope to modify hand-opened trades.'), findsOneWidget);
     });
 

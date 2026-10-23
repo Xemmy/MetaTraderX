@@ -102,7 +102,7 @@ const double kManualRiskHighPercent = 25;
 /// Looks up a symbol's tick value/size, as [DashboardState.symbolInfoForSymbol] does.
 typedef SymbolInfoLookup = ({double tickValue, double tickSize})? Function(String symbol);
 
-/// Settings -> EA Tuning -> Manual Risk Guard: automatic SL on positions
+/// Settings -> Risk & automation -> Manual Risk Guard: automatic SL on positions
 /// opened by hand (mt5_ea/ManualRiskGuard.mqh), written through
 /// SET_EA_CONFIG's `manualRiskGuard` group.
 ///

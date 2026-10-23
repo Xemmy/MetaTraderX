@@ -25,7 +25,7 @@ const kBreakevenTrailExplanation =
     'oldest half (rounded up) of each pair\'s locked buys and, separately, its '
     'locked sells; the newer ones keep their breakeven stop and have room to run. '
     'Oldest first, so the same legs stay in the trailed half as prices move.\n\n'
-    'Step, distance and coverage are set in Settings > EA Tuning. The EA saves '
+    'Step, distance and coverage are set in Settings > Risk & automation. The EA saves '
     'them, together with the on/off switch, and keeps them after a restart.';
 
 const kBreakevenTrailExample =

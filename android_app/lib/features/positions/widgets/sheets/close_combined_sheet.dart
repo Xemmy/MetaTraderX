@@ -144,7 +144,7 @@ class _CloseCombinedSheetState extends State<CloseCombinedSheet> {
     } else if (outOfScope > 0) {
       blockedReason =
           '$outOfScope of these position(s) are outside the Basket Command Scope — '
-          'widen it in Settings > EA Tuning > Basket Command Scope.';
+          'widen it in Settings > Risk & automation > Basket Command Scope.';
     }
     final canSubmit = widget.enabled && blockedReason == null;
 

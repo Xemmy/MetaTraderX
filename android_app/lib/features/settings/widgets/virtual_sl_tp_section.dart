@@ -9,7 +9,7 @@ import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 import 'ea_write_status.dart';
 
-/// Settings -> EA Tuning -> Virtual SL/TP: keeps the stop loss and take profit
+/// Settings -> Risk & automation -> Virtual SL/TP: keeps the stop loss and take profit
 /// of hand-opened and app-placed positions inside the EA instead of at the
 /// broker (mt5_ea/VirtualSlTp.mqh), written through SET_EA_CONFIG's
 /// `virtualSlTp` group.

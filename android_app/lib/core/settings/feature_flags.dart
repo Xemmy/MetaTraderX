@@ -61,7 +61,8 @@ class FeatureFlags {
   /// Summary / Grid Summary cards.
   final bool showDetailedTranchePreview;
 
-  /// Dashboard tab: CLOSE_ALL / NUKE_ALL / SCALE_OUT basket controls.
+  /// Positions tab: the Emergency Actions (CLOSE_ALL / NUKE_ALL / SCALE_OUT)
+  /// and Basket Control panels.
   final bool showEmergencyNukeButtons;
 
   /// Dashboard tab: the live latency (ms) figure next to the VPS

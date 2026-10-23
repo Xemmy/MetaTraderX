@@ -14,7 +14,7 @@ import '../../dashboard/widgets/breakeven_trail_copy.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 import 'ea_write_status.dart';
 
-/// Settings -> EA Tuning -> Trail Past Breakeven: the trailing stop layered on
+/// Settings -> Risk & automation -> Trail Past Breakeven: the trailing stop layered on
 /// top of Global Basket Breakeven (BridgeEA.mq5's GlobalBreakevenManager),
 /// written through SET_EA_CONFIG's `globalBreakevenTrail` group.
 ///
