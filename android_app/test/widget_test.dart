@@ -3,6 +3,7 @@ import 'package:android_app/core/network/websocket_service.dart';
 import 'package:android_app/core/settings/bridge_settings.dart';
 import 'package:android_app/core/settings/settings_providers.dart';
 import 'package:android_app/features/dashboard/providers/dashboard_providers.dart';
+import 'package:android_app/features/main/state/selected_tab_provider.dart';
 import 'package:android_app/features/onboarding/screens/setup_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -145,7 +146,11 @@ void main() {
     // Market fills the fifth slot; the Assistant is hidden unless enabled in
     // Settings (showAssistant defaults off).
     expect(find.text('Assistant', skipOffstage: false), findsNothing);
-    await tester.tap(find.byTooltip('Market'));
+    // No app-bar button for Market any more: it is reached by swiping past
+    // the last bottom-bar tab (or by selecting its tab index).
+    ProviderScope.containerOf(tester.element(find.byType(Scaffold).first))
+        .read(selectedTabProvider.notifier)
+        .state = kMarketTabIndex;
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Market'), findsOneWidget);
     expect(find.text('Charts', skipOffstage: false), findsOneWidget);

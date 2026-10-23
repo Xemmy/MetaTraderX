@@ -252,45 +252,74 @@ class AccountSwitcherButton extends ConsumerWidget {
       WebSocketConnectionStatus.disconnected => tokens.negative,
     };
     final login = selected.split(':').first;
-    final label = login.length > 10 ? '…${login.substring(login.length - 9)}' : login;
+    // Last 8 digits is enough to tell accounts apart and keeps the pill short.
+    final label = login.length > 8 ? '…${login.substring(login.length - 8)}' : login;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: ActionChip(
-        key: const ValueKey('account-switcher'),
-        tooltip: 'Switch account',
-        avatar: Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(shape: BoxShape.circle, color: dotColor),
-        ),
-        label: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(count > 1 ? '$label  ·  $count' : label),
-            const SizedBox(width: 6),
-            // Always beside the account it describes, on every tab: which
-            // kind of account a command is about to hit is not something the
-            // trader should have to open a sheet to find out.
-            AccountModeBadge(isDemo: isDemo),
-          ],
-        ),
-        onPressed: () => showModalBottomSheet<void>(
-          context: context,
-          isScrollControlled: true,
-          showDragHandle: true,
-          builder: (sheetContext) => SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.xl),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text('Accounts', style: sheetContext.text.titleLarge),
-                  const SizedBox(height: AppSpacing.md),
-                  AccountList(size: BlockSize.large, onSelected: () => Navigator.of(sheetContext).pop()),
-                  AppSpacing.gapLg,
-                  const ManagedTerminalsSection(),
-                ],
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 150),
+        child: Material(
+          key: const ValueKey('account-switcher'),
+          color: tokens.surfaceRaised,
+          shape: StadiumBorder(side: BorderSide(color: tokens.border)),
+          child: Tooltip(
+            message: 'Switch account',
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(shape: BoxShape.circle, color: dotColor),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.text.labelLarge?.copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (count > 1) ...[
+                      const SizedBox(width: 6),
+                      Text('+${count - 1}', style: context.text.labelSmall?.copyWith(color: tokens.textSecondary)),
+                    ],
+                    const SizedBox(width: 6),
+                    // Always beside the account it describes, on every tab: which
+                    // kind of account a command is about to hit is not something the
+                    // trader should have to open a sheet to find out.
+                    AccountModeBadge(isDemo: isDemo),
+                  ],
+                ),
+              ),
+              onTap: () => showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                showDragHandle: true,
+                builder: (sheetContext) => SafeArea(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.xl),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text('Accounts', style: sheetContext.text.titleLarge),
+                        const SizedBox(height: AppSpacing.md),
+                        AccountList(size: BlockSize.large, onSelected: () => Navigator.of(sheetContext).pop()),
+                        AppSpacing.gapLg,
+                        const ManagedTerminalsSection(),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
           ),

@@ -265,7 +265,14 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(titles[_index]),
+        // Scales down rather than being squeezed out by the actions: the title
+        // used to vanish on every tab once the action icons took the width.
+        titleSpacing: 16,
+        title: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(titles[_index]),
+        ),
         actions: [
           // Phase RISK: PANIC: CLOSE ALL POSITIONS -- always visible and
           // always ENABLED (deliberately not gated on `haltStatus`/
@@ -294,13 +301,6 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
               tooltip: 'Customize this screen',
               onPressed: () => showEditLayoutSheet(context, screen, unavailable: _unavailableBlocks(screen)),
             ),
-          // Market (or the Assistant) moved up here when Settings took its
-          // bottom-bar slot.
-          IconButton(
-            icon: Icon(showAssistant ? Icons.auto_awesome_outlined : Icons.public),
-            tooltip: showAssistant ? 'Assistant' : 'Market',
-            onPressed: () => _onTabTapped(kMarketTabIndex),
-          ),
           const AccountSwitcherButton(),
         ],
         bottom: haltStatus == null
