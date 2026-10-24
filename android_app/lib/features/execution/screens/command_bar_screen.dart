@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/analytics/execution_latency.dart';
@@ -14,6 +13,7 @@ import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
+import '../../../core/utils/input_formatters.dart';
 import '../../../core/utils/order_validation.dart';
 import '../../../core/utils/risk_calculator.dart';
 import '../../../widgets/risk_preview_widget.dart';
@@ -58,14 +58,6 @@ import '../../dashboard/widgets/quick_offset_chips.dart';
 /// ValueListenableBuilder -- only the widget that actually calls
 /// `ref.watch` rebuilds), so a WebSocket tick only repaints those few Text
 /// widgets, never the whole screen.
-/// Blocks anything but digits and a decimal point from landing in the
-/// Size/SL/TP fields -- doesn't guarantee a single dot or a parseable
-/// number by itself, but `double.tryParse` already rejects whatever slips
-/// through (e.g. "1.2.3") the same way an empty field does, so this is
-/// purely about keeping stray letters/symbols from ever appearing as the
-/// trader types.
-final List<TextInputFormatter> _decimalInputFormatters = [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))];
-
 /// `Iterable.firstOrNull` lives in `package:collection`, which is only a
 /// transitive dependency here (not declared in pubspec.yaml) -- this avoids
 /// relying on that not being declared directly.
@@ -346,7 +338,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
         children: [
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -370,7 +362,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                           // VWAP Fade -- is the segmented control at the top
                           // of the tab. Two unrelated things on one screen
                           // both used to be called "Strategy".
-                          decoration: const InputDecoration(labelText: 'Trade style', isDense: true),
+                          decoration: const InputDecoration(labelText: 'Trade style'),
                           items: [
                             for (final s in ExecutionStrategy.values) DropdownMenuItem(value: s, child: Text(s.label)),
                           ],
@@ -382,7 +374,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Text('PRESETS', style: Theme.of(context).textTheme.labelMedium),
+                  Text('Presets', style: Theme.of(context).textTheme.labelMedium),
                   const SizedBox(height: 4),
                   _PresetChipRow(
                     strategy: _strategy,
@@ -406,10 +398,10 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                   const SizedBox(height: 12),
                   Row(
                     children: [
-                      Text('Stop Loss', style: Theme.of(context).textTheme.labelLarge),
+                      Text('Stop Loss', style: Theme.of(context).textTheme.titleSmall),
                       const SizedBox(width: 4),
                       const FeatureInfoIcon(
-                        title: 'Stop loss in pips or exact price',
+                        title: 'Stop loss price',
                         // Four paragraphs shorter than it used to be. Most of
                         // the old text existed to explain that a typed price
                         // *inferred* the side, and that pressing the other
@@ -417,16 +409,13 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                         // chosen above, before any of this, so none of that
                         // is true any more.
                         explanation:
-                            'Two boxes, one distance: a pips distance and the exact price it lands on, for the '
-                            'direction you picked above. They stay in sync -- type in either and the other updates '
-                            'instantly.\n\n'
-                            'The pips distance is what actually gets sent. As the market moves, whichever box you '
-                            'did not just edit is the one that updates: a price you typed stays put while its pip '
-                            'distance shifts, and a pip distance you typed stays put while its price shifts.\n\n'
+                            'Type the exact price for the direction you picked above, or tap a pips chip to fill it. The '
+                            'pips distance shown under the box is what actually gets sent, so as the market moves '
+                            'a price you typed stays put while its pip distance shifts.\n\n'
                             'A stop loss is required -- the bridge and the EA both reject an order without one.',
                         example:
                             'Buy selected, EURUSD trading 1.08500 / 1.08520.\n\n'
-                            'Type 20 into SL (Pips) -> SL (Price) shows 1.08320, 20 pips under the ask.\n\n'
+                            'Tap the 20 pips chip -> SL (price) shows 1.08320, 20 pips under the ask.\n\n'
                             'Switch to Sell and the same 20 pips now reads 1.08700, above the bid.',
                       ),
                     ],
@@ -925,10 +914,6 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
 
   _LastEdited _lastEdited = _LastEdited.pips;
 
-  /// Which unit the one visible box is typed in. Defaults to pips: it is the
-  /// canonical submitted value and what every preset and quick chip writes.
-  _SlTpUnit _unit = _SlTpUnit.pips;
-
   /// Guards the two controllers against feeding each other in a loop: every
   /// programmatic write sets this, and both listeners bail out while it's up.
   bool _syncing = false;
@@ -1050,84 +1035,48 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
   @override
   Widget build(BuildContext context) {
     ref.listen(dashboardProvider.select((s) => s.tickForSymbol(widget.symbol)), (_, __) => _onTick());
-    // Pips stays the canonical value that gets submitted even when hidden --
-    // this only decides whether the trader is asked to read it. The
-    // quick-fill chips below write pips, which flows straight through to the
-    // price box, so the price-only ticket keeps a fast path for the common
-    // distances instead of forcing arithmetic off the chart.
-    final showPips = ref.watch(featureFlagsProvider.select((f) => f.showPipsFields));
-    final hasPrice = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(widget.symbol) != null && s.symbolInfoForSymbol(widget.symbol) != null));
-
-    // One box, not two. This used to render a "(Pips)" field stacked on top
-    // of a "(Price)" field, both always visible, both live-updating each
-    // other -- two labelled inputs and 8px of gap for what is a single
-    // number in one of two units. The unit is now a dropdown on the box
-    // itself and the other unit becomes a quiet read-out underneath, so the
-    // ticket carries one row per stop instead of two.
+    // Price-first, like the Grid form: one exact-price box per stop. Pips
+    // stays the canonical submitted value behind it, and the quick chips
+    // below write pips, which flows through to the price box.
     //
     // Without a price for this symbol there is no conversion to offer, so
-    // the Price unit is withdrawn rather than left selectable and dead --
-    // the old screen showed a disabled "--" box in that state.
-    final unit = hasPrice ? _unit : _SlTpUnit.pips;
-    final showUnitPicker = showPips && hasPrice;
+    // the box falls back to typing pips directly (hint says so) rather than
+    // sitting disabled.
+    final hasPrice = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(widget.symbol) != null && s.symbolInfoForSymbol(widget.symbol) != null));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         TextField(
-          controller: unit == _SlTpUnit.pips ? widget.pipsController : _priceController,
+          controller: hasPrice ? _priceController : widget.pipsController,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: _decimalInputFormatters,
+          inputFormatters: decimalInputFormatters,
           decoration: InputDecoration(
-            labelText: widget.label,
-            isDense: true,
+            labelText: hasPrice ? '${widget.label} (price)' : '${widget.label} (pips)',
             hintText: hasPrice ? null : 'pips',
-            suffixIcon: showUnitPicker
-                ? Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<_SlTpUnit>(
-                        key: ValueKey('${widget.label}-unit'),
-                        value: unit,
-                        isDense: true,
-                        onChanged: (next) {
-                          if (next == null) return;
-                          setState(() => _unit = next);
-                        },
-                        items: [
-                          for (final u in _SlTpUnit.values)
-                            DropdownMenuItem(value: u, child: Text(u.label)),
-                        ],
-                      ),
-                    ),
-                  )
-                : null,
-            suffixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
           ),
           onChanged: (_) {
-            if (unit == _SlTpUnit.price) {
+            if (hasPrice) {
               _onPriceChanged('');
             } else {
               widget.onChanged();
             }
           },
         ),
-        // The same number in the other unit, stated rather than editable --
-        // the trader can see where a 20-pip stop actually lands without a
-        // second box competing for the tap.
+        // The same stop in pips, stated rather than editable.
         if (hasPrice)
           Builder(builder: (context) {
-            final other = unit == _SlTpUnit.pips ? _priceController.text : widget.pipsController.text;
-            if (other.trim().isEmpty) return const SizedBox(height: 4);
-            final suffix = unit == _SlTpUnit.pips ? '' : ' pips';
+            final pips = widget.pipsController.text;
+            if (pips.trim().isEmpty) return const SizedBox(height: 4);
             return Padding(
               padding: const EdgeInsets.only(top: 4, left: 12),
-              child: Text('= $other$suffix', style: Theme.of(context).textTheme.bodySmall),
+              child: Text('≈ $pips pips', style: Theme.of(context).textTheme.bodySmall),
             );
           }),
         if (hasPrice) ...[
           const SizedBox(height: 6),
           QuickOffsetChips(
+            label: '${widget.label} offset (pips)',
             offsets: const [10, 20, 50, 100],
             onSelected: (pips) {
               _lastEdited = _LastEdited.pips;
@@ -1140,19 +1089,6 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
       ],
     );
   }
-}
-
-/// Which unit the single SL/TP box is currently being typed in.
-///
-/// Pips stays the canonical value submitted either way -- picking Price only
-/// changes what the trader types and reads, never what goes on the wire.
-enum _SlTpUnit {
-  pips('Pips'),
-  price('Price');
-
-  const _SlTpUnit(this.label);
-
-  final String label;
 }
 
 /// One row of tap-to-apply SL/TP chips for the currently selected strategy.
@@ -1324,8 +1260,8 @@ class _SizeRow extends StatelessWidget {
               child: TextField(
                 controller: sizeController,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                inputFormatters: _decimalInputFormatters,
-                decoration: InputDecoration(labelText: mode == SizeMode.riskPercent ? 'Risk %' : 'Lots', isDense: true),
+                inputFormatters: decimalInputFormatters,
+                decoration: InputDecoration(labelText: mode == SizeMode.riskPercent ? 'Risk %' : 'Lots'),
                 onChanged: (_) => onSizeChanged(),
               ),
             ),
@@ -1671,13 +1607,13 @@ class _AdvancedParametersPanel extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Take Profit', style: Theme.of(context).textTheme.labelLarge),
+                  Text('Take Profit', style: Theme.of(context).textTheme.titleSmall),
                   const SizedBox(height: 8),
                   tpField,
                   const SizedBox(height: 12),
                   TextField(
                     controller: commentController,
-                    decoration: const InputDecoration(labelText: 'Comment (optional)', isDense: true),
+                    decoration: const InputDecoration(labelText: 'Comment (optional)'),
                   ),
                 ],
               ),

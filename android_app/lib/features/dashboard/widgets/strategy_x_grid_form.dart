@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/utils/input_formatters.dart';
 import '../../../core/models/broker_symbol.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/grid_lot_split.dart';
@@ -570,6 +571,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                   child: TextFormField(
                     controller: _rangeStartController,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: decimalInputFormatters,
                     decoration: const InputDecoration(labelText: 'Range Start'),
                     validator: (value) => _validateRequiredNumber(value, 'Range Start'),
                   ),
@@ -579,6 +581,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                   child: TextFormField(
                     controller: _rangeEndController,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: decimalInputFormatters,
                     decoration: const InputDecoration(labelText: 'Range End'),
                     validator: (value) {
                       final requiredError = _validateRequiredNumber(value, 'Range End');
@@ -633,6 +636,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
             TextFormField(
               controller: _outerSlController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: decimalInputFormatters,
               decoration: const InputDecoration(labelText: 'Outer SL (price)'),
               validator: (value) {
                 final requiredError = _validateRequiredNumber(value, 'Outer SL');
@@ -701,6 +705,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                       child: TextFormField(
                         controller: _tp1Controller,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        inputFormatters: decimalInputFormatters,
                         decoration: const InputDecoration(labelText: 'TP1 (price)'),
                         validator: (value) => _validateTp(value, 0),
                       ),
@@ -710,6 +715,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                       child: TextFormField(
                         controller: _tp2Controller,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        inputFormatters: decimalInputFormatters,
                         decoration: const InputDecoration(labelText: 'TP2 (price)'),
                         validator: (value) => _validateTp(value, 1),
                       ),
@@ -719,6 +725,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                       child: TextFormField(
                         controller: _tp3Controller,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        inputFormatters: decimalInputFormatters,
                         decoration: const InputDecoration(labelText: 'TP3 (price)'),
                         validator: (value) => _validateTp(value, 2),
                       ),
@@ -777,6 +784,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                       child: TextFormField(
                         controller: _gridTpPercentController,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        inputFormatters: decimalInputFormatters,
                         decoration: const InputDecoration(labelText: 'Target %', helperText: 'of balance'),
                         validator: (value) => _validateOptionalPercent(value, 'Target %', max: 5),
                       ),
@@ -786,6 +794,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                       child: TextFormField(
                         controller: _gridTrailArmPercentController,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        inputFormatters: decimalInputFormatters,
                         decoration: const InputDecoration(labelText: 'Give-back arm %', helperText: 'of balance'),
                         validator: (value) => _validateOptionalPercent(value, 'Give-back arm %', max: 5),
                       ),
@@ -795,6 +804,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                       child: TextFormField(
                         controller: _gridTrailGiveBackPercentController,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        inputFormatters: decimalInputFormatters,
                         decoration: const InputDecoration(labelText: 'Give-back %', helperText: 'of peak'),
                         validator: _validateGiveBackPercent,
                       ),
