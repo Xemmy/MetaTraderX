@@ -77,4 +77,19 @@ describe("pipSizeFromDigits", () => {
     expect(pipSizeFromDigits(0.0001, 4)).toBeCloseTo(0.0001, 8);
     expect(pipSizeFromDigits(0.01, 2)).toBeCloseTo(0.01, 6);
   });
+
+  it("does not charge half the spread as drift: a BUY at the ask passes on a very wide spread (BTC)", () => {
+    // 640-pip spread, order at the ask -> 320 pips from mid but 0 from the ask.
+    const result = checkSlippage({ side: "BUY", submittedPrice: 100.032, currentBid: 99.968, currentAsk: 100.032, pipSize: 0.0001 * 1 });
+    expect(result).toEqual({ allowed: true });
+  });
+
+  it("a SELL is compared with the bid", () => {
+    expect(checkSlippage({ side: "SELL", submittedPrice: 99.968, currentBid: 99.968, currentAsk: 100.032, pipSize: 0.0001 }).allowed).toBe(true);
+  });
+
+  it("still rejects real drift past both the cap and the spread", () => {
+    const result = checkSlippage({ side: "BUY", submittedPrice: 100.5, currentBid: 99.968, currentAsk: 100.032, pipSize: 0.0001 });
+    expect(result.allowed).toBe(false);
+  });
 });

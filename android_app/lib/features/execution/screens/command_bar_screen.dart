@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/analytics/execution_latency.dart';
+import '../../../core/models/blocked_action.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/execution_preset.dart';
 import '../../../core/models/symbol_info.dart';
@@ -106,6 +107,14 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
   /// recentTradeUpdates] entry (or bridge-level rejection) is "mine".
   String? _pendingOrderId;
   String? _pendingRejectReason;
+
+  /// The order the last rejection was for, so the status strip can offer
+  /// Trade anyway for it.
+  String? _rejectedOrderId;
+
+  /// Bumped whenever Buy/Sell is tapped; the SL/TP boxes re-seed from the
+  /// live price when it changes.
+  int _refreshTick = 0;
 
   @override
   void initState() {
@@ -224,6 +233,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
       _symbol = newSymbol;
       _pendingOrderId = null;
       _pendingRejectReason = null;
+      _rejectedOrderId = null;
     });
     _syncSymbolSubscription();
   }
@@ -257,6 +267,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
       if (feedback == null || feedback.success || _pendingOrderId == null) return;
       setState(() {
         _pendingRejectReason = feedback.message;
+        _rejectedOrderId = _pendingOrderId;
         _pendingOrderId = null;
       });
     });
@@ -277,7 +288,10 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                   const SizedBox(height: 6),
                   _DirectionSelector(
                     side: _side,
-                    onChanged: (side) => setState(() => _side = side),
+                    onChanged: (side) => setState(() {
+                      _side = side;
+                      _refreshTick++;
+                    }),
                   ),
                   const SizedBox(height: 6),
                   _LabeledRow(
@@ -299,6 +313,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                       symbol: _symbol,
                       isStopLoss: true,
                       side: _side,
+                      refreshToken: _refreshTick,
                       onChanged: () => setState(() {}),
                     ),
                   ),
@@ -314,6 +329,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                       symbol: _symbol,
                       isStopLoss: false,
                       side: _side,
+                      refreshToken: _refreshTick,
                       onChanged: _onTpEditedByHand,
                     ),
                   ),
@@ -369,7 +385,12 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Text(_submitError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
                   ),
-                _OrderStatusStrip(pendingOrderId: _pendingOrderId, pendingRejectReason: _pendingRejectReason),
+                _OrderStatusStrip(
+                  pendingOrderId: _pendingOrderId,
+                  pendingRejectReason: _pendingRejectReason,
+                  rejectedOrderId: _rejectedOrderId,
+                  onTradeAnyway: _tradeAnyway,
+                ),
                 if (_pendingOrderId != null || _pendingRejectReason != null) const SizedBox(height: 8),
                 _SubmitButton(
                   symbol: _symbol,
@@ -407,11 +428,24 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
     return lots != null && lots > 0 ? lots : null;
   }
 
+  /// Resends the rejected order with its blocking guard waived, from the
+  /// same spot the rejection is shown.
+  void _tradeAnyway(BlockedAction blocked) {
+    final orderId = ref.read(dashboardProvider.notifier).retryOrderWithOverride(blocked);
+    if (orderId == null) return;
+    setState(() {
+      _pendingRejectReason = null;
+      _rejectedOrderId = null;
+      _pendingOrderId = orderId;
+    });
+  }
+
   Future<void> _submit(OrderSide side) async {
     setState(() {
       _submitError = null;
       _pendingOrderId = null;
       _pendingRejectReason = null;
+      _rejectedOrderId = null;
     });
     final symbol = _symbol.trim();
     if (symbol.isEmpty) {
@@ -775,7 +809,12 @@ class _PipsAndPriceField extends ConsumerStatefulWidget {
     required this.isStopLoss,
     required this.side,
     required this.onChanged,
+    this.refreshToken = 0,
   });
+
+  /// Changes whenever the trader taps Buy/Sell: re-seeds the price from the
+  /// live quote even when the side itself did not change.
+  final int refreshToken;
 
   /// Canonical pips value, owned by the parent screen.
   final TextEditingController pipsController;
@@ -830,7 +869,7 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
     // distance still reads fine, so recompute it from pips -- which is also
     // what makes flipping Buy/Sell visibly move the price rather than
     // silently changing what it means.
-    if (oldWidget.symbol == widget.symbol && oldWidget.side == widget.side) return;
+    if (oldWidget.symbol == widget.symbol && oldWidget.side == widget.side && oldWidget.refreshToken == widget.refreshToken) return;
     _lastEdited = _LastEdited.pips;
     _syncPriceFromPips();
   }
@@ -1311,16 +1350,51 @@ class _RiskWarningBanner extends ConsumerWidget {
 /// from [pendingRejectReason] for a bridge-level rejection that happened
 /// before the EA ever received the order.
 class _OrderStatusStrip extends ConsumerWidget {
-  const _OrderStatusStrip({required this.pendingOrderId, required this.pendingRejectReason});
+  const _OrderStatusStrip({
+    required this.pendingOrderId,
+    required this.pendingRejectReason,
+    this.rejectedOrderId,
+    this.onTradeAnyway,
+  });
 
   final String? pendingOrderId;
   final String? pendingRejectReason;
+  final String? rejectedOrderId;
+  final ValueChanged<BlockedAction>? onTradeAnyway;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
 
     if (pendingRejectReason != null) {
+      final blocked = rejectedOrderId == null
+          ? null
+          : ref.watch(dashboardProvider.select((s) {
+              for (final b in s.blockedActions) {
+                if (b.deployId == rejectedOrderId && b.orderPayload != null && b.overridable) return b;
+              }
+              return null;
+            }));
+      if (blocked != null && onTradeAnyway != null) {
+        return Row(
+          children: [
+            Icon(Icons.error_outline, size: 16, color: theme.colorScheme.error),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'Price moved from your quote -- not sent.',
+                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error, fontWeight: FontWeight.w600),
+              ),
+            ),
+            TextButton(
+              key: const ValueKey('trade-anyway'),
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+              onPressed: () => onTradeAnyway!(blocked),
+              child: const Text('Trade anyway'),
+            ),
+          ],
+        );
+      }
       return _strip(theme, icon: Icons.error_outline, color: theme.colorScheme.error, text: 'Rejected: $pendingRejectReason');
     }
     if (pendingOrderId == null) return const SizedBox.shrink();

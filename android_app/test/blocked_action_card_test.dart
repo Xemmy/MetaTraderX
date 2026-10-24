@@ -31,7 +31,7 @@ void main() {
     });
 
     test('a capital-protection guard is never overridable', () {
-      // Regression guard: drawdown/daily-loss/margin/grid-risk/slippage must
+      // Regression guard: drawdown/daily-loss/margin/grid-risk must
       // stay hard blocks -- adding one to kOverridableGuardCodes would let a
       // tap bypass account-blowup protection.
       for (final code in [
@@ -39,12 +39,15 @@ void main() {
         'DAILY_LOSS_LIMIT_EXCEEDED',
         'GRID_RISK_EXCEEDED',
         'MARGIN_REQUIREMENT_EXCEEDED',
-        'SLIPPAGE_EXCEEDED',
       ]) {
         expect(kOverridableGuardCodes.contains(code), isFalse, reason: code);
         final blocked = BlockedAction(code: code, reason: 'x', at: DateTime.now(), gridPayload: gridPayload);
         expect(blocked.overridable, isFalse, reason: code);
       }
+    });
+
+    test('slippage is allow-listed: a price sanity check on one order, not account protection', () {
+      expect(kOverridableGuardCodes.contains('SLIPPAGE_EXCEEDED'), isTrue);
     });
 
     test('an allow-listed guard with nothing to replay is not overridable', () {

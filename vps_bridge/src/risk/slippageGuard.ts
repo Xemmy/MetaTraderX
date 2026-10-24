@@ -1,6 +1,14 @@
 import { config } from "../config";
 
 export interface SlippageCheckInput {
+  /**
+   * The order's side. The app submits the ask for a BUY and the bid for a
+   * SELL, so that is the quote it must be compared with; measuring against
+   * the mid would charge every order half the spread as "drift" and reject
+   * wide-spread symbols (BTC, indices) with no price movement at all.
+   * Absent -> compare against the mid, as before.
+   */
+  side?: "BUY" | "SELL";
   /** The client's observed price at submit time (ExecuteOrderPayload.price), if it sent one. */
   submittedPrice?: number;
   /** The bridge's most recently cached tick for this account's symbol, if any -- and only if the symbol matches. */
@@ -24,17 +32,21 @@ export interface SlippageCheckResult {
  * size a pip -- same "skip rather than guess" stance gridRiskGuard takes
  * with an unknown account balance.
  */
-export function checkSlippage({ submittedPrice, currentBid, currentAsk, pipSize }: SlippageCheckInput): SlippageCheckResult {
+export function checkSlippage({ side, submittedPrice, currentBid, currentAsk, pipSize }: SlippageCheckInput): SlippageCheckResult {
   if (submittedPrice === undefined || currentBid === undefined || currentAsk === undefined || pipSize === undefined || pipSize <= 0) {
     return { allowed: true };
   }
 
-  const currentMid = (currentBid + currentAsk) / 2;
-  const deviationPips = Math.abs(submittedPrice - currentMid) / pipSize;
-  if (deviationPips > config.risk.maxSlippagePips) {
+  const reference = side === "BUY" ? currentAsk : side === "SELL" ? currentBid : (currentBid + currentAsk) / 2;
+  const deviationPips = Math.abs(submittedPrice - reference) / pipSize;
+  // A live spread wider than the configured cap is normal for that symbol
+  // (BTC), not slippage: never tighter than the spread itself.
+  const spreadPips = Math.max(0, currentAsk - currentBid) / pipSize;
+  const allowedPips = Math.max(config.risk.maxSlippagePips, spreadPips);
+  if (deviationPips > allowedPips) {
     return {
       allowed: false,
-      reason: `Order price deviates ${deviationPips.toFixed(1)} pips from the current broker price, exceeding the maximum allowed ${config.risk.maxSlippagePips} pips`,
+      reason: `Order price deviates ${deviationPips.toFixed(1)} pips from the current broker price, exceeding the maximum allowed ${allowedPips.toFixed(allowedPips === config.risk.maxSlippagePips ? 0 : 1)} pips`,
     };
   }
   return { allowed: true };

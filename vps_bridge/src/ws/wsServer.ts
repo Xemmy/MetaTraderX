@@ -1791,6 +1791,7 @@ export class WsRelayServer {
       const symbolMeta = guardAccountId ? this.lastSymbolMetaByAccount.get(guardAccountId) : undefined;
       const tickMatchesSymbol = tick?.symbol === orderPayload.symbol;
       const slippageCheck = checkSlippage({
+        side: orderPayload.side,
         // A re-anchored copy leg's `price` is the SOURCE broker's quote, used
         // by the EA as the reference its stops are shifted from -- comparing
         // it against this broker's tick would measure the feed offset, not
@@ -1800,7 +1801,7 @@ export class WsRelayServer {
         currentAsk: tickMatchesSymbol ? tick?.ask : undefined,
         pipSize: symbolMeta ? pipSizeFromDigits(symbolMeta.point, symbolMeta.digits) : undefined,
       });
-      if (!slippageCheck.allowed) {
+      if (!slippageCheck.allowed && !isOverridden("SLIPPAGE_EXCEEDED", orderPayload.overrideGuard)) {
         const rejection: GuardRejection = { code: "SLIPPAGE_EXCEEDED", reason: slippageCheck.reason, correlationId: correlationId };
         logger.warn("Rejected EXECUTE_ORDER: slippage guard tripped", { clientId, reason: slippageCheck.reason });
         return rejection;

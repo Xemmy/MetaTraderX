@@ -41,5 +41,7 @@ export const executeOrderSchema = {
      * quote, wsServer.ts skips the slippage guard for these orders.
      */
     reanchorStops: { type: "boolean" },
+    /** "Trade Anyway": waives the max-slippage guard for this one order. Only that guard is overridable here. */
+    overrideGuard: { type: "string", enum: ["SLIPPAGE_EXCEEDED"] },
   },
 } as const;

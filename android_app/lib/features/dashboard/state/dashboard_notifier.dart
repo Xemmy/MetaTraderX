@@ -900,6 +900,10 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// account happens to be selected.
   final Map<String, String> _deployAccount = {};
 
+  /// Recent manual orders keyed by orderId, so a SLIPPAGE_EXCEEDED rejection
+  /// can be resent with an override. Bounded like [_recentGridDeploys].
+  final Map<String, ExecuteOrderPayload> _recentOrders = {};
+
   /// Every leg of every in-flight copy batch, orderId -> batch id, so an
   /// ACK/ERROR/TRADE_UPDATE naming a leg updates its batch.
   final Map<String, String> _copyLegIndex = {};
@@ -920,6 +924,8 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// only for that one guard, and only if it is on the bridge's own
   /// allow-list, so every other guard still runs.
   bool retryWithOverride(BlockedAction blocked) {
+    final order = blocked.orderPayload;
+    if (order != null && blocked.overridable) return retryOrderWithOverride(blocked) != null;
     final payload = blocked.gridPayload;
     if (payload == null || !blocked.overridable) return false;
     final sent = _sendOrReportDisconnected(
@@ -930,6 +936,29 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     );
     if (sent) dismissBlockedAction(blocked);
     return sent;
+  }
+
+  /// Resends a manual order the bridge refused with `overrideGuard` naming
+  /// that guard, at the CURRENT ask/bid (a retry on the old quote would just
+  /// be stale again). Returns the new orderId to track, or null if nothing
+  /// was sent.
+  String? retryOrderWithOverride(BlockedAction blocked) {
+    final order = blocked.orderPayload;
+    if (order == null || !blocked.overridable) return null;
+    final tick = state.tickForSymbol(order.symbol);
+    final orderId = _nonceGenerator.generate();
+    final payload = order.retryWithOverride(
+      orderId: orderId,
+      price: tick == null ? null : (order.side == OrderSide.buy ? tick.ask : tick.bid),
+      guard: blocked.code,
+    );
+    final accountId = _deployAccount[blocked.deployId] ?? state.selectedAccountId;
+    final sent = _sendOrReportDisconnected(() => _webSocketService.sendExecuteOrder(payload.toJson(), accountId: accountId));
+    if (!sent) return null;
+    _recentOrders[orderId] = payload;
+    if (accountId != null) _deployAccount[orderId] = accountId;
+    dismissBlockedAction(blocked);
+    return orderId;
   }
 
   /// "Trade Anyway" for a grid the EA already parked as Dormant/Pending:
@@ -1002,6 +1031,13 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     final sourceAccountId = state.selectedAccountId;
     final sent = _sendOrReportDisconnected(() => _webSocketService.sendExecuteOrder(payload.toJson(), accountId: sourceAccountId));
     if (!sent) return null;
+    _recentOrders[orderId] = payload;
+    if (sourceAccountId != null) _deployAccount[orderId] = sourceAccountId;
+    while (_recentOrders.length > _maxRememberedDeploys) {
+      final oldest = _recentOrders.keys.first;
+      _recentOrders.remove(oldest);
+      _deployAccount.remove(oldest);
+    }
     if (copy != null && copy.legs.isNotEmpty) {
       _startCopyBatch(
         title: '${side.wireValue} $symbol',
@@ -2058,13 +2094,15 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // around so the trader can act on it -- a "Trade Anyway" button needs
         // something to retry, and a snackbar is gone in seconds.
         final blockedPayload = orderId == null ? null : _recentGridDeploys[orderId];
-        if (blockedPayload != null && kOverridableGuardCodes.contains(code)) {
+        final blockedOrder = orderId == null ? null : _recentOrders[orderId];
+        if ((blockedPayload != null || blockedOrder != null) && kOverridableGuardCodes.contains(code)) {
           final blocked = BlockedAction(
             code: code,
             reason: humanGuardMessage(code, detail),
             at: DateTime.now(),
             deployId: orderId,
             gridPayload: blockedPayload,
+            orderPayload: blockedOrder,
           );
           // Filed under the account the deploy went to -- for a copy leg that
           // is not the selected one, and Trade Anyway resends it there.

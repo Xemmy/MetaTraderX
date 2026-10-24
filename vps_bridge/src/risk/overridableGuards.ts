@@ -17,14 +17,16 @@
  */
 
 /**
- * Strategy-preference guards only -- "a range strategy is a poor fit while
- * the market trends" is a judgement the trader is entitled to overrule.
+ * Judgement guards only -- "a range strategy is a poor fit while the market
+ * trends" and "the quote I saw has moved" (SLIPPAGE_EXCEEDED: a price sanity
+ * check on one order, not a limit on account risk) are calls the trader is
+ * entitled to overrule. The override is per order and per guard.
  *
  * Capital-protection guards are deliberately absent and must stay that way:
  * DRAWDOWN_LIMIT_EXCEEDED, DAILY_LOSS_LIMIT_EXCEEDED, GRID_RISK_EXCEEDED,
- * MARGIN_REQUIREMENT_EXCEEDED, SLIPPAGE_EXCEEDED, ZVWAP_CONSECUTIVE_LOSS_LIMIT.
+ * MARGIN_REQUIREMENT_EXCEEDED, ZVWAP_CONSECUTIVE_LOSS_LIMIT.
  */
-export const OVERRIDABLE_GUARDS: ReadonlySet<string> = new Set(["MARKET_REGIME_TRENDING"]);
+export const OVERRIDABLE_GUARDS: ReadonlySet<string> = new Set(["MARKET_REGIME_TRENDING", "SLIPPAGE_EXCEEDED"]);
 
 /**
  * True only when the client explicitly named *this* guard AND this guard is

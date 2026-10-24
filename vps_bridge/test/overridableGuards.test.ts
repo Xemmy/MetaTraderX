@@ -32,7 +32,6 @@ describe("isOverridden", () => {
       "DAILY_LOSS_LIMIT_EXCEEDED",
       "GRID_RISK_EXCEEDED",
       "MARGIN_REQUIREMENT_EXCEEDED",
-      "SLIPPAGE_EXCEEDED",
       "ZVWAP_CONSECUTIVE_LOSS_LIMIT",
     ]) {
       expect(isOverridden(code, code), code).toBe(false);
@@ -43,7 +42,12 @@ describe("isOverridden", () => {
     expect(isOverridden("SOMETHING_NEW", "SOMETHING_NEW")).toBe(false);
   });
 
-  it("keeps the allow-list to strategy-preference guards only", () => {
-    expect([...OVERRIDABLE_GUARDS]).toEqual(["MARKET_REGIME_TRENDING"]);
+  it("honours a slippage override only for that exact guard", () => {
+    expect(isOverridden("SLIPPAGE_EXCEEDED", "SLIPPAGE_EXCEEDED")).toBe(true);
+    expect(isOverridden("DRAWDOWN_LIMIT_EXCEEDED", "SLIPPAGE_EXCEEDED")).toBe(false);
+  });
+
+  it("keeps the allow-list to judgement guards only", () => {
+    expect([...OVERRIDABLE_GUARDS]).toEqual(["MARKET_REGIME_TRENDING", "SLIPPAGE_EXCEEDED"]);
   });
 });

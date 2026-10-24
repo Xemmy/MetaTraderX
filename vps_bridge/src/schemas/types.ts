@@ -1056,6 +1056,8 @@ export interface ExecuteOrderPayload {
    * set it, and an EA older than 3.30 ignores it.
    */
   reanchorStops?: boolean;
+  /** "Trade Anyway": the one guard the trader chose to waive for this order. Bridge-only; never forwarded to the EA. */
+  overrideGuard?: "SLIPPAGE_EXCEEDED";
 }
 
 export interface TradeUpdatePayload {

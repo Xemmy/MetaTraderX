@@ -22,6 +22,7 @@ class ExecuteOrderPayload {
     this.comment,
     this.price,
     this.reanchorStops = false,
+    this.overrideGuard,
   });
 
   final String orderId;
@@ -46,6 +47,26 @@ class ExecuteOrderPayload {
   /// refuses the order rather than send an un-shifted stop without it.
   final bool reanchorStops;
 
+  /// "Trade Anyway": the one guard the trader chose to waive for this order
+  /// (only `SLIPPAGE_EXCEEDED` is honoured by the bridge). Bridge-only.
+  final String? overrideGuard;
+
+  /// A copy of this order for a retry: new [orderId] and a fresh [price],
+  /// with [guard] named as the one being waived.
+  ExecuteOrderPayload retryWithOverride({required String orderId, required double? price, required String guard}) =>
+      ExecuteOrderPayload(
+        orderId: orderId,
+        symbol: symbol,
+        side: side,
+        volume: volume,
+        stopLoss: stopLoss,
+        takeProfit: takeProfit,
+        comment: comment,
+        price: price,
+        reanchorStops: reanchorStops,
+        overrideGuard: guard,
+      );
+
   Map<String, Object?> toJson() => {
         'orderId': orderId,
         'symbol': symbol,
@@ -56,5 +77,6 @@ class ExecuteOrderPayload {
         if (comment != null) 'comment': comment,
         if (price != null) 'price': price,
         if (reanchorStops) 'reanchorStops': true,
+        if (overrideGuard != null) 'overrideGuard': overrideGuard,
       };
 }

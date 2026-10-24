@@ -390,7 +390,11 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         children: tabs,
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
-      floatingActionButton: _fab(active: _index == kExecutionTabIndex, onTab: _onTabTapped),
+      // The docked FAB rides up with the keyboard and lands on the sticky
+      // BUY/SELL button, so it steps aside while a keyboard is open.
+      floatingActionButton: MediaQuery.viewInsetsOf(context).bottom > 0
+          ? null
+          : _fab(active: _index == kExecutionTabIndex, onTab: _onTabTapped),
       bottomNavigationBar: _navBar(current: _index, onTab: _onTabTapped, onSettings: _openSettings),
     );
   }

@@ -1,4 +1,5 @@
 import 'deploy_strategy_x.dart';
+import 'execute_order.dart';
 
 /// The guard codes this build knows how to offer a "Trade Anyway" override
 /// for. Mirrors vps_bridge's OVERRIDABLE_GUARDS
@@ -6,13 +7,13 @@ import 'deploy_strategy_x.dart';
 /// ignore an override for anything not on its own list, so this set only
 /// decides whether the *button* is offered.
 ///
-/// Deliberately narrow. These are strategy-preference judgements (the market
-/// is trending, so a range strategy is a bad fit right now), not capital
-/// protection. DRAWDOWN_LIMIT_EXCEEDED, DAILY_LOSS_LIMIT_EXCEEDED,
-/// GRID_RISK_EXCEEDED, MARGIN_REQUIREMENT_EXCEEDED and SLIPPAGE_EXCEEDED are
-/// deliberately absent: those exist to stop an account being blown up or
+/// Deliberately narrow. These are judgement calls (the market is trending, so
+/// a range strategy is a bad fit; the quote moved, so a market order may fill
+/// elsewhere), not capital protection. DRAWDOWN_LIMIT_EXCEEDED,
+/// DAILY_LOSS_LIMIT_EXCEEDED, GRID_RISK_EXCEEDED and
+/// MARGIN_REQUIREMENT_EXCEEDED are deliberately absent: those exist to stop an account being blown up or
 /// margin-called, and stay hard blocks with no button.
-const Set<String> kOverridableGuardCodes = {'MARKET_REGIME_TRENDING'};
+const Set<String> kOverridableGuardCodes = {'MARKET_REGIME_TRENDING', 'SLIPPAGE_EXCEEDED'};
 
 /// A command the bridge refused, retained so the trader can act on it
 /// instead of watching a snackbar disappear.
@@ -27,6 +28,7 @@ class BlockedAction {
     required this.at,
     this.deployId,
     this.gridPayload,
+    this.orderPayload,
   });
 
   /// The bridge's guard code, e.g. `MARKET_REGIME_TRENDING`.
@@ -51,7 +53,11 @@ class BlockedAction {
 
   /// Whether to offer the Trade Anyway button. Requires both a guard on the
   /// overridable list and something to actually resend.
-  bool get overridable => kOverridableGuardCodes.contains(code) && gridPayload != null;
+  bool get overridable => kOverridableGuardCodes.contains(code) && (gridPayload != null || orderPayload != null);
+
+  /// The original manual order, kept so a SLIPPAGE_EXCEEDED rejection can be
+  /// resent with `overrideGuard` set (Trade Anyway on the Manual ticket).
+  final ExecuteOrderPayload? orderPayload;
 }
 
 /// A Strategy X grid the EA has registered but parked -- Distance-Aware Grid
