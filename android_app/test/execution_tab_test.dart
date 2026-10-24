@@ -37,7 +37,7 @@ void main() {
     expect(find.text('VWAP Fade'), findsOneWidget);
 
     // Manual is selected by default, so the ticket renders.
-    expect(find.text('Trade style'), findsOneWidget);
+    expect(find.text('SL:'), findsOneWidget);
   });
 
   testWidgets('direction is chosen before the ticket, and the action states it', (tester) async {
@@ -61,22 +61,39 @@ void main() {
     expect(find.text('BUY'), findsNothing);
   });
 
-  testWidgets('Take Profit is under Advanced; Stop Loss is not', (tester) async {
+  testWidgets('SL and TP are always-visible price rows; Comment sits under Advanced', (tester) async {
     await tester.pumpWidget(appWithFakeSocket());
     await tester.pumpAndSettle();
 
-    // A stop is required -- the bridge and the EA both reject an order
-    // without one -- so it stays visible. A target is optional.
-    expect(find.text('Stop Loss'), findsOneWidget);
-    expect(find.text('Take Profit'), findsNothing);
+    expect(find.text('SL:'), findsOneWidget);
+    expect(find.text('TP:'), findsOneWidget);
+    expect(find.text('Risk:'), findsOneWidget);
+    expect(find.text('Comment (optional)'), findsNothing);
 
-    // The panel sits below the fold on a 800x600 test surface.
     await tester.ensureVisible(find.text('Advanced'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Advanced'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Take Profit'), findsOneWidget);
+    expect(find.text('Comment (optional)'), findsOneWidget);
+  });
+
+  testWidgets('the ticket shows no pips UI', (tester) async {
+    await tester.pumpWidget(appWithFakeSocket());
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('pips'), findsNothing);
+    expect(find.text('10 pips'), findsNothing);
+  });
+
+  testWidgets('style chips are Scalp / Day / Swing / Custom', (tester) async {
+    await tester.pumpWidget(appWithFakeSocket());
+    await tester.pumpAndSettle();
+
+    for (final key in ['scalper', 'intraday', 'position', 'custom']) {
+      expect(find.byKey(ValueKey('style-$key')), findsOneWidget);
+    }
+    expect(find.text('Trade style'), findsNothing);
   });
 
   testWidgets('the Advanced panel no longer hides a second way to open a position', (tester) async {
@@ -106,14 +123,14 @@ void main() {
     // regression a sheet-to-inline move risks.
     await tester.tap(find.text('Grid'));
     await tester.pumpAndSettle();
-    expect(find.text('Trade style'), findsNothing, reason: 'the manual ticket should be gone');
+    expect(find.text('SL:'), findsNothing, reason: 'the manual ticket should be gone');
 
     await tester.tap(find.text('VWAP Fade'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Manual'));
     await tester.pumpAndSettle();
-    expect(find.text('Trade style'), findsOneWidget);
+    expect(find.text('SL:'), findsOneWidget);
   });
 
   testWidgets('shows the Drawdown Left badge instead of the recommendation card', (tester) async {
@@ -135,26 +152,13 @@ void main() {
     expect(submit.onPressed, isNull);
   });
 
-  testWidgets('SL is a single box with no Pips/Price unit dropdown', (tester) async {
-    // Price-first like the Grid form: no stacked boxes, no unit picker.
+  testWidgets('SL is one price box with no Pips/Price unit dropdown', (tester) async {
     await tester.pumpWidget(appWithFakeSocket());
     await tester.pumpAndSettle();
 
     expect(find.text('SL (Pips)'), findsNothing);
     expect(find.text('SL (Price)'), findsNothing);
-    expect(find.text('TP (Pips)'), findsNothing);
-    expect(find.text('TP (Price)'), findsNothing);
     expect(find.byKey(const ValueKey('SL-unit')), findsNothing);
-  });
-
-  testWidgets('falls back to a pips box while the symbol has no live price', (tester) async {
-    // No socket here, so no tick and no symbol info: there is nothing to
-    // convert a pip distance into, so the box types pips directly.
-    await tester.pumpWidget(appWithFakeSocket());
-    await tester.pumpAndSettle();
-
-    expect(find.text('SL (pips)'), findsOneWidget);
-    expect(find.text('SL (price)'), findsNothing);
   });
 
   testWidgets('symbol field opens the searchable picker', (tester) async {
@@ -184,7 +188,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final screen = tester.getRect(find.byType(Scaffold).first);
-    expect(screen.contains(tester.getCenter(find.text('Stop Loss'))), isTrue);
+    expect(screen.contains(tester.getCenter(find.text('SL:'))), isTrue);
     expect(screen.contains(tester.getCenter(find.byType(FilledButton).last)), isTrue);
     expect(tester.takeException(), isNull);
   });

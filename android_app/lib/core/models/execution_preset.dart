@@ -1,21 +1,24 @@
-/// Command Bar execution style. Purely a grouping label for the trader's
-/// named SL/TP presets -- "which kind of trade am I sizing right now" --
-/// and nothing more.
+/// Manual-ticket trade style: a risk-and-reward recipe, not a pips preset.
 ///
-/// It deliberately carries no lot multiplier. An earlier version scaled the
-/// Cumulative Risk Preview's projected lots by a per-strategy multiplier
-/// while [ExecuteOrderPayload.volume] was sent unscaled, so the preview
-/// showed a position size the EA was never asked to open. Strategy now
-/// affects only which preset chips are offered; the lots shown are the lots
-/// sent.
+/// Picking one sets the risk % and makes Take Profit follow the stop at a
+/// fixed reward:risk ratio. It carries no lot multiplier -- the lots shown
+/// in the Risk row preview are the lots sent. The enum names are persisted
+/// (see [ExecutionPrefs]), so they keep their original spellings; only the
+/// labels and meaning changed.
 enum ExecutionStrategy {
-  scalper('Scalper'),
-  intraday('Intraday'),
-  position('Position');
+  scalper('Scalp', 0.5, 1.5),
+  intraday('Day', 1.0, 2.0),
+  position('Swing', 1.0, 3.0);
 
-  const ExecutionStrategy(this.label);
+  const ExecutionStrategy(this.label, this.riskPercent, this.rewardRatio);
 
   final String label;
+
+  /// Risk % the style applies when picked.
+  final double riskPercent;
+
+  /// Take Profit distance as a multiple of the stop distance (1 : [rewardRatio]).
+  final double rewardRatio;
 
   static ExecutionStrategy fromName(String? name) =>
       ExecutionStrategy.values.firstWhere((s) => s.name == name, orElse: () => ExecutionStrategy.scalper);

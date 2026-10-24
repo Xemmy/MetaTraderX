@@ -80,6 +80,15 @@ void main() {
     });
   });
 
+  group('ExecutionStrategy styles', () {
+    test('each style carries a risk % and a reward:risk ratio', () {
+      expect(ExecutionStrategy.scalper.label, 'Scalp');
+      expect((ExecutionStrategy.scalper.riskPercent, ExecutionStrategy.scalper.rewardRatio), (0.5, 1.5));
+      expect((ExecutionStrategy.intraday.riskPercent, ExecutionStrategy.intraday.rewardRatio), (1.0, 2.0));
+      expect((ExecutionStrategy.position.riskPercent, ExecutionStrategy.position.rewardRatio), (1.0, 3.0));
+    });
+  });
+
   group('ExecutionPrefs', () {
     test('round-trips through JSON', () {
       const original = ExecutionPrefs(strategy: ExecutionStrategy.position, presetId: 'position_swing', sizeMode: SizeMode.lots, sizeValue: 0.5);
