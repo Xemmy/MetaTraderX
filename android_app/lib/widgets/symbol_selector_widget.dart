@@ -168,6 +168,26 @@ class _SymbolSelectorWidgetState extends ConsumerState<SymbolSelectorWidget> {
   }
 }
 
+/// Opens the searchable single-select symbol picker and returns the chosen
+/// broker symbol, or null if dismissed. For forms that render their own
+/// symbol control but want the same search + category filter as
+/// [SymbolSelectorWidget].
+Future<String?> showSymbolPickerSheet(BuildContext context, WidgetRef ref, {String? current}) async {
+  // Same refresh-on-open as SymbolSelectorWidget._openPicker.
+  ref.read(dashboardProvider.notifier).requestAvailableSymbols();
+  final result = await showModalBottomSheet<List<String>>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (sheetContext) => _SymbolPickerSheet(
+      initiallySelected: [if (current != null && current.isNotEmpty) current],
+      multiSelect: false,
+      initialCategory: SymbolCategory.all,
+    ),
+  );
+  return result == null || result.isEmpty ? null : result.first;
+}
+
 /// The `[ All ] [ FX Majors ] [ FX Minors ] [ Metals & Energy ] [ Indices ]`
 /// preset row. Purely a filter over the list below -- see [SymbolCategory].
 ///

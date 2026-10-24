@@ -156,4 +156,22 @@ void main() {
     expect(find.text('SL (pips)'), findsOneWidget);
     expect(find.text('SL (price)'), findsNothing);
   });
+
+  testWidgets('symbol field opens the searchable picker', (tester) async {
+    await tester.pumpWidget(appWithFakeSocket());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('symbol-field')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('symbol-picker-search')), findsOneWidget);
+  });
+
+  testWidgets('quick-pair chips render from the watchlist', (tester) async {
+    await tester.pumpWidget(appWithFakeSocket());
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('quick-pair-EURUSD')), findsOneWidget);
+    expect(find.byKey(const ValueKey('quick-pair-XAUUSD')), findsOneWidget);
+  });
 }

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/analytics/execution_latency.dart';
-import '../../../core/models/broker_symbol.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/execution_preset.dart';
 import '../../../core/models/symbol_info.dart';
@@ -10,6 +9,7 @@ import '../../../core/models/trade_update.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/execution_preset_repository.dart';
 import '../../../core/settings/feature_flags_providers.dart';
+import '../../../core/settings/watchlist_repository.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
@@ -17,6 +17,7 @@ import '../../../core/utils/input_formatters.dart';
 import '../../../core/utils/order_validation.dart';
 import '../../../core/utils/risk_calculator.dart';
 import '../../../widgets/risk_preview_widget.dart';
+import '../../../widgets/symbol_selector_widget.dart';
 import '../../copy_trade/copy_trade_ui.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
@@ -338,31 +339,34 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
         children: [
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   _SymbolAndStatusRow(symbol: _symbol, onSymbolChanged: _onSymbolChanged),
-                  const SizedBox(height: 8),
+                  _QuickPairRow(symbol: _symbol, onChanged: _onSymbolChanged),
+                  const SizedBox(height: 4),
                   _PriceRow(symbol: _symbol, onRetry: () => ref.read(dashboardProvider.notifier).watchSymbol(_symbol)),
-                  const Divider(height: 24),
+                  const SizedBox(height: 6),
                   _DirectionSelector(
                     side: _side,
                     onChanged: (side) => setState(() => _side = side),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 6),
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      Expanded(
+                      SizedBox(
+                        width: 130,
                         child: DropdownButtonFormField<ExecutionStrategy>(
                           initialValue: _strategy,
+                          isExpanded: true,
                           // "Trade style", not "Strategy": this groups the
-                          // saved presets below (Scalper/Intraday/Position
+                          // saved presets beside it (Scalper/Intraday/Position
                           // horizons). The deploy strategy -- Manual, Grid,
                           // VWAP Fade -- is the segmented control at the top
-                          // of the tab. Two unrelated things on one screen
-                          // both used to be called "Strategy".
-                          decoration: const InputDecoration(labelText: 'Trade style'),
+                          // of the tab.
+                          decoration: const InputDecoration(labelText: 'Trade style', isDense: true),
                           items: [
                             for (final s in ExecutionStrategy.values) DropdownMenuItem(value: s, child: Text(s.label)),
                           ],
@@ -371,19 +375,19 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                           },
                         ),
                       ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _PresetChipRow(
+                          strategy: _strategy,
+                          selectedPresetId: _selectedPresetId,
+                          onSelect: _applyPreset,
+                          onLongPress: _editPreset,
+                          onAdd: _saveCurrentAsPreset,
+                        ),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  Text('Presets', style: Theme.of(context).textTheme.labelMedium),
-                  const SizedBox(height: 4),
-                  _PresetChipRow(
-                    strategy: _strategy,
-                    selectedPresetId: _selectedPresetId,
-                    onSelect: _applyPreset,
-                    onLongPress: _editPreset,
-                    onAdd: _saveCurrentAsPreset,
-                  ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 6),
                   _SizeRow(
                     symbol: _symbol,
                     mode: _sizeMode,
@@ -395,7 +399,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                       _persistPrefs();
                     },
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 6),
                   Row(
                     children: [
                       Text('Stop Loss', style: Theme.of(context).textTheme.titleSmall),
@@ -420,7 +424,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 4),
                   _PipsAndPriceField(
                     pipsController: _slPipsController,
                     label: 'SL',
@@ -432,14 +436,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                       _onSlTpEditedByHand();
                     },
                   ),
-                  const SizedBox(height: 12),
-                  _RiskPreviewSection(
-                    symbol: _symbol,
-                    sizeMode: _sizeMode,
-                    sizeController: _sizeController,
-                    slPipsController: _slPipsController,
-                  ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 4),
                   _RiskWarningBanner(symbol: _symbol, slPipsController: _slPipsController),
                   const SizedBox(height: 12),
                   CopyToRow(sourceVolume: _previewLots()),
@@ -448,6 +445,16 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                     expanded: _advancedExpanded,
                     onExpansionChanged: (expanded) => setState(() => _advancedExpanded = expanded),
                     commentController: _commentController,
+                    extras: [
+                      _RiskPreviewSection(
+                        symbol: _symbol,
+                        sizeMode: _sizeMode,
+                        sizeController: _sizeController,
+                        slPipsController: _slPipsController,
+                      ),
+                      const SizedBox(height: 8),
+                      CopyToRow(sourceVolume: _previewLots()),
+                    ],
                     tpField: _PipsAndPriceField(
                       pipsController: _tpPipsController,
                       label: 'TP',
@@ -626,10 +633,9 @@ class _SymbolAndStatusRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final catalog = ref.watch(dashboardProvider.select((s) => s.symbolCatalog));
     return Row(
       children: [
-        _SymbolDropdown(symbol: symbol, catalog: catalog, onChanged: onSymbolChanged),
+        _SymbolDropdown(symbol: symbol, onChanged: onSymbolChanged),
         const SizedBox(width: 12),
         const _ConnectionDot(),
         const SizedBox(width: 12),
@@ -639,20 +645,20 @@ class _SymbolAndStatusRow extends ConsumerWidget {
   }
 }
 
-class _SymbolDropdown extends StatelessWidget {
-  const _SymbolDropdown({required this.symbol, required this.catalog, required this.onChanged});
+class _SymbolDropdown extends ConsumerWidget {
+  const _SymbolDropdown({required this.symbol, required this.onChanged});
 
   final String symbol;
-  final SymbolCatalog catalog;
   final ValueChanged<String> onChanged;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return InkWell(
+      key: const ValueKey('symbol-field'),
       borderRadius: BorderRadius.circular(8),
-      onTap: () => _pick(context),
+      onTap: () => _pick(context, ref),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
           border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
           borderRadius: BorderRadius.circular(8),
@@ -660,6 +666,8 @@ class _SymbolDropdown extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            const Icon(Icons.search, size: 18),
+            const SizedBox(width: 4),
             Text(symbol.isEmpty ? 'Symbol' : symbol, style: Theme.of(context).textTheme.titleMedium),
             const Icon(Icons.arrow_drop_down),
           ],
@@ -668,44 +676,42 @@ class _SymbolDropdown extends StatelessWidget {
     );
   }
 
-  Future<void> _pick(BuildContext context) async {
-    final result = await showModalBottomSheet<String>(
-      context: context,
-      builder: (sheetContext) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            for (final option in {if (symbol.isNotEmpty) symbol, for (final s in catalog.symbols) s.broker})
-              ListTile(title: Text(option), onTap: () => Navigator.of(sheetContext).pop(option)),
-            ListTile(
-              leading: const Icon(Icons.edit_outlined),
-              title: const Text('Type a symbol...'),
-              onTap: () async {
-                final typed = await showDialog<String>(
-                  context: sheetContext,
-                  builder: (dialogContext) {
-                    final controller = TextEditingController(text: symbol);
-                    return AlertDialog(
-                      title: const Text('Symbol'),
-                      content: TextField(controller: controller, textCapitalization: TextCapitalization.characters, autofocus: true),
-                      actions: [
-                        TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancel')),
-                        FilledButton(
-                          onPressed: () => Navigator.of(dialogContext).pop(controller.text.trim().toUpperCase()),
-                          child: const Text('Use'),
-                        ),
-                      ],
-                    );
-                  },
-                );
-                if (sheetContext.mounted && typed != null && typed.isNotEmpty) Navigator.of(sheetContext).pop(typed);
-              },
+  Future<void> _pick(BuildContext context, WidgetRef ref) async {
+    final result = await showSymbolPickerSheet(context, ref, current: symbol);
+    if (result != null && result.isNotEmpty) onChanged(result);
+  }
+}
+
+/// One scrolling line of favourite pairs (the shared watchlist) for one-tap
+/// switching; the active symbol is always shown even if not a favourite.
+class _QuickPairRow extends ConsumerWidget {
+  const _QuickPairRow({required this.symbol, required this.onChanged});
+
+  final String symbol;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final favourites = ref.watch(watchlistProvider);
+    final pairs = [if (symbol.isNotEmpty && !favourites.contains(symbol)) symbol, ...favourites];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final pair in pairs) ...[
+            ChoiceChip(
+              key: ValueKey('quick-pair-$pair'),
+              label: Text(pair),
+              selected: pair == symbol,
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              onSelected: (_) => onChanged(pair),
             ),
+            const SizedBox(width: 6),
           ],
-        ),
+        ],
       ),
     );
-    if (result != null && result.isNotEmpty) onChanged(result);
   }
 }
 
@@ -1053,6 +1059,7 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
           inputFormatters: decimalInputFormatters,
           decoration: InputDecoration(
             labelText: hasPrice ? '${widget.label} (price)' : '${widget.label} (pips)',
+            isDense: true,
             hintText: hasPrice ? null : 'pips',
           ),
           onChanged: (_) {
@@ -1076,6 +1083,7 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
         if (hasPrice) ...[
           const SizedBox(height: 6),
           QuickOffsetChips(
+            compact: true,
             label: '${widget.label} offset (pips)',
             offsets: const [10, 20, 50, 100],
             onSelected: (pips) {
@@ -1112,21 +1120,26 @@ class _PresetChipRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final presets = ref.watch(executionSettingsProvider.select((s) => s.book.forStrategy(strategy)));
-    return Wrap(
-      spacing: 8,
-      runSpacing: 4,
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
       children: [
         for (final preset in presets)
           GestureDetector(
             onLongPress: () => onLongPress(preset),
-            child: ChoiceChip(
+            child: Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: ChoiceChip(
+              visualDensity: VisualDensity.compact,
               label: Text('${preset.name} (${_fmt(preset.stopLossPips)}/${_fmt(preset.takeProfitPips)})'),
               selected: preset.id == selectedPresetId,
               onSelected: (_) => onSelect(preset),
             ),
+            ),
           ),
-        ActionChip(avatar: const Icon(Icons.add, size: 18), label: const Text('Save current'), onPressed: onAdd),
+        ActionChip(visualDensity: VisualDensity.compact, avatar: const Icon(Icons.add, size: 18), label: const Text('Save current'), onPressed: onAdd),
       ],
+      ),
     );
   }
 
@@ -1261,7 +1274,7 @@ class _SizeRow extends StatelessWidget {
                 controller: sizeController,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: decimalInputFormatters,
-                decoration: InputDecoration(labelText: mode == SizeMode.riskPercent ? 'Risk %' : 'Lots'),
+                decoration: InputDecoration(labelText: mode == SizeMode.riskPercent ? 'Risk %' : 'Lots', isDense: true),
                 onChanged: (_) => onSizeChanged(),
               ),
             ),
@@ -1492,6 +1505,7 @@ class _DirectionSelector extends StatelessWidget {
         showSelectedIcon: false,
         onSelectionChanged: (selection) => onChanged(selection.first),
         style: SegmentedButton.styleFrom(
+          visualDensity: VisualDensity.compact,
           selectedBackgroundColor: tokens.fillOf(active),
           selectedForegroundColor: active,
         ),
@@ -1572,6 +1586,7 @@ class _AdvancedParametersPanel extends StatelessWidget {
     required this.onExpansionChanged,
     required this.commentController,
     required this.tpField,
+    this.extras = const [],
   });
 
   final bool expanded;
@@ -1581,6 +1596,9 @@ class _AdvancedParametersPanel extends StatelessWidget {
   /// Built by the parent so it stays wired to the ticket's own TP controller
   /// and chosen direction.
   final Widget tpField;
+
+  /// Risk preview and copy-to controls, folded away to keep the ticket short.
+  final List<Widget> extras;
 
   @override
   Widget build(BuildContext context) {
@@ -1598,7 +1616,7 @@ class _AdvancedParametersPanel extends StatelessWidget {
           // indicators that don't exist anywhere in this app; the one after
           // it advertised "Strategies", which have since moved to the top of
           // the tab where they belong.
-          subtitle: const Text('Take Profit / Comment'),
+          subtitle: const Text('Take Profit / Risk / Copy / Comment'),
           initiallyExpanded: expanded,
           onExpansionChanged: onExpansionChanged,
           children: [
@@ -1608,13 +1626,14 @@ class _AdvancedParametersPanel extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('Take Profit', style: Theme.of(context).textTheme.titleSmall),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 4),
                   tpField,
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
                   TextField(
                     controller: commentController,
-                    decoration: const InputDecoration(labelText: 'Comment (optional)'),
+                    decoration: const InputDecoration(labelText: 'Comment (optional)', isDense: true),
                   ),
+                  if (extras.isNotEmpty) ...[const SizedBox(height: 8), ...extras],
                 ],
               ),
             ),

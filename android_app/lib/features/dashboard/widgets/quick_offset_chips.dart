@@ -7,11 +7,14 @@ import 'package:flutter/material.dart';
 /// ...) via [onSelected]. Values are pips, not raw MT5 points -- see
 /// SymbolInfo.pipSize for why that distinction matters across brokers.
 class QuickOffsetChips extends StatelessWidget {
-  const QuickOffsetChips({super.key, required this.offsets, required this.onSelected, this.label, this.chipLabelBuilder});
+  const QuickOffsetChips({super.key, required this.offsets, required this.onSelected, this.label, this.chipLabelBuilder, this.compact = false});
 
   final List<double> offsets;
   final ValueChanged<double> onSelected;
   final String? label;
+
+  /// Tighter chips for dense tickets (Manual); Grid keeps the default size.
+  final bool compact;
 
   /// Overrides the default "X pips" chip text -- e.g. for a risk:reward
   /// ratio row where the offset values aren't a pips distance at all.
@@ -40,6 +43,7 @@ class QuickOffsetChips extends StatelessWidget {
             children: [
               for (final offset in offsets) ...[
                 ActionChip(
+                  visualDensity: compact ? VisualDensity.compact : null,
                   label: Text(
                     chipLabelBuilder != null
                         ? chipLabelBuilder!(offset)
