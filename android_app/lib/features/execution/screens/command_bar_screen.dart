@@ -8,7 +8,6 @@ import '../../../core/models/symbol_info.dart';
 import '../../../core/models/trade_update.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/execution_preset_repository.dart';
-import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/settings/watchlist_repository.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
@@ -775,7 +774,12 @@ class _SpreadAndPnlLabel extends ConsumerWidget {
     final theme = Theme.of(context);
     final pnlColor = floatingPnl == null ? null : context.tokens.pnl(floatingPnl);
 
-    return Row(
+    // Scales down rather than overflowing: this shares one line with the
+    // symbol chip and the connection badge on a phone-width screen.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerRight,
+      child: Row(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
         Text(
@@ -790,6 +794,7 @@ class _SpreadAndPnlLabel extends ConsumerWidget {
           style: theme.textTheme.bodySmall?.copyWith(color: pnlColor, fontWeight: FontWeight.w600),
         ),
       ],
+      ),
     );
   }
 }

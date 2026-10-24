@@ -174,4 +174,18 @@ void main() {
     expect(find.byKey(const ValueKey('quick-pair-EURUSD')), findsOneWidget);
     expect(find.byKey(const ValueKey('quick-pair-XAUUSD')), findsOneWidget);
   });
+
+  testWidgets('Stop Loss and the submit button fit on a phone screen without scrolling', (tester) async {
+    tester.view.physicalSize = const Size(412, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(appWithFakeSocket());
+    await tester.pumpAndSettle();
+
+    final screen = tester.getRect(find.byType(Scaffold).first);
+    expect(screen.contains(tester.getCenter(find.text('Stop Loss'))), isTrue);
+    expect(screen.contains(tester.getCenter(find.byType(FilledButton).last)), isTrue);
+    expect(tester.takeException(), isNull);
+  });
 }

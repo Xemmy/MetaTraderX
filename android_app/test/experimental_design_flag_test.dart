@@ -18,7 +18,7 @@ void main() {
     test('copyWith toggles it without touching other flags', () {
       final off = const FeatureFlags().copyWith(useExperimentalDesign: false);
       expect(off.useExperimentalDesign, isFalse);
-      expect(on.showNews, const FeatureFlags().showNews);
+      expect(off.showNews, const FeatureFlags().showNews);
     });
 
     test('persists and reloads', () async {
