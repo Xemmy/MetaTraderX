@@ -171,12 +171,45 @@ void main() {
     expect(find.byKey(const ValueKey('symbol-picker-search')), findsOneWidget);
   });
 
-  testWidgets('quick-pair chips render from the watchlist', (tester) async {
+  testWidgets('there is one way to choose a symbol: the picker, favorites first', (tester) async {
     await tester.pumpWidget(appWithFakeSocket());
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('quick-pair-EURUSD')), findsOneWidget);
-    expect(find.byKey(const ValueKey('quick-pair-XAUUSD')), findsOneWidget);
+    // No second row of pair chips on the ticket itself.
+    expect(find.byKey(const ValueKey('quick-pair-EURUSD')), findsNothing);
+    expect(find.byKey(const ValueKey('favourite-EURUSD')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('symbol-field')));
+    await tester.pumpAndSettle();
+
+    // Favorites lead; the long list and its category chips stay hidden.
+    expect(find.byKey(const ValueKey('favourite-EURUSD')), findsOneWidget);
+    expect(find.byKey(const ValueKey('favourite-XAUUSD')), findsOneWidget);
+    expect(find.byKey(const ValueKey('symbol-category-fxMajors')), findsNothing);
+    expect(find.byKey(const ValueKey('symbol-browse-all')), findsOneWidget);
+  });
+
+  testWidgets('Style row states what the style does and opens an editor', (tester) async {
+    tester.view.physicalSize = const Size(412, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(appWithFakeSocket());
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('style-caption')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('style-intraday')));
+    await tester.pumpAndSettle();
+    expect(find.text('Day: risk 1% - TP = 2x your SL'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('style-edit')));
+    await tester.pumpAndSettle();
+    expect(find.text('Trade styles'), findsOneWidget);
+
+    // Editing Day on the sub-screen updates the ticket when it returns.
+    await tester.enterText(find.byKey(const ValueKey('style-ratio-intraday')), '3');
+    await tester.tap(find.byKey(const ValueKey('styles-save')));
+    await tester.pumpAndSettle();
+    expect(find.text('Day: risk 1% - TP = 3x your SL'), findsOneWidget);
   });
 
   testWidgets('Stop Loss and the submit button fit on a phone screen without scrolling', (tester) async {

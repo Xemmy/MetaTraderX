@@ -9,7 +9,6 @@ import '../../../core/models/symbol_info.dart';
 import '../../../core/models/trade_update.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/execution_preset_repository.dart';
-import '../../../core/settings/watchlist_repository.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
@@ -21,6 +20,7 @@ import '../../../widgets/symbol_selector_widget.dart';
 import '../../copy_trade/copy_trade_ui.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
+import 'trade_styles_screen.dart';
 
 /// Command Bar Execution screen: a compact, single-screen order ticket
 /// (symbol, trade style, named SL/TP presets, an explicit Buy/Sell selector,
@@ -177,8 +177,28 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
             presetId: _tpAuto ? null : _customStyleId,
             sizeMode: _sizeMode,
             sizeValue: double.tryParse(_sizeController.text.trim()) ?? 1.0,
+            styles: _styles,
           ),
         );
+  }
+
+  /// The trader's edited risk / ratio numbers (defaults until they edit).
+  StyleSettings get _styles => ref.read(executionSettingsProvider).prefs.styles;
+
+  /// The sub-screen where Scalp / Day / Swing numbers are edited.
+  void _openStyleEditor() {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const TradeStylesScreen()));
+  }
+
+  /// A style's numbers were edited on the sub-screen: apply them to the
+  /// ticket right away if that style is the one in use.
+  void _onStylesEdited() {
+    if (!_tpAuto) return;
+    setState(() {
+      if (_sizeMode == SizeMode.riskPercent) _sizeController.text = _formatSizeValue(_styles.riskFor(_strategy));
+    });
+    _deriveTp();
+    _persistPrefs();
   }
 
   /// A style chip: sets risk % and lets TP follow the stop. `null` is
@@ -191,7 +211,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
         _strategy = style;
         _tpAuto = true;
         _sizeMode = SizeMode.riskPercent;
-        _sizeController.text = _formatSizeValue(style.riskPercent);
+        _sizeController.text = _formatSizeValue(_styles.riskFor(style));
       }
     });
     _deriveTp();
@@ -203,7 +223,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
   void _deriveTp() {
     if (!_tpAuto) return;
     final sl = double.tryParse(_slPipsController.text.trim());
-    final text = sl == null || sl <= 0 ? '' : _formatPips(sl * _strategy.rewardRatio);
+    final text = sl == null || sl <= 0 ? '' : _formatPips(sl * _styles.ratioFor(_strategy));
     if (_tpPipsController.text != text) _tpPipsController.text = text;
   }
 
@@ -256,6 +276,13 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
       _applySettings(next);
     });
 
+    // The Trade styles sub-screen edited a style's numbers.
+    ref.listen(executionSettingsProvider.select((s) => s.prefs.styles.toJson().toString()), (previous, next) {
+      if (previous == null || previous == next) return;
+      _onStylesEdited();
+    });
+    final styles = ref.watch(executionSettingsProvider.select((s) => s.prefs.styles));
+
     // A bridge-level rejection (e.g. schema validation failing before the
     // EA ever sees the order) never produces a TRADE_UPDATE, since the EA
     // never received it -- it only ever shows up as lastOrderFeedback. It's
@@ -282,7 +309,6 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   _SymbolAndStatusRow(symbol: _symbol, onSymbolChanged: _onSymbolChanged),
-                  _QuickPairRow(symbol: _symbol, onChanged: _onSymbolChanged),
                   const SizedBox(height: 4),
                   _PriceRow(symbol: _symbol, onRetry: () => ref.read(dashboardProvider.notifier).watchSymbol(_symbol)),
                   const SizedBox(height: 6),
@@ -297,6 +323,33 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                   _LabeledRow(
                     label: 'Style:',
                     child: _StyleChipRow(selected: _tpAuto ? _strategy : null, onSelected: _onStyleSelected),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 48),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _tpAuto
+                                ? '${_strategy.label}: risk ${_formatSizeValue(styles.riskFor(_strategy))}% - TP = ${_formatPips(styles.ratioFor(_strategy))}x your SL'
+                                : 'Custom: you set the risk and the TP yourself',
+                            key: const ValueKey('style-caption'),
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
+                          ),
+                        ),
+                        TextButton.icon(
+                          key: const ValueKey('style-edit'),
+                          onPressed: _openStyleEditor,
+                          icon: const Icon(Icons.tune, size: 16),
+                          label: const Text('Edit'),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            minimumSize: const Size(0, 28),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 6),
                   _LabeledRow(
@@ -321,10 +374,11 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                   _LabeledRow(
                     label: 'TP:',
                     trailing: Text(
-                      _tpAuto ? '1:${_formatPips(_strategy.rewardRatio)}' : '',
+                      _tpAuto ? '1:${_formatPips(styles.ratioFor(_strategy))}' : '',
                       style: Theme.of(context).textTheme.labelSmall,
                     ),
                     child: _PipsAndPriceField(
+                      emptyHint: _tpAuto ? 'auto: SL x ${_formatPips(styles.ratioFor(_strategy))}' : null,
                       pipsController: _tpPipsController,
                       symbol: _symbol,
                       isStopLoss: false,
@@ -595,39 +649,6 @@ class _SymbolDropdown extends ConsumerWidget {
   }
 }
 
-/// One scrolling line of favourite pairs (the shared watchlist) for one-tap
-/// switching; the active symbol is always shown even if not a favourite.
-class _QuickPairRow extends ConsumerWidget {
-  const _QuickPairRow({required this.symbol, required this.onChanged});
-
-  final String symbol;
-  final ValueChanged<String> onChanged;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final favourites = ref.watch(watchlistProvider);
-    final pairs = [if (symbol.isNotEmpty && !favourites.contains(symbol)) symbol, ...favourites];
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (final pair in pairs) ...[
-            ChoiceChip(
-              key: ValueKey('quick-pair-$pair'),
-              label: Text(pair),
-              selected: pair == symbol,
-              visualDensity: VisualDensity.compact,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              onSelected: (_) => onChanged(pair),
-            ),
-            const SizedBox(width: 6),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
 /// Live / Reconnecting... / Offline dot -- the connection half of "freeze
 /// the Buy/Sell buttons and show a clean Offline or Reconnecting... badge
 /// instead of the live price" (see _PriceRow/_BuySellButtons, which each
@@ -810,7 +831,12 @@ class _PipsAndPriceField extends ConsumerStatefulWidget {
     required this.side,
     required this.onChanged,
     this.refreshToken = 0,
+    this.emptyHint,
   });
+
+  /// Hint shown while the box is empty but a price is available, e.g. why a
+  /// TP is blank ("auto: SL x 2").
+  final String? emptyHint;
 
   /// Changes whenever the trader taps Buy/Sell: re-seeds the price from the
   /// live quote even when the side itself did not change.
@@ -976,7 +1002,7 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
       inputFormatters: decimalInputFormatters,
       decoration: InputDecoration(
         isDense: true,
-        hintText: hasPrice ? 'price' : 'waiting for price',
+        hintText: hasPrice ? (widget.emptyHint ?? 'price') : 'waiting for price',
       ),
       onChanged: (_) => _onPriceChanged(''),
     );

@@ -56,8 +56,10 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    // Pick EURUSD from the quick pairs (the harness has no saved symbol).
-    await tester.tap(find.byKey(const ValueKey('quick-pair-EURUSD')));
+    // Pick EURUSD from the favorites in the picker (the harness has no saved symbol).
+    await tester.tap(find.byKey(const ValueKey('symbol-field')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('favourite-EURUSD')));
     await tester.pumpAndSettle();
     String sl() => tester.widget<TextField>(find.byType(TextField).at(0)).controller!.text;
     final slField = find.byType(TextField).at(0);

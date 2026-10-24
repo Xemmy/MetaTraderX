@@ -147,6 +147,68 @@ class PresetBook {
       };
 }
 
+/// The trader's own numbers for one [ExecutionStrategy] style.
+class StyleParams {
+  const StyleParams({required this.riskPercent, required this.rewardRatio});
+
+  final double riskPercent;
+  final double rewardRatio;
+
+  static const double minRisk = 0.1;
+  static const double maxRisk = 10;
+  static const double minRatio = 0.5;
+  static const double maxRatio = 10;
+
+  /// Whether both numbers sit inside the range the editor accepts.
+  bool get valid =>
+      riskPercent >= minRisk && riskPercent <= maxRisk && rewardRatio >= minRatio && rewardRatio <= maxRatio;
+
+  @override
+  bool operator ==(Object other) =>
+      other is StyleParams && other.riskPercent == riskPercent && other.rewardRatio == rewardRatio;
+
+  @override
+  int get hashCode => Object.hash(riskPercent, rewardRatio);
+}
+
+/// Editable risk % and reward:risk ratio per style. Anything the trader has
+/// not changed falls back to the [ExecutionStrategy] defaults.
+class StyleSettings {
+  const StyleSettings([this.overrides = const {}]);
+
+  final Map<ExecutionStrategy, StyleParams> overrides;
+
+  StyleParams of(ExecutionStrategy style) =>
+      overrides[style] ?? StyleParams(riskPercent: style.riskPercent, rewardRatio: style.rewardRatio);
+
+  double riskFor(ExecutionStrategy style) => of(style).riskPercent;
+  double ratioFor(ExecutionStrategy style) => of(style).rewardRatio;
+
+  bool get isDefault => overrides.isEmpty;
+
+  StyleSettings withStyle(ExecutionStrategy style, StyleParams params) => StyleSettings({...overrides, style: params});
+
+  factory StyleSettings.fromJson(Object? json) {
+    if (json is! Map) return const StyleSettings();
+    final result = <ExecutionStrategy, StyleParams>{};
+    for (final style in ExecutionStrategy.values) {
+      final raw = json[style.name];
+      if (raw is! Map) continue;
+      final risk = raw['risk'];
+      final ratio = raw['ratio'];
+      if (risk is! num || ratio is! num) continue;
+      final params = StyleParams(riskPercent: risk.toDouble(), rewardRatio: ratio.toDouble());
+      // A hand-edited or corrupt value never reaches the ticket.
+      if (params.valid) result[style] = params;
+    }
+    return StyleSettings(result);
+  }
+
+  Map<String, dynamic> toJson() => {
+        for (final e in overrides.entries) e.key.name: {'risk': e.value.riskPercent, 'ratio': e.value.rewardRatio},
+      };
+}
+
 /// The trader's last-used ticket settings, restored on launch. Sticky and
 /// global rather than per-symbol: the previous per-symbol auto-save wrote on
 /// every keystroke and raced its own async load, which is how a half-typed
@@ -157,7 +219,11 @@ class ExecutionPrefs {
     this.presetId,
     this.sizeMode = SizeMode.riskPercent,
     this.sizeValue = 1.0,
+    this.styles = const StyleSettings(),
   });
+
+  /// The trader's edited risk / reward numbers for each style.
+  final StyleSettings styles;
 
   final ExecutionStrategy strategy;
 
@@ -175,6 +241,7 @@ class ExecutionPrefs {
       presetId: json['presetId'] as String?,
       sizeMode: SizeMode.fromName(json['sizeMode'] as String?),
       sizeValue: (json['sizeValue'] as num?)?.toDouble() ?? 1.0,
+      styles: StyleSettings.fromJson(json['styles']),
     );
   }
 
@@ -183,6 +250,7 @@ class ExecutionPrefs {
         if (presetId != null) 'presetId': presetId,
         'sizeMode': sizeMode.name,
         'sizeValue': sizeValue,
+        if (!styles.isDefault) 'styles': styles.toJson(),
       };
 
   ExecutionPrefs copyWith({
@@ -191,12 +259,14 @@ class ExecutionPrefs {
     bool clearPresetId = false,
     SizeMode? sizeMode,
     double? sizeValue,
+    StyleSettings? styles,
   }) {
     return ExecutionPrefs(
       strategy: strategy ?? this.strategy,
       presetId: clearPresetId ? null : (presetId ?? this.presetId),
       sizeMode: sizeMode ?? this.sizeMode,
       sizeValue: sizeValue ?? this.sizeValue,
+      styles: styles ?? this.styles,
     );
   }
 }

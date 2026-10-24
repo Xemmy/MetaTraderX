@@ -75,6 +75,8 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('symbol-selector-field')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('symbol-browse-all')));
+    await tester.pumpAndSettle();
 
     for (final label in ['All', 'FX Majors', 'FX Minors', 'Metals & Energy', 'Indices']) {
       expect(find.text(label), findsOneWidget, reason: '$label should render in the picker');
@@ -113,7 +115,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('symbol-selector-field')));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('symbol-option-XAUUSDm')));
+    // The default XAUUSD favorite resolves to this broker's spelling.
+    await tester.tap(find.byKey(const ValueKey('favourite-XAUUSDm')));
     await tester.pumpAndSettle();
 
     // The broker's own spelling goes back, never the canonical id -- it is
@@ -128,6 +131,8 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const ValueKey('symbol-selector-field')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('symbol-browse-all')));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const ValueKey('symbol-option-EURUSDm')));
@@ -148,7 +153,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('symbol-selector-field')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('symbol-option-XAUUSDm')));
+    await tester.tap(find.byKey(const ValueKey('favourite-XAUUSDm')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
@@ -174,8 +179,10 @@ void main() {
     await tester.pumpWidget(host(selected: const [], onChanged: (_) {}, multiSelect: true));
     await tester.pumpAndSettle();
 
-    // The chips live in the picker now, so open it before filtering.
+    // The chips live in the picker's Browse all view.
     await tester.tap(find.byKey(const ValueKey('symbol-selector-field')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('symbol-browse-all')));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const ValueKey('symbol-category-metalsEnergy')).first);
@@ -184,6 +191,38 @@ void main() {
     expect(find.byKey(const ValueKey('symbol-option-XAUUSDm')), findsOneWidget);
     expect(find.byKey(const ValueKey('symbol-option-EURUSDm')), findsNothing);
     expect(find.byKey(const ValueKey('symbol-option-US30.cash')), findsNothing);
+  });
+
+  testWidgets('shows favorites first and keeps the long list hidden', (tester) async {
+    await tester.pumpWidget(host(selected: const [], onChanged: (_) {}));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('symbol-selector-field')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('favourite-EURUSDm')), findsOneWidget);
+    // Favorites this broker does not carry (GBPUSD, BTCUSD...) are not offered.
+    expect(find.byKey(const ValueKey('favourite-GBPUSD')), findsNothing);
+    expect(find.byKey(const ValueKey('symbol-option-EURGBPm')), findsNothing);
+    expect(find.byKey(const ValueKey('symbol-category-fxMajors')), findsNothing);
+  });
+
+  testWidgets('the star adds a searched symbol to the shared favorites', (tester) async {
+    await tester.pumpWidget(host(selected: const [], onChanged: (_) {}));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('symbol-selector-field')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('favourite-US30.cash')), findsNothing);
+
+    await tester.enterText(find.byKey(const ValueKey('symbol-picker-search')), 'us30');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('symbol-star-US30.cash')));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.star), findsOneWidget);
+
+    // Clear the search: it is now one tap away, spelled the way this broker does.
+    await tester.enterText(find.byKey(const ValueKey('symbol-picker-search')), '');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('favourite-US30.cash')), findsOneWidget);
   });
 
   testWidgets('an unsynced catalog explains itself instead of showing an empty list', (tester) async {

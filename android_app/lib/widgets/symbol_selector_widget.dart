@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/models/broker_symbol.dart';
 import '../core/models/symbol_category.dart';
+import '../core/settings/watchlist_repository.dart';
 import '../features/dashboard/providers/dashboard_providers.dart';
 
 /// Dynamic Symbol Synchronization: replaces the free-text "Symbol" fields
@@ -222,6 +223,62 @@ class _CategoryChipRow extends StatelessWidget {
   }
 }
 
+/// The shared favorites, one tap each. Names resolve to this account's broker
+/// spelling; once the catalog has synced, favorites this broker doesn't carry
+/// are left out rather than offered and then rejected by the EA.
+class _FavouritesRow extends StatelessWidget {
+  const _FavouritesRow({
+    required this.catalog,
+    required this.favourites,
+    required this.selected,
+    required this.onPick,
+  });
+
+  final SymbolCatalog catalog;
+  final List<String> favourites;
+  final List<String> selected;
+  final ValueChanged<String> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final brokers = <String, String>{}; // broker spelling -> favourite name
+    for (final f in favourites) {
+      final resolved = catalog.resolve(f)?.broker;
+      if (resolved != null) {
+        brokers.putIfAbsent(resolved, () => f);
+      } else if (!catalog.synced) {
+        brokers.putIfAbsent(f, () => f);
+      }
+    }
+    final theme = Theme.of(context);
+    if (brokers.isEmpty) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          'No favorites yet - search and tap the star to add one.',
+          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+        ),
+      );
+    }
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          for (final broker in brokers.keys)
+            ChoiceChip(
+              key: ValueKey('favourite-$broker'),
+              label: Text(broker),
+              selected: selected.contains(broker),
+              onSelected: (_) => onPick(broker),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Single-select's rendering of the chosen symbol -- plain text with a
 /// leading status icon carrying the same meaning as [_SelectedSymbolChip]'s
 /// avatar (green check = the terminal confirmed it, amber/hourglass = it
@@ -315,6 +372,7 @@ class _SymbolPickerSheet extends ConsumerStatefulWidget {
 class _SymbolPickerSheetState extends ConsumerState<_SymbolPickerSheet> {
   late List<String> _selected;
   late SymbolCategory _category;
+  bool _browseAll = false;
   final _searchController = TextEditingController();
 
   @override
@@ -336,7 +394,11 @@ class _SymbolPickerSheetState extends ConsumerState<_SymbolPickerSheet> {
     final catalog = ref.watch(dashboardProvider.select((s) => s.symbolCatalog));
     final theme = Theme.of(context);
     final query = _searchController.text.trim();
-    final visible = catalog.symbols.where((s) => _category.contains(s) && s.matches(query)).toList();
+    // The long list stays out of the way until the trader searches or asks
+    // for it: favorites are what almost every pick is.
+    final showList = query.isNotEmpty || _browseAll;
+    final visible = showList ? catalog.symbols.where((s) => _category.contains(s) && s.matches(query)).toList() : <BrokerSymbol>[];
+    final favourites = ref.watch(watchlistProvider);
 
     return Padding(
       // Lifts the sheet clear of the keyboard the search field summons.
@@ -396,15 +458,26 @@ class _SymbolPickerSheetState extends ConsumerState<_SymbolPickerSheet> {
               ),
             ),
             const SizedBox(height: 12),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: _CategoryChipRow(
-                active: _category,
-                onSelected: (category) => setState(() => _category = category),
+            if (!showList || query.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: _FavouritesRow(
+                  catalog: catalog,
+                  favourites: favourites,
+                  selected: _selected,
+                  onPick: _toggle,
+                ),
               ),
-            ),
+            if (_browseAll)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: _CategoryChipRow(
+                  active: _category,
+                  onSelected: (category) => setState(() => _category = category),
+                ),
+              ),
             const SizedBox(height: 8),
-            if (_selected.isNotEmpty)
+            if (_selected.isNotEmpty && widget.multiSelect)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                 child: SizedBox(
@@ -425,7 +498,24 @@ class _SymbolPickerSheetState extends ConsumerState<_SymbolPickerSheet> {
                 ),
               ),
             const Divider(height: 1),
-            Flexible(child: _buildList(context, catalog, visible, query)),
+            if (showList)
+              Flexible(child: _buildList(context, catalog, visible, query, favourites))
+            else ...[
+              if (!catalog.synced)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    'MT5 has not reported its Market Watch yet. Check the EA is attached and connected, then refresh.',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+                  ),
+                ),
+              TextButton(
+                key: const ValueKey('symbol-browse-all'),
+                onPressed: () => setState(() => _browseAll = true),
+                child: const Text('Browse all symbols'),
+              ),
+            ],
             const Divider(height: 1),
             Padding(
               padding: const EdgeInsets.all(12),
@@ -436,11 +526,12 @@ class _SymbolPickerSheetState extends ConsumerState<_SymbolPickerSheet> {
                     child: const Text('Cancel'),
                   ),
                   const Spacer(),
-                  FilledButton(
-                    key: const ValueKey('symbol-picker-done'),
-                    onPressed: () => Navigator.of(context).pop(_selected),
-                    child: Text(widget.multiSelect ? 'Done (${_selected.length})' : 'Done'),
-                  ),
+                  if (widget.multiSelect)
+                    FilledButton(
+                      key: const ValueKey('symbol-picker-done'),
+                      onPressed: () => Navigator.of(context).pop(_selected),
+                      child: Text('Done (${_selected.length})'),
+                    ),
                 ],
               ),
             ),
@@ -450,7 +541,13 @@ class _SymbolPickerSheetState extends ConsumerState<_SymbolPickerSheet> {
     );
   }
 
-  Widget _buildList(BuildContext context, SymbolCatalog catalog, List<BrokerSymbol> visible, String query) {
+  Widget _buildList(
+    BuildContext context,
+    SymbolCatalog catalog,
+    List<BrokerSymbol> visible,
+    String query,
+    List<String> favourites,
+  ) {
     final theme = Theme.of(context);
 
     if (visible.isEmpty) {
@@ -481,13 +578,19 @@ class _SymbolPickerSheetState extends ConsumerState<_SymbolPickerSheet> {
 
         final symbol = visible[index];
         final isSelected = _selected.contains(symbol.broker);
+        final isFavourite = _isFavourite(favourites, symbol);
         return CheckboxListTile(
           key: ValueKey('symbol-option-${symbol.broker}'),
           value: isSelected,
           controlAffinity: ListTileControlAffinity.trailing,
-          // Every symbol in this list came from the terminal itself, so the
-          // green tick is a statement of fact, not a guess.
-          secondary: Icon(Icons.check_circle, size: 20, color: theme.colorScheme.primary),
+          // The star adds/removes this instrument from the one favorites
+          // list shared by every strategy.
+          secondary: IconButton(
+            key: ValueKey('symbol-star-${symbol.broker}'),
+            tooltip: isFavourite ? 'Remove from favorites' : 'Add to favorites',
+            icon: Icon(isFavourite ? Icons.star : Icons.star_border, color: isFavourite ? theme.colorScheme.primary : null),
+            onPressed: () => _toggleFavourite(symbol),
+          ),
           title: Text(symbol.broker),
           subtitle: symbol.canonical == symbol.broker ? null : Text(symbol.canonical),
           onChanged: (_) => _toggle(symbol.broker),
@@ -518,6 +621,23 @@ class _SymbolPickerSheetState extends ConsumerState<_SymbolPickerSheet> {
       subtitle: const Text('Not confirmed on this broker -- the EA may reject it'),
       onTap: () => _toggle(typed),
     );
+  }
+
+  bool _isFavourite(List<String> favourites, BrokerSymbol symbol) =>
+      favourites.any((f) => f == symbol.broker || f.toUpperCase() == symbol.canonical.toUpperCase());
+
+  /// Favorites hold the standard (canonical) name, so they carry over to
+  /// another broker's spelling of the same instrument.
+  void _toggleFavourite(BrokerSymbol symbol) {
+    final notifier = ref.read(watchlistProvider.notifier);
+    final current = ref.read(watchlistProvider);
+    if (_isFavourite(current, symbol)) {
+      for (final f in current.where((f) => f == symbol.broker || f.toUpperCase() == symbol.canonical.toUpperCase())) {
+        notifier.remove(f);
+      }
+    } else {
+      notifier.add(symbol.canonical);
+    }
   }
 
   void _toggle(String symbol) {
