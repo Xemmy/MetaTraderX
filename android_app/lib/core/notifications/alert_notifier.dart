@@ -4,12 +4,9 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../background/background_keepalive_service.dart';
+import '../models/alert_fired.dart';
 import '../models/alert_rule.dart';
-import '../models/basket_status.dart';
-import '../models/market_regime.dart';
-import '../models/tick.dart';
 import '../settings/alert_rules_repository.dart';
-import '../utils/alert_evaluator.dart';
 
 /// Posts a local (on-device) notification when an [AlertRule] fires.
 ///
@@ -53,14 +50,17 @@ class AlertNotificationService {
 
 final alertNotificationServiceProvider = Provider<AlertNotificationService>((ref) => AlertNotificationService());
 
-/// Wires alert_evaluator.dart's pure functions into the TICK/MARKET_REGIME/
-/// BASKET_STATUS broadcasts DashboardNotifier._handleMessage already
-/// receives -- no new stream, no polling. One instance is shared across
-/// every account this app is connected to; each hook is called once per
-/// broadcast regardless of which account it came from, same as the rest of
-/// DashboardNotifier's per-message handling.
-class AlertEvaluationController {
-  AlertEvaluationController({
+/// The app's half of bridge-side alerts. Rules are evaluated on vps_bridge
+/// (alerts/alertRuleStore.ts) against every TICK/MARKET_REGIME/BASKET_STATUS
+/// it relays, whether or not this app is connected -- so an alert still
+/// fires (via the bridge's Telegram/Discord channel) after the app has
+/// disconnected to save battery. This controller only:
+///  - builds the SYNC_ALERT_RULES snapshot DashboardNotifier sends on every
+///    connect and every rule change ([syncPayload]),
+///  - applies a live ALERT_FIRED (rule state + local notification), and
+///  - applies ALERT_RULES_STATE, the bridge's catch-up after a sync.
+class AlertSyncController {
+  AlertSyncController({
     required AlertRulesNotifier rulesNotifier,
     required AlertNotificationService notificationService,
     required bool Function() alertsEnabled,
@@ -72,78 +72,35 @@ class AlertEvaluationController {
   final AlertNotificationService _notificationService;
   final bool Function() _alertsEnabled;
 
-  void onTick(TickPayload tick) {
+  /// The rule list to send. Empty while the Alerts feature is switched off,
+  /// which clears the bridge's copy too -- otherwise a hidden feature would
+  /// keep paging the trader on Telegram.
+  List<Map<String, dynamic>> syncPayload() {
+    if (!_alertsEnabled()) return const [];
+    return [
+      for (final rule in _rulesNotifier.rules)
+        if (rule.isWireValid) rule.toWireJson(),
+    ];
+  }
+
+  /// Symbols the EA must stream TICKs/regime readings for, or the bridge
+  /// has nothing to evaluate these rules against. Folded into
+  /// DashboardNotifier's SUBSCRIBE_SYMBOLS list.
+  List<String> watchedSymbols() {
+    if (!_alertsEnabled()) return const [];
+    return [
+      for (final rule in _rulesNotifier.rules)
+        if (rule.enabled && rule.kind != AlertRuleKind.pnlThreshold) rule.symbol,
+    ];
+  }
+
+  void onAlertFired(AlertFired fired) {
+    _rulesNotifier.applyBridgeFire(fired.ruleId, firedAt: fired.firedAt, disabled: fired.disabled);
     if (!_alertsEnabled()) return;
-    final price = (tick.bid + tick.ask) / 2;
-    final now = DateTime.now();
-    for (final rule in _rulesFor(tick.symbol, AlertRuleKind.priceCross)) {
-      _apply(rule, evaluatePriceCross(rule: rule, currentPrice: price, now: now),
-          message: '${rule.symbol} crossed ${rule.direction == AlertDirection.up ? "above" : "below"} ${rule.threshold}.');
-    }
-    for (final rule in _rulesFor(tick.symbol, AlertRuleKind.percentMove)) {
-      _apply(rule, evaluatePercentMove(rule: rule, currentPrice: price, now: now),
-          message: '${rule.symbol} moved ${rule.threshold}% ${rule.direction.label.toLowerCase()} from where the rule was set.');
-    }
+    final rule = _rulesNotifier.rules.where((r) => r.id == fired.ruleId).firstOrNull;
+    if (rule == null) return;
+    unawaited(_notificationService.notifyRuleFired(rule, fired.message));
   }
 
-  void onMarketRegime(MarketRegimeStatus regime) {
-    if (!_alertsEnabled()) return;
-    final now = DateTime.now();
-    for (final rule in _rulesFor(regime.symbol, AlertRuleKind.trendFlip)) {
-      _apply(rule, evaluateTrendFlip(rule: rule, currentDirection: regime.direction, now: now),
-          message: '${rule.symbol} flipped ${rule.direction.label.toLowerCase()}.');
-    }
-  }
-
-  /// [positions] is one account's full BASKET_STATUS.positions -- managed and
-  /// unmanaged, both sides. A pnlThreshold rule watches the SYMBOL's whole
-  /// net P&L (swap + commission included), not a single side, unlike the
-  /// Phase 2 panel which deliberately keeps BUY/SELL and managed/unmanaged
-  /// apart for display -- an alert threshold is a simpler "is this pair
-  /// costing/making me X" trip-wire, not a per-leg breakdown.
-  void onPositionsUpdated(List<BasketPosition> positions) {
-    if (!_alertsEnabled()) return;
-    final now = DateTime.now();
-    // Keyed upper-case, and looked up the same way below, so this path
-    // matches symbols exactly as case-insensitively as _rulesFor does for
-    // price and trend rules. Keying on the raw spelling made a pnlThreshold
-    // rule silently never fire on a case mismatch that a priceCross rule on
-    // the same symbol would have survived.
-    final netPnlBySymbol = <String, double>{};
-    for (final position in positions) {
-      final net = position.floatingPnl + position.swap + position.commission;
-      netPnlBySymbol.update(position.symbol.toUpperCase(), (v) => v + net, ifAbsent: () => net);
-    }
-    for (final rule in _rulesFor(null, AlertRuleKind.pnlThreshold)) {
-      final pnl = netPnlBySymbol[rule.symbol.toUpperCase()];
-      if (pnl == null) continue;
-      _apply(rule, evaluatePnlThreshold(rule: rule, currentPnl: pnl, now: now),
-          message: '${rule.symbol} net P&L reached ${pnl.toStringAsFixed(2)}.');
-    }
-  }
-
-  Iterable<AlertRule> _rulesFor(String? symbol, AlertRuleKind kind) {
-    return _rulesNotifier.rules.where((r) {
-      if (!r.enabled || r.kind != kind) return false;
-      if (symbol == null) return true;
-      return r.symbol.toUpperCase() == symbol.toUpperCase();
-    });
-  }
-
-  void _apply(AlertRule rule, AlertEvaluationOutcome outcome, {required String message}) {
-    // Nothing changed since the last evaluation -- skip the write so an
-    // unchanging reading (price parked well away from every threshold)
-    // doesn't churn AlertRulesRepository's SharedPreferences write on every
-    // tick.
-    if (outcome.conditionMet == rule.conditionMet && !outcome.fired) return;
-    _rulesNotifier.applyEvaluation(
-      rule.id,
-      conditionMet: outcome.conditionMet,
-      firedAt: outcome.fired ? DateTime.now() : rule.lastFiredAt,
-      disable: outcome.fired && rule.oneShot,
-    );
-    if (outcome.fired) {
-      unawaited(_notificationService.notifyRuleFired(rule, message));
-    }
-  }
+  void onRulesState(List<AlertRuleBridgeState> bridgeRules) => _rulesNotifier.applyBridgeState(bridgeRules);
 }

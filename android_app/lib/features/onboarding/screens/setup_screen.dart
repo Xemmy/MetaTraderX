@@ -179,7 +179,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
                     'Shows a notification while active (Android requires it). Then '
-                    'disconnects to save battery, alerts included, until you reopen the app.',
+                    'disconnects to save battery until you reopen the app.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),

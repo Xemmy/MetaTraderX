@@ -1,9 +1,10 @@
 /// A trader-defined price or trend alert (Phase 4 Price and Trend Alerts).
 ///
-/// Evaluated entirely on this device by alert_evaluator.dart, off the same
-/// TICK/MARKET_REGIME stream DashboardNotifier already receives -- no new
-/// wire message, no polling. See alert_evaluator.dart's header comment for
-/// why evaluation is edge-triggered rather than level-triggered.
+/// Stored on this device, but evaluated on vps_bridge
+/// (alerts/alertEvaluator.ts), which sees every TICK/MARKET_REGIME/
+/// BASKET_STATUS around the clock -- so a rule still fires while the app is
+/// closed. The app sends the full list as SYNC_ALERT_RULES ([toWireJson])
+/// and applies ALERT_FIRED/ALERT_RULES_STATE back (alert_notifier.dart).
 library;
 
 /// What condition a rule watches.
@@ -89,16 +90,16 @@ class AlertRule {
 
   /// True: the rule disables itself after firing once, like
   /// BasketTargetManager's one-shot arming. False: it re-arms once the
-  /// condition clears (see alert_evaluator.dart) and [cooldown] elapses.
+  /// condition clears (see vps_bridge alerts/alertEvaluator.ts) and [cooldown] elapses.
   final bool oneShot;
 
   /// Backstop against firing storms even when the edge-trigger alone would
   /// allow it -- e.g. a price oscillating right at the threshold.
   final Duration cooldown;
 
-  /// Edge-trigger state: whether the condition was true on the last
-  /// evaluation. Persisted (not just in-memory) so an app restart doesn't
-  /// forget a rule was already armed and re-fire on the very next tick.
+  /// Edge-trigger state from when this device evaluated rules itself. Kept
+  /// so stored rules keep parsing; the bridge now owns this state and the
+  /// app no longer reads it.
   final bool conditionMet;
 
   final DateTime createdAt;
@@ -122,6 +123,29 @@ class AlertRule {
       lastFiredAt: lastFiredMs == null ? null : DateTime.fromMillisecondsSinceEpoch(lastFiredMs),
     );
   }
+
+  /// Whether [toWireJson] would pass the bridge's SYNC_ALERT_RULES schema.
+  /// One bad rule fails the whole snapshot there, so the sync skips a rule
+  /// that can't pass rather than let it silence every other one.
+  bool get isWireValid =>
+      id.isNotEmpty && id.length <= 64 && symbol.isNotEmpty && symbol.length <= 16 && threshold.isFinite;
+
+  /// This rule's definition as SYNC_ALERT_RULES sends it -- no
+  /// [conditionMet] (the bridge owns it). [lastFiredAt] goes along as the
+  /// app's acknowledgement of the last fire it has seen, which is what lets
+  /// the bridge tell a re-enable of a fired one-shot rule from a stale copy.
+  Map<String, dynamic> toWireJson() => {
+        'id': id,
+        'symbol': symbol,
+        'kind': kind.name,
+        'direction': direction.name,
+        'threshold': threshold,
+        if (anchorPrice != null && anchorPrice! > 0) 'anchorPrice': anchorPrice,
+        'enabled': enabled,
+        'oneShot': oneShot,
+        'cooldownSeconds': cooldown.inSeconds.clamp(0, 604800),
+        if (lastFiredAt != null) 'lastFiredAt': lastFiredAt!.millisecondsSinceEpoch,
+      };
 
   Map<String, dynamic> toJson() => {
         'id': id,

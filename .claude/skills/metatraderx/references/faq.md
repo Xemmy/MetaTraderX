@@ -34,7 +34,7 @@ The HMAC secret is a shared key that signs every message (integrity, freshness, 
 
 **Telegram signal copying?** Only the parser exists (`vps_bridge/src/signals/`), and it is unwired by design. See `docs/TELEGRAM_SIGNALS_PLAN.md`.
 
-**Notifications while the phone is off?** Only from the bridge, for EMERGENCY_HALT and terminal disconnect via Telegram or Discord. App alert rules evaluate only while the app runs or keeps itself alive.
+**Notifications while the phone is off?** Only from the bridge, via Telegram or Discord (`TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` or `DISCORD_WEBHOOK_URL`): EMERGENCY_HALT, terminal disconnect, and the trader's own price/trend/P&L alert rules. Those rules are synced from the app (`SYNC_ALERT_RULES`) and evaluated on the bridge (`vps_bridge/src/alerts/`), so they fire with the app closed; without a channel configured, they only reach the app (`ALERT_FIRED`) while it's connected.
 
 ## Things that are deliberately absent
 

@@ -53,6 +53,7 @@ import { qAssistantSchema } from "./qAssistant.schema";
 import { getNewsSchema } from "./getNews.schema";
 import { getTradeHistorySchema } from "./getTradeHistory.schema";
 import { pingSchema } from "./ping.schema";
+import { syncAlertRulesSchema } from "./syncAlertRules.schema";
 import type { MessageType } from "./types";
 
 // strictRequired disabled: it flags modifySlTpSchema's `not: { required:
@@ -120,6 +121,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   RESTART_TERMINAL: ajv.compile(restartTerminalSchema),
   LIST_MANAGED_TERMINALS: ajv.compile(listManagedTerminalsSchema),
   PING: ajv.compile(pingSchema),
+  SYNC_ALERT_RULES: ajv.compile(syncAlertRulesSchema),
 };
 
 /**

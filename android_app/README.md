@@ -424,32 +424,30 @@ price at rule-creation time, a MARKET_REGIME trend flip (see
 P&L (Phase 2's per-pair panel) crossing a threshold. Quick-add entry points
 sit on each Market Watch row and on a position's per-pair average card.
 
-Evaluated entirely on this device (`core/utils/alert_evaluator.dart`, pure
-functions, unit-tested in `test/alert_evaluator_test.dart`), off the same
-TICK/MARKET_REGIME/BASKET_STATUS broadcasts `DashboardNotifier._handleMessage`
-already receives -- no new bridge message, no polling. Edge-triggered, not
-level-triggered: a rule fires on the false-to-true transition of its
-condition, persisted per-rule (`AlertRule.conditionMet`) so a price resting
-on a level doesn't refire every tick, and a cooldown backstops a level being
-crossed repeatedly right at the threshold. A one-shot rule disarms itself
-after firing once; a repeating rule re-arms once the condition clears.
+Evaluated on the bridge, not on this device (`vps_bridge/src/alerts/`). The app
+sends its full rule list as `SYNC_ALERT_RULES` on every connect and every rule
+change (`AlertSyncController` in `core/notifications/alert_notifier.dart`,
+driven from `dashboard_providers.dart`), and the bridge checks it against every
+TICK/MARKET_REGIME/BASKET_STATUS the EA sends -- so rules keep working after the
+app disconnects to save battery. Edge-triggered, not level-triggered: a rule
+fires on the false-to-true transition of its condition (edge state kept and
+persisted by the bridge), and a cooldown backstops a level being crossed
+repeatedly right at the threshold. A one-shot rule disarms itself after firing
+once; a repeating rule re-arms once the condition clears. Enabled rules' symbols
+are folded into the SUBSCRIBE_SYMBOLS watch list so the EA streams them.
 
-Notifications post via `flutter_local_notifications`
-(`core/notifications/alert_notifier.dart`), a separate dependency from
-`flutter_foreground_task` above -- that one owns exactly one persistent
-keep-alive notification, this one posts a dismissible notification per
-firing rule. Both share the same Android 13+ POST_NOTIFICATIONS permission
-request (`BackgroundKeepAliveService.ensureNotificationPermission`) rather
-than prompting twice.
-
-**The honest limitation, stated at rule-creation time, not just here:**
-evaluation only runs while the app is in the foreground or inside the
-background keep-alive window above (10 minutes by default; the socket is
-closed after that) -- an overnight level can be crossed and missed entirely. There is no bridge-side alert
-evaluation in this version; the EA-side groundwork (`direction` on
-`MARKET_REGIME`, per-symbol regime coverage over the SUBSCRIBE_SYMBOLS
-watchlist) is in place for that upgrade path if app-only evaluation proves
-too lossy in practice.
+A fire reaches the trader two ways: `ALERT_FIRED` to the connected app, which
+posts a local notification via `flutter_local_notifications` (separate from
+`flutter_foreground_task`'s one persistent keep-alive notification; both share
+the same Android 13+ POST_NOTIFICATIONS request), and a Telegram/Discord message
+from the bridge's critical-event notifier when one is configured
+(`TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID`, see vps_bridge/README.md). **With the
+app closed, only the second one exists** -- no channel configured means a fire
+is recorded but reaches nobody. After a sync the bridge answers with
+`ALERT_RULES_STATE`, which updates rules that fired while the app was closed
+(last fire time, a one-shot now disabled) without a notification per missed
+fire. Only an unrestricted device can sync rules; switching the Alerts card off
+syncs an empty list, clearing the bridge's copy.
 
 ## Live prices (which symbols actually stream)
 

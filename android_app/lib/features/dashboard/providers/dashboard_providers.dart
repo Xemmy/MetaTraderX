@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/models/alert_rule.dart';
 import '../../../core/network/websocket_service.dart';
 import '../../../core/notifications/alert_notifier.dart';
 import '../../../core/settings/alert_rules_repository.dart';
@@ -29,12 +30,17 @@ final webSocketServiceProvider = Provider<WebSocketService>((ref) {
 
 final dashboardProvider = StateNotifierProvider<DashboardNotifier, DashboardState>((ref) {
   final service = ref.watch(webSocketServiceProvider);
-  final alertEvaluation = AlertEvaluationController(
+  final alertSync = AlertSyncController(
     rulesNotifier: ref.watch(alertRulesProvider.notifier),
     notificationService: ref.watch(alertNotificationServiceProvider),
     alertsEnabled: () => ref.read(featureFlagsProvider).showAlerts,
   );
-  final notifier = DashboardNotifier(service, alertEvaluation: alertEvaluation);
+  final notifier = DashboardNotifier(service, alertSync: alertSync);
+  // The bridge evaluates alert rules, so every change goes straight to it --
+  // including the async load from storage, and the Alerts feature switching
+  // off (which clears the bridge's copy).
+  ref.listen<List<AlertRule>>(alertRulesProvider, (_, __) => notifier.onAlertRulesChanged());
+  ref.listen<bool>(featureFlagsProvider.select((f) => f.showAlerts), (_, __) => notifier.onAlertRulesChanged());
   // fireImmediately covers a default that loaded before this notifier existed;
   // later changes (the star in the account list, or the async load) re-apply.
   ref.listen<String?>(

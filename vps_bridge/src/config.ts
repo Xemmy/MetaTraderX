@@ -99,7 +99,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.25.0";
+export const BRIDGE_VERSION = "1.26.0";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
@@ -351,6 +351,12 @@ export const config = {
     // Per-connection cap on ADD_ACCOUNT + RESTART_TERMINAL together; each
     // one spawns or kills a whole terminal.
     maxRequestsPerMinutePerConnection: envNumber("TERMINAL_MAX_REQUESTS_PER_MINUTE", 6),
+  },
+  alertRules: {
+    // Bridge-side alert rules (alerts/alertRuleStore.ts): the trader's
+    // price/trend/P&L rules plus their edge-trigger state, so a restart
+    // neither forgets them nor re-fires one already met.
+    path: path.resolve(process.env.ALERT_RULES_PATH ?? "./data/alert-rules.json"),
   },
   tradeJournal: {
     // Deliberate, narrowly-scoped exception to this bridge otherwise being

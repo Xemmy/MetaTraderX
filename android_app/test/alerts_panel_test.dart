@@ -11,7 +11,7 @@ void main() {
 
   Widget pumpable(Widget child) => ProviderScope(child: MaterialApp(home: Scaffold(body: child)));
 
-  testWidgets('the rule-creation sheet states the app-must-be-running caveat', (tester) async {
+  testWidgets('the rule-creation sheet states the closed-app delivery caveat', (tester) async {
     await tester.pumpWidget(pumpable(const AlertsPanel()));
     await tester.pumpAndSettle();
 
@@ -20,7 +20,7 @@ void main() {
 
     expect(find.text('New alert'), findsOneWidget);
     expect(
-      find.textContaining('only fires while the app is running'),
+      find.textContaining('only told if Telegram or Discord is set up'),
       findsOneWidget,
     );
   });

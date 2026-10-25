@@ -246,19 +246,46 @@ any registered terminal that isn't already running.
 
 ## Critical-Event Notifier
 
-`android_app`'s own alert rules (price/trend/P&L) only evaluate while the app is running or inside
-its background keep-alive window — an overnight event can be missed entirely.
-`notifications/criticalEventNotifier.ts` is a cheap, narrow, bridge-side partial mitigation: it pages
-the trader directly (Telegram and/or Discord) on the two events worth knowing about even with the
-phone off — `EMERGENCY_HALT` (the kill-switch actually tripping) and an MT5 terminal disconnecting.
+Telegram setup, once: in Telegram open **@BotFather**, send `/newbot` and copy the token; open your new
+bot and press **Start**; then open `https://api.telegram.org/bot<TOKEN>/getUpdates` in a browser and
+copy `"chat":{"id":...}`. Put both in the bridge's `.env` as `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`
+and restart the bridge.
+
+`notifications/criticalEventNotifier.ts` pages the trader directly (Telegram and/or Discord) on the
+events worth knowing about even with the phone off — `EMERGENCY_HALT` (the kill-switch actually tripping), an MT5 terminal disconnecting, and
+the trader's own alert rules firing (see Bridge-side alerts).
 Deliberately **not** wired to every risk-guard rejection, which happens routinely during normal
 trading and would just be noise.
 
 Off by default — set `TELEGRAM_BOT_TOKEN`+`TELEGRAM_CHAT_ID` and/or `DISCORD_WEBHOOK_URL` to enable
-either or both channels. Each `(accountId, event kind)` pair is suppressed for
+either or both channels. Each `(accountId, event kind)` pair (each rule, for alert rules) is suppressed for
 `CRITICAL_EVENT_DEDUPE_WINDOW_MS` (default 60s) after firing, so a flapping connection can't spam the
 channel. A send failure is logged and swallowed — a notification channel being unreachable never
 affects trading logic.
+
+## Bridge-side alerts
+
+The app's price/trend/P&L alert rules are evaluated here, not on the phone, so they keep firing while
+the app is closed (the app disconnects after its background keep-alive window to save battery). The
+app sends its full rule list as `SYNC_ALERT_RULES` on every connect and every rule change;
+`alerts/alertRuleStore.ts` keeps it, and `relay.ts` runs it against every TICK (mid price),
+MARKET_REGIME (`direction`) and BASKET_STATUS (a symbol's net P&L, swap and commission included) the
+EA sends. Edge-triggered with a per-rule cooldown, exactly as the app used to do it
+(`alerts/alertEvaluator.ts`).
+
+A firing rule goes out two ways: an `ALERT_FIRED` frame to every connected unrestricted device (the
+app shows it as a local notification), and a `MetaTraderX alert: ...` message through the
+Critical-Event Notifier's Telegram/Discord channels below. **Without one of those channels configured,
+an alert that fires while the app is closed reaches nobody** -- set them up to get the TradingView-style
+"phone in pocket" behaviour.
+
+The rules and their edge state persist to `ALERT_RULES_PATH` (default `./data/alert-rules.json`), so a
+restart neither forgets a rule nor re-fires one already met. A one-shot rule that fires while the app
+is closed stays disabled when the app reconnects with its stale copy; the bridge answers each sync
+with `ALERT_RULES_STATE` so the app catches up silently. Only an unrestricted device may sync rules (a
+pnlThreshold rule reads every account's positions). The EA is never involved, but it only streams
+TICKs for symbols it has been asked to watch -- the app adds every enabled alert symbol to its
+`SUBSCRIBE_SYMBOLS` list for that reason.
 
 ## Testing
 

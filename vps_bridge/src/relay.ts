@@ -4,7 +4,8 @@ import type { TerminalProvisioner } from "./terminals/terminalProvisioner";
 import { createLogger } from "./logger";
 import type { MessageType } from "./schemas/types";
 import { symbolCatalog, withResolvedSymbol } from "./utils/symbolMapper";
-import { criticalEventNotifier, buildTerminalDisconnectedMessage } from "./notifications/criticalEventNotifier";
+import { criticalEventNotifier, buildAlertRuleMessage, buildTerminalDisconnectedMessage } from "./notifications/criticalEventNotifier";
+import type { AlertRuleStore } from "./alerts/alertRuleStore";
 
 const logger = createLogger("relay");
 
@@ -32,6 +33,9 @@ interface EaEnvelope {
  *     request -- it has nothing to do with any of them. News in particular
  *     never reaches MT5 at all, by design (docs/NEWS_FEED_PLAN.md): it is
  *     purely informational and carries no order-path implication.
+ *   - SYNC_ALERT_RULES is absent too: wsServer.ts stores the rules in
+ *     alerts/alertRuleStore.ts, and this file evaluates them against the
+ *     EA frames below. The EA never sees alert rules.
  *   - ADD_ACCOUNT, RESTART_TERMINAL and LIST_MANAGED_TERMINALS are absent
  *     too, but they are not reads: wsServer.ts hands them to
  *     terminals/terminalProvisioner.ts, which starts and stops MT5
@@ -104,13 +108,23 @@ export const forwardedToEa: MessageType[] = [
 export function wireRelay(
   wsServer: WsRelayServer,
   tcpBridge: TcpBridgeServer,
-  terminalProvisioner?: TerminalProvisioner
+  terminalProvisioner?: TerminalProvisioner,
+  alertRules?: AlertRuleStore
 ): void {
   // Lets the WSS side resolve an omitted accountId to the same terminal this
   // file would route to, so the pre-trade guards read the telemetry of the
   // account that is actually about to receive the order. See
   // WsRelayServer.resolveGuardAccountId.
   wsServer.onConnectedAccounts(() => tcpBridge.listAccountIds());
+
+  /**
+   * The last SUBSCRIBE_SYMBOLS frame delivered to each terminal, replayed
+   * when that terminal reconnects. The EA's watch list lives only in memory,
+   * so an MT5 restart while the app is closed would otherwise leave every
+   * symbol but the chart's unstreamed -- and bridge-side alert rules on
+   * those symbols silent -- until the app happens to reopen.
+   */
+  const lastWatchListByAccount = new Map<string, unknown>();
 
   wsServer.onMessage((type, payload, meta) => {
     if (!forwardedToEa.includes(type)) {
@@ -148,7 +162,11 @@ export function wireRelay(
       // Only the terminals whose pre-trade guards passed (wsServer.ts), when
       // the bridge ran them; otherwise every connected terminal.
       for (const targetAccountId of meta.deliveryTargets ?? tcpBridge.listAccountIds()) {
-        if (tcpBridge.sendToAccount(targetAccountId, buildMessage(targetAccountId))) count++;
+        const message = buildMessage(targetAccountId);
+        if (tcpBridge.sendToAccount(targetAccountId, message)) {
+          count++;
+          if (type === "SUBSCRIBE_SYMBOLS") lastWatchListByAccount.set(targetAccountId, message);
+        }
       }
       logger.info(`Broadcast ${type} to ${count} terminal(s) (Trade Copier)`, { clientId: meta.clientId });
       // A Trade Copier fan-out that reached nobody is still a failed command:
@@ -174,17 +192,20 @@ export function wireRelay(
       };
     }
 
-    const delivered = tcpBridge.sendToAccount(accountId, buildMessage(accountId));
+    const message = buildMessage(accountId);
+    const delivered = tcpBridge.sendToAccount(accountId, message);
     if (!delivered) {
       logger.error(`Failed to deliver ${type}: terminal ${accountId} not connected`, { clientId: meta.clientId });
       return { delivered: false, reason: `MT5 terminal ${accountId} is not connected` };
     }
+    if (type === "SUBSCRIBE_SYMBOLS") lastWatchListByAccount.set(accountId, message);
     return { delivered: true };
   });
 
   tcpBridge.onMessage((accountId, message) => {
     if (isEaEnvelope(message)) {
       wsServer.broadcast(message.type, message.payload, accountId);
+      if (alertRules) evaluateAlertRules(wsServer, alertRules, accountId, message);
     } else {
       logger.warn("Discarding malformed EA message", { accountId, message });
     }
@@ -214,6 +235,8 @@ export function wireRelay(
     logger.info("Terminal registered", { accountId, broker, activeTerminals: tcpBridge.listAccountIds().length });
     // A bridge-launched terminal's INIT is also the proof its login worked.
     terminalProvisioner?.handleEaConnected(accountId);
+    const watchList = lastWatchListByAccount.get(accountId);
+    if (watchList) tcpBridge.sendToAccount(accountId, watchList);
   });
 
   tcpBridge.onHandshakeDropped((reason) => terminalProvisioner?.handleHandshakeDropped(reason));
@@ -244,6 +267,29 @@ export function wireRelay(
       message: buildTerminalDisconnectedMessage(accountId),
     });
   });
+}
+
+/**
+ * Bridge-side alerts: runs the stored rules against one EA frame, after it
+ * has been relayed. Contained -- an alert bug or a slow notification channel
+ * must never hold up or break relaying, so this catches everything and the
+ * Telegram/Discord send is fire-and-forget.
+ */
+function evaluateAlertRules(wsServer: WsRelayServer, alertRules: AlertRuleStore, accountId: string, message: EaEnvelope): void {
+  try {
+    for (const fired of alertRules.onEaFrame(accountId, message.type, message.payload)) {
+      logger.info("Alert rule fired", { ruleId: fired.rule.id, symbol: fired.rule.symbol, accountId });
+      wsServer.broadcastAlertFired(fired);
+      void criticalEventNotifier.notify({
+        kind: "ALERT_RULE",
+        accountId,
+        message: buildAlertRuleMessage(fired.message),
+        dedupeKey: `alert:${fired.rule.id}`,
+      });
+    }
+  } catch (err) {
+    logger.error("Alert rule evaluation failed", { accountId, type: message.type, error: String(err) });
+  }
 }
 
 /** Single-terminal convenience: no need for the app to send accountId when there's only one MT5 connected. */

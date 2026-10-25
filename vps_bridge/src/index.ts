@@ -5,6 +5,7 @@ import { WsRelayServer } from "./ws/wsServer";
 import { TcpBridgeServer } from "./tcp/tcpBridge";
 import { wireRelay } from "./relay";
 import { createTerminalProvisioner } from "./terminals/terminalProvisioner";
+import { AlertRuleStore } from "./alerts/alertRuleStore";
 
 const logger = createLogger("bootstrap");
 
@@ -20,7 +21,12 @@ function main(): void {
   terminalProvisioner.load();
   wsServer.attachTerminalProvisioner(terminalProvisioner);
 
-  wireRelay(wsServer, tcpBridge, terminalProvisioner);
+  const alertRules = new AlertRuleStore(config.alertRules.path);
+  alertRules.load();
+  wsServer.attachAlertRuleStore(alertRules);
+  logger.info("Alert rules loaded", { rules: alertRules.size });
+
+  wireRelay(wsServer, tcpBridge, terminalProvisioner, alertRules);
 
   wsServer.start();
   tcpBridge.start();

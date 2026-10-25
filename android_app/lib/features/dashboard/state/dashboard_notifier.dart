@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/account_info.dart';
+import '../../../core/models/alert_fired.dart';
 import '../../../core/models/account_snapshot.dart';
 import '../../../core/models/auto_strategy_status.dart';
 import '../../../core/models/basket_control.dart';
@@ -76,9 +77,9 @@ import 'dashboard_state.dart';
 /// [DashboardState.accounts] by that key instead of a single flat snapshot
 /// (CLAUDE.md "simultaneous multi-account routing").
 class DashboardNotifier extends StateNotifier<DashboardState> {
-  DashboardNotifier(this._webSocketService, {NonceGenerator? nonceGenerator, AlertEvaluationController? alertEvaluation})
+  DashboardNotifier(this._webSocketService, {NonceGenerator? nonceGenerator, AlertSyncController? alertSync})
       : _nonceGenerator = nonceGenerator ?? NonceGenerator(),
-        _alertEvaluation = alertEvaluation,
+        _alertSync = alertSync,
         super(const DashboardState()) {
     _statusSubscription = _webSocketService.statusStream.listen((status) {
       // A fresh transition into connected counts as a heartbeat on its own
@@ -92,6 +93,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // reconnect has to re-declare the full set or those symbols simply
         // stop streaming until something re-subscribes them by hand.
         _resendWatchList();
+        // Same reasoning for alert rules: the bridge keeps its own copy, but
+        // the app may have changed them while disconnected.
+        _syncAlertRules();
       }
       state = state.copyWith(connectionStatus: status, telemetryStale: false);
     });
@@ -133,10 +137,10 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   final WebSocketService _webSocketService;
   final NonceGenerator _nonceGenerator;
 
-  /// Phase 4c: null in contexts that don't wire one up (most existing
-  /// tests), in which case TICK/MARKET_REGIME/BASKET_STATUS handling below
-  /// is unchanged from before this field existed.
-  final AlertEvaluationController? _alertEvaluation;
+  /// Bridge-side alerts: null in contexts that don't wire one up (most
+  /// existing tests), in which case no SYNC_ALERT_RULES is ever sent and
+  /// ALERT_FIRED/ALERT_RULES_STATE are ignored.
+  final AlertSyncController? _alertSync;
   late final StreamSubscription<dynamic> _statusSubscription;
   late final StreamSubscription<dynamic> _errorSubscription;
   late final StreamSubscription<dynamic> _messageSubscription;
@@ -1625,6 +1629,23 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     return _resendWatchList();
   }
 
+  /// Called whenever the trader's alert rules (or the Alerts feature flag)
+  /// change: resends the full rule set to the bridge, which evaluates them,
+  /// and the watch list, which now includes the rules' symbols.
+  void onAlertRulesChanged() {
+    _syncAlertRules();
+    _resendWatchList();
+  }
+
+  /// Silent like [_resendWatchList]: a background sync is not something
+  /// the trader did, so a failure isn't order feedback. The next connect
+  /// or rule change resends the whole set anyway.
+  bool _syncAlertRules() {
+    final alertSync = _alertSync;
+    if (alertSync == null) return false;
+    return _webSocketService.sendSyncAlertRules(alertSync.syncPayload());
+  }
+
   /// Re-declares the full watch set. Called after every add/remove, and
   /// after every reconnect (the EA starts each connection with an empty
   /// watch list, so a dropped-then-restored socket otherwise leaves every
@@ -1650,7 +1671,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   List<String> _effectiveWatchList() {
     final ordered = <String>[];
     final seen = <String>{};
-    for (final symbol in [..._watchedSymbols, ..._positionSymbols]) {
+    for (final symbol in [..._watchedSymbols, ..._positionSymbols, ...?_alertSync?.watchedSymbols()]) {
       final trimmed = symbol.trim();
       if (trimmed.isEmpty) continue;
       if (!seen.add(trimmed.toUpperCase())) continue;
@@ -1728,7 +1749,6 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
           final isChartSymbol = s.symbolInfo != null && s.symbolInfo!.name.toUpperCase() == tick.symbol.toUpperCase();
           return s.copyWith(ticksBySymbol: ticksBySymbol, latestTick: isChartSymbol ? tick : s.latestTick);
         });
-        _alertEvaluation?.onTick(tick);
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.symbolInfo:
         // Multi-Symbol Price Streaming: specs for a symbol this app
         // subscribed to via SUBSCRIBE_SYMBOLS, additive only -- never
@@ -1808,7 +1828,6 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         );
         // An EA has spoken, so this value is confirmed rather than assumed.
         _automationRevert = null;
-        _alertEvaluation?.onPositionsUpdated(basketStatus.positions);
         // Only the SELECTED account's symbols: _resendWatchList addresses
         // whatever selectedAccountId currently is, so folding another
         // terminal's positions in here would send that broker's own symbol
@@ -2025,7 +2044,6 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
             regimeHistory: s.regimeHistory.append(regime),
           );
         });
-        _alertEvaluation?.onMarketRegime(regime);
       case BridgeBroadcastMessage(:final type, :final payload, :final accountId) when type == MessageType.mtfStructure:
         // Multi-Timeframe Structure & POI Engine. Covers both the EA's
         // periodic broadcast and the answer to a Structure Map re-run --
@@ -2078,6 +2096,10 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // same way everything else does.
         final recommendation = StrategyRecommendation.fromJson(payload);
         _updateAccount(_resolveAccountId(accountId), (s) => s.copyWith(strategyRecommendation: recommendation));
+      case BridgeBroadcastMessage(:final type, :final payload) when type == MessageType.alertFired:
+        _alertSync?.onAlertFired(AlertFired.fromJson(payload));
+      case BridgeBroadcastMessage(:final type, :final payload) when type == MessageType.alertRulesState:
+        _alertSync?.onRulesState(AlertRuleBridgeState.listFromPayload(payload));
       case BridgeBroadcastMessage(:final type, :final payload) when type == MessageType.assistantResponse:
         // Reply to this app's own Q_ASSISTANT, not an EA broadcast -- same
         // routing as REGIME_SNAPSHOT/STRUCTURE_SNAPSHOT above, but resolved
@@ -2117,6 +2139,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       // BridgeErrorMessage arm below so they never fall through to it.
       case BridgeErrorMessage(:final code, :final detail) when code.startsWith('ASSISTANT_'):
         _completeLastAssistantTurn(error: humanGuardMessage(code, detail));
+      // A background SYNC_ALERT_RULES the bridge can't take (no alert store,
+      // or a scoped device): not order feedback, and it would otherwise
+      // toast on every reconnect.
+      case BridgeErrorMessage(:final code, :final detail) when code.startsWith('ALERTS_'):
+        debugPrint('DashboardNotifier: bridge-side alerts unavailable: $code $detail');
       case BridgeErrorMessage(:final code, :final detail, :final orderId, accountId: final errorAccountId):
         final inCopyBatch = _updateCopyLeg(
           orderId,

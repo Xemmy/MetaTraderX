@@ -83,6 +83,8 @@ import { isOverridden } from "../risk/overridableGuards";
 import { checkMaxLotLadderMargin, isLadderDrawdownOverride } from "../risk/maxLotLadderGuard";
 import { ZVwapConsecutiveLossGuard } from "../risk/zVwapRiskGuard";
 import { ProvisioningError, type TerminalProvisioner } from "../terminals/terminalProvisioner";
+import type { AlertRuleStore, FiredAlert } from "../alerts/alertRuleStore";
+import type { AlertFiredPayload, SyncAlertRulesPayload } from "../schemas/types";
 
 const logger = createLogger("wss");
 
@@ -496,6 +498,12 @@ export class WsRelayServer {
   private terminalProvisioner?: TerminalProvisioner;
 
   /**
+   * Bridge-side alert rules (SYNC_ALERT_RULES). Undefined until index.ts
+   * attaches one; until then a sync answers ALERTS_UNAVAILABLE.
+   */
+  private alertRules?: AlertRuleStore;
+
+  /**
    * Per-connection ADD_ACCOUNT + RESTART_TERMINAL timestamps, same sliding
    * window as the assistant/news limits -- see
    * config.terminals.maxRequestsPerMinutePerConnection.
@@ -581,6 +589,30 @@ export class WsRelayServer {
         socket.send(message);
       }
     });
+  }
+
+  attachAlertRuleStore(store: AlertRuleStore): void {
+    this.alertRules = store;
+  }
+
+  /**
+   * Pushes a fired alert rule to every unrestricted device -- the same
+   * audience allowed to sync rules (see handleSyncAlertRules). Live only:
+   * never cached for replay, see AlertFiredPayload.
+   */
+  broadcastAlertFired(fired: FiredAlert): void {
+    const payload: AlertFiredPayload = {
+      ruleId: fired.rule.id,
+      symbol: fired.rule.symbol,
+      message: fired.message,
+      firedAt: fired.firedAt,
+      disabled: fired.disabled,
+    };
+    const message = JSON.stringify({ type: "ALERT_FIRED", accountId: fired.accountId, payload, timestamp: Date.now() });
+    for (const [socket, state] of this.clients) {
+      if (socket.readyState !== WebSocket.OPEN || !mayManageTerminals(state.accounts)) continue;
+      socket.send(message);
+    }
   }
 
   /**
@@ -1298,6 +1330,15 @@ export class WsRelayServer {
     // a password.
     if (type === "ADD_ACCOUNT" || type === "RESTART_TERMINAL" || type === "LIST_MANAGED_TERMINALS") {
       this.handleTerminalManagement(socket, clientId, type, envelope.payload);
+      return;
+    }
+
+    // Bridge-side alerts: one rule set for the whole bridge, and a
+    // pnlThreshold rule reads every account's positions, so only an
+    // unrestricted device may replace it -- same audience rule as terminal
+    // management above. Places nothing, so it sits ahead of every guard.
+    if (type === "SYNC_ALERT_RULES") {
+      this.handleSyncAlertRules(socket, clientId, envelope.payload as SyncAlertRulesPayload);
       return;
     }
 
@@ -2158,6 +2199,26 @@ export class WsRelayServer {
    * provisioner's own code. The login rides on both as `accountId` so the
    * app can file them under the right row.
    */
+  /**
+   * Stores the app's alert-rule snapshot and answers with the merged state
+   * (ALERT_RULES_STATE) instead of an ACK -- like the other bridge-answered
+   * reads, so a background resync doesn't pop an "accepted" toast.
+   */
+  private handleSyncAlertRules(socket: WebSocket, clientId: string, payload: SyncAlertRulesPayload): void {
+    if (!mayManageTerminals(this.clients.get(socket)?.accounts)) {
+      this.sendError(socket, "ALERTS_NOT_AUTHORIZED", "Only a device with an unrestricted access token can sync alert rules.");
+      logger.warn("Rejected SYNC_ALERT_RULES from a scoped device", { clientId });
+      return;
+    }
+    if (!this.alertRules) {
+      this.sendError(socket, "ALERTS_UNAVAILABLE", "Bridge-side alerts are not set up on this bridge.");
+      return;
+    }
+    const state = this.alertRules.replaceAll(payload.rules);
+    this.sendReply(socket, "ALERT_RULES_STATE", undefined, state);
+    logger.debug("Synced alert rules", { clientId, rules: payload.rules.length });
+  }
+
   private handleTerminalManagement(socket: WebSocket, clientId: string, type: MessageType, payload: unknown): void {
     if (!mayManageTerminals(this.clients.get(socket)?.accounts)) {
       this.sendError(

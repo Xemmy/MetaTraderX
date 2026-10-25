@@ -20,10 +20,10 @@ Long-form doc: `android_app/README.md`. Design system: `docs/DESIGN_SYSTEM.md` a
 | `core/security/` | `hmac_signer.dart`, `canonical_json.dart`, `nonce_generator.dart` (wire auth); `pin_hasher.dart`, `app_lock_service.dart` (App Lock) |
 | `core/models/` | One Dart model per wire payload (`execute_order.dart`, `deploy_strategy_x.dart`, `basket_status.dart`, `ea_config.dart`, `managed_terminal.dart`, `bridge_inbound_message.dart`, `message_type.dart`, …). Mirrors `vps_bridge/src/schemas/`. |
 | `core/settings/` | `BridgeSettings` (URL, HMAC secret, JWT) in `flutter_secure_storage`; repositories for presets, watchlist, alert rules, copy trade, feature flags; `settings_backup_service.dart` (encrypted `.mtxbak`) |
-| `core/utils/` | Pure calculators: `risk_calculator.dart`, `grid_calculator.dart`, `grid_modify_calculator.dart`, `max_lot_ladder_calculator.dart`, `manual_risk_sl_calculator.dart`, `manual_tp_calculator.dart`, `profit_cycle_calculator.dart`, `rescue_calculator.dart`, `symbol_normalizer.dart`, `price_format.dart`, `format_money.dart`, `wire_labels.dart` (ACK/ERROR → plain language), `assistant_context.dart` (redacted LLM context), `alert_evaluator.dart` |
+| `core/utils/` | Pure calculators: `risk_calculator.dart`, `grid_calculator.dart`, `grid_modify_calculator.dart`, `max_lot_ladder_calculator.dart`, `manual_risk_sl_calculator.dart`, `manual_tp_calculator.dart`, `profit_cycle_calculator.dart`, `rescue_calculator.dart`, `symbol_normalizer.dart`, `price_format.dart`, `format_money.dart`, `wire_labels.dart` (ACK/ERROR → plain language), `assistant_context.dart` (redacted LLM context) |
 | `core/theme/` | Design tokens: four designs (Classic, Midnight, Carbon, Aurora) × light/dark, `app_tokens.dart`, `app_colors.dart` |
 | `core/background/` | Android foreground-service keep-alive |
-| `core/notifications/` | Local alerts and session reminders |
+| `core/notifications/` | Local alert notifications (`AlertSyncController`: syncs rules to the bridge, which evaluates them, and applies `ALERT_FIRED`/`ALERT_RULES_STATE`) and session reminders |
 | `core/market/` | Market session clock |
 | `core/layout/` | Customizable dashboard/positions block layouts |
 | `features/` | `onboarding` (SetupScreen), `main` (shell), `dashboard` (+ `add_account_screen.dart`, `state/dashboard_notifier.dart`), `positions`, `execution` (`execution_tab.dart`, `command_bar_screen.dart`, strategy forms), `activity` (Analytics: news, structure map, TradingView chart), `market` (sessions), `assistant`, `settings` (EA Tuning etc.), `copy_trade`, `lock` |

@@ -204,7 +204,20 @@ enum MessageType {
   /// Bridge push whenever one managed terminal changes state (starting ->
   /// running once its EA connects, or failed). Sent only to unrestricted
   /// devices, the same ones allowed to add accounts.
-  terminalStatus('TERMINAL_STATUS');
+  terminalStatus('TERMINAL_STATUS'),
+
+  /// Bridge push when one of the trader's alert rules fires
+  /// (vps_bridge's alerts/alertRuleStore.ts, which evaluates them against
+  /// every EA frame around the clock). Point-in-time -- not cached or
+  /// replayed. Sent only to unrestricted devices, the ones allowed to sync
+  /// rules.
+  alertFired('ALERT_FIRED'),
+
+  /// Bridge's point-to-point reply to SYNC_ALERT_RULES: its merged view of
+  /// each rule, so an app that was closed while rules fired catches up
+  /// (last fire time, a one-shot now disabled) without a notification
+  /// per missed fire.
+  alertRulesState('ALERT_RULES_STATE');
 
   const MessageType(this.wireValue);
 

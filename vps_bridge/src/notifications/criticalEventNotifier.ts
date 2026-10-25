@@ -3,12 +3,18 @@ import { createLogger } from "../logger";
 
 const logger = createLogger("critical-event-notifier");
 
-export type CriticalEventKind = "EMERGENCY_HALT" | "TERMINAL_DISCONNECTED";
+export type CriticalEventKind = "EMERGENCY_HALT" | "TERMINAL_DISCONNECTED" | "ALERT_RULE";
 
 export interface CriticalEvent {
   kind: CriticalEventKind;
   accountId: string;
   message: string;
+  /**
+   * Overrides the default `accountId:kind` dedupe key. ALERT_RULE passes
+   * one per rule: two different rules firing within the window are two
+   * separate alerts, not a duplicate.
+   */
+  dedupeKey?: string;
 }
 
 export interface CriticalEventNotifierOptions {
@@ -21,14 +27,11 @@ export interface CriticalEventNotifierOptions {
 
 /**
  * Fires the truly critical events -- the ones a trader needs to know about
- * even if their phone is off or the app isn't open, unlike android_app's own
- * alert rules (price/trend/P&L), which only evaluate while the app is
- * running. A cheap partial mitigation for that gap, not the proper fix
- * (bridge-side evaluation with queued delivery, per
- * docs/USABILITY_ROADMAP.md's Risks section) -- deliberately narrow: only
- * EMERGENCY_HALT (the kill-switch actually tripping) and a terminal
- * disconnecting, not every risk-guard rejection, which happens routinely
- * during normal trading and would just be noise.
+ * even if their phone is off or the app isn't open. Deliberately narrow:
+ * only EMERGENCY_HALT (the kill-switch actually tripping), a terminal
+ * disconnecting, and the trader's own alert rules firing (ALERT_RULE, from
+ * alerts/alertRuleStore.ts) -- not every risk-guard rejection, which happens
+ * routinely during normal trading and would just be noise.
  *
  * Off by default -- a no-op unless TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID or
  * DISCORD_WEBHOOK_URL is configured. A send failure is logged and swallowed:
@@ -56,7 +59,7 @@ export class CriticalEventNotifier {
   }
 
   async notify(event: CriticalEvent): Promise<void> {
-    const dedupeKey = `${event.accountId}:${event.kind}`;
+    const dedupeKey = event.dedupeKey ?? `${event.accountId}:${event.kind}`;
     const now = Date.now();
     const last = this.lastFiredAt.get(dedupeKey);
     if (last !== undefined && now - last < this.options.dedupeWindowMs) {
@@ -123,4 +126,9 @@ export function buildEmergencyHaltMessage(accountId: string, equity: number, dra
 /** Builds the terminal-disconnected notification message. */
 export function buildTerminalDisconnectedMessage(accountId: string): string {
   return `MetaTraderX: MT5 terminal for account ${accountId} disconnected from vps_bridge.`;
+}
+
+/** Builds the alert-rule notification message from the rule's own text (alerts/alertEvaluator.ts's buildAlertMessage). */
+export function buildAlertRuleMessage(alertText: string): string {
+  return `MetaTraderX alert: ${alertText}`;
 }

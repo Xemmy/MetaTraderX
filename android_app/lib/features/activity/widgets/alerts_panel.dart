@@ -24,14 +24,13 @@ class AlertsPanel extends ConsumerWidget {
   static const _infoIcon = FeatureInfoIcon(
     title: 'Price and trend alerts',
     explanation:
-        'These rules are evaluated on THIS DEVICE, off the same price and trend readings '
-        'the rest of the app already receives -- nothing is sent to the bridge or the EA, '
-        'and nothing here ever trades.\n\n'
-        'A rule only fires while the app is running, or within the background keep-alive '
-        'window after you leave it (10 minutes by default, in Settings). Overnight, or '
-        'past that window, a level can be crossed without you being told -- there is no '
-        'way around that without evaluating rules on the bridge instead, which this '
-        'version does not do.\n\n'
+        'Your rules are sent to the bridge on your VPS, which checks them against every '
+        'price and trend reading around the clock -- with the app closed too. Nothing '
+        'here ever trades, and the EA never sees your rules.\n\n'
+        'While the app is open you get a notification here. To be told while it is '
+        'closed, set up Telegram (or Discord) on the bridge: TELEGRAM_BOT_TOKEN and '
+        'TELEGRAM_CHAT_ID in its .env. Without that, a rule that fires while the app is '
+        'closed is recorded but reaches nobody.\n\n'
         'A one-shot rule disarms itself after firing once. A repeating rule re-arms once '
         'the condition clears, and then waits out its cooldown before it can fire again, '
         'so a price sitting right on a level cannot fire a storm of notifications.',
@@ -333,8 +332,8 @@ class _AddAlertSheetState extends State<_AddAlertSheet> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'This alert only fires while the app is running, or within the background '
-                        'keep-alive window after you leave it. An overnight level can be missed.',
+                        'Checked on the bridge around the clock. With the app closed you are only '
+                        'told if Telegram or Discord is set up on the bridge.',
                         style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                       ),
                     ),

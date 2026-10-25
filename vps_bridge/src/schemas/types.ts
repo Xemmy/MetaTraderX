@@ -57,6 +57,7 @@ export const MESSAGE_TYPES = [
   "RESTART_TERMINAL",
   "LIST_MANAGED_TERMINALS",
   "PING",
+  "SYNC_ALERT_RULES",
 ] as const;
 
 export type MessageType = (typeof MESSAGE_TYPES)[number];
@@ -2821,4 +2822,61 @@ export interface ManagedTerminalsPayload {
   reason?: string;
   maxTerminals: number;
   terminals: ManagedTerminalPayload[];
+}
+
+export type AlertRuleKind = "priceCross" | "percentMove" | "trendFlip" | "pnlThreshold";
+export type AlertRuleDirection = "up" | "down";
+
+/**
+ * One alert rule definition as the app sends it (syncAlertRules.schema.ts).
+ * Mirrors android_app's AlertRule minus its evaluation state, which the
+ * bridge owns -- see that schema's doc comment.
+ */
+export interface AlertRuleDefinition {
+  id: string;
+  symbol: string;
+  kind: AlertRuleKind;
+  direction: AlertRuleDirection;
+  threshold: number;
+  /** Required in practice for percentMove only; a rule without one never fires (alerts/alertEvaluator.ts). */
+  anchorPrice?: number;
+  enabled: boolean;
+  oneShot: boolean;
+  cooldownSeconds: number;
+  /** Epoch ms of the last fire the app has seen -- its acknowledgement, see syncAlertRules.schema.ts. */
+  lastFiredAt?: number;
+}
+
+/** App->bridge full snapshot of the trader's alert rules. Bridge-answered, never forwarded to the EA. */
+export interface SyncAlertRulesPayload {
+  rules: AlertRuleDefinition[];
+}
+
+/**
+ * Bridge->app only (wsServer.ts's broadcastAlertFired) -- not part of
+ * MessageType/payloadValidators, since nothing sends it upstream. A
+ * point-in-time event: deliberately NOT cached or replayed to newly
+ * connecting clients, or an app opened an hour later would pop a stale
+ * alert as news. What a closed app missed reaches it through
+ * ALERT_RULES_STATE instead, silently.
+ */
+export interface AlertFiredPayload {
+  ruleId: string;
+  symbol: string;
+  /** Human-readable, same text the Telegram/Discord message carries. */
+  message: string;
+  /** Epoch ms. */
+  firedAt: number;
+  /** True when a one-shot rule disarmed itself by firing. */
+  disabled: boolean;
+}
+
+/**
+ * Bridge->app reply to SYNC_ALERT_RULES, point-to-point to the syncing
+ * socket: the bridge's view of each rule after the merge. Lets an app that
+ * was closed while rules fired catch up (last fire time, a one-shot now
+ * disabled) without replaying each fire as a notification.
+ */
+export interface AlertRulesStatePayload {
+  rules: { id: string; enabled: boolean; lastFiredAt?: number }[];
 }

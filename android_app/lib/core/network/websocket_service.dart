@@ -446,6 +446,14 @@ class WebSocketService {
   bool sendGetNews({String? accountId}) =>
       _sendSigned('GET_NEWS', const <String, Object?>{}, accountId: accountId);
 
+  /// Signs and sends a SYNC_ALERT_RULES envelope: the trader's full alert
+  /// rule list ([AlertRule.toWireJson] each), replacing the bridge's copy.
+  /// The bridge evaluates them against every EA frame from then on, app open
+  /// or not, and answers with ALERT_RULES_STATE. No accountId -- one rule set
+  /// for the whole bridge, which only an unrestricted device may replace.
+  bool sendSyncAlertRules(List<Map<String, dynamic>> rules) =>
+      _sendSigned('SYNC_ALERT_RULES', <String, Object?>{'rules': rules});
+
   /// Signs and sends an ADD_ACCOUNT envelope (terminal provisioning): asks
   /// the bridge to clone its template MT5 terminal, log it into
   /// [request]'s account and attach BridgeEA. Never routed by `accountId`
