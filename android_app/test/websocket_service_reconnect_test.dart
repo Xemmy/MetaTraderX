@@ -82,4 +82,38 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 300));
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   });
+
+  test('suspendForBackground closes the socket and does not reconnect on its own', () async {
+    final service = makeService()..connect();
+    await waitFor(() => service.status == WebSocketConnectionStatus.connected);
+
+    service.suspendForBackground();
+    expect(service.status, WebSocketConnectionStatus.disconnected);
+    // Longer than AppConfig.initialReconnectDelay: no backoff retry may fire.
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    expect(service.status, WebSocketConnectionStatus.disconnected);
+    service.dispose();
+  });
+
+  test('reconnectAfterResume reopens a background-suspended socket', () async {
+    final service = makeService()..connect();
+    await waitFor(() => service.status == WebSocketConnectionStatus.connected);
+
+    service.suspendForBackground();
+    service.reconnectAfterResume();
+    await waitFor(() => service.status == WebSocketConnectionStatus.connected);
+    service.dispose();
+  });
+
+  test('a manual disconnect survives a background suspend and resume', () async {
+    final service = makeService()..connect();
+    await waitFor(() => service.status == WebSocketConnectionStatus.connected);
+
+    service.disconnect();
+    service.suspendForBackground();
+    service.reconnectAfterResume();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(service.status, WebSocketConnectionStatus.disconnected);
+    service.dispose();
+  });
 }

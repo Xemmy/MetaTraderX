@@ -117,6 +117,23 @@ class WebSocketService {
     _openConnection();
   }
 
+  /// Closes the socket once the app's background keep-alive window ends (see
+  /// main_screen.dart). Without this an unfrozen backgrounded process keeps
+  /// streaming every TICK/BASKET_STATUS and pinging every few seconds for as
+  /// long as Android lets it live -- hours of CPU and radio for a screen
+  /// nobody is looking at. Unlike [disconnect], this does not mark the close
+  /// as manual, so [reconnectAfterResume] reopens it when the app returns.
+  /// No-op after an explicit [disconnect] or [dispose].
+  void suspendForBackground() {
+    if (_manuallyClosed || _disposed) return;
+    _reconnectTimer?.cancel();
+    _stopAppPing();
+    _subscription?.cancel();
+    _channel?.sink.close();
+    _channel = null;
+    _setStatus(WebSocketConnectionStatus.disconnected);
+  }
+
   void disconnect() {
     _manuallyClosed = true;
     _reconnectTimer?.cancel();

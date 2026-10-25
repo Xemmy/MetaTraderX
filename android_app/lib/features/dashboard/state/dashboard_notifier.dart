@@ -117,6 +117,11 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     // ACK, or error) in [_telemetryStaleAfter] while the socket still
     // reports connected means a half-open connection the transport layer
     // hasn't noticed yet -- see DashboardState.telemetryStale's doc comment.
+    _startStaleWatchdog();
+  }
+
+  void _startStaleWatchdog() {
+    _staleWatchdog?.cancel();
     _staleWatchdog = Timer.periodic(const Duration(seconds: 1), (_) {
       _checkTelemetryStaleness();
       _checkRiskReading();
@@ -136,7 +141,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   late final StreamSubscription<dynamic> _errorSubscription;
   late final StreamSubscription<dynamic> _messageSubscription;
   late final StreamSubscription<dynamic> _latencySubscription;
-  late final Timer _staleWatchdog;
+  Timer? _staleWatchdog;
 
   static const Duration _telemetryStaleAfter = Duration(seconds: 5);
   DateTime? _lastTelemetryAt;
@@ -388,7 +393,20 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// (possibly stale) status. Plain passthrough -- see
   /// [WebSocketService.reconnectAfterResume] for why the app-resumed hook
   /// needs this instead of [reconnectNow].
-  void reconnectAfterResume() => _webSocketService.reconnectAfterResume();
+  void reconnectAfterResume() {
+    _startStaleWatchdog();
+    _webSocketService.reconnectAfterResume();
+  }
+
+  /// Closes the socket and pauses the 1s staleness watchdog once the app's
+  /// background keep-alive window is over -- see
+  /// [WebSocketService.suspendForBackground]. [reconnectAfterResume] undoes
+  /// both.
+  void suspendForBackground() {
+    _staleWatchdog?.cancel();
+    _staleWatchdog = null;
+    _webSocketService.suspendForBackground();
+  }
 
   /// Sends a Q_ASSISTANT for [question] with a freshly-built, redacted
   /// context snapshot (core/utils/assistant_context.dart) of whatever the
@@ -2194,7 +2212,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     _errorSubscription.cancel();
     _messageSubscription.cancel();
     _latencySubscription.cancel();
-    _staleWatchdog.cancel();
+    _staleWatchdog?.cancel();
     super.dispose();
   }
 }

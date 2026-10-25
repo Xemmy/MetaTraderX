@@ -41,8 +41,11 @@ import '../state/selected_tab_provider.dart';
 ///
 /// Also observes app lifecycle to run the background connection keep-alive
 /// (core/background/): starts a foreground service when backgrounded (if
-/// configured and currently connected), auto-stops it after the user's
-/// configured grace period, and stops it immediately on resume.
+/// configured and currently connected), and once the user's configured grace
+/// period is over stops it *and* closes the socket -- otherwise a process
+/// Android never freezes keeps streaming telemetry for hours. With the grace
+/// period Off the socket closes as soon as the app is backgrounded. On resume
+/// it stops the service and reopens the connection.
 class MainScreen extends ConsumerStatefulWidget {
   const MainScreen({super.key});
 
@@ -77,7 +80,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
-      _startKeepAliveIfConfigured();
+      _onBackgrounded();
     } else if (state == AppLifecycleState.resumed) {
       _keepAliveStopTimer?.cancel();
       _keepAliveStopTimer = null;
@@ -93,17 +96,22 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
     }
   }
 
-  Future<void> _startKeepAliveIfConfigured() async {
+  Future<void> _onBackgrounded() async {
     final minutes = ref.read(settingsProvider).valueOrNull?.backgroundKeepAliveMinutes ?? 0;
-    if (minutes <= 0) return;
-
     // Only worth keeping alive if there's an actual connection to protect.
     final status = ref.read(dashboardProvider).connectionStatus;
-    if (status == WebSocketConnectionStatus.disconnected) return;
+    if (minutes <= 0 || status == WebSocketConnectionStatus.disconnected) {
+      _suspendConnection();
+      return;
+    }
 
     final keepAliveService = ref.read(backgroundKeepAliveServiceProvider);
     final granted = await keepAliveService.ensureNotificationPermission();
-    if (!granted || !mounted) return;
+    if (!mounted) return;
+    if (!granted) {
+      _suspendConnection();
+      return;
+    }
 
     await keepAliveService.start(
       notificationText: 'Staying connected for up to $minutes minute${minutes == 1 ? '' : 's'}...',
@@ -111,7 +119,20 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
     if (!mounted) return;
 
     _keepAliveStopTimer?.cancel();
-    _keepAliveStopTimer = Timer(Duration(minutes: minutes), keepAliveService.stop);
+    _keepAliveStopTimer = Timer(Duration(minutes: minutes), () {
+      _keepAliveStopTimer = null;
+      keepAliveService.stop();
+      _suspendConnection();
+    });
+  }
+
+  /// Closes the socket for the rest of the time the app is backgrounded.
+  /// Skipped if the app is already back in the foreground: a process thawed
+  /// from a freeze can fire an overdue grace timer around the same time as
+  /// the resume event, and the resume path has already reopened the socket.
+  void _suspendConnection() {
+    if (!mounted || WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) return;
+    ref.read(dashboardProvider.notifier).suspendForBackground();
   }
 
   /// Confirms, then fires NUKE_ALL.

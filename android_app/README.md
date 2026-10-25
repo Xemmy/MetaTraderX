@@ -396,7 +396,14 @@ via `flutter_foreground_task`) when the app is paused and a connection is
 live, which keeps the whole app process -- including `WebSocketService`'s
 own reconnect/heartbeat loop in the main isolate -- from being frozen for
 that long. It stops itself immediately on resume, or automatically once the
-configured duration elapses. Android requires a visible (silent, low
+configured duration elapses -- and at that point the app also closes the
+WebSocket (`WebSocketService.suspendForBackground`) and pauses
+`DashboardNotifier`'s 1s staleness watchdog. Without that, a process Android
+doesn't freeze (e.g. Samsung with "deep sleep" off) kept receiving every
+TICK/BASKET_STATUS and pinging every 2-3s for hours after the notification
+disappeared. With the setting Off the socket closes as soon as the app is
+backgrounded. Unlike `disconnect()`, the suspend isn't a manual close, so the
+resume hook's `reconnectAfterResume()` reopens it. Android requires a visible (silent, low
 priority) notification for the entire time the service is running -- this
 cannot be hidden, it's a platform policy, not a setting.
 
@@ -437,8 +444,8 @@ than prompting twice.
 
 **The honest limitation, stated at rule-creation time, not just here:**
 evaluation only runs while the app is in the foreground or inside the
-background keep-alive window above (10 minutes by default) -- an overnight
-level can be crossed and missed entirely. There is no bridge-side alert
+background keep-alive window above (10 minutes by default; the socket is
+closed after that) -- an overnight level can be crossed and missed entirely. There is no bridge-side alert
 evaluation in this version; the EA-side groundwork (`direction` on
 `MARKET_REGIME`, per-symbol regime coverage over the SUBSCRIBE_SYMBOLS
 watchlist) is in place for that upgrade path if app-only evaluation proves
