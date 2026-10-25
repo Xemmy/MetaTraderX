@@ -12,6 +12,7 @@ import 'package:android_app/features/dashboard/widgets/managed_terminals_section
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Captures the terminal-management sends; everything else is inert.
 class _FakeWebSocketService extends WebSocketService {
@@ -23,6 +24,9 @@ class _FakeWebSocketService extends WebSocketService {
   int listCalls = 0;
   final List<AddAccountRequest> adds = [];
   final List<({String login, String? password})> restarts = [];
+  final List<String> stops = [];
+  final List<String> starts = [];
+  final List<String> deletes = [];
   bool connected = true;
 
   @override
@@ -57,6 +61,27 @@ class _FakeWebSocketService extends WebSocketService {
     return true;
   }
 
+  @override
+  bool sendStopTerminal(String login) {
+    if (!connected) return false;
+    stops.add(login);
+    return true;
+  }
+
+  @override
+  bool sendStartTerminal(String login, {String? password}) {
+    if (!connected) return false;
+    starts.add(login);
+    return true;
+  }
+
+  @override
+  bool sendDeleteTerminal(String login) {
+    if (!connected) return false;
+    deletes.add(login);
+    return true;
+  }
+
   Future<void> disposeFake() async {
     await _status.close();
     await _msgs.close();
@@ -77,7 +102,19 @@ const _terminalJson = {
 };
 
 void main() {
+  // The terminal menu reads the archived-accounts preference.
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   group('ManagedTerminal models', () {
+    test('parses standby and removed, which older bridges omit', () {
+      final t = ManagedTerminal.fromJson({..._terminalJson, 'state': 'stopped', 'standby': true});
+      expect(t.standby, isTrue);
+      expect(t.removed, isFalse);
+      final old = ManagedTerminal.fromJson(_terminalJson);
+      expect(old.standby, isFalse);
+      expect(old.removed, isFalse);
+    });
+
     test('parses a MANAGED_TERMINALS payload', () {
       final list = ManagedTerminals.fromJson({
         'available': true,
@@ -177,6 +214,27 @@ void main() {
     tearDown(() async {
       notifier.dispose();
       await service.disposeFake();
+    });
+
+    test('stop, start and delete send their commands', () {
+      expect(notifier.stop('25049779'), isTrue);
+      expect(notifier.start('25049779'), isTrue);
+      expect(notifier.delete('25049779'), isTrue);
+      expect(service.stops, ['25049779']);
+      expect(service.starts, ['25049779']);
+      expect(service.deletes, ['25049779']);
+    });
+
+    test('a removed TERMINAL_STATUS drops the entry', () async {
+      service.emitMessage(_list({'available': true, 'maxTerminals': 10, 'terminals': [_terminalJson]}));
+      await Future<void>.delayed(Duration.zero);
+      service.emitMessage(BridgeBroadcastMessage(
+        type: MessageType.terminalStatus,
+        payload: {..._terminalJson, 'state': 'stopped', 'removed': true},
+        timestamp: 5,
+      ));
+      await Future<void>.delayed(Duration.zero);
+      expect(notifier.state.terminals, isEmpty);
     });
 
     test('availability is unknown until the bridge answers', () {
@@ -330,6 +388,41 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Restart'));
       await tester.pumpAndSettle();
       expect(service.restarts.single, (login: '25049779', password: null));
+    });
+
+    testWidgets('Power off confirms first, then sends STOP_TERMINAL; a standby terminal offers Power on', (tester) async {
+      await pump(tester);
+      service.emitMessage(_list({'available': true, 'maxTerminals': 10, 'terminals': [_terminalJson]}));
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('managed-terminal-menu-25049779')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Power off (standby)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(service.stops, isEmpty);
+
+      await tester.tap(find.byKey(const ValueKey('managed-terminal-menu-25049779')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Power off (standby)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Power off'));
+      await tester.pumpAndSettle();
+      expect(service.stops, ['25049779']);
+
+      service.emitMessage(BridgeBroadcastMessage(
+        type: MessageType.terminalStatus,
+        payload: {..._terminalJson, 'state': 'stopped', 'standby': true},
+        timestamp: 6,
+      ));
+      await tester.pump();
+      expect(find.textContaining('Standby'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('managed-terminal-menu-25049779')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Power on'));
+      await tester.pumpAndSettle();
+      expect(service.starts, ['25049779']);
     });
 
     testWidgets('the Add account form validates before sending, then sends and closes', (tester) async {

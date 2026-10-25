@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import '../../../core/models/managed_terminal.dart';
+import '../../../core/settings/archived_accounts_repository.dart';
 import '../../../core/theme/app_experimental.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../widgets/exp/exp_widgets.dart';
@@ -61,6 +61,8 @@ class _AddAccountScreenState extends ConsumerState<AddAccountScreen> {
       messenger.showSnackBar(const SnackBar(content: Text('Not connected to the bridge -- try again once connected.')));
       return;
     }
+    // Re-adding an account that was archived (or deleted while archived) should show up again.
+    ref.read(archivedAccountsProvider.notifier).unarchive(request.login);
     messenger.showSnackBar(
       SnackBar(
         content: Text(

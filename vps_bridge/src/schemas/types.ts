@@ -55,6 +55,9 @@ export const MESSAGE_TYPES = [
   "GET_TRADE_HISTORY",
   "ADD_ACCOUNT",
   "RESTART_TERMINAL",
+  "STOP_TERMINAL",
+  "START_TERMINAL",
+  "DELETE_TERMINAL",
   "LIST_MANAGED_TERMINALS",
   "PING",
   "SYNC_ALERT_RULES",
@@ -2763,6 +2766,22 @@ export interface RestartTerminalPayload {
   password?: string;
 }
 
+/** Power a bridge-managed terminal off and keep it off (standby). Same routing and admin-only stance as AddAccountPayload. */
+export interface StopTerminalPayload {
+  login: string;
+}
+
+/** Power a standby terminal back on. `password` as in RestartTerminalPayload. */
+export interface StartTerminalPayload {
+  login: string;
+  password?: string;
+}
+
+/** Kill the terminal and drop it from the registry (its folder stays on disk). */
+export interface DeleteTerminalPayload {
+  login: string;
+}
+
 /** No fields: the managed-terminal list is bridge-wide, same reasoning as GetNewsPayload. */
 export interface ListManagedTerminalsPayload {}
 
@@ -2807,6 +2826,10 @@ export interface ManagedTerminalPayload {
   stage?: ManagedTerminalStage;
   /** 0-100 within "cloning"; absent for the other stages. */
   progress?: number;
+  /** True while powered off on purpose (STOP_TERMINAL); `state` is then "stopped" with no `lastError`. Absent on older bridges. */
+  standby?: boolean;
+  /** True on the final push after DELETE_TERMINAL: apps drop the entry. */
+  removed?: boolean;
 }
 
 /**

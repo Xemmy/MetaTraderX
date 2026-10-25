@@ -78,6 +78,8 @@ class ManagedTerminal {
     this.lastError,
     this.stage,
     this.progress,
+    this.standby = false,
+    this.removed = false,
   });
 
   factory ManagedTerminal.fromJson(Map<String, dynamic> json) {
@@ -90,6 +92,8 @@ class ManagedTerminal {
       lastError: json['lastError'] as String?,
       stage: ManagedTerminalStage.fromWire(json['stage'] as String?),
       progress: (json['progress'] as num?)?.clamp(0, 100).toInt(),
+      standby: json['standby'] == true,
+      removed: json['removed'] == true,
     );
   }
 
@@ -108,6 +112,14 @@ class ManagedTerminal {
 
   /// 0-100 while [stage] is [ManagedTerminalStage.cloning]; null for the other steps.
   final int? progress;
+
+  /// Powered off on purpose (STOP_TERMINAL): [state] is then
+  /// [ManagedTerminalState.stopped] with no error. False from a bridge that
+  /// predates standby.
+  final bool standby;
+
+  /// Set on the final push after DELETE_TERMINAL; the app drops the entry.
+  final bool removed;
 
   /// 0.0-1.0 across all steps while starting with a known [stage]; null when
   /// there is nothing to show (the row then falls back to a spinner).

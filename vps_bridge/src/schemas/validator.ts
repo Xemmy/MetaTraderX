@@ -2,6 +2,9 @@ import Ajv, { type ErrorObject, type ValidateFunction } from "ajv";
 import { envelopeSchema } from "./envelope.schema";
 import { addAccountSchema } from "./addAccount.schema";
 import { restartTerminalSchema } from "./restartTerminal.schema";
+import { stopTerminalSchema } from "./stopTerminal.schema";
+import { startTerminalSchema } from "./startTerminal.schema";
+import { deleteTerminalSchema } from "./deleteTerminal.schema";
 import { listManagedTerminalsSchema } from "./listManagedTerminals.schema";
 import { accountInfoSchema } from "./accountInfo.schema";
 import { executeOrderSchema } from "./executeOrder.schema";
@@ -119,6 +122,9 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   GET_TRADE_HISTORY: ajv.compile(getTradeHistorySchema),
   ADD_ACCOUNT: ajv.compile(addAccountSchema),
   RESTART_TERMINAL: ajv.compile(restartTerminalSchema),
+  STOP_TERMINAL: ajv.compile(stopTerminalSchema),
+  START_TERMINAL: ajv.compile(startTerminalSchema),
+  DELETE_TERMINAL: ajv.compile(deleteTerminalSchema),
   LIST_MANAGED_TERMINALS: ajv.compile(listManagedTerminalsSchema),
   PING: ajv.compile(pingSchema),
   SYNC_ALERT_RULES: ajv.compile(syncAlertRulesSchema),

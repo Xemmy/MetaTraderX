@@ -99,6 +99,8 @@ interface TerminalRecord {
   chartSymbol: string;
   chartPeriod: string;
   addedAt: number;
+  /** STOP_TERMINAL: deliberately powered off. resumeAll and the EA-lost-link handler leave it alone. */
+  standby?: boolean;
 }
 
 interface LiveState {
@@ -395,6 +397,7 @@ export class TerminalProvisioner {
           chartSymbol: String(record.chartSymbol ?? DEFAULT_CHART_SYMBOL),
           chartPeriod: String(record.chartPeriod ?? DEFAULT_CHART_PERIOD),
           addedAt: typeof record.addedAt === "number" ? record.addedAt : this.now(),
+          ...(record.standby === true ? { standby: true } : {}),
           // TODO(security): TESTING ONLY plaintext password, see TerminalRecord.password.
           // Ignored when the flag is off, so turning it off stops using (and,
           // at the next save, drops) any password left in the file.
@@ -418,6 +421,8 @@ export class TerminalProvisioner {
   async resumeAll(): Promise<void> {
     if (!this.availability().available) return;
     for (const record of this.records.values()) {
+      // A terminal the trader powered off stays off across bridge restarts.
+      if (record.standby) continue;
       try {
         const pids = await this.options.ops.findPids(this.exePathFor(record.login));
         if (pids.length > 0) {
@@ -547,6 +552,112 @@ export class TerminalProvisioner {
     }
   }
 
+  /**
+   * STOP_TERMINAL: power the managed terminal off and keep it off. The
+   * `standby` flag is persisted before the kill so a bridge restart in the
+   * middle cannot relaunch it, and so the EA's resulting disconnect is read
+   * as intentional (no "lost connection" error, no critical notification).
+   * Open positions stay with the broker; only this terminal's EA stops.
+   */
+  async standby(login: string): Promise<void> {
+    this.assertAvailable();
+    const record = this.requireManaged(login);
+    this.claim(login);
+    try {
+      record.standby = true;
+      this.saveRegistry();
+      this.clearLiveTimers(login);
+      await this.killManaged(login);
+      this.live.set(login, { state: "stopped", adding: false });
+      this.emit(login);
+      logger.info("Managed terminal put on standby", { login });
+    } catch (err) {
+      throw err instanceof ProvisioningError ? err : new ProvisioningError("PROVISIONING_FAILED", (err as Error).message);
+    } finally {
+      this.busy.delete(login);
+    }
+  }
+
+  /** START_TERMINAL: power a standby terminal back on; its EA re-sends its full state on connect. */
+  async wake(login: string, password?: string): Promise<void> {
+    this.assertAvailable();
+    const record = this.requireManaged(login);
+    this.claim(login);
+    try {
+      if (password !== undefined && this.options.storePasswordsInsecure) record.password = password;
+      record.standby = undefined;
+      this.saveRegistry();
+      await this.killManaged(login);
+      await this.launch(record, password ?? record.password, false);
+      logger.info("Managed terminal woken from standby", { login });
+    } catch (err) {
+      // A failed launch must not leave it flagged as running; keep it parked so the app can retry.
+      record.standby = true;
+      this.saveRegistry();
+      throw err instanceof ProvisioningError ? err : new ProvisioningError("PROVISIONING_FAILED", (err as Error).message);
+    } finally {
+      this.busy.delete(login);
+    }
+  }
+
+  /**
+   * DELETE_TERMINAL: kill the terminal and forget the account. The clone's
+   * folder is left on disk (history, logs) -- only the registry entry goes,
+   * so ADD_ACCOUNT can re-attach it later. The final status push carries
+   * `removed: true` so apps drop the entry.
+   */
+  async remove(login: string): Promise<void> {
+    this.assertAvailable();
+    const record = this.requireManaged(login);
+    this.claim(login);
+    try {
+      record.standby = true;
+      this.clearLiveTimers(login);
+      await this.killManaged(login);
+      const payload = { ...this.describe(record), state: "stopped" as const, removed: true };
+      this.records.delete(login);
+      this.live.delete(login);
+      this.saveRegistry();
+      this.emitPayload(payload);
+      logger.info("Managed terminal removed", { login });
+    } catch (err) {
+      throw err instanceof ProvisioningError ? err : new ProvisioningError("PROVISIONING_FAILED", (err as Error).message);
+    } finally {
+      this.busy.delete(login);
+    }
+  }
+
+  isStandby(accountId: string): boolean {
+    return this.records.get(loginOfAccountId(accountId))?.standby === true;
+  }
+
+  private requireManaged(login: string): TerminalRecord {
+    const record = this.records.get(login);
+    if (!record) {
+      throw new ProvisioningError(
+        "TERMINAL_NOT_MANAGED",
+        `Account ${login} wasn't added from the app, so this bridge won't manage its terminal.`
+      );
+    }
+    return record;
+  }
+
+  private claim(login: string): void {
+    if (this.busy.has(login)) {
+      throw new ProvisioningError("TERMINAL_BUSY", `Account ${login} is already being changed.`);
+    }
+    this.busy.add(login);
+  }
+
+  private clearLiveTimers(login: string): void {
+    const live = this.live.get(login);
+    if (!live) return;
+    if (live.loginTimer) clearTimeout(live.loginTimer);
+    if (live.earlyTimer) clearInterval(live.earlyTimer);
+    live.loginTimer = undefined;
+    live.earlyTimer = undefined;
+  }
+
   /** tcpBridge INIT for `accountId`: a managed terminal's EA is up, so its login worked. */
   handleEaConnected(accountId: string): void {
     const login = loginOfAccountId(accountId);
@@ -571,6 +682,7 @@ export class TerminalProvisioner {
   handleEaDisconnected(accountId: string): void {
     const login = loginOfAccountId(accountId);
     if (!this.records.has(login) || this.isConnected(login)) return;
+    if (this.records.get(login)?.standby) return;
     if (this.live.get(login)?.state !== "running") return;
     this.setState(login, "not_connected", "The EA lost its connection to the bridge.");
   }
@@ -961,14 +1073,14 @@ export class TerminalProvisioner {
 
   private describe(record: TerminalRecord): ManagedTerminalPayload {
     const live = this.live.get(record.login);
-    const state = live?.state ?? (this.isConnected(record.login) ? "running" : "not_connected");
+    const state = record.standby ? "stopped" : (live?.state ?? (this.isConnected(record.login) ? "running" : "not_connected"));
     return {
       login: record.login,
       server: record.server,
       preset: record.preset,
       state,
       addedAt: record.addedAt,
-      lastError: live?.lastError,
+      ...(record.standby ? { standby: true } : { lastError: live?.lastError }),
       ...(state === "starting" && live?.stage ? { stage: live.stage, progress: live.progress } : {}),
     };
   }

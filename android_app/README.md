@@ -733,6 +733,8 @@ Changing the key means uninstalling the app once. The debug key is never used.
   | Cancel order (per pending order) | `CANCEL_PENDING_ORDER` | `widgets/position_group_card.dart` (via `sheets/pending_order_sheet.dart`) | yes — names ticket, type, lots, symbol, entry |
   | Close on Reversal (enable) | `SET_EA_CONFIG` `reversalGuard` | `settings/widgets/reversal_guard_section.dart` | yes — states the arm/give-back/floor it will close at; the EA closes on its own afterwards |
   | Restart terminal | `RESTART_TERMINAL` | `dashboard/widgets/managed_terminals_section.dart` | yes — says the EA (virtual SL/TP, basket targets, kill-switch) is offline until it reconnects |
+  | Power off terminal (standby) | `STOP_TERMINAL` | `dashboard/widgets/managed_terminals_section.dart`, `accounts_block.dart` (bulk) | yes — says the terminal stays closed until powered on and nothing watches open positions meanwhile |
+  | Delete account | `DELETE_TERMINAL` | `dashboard/widgets/managed_terminals_section.dart` | yes — says positions stay unwatched at the broker and the account must be re-added |
 
   Two of those were unguarded until this audit. **PANIC** fired `NUKE_ALL` on a
   single tap from the AppBar of every tab, beside the account dropdown —

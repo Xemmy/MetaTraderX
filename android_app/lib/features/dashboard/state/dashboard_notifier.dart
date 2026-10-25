@@ -271,6 +271,26 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     _applySelection(accountId);
   }
 
+  /// Drops every account for [login] from the list, called once its terminal
+  /// has been deleted (DELETE_TERMINAL): it can never report again, so
+  /// leaving the row would only show a permanently "offline" account. If one
+  /// of them was selected, moves to another account when there is one.
+  void forgetLogin(String login) {
+    final gone = [for (final id in state.accounts.keys) if (copyLoginOf(id) == login) id];
+    if (gone.isEmpty) return;
+    final accounts = Map<String, AccountSnapshot>.from(state.accounts)..removeWhere((id, _) => gone.contains(id));
+    for (final id in gone) {
+      _lastSeenByAccount.remove(id);
+    }
+    final selected = state.selectedAccountId;
+    final moveTo = (selected != null && gone.contains(selected) && accounts.isNotEmpty) ? accounts.keys.first : null;
+    state = state.copyWith(
+      accounts: accounts,
+      staleAccountIds: {...state.staleAccountIds}..removeAll(gone),
+    );
+    if (moveTo != null) _applySelection(moveTo);
+  }
+
   /// The persisted default account (see `defaultAccountProvider`), or null.
   String? _defaultAccountId;
   bool _userPickedAccount = false;

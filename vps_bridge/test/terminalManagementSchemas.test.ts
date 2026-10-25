@@ -20,11 +20,11 @@ const envelope = (type: string, payload: unknown) => ({
 const validAdd = { login: "25049779", server: "Exness-MT5Real8", password: "s3cret!Pass", preset: "Standard_Account" };
 
 describe("terminal management envelope acceptance", () => {
-  it.each(["ADD_ACCOUNT", "RESTART_TERMINAL", "LIST_MANAGED_TERMINALS"])("accepts %s on the signed envelope", (type) => {
+  it.each(["ADD_ACCOUNT", "RESTART_TERMINAL", "STOP_TERMINAL", "START_TERMINAL", "DELETE_TERMINAL", "LIST_MANAGED_TERMINALS"])("accepts %s on the signed envelope", (type) => {
     expect(validateEnvelopeShape(envelope(type, {})).valid).toBe(true);
   });
 
-  it.each(["ADD_ACCOUNT", "RESTART_TERMINAL", "LIST_MANAGED_TERMINALS"])(
+  it.each(["ADD_ACCOUNT", "RESTART_TERMINAL", "STOP_TERMINAL", "START_TERMINAL", "DELETE_TERMINAL", "LIST_MANAGED_TERMINALS"])(
     "%s is not in relay.ts's forwardedToEa list",
     (type) => {
       expect(forwardedToEa).not.toContain(type);
@@ -123,5 +123,23 @@ describe("mayManageTerminals", () => {
 
   it("refuses a device scoped to an empty set", () => {
     expect(mayManageTerminals(new Set())).toBe(false);
+  });
+});
+
+describe.each(["STOP_TERMINAL", "START_TERMINAL", "DELETE_TERMINAL"])("%s payload schema", (type) => {
+  it("accepts a numeric login", () => {
+    expect(validatePayloadForType(type, { login: "25049779" }).valid).toBe(true);
+  });
+  it("rejects a missing, non-numeric or extra field", () => {
+    expect(validatePayloadForType(type, {}).valid).toBe(false);
+    expect(validatePayloadForType(type, { login: "12ab" }).valid).toBe(false);
+    expect(validatePayloadForType(type, { login: "1", extra: 1 }).valid).toBe(false);
+  });
+});
+
+describe("START_TERMINAL password", () => {
+  it("is optional and bounded", () => {
+    expect(validatePayloadForType("START_TERMINAL", { login: "1", password: "pw" }).valid).toBe(true);
+    expect(validatePayloadForType("START_TERMINAL", { login: "1", password: "" }).valid).toBe(false);
   });
 });

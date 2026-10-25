@@ -3,11 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/copy_trade.dart';
 import '../../../core/models/managed_terminal.dart';
+import '../../../core/settings/archived_accounts_repository.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../widgets/confirm_destructive_action.dart';
 import '../providers/dashboard_providers.dart';
 import '../screens/add_account_screen.dart';
+import '../state/account_actions.dart';
 import '../state/managed_terminals_provider.dart';
 
 /// "Add account" plus the terminals the bridge runs for accounts added from
@@ -29,9 +31,11 @@ class ManagedTerminalsSection extends ConsumerWidget {
     final connectedLogins = ref
         .watch(dashboardProvider.select((s) => s.accounts.keys.map(copyLoginOf).join(',')))
         .split(',');
+    // Archived accounts live in the Archived folder instead.
+    final archived = ref.watch(archivedAccountsProvider);
     final terminals = [
       for (final t in state.sortedTerminals)
-        if (!connectedLogins.contains(t.login)) t,
+        if (!connectedLogins.contains(t.login) && !archived.contains(t.login)) t,
     ];
 
     return Column(
@@ -72,7 +76,7 @@ class _ManagedTerminalRow extends ConsumerWidget {
   String get _subtitle {
     final stage = terminal.stage;
     if (terminal.state != ManagedTerminalState.starting || stage == null) {
-      return 'VPS terminal · ${terminal.state.label}';
+      return 'VPS terminal · ${terminal.standby ? 'Standby (powered off)' : terminal.state.label}';
     }
     final percent = stage == ManagedTerminalStage.cloning && terminal.progress != null ? ' ${terminal.progress}%' : '';
     return '${stage.label}$percent · Step ${stage.step} of ${ManagedTerminalStage.total}';
@@ -84,6 +88,7 @@ class _ManagedTerminalRow extends ConsumerWidget {
     final color = switch (terminal.state) {
       ManagedTerminalState.running => tokens.positive,
       ManagedTerminalState.starting => tokens.brand,
+      _ when terminal.standby => tokens.textSecondary,
       _ => tokens.negative,
     };
 
@@ -128,10 +133,15 @@ class _ManagedTerminalRow extends ConsumerWidget {
   }
 }
 
-enum _RestartMode { plain, withPassword }
+enum _TerminalAction { restart, restartWithPassword, standby, wake, archive, unarchive, delete }
 
-/// Restart actions for one managed terminal; renders nothing for a failed add
+/// Actions for one managed terminal; renders nothing for a failed add
 /// (already stopped and forgotten by the bridge -- adding it again is the fix).
+///
+/// Power off / Power on are the standby pair: the terminal is closed on the
+/// VPS and stays closed (also across bridge restarts) until powered on again,
+/// which relaunches it and lets its EA re-send its full state. Delete forgets
+/// the account at the bridge. Archive only hides the row in this app.
 class ManagedTerminalMenu extends ConsumerWidget {
   const ManagedTerminalMenu({super.key, required this.terminal});
 
@@ -140,20 +150,58 @@ class ManagedTerminalMenu extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (terminal.state == ManagedTerminalState.failed) return const SizedBox.shrink();
-    return PopupMenuButton<_RestartMode>(
+    final archived = ref.watch(archivedAccountsProvider).contains(terminal.login);
+    return PopupMenuButton<_TerminalAction>(
       key: ValueKey('managed-terminal-menu-${terminal.login}'),
       tooltip: 'Terminal actions',
-      onSelected: (mode) => _restart(context, ref, mode),
-      itemBuilder: (_) => const [
-        PopupMenuItem(value: _RestartMode.plain, child: Text('Restart terminal')),
-        PopupMenuItem(value: _RestartMode.withPassword, child: Text('Restart with password…')),
+      onSelected: (action) => _run(context, ref, action),
+      itemBuilder: (_) => [
+        if (terminal.standby)
+          const PopupMenuItem(value: _TerminalAction.wake, child: Text('Power on'))
+        else ...const [
+          PopupMenuItem(value: _TerminalAction.restart, child: Text('Restart terminal')),
+          PopupMenuItem(value: _TerminalAction.restartWithPassword, child: Text('Restart with password…')),
+          PopupMenuItem(value: _TerminalAction.standby, child: Text('Power off (standby)')),
+        ],
+        if (archived)
+          const PopupMenuItem(value: _TerminalAction.unarchive, child: Text('Unarchive'))
+        else
+          const PopupMenuItem(value: _TerminalAction.archive, child: Text('Archive')),
+        const PopupMenuItem(value: _TerminalAction.delete, child: Text('Delete account…')),
       ],
     );
   }
 
-  Future<void> _restart(BuildContext context, WidgetRef ref, _RestartMode mode) async {
+  Future<void> _run(BuildContext context, WidgetRef ref, _TerminalAction action) async {
+    switch (action) {
+      case _TerminalAction.restart:
+        return _restart(context, ref, withPassword: false);
+      case _TerminalAction.restartWithPassword:
+        return _restart(context, ref, withPassword: true);
+      case _TerminalAction.standby:
+        return _standby(context, ref);
+      case _TerminalAction.wake:
+        return _report(context, ref.read(managedTerminalsProvider.notifier).start(terminal.login));
+      case _TerminalAction.archive:
+        return archiveLogins(ref, [terminal.login]);
+      case _TerminalAction.unarchive:
+        ref.read(archivedAccountsProvider.notifier).unarchive(terminal.login);
+        return;
+      case _TerminalAction.delete:
+        return _delete(context, ref);
+    }
+  }
+
+  void _report(BuildContext context, bool sent) {
+    if (sent) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Not connected to the bridge -- try again once connected.')),
+    );
+  }
+
+  Future<void> _restart(BuildContext context, WidgetRef ref, {required bool withPassword}) async {
     String? password;
-    if (mode == _RestartMode.withPassword) {
+    if (withPassword) {
       password = await _askPassword(context);
       if (password == null || !context.mounted) return;
     }
@@ -166,12 +214,37 @@ class ManagedTerminalMenu extends ConsumerWidget {
       confirmLabel: 'Restart',
     );
     if (!confirmed || !context.mounted) return;
-    final sent = ref.read(managedTerminalsProvider.notifier).restart(terminal.login, password: password);
-    if (!sent) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Not connected to the bridge -- try again once connected.')),
-      );
-    }
+    _report(context, ref.read(managedTerminalsProvider.notifier).restart(terminal.login, password: password));
+  }
+
+  Future<void> _standby(BuildContext context, WidgetRef ref) async {
+    final confirmed = await confirmDestructiveAction(
+      context,
+      title: 'Power off terminal',
+      body: 'MetaTrader 5 for ${terminal.login} will be closed on the VPS and stay closed until you power it '
+          'on again. Open positions and pending orders stay with your broker, but nothing watches them while '
+          'it is off: virtual SL/TP, basket targets, grids and the kill-switch all stop.',
+      confirmLabel: 'Power off',
+    );
+    if (!confirmed || !context.mounted) return;
+    final sent = ref.read(managedTerminalsProvider.notifier).stop(terminal.login);
+    if (sent) moveSelectionAwayFrom(ref, {terminal.login});
+    _report(context, sent);
+  }
+
+  Future<void> _delete(BuildContext context, WidgetRef ref) async {
+    final confirmed = await confirmDestructiveAction(
+      context,
+      title: 'Delete account',
+      body: 'MetaTrader 5 for ${terminal.login} will be closed and this account removed from the bridge. Open '
+          'positions and pending orders stay with your broker, unwatched. To use the account again you have '
+          'to add it again with its password.',
+      confirmLabel: 'Delete',
+    );
+    if (!confirmed || !context.mounted) return;
+    final sent = ref.read(managedTerminalsProvider.notifier).delete(terminal.login);
+    if (sent) ref.read(dashboardProvider.notifier).forgetLogin(terminal.login);
+    _report(context, sent);
   }
 
   Future<String?> _askPassword(BuildContext context) {

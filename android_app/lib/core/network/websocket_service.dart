@@ -470,6 +470,22 @@ class WebSocketService {
   bool sendRestartTerminal(String login, {String? password}) =>
       _sendSigned('RESTART_TERMINAL', {'login': login, if (password != null) 'password': password});
 
+  /// Signs and sends a STOP_TERMINAL envelope: the bridge kills the terminal
+  /// it started for [login] and keeps it off (standby) -- also across bridge
+  /// restarts -- until START_TERMINAL. Open positions stay at the broker but
+  /// nothing manages them while it is down, so callers confirm first.
+  bool sendStopTerminal(String login) => _sendSigned('STOP_TERMINAL', {'login': login});
+
+  /// Signs and sends a START_TERMINAL envelope: powers a standby terminal
+  /// back on. Its EA reconnects and re-sends full state. [password] as in
+  /// [sendRestartTerminal].
+  bool sendStartTerminal(String login, {String? password}) =>
+      _sendSigned('START_TERMINAL', {'login': login, if (password != null) 'password': password});
+
+  /// Signs and sends a DELETE_TERMINAL envelope: the bridge kills the
+  /// terminal and forgets the account (its folder stays on disk).
+  bool sendDeleteTerminal(String login) => _sendSigned('DELETE_TERMINAL', {'login': login});
+
   /// Signs and sends a LIST_MANAGED_TERMINALS envelope. Answered by the
   /// bridge with MANAGED_TERMINALS, never relayed to MT5.
   bool sendListManagedTerminals() => _sendSigned('LIST_MANAGED_TERMINALS', const <String, Object?>{});

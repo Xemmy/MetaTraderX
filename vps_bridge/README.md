@@ -217,7 +217,15 @@ the same mechanism as `mt5_ea/scripts/run-headless.ps1`, moved into the bridge.
 so the terminal resumes the login it saved itself; an optional `password` re-sends them.
 `LIST_MANAGED_TERMINALS` returns `MANAGED_TERMINALS`, including `available: false` (and a `reason`)
 when this bridge can't provision. The app then hides "Add account". On startup the bridge relaunches
-any registered terminal that isn't already running.
+any registered terminal that isn't already running -- except ones put on standby.
+`STOP_TERMINAL` powers a managed terminal off and keeps it off: the `standby` flag is persisted in the
+registry, so a bridge restart does not relaunch it, and the resulting EA disconnect raises no
+"terminal disconnected" notification. `START_TERMINAL` (optional `password`, as for restart) clears the
+flag and relaunches; the EA reconnects and re-sends its full state. `DELETE_TERMINAL` kills the terminal
+and drops it from the registry (its folder stays on disk), pushing a final `TERMINAL_STATUS` with
+`removed: true` and purging the bridge's cached state for that account. A standby terminal is reported as
+`state: "stopped"` with `standby: true` and no `lastError`. Open positions are untouched by all three: they
+stay with the broker, unwatched while the EA is down.
 
 **Safety and security:**
 

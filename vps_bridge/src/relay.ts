@@ -36,7 +36,7 @@ interface EaEnvelope {
  *   - SYNC_ALERT_RULES is absent too: wsServer.ts stores the rules in
  *     alerts/alertRuleStore.ts, and this file evaluates them against the
  *     EA frames below. The EA never sees alert rules.
- *   - ADD_ACCOUNT, RESTART_TERMINAL and LIST_MANAGED_TERMINALS are absent
+ *   - ADD_ACCOUNT, RESTART_TERMINAL, STOP_TERMINAL, START_TERMINAL, DELETE_TERMINAL and LIST_MANAGED_TERMINALS are absent
  *     too, but they are not reads: wsServer.ts hands them to
  *     terminals/terminalProvisioner.ts, which starts and stops MT5
  *     terminals on the VPS. No EA can act on them -- an account being added
@@ -261,11 +261,14 @@ export function wireRelay(
     // Critical-event notifier (notifications/criticalEventNotifier.ts):
     // worth paging for even if the app is closed. Fire-and-forget, same
     // reasoning as the EMERGENCY_HALT notification in wsServer.ts.
-    void criticalEventNotifier.notify({
-      kind: "TERMINAL_DISCONNECTED",
-      accountId,
-      message: buildTerminalDisconnectedMessage(accountId),
-    });
+    // Skipped for a terminal the trader powered off on purpose (STOP_TERMINAL).
+    if (!terminalProvisioner?.isStandby(accountId)) {
+      void criticalEventNotifier.notify({
+        kind: "TERMINAL_DISCONNECTED",
+        accountId,
+        message: buildTerminalDisconnectedMessage(accountId),
+      });
+    }
   });
 }
 

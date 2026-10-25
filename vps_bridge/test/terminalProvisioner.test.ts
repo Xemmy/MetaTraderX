@@ -592,6 +592,82 @@ describe("TerminalProvisioner", () => {
     });
   });
 
+  describe("standby / wake / remove", () => {
+    const exe = () => path.join(terminalDir(add.login), "terminal64.exe");
+
+    it("refuses a terminal the bridge didn't start", async () => {
+      const p = make();
+      await expect(p.standby("123")).rejects.toMatchObject({ code: "TERMINAL_NOT_MANAGED" });
+      await expect(p.wake("123")).rejects.toMatchObject({ code: "TERMINAL_NOT_MANAGED" });
+      await expect(p.remove("123")).rejects.toMatchObject({ code: "TERMINAL_NOT_MANAGED" });
+    });
+
+    it("standby kills the process, reports stopped + standby, and ignores the EA disconnect", async () => {
+      const p = make();
+      await p.addAccount(add);
+      p.handleEaConnected(add.login);
+      const pid = ops.running.get(exe())!;
+
+      await p.standby(add.login);
+      p.handleEaDisconnected(add.login);
+
+      expect(ops.killed).toEqual([pid]);
+      expect(ops.running.has(exe())).toBe(false);
+      expect(p.isStandby(add.login)).toBe(true);
+      expect(p.list().terminals[0]).toMatchObject({ state: "stopped", standby: true });
+      expect(p.list().terminals[0].lastError).toBeUndefined();
+      p.stop();
+    });
+
+    it("a standby terminal is not relaunched at bridge startup, and the flag survives a reload", async () => {
+      const first = make();
+      await first.addAccount(add);
+      first.handleEaConnected(add.login);
+      await first.standby(add.login);
+      first.stop();
+      const launchesBefore = ops.launches.length;
+
+      const second = make();
+      second.load();
+      await second.resumeAll();
+
+      expect(ops.launches.length).toBe(launchesBefore);
+      expect(second.list().terminals[0]).toMatchObject({ state: "stopped", standby: true });
+      second.stop();
+    });
+
+    it("wake relaunches and clears standby", async () => {
+      const p = make();
+      await p.addAccount(add);
+      p.handleEaConnected(add.login);
+      await p.standby(add.login);
+      const launchesBefore = ops.launches.length;
+
+      await p.wake(add.login);
+
+      expect(ops.launches.length).toBe(launchesBefore + 1);
+      expect(p.isStandby(add.login)).toBe(false);
+      expect(statuses.at(-1)).toMatchObject({ state: "starting" });
+      p.stop();
+    });
+
+    it("remove kills the process, drops the registry entry and pushes a final removed status", async () => {
+      const p = make();
+      await p.addAccount(add);
+      p.handleEaConnected(add.login);
+
+      await p.remove(add.login);
+
+      expect(ops.running.has(exe())).toBe(false);
+      expect(p.list().terminals).toHaveLength(0);
+      expect(statuses.at(-1)).toMatchObject({ login: add.login, removed: true });
+      const reloaded = make();
+      reloaded.load();
+      expect(reloaded.list().terminals).toHaveLength(0);
+      p.stop();
+    });
+  });
+
   // TODO(security): TESTING ONLY feature -- delete with TERMINAL_STORE_PASSWORDS_INSECURE.
   describe("storePasswordsInsecure (testing only)", () => {
     const registry = () => fs.readFileSync(path.join(root, "data", "terminals.json"), "utf8");

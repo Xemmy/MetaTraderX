@@ -683,6 +683,40 @@ export class WsRelayServer {
     this.lastMtfStructureByAccount.delete(accountId);
   }
 
+  /**
+   * DELETE_TERMINAL: forget everything cached for the account, including the
+   * guard telemetry clearAccountReplayCaches keeps. A deleted account has no
+   * terminal to reconnect, so none of it can be refreshed or used again.
+   * Keys are account ids, which can be `login:label`, so match by login.
+   */
+  purgeAccountState(login: string): void {
+    const maps: Map<string, unknown>[] = [
+      this.lastAccountInfoByAccount,
+      this.lastBalanceByAccount,
+      this.lastSymbolMetaByAccount,
+      this.lastSymbolMetaBySymbolByAccount,
+      this.lastTickByAccount,
+      this.lastFloatingPnlByAccount,
+      this.lastBasketPositionsByAccount,
+      this.lastPendingOrdersByAccount,
+      this.lastBasketStatusByAccount,
+      this.lastFreeMarginByAccount,
+      this.lastLeverageByAccount,
+      this.lastEmergencyHaltByAccount,
+      this.lastAutoStrategyStatusByAccount,
+      this.lastStrategyDeploysStatusByAccount,
+      this.lastEaConfigByAccount,
+      this.lastMarketRegimeByAccount,
+      this.lastMtfStructureByAccount,
+      this.lastMarketWatchByAccount,
+    ];
+    for (const map of maps) {
+      for (const key of [...map.keys()]) {
+        if (key === login || key.startsWith(`${login}:`)) map.delete(key);
+      }
+    }
+  }
+
   start(): void {
     this.httpsServer.listen(config.wss.port, () => {
       logger.info("WSS server listening", { port: config.wss.port });
@@ -1328,7 +1362,14 @@ export class WsRelayServer {
     // only an unrestricted device may manage terminals at all, whichever
     // account it names. Nothing here ever logs the payload -- it can carry
     // a password.
-    if (type === "ADD_ACCOUNT" || type === "RESTART_TERMINAL" || type === "LIST_MANAGED_TERMINALS") {
+    if (
+      type === "ADD_ACCOUNT" ||
+      type === "RESTART_TERMINAL" ||
+      type === "STOP_TERMINAL" ||
+      type === "START_TERMINAL" ||
+      type === "DELETE_TERMINAL" ||
+      type === "LIST_MANAGED_TERMINALS"
+    ) {
       this.handleTerminalManagement(socket, clientId, type, envelope.payload);
       return;
     }
@@ -2261,10 +2302,23 @@ export class WsRelayServer {
       return;
     }
 
-    const operation =
-      type === "ADD_ACCOUNT"
-        ? provisioner.addAccount(payload as AddAccountPayload)
-        : provisioner.restart(login, (payload as RestartTerminalPayload).password);
+    let operation: Promise<unknown>;
+    switch (type) {
+      case "ADD_ACCOUNT":
+        operation = provisioner.addAccount(payload as AddAccountPayload);
+        break;
+      case "STOP_TERMINAL":
+        operation = provisioner.standby(login);
+        break;
+      case "START_TERMINAL":
+        operation = provisioner.wake(login, (payload as RestartTerminalPayload).password);
+        break;
+      case "DELETE_TERMINAL":
+        operation = provisioner.remove(login).then(() => this.purgeAccountState(login));
+        break;
+      default:
+        operation = provisioner.restart(login, (payload as RestartTerminalPayload).password);
+    }
     operation.then(
       (outcome) => {
         if (outcome === "attached") logger.info("ADD_ACCOUNT attached to an existing account", { clientId, login });

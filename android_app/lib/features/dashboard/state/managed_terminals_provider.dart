@@ -111,6 +111,21 @@ class ManagedTerminalsNotifier extends StateNotifier<ManagedTerminalsState> {
     return sent;
   }
 
+  /// STOP_TERMINAL: power the terminal off and keep it off (standby).
+  bool stop(String login) => _sendAndClear(_service.sendStopTerminal(login));
+
+  /// START_TERMINAL: power a standby terminal back on.
+  bool start(String login, {String? password}) =>
+      _sendAndClear(_service.sendStartTerminal(login, password: password));
+
+  /// DELETE_TERMINAL: kill the terminal and forget the account.
+  bool delete(String login) => _sendAndClear(_service.sendDeleteTerminal(login));
+
+  bool _sendAndClear(bool sent) {
+    if (sent) state = state.copyWith(clearLastError: true);
+    return sent;
+  }
+
   void _handleMessage(BridgeInboundMessage message) {
     switch (message) {
       case BridgeBroadcastMessage(:final type, :final payload) when type == MessageType.managedTerminals:
@@ -124,6 +139,10 @@ class ManagedTerminalsNotifier extends StateNotifier<ManagedTerminalsState> {
       case BridgeBroadcastMessage(:final type, :final payload) when type == MessageType.terminalStatus:
         final terminal = ManagedTerminal.fromJson(payload);
         if (terminal.login.isEmpty) return;
+        if (terminal.removed) {
+          state = state.copyWith(terminals: {...state.terminals}..remove(terminal.login));
+          return;
+        }
         state = state.copyWith(terminals: {...state.terminals, terminal.login: terminal});
       case BridgeErrorMessage(:final code, :final detail) when kTerminalManagementErrorCodes.contains(code):
         state = state.copyWith(

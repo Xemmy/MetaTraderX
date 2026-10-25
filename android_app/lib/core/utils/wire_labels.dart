@@ -60,6 +60,9 @@ const Map<String, String> _ackLabels = {
   'STOP_PROFIT_CYCLE': 'Profit cycle stopped',
   'ADD_ACCOUNT': 'MetaTrader 5 is starting for the new account',
   'RESTART_TERMINAL': 'Terminal restarting',
+  'STOP_TERMINAL': 'Terminal powered off (standby)',
+  'START_TERMINAL': 'Terminal powering on',
+  'DELETE_TERMINAL': 'Account removed',
 };
 
 /// Short, scannable label for a guard `code`, prefixed onto its `detail`

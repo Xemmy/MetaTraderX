@@ -49,6 +49,18 @@ function makeFakeProvisioner(addResult: () => Promise<void> = async () => undefi
       calls.push({ op: "restart", args });
       return Promise.resolve();
     },
+    standby: (...args: unknown[]) => {
+      calls.push({ op: "standby", args });
+      return Promise.resolve();
+    },
+    wake: (...args: unknown[]) => {
+      calls.push({ op: "wake", args });
+      return Promise.resolve();
+    },
+    remove: (...args: unknown[]) => {
+      calls.push({ op: "remove", args });
+      return Promise.resolve();
+    },
   };
   return {
     provisioner: fake as unknown as TerminalProvisioner,
@@ -112,15 +124,29 @@ describe("terminal management routing", () => {
     expect(ctx.forwarded).toEqual([]);
   });
 
+  it("routes STOP/START/DELETE_TERMINAL to the provisioner and acks with the login", async () => {
+    const fake = makeFakeProvisioner();
+    const ctx = makeServer({ provisioner: fake.provisioner });
+    ctx.send("STOP_TERMINAL", { login: "777" });
+    ctx.send("START_TERMINAL", { login: "777" });
+    ctx.send("DELETE_TERMINAL", { login: "777" });
+    await flush();
+    expect(fake.calls.map((c) => c.op)).toEqual(["standby", "wake", "remove"]);
+    expect(ctx.sent.map((m) => m.ackType)).toEqual(["STOP_TERMINAL", "START_TERMINAL", "DELETE_TERMINAL"]);
+    expect(ctx.forwarded).toEqual([]);
+  });
+
   it("refuses every terminal command from a scoped device, even for an account in its scope", async () => {
     const fake = makeFakeProvisioner();
     const ctx = makeServer({ scopedTo: ["777"], provisioner: fake.provisioner });
     ctx.send("ADD_ACCOUNT", add, "777");
     ctx.send("RESTART_TERMINAL", { login: "777" }, "777");
     ctx.send("LIST_MANAGED_TERMINALS", {}, "777");
+    ctx.send("STOP_TERMINAL", { login: "777" }, "777");
     await flush();
     expect(fake.calls).toEqual([]);
     expect(ctx.sent.map((m) => m.code)).toEqual([
+      "TERMINAL_MANAGEMENT_NOT_AUTHORIZED",
       "TERMINAL_MANAGEMENT_NOT_AUTHORIZED",
       "TERMINAL_MANAGEMENT_NOT_AUTHORIZED",
       "TERMINAL_MANAGEMENT_NOT_AUTHORIZED",

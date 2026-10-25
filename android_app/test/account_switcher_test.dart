@@ -4,6 +4,7 @@ import 'package:android_app/core/models/bridge_inbound_message.dart';
 import 'package:android_app/core/models/message_type.dart';
 import 'package:android_app/core/network/connection_status.dart';
 import 'package:android_app/core/network/websocket_service.dart';
+import 'package:android_app/core/settings/archived_accounts_repository.dart';
 import 'package:android_app/features/dashboard/providers/dashboard_providers.dart';
 import 'package:android_app/features/main/screens/main_screen.dart';
 import 'package:flutter/material.dart';
@@ -103,6 +104,61 @@ void main() {
 
     // The notifier's watchdog is a periodic timer: tear the tree down and
     // dispose inside the test so it is cancelled before the timer check.
+    await tester.pumpWidget(const SizedBox());
+    container.dispose();
+  });
+
+  testWidgets('Select + Archive hides accounts from the list and files them in the Archived folder', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(420, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final container = ProviderContainer(overrides: [webSocketServiceProvider.overrideWithValue(fake)]);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: MainScreen()),
+      ),
+    );
+    for (final (id, eq) in [('1001', 1000.0), ('1002', 2000.0), ('1003', 3000.0)]) {
+      fake.account(id, eq);
+    }
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(container.read(dashboardProvider).selectedAccountId, '1001');
+
+    await tester.tap(find.byKey(const ValueKey('account-switcher')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    final sheet = find.byType(BottomSheet);
+    Finder row(String id) => find.descendant(of: sheet, matching: find.byKey(ValueKey('account-row-$id')));
+
+    await tester.tap(find.byKey(const ValueKey('account-select-toggle')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('account-check-1001')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('account-check-1002')));
+    await tester.pump();
+    // Ticking rows must not switch account or close the sheet.
+    expect(find.byType(BottomSheet), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('account-bulk-archive')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(row('1001'), findsNothing);
+    expect(row('1002'), findsNothing);
+    expect(row('1003'), findsOneWidget);
+    expect(container.read(archivedAccountsProvider), {'1001', '1002'});
+    // The selected account was archived, so the selection moved to one that stays visible.
+    expect(container.read(dashboardProvider).selectedAccountId, '1003');
+    expect(find.text('Archived (2)'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('archived-accounts-section')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const ValueKey('account-unarchive-1002')));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(row('1002'), findsOneWidget);
+    expect(container.read(archivedAccountsProvider), {'1001'});
+
     await tester.pumpWidget(const SizedBox());
     container.dispose();
   });

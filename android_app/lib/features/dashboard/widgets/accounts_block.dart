@@ -6,6 +6,7 @@ import '../../../core/models/account_snapshot.dart';
 import '../../../core/models/copy_trade.dart';
 import '../../../core/models/managed_terminal.dart';
 import '../../../core/network/connection_status.dart';
+import '../../../core/settings/archived_accounts_repository.dart';
 import '../../../core/settings/copy_trade_settings_repository.dart';
 import '../../../core/settings/default_account_repository.dart';
 import '../../../core/theme/app_spacing.dart';
@@ -15,7 +16,10 @@ import '../../../core/utils/format_money.dart';
 import '../../../widgets/account_mode_badge.dart';
 import '../../../widgets/pnl_text.dart';
 import '../providers/dashboard_providers.dart';
+import '../state/account_actions.dart';
 import '../state/managed_terminals_provider.dart';
+import '../../../widgets/confirm_destructive_action.dart';
+import 'archived_accounts_section.dart';
 import 'managed_terminals_section.dart';
 
 /// Every connected account as one full-width row each, stacked vertically --
@@ -26,9 +30,15 @@ import 'managed_terminals_section.dart';
 /// equity/balance and the broker. Shared by the Dashboard's Accounts block
 /// and the AppBar's account switcher sheet.
 class AccountList extends ConsumerWidget {
-  const AccountList({super.key, this.size = BlockSize.medium, this.onSelected});
+  const AccountList({super.key, this.size = BlockSize.medium, this.onSelected, this.bulkSelection, this.onToggleBulk});
 
   final BlockSize size;
+
+  /// Non-null puts the list in multi-select mode: rows show a checkbox, a tap
+  /// toggles the row through [onToggleBulk] instead of switching account.
+  /// Holds account ids.
+  final Set<String>? bulkSelection;
+  final void Function(String accountId)? onToggleBulk;
 
   /// Called after a row is tapped and the selection changed (the switcher
   /// sheet uses it to close itself).
@@ -36,7 +46,11 @@ class AccountList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final accounts = ref.watch(dashboardProvider.select((s) => s.sortedAccountEntries));
+    final archived = ref.watch(archivedAccountsProvider);
+    final accounts = [
+      for (final entry in ref.watch(dashboardProvider.select((s) => s.sortedAccountEntries)))
+        if (!archived.contains(copyLoginOf(entry.key))) entry,
+    ];
     final selectedId = ref.watch(dashboardProvider.select((s) => s.selectedAccountId));
     final stale = ref.watch(dashboardProvider.select((s) => s.staleAccountIds));
     final copy = ref.watch(copyTradeSettingsProvider);
@@ -61,7 +75,13 @@ class AccountList extends ConsumerWidget {
             detailed: size == BlockSize.large,
             isDefault: accounts[i].key == defaultId,
             onToggleDefault: () => ref.read(defaultAccountProvider.notifier).toggle(accounts[i].key),
+            checked: bulkSelection?.contains(accounts[i].key),
+            onArchive: () => archiveLogins(ref, [copyLoginOf(accounts[i].key)]),
             onTap: () {
+              if (bulkSelection != null) {
+                onToggleBulk?.call(accounts[i].key);
+                return;
+              }
               ref.read(dashboardProvider.notifier).selectAccount(accounts[i].key);
               onSelected?.call();
             },
@@ -85,7 +105,16 @@ class AccountRow extends StatelessWidget {
     required this.onTap,
     this.isDefault = false,
     this.onToggleDefault,
+    this.checked,
+    this.onArchive,
   });
+
+  /// Archives an account that has no managed terminal (so no menu to hold the action).
+  final VoidCallback? onArchive;
+
+  /// Non-null while the picker is in multi-select mode: the row shows this
+  /// checkbox instead of its star and menu.
+  final bool? checked;
 
   /// This is the account the app selects on launch.
   final bool isDefault;
@@ -112,6 +141,7 @@ class AccountRow extends StatelessWidget {
     final floating = snapshot.basketStatus?.accountFloatingPnl;
     final ratio = snapshot.equityToBalancePercent;
     final radius = context.shape.cardRadius;
+    final standby = terminal?.standby == true;
 
     return Material(
       color: selected ? tokens.fillOf(tokens.brand) : tokens.surface,
@@ -129,7 +159,15 @@ class AccountRow extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  _StatusDot(stale: stale),
+                  if (checked != null)
+                    Checkbox(
+                      key: ValueKey('account-check-$accountId'),
+                      value: checked,
+                      visualDensity: VisualDensity.compact,
+                      onChanged: (_) => onTap(),
+                    )
+                  else
+                    _StatusDot(stale: stale && !standby, standby: standby),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(
@@ -138,7 +176,9 @@ class AccountRow extends StatelessWidget {
                     ),
                   ),
                   AccountModeBadge(isDemo: snapshot.accountInfo?.isDemo),
-                  if (onToggleDefault != null)
+                  if (checked != null)
+                    const SizedBox(width: AppSpacing.sm)
+                  else if (onToggleDefault != null)
                     IconButton(
                       key: ValueKey('account-default-$accountId'),
                       visualDensity: VisualDensity.compact,
@@ -160,7 +200,18 @@ class AccountRow extends StatelessWidget {
                     snapshot.equity == null ? '--' : formatMoney(snapshot.equity!, snapshot.currency),
                     style: context.text.titleSmall?.copyWith(fontFeatures: AppTypography.numericFeatures),
                   ),
-                  if (terminal != null) ManagedTerminalMenu(terminal: terminal!),
+                  if (checked == null)
+                    if (terminal != null)
+                      ManagedTerminalMenu(terminal: terminal!)
+                    else if (onArchive != null)
+                      IconButton(
+                        key: ValueKey('account-archive-$accountId'),
+                        visualDensity: VisualDensity.compact,
+                        iconSize: 20,
+                        tooltip: 'Archive account',
+                        icon: const Icon(Icons.archive_outlined),
+                        onPressed: onArchive,
+                      ),
                 ],
               ),
               const SizedBox(height: AppSpacing.xs),
@@ -169,11 +220,13 @@ class AccountRow extends StatelessWidget {
                   const SizedBox(width: 16),
                   Expanded(
                     child: Text(
-                      stale
-                          ? 'No data recently -- terminal may be offline'
-                          : (terminal?.lastError ?? (selected ? 'Showing on every tab' : 'Tap to view')),
+                      standby
+                          ? 'Standby -- terminal powered off'
+                          : stale
+                              ? 'No data recently -- terminal may be offline'
+                              : (terminal?.lastError ?? (selected ? 'Showing on every tab' : 'Tap to view')),
                       style: context.text.labelSmall?.copyWith(
-                        color: stale || terminal?.lastError != null ? tokens.negative : null,
+                        color: !standby && (stale || terminal?.lastError != null) ? tokens.negative : null,
                       ),
                     ),
                   ),
@@ -232,9 +285,12 @@ class _Figure extends StatelessWidget {
 }
 
 class _StatusDot extends StatelessWidget {
-  const _StatusDot({required this.stale});
+  const _StatusDot({required this.stale, this.standby = false});
 
   final bool stale;
+
+  /// Powered off on purpose: a neutral dot, not the red "offline" one.
+  final bool standby;
 
   @override
   Widget build(BuildContext context) {
@@ -242,7 +298,10 @@ class _StatusDot extends StatelessWidget {
     return Container(
       width: 8,
       height: 8,
-      decoration: BoxDecoration(shape: BoxShape.circle, color: stale ? tokens.negative : tokens.positive),
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: standby ? tokens.textSecondary : (stale ? tokens.negative : tokens.positive),
+      ),
     );
   }
 }
@@ -257,11 +316,18 @@ class AccountSwitcherButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
-    final (selected, count, status, isDemo) = ref.watch(
+    final (selected, ids, status, isDemo) = ref.watch(
       dashboardProvider.select(
-        (s) => (s.selectedAccountId, s.accounts.length, s.connectionStatus, s.accountInfo?.isDemo),
+        // A joined String, not a list, so select() compares by value.
+        (s) => (s.selectedAccountId, s.accounts.keys.join('|'), s.connectionStatus, s.accountInfo?.isDemo),
       ),
     );
+    final archived = ref.watch(archivedAccountsProvider);
+    final count = ids.isEmpty ? 0 : ids.split('|').length;
+    // Other accounts still in the picker besides the one shown on the chip.
+    final others = ids.isEmpty
+        ? 0
+        : ids.split('|').where((id) => id != selected && !archived.contains(copyLoginOf(id))).length;
     if (count == 0 || selected == null) {
       return const Padding(
         padding: EdgeInsets.symmetric(horizontal: 12),
@@ -311,9 +377,9 @@ class AccountSwitcherButton extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    if (count > 1) ...[
+                    if (others > 0) ...[
                       const SizedBox(width: 6),
-                      Text('+${count - 1}', style: context.text.labelSmall?.copyWith(color: tokens.textSecondary)),
+                      Text('+$others', style: context.text.labelSmall?.copyWith(color: tokens.textSecondary)),
                     ],
                     const SizedBox(width: 6),
                     // Always beside the account it describes, on every tab: which
@@ -327,25 +393,130 @@ class AccountSwitcherButton extends ConsumerWidget {
                 context: context,
                 isScrollControlled: true,
                 showDragHandle: true,
-                builder: (sheetContext) => SafeArea(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.xl),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text('Accounts', style: sheetContext.text.titleLarge),
-                        const SizedBox(height: AppSpacing.md),
-                        AccountList(size: BlockSize.large, onSelected: () => Navigator.of(sheetContext).pop()),
-                        AppSpacing.gapLg,
-                        const ManagedTerminalsSection(),
-                      ],
-                    ),
-                  ),
-                ),
+                builder: (sheetContext) => const SafeArea(child: AccountPickerSheet()),
               ),
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The body of the AppBar switcher's sheet: the account list plus the tools to
+/// put accounts away. "Select" turns the rows into checkboxes so several can
+/// be archived or powered off at once; archived accounts collect in a folder
+/// below the list.
+class AccountPickerSheet extends ConsumerStatefulWidget {
+  const AccountPickerSheet({super.key});
+
+  @override
+  ConsumerState<AccountPickerSheet> createState() => _AccountPickerSheetState();
+}
+
+class _AccountPickerSheetState extends ConsumerState<AccountPickerSheet> {
+  /// Null outside multi-select mode; otherwise the checked account ids.
+  Set<String>? _selection;
+
+  void _toggle(String accountId) {
+    final current = _selection;
+    if (current == null) return;
+    setState(() {
+      _selection = current.contains(accountId) ? ({...current}..remove(accountId)) : {...current, accountId};
+    });
+  }
+
+  void _archiveSelected() {
+    final logins = {for (final id in _selection ?? const <String>{}) copyLoginOf(id)};
+    archiveLogins(ref, logins);
+    setState(() => _selection = null);
+  }
+
+  Future<void> _powerOffSelected(Set<String> logins) async {
+    final confirmed = await confirmDestructiveAction(
+      context,
+      title: 'Power off ${logins.length} terminal${logins.length == 1 ? '' : 's'}',
+      body: 'MetaTrader 5 will be closed on the VPS for ${logins.join(', ')} and stay closed until you power '
+          'it on again. Open positions and pending orders stay with your broker, but nothing watches them '
+          'while it is off: virtual SL/TP, basket targets, grids and the kill-switch all stop.',
+      confirmLabel: 'Power off',
+    );
+    if (!confirmed || !mounted) return;
+    final notifier = ref.read(managedTerminalsProvider.notifier);
+    var allSent = true;
+    for (final login in logins) {
+      allSent = notifier.stop(login) && allSent;
+    }
+    if (allSent) moveSelectionAwayFrom(ref, logins);
+    setState(() => _selection = null);
+    if (!allSent && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Not connected to the bridge -- try again once connected.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selection = _selection;
+    final managed = ref.watch(managedTerminalsProvider);
+    final powerable = {
+      for (final id in selection ?? const <String>{})
+        if (managed.available == true && managed.terminals[copyLoginOf(id)]?.standby == false) copyLoginOf(id),
+    };
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text('Accounts', style: context.text.titleLarge)),
+              TextButton(
+                key: const ValueKey('account-select-toggle'),
+                onPressed: () => setState(() => _selection = selection == null ? <String>{} : null),
+                child: Text(selection == null ? 'Select' : 'Done'),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          AccountList(
+            size: BlockSize.large,
+            onSelected: () => Navigator.of(context).pop(),
+            bulkSelection: selection,
+            onToggleBulk: _toggle,
+          ),
+          if (selection != null && selection.isNotEmpty) ...[
+            AppSpacing.gapMd,
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    key: const ValueKey('account-bulk-archive'),
+                    icon: const Icon(Icons.archive_outlined),
+                    label: Text('Archive (${selection.length})'),
+                    onPressed: _archiveSelected,
+                  ),
+                ),
+                if (powerable.isNotEmpty) ...[
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      key: const ValueKey('account-bulk-power-off'),
+                      icon: const Icon(Icons.power_settings_new),
+                      label: Text('Power off (${powerable.length})'),
+                      onPressed: () => _powerOffSelected(powerable),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+          AppSpacing.gapLg,
+          const ArchivedAccountsSection(),
+          const ManagedTerminalsSection(),
+        ],
       ),
     );
   }
