@@ -256,6 +256,33 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// Activity tabs display (Multi-Account Selector, AppBar dropdown).
   void selectAccount(String accountId) {
     if (!state.accounts.containsKey(accountId)) return;
+    // An explicit pick always wins over the default for the rest of this
+    // session; the default only decides what a fresh launch lands on.
+    _userPickedAccount = true;
+    _applySelection(accountId);
+  }
+
+  /// The persisted default account (see `defaultAccountProvider`), or null.
+  String? _defaultAccountId;
+  bool _userPickedAccount = false;
+
+  /// Tells the notifier which account is the default. If that account is
+  /// already connected and the trader hasn't picked one this session, it is
+  /// selected now; otherwise it is selected the moment its first broadcast
+  /// arrives (see [_updateAccount]).
+  void setDefaultAccount(String? accountId) {
+    _defaultAccountId = accountId;
+    _preferDefaultAccount();
+  }
+
+  void _preferDefaultAccount() {
+    final preferred = _defaultAccountId;
+    if (preferred == null || _userPickedAccount) return;
+    if (state.selectedAccountId == preferred || !state.accounts.containsKey(preferred)) return;
+    _applySelection(preferred);
+  }
+
+  void _applySelection(String accountId) {
     state = state.copyWith(selectedAccountId: accountId);
     // The newly selected account has its own risk reading, or none at all --
     // clearing this re-arms [_checkRiskReading] on the next tick instead of
@@ -2156,6 +2183,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       // the trader's current view out from under them.
       selectedAccountId: state.selectedAccountId ?? accountId,
     );
+    // The default account may connect after another one did; move to it
+    // unless the trader already chose a view this session.
+    _preferDefaultAccount();
   }
 
   @override

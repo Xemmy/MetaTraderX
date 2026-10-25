@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/websocket_service.dart';
 import '../../../core/notifications/alert_notifier.dart';
 import '../../../core/settings/alert_rules_repository.dart';
+import '../../../core/settings/default_account_repository.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/settings/settings_providers.dart';
 import '../state/dashboard_notifier.dart';
@@ -33,5 +34,13 @@ final dashboardProvider = StateNotifierProvider<DashboardNotifier, DashboardStat
     notificationService: ref.watch(alertNotificationServiceProvider),
     alertsEnabled: () => ref.read(featureFlagsProvider).showAlerts,
   );
-  return DashboardNotifier(service, alertEvaluation: alertEvaluation);
+  final notifier = DashboardNotifier(service, alertEvaluation: alertEvaluation);
+  // fireImmediately covers a default that loaded before this notifier existed;
+  // later changes (the star in the account list, or the async load) re-apply.
+  ref.listen<String?>(
+    defaultAccountProvider,
+    (_, next) => notifier.setDefaultAccount(next),
+    fireImmediately: true,
+  );
+  return notifier;
 });

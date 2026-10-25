@@ -7,6 +7,7 @@ import '../../../core/models/copy_trade.dart';
 import '../../../core/models/managed_terminal.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/copy_trade_settings_repository.dart';
+import '../../../core/settings/default_account_repository.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
@@ -39,6 +40,7 @@ class AccountList extends ConsumerWidget {
     final selectedId = ref.watch(dashboardProvider.select((s) => s.selectedAccountId));
     final stale = ref.watch(dashboardProvider.select((s) => s.staleAccountIds));
     final copy = ref.watch(copyTradeSettingsProvider);
+    final defaultId = ref.watch(defaultAccountProvider);
     // Only accounts the bridge started get terminal controls; a manually
     // attached account has no managed terminal to restart.
     final managed = ref.watch(managedTerminalsProvider);
@@ -57,6 +59,8 @@ class AccountList extends ConsumerWidget {
             terminal: managed.available == true ? managed.terminals[copyLoginOf(accounts[i].key)] : null,
             copyTarget: copy.enabled && accounts[i].key != selectedId && copy.targetFor(accounts[i].key).included,
             detailed: size == BlockSize.large,
+            isDefault: accounts[i].key == defaultId,
+            onToggleDefault: () => ref.read(defaultAccountProvider.notifier).toggle(accounts[i].key),
             onTap: () {
               ref.read(dashboardProvider.notifier).selectAccount(accounts[i].key);
               onSelected?.call();
@@ -79,7 +83,15 @@ class AccountRow extends StatelessWidget {
     required this.copyTarget,
     required this.detailed,
     required this.onTap,
+    this.isDefault = false,
+    this.onToggleDefault,
   });
+
+  /// This is the account the app selects on launch.
+  final bool isDefault;
+
+  /// Null hides the star (callers that only display a row).
+  final VoidCallback? onToggleDefault;
 
   final String accountId;
   final AccountSnapshot snapshot;
@@ -126,7 +138,17 @@ class AccountRow extends StatelessWidget {
                     ),
                   ),
                   AccountModeBadge(isDemo: snapshot.accountInfo?.isDemo),
-                  const SizedBox(width: AppSpacing.sm),
+                  if (onToggleDefault != null)
+                    IconButton(
+                      key: ValueKey('account-default-$accountId'),
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 20,
+                      tooltip: isDefault ? 'Default account (tap to clear)' : 'Make default account',
+                      icon: Icon(isDefault ? Icons.star : Icons.star_border, color: isDefault ? tokens.brand : null),
+                      onPressed: onToggleDefault,
+                    )
+                  else
+                    const SizedBox(width: AppSpacing.sm),
                   if (copyTarget) ...[
                     Tooltip(
                       message: 'Orders you place are copied here',
