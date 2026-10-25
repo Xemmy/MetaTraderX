@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/execute_order.dart';
 import '../../../core/network/connection_status.dart';
+import '../../../core/settings/selected_symbol_provider.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
@@ -32,7 +33,6 @@ class _QuickTradeCardState extends ConsumerState<QuickTradeCard> {
   final _slPips = TextEditingController();
   final _tp = TextEditingController();
   bool _money = false;
-  String? _symbol;
   String? _error;
 
   @override
@@ -50,12 +50,13 @@ class _QuickTradeCardState extends ConsumerState<QuickTradeCard> {
     );
     final catalog = ref.watch(dashboardProvider.select((s) => s.symbolCatalog));
     final current = ref.watch(dashboardProvider.select((s) => s.symbolInfo?.name));
+    final picked = ref.watch(selectedSymbolProvider);
     final options = <String>{
-      if (_symbol != null) _symbol!,
+      if (picked != null) picked,
       if (current != null && current.isNotEmpty) current,
       for (final s in catalog.symbols) s.broker,
     }.toList();
-    final symbol = _symbol ?? (options.isEmpty ? null : options.first);
+    final symbol = picked ?? (options.isEmpty ? null : options.first);
 
     return AppSectionCard(
       title: 'Quick trade',
@@ -75,7 +76,7 @@ class _QuickTradeCardState extends ConsumerState<QuickTradeCard> {
                   isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Symbol', isDense: true),
                   items: [for (final o in options) DropdownMenuItem(value: o, child: Text(o))],
-                  onChanged: (v) => setState(() => _symbol = v),
+                  onChanged: (v) => ref.read(selectedSymbolProvider.notifier).state = v,
                 ),
               ),
               const SizedBox(width: AppSpacing.sm),
@@ -152,7 +153,7 @@ class _QuickTradeCardState extends ConsumerState<QuickTradeCard> {
   Future<void> _submit(OrderSide side) async {
     setState(() => _error = null);
     final state = ref.read(dashboardProvider);
-    final symbol = _symbol ?? state.symbolInfo?.name ?? state.symbolCatalog.symbols.firstOrNull?.broker;
+    final symbol = ref.read(selectedSymbolProvider) ?? state.symbolInfo?.name ?? state.symbolCatalog.symbols.firstOrNull?.broker;
     if (symbol == null || symbol.isEmpty) {
       setState(() => _error = 'Choose a symbol first');
       return;

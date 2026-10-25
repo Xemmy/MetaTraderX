@@ -11,6 +11,7 @@ import '../../../core/models/symbol_category.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/settings/grid_preset_repository.dart';
+import '../../../core/settings/selected_symbol_provider.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/utils/grid_calculator.dart';
 import '../../../core/utils/price_points_converter.dart';
@@ -113,7 +114,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   void initState() {
     super.initState();
     final state = ref.read(dashboardProvider);
-    _symbol = state.symbolInfo?.name ?? '';
+    _symbol = ref.read(selectedSymbolProvider) ?? state.symbolInfo?.name ?? '';
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbolSubscription());
     for (final controller in [
       _rangeStartController,
@@ -515,6 +516,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                   _symbol = symbols.isEmpty ? '' : symbols.first;
                   _symbolError = null;
                 });
+                if (_symbol.isNotEmpty) ref.read(selectedSymbolProvider.notifier).state = _symbol;
                 WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbolSubscription());
               },
             ),

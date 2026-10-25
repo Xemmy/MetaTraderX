@@ -7,6 +7,7 @@ import '../../../core/models/max_lot_ladder_status.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/settings/max_lot_prefs.dart';
+import '../../../core/settings/selected_symbol_provider.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/utils/max_lot_ladder_calculator.dart';
 import '../../../widgets/confirm_destructive_action.dart';
@@ -49,7 +50,7 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
   @override
   void initState() {
     super.initState();
-    _symbol = ref.read(dashboardProvider).symbolInfo?.name ?? '';
+    _symbol = ref.read(selectedSymbolProvider) ?? ref.read(dashboardProvider).symbolInfo?.name ?? '';
     _maxOrdersController.text = ref.read(maxLotMaxOrdersProvider).toString();
     _slDistanceController.text = _formatDistance(ref.read(maxLotSlDistanceProvider));
     _slController.addListener(() => setState(() {}));
@@ -212,6 +213,7 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
             selected: _symbol.isEmpty ? const [] : [_symbol],
             onSelectionChanged: (symbols) {
               setState(() => _symbol = symbols.isEmpty ? '' : symbols.first);
+              if (_symbol.isNotEmpty) ref.read(selectedSymbolProvider.notifier).state = _symbol;
               WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbolSubscription());
             },
           ),

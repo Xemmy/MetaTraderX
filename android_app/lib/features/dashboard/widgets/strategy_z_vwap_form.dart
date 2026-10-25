@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/connection_status.dart';
+import '../../../core/settings/selected_symbol_provider.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../widgets/symbol_selector_widget.dart';
@@ -45,6 +46,12 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
   String? _symbolError;
   String? _submitError;
   bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _symbol = ref.read(selectedSymbolProvider) ?? '';
+  }
 
   @override
   void dispose() {
@@ -94,6 +101,7 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
               errorText: _symbolError,
               onSelectionChanged: (symbols) => setState(() {
                 _symbol = symbols.isEmpty ? '' : symbols.first;
+                if (_symbol.isNotEmpty) ref.read(selectedSymbolProvider.notifier).state = _symbol;
                 _symbolError = null;
                 // A different instrument is a different risk picture, so the
                 // XAUUSD volatility acknowledgement has to be re-given.

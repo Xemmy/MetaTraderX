@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/deploy_strategy_n_night_scalp.dart';
+import '../../../core/settings/selected_symbol_provider.dart';
 import '../../../widgets/symbol_selector_widget.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
@@ -46,6 +47,12 @@ class _StrategyNNightScalpFormState extends ConsumerState<StrategyNNightScalpFor
   bool _submitting = false;
 
   @override
+  void initState() {
+    super.initState();
+    _symbol = ref.read(selectedSymbolProvider) ?? '';
+  }
+
+  @override
   void dispose() {
     for (final c in [_startController, _endController, _spreadController, _tpController, _slAtrController, _maxTradesController, _adxController]) {
       c.dispose();
@@ -72,6 +79,7 @@ class _StrategyNNightScalpFormState extends ConsumerState<StrategyNNightScalpFor
               errorText: _symbolError,
               onSelectionChanged: (symbols) => setState(() {
                 _symbol = symbols.isEmpty ? '' : symbols.first;
+                if (_symbol.isNotEmpty) ref.read(selectedSymbolProvider.notifier).state = _symbol;
                 _symbolError = null;
               }),
             ),

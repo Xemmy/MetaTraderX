@@ -9,6 +9,7 @@ import '../../../core/models/symbol_info.dart';
 import '../../../core/models/trade_update.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/execution_preset_repository.dart';
+import '../../../core/settings/selected_symbol_provider.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
@@ -120,7 +121,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
   void initState() {
     super.initState();
     final state = ref.read(dashboardProvider);
-    _symbol = state.symbolInfo?.name ?? '';
+    _symbol = ref.read(selectedSymbolProvider) ?? state.symbolInfo?.name ?? '';
     // A settings read that's already resolved (e.g. this widget remounted
     // after the very first load already completed) seeds immediately;
     // otherwise build()'s ref.listen below catches the load transition.
@@ -249,6 +250,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
 
   void _onSymbolChanged(String newSymbol) {
     if (newSymbol == _symbol) return;
+    if (newSymbol.isNotEmpty) ref.read(selectedSymbolProvider.notifier).state = newSymbol;
     setState(() {
       _symbol = newSymbol;
       _pendingOrderId = null;
