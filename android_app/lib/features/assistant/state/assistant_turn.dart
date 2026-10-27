@@ -4,7 +4,13 @@
 /// restarts, and not synced anywhere; a fresh session starts with an empty
 /// conversation.
 class AssistantTurn {
-  const AssistantTurn({required this.question, required this.at, this.answer, this.error});
+  const AssistantTurn({
+    required this.question,
+    required this.at,
+    this.answer,
+    this.error,
+    this.toolsUsed = const [],
+  });
 
   final String question;
   final DateTime at;
@@ -21,9 +27,20 @@ class AssistantTurn {
   /// has arrived.
   final String? error;
 
+  /// The bridge's names for the read-only data lookups it made to produce
+  /// [answer] (ASSISTANT_RESPONSE's `toolsUsed`), e.g. `get_trade_history_summary`.
+  /// Empty when it answered from the snapshot alone, or while pending.
+  final List<String> toolsUsed;
+
   bool get isPending => answer == null && error == null;
 
-  AssistantTurn copyWith({String? answer, String? error}) {
-    return AssistantTurn(question: question, at: at, answer: answer ?? this.answer, error: error ?? this.error);
+  AssistantTurn copyWith({String? answer, String? error, List<String>? toolsUsed}) {
+    return AssistantTurn(
+      question: question,
+      at: at,
+      answer: answer ?? this.answer,
+      error: error ?? this.error,
+      toolsUsed: toolsUsed ?? this.toolsUsed,
+    );
   }
 }

@@ -16,6 +16,10 @@
  * has" -- see AssistantContextPayload's own doc comment in schemas/types.ts
  * for exactly what crosses the wire and what never does.
  */
+/** Caps how much earlier conversation can ride along with one question (prompt size / cost). */
+export const ASSISTANT_HISTORY_MAX_TURNS = 6;
+export const ASSISTANT_HISTORY_MAX_ANSWER_CHARS = 2000;
+
 export const qAssistantSchema = {
   $id: "Q_ASSISTANT",
   type: "object",
@@ -27,6 +31,24 @@ export const qAssistantSchema = {
     // and, combined with config.assistant.maxRequestsPerMinutePerConnection
     // (wsServer.ts), is the pair of guards against runaway spend.
     question: { type: "string", minLength: 1, maxLength: 500 },
+    // Conversation memory: the app replays its last few completed turns,
+    // oldest first. The bridge stays stateless, so this is the only place
+    // earlier turns can come from. Bounded on every axis -- turn count,
+    // question length (same cap as `question`) and answer length -- because
+    // all of it is replayed into the prompt on every call.
+    history: {
+      type: "array",
+      maxItems: ASSISTANT_HISTORY_MAX_TURNS,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["question", "answer"],
+        properties: {
+          question: { type: "string", minLength: 1, maxLength: 500 },
+          answer: { type: "string", minLength: 1, maxLength: ASSISTANT_HISTORY_MAX_ANSWER_CHARS },
+        },
+      },
+    },
     context: {
       type: "object",
       additionalProperties: false,

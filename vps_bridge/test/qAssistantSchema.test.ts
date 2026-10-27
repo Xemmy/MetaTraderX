@@ -127,3 +127,30 @@ describe("Q_ASSISTANT payload schema", () => {
     expect(validatePayloadForType("Q_ASSISTANT", { question: "q", context: badContext }).valid).toBe(false);
   });
 });
+
+describe("Q_ASSISTANT history (conversation memory)", () => {
+  const turn = { question: "Where is my drawdown?", answer: "2% of a 20% ceiling." };
+  const check = (history: unknown) =>
+    validatePayloadForType("Q_ASSISTANT", { question: "and now?", context: validContext, history }).valid;
+
+  it("is optional", () => {
+    expect(validatePayloadForType("Q_ASSISTANT", { question: "q", context: validContext }).valid).toBe(true);
+  });
+
+  it("accepts up to 6 well-formed turns", () => {
+    expect(check([turn])).toBe(true);
+    expect(check(Array.from({ length: 6 }, () => turn))).toBe(true);
+    expect(check([])).toBe(true);
+  });
+
+  it("rejects more than 6 turns", () => {
+    expect(check(Array.from({ length: 7 }, () => turn))).toBe(false);
+  });
+
+  it("rejects empty or oversized text and unknown turn fields", () => {
+    expect(check([{ ...turn, question: "" }])).toBe(false);
+    expect(check([{ ...turn, answer: "x".repeat(2001) }])).toBe(false);
+    expect(check([{ ...turn, question: "x".repeat(501) }])).toBe(false);
+    expect(check([{ ...turn, role: "system" }])).toBe(false);
+  });
+});

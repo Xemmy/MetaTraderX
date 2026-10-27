@@ -1,3 +1,4 @@
+import '../../features/assistant/state/assistant_turn.dart';
 import '../../features/dashboard/state/dashboard_state.dart';
 
 /// Builds the redacted account snapshot sent alongside every AI Assistant
@@ -70,3 +71,34 @@ Map<String, dynamic> buildAssistantContext(DashboardState state) {
     },
   };
 }
+
+/// Mirrors qAssistant.schema.ts's ASSISTANT_HISTORY_MAX_TURNS and the
+/// per-text caps on a `history` entry -- the bridge rejects a payload over
+/// them outright, so this trims to fit rather than risk a refused question.
+const int assistantHistoryMaxTurns = 6;
+const int assistantHistoryMaxQuestionChars = 500;
+const int assistantHistoryMaxAnswerChars = 2000;
+
+/// Builds Q_ASSISTANT's `history`: the most recent *answered* turns, oldest
+/// first, so a follow-up ("why?") has something to refer to. The bridge keeps
+/// no conversation state, so the app replays what it already displays.
+///
+/// Failed and still-pending turns are skipped -- an error string is not
+/// something the model said, and replaying it would mislead the next answer.
+List<Map<String, String>> buildAssistantHistory(List<AssistantTurn> conversation) {
+  final answered = [
+    for (final turn in conversation)
+      if (turn.question.isNotEmpty && (turn.answer?.isNotEmpty ?? false)) turn,
+  ];
+  final recent =
+      answered.length > assistantHistoryMaxTurns ? answered.sublist(answered.length - assistantHistoryMaxTurns) : answered;
+  return [
+    for (final turn in recent)
+      {
+        'question': _truncate(turn.question, assistantHistoryMaxQuestionChars),
+        'answer': _truncate(turn.answer!, assistantHistoryMaxAnswerChars),
+      },
+  ];
+}
+
+String _truncate(String text, int maxChars) => text.length <= maxChars ? text : text.substring(0, maxChars);

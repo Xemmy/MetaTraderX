@@ -26,7 +26,7 @@ The HMAC secret is a shared key that signs every message (integrity, freshness, 
 
 **Does it work on netting accounts?** It partly works. Tranches, Rescue Hedge and Profit Cycle need hedging, the EA warns at OnInit, and `ACCOUNT_INFO.hedgingSupported` gates the UI.
 
-**Can the AI assistant place trades?** No. It is read-only by construction, because the provider returns text only and there is no wire path to a command.
+**Can the AI assistant place trades?** No. It is read-only by construction: its only tools are bridge-side lookups (`assistant/tools.ts`) that read caches and the trade journal, and there is no wire path from an answer to a command.
 
 **Can the bridge run on Linux and MT5 elsewhere?** The bridge itself runs anywhere with Node ≥ 20. Terminal provisioning and the scripts are Windows-only. The EA must reach the bridge over loopback (or a widened `TCP_HOST`/`TCP_ALLOWED_IPS` on a private network).
 

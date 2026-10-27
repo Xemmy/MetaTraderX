@@ -16,7 +16,8 @@ class _FakeWebSocketService extends WebSocketService {
   final _err = StreamController<String?>.broadcast();
   final _latency = StreamController<int>.broadcast();
 
-  final List<({String question, Map<String, dynamic> context, String? accountId})> assistantCalls = [];
+  final List<({String question, Map<String, dynamic> context, String? accountId, List<Map<String, String>> history})>
+      assistantCalls = [];
   bool connected = true;
 
   @override
@@ -31,9 +32,14 @@ class _FakeWebSocketService extends WebSocketService {
   void emitMessage(BridgeInboundMessage message) => _msgs.add(message);
 
   @override
-  bool sendAssistantQuestion(String question, Map<String, dynamic> context, {String? accountId}) {
+  bool sendAssistantQuestion(
+    String question,
+    Map<String, dynamic> context, {
+    String? accountId,
+    List<Map<String, String>> history = const [],
+  }) {
     if (!connected) return false;
-    assistantCalls.add((question: question, context: context, accountId: accountId));
+    assistantCalls.add((question: question, context: context, accountId: accountId, history: history));
     return true;
   }
 
@@ -145,6 +151,64 @@ void main() {
       expect(turn.error, 'Not connected to the bridge');
       expect(notifier.state.isAssistantResponding, isFalse);
       expect(fakeService.assistantCalls, isEmpty);
+    });
+
+    test('the first question carries no history', () {
+      notifier.askAssistant('First question');
+      expect(fakeService.assistantCalls.single.history, isEmpty);
+    });
+
+    test('a follow-up replays earlier answered turns as history, oldest first', () async {
+      notifier.askAssistant('Where is my drawdown?');
+      fakeService.emitMessage(
+        const BridgeBroadcastMessage(type: MessageType.assistantResponse, payload: {'answer': '2% of 20%.'}, timestamp: 0),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      notifier.askAssistant('and why?');
+
+      expect(fakeService.assistantCalls.last.history, [
+        {'question': 'Where is my drawdown?', 'answer': '2% of 20%.'},
+      ]);
+    });
+
+    test('an errored turn is not replayed as history', () async {
+      notifier.askAssistant('Broken question');
+      fakeService.emitMessage(
+        const BridgeErrorMessage(code: 'ASSISTANT_PROVIDER_ERROR', detail: 'upstream timed out', timestamp: 0),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      notifier.askAssistant('Retry of it');
+
+      expect(fakeService.assistantCalls.last.history, isEmpty);
+    });
+
+    test('toolsUsed from ASSISTANT_RESPONSE lands on the turn, ignoring non-string entries', () async {
+      notifier.askAssistant('What lost me money this week?');
+      fakeService.emitMessage(
+        const BridgeBroadcastMessage(
+          type: MessageType.assistantResponse,
+          payload: {
+            'answer': 'XAUUSD, -120.',
+            'toolsUsed': ['get_trade_history_summary', 7, 'get_positions'],
+          },
+          timestamp: 0,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(notifier.state.assistantConversation.single.toolsUsed, ['get_trade_history_summary', 'get_positions']);
+    });
+
+    test('a response without toolsUsed leaves it empty', () async {
+      notifier.askAssistant('Where is my drawdown?');
+      fakeService.emitMessage(
+        const BridgeBroadcastMessage(type: MessageType.assistantResponse, payload: {'answer': 'ok'}, timestamp: 0),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(notifier.state.assistantConversation.single.toolsUsed, isEmpty);
     });
 
     test('a second question appends rather than replacing the first turn', () async {

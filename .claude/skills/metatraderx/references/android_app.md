@@ -55,7 +55,7 @@ The bottom bar (`features/main/screens/main_screen.dart`) has **Dashboard**, **P
 - **Trade Anyway:** only for codes in `kOverridableGuardCodes` (`core/models/blocked_action.dart`), which today is just the market-regime guard.
 - **Plain language:** `wire_labels.dart` maps ack types and guard codes to sentences. Unknown codes are humanized, never dropped.
 - **Backup & restore:** `.mtxbak` uses AES-256-GCM + PBKDF2 and holds the URL, JWT, HMAC secret and preferences. PINs are excluded.
-- **Assistant:** `Q_ASSISTANT` with an allow-listed context and no trading path.
+- **Assistant:** `Q_ASSISTANT` with an allow-listed context, the last six answered turns as `history`, and no trading path. Answers show which read-only lookups they used (`toolsUsed`).
 - **Destructive actions** (close, nuke, restart terminal, …) go through `confirmDestructiveAction`.
 
 ## Tests, CI, release

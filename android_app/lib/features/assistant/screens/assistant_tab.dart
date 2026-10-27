@@ -6,6 +6,7 @@ import '../../../core/theme/theme_context.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/state/dashboard_notifier.dart';
 import '../state/assistant_quick_questions.dart';
+import '../state/assistant_tool_labels.dart';
 import '../state/assistant_turn.dart';
 
 /// The Assistant screen: ask a free-text question, get an answer from a real
@@ -21,10 +22,11 @@ import '../state/assistant_turn.dart';
 ///
 /// What hasn't changed: it is still strictly **read-only**. This screen
 /// holds no trading command and can send none -- the wire protocol itself
-/// has no path from an assistant answer to an order (see
-/// vps_bridge/src/assistant/llmProvider.ts's `LlmProvider` interface, which
-/// exposes nothing but a text completion). Same posture SmartAnalysisPanel
-/// already takes.
+/// has no path from an assistant answer to an order. The model can look up
+/// more of the account's data on the bridge (trade history, market
+/// structure, news -- vps_bridge/src/assistant/tools.ts), but only through
+/// read-only lookups; the answer says which ("Looked at: ..."). Same posture
+/// SmartAnalysisPanel already takes.
 /// The Assistant as a pushed route, opened from the floating "Ask AI" chip
 /// on the main screen. Wraps [AssistantTab] with a back button and the (i)
 /// privacy button.
@@ -300,10 +302,12 @@ class _PrivacyNote extends StatelessWidget {
         ),
         AppSpacing.gapMd,
         Text(
-          'Your question and a summary of this account (balance, positions, exposure, '
-          'drawdown -- never a password or access key) are sent to the AI provider your '
-          'bridge is configured to use, to generate an answer. Nothing here can place, '
-          'change, or close a trade.',
+          'Your question, your last few answers, and a summary of this account (balance, '
+          'positions, exposure, drawdown -- never a password or access key) are sent to the '
+          'AI provider your bridge is configured to use, to generate an answer. To answer '
+          'deeper questions it may also look up your trade history, open and pending '
+          'orders, stop-losses, market readings and news on the bridge, and what it finds '
+          'is sent to that provider too. Nothing here can place, change, or close a trade.',
           style: context.text.bodyMedium?.copyWith(height: 1.4),
         ),
       ],
@@ -367,6 +371,25 @@ class _AnswerBubble extends StatelessWidget {
             isError ? turn.error! : turn.answer!,
             style: context.text.bodyMedium?.copyWith(height: 1.4),
           ),
+          if (!isError && turn.toolsUsed.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.sm),
+              child: Row(
+                key: const ValueKey('assistant-tools-used'),
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.manage_search, size: 14, color: tokens.textSecondary),
+                  const SizedBox(width: AppSpacing.xs),
+                  Flexible(
+                    child: Text(
+                      'Looked at: ${assistantToolLabels(turn.toolsUsed).join(' · ')}',
+                      style: context.text.bodySmall?.copyWith(color: tokens.textSecondary),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (onRetry != null)
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.sm),

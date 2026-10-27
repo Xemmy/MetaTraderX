@@ -442,6 +442,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// per-turn progress state, because at most one question is ever in
   /// flight -- the UI disables the send button while true (assistant_tab.dart).
   void askAssistant(String question) {
+    // Captured before the new turn is appended, so it holds only earlier,
+    // answered turns (see buildAssistantHistory).
+    final history = buildAssistantHistory(state.assistantConversation);
     final turn = AssistantTurn(question: question, at: DateTime.now());
     state = state.copyWith(
       assistantConversation: [...state.assistantConversation, turn],
@@ -449,7 +452,12 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     );
 
     final context = buildAssistantContext(state);
-    final sent = _webSocketService.sendAssistantQuestion(question, context, accountId: state.selectedAccountId);
+    final sent = _webSocketService.sendAssistantQuestion(
+      question,
+      context,
+      accountId: state.selectedAccountId,
+      history: history,
+    );
     if (!sent) {
       _completeLastAssistantTurn(error: 'Not connected to the bridge');
     }
@@ -461,13 +469,13 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// A reply arriving with no pending turn (a stale response after the
   /// conversation was somehow cleared) is dropped rather than guessed onto
   /// the wrong turn.
-  void _completeLastAssistantTurn({String? answer, String? error}) {
+  void _completeLastAssistantTurn({String? answer, String? error, List<String> toolsUsed = const []}) {
     final conversation = state.assistantConversation;
     final pendingIndex = conversation.lastIndexWhere((t) => t.isPending);
     if (pendingIndex == -1) return;
 
     final updated = [...conversation];
-    updated[pendingIndex] = conversation[pendingIndex].copyWith(answer: answer, error: error);
+    updated[pendingIndex] = conversation[pendingIndex].copyWith(answer: answer, error: error, toolsUsed: toolsUsed);
     state = state.copyWith(assistantConversation: updated, isAssistantResponding: false);
   }
 
@@ -2125,7 +2133,10 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // routing as REGIME_SNAPSHOT/STRUCTURE_SNAPSHOT above, but resolved
         // against the pending AssistantTurn rather than per-account state:
         // a conversation is a UI session concept, not account telemetry.
-        _completeLastAssistantTurn(answer: payload['answer'] as String? ?? '');
+        _completeLastAssistantTurn(
+          answer: payload['answer'] as String? ?? '',
+          toolsUsed: (payload['toolsUsed'] as List<dynamic>?)?.whereType<String>().toList() ?? const [],
+        );
       // Real-Time Telemetry Fix / watch-list housekeeping: acks for the idle
       // app-level heartbeat and other background control-plane requests are
       // not order feedback -- surfacing "PING accepted" or "SUBSCRIBE_

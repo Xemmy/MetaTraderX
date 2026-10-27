@@ -946,9 +946,28 @@ above, the bridge holds no account-data cache to answer from — `qAssistant.sch
 an explicit allow-list the app serializes fresh from its own already-current `DashboardState` on
 every question (`android_app/lib/core/utils/assistant_context.dart`), never a credential, never the
 raw MT5 account id. The prompt (`promptBuilder.ts`) tells the model plainly that it is read-only and
-must only use the given figures — CLAUDE.md's no-destructive-assumptions and no-hallucination rules,
-enforced in the system prompt itself since there is no tool-use surface on the wire for the model to
-misuse either way (`llmProvider.ts`'s `LlmProvider.complete` returns text, nothing else).
+must only use the given figures and lookup results — CLAUDE.md's no-destructive-assumptions and
+no-hallucination rules, stated in the system prompt as well as enforced in code (below).
+
+**Read-only lookups and conversation memory.** The snapshot is only the starting point. The model
+can request data lookups mid-answer (`assistant/tools.ts`, run by the loop in `agentLoop.ts`):
+`get_account`, `get_positions` (with SL/TP), `get_pending_orders`, `get_price`, `get_market_regime`,
+`get_structure`, `get_trade_history_summary`, `get_trade_history`, `get_news`. They read the caches
+`wsServer.ts` already holds for the asking connection's account, and the trade journal
+(`persistence/tradeJournal.ts`) — the summary's win rate, profit factor and per-symbol/day totals are
+computed in code (`historySummary.ts`), not left to the model to add up. `tools.ts` is the
+enforcement point for "cannot act": every tool reads through the `AssistantDataSource` interface,
+which exposes caches and the journal and nothing else — no socket, no relay, no order path — and no
+tool takes an account id, so the model cannot ask for another account's data. Outputs are
+allow-listed field by field (no ticket, magic number, order id, raw account id or server name);
+inputs are untrusted model output and are validated and clamped. The loop is bounded by
+`ASSISTANT_MAX_TOOL_ROUNDS` (default 5; the round after the last is told to answer with what it has)
+and `ASSISTANT_TOTAL_TIMEOUT_MS` (default 60 s), on top of the per-call `ASSISTANT_LLM_TIMEOUT_MS`.
+Market regime and structure exist only for the one symbol the EA's chart is on, and the journal only
+covers trades this bridge recorded — the tools say so rather than fill the gap. Conversation memory
+stays app-side: `Q_ASSISTANT` takes an optional `history` (the last ≤ 6 answered turns, capped in
+`qAssistant.schema.ts`) and `ASSISTANT_RESPONSE` returns `toolsUsed` so the app can show what an
+answer was based on. Lookup arguments and results are never logged — tool names only.
 
 A per-connection rate limit (`config.assistant.maxRequestsPerMinutePerConnection`, default 6/min)
 guards against runaway spend — an LLM call has real per-request cost, unlike everything else this

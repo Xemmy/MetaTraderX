@@ -107,3 +107,78 @@ describe("OpenAiCompatibleProvider", () => {
     await expect(provider.complete("s", "u")).rejects.toThrow(LlmProviderError);
   });
 });
+
+describe("OpenAiCompatibleProvider.step (tool use)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const tools = [{ name: "get_positions", description: "d", inputSchema: { type: "object", properties: {} } }];
+
+  it("sends tools as function definitions, and omits the key when there are none", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse(200, { choices: [{ message: { content: "ok" } }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new OpenAiCompatibleProvider("k", "m", 20_000);
+
+    await provider.step("s", [{ role: "user", content: "q" }], tools);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).tools).toEqual([
+      { type: "function", function: { name: "get_positions", description: "d", parameters: { type: "object", properties: {} } } },
+    ]);
+
+    await provider.step("s", [{ role: "user", content: "q" }], []);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).not.toHaveProperty("tools");
+  });
+
+  it("parses tool_calls, decoding the JSON-string arguments", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse(200, {
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  { id: "c1", type: "function", function: { name: "get_structure", arguments: '{"symbol":"XAUUSD"}' } },
+                  { id: "c2", type: "function", function: { name: "get_positions", arguments: "not json" } },
+                ],
+              },
+            },
+          ],
+        })
+      )
+    );
+    const result = await new OpenAiCompatibleProvider("k", "m", 20_000).step("s", [{ role: "user", content: "q" }], tools);
+    expect(result).toEqual({
+      text: "",
+      toolCalls: [
+        { id: "c1", name: "get_structure", input: { symbol: "XAUUSD" } },
+        { id: "c2", name: "get_positions", input: {} },
+      ],
+    });
+  });
+
+  it("maps assistant tool calls and results onto tool_calls / role:tool messages", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, { choices: [{ message: { content: "ok" } }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    await new OpenAiCompatibleProvider("k", "m", 20_000).step(
+      "sys",
+      [
+        { role: "user", content: "q" },
+        { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "get_positions", input: {} }] },
+        { role: "tool", results: [{ toolCallId: "c1", name: "get_positions", content: "{}" }] },
+      ],
+      tools
+    );
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).messages).toEqual([
+      { role: "system", content: "sys" },
+      { role: "user", content: "q" },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [{ id: "c1", type: "function", function: { name: "get_positions", arguments: "{}" } }],
+      },
+      { role: "tool", tool_call_id: "c1", content: "{}" },
+    ]);
+  });
+});

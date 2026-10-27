@@ -7,6 +7,7 @@ import 'package:android_app/core/models/rescue_status.dart';
 import 'package:android_app/core/models/strategy_recommendation.dart';
 import 'package:android_app/core/models/symbol_exposure.dart';
 import 'package:android_app/core/utils/assistant_context.dart';
+import 'package:android_app/features/assistant/state/assistant_turn.dart';
 import 'package:android_app/features/dashboard/state/dashboard_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -277,6 +278,49 @@ void main() {
       final state = stateWith(snapshot);
 
       expect(buildAssistantContext(state), buildAssistantContext(state));
+    });
+  });
+
+  group('buildAssistantHistory', () {
+    AssistantTurn turn(String q, {String? answer, String? error}) =>
+        AssistantTurn(question: q, at: DateTime(2026), answer: answer, error: error);
+
+    test('is empty for an empty conversation', () {
+      expect(buildAssistantHistory(const []), isEmpty);
+    });
+
+    test('keeps answered turns oldest first and skips errored and pending ones', () {
+      final history = buildAssistantHistory([
+        turn('q1', answer: 'a1'),
+        turn('q2', error: 'Not connected to the bridge'),
+        turn('q3', answer: 'a3'),
+        turn('q4'),
+      ]);
+      expect(history, [
+        {'question': 'q1', 'answer': 'a1'},
+        {'question': 'q3', 'answer': 'a3'},
+      ]);
+    });
+
+    test('skips an empty answer', () {
+      expect(buildAssistantHistory([turn('q', answer: '')]), isEmpty);
+    });
+
+    test('keeps only the most recent $assistantHistoryMaxTurns turns', () {
+      final history = buildAssistantHistory([
+        for (var i = 0; i < assistantHistoryMaxTurns + 3; i++) turn('q$i', answer: 'a$i'),
+      ]);
+      expect(history, hasLength(assistantHistoryMaxTurns));
+      expect(history.first['question'], 'q3');
+      expect(history.last['question'], 'q${assistantHistoryMaxTurns + 2}');
+    });
+
+    test('trims texts to the bridge schema caps so the question is never refused', () {
+      final history = buildAssistantHistory([
+        turn('q' * 900, answer: 'a' * 5000),
+      ]);
+      expect(history.single['question']!.length, assistantHistoryMaxQuestionChars);
+      expect(history.single['answer']!.length, assistantHistoryMaxAnswerChars);
     });
   });
 }

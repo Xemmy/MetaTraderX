@@ -1,5 +1,5 @@
 import { fetchJson } from "../utils/fetchJson";
-import { LlmProvider, LlmProviderError } from "./llmProvider";
+import { ChatMessage, ChatStepResult, LlmProvider, LlmProviderError, ToolCall, ToolDefinition } from "./llmProvider";
 
 const DEFAULT_BASE_URL = "https://api.openai.com/v1";
 
@@ -29,6 +29,14 @@ export class OpenAiCompatibleProvider implements LlmProvider {
   }
 
   async complete(system: string, userMessage: string): Promise<string> {
+    const result = await this.step(system, [{ role: "user", content: userMessage }], []);
+    if (result.text === "") {
+      throw new LlmProviderError(`${this.baseUrl}'s response did not contain a message`);
+    }
+    return result.text;
+  }
+
+  async step(system: string, messages: ChatMessage[], tools: ToolDefinition[]): Promise<ChatStepResult> {
     const body = await fetchJson(
       `${this.baseUrl}/chat/completions`,
       {
@@ -39,10 +47,16 @@ export class OpenAiCompatibleProvider implements LlmProvider {
         },
         body: JSON.stringify({
           model: this.model,
-          messages: [
-            { role: "system", content: system },
-            { role: "user", content: userMessage },
-          ],
+          messages: [{ role: "system", content: system }, ...messages.flatMap(toOpenAiMessages)],
+          // Omitted entirely when there are none: several compatible gateways reject an empty `tools` array.
+          ...(tools.length > 0
+            ? {
+                tools: tools.map((tool) => ({
+                  type: "function",
+                  function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
+                })),
+              }
+            : {}),
         }),
       },
       this.requestTimeoutMs,
@@ -50,16 +64,55 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       (message, cause) => new LlmProviderError(message, cause)
     );
 
-    const text = extractText(body);
-    if (text === null) {
+    const result = parseMessage(body);
+    if (result === null || (result.text === "" && result.toolCalls.length === 0)) {
       throw new LlmProviderError(`${this.baseUrl}'s response did not contain a message`, body);
     }
-    return text;
+    return result;
   }
 }
 
-/** Chat Completions replies with `choices: [{message: {content: "..."}}, ...]`. */
-function extractText(body: unknown): string | null {
+/**
+ * Maps the neutral history onto Chat Completions messages. A `tool` turn
+ * fans out to one `role: "tool"` message per result, which is how this
+ * format wants them; `content` is `null` (not "") on an assistant turn that
+ * only carries tool calls.
+ */
+function toOpenAiMessages(message: ChatMessage): unknown[] {
+  switch (message.role) {
+    case "user":
+      return [{ role: "user", content: message.content }];
+    case "assistant":
+      if (!message.toolCalls || message.toolCalls.length === 0) {
+        return [{ role: "assistant", content: message.content }];
+      }
+      return [
+        {
+          role: "assistant",
+          content: message.content === "" ? null : message.content,
+          tool_calls: message.toolCalls.map((call) => ({
+            id: call.id,
+            type: "function",
+            function: { name: call.name, arguments: JSON.stringify(call.input) },
+          })),
+        },
+      ];
+    case "tool":
+      return message.results.map((result) => ({
+        role: "tool",
+        tool_call_id: result.toolCallId,
+        content: result.content,
+      }));
+  }
+}
+
+/**
+ * Chat Completions replies with `choices: [{message: {content, tool_calls?}}, ...]`.
+ * Only the first choice is read. `arguments` arrives as a JSON *string*; one
+ * that doesn't parse becomes `{}` so the executor reports a clean "missing
+ * argument" to the model instead of the whole question failing.
+ */
+function parseMessage(body: unknown): ChatStepResult | null {
   if (typeof body !== "object" || body === null || !("choices" in body)) return null;
   const choices = (body as { choices: unknown }).choices;
   if (!Array.isArray(choices) || choices.length === 0) return null;
@@ -67,8 +120,30 @@ function extractText(body: unknown): string | null {
   const first = choices[0];
   if (typeof first !== "object" || first === null || !("message" in first)) return null;
   const message = (first as { message: unknown }).message;
-  if (typeof message !== "object" || message === null || !("content" in message)) return null;
-  const content = (message as { content: unknown }).content;
+  if (typeof message !== "object" || message === null) return null;
+  const { content, tool_calls: rawCalls } = message as { content?: unknown; tool_calls?: unknown };
 
-  return typeof content === "string" ? content : null;
+  const toolCalls: ToolCall[] = [];
+  if (Array.isArray(rawCalls)) {
+    for (const raw of rawCalls) {
+      if (typeof raw !== "object" || raw === null) continue;
+      const call = raw as { id?: unknown; function?: { name?: unknown; arguments?: unknown } };
+      if (typeof call.id !== "string" || typeof call.function?.name !== "string") continue;
+      toolCalls.push({ id: call.id, name: call.function.name, input: parseArguments(call.function.arguments) });
+    }
+  }
+
+  const text = typeof content === "string" ? content : "";
+  if (text === "" && toolCalls.length === 0 && typeof content !== "string") return null;
+  return { text, toolCalls };
+}
+
+function parseArguments(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== "string") return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }

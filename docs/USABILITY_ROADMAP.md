@@ -853,6 +853,10 @@ exposure ranking, worst-leg costing) are gone — their exact field reads live o
 `assistant_answers_test.dart` is deleted alongside it; the surviving `AssistantQuery` enum (just the
 five labels) moved to `state/assistant_quick_questions.dart`.
 
+> **Superseded in part by Phase 17 (below):** conversation memory and read-only tool use, listed
+> as out of scope here, have since been built. The "no tool-use surface" statements in this phase
+> describe Phase 16 as shipped.
+
 **Out of scope, flagged not silently dropped**: streaming responses (buffered only; the upgrade path
 is chunked `ASSISTANT_RESPONSE_CHUNK`/`_DONE` messages through the same schema pipeline),
 conversation memory across turns (each question is answered from the current snapshot alone), any
@@ -1393,3 +1397,27 @@ ergonomics under real conditions.
 - **Phase 1 touches an emergency path** — the lockout bypass must survive; tests pin both halves.
 - **Phase 7a is the largest churn** — pure move, existing tests as the net, runs last.
 - **Finding E (accessibility) is deliberately unscheduled** — recorded so it survives this plan.
+
+---
+
+## Phase 17 — Assistant analysis: read-only lookups + conversation memory — **done**
+
+Phase 16's assistant could only restate a 12-field snapshot, so it could not answer "what lost me
+money this week?" or "where is price in the structure?" even though the bridge already held that data.
+
+**Decision: tools run in the bridge, not the EA, and stay read-only by construction.** The model may
+request lookups (`vps_bridge/src/assistant/tools.ts`) that read the per-account caches and the trade
+journal through an `AssistantDataSource` interface exposing nothing else — the "cannot act" guarantee
+moved from "the provider returns only text" to "no tool can reach a trade path". No tool takes an
+account id; outputs are field allow-lists; inputs are validated. Cost is bounded by
+`ASSISTANT_MAX_TOOL_ROUNDS` / `ASSISTANT_TOTAL_TIMEOUT_MS`. Totals (win rate, profit factor, by
+symbol/day) are computed in code (`historySummary.ts`), not by the model.
+
+**Memory stays app-side**: `Q_ASSISTANT.history` (≤ 6 answered turns), keeping the bridge stateless.
+`ASSISTANT_RESPONSE.toolsUsed` drives a "Looked at: …" line under each answer, and the data-sharing
+note now says lookup results go to the provider too. Wire change is additive and optional (bridge
+1.28.0, app 2.47.0); the EA is untouched.
+
+**Not built, flagged**: raw OHLC/candle analysis (the EA broadcasts computed readings only — a real
+candle feed needs a new EA message and its own review); per-symbol regime/structure for symbols other
+than the EA's chart symbol (the bridge caches one reading per account); streaming.

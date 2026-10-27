@@ -34,7 +34,12 @@ class _FakeWebSocketService extends WebSocketService {
   void emitMessage(BridgeInboundMessage message) => _msgs.add(message);
 
   @override
-  bool sendAssistantQuestion(String question, Map<String, dynamic> context, {String? accountId}) {
+  bool sendAssistantQuestion(
+    String question,
+    Map<String, dynamic> context, {
+    String? accountId,
+    List<Map<String, String>> history = const [],
+  }) {
     questionsSent.add(question);
     return true;
   }
@@ -139,6 +144,41 @@ void main() {
 
     expect(find.text('Thinking…'), findsNothing);
     expect(find.text('XAUUSD is ranging, ADX 18.'), findsOneWidget);
+  });
+
+  testWidgets('an answer that used lookups says what it looked at; one that did not shows no such line', (tester) async {
+    final service = _FakeWebSocketService();
+    await tester.pumpWidget(pumpable(service));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const ValueKey('assistant-question-field')), 'What lost me money this week?');
+    await tester.tap(find.byKey(const ValueKey('assistant-send-button')));
+    await tester.pump();
+    service.emitMessage(
+      const BridgeBroadcastMessage(
+        type: MessageType.assistantResponse,
+        payload: {
+          'answer': 'XAUUSD lost 120.',
+          'toolsUsed': ['get_trade_history_summary', 'get_trade_history', 'get_structure'],
+        },
+        timestamp: 0,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('assistant-tools-used')), findsOneWidget);
+    // The summary and raw-rows lookups share one label.
+    expect(find.text('Looked at: trade history · market structure'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const ValueKey('assistant-question-field')), 'Thanks');
+    await tester.tap(find.byKey(const ValueKey('assistant-send-button')));
+    await tester.pump();
+    service.emitMessage(
+      const BridgeBroadcastMessage(type: MessageType.assistantResponse, payload: {'answer': 'Anytime.'}, timestamp: 0),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('assistant-tools-used')), findsOneWidget);
   });
 
   testWidgets('the send button disables while a question is in flight', (tester) async {

@@ -25,6 +25,7 @@ import type {
   EmergencyHaltPayload,
   ExecuteOrderPayload,
   GetRegimeSnapshotPayload,
+  RegimeSnapshotPayload,
   GetStructureSnapshotPayload,
   GetTradeHistoryPayload,
   TradeHistoryEntryPayload,
@@ -56,7 +57,9 @@ import { asRecord } from "../utils/asRecord";
 import { recommendStrategy } from "../analysis/strategyRecommender";
 import { buildStructureSnapshot } from "../analysis/structureSnapshot";
 import { createAssistantProvider } from "../assistant/providerFactory";
-import { buildAssistantPrompt } from "../assistant/promptBuilder";
+import { buildAgentSystemPrompt } from "../assistant/promptBuilder";
+import { runAssistantAgent } from "../assistant/agentLoop";
+import { ASSISTANT_TOOL_DEFINITIONS, type AssistantDataSource } from "../assistant/tools";
 import { LlmProviderError } from "../assistant/llmProvider";
 import { createNewsProvider } from "../news/providerFactory";
 import { NewsPoller } from "../news/newsPoller";
@@ -1927,16 +1930,7 @@ export class WsRelayServer {
     // lone known account is implied, anything else stays undefined and the
     // recommender answers UNKNOWN/NONE.
     const resolvedAccountId = accountId ?? this.resolveImplicitRegimeAccountId();
-    const snapshot = recommendStrategy({
-      requestedSymbol: payload.symbol,
-      regime: resolvedAccountId ? this.lastMarketRegimeByAccount.get(resolvedAccountId) : undefined,
-      accountBalance: resolvedAccountId ? this.lastBalanceByAccount.get(resolvedAccountId) : accountBalance,
-      floatingPnl: resolvedAccountId ? this.lastFloatingPnlByAccount.get(resolvedAccountId) : undefined,
-      realizedLossLast24h: resolvedAccountId ? this.dailyLossTracker.getRealizedLossLast24h(resolvedAccountId) : 0,
-      maxAccountDrawdownPercentOverride: resolvedAccountId
-        ? extractLiveMaxDrawdownPercent(this.lastEaConfigByAccount.get(resolvedAccountId))
-        : undefined,
-    });
+    const snapshot = this.buildRegimeSnapshot(resolvedAccountId, payload.symbol, accountBalance);
 
     this.sendReply(socket, "REGIME_SNAPSHOT", resolvedAccountId, snapshot);
     logger.debug("Answered GET_REGIME_SNAPSHOT", {
@@ -1945,6 +1939,28 @@ export class WsRelayServer {
       symbol: payload.symbol,
       regime: snapshot.regime,
       recommended: snapshot.recommended,
+    });
+  }
+
+  /**
+   * The REGIME_SNAPSHOT for one account + symbol, shared by GET_REGIME_SNAPSHOT
+   * and the AI Assistant's get_market_regime lookup so both read identically.
+   * `fallbackBalance` is only used when no account could be resolved.
+   */
+  private buildRegimeSnapshot(
+    resolvedAccountId: string | undefined,
+    symbol: string,
+    fallbackBalance?: number
+  ): RegimeSnapshotPayload {
+    return recommendStrategy({
+      requestedSymbol: symbol,
+      regime: resolvedAccountId ? this.lastMarketRegimeByAccount.get(resolvedAccountId) : undefined,
+      accountBalance: resolvedAccountId ? this.lastBalanceByAccount.get(resolvedAccountId) : fallbackBalance,
+      floatingPnl: resolvedAccountId ? this.lastFloatingPnlByAccount.get(resolvedAccountId) : undefined,
+      realizedLossLast24h: resolvedAccountId ? this.dailyLossTracker.getRealizedLossLast24h(resolvedAccountId) : 0,
+      maxAccountDrawdownPercentOverride: resolvedAccountId
+        ? extractLiveMaxDrawdownPercent(this.lastEaConfigByAccount.get(resolvedAccountId))
+        : undefined,
     });
   }
 
@@ -1997,11 +2013,12 @@ export class WsRelayServer {
    * on success, or an ERROR (never a thrown/unhandled rejection, since
    * handleMessage calls this without awaiting it).
    *
-   * Deliberately does not touch this.lastBalanceByAccount or any other cache:
-   * the app already built `payload.context` from its own current
-   * DashboardState (core/models/assistant_context.dart) and sent it inline,
-   * so there is nothing further to look up here -- see qAssistant.schema.ts's
-   * doc comment for why the bridge holds no account-data cache of its own.
+   * The app's `payload.context` is the model's starting point. Anything it
+   * needs beyond that -- trade history, stop-losses, market structure, news --
+   * it asks for through the read-only lookups in assistant/tools.ts, which
+   * read the caches and journal this class already holds for the asking
+   * connection's account (see [buildAssistantDataSource]). Nothing here is
+   * written to; no lookup can reach the EA.
    */
   private async handleAssistantQuery(
     socket: WebSocket,
@@ -2024,11 +2041,18 @@ export class WsRelayServer {
       return;
     }
 
-    const { system, userMessage } = buildAssistantPrompt(payload.question, payload.context);
-
-    let answer: string;
+    let result: Awaited<ReturnType<typeof runAssistantAgent>>;
     try {
-      answer = await this.assistantProvider.complete(system, userMessage);
+      result = await runAssistantAgent({
+        provider: this.assistantProvider,
+        system: buildAgentSystemPrompt(payload.context),
+        question: payload.question,
+        history: payload.history,
+        tools: ASSISTANT_TOOL_DEFINITIONS,
+        data: this.buildAssistantDataSource(this.resolveGuardAccountId(accountId)),
+        maxToolRounds: config.assistant.maxToolRounds,
+        deadlineMs: config.assistant.totalTimeoutMs,
+      });
     } catch (error) {
       const detail = error instanceof LlmProviderError ? error.message : "The assistant could not answer that.";
       this.sendError(socket, "ASSISTANT_PROVIDER_ERROR", detail);
@@ -2036,8 +2060,43 @@ export class WsRelayServer {
       return;
     }
 
-    this.sendReply(socket, "ASSISTANT_RESPONSE", accountId, { answer } satisfies AssistantResponsePayload);
-    logger.debug("Answered Q_ASSISTANT", { clientId, accountId, questionLength: payload.question.length });
+    this.sendReply(socket, "ASSISTANT_RESPONSE", accountId, {
+      answer: result.answer,
+      ...(result.toolsUsed.length > 0 ? { toolsUsed: result.toolsUsed } : {}),
+    } satisfies AssistantResponsePayload);
+    // Tool names only: lookup arguments and results carry account data and stay out of the log.
+    logger.debug("Answered Q_ASSISTANT", {
+      clientId,
+      accountId,
+      questionLength: payload.question.length,
+      historyTurns: payload.history?.length ?? 0,
+      toolsUsed: result.toolsUsed,
+    });
+  }
+
+  /**
+   * The assistant's window onto this bridge's data, bound to one account up
+   * front. With no resolvable account (several terminals connected and no
+   * explicit id) every lookup reports "nothing" rather than guessing which
+   * account was meant -- the same refuse-to-guess rule [resolveGuardAccountId]
+   * applies to guards.
+   */
+  private buildAssistantDataSource(resolvedAccountId: string | undefined): AssistantDataSource {
+    return {
+      accountInfo: () => (resolvedAccountId ? this.lastAccountInfoByAccount.get(resolvedAccountId) : undefined),
+      positions: () => (resolvedAccountId ? (this.lastBasketPositionsByAccount.get(resolvedAccountId) ?? []) : []),
+      pendingOrders: () => (resolvedAccountId ? (this.lastPendingOrdersByAccount.get(resolvedAccountId) ?? []) : []),
+      regimeSnapshot: (symbol) => this.buildRegimeSnapshot(resolvedAccountId, symbol),
+      structureSnapshot: (symbol) =>
+        buildStructureSnapshot({
+          requestedSymbol: symbol,
+          structure: resolvedAccountId ? this.lastMtfStructureByAccount.get(resolvedAccountId) : undefined,
+        }),
+      lastTick: () => (resolvedAccountId ? this.lastTickByAccount.get(resolvedAccountId) : undefined),
+      tradeHistory: (filter) => (resolvedAccountId ? this.tradeJournal.read(resolvedAccountId, filter) : []),
+      news: () => newsCache.get(),
+      nowMs: () => Date.now(),
+    };
   }
 
   /**

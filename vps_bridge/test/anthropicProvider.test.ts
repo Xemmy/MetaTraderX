@@ -71,3 +71,68 @@ describe("AnthropicProvider", () => {
     await expect(provider.complete("s", "u")).rejects.toThrow(LlmProviderError);
   });
 });
+
+describe("AnthropicProvider.step (tool use)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const tools = [{ name: "get_positions", description: "d", inputSchema: { type: "object", properties: {} } }];
+
+  it("sends tools as input_schema definitions, and omits the key when there are none", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse(200, { content: [{ type: "text", text: "ok" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new AnthropicProvider("k", "m", 20_000);
+
+    await provider.step("s", [{ role: "user", content: "q" }], tools);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).tools).toEqual([
+      { name: "get_positions", description: "d", input_schema: { type: "object", properties: {} } },
+    ]);
+
+    await provider.step("s", [{ role: "user", content: "q" }], []);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).not.toHaveProperty("tools");
+  });
+
+  it("parses tool_use blocks alongside text", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        jsonResponse(200, {
+          content: [
+            { type: "text", text: "Checking." },
+            { type: "tool_use", id: "tu_1", name: "get_positions", input: { a: 1 } },
+          ],
+        })
+      )
+    );
+    const result = await new AnthropicProvider("k", "m", 20_000).step("s", [{ role: "user", content: "q" }], tools);
+    expect(result).toEqual({ text: "Checking.", toolCalls: [{ id: "tu_1", name: "get_positions", input: { a: 1 } }] });
+  });
+
+  it("maps assistant tool calls and tool results onto tool_use / tool_result blocks", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, { content: [{ type: "text", text: "ok" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    await new AnthropicProvider("k", "m", 20_000).step(
+      "s",
+      [
+        { role: "user", content: "q" },
+        { role: "assistant", content: "", toolCalls: [{ id: "tu_1", name: "get_positions", input: {} }] },
+        { role: "tool", results: [{ toolCallId: "tu_1", name: "get_positions", content: '{"count":0}' }] },
+      ],
+      tools
+    );
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).messages).toEqual([
+      { role: "user", content: "q" },
+      { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "get_positions", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: '{"count":0}' }] },
+    ]);
+  });
+
+  it("accepts a tool-only reply with no text, but rejects an empty one", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, { content: [{ type: "tool_use", id: "i", name: "n", input: {} }] })));
+    await expect(new AnthropicProvider("k", "m", 1).step("s", [{ role: "user", content: "q" }], tools)).resolves.toMatchObject({ text: "" });
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, { content: [] })));
+    await expect(new AnthropicProvider("k", "m", 1).step("s", [{ role: "user", content: "q" }], tools)).rejects.toThrow(LlmProviderError);
+  });
+});

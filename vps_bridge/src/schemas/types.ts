@@ -2617,6 +2617,19 @@ export interface AssistantContextPayload {
 export interface QAssistantPayload {
   question: string;
   context: AssistantContextPayload;
+  /**
+   * The most recent completed turns of this conversation, oldest first, so a
+   * follow-up ("why?", "and EURUSD?") has something to refer to. The bridge
+   * keeps no conversation state of its own (see qAssistant.schema.ts), so the
+   * app replays what it already displays. Absent = a fresh conversation.
+   */
+  history?: AssistantHistoryTurn[];
+}
+
+/** One completed question/answer exchange, replayed by the app as conversation memory. */
+export interface AssistantHistoryTurn {
+  question: string;
+  answer: string;
 }
 
 /**
@@ -2627,6 +2640,13 @@ export interface QAssistantPayload {
  */
 export interface AssistantResponsePayload {
   answer: string;
+  /**
+   * Names of the read-only data lookups the assistant made to produce this
+   * answer (assistant/tools.ts), in call order without duplicates -- shown
+   * under the answer so the trader can see what it was based on. Absent when
+   * it answered from the snapshot alone.
+   */
+  toolsUsed?: string[];
 }
 
 /**

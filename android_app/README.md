@@ -541,6 +541,12 @@ goes over the existing signed WSS connection as `Q_ASSISTANT`; the bridge answer
   one question is ever in flight, and the UI disables the send button and shows "Thinking…" rather
   than a per-token progress state. `DashboardState.assistantConversation` is a
   `List<AssistantTurn>`, in-memory only like the screen it replaces (never persisted, never synced).
+- **Memory and lookups.** `askAssistant` sends the last six *answered* turns as `history`
+  (`buildAssistantHistory` in `assistant_context.dart`, trimmed to the bridge schema's caps; failed
+  and pending turns are skipped). The bridge's reply may carry `toolsUsed` — the read-only data
+  lookups behind the answer — shown under the bubble as "Looked at: trade history · market
+  structure" (`assistant_tool_labels.dart` maps wire names to labels; an unknown tool from a newer
+  bridge is shown, not dropped). The privacy note says these lookups' results also go to the provider.
 - **Errors resolve inline, not as a snackbar.** `ASSISTANT_UNAVAILABLE`/`ASSISTANT_PROVIDER_ERROR`
   are intercepted ahead of `DashboardNotifier`'s general `BridgeErrorMessage` arm and written onto
   the pending turn instead — a failed question reads as a failed answer bubble in the conversation,

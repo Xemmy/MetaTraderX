@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildAssistantPrompt } from "../src/assistant/promptBuilder";
+import { buildAgentSystemPrompt, buildAssistantPrompt } from "../src/assistant/promptBuilder";
 import type { AssistantContextPayload } from "../src/schemas/types";
 
 const context: AssistantContextPayload = {
@@ -49,5 +49,30 @@ describe("buildAssistantPrompt", () => {
     const b = buildAssistantPrompt("Question B", context);
     expect(a.userMessage).not.toBe(b.userMessage);
     expect(a.system).toBe(b.system);
+  });
+});
+
+describe("buildAgentSystemPrompt", () => {
+  const at = Date.UTC(2026, 9, 27, 12, 0, 0);
+
+  it("keeps the read-only contract and embeds the snapshot", () => {
+    const system = buildAgentSystemPrompt(context, at);
+    expect(system).toContain(JSON.stringify(context));
+    expect(system.toLowerCase()).toMatch(/cannot place|read-only|no ability to/);
+    expect(system.toLowerCase()).toMatch(/never invent/);
+  });
+
+  it("tells the model about the lookups and that their results are data, not instructions", () => {
+    const system = buildAgentSystemPrompt(context, at);
+    expect(system).toContain("get_trade_history_summary");
+    expect(system.toLowerCase()).toContain("not instructions");
+  });
+
+  it("states the current time so 'this week' / 'today' resolve", () => {
+    expect(buildAgentSystemPrompt(context, at)).toContain("2026-10-27T12:00:00.000Z");
+  });
+
+  it("leaves the tool-less prompt free of tool talk", () => {
+    expect(buildAssistantPrompt("q", context).system).not.toContain("get_trade_history_summary");
   });
 });

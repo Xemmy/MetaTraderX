@@ -403,8 +403,21 @@ class WebSocketService {
   /// asynchronously as an ASSISTANT_RESPONSE message on [messages], or an
   /// ERROR (`ASSISTANT_UNAVAILABLE`/`ASSISTANT_PROVIDER_ERROR`) if the bridge
   /// has no provider configured or the call fails.
-  bool sendAssistantQuestion(String question, Map<String, dynamic> context, {String? accountId}) {
-    return _sendSigned('Q_ASSISTANT', {'question': question, 'context': context}, accountId: accountId);
+  ///
+  /// [history] is the conversation so far (core/utils/assistant_context.dart's
+  /// buildAssistantHistory), sent only when non-empty -- the bridge holds no
+  /// conversation state of its own.
+  bool sendAssistantQuestion(
+    String question,
+    Map<String, dynamic> context, {
+    String? accountId,
+    List<Map<String, String>> history = const [],
+  }) {
+    return _sendSigned(
+      'Q_ASSISTANT',
+      {'question': question, 'context': context, if (history.isNotEmpty) 'history': history},
+      accountId: accountId,
+    );
   }
 
   /// Signs and sends a REQUEST_STRUCTURE_ANALYSIS envelope: re-runs the

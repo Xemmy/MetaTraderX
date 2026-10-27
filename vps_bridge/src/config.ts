@@ -107,7 +107,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.27.1";
+export const BRIDGE_VERSION = "1.28.0";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
@@ -273,6 +273,14 @@ export const config = {
     // (a fixed window count, not a token bucket): this only needs to stop a
     // runaway client loop, not shape traffic precisely.
     maxRequestsPerMinutePerConnection: envNumber("ASSISTANT_MAX_REQUESTS_PER_MINUTE", 6),
+    // How many times one question may have the model request data lookups
+    // (assistant/tools.ts) before it is told to answer with what it has. Each
+    // round is a billed provider call, so this -- not the per-minute question
+    // cap -- is what bounds the cost of a single question.
+    maxToolRounds: envNumber("ASSISTANT_MAX_TOOL_ROUNDS", 5),
+    // Wall-clock budget for one question across all its provider calls
+    // (requestTimeoutMs above still caps each individual call).
+    totalTimeoutMs: envNumber("ASSISTANT_TOTAL_TIMEOUT_MS", 60_000),
   },
   news: {
     // "gdelt" (keyless) | any other string (feature off) | undefined

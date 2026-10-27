@@ -30,7 +30,7 @@ Long-form doc: `vps_bridge/README.md`, which covers the protocol, every payload 
 | `utils/symbolMapper.ts` | Broker symbol catalog per account, `normalizeSymbolId` (XAUUSDm→XAUUSD, GOLD→XAUUSD), conservative resolution. |
 | `terminals/terminalProvisioner.ts` | ADD_ACCOUNT / RESTART_TERMINAL / LIST_MANAGED_TERMINALS: clones a portable MT5 template, writes a `/config:` ini and launches `terminal64.exe /portable`. |
 | `terminals/terminalLogDiagnosis.ts` | Reads a failed terminal's log to explain the failure to the trader. |
-| `assistant/` | `Q_ASSISTANT` → LLM (`anthropicProvider.ts`, `openAiCompatibleProvider.ts`, via `fetch`, no SDK). `promptBuilder.ts` keeps it read-only. |
+| `assistant/` | `Q_ASSISTANT` → LLM (`anthropicProvider.ts`, `openAiCompatibleProvider.ts`, via `fetch`, no SDK). `promptBuilder.ts` keeps it read-only. `agentLoop.ts` runs the model's read-only lookups (`tools.ts`: positions, pending orders, regime, structure, trade-history summary, news) with optional app-sent `history` for memory. |
 | `news/` | `GET_NEWS` → `NEWS_FEED`: `finnhubCalendarProvider.ts`, `gdeltProvider.ts`, cache + poller. Never reaches MT5. |
 | `notifications/criticalEventNotifier.ts` | Telegram/Discord page on EMERGENCY_HALT and terminal disconnect, deduped. |
 | `persistence/tradeJournal.ts` | Append-only `<TRADE_JOURNAL_DIR>/<accountId>.jsonl` of TRADE_UPDATEs, which backs `GET_TRADE_HISTORY`. |
@@ -60,7 +60,7 @@ All guards **fail open** when the data they need (balance, tick, symbol meta) is
 - **Auth:** `HMAC_SECRET`, `HMAC_MAX_SKEW_MS` (code default 3000; `.env.example` says 15000), `JWT_SECRET`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_EXPIRES_IN_DAYS` (365). With `NODE_ENV=production`, missing or placeholder secrets make startup throw.
 - **Risk:** `MAX_GRID_RISK_PERCENT`, `MAX_SLIPPAGE_PIPS`, `MAX_DRAWDOWN_PERCENT`, `MAX_ACCOUNT_DRAWDOWN_PERCENT` (fallback for the risk budget when no EA_CONFIG is cached), `MAX_DAILY_LOSS_MONEY`, `MIN_FREE_MARGIN_RATIO_PERCENT`, `MAX_ZVWAP_CONSECUTIVE_LOSSES`, `ADX_TREND_THRESHOLD`, `REGIME_STALE_AFTER_MS`, `STRUCTURE_STALE_AFTER_MS`.
 - **Logging:** `LOG_LEVEL`, `LOG_FILE`, `LOG_MAX_FILE_BYTES`, `SENTRY_DSN`.
-- **Assistant:** `ASSISTANT_LLM_PROVIDER`, `_API_KEY`, `_MODEL`, `_BASE_URL`, `_TIMEOUT_MS`, `ASSISTANT_MAX_REQUESTS_PER_MINUTE` (6). The feature is off when the key is unset.
+- **Assistant:** `ASSISTANT_LLM_PROVIDER`, `_API_KEY`, `_MODEL`, `_BASE_URL`, `_TIMEOUT_MS`, `ASSISTANT_MAX_REQUESTS_PER_MINUTE` (6), `ASSISTANT_MAX_TOOL_ROUNDS` (5), `ASSISTANT_TOTAL_TIMEOUT_MS` (60000). The feature is off when the key is unset.
 - **News:** `NEWS_PROVIDER`, `NEWS_API_KEY`, `NEWS_*` timing/limits.
 - **Notifier:** `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `DISCORD_WEBHOOK_URL`, `CRITICAL_EVENT_DEDUPE_WINDOW_MS`, `CRITICAL_EVENT_TIMEOUT_MS`.
 - **Journal / supervisor:** `TRADE_JOURNAL_ENABLED`, `TRADE_JOURNAL_DIR`, `BRIDGE_CONTROL_FILE`, `BRIDGE_STATUS_FILE`.
