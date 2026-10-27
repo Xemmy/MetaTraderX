@@ -11,6 +11,7 @@ import '../../../core/models/symbol_category.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/settings/grid_preset_repository.dart';
+import '../../../core/settings/range_extend_presets_repository.dart';
 import '../../../core/settings/selected_symbol_provider.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/utils/grid_calculator.dart';
@@ -22,6 +23,7 @@ import '../state/dashboard_notifier.dart';
 import 'feature_info_icon.dart';
 import 'grid_lot_split_section.dart';
 import 'grid_preset_editor_sheet.dart';
+import 'range_extend_presets_editor.dart';
 import 'market_preview.dart';
 import 'quick_offset_chips.dart';
 
@@ -30,7 +32,7 @@ import 'quick_offset_chips.dart';
 /// above it for a SELL grid), pip offsets for "extend the outer SL past
 /// the range", and risk:reward ratios for "auto-fill the TP ladder off
 /// the outer SL's risk distance" -- all three are quick-set chip rows below.
-const _rangeWidthPresets = [50.0, 100.0, 200.0, 500.0];
+/// The range-width presets are user-editable and saved (rangeExtendPresetsProvider).
 const _outerSlOffsetPresets = [20.0, 50.0, 100.0];
 const _riskRewardRatios = [1.0, 2.0, 3.0];
 
@@ -601,8 +603,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               const SizedBox(height: 8),
               QuickOffsetChips(
                 label: 'Extend range from current price (${_direction == OrderSide.buy ? 'below' : 'above'})',
-                offsets: _rangeWidthPresets,
+                offsets: ref.watch(rangeExtendPresetsProvider),
                 onSelected: (width) => _applyRangeAroundMid(width, market),
+                onEdit: () => showRangeExtendPresetsEditor(context),
               ),
             ],
             const SizedBox(height: 16),

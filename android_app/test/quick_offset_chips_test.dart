@@ -53,4 +53,14 @@ void main() {
     final lastTop = tester.getTopLeft(find.text('500 pips')).dy;
     expect(lastTop, firstTop);
   });
+
+  testWidgets('shows an edit control only when onEdit is given, and it fires', (tester) async {
+    await tester.pumpWidget(pumpable(QuickOffsetChips(offsets: const [20], onSelected: (_) {})));
+    expect(find.byKey(const ValueKey('quick-offset-edit')), findsNothing);
+
+    var edits = 0;
+    await tester.pumpWidget(pumpable(QuickOffsetChips(offsets: const [20], onSelected: (_) {}, onEdit: () => edits++)));
+    await tester.tap(find.byKey(const ValueKey('quick-offset-edit')));
+    expect(edits, 1);
+  });
 }

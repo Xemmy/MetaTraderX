@@ -7,7 +7,10 @@ import 'package:flutter/material.dart';
 /// ...) via [onSelected]. Values are pips, not raw MT5 points -- see
 /// SymbolInfo.pipSize for why that distinction matters across brokers.
 class QuickOffsetChips extends StatelessWidget {
-  const QuickOffsetChips({super.key, required this.offsets, required this.onSelected, this.label, this.chipLabelBuilder, this.compact = false});
+  const QuickOffsetChips({super.key, required this.offsets, required this.onSelected, this.label, this.chipLabelBuilder, this.compact = false, this.onEdit});
+
+  /// Non-null adds a trailing edit button after the chips (the presets are user-editable).
+  final VoidCallback? onEdit;
 
   final List<double> offsets;
   final ValueChanged<double> onSelected;
@@ -53,6 +56,15 @@ class QuickOffsetChips extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
               ],
+              if (onEdit != null)
+                ActionChip(
+                  key: const ValueKey('quick-offset-edit'),
+                  visualDensity: compact ? VisualDensity.compact : null,
+                  avatar: const Icon(Icons.edit_outlined, size: 16),
+                  label: const Text('Edit'),
+                  tooltip: 'Edit preset widths',
+                  onPressed: onEdit,
+                ),
             ],
           ),
         ),
