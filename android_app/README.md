@@ -521,7 +521,7 @@ already uses.
 
 ## AI Assistant
 
-`features/assistant/` (`AssistantTab`) is a free-text question box, backed by a real LLM the bridge
+`features/assistant/` (`AssistantTab`, opened from the floating Ask AI chip via `AssistantPage`) is a free-text question box, backed by a real LLM the bridge
 calls server-side — not the on-device pattern-matching it started as. Every question, typed or one
 of the five quick-fill starter chips (`AssistantQuery` in `state/assistant_quick_questions.dart`),
 goes over the existing signed WSS connection as `Q_ASSISTANT`; the bridge answers with one buffered

@@ -35,10 +35,7 @@ const int kPositionsTabIndex = 2;
 /// because that is still what the tab and its feature directory are called.
 const int kActivityTabIndex = 3;
 
-/// The fifth slot: Market by default, or the Assistant when the
-/// `showAssistant` flag is on. Both share this index, so a flag flip never
-/// renumbers anything.
+/// The fifth slot: always Market. The Assistant is not a tab -- it is a
+/// floating "Ask AI" chip (when the `showAssistant` flag is on) that pushes
+/// its own route.
 const int kMarketTabIndex = 4;
-
-/// Alias of [kMarketTabIndex] -- the Assistant occupies the same slot.
-const int kAssistantTabIndex = kMarketTabIndex;

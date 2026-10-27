@@ -143,9 +143,10 @@ void main() {
     // than below-the-fold text.
     expect(find.text('Market Watch', skipOffstage: false), findsOneWidget);
 
-    // Market fills the fifth slot; the Assistant is hidden unless enabled in
-    // Settings (showAssistant defaults off).
+    // Market always fills the fifth slot; the floating Ask AI chip only
+    // appears once enabled in Settings (showAssistant defaults off).
     expect(find.text('Assistant', skipOffstage: false), findsNothing);
+    expect(find.byKey(const ValueKey('ask-ai-chip')), findsNothing);
     // No app-bar button for Market any more: it is reached by swiping past
     // the last bottom-bar tab (or by selecting its tab index).
     ProviderScope.containerOf(tester.element(find.byType(Scaffold).first))

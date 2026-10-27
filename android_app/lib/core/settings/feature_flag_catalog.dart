@@ -280,7 +280,7 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
   FeatureFlagDescriptor(
     id: 'show_assistant',
     title: 'AI Assistant',
-    subtitle: 'Show the Assistant tab in the bottom bar in place of Market. Off by default.',
+    subtitle: 'Show a floating Ask AI button that opens the Assistant. Off by default.',
     section: SettingsSection.everywhere,
     read: _readAssistant,
     write: _writeAssistant,

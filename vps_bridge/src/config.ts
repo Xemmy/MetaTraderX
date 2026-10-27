@@ -73,6 +73,14 @@ if (assistantApiKey && assistantProviderRaw !== "anthropic" && assistantProvider
   );
 }
 
+const assistantBaseUrlRaw = process.env.ASSISTANT_LLM_BASE_URL;
+if (assistantBaseUrlRaw && /\s/.test(assistantBaseUrlRaw.trim())) {
+  // eslint-disable-next-line no-console
+  console.warn(
+    `[config] ASSISTANT_LLM_BASE_URL contains whitespace ("${assistantBaseUrlRaw}") -- it will be stripped, but fix the .env value.`
+  );
+}
+
 // News feed (docs/NEWS_FEED_PLAN.md): tier-two optional feature, same
 // posture as the assistant above -- an unset/unrecognised NEWS_PROVIDER
 // never throws, in prod or otherwise, it just means GET_NEWS answers
@@ -99,7 +107,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.27.0";
+export const BRIDGE_VERSION = "1.27.1";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",

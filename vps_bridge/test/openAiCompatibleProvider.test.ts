@@ -48,6 +48,23 @@ describe("OpenAiCompatibleProvider", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("https://example.com/v1/chat/completions");
   });
 
+  it("strips stray whitespace from a hand-edited baseUrl", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, { choices: [{ message: { content: "ok" } }] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const provider = new OpenAiCompatibleProvider(
+      "k",
+      "m",
+      20_000,
+      " https://generativelanguage.googleapis.com/ v1beta/openai "
+    );
+    await provider.complete("s", "u");
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    );
+  });
+
   it("returns the first choice's message content", async () => {
     vi.stubGlobal(
       "fetch",

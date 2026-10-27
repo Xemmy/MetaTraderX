@@ -31,7 +31,7 @@ Long-form doc: `android_app/README.md`. Design system: `docs/DESIGN_SYSTEM.md` a
 
 ## Navigation and screens
 
-The bottom bar (`features/main/screens/main_screen.dart`) has **Dashboard**, **Positions**, a centre FAB for **Execution**, **Analytics**, and **Assistant** (or **Market** when the assistant flag is off). Settings opens from the app bar. First launch shows `SetupScreen`, which takes the WSS URL, HMAC secret and optional JWT access token.
+The bottom bar (`features/main/screens/main_screen.dart`) has **Dashboard**, **Positions**, a centre FAB for **Execution**, **Analytics**. **Market** is the fifth page, reached by swiping. With the assistant flag on, a floating **Ask AI** chip opens the Assistant as its own screen. Settings opens from the app bar. First launch shows `SetupScreen`, which takes the WSS URL, HMAC secret and optional JWT access token.
 
 ## Networking and signing
 

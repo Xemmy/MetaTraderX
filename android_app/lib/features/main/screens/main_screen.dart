@@ -31,7 +31,7 @@ import '../state/selected_tab_provider.dart';
 
 /// Main app scaffold: a [BottomAppBar] of four destinations around a docked,
 /// glowing FAB for Execution -- Dashboard, Positions, (Execution), Analytics,
-/// Market (Assistant if enabled in Settings) -- backed by a PageController for state-preserved navigation,
+/// Market (plus a floating Ask-AI chip if the Assistant is enabled in Settings) -- backed by a PageController for state-preserved navigation,
 /// plus the PANIC button, a Settings route and the global Multi-Account
 /// Selector in the AppBar.
 ///
@@ -287,6 +287,10 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
     );
   }
 
+  void _openAssistant() {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AssistantPage()));
+  }
+
   void _onTabTapped(int index) {
     setState(() => _index = index);
     _syncSelectedTabProvider(index);
@@ -309,9 +313,10 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
     final notifier = ref.read(dashboardProvider.notifier);
     final haltStatus = ref.watch(emergencyHaltStatusProvider);
     final showAssistant = ref.watch(featureFlagsProvider.select((f) => f.showAssistant));
-    // The fifth slot is the Assistant only when opted into; otherwise Market.
-    final tabs = [..._baseTabs, showAssistant ? const AssistantTab() : const MarketTab()];
-    final titles = [..._baseTitles, showAssistant ? 'Assistant' : 'Market'];
+    // The Assistant is a floating chip that pushes its own route, so the
+    // fifth slot is always Market.
+    final tabs = [..._baseTabs, const MarketTab()];
+    final titles = [..._baseTitles, 'Market'];
 
     // A descendant (the Settings tab's cross-link tiles) asking to be taken
     // to another tab. jumpToPage rather than animateToPage: the user has
@@ -402,13 +407,25 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
                 ),
               ),
       ),
-      body: PageView(
-        controller: _pageController,
-        onPageChanged: (index) {
-          setState(() => _index = index);
-          _syncSelectedTabProvider(index);
-        },
-        children: tabs,
+      body: Stack(
+        children: [
+          PageView(
+            controller: _pageController,
+            onPageChanged: (index) {
+              setState(() => _index = index);
+              _syncSelectedTabProvider(index);
+            },
+            children: tabs,
+          ),
+          // Hidden with the keyboard open and on Execution, where it would
+          // sit on the sticky BUY/SELL button.
+          if (showAssistant && _index != kExecutionTabIndex && MediaQuery.viewInsetsOf(context).bottom == 0)
+            Positioned(
+              right: AppSpacing.lg,
+              bottom: AppSpacing.lg,
+              child: _AskAiChip(onPressed: _openAssistant),
+            ),
+        ],
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
       // The docked FAB rides up with the keyboard and lands on the sticky
@@ -417,6 +434,44 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
           ? null
           : _fab(active: _index == kExecutionTabIndex, onTab: _onTabTapped),
       bottomNavigationBar: _navBar(current: _index, onTab: _onTabTapped, onSettings: _openSettings),
+    );
+  }
+}
+
+/// The floating "Ask AI" pill that opens the Assistant from any tab.
+class _AskAiChip extends StatelessWidget {
+  const _AskAiChip({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        boxShadow: tokens.glow(tokens.brand),
+      ),
+      child: Material(
+        color: tokens.brand,
+        shape: const StadiumBorder(),
+        child: InkWell(
+          key: const ValueKey('ask-ai-chip'),
+          customBorder: const StadiumBorder(),
+          onTap: onPressed,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.auto_awesome, size: 18, color: tokens.onBrand),
+                const SizedBox(width: AppSpacing.sm),
+                Text('Ask AI', style: context.text.labelLarge?.copyWith(color: tokens.onBrand)),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

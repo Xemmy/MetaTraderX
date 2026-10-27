@@ -21,7 +21,11 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     private readonly requestTimeoutMs: number,
     baseUrl?: string
   ) {
-    this.baseUrl = (baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+    // A URL never legitimately contains whitespace, but a hand-edited .env
+    // easily picks one up ("https://host/ v1beta/openai"), which fetch then
+    // rejects as unreachable. Strip it rather than fail every question.
+    const cleaned = baseUrl?.replace(/\s+/g, "");
+    this.baseUrl = (cleaned || DEFAULT_BASE_URL).replace(/\/+$/, "");
   }
 
   async complete(system: string, userMessage: string): Promise<string> {

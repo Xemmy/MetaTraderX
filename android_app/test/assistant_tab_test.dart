@@ -52,11 +52,28 @@ void main() {
     );
   }
 
-  testWidgets('shows the data-sharing preamble', (tester) async {
-    await tester.pumpWidget(pumpable(_FakeWebSocketService()));
+  testWidgets('the (i) button reveals the data-sharing note', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [webSocketServiceProvider.overrideWithValue(_FakeWebSocketService())],
+        child: const MaterialApp(home: AssistantPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('sent to the AI provider'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('assistant-info-button')));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('sent to the AI provider'), findsOneWidget);
+  });
+
+  testWidgets('starts with an empty state and four starter cards', (tester) async {
+    await tester.pumpWidget(pumpable(_FakeWebSocketService()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ask about your account'), findsOneWidget);
+    expect(find.text('Where is my drawdown?'), findsOneWidget);
   });
 
   testWidgets('tapping a quick-fill pill puts its text in the question box without sending it', (tester) async {
@@ -150,5 +167,22 @@ void main() {
 
     expect(find.textContaining('no key configured'), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('an errored last turn offers Retry, which asks the same question again', (tester) async {
+    final service = _FakeWebSocketService();
+    await tester.pumpWidget(pumpable(service));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const ValueKey('assistant-question-field')), 'Exposure?');
+    await tester.tap(find.byKey(const ValueKey('assistant-send-button')));
+    await tester.pump();
+    service.emitMessage(const BridgeErrorMessage(code: 'ASSISTANT_UNAVAILABLE', detail: 'boom', timestamp: 0));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('assistant-retry-button')));
+    await tester.pump();
+
+    expect(service.questionsSent, ['Exposure?', 'Exposure?']);
   });
 }
