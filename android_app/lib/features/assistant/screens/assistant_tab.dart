@@ -56,9 +56,15 @@ Future<void> showAssistantPrivacySheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
-    builder: (_) => const Padding(
-      padding: EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.xl),
-      child: _Preamble(),
+    isScrollControlled: true,
+    // Keeps the sheet clear of the Android gesture/navigation bar, which
+    // otherwise covered its last line.
+    useSafeArea: true,
+    builder: (_) => const SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(AppSpacing.xl, 0, AppSpacing.xl, AppSpacing.xl),
+        child: _PrivacyNote(),
+      ),
     ),
   );
 }
@@ -275,40 +281,32 @@ class _EmptyState extends StatelessWidget {
   }
 }
 
-class _Preamble extends StatelessWidget {
-  const _Preamble();
+class _PrivacyNote extends StatelessWidget {
+  const _PrivacyNote();
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    return Container(
-      padding: AppSpacing.cardPadding,
-      decoration: BoxDecoration(
-        color: tokens.fillOf(tokens.brand),
-        border: Border.all(color: tokens.strokeOf(tokens.brand)),
-        borderRadius: context.shape.cardRadius,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.auto_awesome, size: 18, color: tokens.brand),
-              const SizedBox(width: AppSpacing.sm),
-              Text('Reads your account, never trades', style: context.text.titleSmall?.copyWith(color: tokens.brand)),
-            ],
-          ),
-          AppSpacing.gapSm,
-          Text(
-            'Your question and a summary of this account (balance, positions, exposure, '
-            'drawdown -- never a password or access key) are sent to the AI provider your '
-            'bridge is configured to use, to generate an answer. Nothing here can place, '
-            'change, or close a trade.',
-            style: context.text.bodySmall,
-          ),
-        ],
-      ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.auto_awesome, size: 20, color: tokens.brand),
+            const SizedBox(width: AppSpacing.sm),
+            Text('Reads your account, never trades', style: context.text.titleMedium?.copyWith(color: tokens.brand)),
+          ],
+        ),
+        AppSpacing.gapMd,
+        Text(
+          'Your question and a summary of this account (balance, positions, exposure, '
+          'drawdown -- never a password or access key) are sent to the AI provider your '
+          'bridge is configured to use, to generate an answer. Nothing here can place, '
+          'change, or close a trade.',
+          style: context.text.bodyMedium?.copyWith(height: 1.4),
+        ),
+      ],
     );
   }
 }

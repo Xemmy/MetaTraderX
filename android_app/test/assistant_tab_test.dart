@@ -66,6 +66,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('sent to the AI provider'), findsOneWidget);
+    // The last sentence must not hide behind the system navigation bar.
+    final bottom = tester.getBottomLeft(find.textContaining('close a trade')).dy;
+    expect(bottom, lessThanOrEqualTo(tester.view.physicalSize.height / tester.view.devicePixelRatio));
   });
 
   testWidgets('starts with an empty state and four starter cards', (tester) async {
