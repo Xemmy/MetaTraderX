@@ -237,7 +237,7 @@ void main() {
   ) async {
     await pump(tester);
     await enterSl(tester, '1.08300');
-    await tester.tap(find.text('FULL · lose 100% at SL'));
+    await tester.tap(find.text('FULL · lose 100%'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const Key('maxLotPlace')));

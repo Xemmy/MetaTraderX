@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/settings/feature_flags_providers.dart';
-import '../../../widgets/exp/exp_tab_headers.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/max_lot_ladder_form.dart';
 import '../../dashboard/widgets/strategy_x_grid_form.dart';
@@ -126,17 +125,15 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
 
     return Column(
       children: [
-        // The big stat card is skipped on the Manual ticket: it costs a
-        // third of a phone screen and pushes Stop Loss and the submit button
-        // toward the fold. The drawdown badge below still carries the
-        // headroom figure.
-        if (mode != DeployMode.manual) const ExpTabHeader(ExpTab.execution, padding: EdgeInsets.fromLTRB(12, 12, 12, 0)),
+        // No hero stat card in any mode: it cost a third of a phone screen
+        // and only some modes showed it. The drawdown badge below still
+        // carries the headroom figure.
         const _DrawdownBadgeRow(),
         // With only one mode available there is no choice to present, and a
         // one-segment control would be pure chrome.
         if (modes.length > 1)
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
             // Up to five segments with both standing strategies enabled --
             // too many for a phone's width, so the row scrolls sideways
             // rather than truncating labels.

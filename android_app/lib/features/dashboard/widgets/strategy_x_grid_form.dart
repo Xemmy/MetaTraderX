@@ -506,11 +506,19 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     return SafeArea(
       child: Form(
         key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
           children: [
             if (market != null) MarketPreview(bid: market.bid, ask: market.ask),
-            SymbolSelectorWidget(
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: SymbolSelectorWidget(
               selected: _symbol.isEmpty ? const [] : [_symbol],
               errorText: _symbolError,
               onSelectionChanged: (symbols) {
@@ -522,21 +530,27 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbolSubscription());
               },
             ),
-            const SizedBox(height: 16),
-            SegmentedButton<OrderSide>(
-              segments: const [
-                ButtonSegment(value: OrderSide.buy, label: Text('BUY')),
-                ButtonSegment(value: OrderSide.sell, label: Text('SELL')),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: Tooltip(
+                    message:
+                        'Every level in the grid is a $_directionLabel order -- a shared outer SL can only be valid on one side.',
+                    child: SegmentedButton<OrderSide>(
+                      showSelectedIcon: false,
+                      segments: const [
+                        ButtonSegment(value: OrderSide.buy, label: Text('BUY')),
+                        ButtonSegment(value: OrderSide.sell, label: Text('SELL')),
+                      ],
+                      selected: {_direction},
+                      onSelectionChanged: (selection) => setState(() => _direction = selection.first),
+                    ),
+                  ),
+                ),
               ],
-              selected: {_direction},
-              onSelectionChanged: (selection) => setState(() => _direction = selection.first),
             ),
-            const SizedBox(height: 4),
-            Text(
-              'Every level in the grid is a $_directionLabel order -- a shared outer SL can only be valid on one side.',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
-            ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 8),
             _ScalpPresetButton(
               atr: atr,
               hasMarket: market != null,
@@ -568,8 +582,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               value: _armGridCycleOnPreset,
               onChanged: (value) => setState(() => _armGridCycleOnPreset = value),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 8),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: TextFormField(
@@ -580,7 +595,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                     validator: (value) => _validateRequiredNumber(value, 'Range Start'),
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 8),
                 Expanded(
                   child: TextFormField(
                     controller: _rangeEndController,
@@ -597,6 +612,21 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                     },
                   ),
                 ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 84,
+                  child: TextFormField(
+                    controller: _gridLevelsController,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Levels'),
+                    validator: (value) {
+                      if (value == null || value.trim().isEmpty) return 'Grid Levels is required';
+                      final parsed = int.tryParse(value.trim());
+                      if (parsed == null || parsed < 2 || parsed > 500) return 'Must be a whole number between 2 and 500';
+                      return null;
+                    },
+                  ),
+                ),
               ],
             ),
             if (market != null) ...[
@@ -608,19 +638,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 onEdit: () => showRangeExtendPresetsEditor(context),
               ),
             ],
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _gridLevelsController,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Grid Levels'),
-              validator: (value) {
-                if (value == null || value.trim().isEmpty) return 'Grid Levels is required';
-                final parsed = int.tryParse(value.trim());
-                if (parsed == null || parsed < 2 || parsed > 500) return 'Must be a whole number between 2 and 500';
-                return null;
-              },
-            ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             _ExpandableSection(
               title: 'Lot split',
               subtitle: _lotSplit.mode.label,
@@ -637,7 +655,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 8),
             TextFormField(
               controller: _outerSlController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -665,7 +683,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 onSelected: (offset) => _applyOuterSlOffset(offset, market),
               ),
             ],
-            const SizedBox(height: 24),
+            const SizedBox(height: 8),
             _ExpandableSection(
               title: 'Take-Profit Ladder',
               subtitle: [_tp1, _tp2, _tp3].where((tp) => tp != null).isEmpty
@@ -739,7 +757,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 8),
             _ExpandableSection(
               key: ValueKey('grid-cycle-section-$_hasCycleExit'),
               title: 'Grid Cycle & Advanced',
@@ -885,8 +903,8 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-            Text('Total Risk: ${_totalRiskPercent.toStringAsFixed(1)}%', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Text('Total Risk: ${_totalRiskPercent.toStringAsFixed(1)}%', style: Theme.of(context).textTheme.titleSmall),
             Slider(
               value: _totalRiskPercent,
               min: 0.1,
@@ -895,9 +913,8 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               label: '${_totalRiskPercent.toStringAsFixed(1)}%',
               onChanged: (value) => setState(() => _totalRiskPercent = value),
             ),
-            const SizedBox(height: 8),
             CopyToRow(sourceRiskPercent: _totalRiskPercent),
-            const SizedBox(height: 16),
+            const SizedBox(height: 8),
             _GridSummaryCard(
               plan: plan,
               requestedLevels: _gridLevels,
@@ -905,13 +922,21 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               showLevelDetail: ref.watch(featureFlagsProvider.select((f) => f.showDetailedTranchePreview)),
               tpProjections: _computeTpProjections(plan),
             ),
-            const SizedBox(height: 24),
-            if (_submitError != null)
+          ],
+              ),
+            ),
+            // Pinned so the deploy button never scrolls out of reach.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_submitError != null)
               Padding(
-                padding: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.only(bottom: 6),
                 child: Text(_submitError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
               ),
-            FilledButton(
+                  FilledButton(
               onPressed: blockedByEmptyPlan
                   ? null
                   : switch (state.connectionStatus) {
@@ -931,6 +956,9 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                           'Not connected — tap to retry',
                         WebSocketConnectionStatus.connecting => 'Connecting…',
                       },
+              ),
+            ),
+                ],
               ),
             ),
           ],

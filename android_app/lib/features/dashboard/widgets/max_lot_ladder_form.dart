@@ -203,101 +203,146 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
       blockReason = 'The EA safety lockout is active. Reset it before opening new trades.';
     }
 
+    const gap = SizedBox(height: 8);
+    const dense = EdgeInsets.symmetric(horizontal: 10, vertical: 10);
     return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(16),
+      child: Column(
         children: [
-          if (tick != null) MarketPreview(bid: tick.bid, ask: tick.ask),
-          SymbolSelectorWidget(
-            label: 'Pair',
-            selected: _symbol.isEmpty ? const [] : [_symbol],
-            onSelectionChanged: (symbols) {
-              setState(() => _symbol = symbols.isEmpty ? '' : symbols.first);
-              if (_symbol.isNotEmpty) ref.read(selectedSymbolProvider.notifier).state = _symbol;
-              WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbolSubscription());
-            },
-          ),
-          const SizedBox(height: 16),
-          SegmentedButton<OrderSide>(
-            key: const Key('maxLotSide'),
-            segments: const [
-              ButtonSegment(value: OrderSide.buy, label: Text('BUY')),
-              ButtonSegment(value: OrderSide.sell, label: Text('SELL')),
-            ],
-            selected: {_side},
-            onSelectionChanged: (s) => setState(() => _side = s.first),
-          ),
-          const SizedBox(height: 12),
-          SegmentedButton<MaxLotRisk>(
-            key: const Key('maxLotRisk'),
-            segments: const [
-              ButtonSegment(value: MaxLotRisk.full, label: Text('FULL · lose 100% at SL')),
-              ButtonSegment(value: MaxLotRisk.half, label: Text('HALF · lose 50% at SL')),
-            ],
-            selected: {_risk},
-            onSelectionChanged: (s) => setState(() => _risk = s.first),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            key: const Key('maxLotSlPrice'),
-            controller: _slController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              labelText: 'Stop loss price',
-              helperText: _side == OrderSide.buy ? 'Below the current price' : 'Above the current price',
-              border: const OutlineInputBorder(),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              children: [
+                if (tick != null) MarketPreview(bid: tick.bid, ask: tick.ask),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: SymbolSelectorWidget(
+                        label: 'Pair',
+                        selected: _symbol.isEmpty ? const [] : [_symbol],
+                        onSelectionChanged: (symbols) {
+                          setState(() => _symbol = symbols.isEmpty ? '' : symbols.first);
+                          if (_symbol.isNotEmpty) ref.read(selectedSymbolProvider.notifier).state = _symbol;
+                          WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbolSubscription());
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 2,
+                      child: SegmentedButton<OrderSide>(
+                        key: const Key('maxLotSide'),
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(value: OrderSide.buy, label: Text('BUY')),
+                          ButtonSegment(value: OrderSide.sell, label: Text('SELL')),
+                        ],
+                        selected: {_side},
+                        onSelectionChanged: (s) => setState(() => _side = s.first),
+                      ),
+                    ),
+                  ],
+                ),
+                gap,
+                SegmentedButton<MaxLotRisk>(
+                  key: const Key('maxLotRisk'),
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: MaxLotRisk.full, label: Text('FULL · lose 100%')),
+                    ButtonSegment(value: MaxLotRisk.half, label: Text('HALF · lose 50%')),
+                  ],
+                  selected: {_risk},
+                  onSelectionChanged: (s) => setState(() => _risk = s.first),
+                ),
+                gap,
+                TextField(
+                  key: const Key('maxLotSlPrice'),
+                  controller: _slController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: 'Stop loss price',
+                    hintText: _side == OrderSide.buy ? 'Below the current price' : 'Above the current price',
+                    isDense: true,
+                    contentPadding: dense,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                gap,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Tooltip(
+                        message: 'Upper limit on the number of orders (1–500). Many brokers cap pending orders.',
+                        child: TextField(
+                          key: const Key('maxLotMaxOrders'),
+                          controller: _maxOrdersController,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Max orders',
+                            isDense: true,
+                            contentPadding: dense,
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (text) {
+                            final value = int.tryParse(text.trim());
+                            if (value != null && value > 0) ref.read(maxLotMaxOrdersProvider.notifier).set(value);
+                          },
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Tooltip(
+                        message:
+                            'Last order to SL distance, in price units (5 = \$5 on gold). 0 = closest the broker allows. The last order never sits nearer the stop than this.',
+                        child: TextField(
+                          key: const Key('maxLotSlDistance'),
+                          controller: _slDistanceController,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Last → SL dist.',
+                            isDense: true,
+                            contentPadding: dense,
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (text) {
+                            final value = double.tryParse(text.trim());
+                            if (value != null && value >= 0) ref.read(maxLotSlDistanceProvider.notifier).set(value);
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                gap,
+                _PreviewCard(result: result, currency: state.currency, digits: state.symbolInfoForSymbol(_symbol)?.digits),
+                if (activeHere.isNotEmpty) ...[
+                  gap,
+                  for (final ladder in activeHere) _ActiveLadderTile(ladder: ladder),
+                ],
+                if (blockReason != null) ...[
+                  gap,
+                  Text(blockReason, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
+                ],
+              ],
             ),
           ),
-          const SizedBox(height: 12),
-          TextField(
-            key: const Key('maxLotMaxOrders'),
-            controller: _maxOrdersController,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Max ladder orders',
-              helperText: 'Upper limit on the number of orders (1–500). Many brokers cap pending orders.',
-              border: OutlineInputBorder(),
+          // Pinned so the trader never scrolls to reach it.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                key: const Key('maxLotPlace'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _side == OrderSide.buy ? context.tokens.positive : context.tokens.negative,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+                onPressed: plan == null || blockReason != null || _submitting ? null : () => _onPlacePressed(plan, state),
+                child: Text(plan == null ? 'Place orders' : 'Place ${plan.orderCount} ${_side.wireValue} orders'),
+              ),
             ),
-            onChanged: (text) {
-              final value = int.tryParse(text.trim());
-              if (value != null && value > 0) ref.read(maxLotMaxOrdersProvider.notifier).set(value);
-            },
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            key: const Key('maxLotSlDistance'),
-            controller: _slDistanceController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(
-              labelText: 'Last order to SL distance (price)',
-              helperText:
-                  'In price units, e.g. 5 = \$5 on gold. 0 = closest the broker allows. The last order never sits nearer the stop than this.',
-              border: OutlineInputBorder(),
-            ),
-            onChanged: (text) {
-              final value = double.tryParse(text.trim());
-              if (value != null && value >= 0) ref.read(maxLotSlDistanceProvider.notifier).set(value);
-            },
-          ),
-          const SizedBox(height: 16),
-          _PreviewCard(result: result, currency: state.currency, digits: state.symbolInfoForSymbol(_symbol)?.digits),
-          if (activeHere.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            for (final ladder in activeHere) _ActiveLadderTile(ladder: ladder),
-          ],
-          if (blockReason != null) ...[
-            const SizedBox(height: 12),
-            Text(blockReason, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
-          ],
-          const SizedBox(height: 16),
-          FilledButton(
-            key: const Key('maxLotPlace'),
-            style: FilledButton.styleFrom(
-              backgroundColor: _side == OrderSide.buy ? context.tokens.positive : context.tokens.negative,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-            ),
-            onPressed: plan == null || blockReason != null || _submitting ? null : () => _onPlacePressed(plan, state),
-            child: Text(plan == null ? 'Place orders' : 'Place ${plan.orderCount} ${_side.wireValue} orders'),
           ),
         ],
       ),
@@ -346,15 +391,15 @@ class _PreviewCard extends StatelessWidget {
           Text(
             '${p.orderCount} orders × ${p.lotPerLevel.toStringAsFixed(2)} lot = ${p.totalLots.toStringAsFixed(2)} lot',
             key: const Key('maxLotSummary'),
-            style: theme.textTheme.titleMedium,
+            style: theme.textTheme.titleSmall,
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           _row(theme, 'From', '${p.entry.toStringAsFixed(d)} (now)'),
           _row(theme, 'To', p.lastLevel.toStringAsFixed(d)),
           _row(theme, 'Loss if all fill and SL hits', formatMoney(-p.lossAtSl, currency)),
           _row(theme, 'Share of balance', '${p.effectiveRiskPercent.toStringAsFixed(1)}%'),
           _row(theme, 'Margin if all fill', formatMoney(p.marginAllFilled, currency)),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           Text(
             '${p.lotRaised ? 'Order limit reached, so each order is larger than the minimum. ' : ''}'
             '${_limitText(p.limitedBy)}',
@@ -366,12 +411,12 @@ class _PreviewCard extends StatelessWidget {
     }
     return Card(
       margin: EdgeInsets.zero,
-      child: Padding(padding: const EdgeInsets.all(12), child: child),
+      child: Padding(padding: const EdgeInsets.all(10), child: child),
     );
   }
 
   Widget _row(ThemeData theme, String label, String value) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 2),
+    padding: const EdgeInsets.symmetric(vertical: 1),
     child: Row(
       children: [
         Expanded(child: Text(label, style: theme.textTheme.bodySmall)),
