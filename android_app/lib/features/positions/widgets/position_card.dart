@@ -100,8 +100,6 @@ class PositionCard extends StatelessWidget {
             Expanded(
               child: Text(
                 [position.symbol, if (lots != null) '${lots.toStringAsFixed(2)} Lots'].join(' · '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
@@ -111,7 +109,7 @@ class PositionCard extends StatelessWidget {
             _TinyIcon(icon: Icons.info_outline, tooltip: 'Details', onPressed: () => _showInfoSheet(context)),
           ],
         ),
-        Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted),
+        Text(meta, style: muted),
         const SizedBox(height: 6),
         _StatStrip(
           digits: symbolInfo?.digits,

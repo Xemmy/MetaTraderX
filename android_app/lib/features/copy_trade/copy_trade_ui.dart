@@ -126,7 +126,7 @@ class CopyToRow extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('Copy to other accounts', style: context.text.labelLarge),
-                    Text(summary, style: context.text.bodySmall, maxLines: 2, overflow: TextOverflow.ellipsis),
+                    Text(summary, style: context.text.bodySmall),
                     if (plan.skipped.isNotEmpty)
                       Text(
                         '${plan.skipped.length} skipped -- tap for why',

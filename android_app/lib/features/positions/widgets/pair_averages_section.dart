@@ -455,14 +455,18 @@ class _SlimSideLine extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: Text(
-              '${side.symbol}   ${side.totalVolume.toStringAsFixed(2)} lots · avg '
-              '${formatQuoteDistance(side.weightedAverageEntry)}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontWeight: FontWeight.w600,
-                fontFeatures: AppTypography.numericFeatures,
+            // Fixed-height row: shrink to fit rather than wrap or ellipsise.
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '${side.symbol}   ${side.totalVolume.toStringAsFixed(2)} lots · avg '
+                '${formatQuoteDistance(side.weightedAverageEntry)}',
+                maxLines: 1,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: AppTypography.numericFeatures,
+                ),
               ),
             ),
           ),

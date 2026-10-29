@@ -285,8 +285,6 @@ class _LegRow extends StatelessWidget {
             child: Text(
               '${showSymbol ? '${position.symbol}  ' : ''}$entry  ·  '
               '${(position.volume ?? 0).toStringAsFixed(2)} lots  ·  ${position.isManaged ? 'EA' : 'hand'}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: numeric?.copyWith(fontWeight: FontWeight.w600),
             ),
           ),

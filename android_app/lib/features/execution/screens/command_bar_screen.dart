@@ -16,6 +16,7 @@ import '../../../core/utils/format_money.dart';
 import '../../../core/utils/input_formatters.dart';
 import '../../../core/utils/order_validation.dart';
 import '../../../core/utils/risk_calculator.dart';
+import '../../../widgets/notice_banner.dart';
 import '../../../widgets/risk_preview_widget.dart';
 import '../../../widgets/symbol_selector_widget.dart';
 import '../../copy_trade/copy_trade_ui.dart';
@@ -1077,11 +1078,21 @@ class _StyleChipRow extends StatelessWidget {
 /// shared between the live "= X lots ($Y)" label and [_submit]'s wire
 /// payload so the number shown is always the number sent.
 class _SizingResult {
-  const _SizingResult({this.lots, this.riskUsd, this.warning});
+  const _SizingResult({this.lots, this.riskUsd, this.notice});
 
   final double? lots;
   final double? riskUsd;
-  final String? warning;
+  final _SizingNotice? notice;
+}
+
+/// A sizing message shown in full under the Risk row, never squeezed into
+/// the narrow readout beside the input.
+class _SizingNotice {
+  const _SizingNotice(this.headline, {this.detail, this.severity = NoticeSeverity.caution});
+
+  final String headline;
+  final String? detail;
+  final NoticeSeverity severity;
 }
 
 _SizingResult _computeSizing({
@@ -1097,7 +1108,7 @@ _SizingResult _computeSizing({
 
   double? lots;
   double? riskUsd;
-  String? warning;
+  _SizingNotice? notice;
 
   if (mode == SizeMode.lots) {
     lots = sizeValue;
@@ -1120,9 +1131,15 @@ _SizingResult _computeSizing({
         maxLot: symbolInfo.volumeMax > 0 ? symbolInfo.volumeMax : 100.0,
       );
       if (result.isBelowBrokerMinimum) {
-        warning = 'Below broker minimum -- using ${result.lotSize.toStringAsFixed(2)} lots';
+        notice = _SizingNotice(
+          'Below the broker minimum',
+          detail: 'Using ${result.lotSize.toStringAsFixed(2)} lots, the smallest size your broker allows.',
+        );
       } else if (result.isAboveBrokerMaximum) {
-        warning = 'Above broker maximum -- capped at ${result.lotSize.toStringAsFixed(2)} lots';
+        notice = _SizingNotice(
+          'Above the broker maximum',
+          detail: 'Capped at ${result.lotSize.toStringAsFixed(2)} lots, the largest size your broker allows.',
+        );
       }
       lots = result.lotSize;
       riskUsd = result.riskAmount;
@@ -1146,17 +1163,19 @@ _SizingResult _computeSizing({
       lotStep: symbolInfo != null && symbolInfo.volumeStep > 0 ? symbolInfo.volumeStep : 0.01,
       minLot: symbolInfo != null && symbolInfo.volumeMin > 0 ? symbolInfo.volumeMin : 0.01,
     );
-    if (capped.wasTrimmed) {
-      warning = capped.lots <= 0
-          ? 'No size fits the ${formatMoney(capped.budgetUsd, currency)} drawdown budget left'
-          : 'Trimmed ${requested.toStringAsFixed(2)} -> ${capped.lots.toStringAsFixed(2)} lots to fit the '
-              '${formatMoney(capped.budgetUsd, currency)} drawdown budget left';
+    final description = describeDrawdownCap(capped: capped, requestedLots: requested, currency: currency);
+    if (description != null) {
+      notice = _SizingNotice(
+        description.headline,
+        detail: description.detail,
+        severity: description.blocked ? NoticeSeverity.danger : NoticeSeverity.caution,
+      );
       lots = capped.lots;
       riskUsd = capped.riskUsd;
     }
   }
 
-  return _SizingResult(lots: lots, riskUsd: riskUsd, warning: warning);
+  return _SizingResult(lots: lots, riskUsd: riskUsd, notice: notice);
 }
 
 /// `[Risk % | Lots]  [ 1.0 ]  = 0.24 lots ($100.00)` -- the position-size
@@ -1214,12 +1233,59 @@ class _SizeRow extends StatelessWidget {
             Expanded(child: _SizingReadout(symbol: symbol, mode: mode, sizeController: sizeController, slPipsController: slPipsController)),
           ],
         ),
+        _SizingNoticeBanner(symbol: symbol, mode: mode, sizeController: sizeController, slPipsController: slPipsController),
       ],
     );
   }
 }
 
-/// The live "= 0.50 lots ($100 risk)" preview beside the Risk input.
+/// Rebuilds [builder] with the live [_SizingResult] whenever the Risk input,
+/// the SL field, or the account / symbol / drawdown state changes. Shared by
+/// the short readout beside the input and the full-width notice below it so
+/// both always describe the same number.
+class _SizingBuilder extends StatelessWidget {
+  const _SizingBuilder({
+    required this.symbol,
+    required this.mode,
+    required this.sizeController,
+    required this.slPipsController,
+    required this.builder,
+  });
+
+  final String symbol;
+  final SizeMode mode;
+  final TextEditingController sizeController;
+  final TextEditingController slPipsController;
+  final Widget Function(BuildContext context, _SizingResult sizing, String? currency) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([sizeController, slPipsController]),
+      builder: (context, _) => Consumer(
+        builder: (context, ref, __) {
+          final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
+          final accountValue = ref.watch(dashboardProvider.select((s) => s.equity ?? s.balance));
+          final currency = ref.watch(dashboardProvider.select((s) => s.currency));
+          final remainingDrawdown = ref.watch(dashboardProvider.select((s) => s.remainingDrawdownPercentFor(symbol)));
+          final sizing = _computeSizing(
+            mode: mode,
+            sizeValue: double.tryParse(sizeController.text.trim()),
+            slPips: double.tryParse(slPipsController.text.trim()) ?? 0,
+            symbolInfo: symbolInfo,
+            accountValue: accountValue,
+            currency: currency,
+            remainingDrawdownPercent: remainingDrawdown,
+          );
+          return builder(context, sizing, currency);
+        },
+      ),
+    );
+  }
+}
+
+/// The live "= 0.50 lots ($100 risk)" preview beside the Risk input. Short
+/// by design -- anything longer goes in [_SizingNoticeBanner] below the row.
 class _SizingReadout extends StatelessWidget {
   const _SizingReadout({
     required this.symbol,
@@ -1235,39 +1301,51 @@ class _SizingReadout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: Listenable.merge([sizeController, slPipsController]),
-      builder: (context, _) => Consumer(
-        builder: (context, ref, __) {
-          final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
-          final accountValue = ref.watch(dashboardProvider.select((s) => s.equity ?? s.balance));
-          final currency = ref.watch(dashboardProvider.select((s) => s.currency));
-          final theme = Theme.of(context);
-          final remainingDrawdown = ref.watch(dashboardProvider.select((s) => s.remainingDrawdownPercentFor(symbol)));
-          final sizing = _computeSizing(
-            mode: mode,
-            sizeValue: double.tryParse(sizeController.text.trim()),
-            slPips: double.tryParse(slPipsController.text.trim()) ?? 0,
-            symbolInfo: symbolInfo,
-            accountValue: accountValue,
-            currency: currency,
-            remainingDrawdownPercent: remainingDrawdown,
-          );
-          if (sizing.lots == null) {
-            final reason = mode == SizeMode.riskPercent ? 'set a SL' : 'enter lots';
-            return Text('= -- ($reason)', maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline));
-          }
-          final riskText = sizing.riskUsd == null ? '' : ' (${formatMoney(sizing.riskUsd!, currency)})';
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('= ${sizing.lots!.toStringAsFixed(2)} lots$riskText', maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
-              if (sizing.warning != null)
-                Text(sizing.warning!, maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall?.copyWith(color: context.tokens.brand)),
-            ],
-          );
-        },
-      ),
+    return _SizingBuilder(
+      symbol: symbol,
+      mode: mode,
+      sizeController: sizeController,
+      slPipsController: slPipsController,
+      builder: (context, sizing, currency) {
+        final theme = Theme.of(context);
+        if (sizing.lots == null) {
+          final reason = mode == SizeMode.riskPercent ? 'set a SL' : 'enter lots';
+          return Text('= -- ($reason)', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline));
+        }
+        final riskText = sizing.riskUsd == null ? '' : ' (${formatMoney(sizing.riskUsd!, currency)})';
+        return Text('= ${sizing.lots!.toStringAsFixed(2)} lots$riskText', style: theme.textTheme.bodySmall);
+      },
+    );
+  }
+}
+
+/// Full-width explanation of why the size shown beside the Risk input
+/// differs from what the trader asked for (drawdown trim, broker limits).
+class _SizingNoticeBanner extends StatelessWidget {
+  const _SizingNoticeBanner({
+    required this.symbol,
+    required this.mode,
+    required this.sizeController,
+    required this.slPipsController,
+  });
+
+  final String symbol;
+  final SizeMode mode;
+  final TextEditingController sizeController;
+  final TextEditingController slPipsController;
+
+  @override
+  Widget build(BuildContext context) {
+    return _SizingBuilder(
+      symbol: symbol,
+      mode: mode,
+      sizeController: sizeController,
+      slPipsController: slPipsController,
+      builder: (context, sizing, _) {
+        final notice = sizing.notice;
+        if (notice == null) return const SizedBox.shrink();
+        return NoticeBanner(headline: notice.headline, detail: notice.detail, severity: notice.severity);
+      },
     );
   }
 }

@@ -354,7 +354,6 @@ class _SessionRow extends StatelessWidget {
             Expanded(
               child: Text(
                 window.session.name,
-                overflow: TextOverflow.ellipsis,
                 style: context.text.titleSmall,
               ),
             ),

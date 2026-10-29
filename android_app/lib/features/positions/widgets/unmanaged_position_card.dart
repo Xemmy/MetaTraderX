@@ -299,8 +299,6 @@ class UnmanagedBucketHeader extends StatelessWidget {
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
                     Text(
                       [
@@ -309,8 +307,6 @@ class UnmanagedBucketHeader extends StatelessWidget {
                         if (hedgedCount > 0) 'hedged $hedgedCount',
                       ].join(' · '),
                       style: secondary,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
@@ -555,8 +551,6 @@ class UnmanagedPositionCard extends StatelessWidget {
                       position.isHandOpened
                           ? (commandable ? 'Opened by hand · in basket scope' : 'Opened by hand · out of basket scope')
                           : 'Another EA owns this (magic ${position.magic ?? '?'})${commandable ? ' · in scope' : ''}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                         fontStyle: FontStyle.italic,

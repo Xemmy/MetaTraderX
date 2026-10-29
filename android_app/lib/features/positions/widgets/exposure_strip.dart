@@ -211,11 +211,14 @@ class _ExposureRow extends StatelessWidget {
                         Icon(Icons.shield_outlined, size: 11, color: tokens.brand),
                         const SizedBox(width: 2),
                         Flexible(
-                          child: Text(
-                            'hedged ${e.hedgedCount}',
-                            style: small?.copyWith(color: tokens.brand),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              'hedged ${e.hedgedCount}',
+                              style: small?.copyWith(color: tokens.brand),
+                              maxLines: 1,
+                            ),
                           ),
                         ),
                       ],

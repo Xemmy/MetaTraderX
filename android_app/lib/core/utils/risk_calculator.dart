@@ -1,3 +1,5 @@
+import 'format_money.dart';
+
 /// Result of a lot-size calculation. `lotSize` is clamped to
 /// [minLot, maxLot]; the `isBelowBrokerMinimum` / `isAboveBrokerMaximum`
 /// flags tell the caller when that clamp changed the actual risk taken, so
@@ -175,5 +177,32 @@ DrawdownCapResult capLotsToRemainingDrawdown({
     riskUsd: capped * (riskUsdForRequestedLots / requestedLots),
     budgetUsd: budgetUsd,
     wasTrimmed: true,
+  );
+}
+
+/// Human-readable explanation of a trimmed [DrawdownCapResult], split into a
+/// short headline and a full-sentence detail so the UI can wrap it in a
+/// banner instead of squeezing one long string into a single label.
+/// Returns null when nothing was trimmed.
+({String headline, String detail, bool blocked})? describeDrawdownCap({
+  required DrawdownCapResult capped,
+  required double requestedLots,
+  String? currency,
+}) {
+  if (!capped.wasTrimmed) return null;
+  final budget = formatMoney(capped.budgetUsd, currency);
+  if (capped.lots <= 0) {
+    return (
+      headline: 'Trade blocked by drawdown limit',
+      detail: 'Even the smallest lot would risk more than the $budget of drawdown you have left. '
+          'Tighten the stop loss or lower the risk.',
+      blocked: true,
+    );
+  }
+  return (
+    headline: 'Size reduced to fit your drawdown limit',
+    detail: '${requestedLots.toStringAsFixed(2)} -> ${capped.lots.toStringAsFixed(2)} lots. '
+        'A stop-out now loses at most $budget, the drawdown you have left.',
+    blocked: false,
   );
 }

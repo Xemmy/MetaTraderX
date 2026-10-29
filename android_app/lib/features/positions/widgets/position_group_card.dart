@@ -295,7 +295,6 @@ class PositionGroupCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   '$symbol · $groupKey',
-                  overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
@@ -1252,7 +1251,6 @@ class PendingOrderRow extends StatelessWidget {
                   child: Text(
                     '${order.tranche.isEmpty ? 'Pending' : order.tranche} · #${order.ticket}',
                     style: theme.textTheme.bodySmall?.copyWith(color: muted),
-                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 if (onTap != null) Icon(Icons.edit_outlined, size: 14, color: muted),

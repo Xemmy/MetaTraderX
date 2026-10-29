@@ -77,7 +77,6 @@ class PanelToggleHeader extends StatelessWidget {
                           color: accent,
                           fontWeight: FontWeight.bold,
                         ),
-                        overflow: TextOverflow.ellipsis,
                       ),
                       if (!expanded && collapsedHint != null)
                         Text(
@@ -85,7 +84,6 @@ class PanelToggleHeader extends StatelessWidget {
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: accent,
                           ),
-                          overflow: TextOverflow.ellipsis,
                         ),
                     ],
                   ),
