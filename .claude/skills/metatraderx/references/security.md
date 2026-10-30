@@ -32,6 +32,7 @@
 
 - `HMAC-SHA256(HMAC_SECRET, "${type}.${timestamp}.${nonce}.${accountId}.${broadcast}.${canonicalPayload}")`, hex. `accountId` and `broadcast` are signed because they choose which real-money account trades (a wire-breaking change; bridge and app ship together).
 - Timestamp window `HMAC_MAX_SKEW_MS` (code default 3000, `.env.example` 15000); nonce cache keeps 2 × skew.
+- Optional envelope `msgId` (bridge 1.29+, app 2.48+): the offline queue's idempotency key, the same across retries while timestamp, nonce and signature are fresh each time. When present it is signed as `…${broadcast}.${msgId}.${canonicalPayload}`; when absent the format is unchanged. The bridge's `idempotencyCache.ts` (per device, `IDEMPOTENCY_TTL_MS`/`IDEMPOTENCY_MAX_ENTRIES`) replays the original ACK (`duplicate: true`) for an already-ACKed msgId instead of executing it. Errors are never cached.
 - The secret is shared: it sits in the bridge's `.env` and in the app's secure storage, entered once on the setup screen.
 - Cross-language reference vectors: `vps_bridge/test/hmac.test.ts` and `android_app/test/hmac_signer_test.dart`.
 

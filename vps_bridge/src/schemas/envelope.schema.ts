@@ -23,5 +23,12 @@ export const envelopeSchema = {
     // Trade Copier mode: fan this command out to every connected terminal
     // instead of routing to a single accountId.
     broadcast: { type: "boolean" },
+    // Idempotency key for the app's offline command queue: stable across
+    // every retransmission of one logical command (each retry still gets a
+    // fresh timestamp/nonce/signature). The bridge executes a given msgId at
+    // most once and replays the original ACK for a duplicate -- see
+    // src/security/idempotencyCache.ts. Covered by the signature. The
+    // pattern excludes "." and "{" so the signed message stays unambiguous.
+    msgId: { type: "string", minLength: 8, maxLength: 64, pattern: "^[A-Za-z0-9_-]+$" },
   },
 } as const;

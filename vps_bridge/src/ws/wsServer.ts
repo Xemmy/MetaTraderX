@@ -8,6 +8,7 @@ import { createLogger } from "../logger";
 import { verifySignedEnvelope, describeVerifyFailure, type SignedEnvelope } from "../security/hmac";
 import { verifyAccessToken } from "../security/jwt";
 import { NonceCache } from "../security/nonceCache";
+import { IdempotencyCache } from "../security/idempotencyCache";
 import { validateEnvelopeShape, validatePayloadForType } from "../schemas/validator";
 import type {
   AccountInfoPayload,
@@ -302,6 +303,21 @@ export class WsRelayServer {
    * at each edge -- a narrower version of the same hole.
    */
   private readonly nonceCache = new NonceCache(config.hmac.maxSkewMs * 2 + 1000);
+  /**
+   * ACKed envelope `msgId`s (the app's offline-queue idempotency key), keyed
+   * per device -- see src/security/idempotencyCache.ts. A retransmission of
+   * an already-ACKed command gets the original ACK back and is not executed
+   * again.
+   */
+  private readonly idempotencyCache = new IdempotencyCache(config.idempotency.ttlMs, config.idempotency.maxEntries);
+  /**
+   * The msgId of the command handleMessage is processing right now, so
+   * sendAck/sendError can echo it and sendAck can record it. Set only for
+   * the synchronous span of one handleMessage call; an asynchronous reply
+   * (terminal provisioning, assistant) lands after it is cleared and goes
+   * out without a msgId -- none of those types are queueable in the app.
+   */
+  private replyContext?: { socket: WebSocket; msgId: string; dedupKey: string };
   private heartbeatTimer?: NodeJS.Timeout;
   private messageHandler?: MessageHandler;
   private symbolRefreshRequester?: SymbolRefreshRequester;
@@ -1296,6 +1312,14 @@ export class WsRelayServer {
   }
 
   private handleMessage(socket: WebSocket, clientId: string, data: RawData): void {
+    try {
+      this.processMessage(socket, clientId, data);
+    } finally {
+      this.replyContext = undefined;
+    }
+  }
+
+  private processMessage(socket: WebSocket, clientId: string, data: RawData): void {
     let parsed: unknown;
     try {
       parsed = JSON.parse(data.toString());
@@ -1334,6 +1358,27 @@ export class WsRelayServer {
     if (!payloadCheck.valid) {
       this.sendError(socket, "INVALID_PAYLOAD", describeValidationFailure("command", payloadCheck.errors));
       return;
+    }
+
+    // Single-execution guard. Only after signature verification, so an
+    // unauthenticated frame can never read back a cached ACK, and scoped
+    // per device so two phones can't collide on a msgId.
+    if (envelope.msgId !== undefined) {
+      const deviceId = this.clients.get(socket)?.deviceId ?? "unknown";
+      const dedupKey = `${deviceId}:${envelope.msgId}`;
+      const cachedAck = this.idempotencyCache.get(dedupKey);
+      if (cachedAck !== undefined) {
+        logger.info("Duplicate msgId: replaying original ACK, not executing", {
+          clientId,
+          type: envelope.type,
+          msgId: envelope.msgId,
+        });
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ ...(JSON.parse(cachedAck) as object), duplicate: true, timestamp: Date.now() }));
+        }
+        return;
+      }
+      this.replyContext = { socket, msgId: envelope.msgId, dedupKey };
     }
 
     const broadcast = envelope.broadcast === true;
@@ -2411,8 +2456,13 @@ export class WsRelayServer {
    * `correlationId` comment in handleMessage.
    */
   private sendAck(socket: WebSocket, type: MessageType, orderId?: string, accountId?: string): void {
+    const ctx = this.replyContext?.socket === socket ? this.replyContext : undefined;
+    const frame = JSON.stringify({ type: "ACK", ackType: type, orderId, accountId, msgId: ctx?.msgId, timestamp: Date.now() });
+    // Recorded even if the socket has already closed: the command WAS
+    // accepted, and that lost ACK is exactly the case the app will retry.
+    if (ctx) this.idempotencyCache.set(ctx.dedupKey, frame);
     if (socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "ACK", ackType: type, orderId, accountId, timestamp: Date.now() }));
+      socket.send(frame);
     }
   }
 
@@ -2424,8 +2474,10 @@ export class WsRelayServer {
    * resubmit the right payload.
    */
   private sendError(socket: WebSocket, code: string, detail?: string, orderId?: string, accountId?: string): void {
+    // Echoes msgId but is never cached: a rejection must be re-evaluated on retry.
+    const msgId = this.replyContext?.socket === socket ? this.replyContext.msgId : undefined;
     if (socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "ERROR", code, detail, orderId, accountId, timestamp: Date.now() }));
+      socket.send(JSON.stringify({ type: "ERROR", code, detail, orderId, accountId, msgId, timestamp: Date.now() }));
     }
   }
 

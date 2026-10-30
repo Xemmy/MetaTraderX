@@ -432,6 +432,17 @@ Every message is a signed envelope:
   > message is now rejected with `SIGNATURE_INVALID`, so **the bridge and the app must be deployed
   > together**. The cross-language reference vectors are pinned in both `test/hmac.test.ts` and
   > `android_app/test/hmac_signer_test.dart`.
+- `msgId` (optional, bridge 1.29+, `[A-Za-z0-9_-]{8,64}`) is the app's offline-queue idempotency
+  key. It stays the same across every retransmission of one logical command, while each retry is
+  re-signed with a fresh `timestamp`, `nonce` and `signature`. When present it is signed, spliced in
+  before the payload: `"${type}.${timestamp}.${nonce}.${accountId}.${broadcast}.${msgId}.${canonicalPayload}"`.
+  When absent, the signed message is byte-identical to the format above, so older clients keep
+  verifying. The bridge executes a given msgId (per device) at most once: a retransmission of an
+  already-ACKed command gets the original ACK back with `"duplicate": true` and is **not**
+  forwarded to the EA again (`src/security/idempotencyCache.ts`, retention `IDEMPOTENCY_TTL_MS`,
+  cap `IDEMPOTENCY_MAX_ENTRIES`). Rejections are never cached, so a retry after an `ERROR` is
+  re-evaluated from scratch. Both ACK and ERROR echo `msgId`. A reply that arrives asynchronously
+  (terminal provisioning, assistant) carries none.
 
 The bridge replies with `{"type":"ACK","ackType":"...","orderId":"...","accountId":"...","timestamp":...}`
 on success or `{"type":"ERROR","code":"...","detail":"...","orderId":"...","accountId":"...","timestamp":...}`

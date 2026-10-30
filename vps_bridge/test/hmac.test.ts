@@ -147,6 +147,30 @@ describe("computeSignature routing coverage", () => {
     expect(sign(undefined, false)).toBe(sign());
   });
 
+  // Offline command queue idempotency key: spliced in before the payload only
+  // when present. Shared with android_app/test/hmac_signer_test.dart.
+  it("matches the cross-language reference with a msgId", () => {
+    const signed = computeSignature(
+      REFERENCE_SECRET, "EXECUTE_ORDER", REFERENCE_TS, REFERENCE_NONCE, REFERENCE_PAYLOAD, "acct-7", undefined, "queue-msg-0001"
+    );
+    expect(signed).toBe("dee9011c3eaf4dbdc284cd9b7a7c92e0c71dc98601c65b20d419d3175e1ec9b4");
+  });
+
+  it("signs an absent msgId exactly as the pre-msgId format (older clients keep verifying)", () => {
+    expect(
+      computeSignature(REFERENCE_SECRET, "EXECUTE_ORDER", REFERENCE_TS, REFERENCE_NONCE, REFERENCE_PAYLOAD, "acct-7", undefined, undefined)
+    ).toBe(sign("acct-7"));
+  });
+
+  it("rejects an envelope whose msgId was swapped after signing", () => {
+    const now = 1_732_000_000_000;
+    const signature = computeSignature(SECRET, "CLOSE_ALL", now, "n-msg", {}, undefined, undefined, "queue-msg-0001");
+    const env: SignedEnvelope = { type: "CLOSE_ALL", timestamp: now, nonce: "n-msg", signature, payload: {}, msgId: "queue-msg-0002" };
+    expect(verifySignedEnvelope(SECRET, env, 3000, now)).toEqual({ valid: false, reason: "signature_mismatch" });
+    env.msgId = undefined;
+    expect(verifySignedEnvelope(SECRET, env, 3000, now)).toEqual({ valid: false, reason: "signature_mismatch" });
+  });
+
   it("rejects an envelope whose accountId was retargeted after signing", () => {
     const now = 1_732_000_000_000;
     const signature = computeSignature(SECRET, "EXECUTE_ORDER", now, "n-route", { ticket: 1 }, "acct-a");

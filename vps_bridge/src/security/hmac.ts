@@ -11,6 +11,8 @@ export interface SignedEnvelope {
   accountId?: string;
   /** Trade Copier mode: fan out to every connected terminal instead of routing to `accountId`. Covered by the signature. */
   broadcast?: boolean;
+  /** Idempotency key (offline command queue). Covered by the signature when present -- see computeSignature. */
+  msgId?: string;
 }
 
 /**
@@ -65,6 +67,15 @@ export function describeVerifyFailure(reason: VerifyResult["reason"]): string {
  *
  * WIRE-BREAKING: a client signing the old five-part message will fail
  * verification here. Bridge and app must be deployed together.
+ *
+ * `msgId` (the offline queue's idempotency key) is spliced in before the
+ * payload ONLY when present, so an envelope without one signs exactly as
+ * before and older clients keep verifying. It has to be signed: the bridge
+ * answers a seen msgId with the cached ACK instead of executing, so an
+ * unsigned one would let anyone able to alter a frame swap in an old id and
+ * silently suppress a real command. No ambiguity between the two forms: the
+ * envelope schema forbids "." in a msgId and a canonical payload always
+ * starts with "{".
  */
 export function computeSignature(
   secret: string,
@@ -73,10 +84,12 @@ export function computeSignature(
   nonce: string,
   payload: unknown,
   accountId?: string,
-  broadcast?: boolean
+  broadcast?: boolean,
+  msgId?: string
 ): string {
   const canonicalPayload = canonicalize(payload);
-  const message = `${type}.${timestamp}.${nonce}.${routingSegment(accountId, broadcast)}.${canonicalPayload}`;
+  const idSegment = msgId === undefined ? "" : `${msgId}.`;
+  const message = `${type}.${timestamp}.${nonce}.${routingSegment(accountId, broadcast)}.${idSegment}${canonicalPayload}`;
   return createHmac("sha256", secret).update(message).digest("hex");
 }
 
@@ -86,7 +99,7 @@ export function verifySignedEnvelope(
   maxSkewMs: number,
   now: number = Date.now()
 ): VerifyResult {
-  const { type, timestamp, nonce, signature, payload, accountId, broadcast } = envelope;
+  const { type, timestamp, nonce, signature, payload, accountId, broadcast, msgId } = envelope;
 
   if (!Number.isFinite(timestamp)) {
     return { valid: false, reason: "invalid_timestamp" };
@@ -97,7 +110,7 @@ export function verifySignedEnvelope(
     return { valid: false, reason: "timestamp_expired" };
   }
 
-  const expected = computeSignature(secret, type, timestamp, nonce, payload, accountId, broadcast);
+  const expected = computeSignature(secret, type, timestamp, nonce, payload, accountId, broadcast, msgId);
 
   const expectedBuf = Buffer.from(expected, "hex");
   const actualBuf = Buffer.from(signature ?? "", "hex");

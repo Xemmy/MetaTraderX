@@ -107,7 +107,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.28.0";
+export const BRIDGE_VERSION = "1.29.0";
 
 export const config = {
   env: process.env.NODE_ENV ?? "development",
@@ -136,6 +136,15 @@ export const config = {
   hmac: {
     secret: hmacSecret ?? "dev-only-insecure-secret-change-me",
     maxSkewMs: envNumber("HMAC_MAX_SKEW_MS", 3000),
+  },
+  idempotency: {
+    // How long an ACKed msgId (the app's offline-queue idempotency key) is
+    // remembered, so a retransmission is answered with the original ACK
+    // instead of executing twice. Must be at least the app's
+    // AppConfig.commandQueueMaxAge, or a late retry outlives its record.
+    ttlMs: envNumber("IDEMPOTENCY_TTL_MS", 60 * 60 * 1000),
+    // Hard cap on remembered msgIds; the oldest are evicted first.
+    maxEntries: envNumber("IDEMPOTENCY_MAX_ENTRIES", 10000),
   },
   auth: {
     // Phase 8: JWT bearer-token auth gating the WSS handshake itself, on
