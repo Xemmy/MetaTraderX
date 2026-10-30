@@ -383,6 +383,36 @@ brokers differ by an hour here and there. They are stated once, in
 `core/market/market_session.dart`, so a different convention is a one-line
 change.
 
+## Offline command queue
+
+Protective commands issued while the bridge is unreachable are not dropped. They are held in a
+local, persisted queue (`core/network/command_queue_service.dart`, stored in SharedPreferences)
+and delivered in order once the connection is back:
+
+- **Only a safe allowlist is queued** (`core/network/queueable_commands.dart`): SL/TP edits, TP
+  ladders, breakeven and basket-target settings, `SET_EA_CONFIG`, time-exit rules, stop/disable
+  commands and pending-order cancels. Anything that opens or adds exposure (`EXECUTE_ORDER`,
+  `DEPLOY_*`, `RESCUE_HEDGE`, `REVERSE_ALL`, `START_PROFIT_CYCLE`, grid run-mode changes), the
+  emergency closes (`NUKE_ALL`, `CLOSE_ALL`) and Trade Copier broadcasts still fail fast while
+  offline, because a late delivery would act on a price the trader never saw.
+- **Exactly-once delivery.** Each queued command carries a `msgId` that stays the same across
+  retries, while every send is re-signed with a fresh timestamp, nonce and HMAC. vps_bridge
+  1.29+ executes a msgId at most once and answers a retransmission with the original ACK, so a
+  command whose ACK was lost to a dropped connection is safe to re-send. While connected and with
+  nothing queued, a command goes straight out as before, with no msgId. While the queue still holds
+  undelivered items, new queueable commands join the back of it, so they can't overtake an older
+  queued one. **Deploy bridge 1.29+ before relying on the queue**: an older bridge rejects the
+  `msgId` field (`INVALID_ENVELOPE`). Live sends are unaffected, and queued items fail visibly
+  instead of looping.
+- **Lifecycle.** An ACK removes the item. An ERROR marks it *failed*, and it is never retried on
+  its own, since a guard rejection must not loop. A dropped connection or a missing ACK
+  (`AppConfig.commandQueueAckTimeout`) puts it back to pending. An item older than
+  `AppConfig.commandQueueMaxAge`, or one past `commandQueueMaxAttempts`, is never sent
+  automatically.
+- **UI.** A pill beside the connection badge on the Dashboard shows the queued or syncing count.
+  It turns red when an item needs attention. Tapping it opens the queue: **Sync now**, **Retry**
+  (expired or failed items, after a confirmation), **Discard** and **Clear all**.
+
 ## Background connection keep-alive
 
 Android tears down the socket almost immediately when the app is

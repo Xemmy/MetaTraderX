@@ -8,9 +8,12 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../config/app_config.dart';
 import '../models/bridge_inbound_message.dart';
 import '../models/managed_terminal.dart';
+import '../models/queued_command.dart';
 import '../security/hmac_signer.dart';
+import 'command_queue_service.dart';
 import 'connection_error_formatter.dart';
 import 'connection_status.dart';
+import 'queueable_commands.dart';
 
 /// Owns the WSS connection to vps_bridge: connects, signs every outgoing
 /// message with HMAC-SHA256, keeps a bidirectional ping/pong heartbeat, and
@@ -18,7 +21,7 @@ import 'connection_status.dart';
 /// shared across every MT5 account this app talks to -- multi-account
 /// routing happens per-message via `accountId`/`broadcast` (see
 /// vps_bridge/src/relay.ts), not via separate connections.
-class WebSocketService {
+class WebSocketService implements CommandTransport {
   WebSocketService({
     String? url,
     String? hmacSecret,
@@ -41,6 +44,9 @@ class WebSocketService {
 
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _subscription;
+
+  /// Offline command queue, when attached (see [attachCommandQueue]).
+  CommandQueueService? _commandQueue;
   Timer? _reconnectTimer;
   Timer? _appPingTimer;
   Duration _reconnectDelay = AppConfig.initialReconnectDelay;
@@ -61,8 +67,10 @@ class WebSocketService {
   /// indicator without adding a dedicated ping/pong app-level message.
   int? _lastSendTimestamp;
 
+  @override
   WebSocketConnectionStatus get status => _status;
   String? get lastError => _lastError;
+  @override
   Stream<WebSocketConnectionStatus> get statusStream => _statusController.stream;
 
   /// The most recent connection failure, formatted for display. Sticky
@@ -71,10 +79,27 @@ class WebSocketService {
   /// retries; cleared only once a connection actually succeeds. See
   /// WebSocketService.errorStream.
   Stream<String?> get errorStream => _errorController.stream;
+  @override
   Stream<BridgeInboundMessage> get messages => _messageController.stream;
 
   /// Round-trip ms from send to the bridge's ACK. See [_lastSendTimestamp].
   Stream<int> get latencyStream => _latencyController.stream;
+
+  /// The offline command queue this service routes queueable commands
+  /// through, or null if none is attached.
+  CommandQueueService? get commandQueue => _commandQueue;
+
+  /// Routes queueable commands (see queueable_commands.dart) through [queue]
+  /// while there is no live connection, and also while the queue still has
+  /// undelivered items, so a fresh command can never overtake an older
+  /// queued one (e.g. a stale SL edit landing after a newer one). Otherwise
+  /// a live send goes straight out exactly as before, with no msgId, so a
+  /// bridge older than 1.29 (which rejects the field) only ever affects
+  /// commands that would have been dropped anyway. Non-queueable commands
+  /// are unaffected and still fail fast while offline.
+  void attachCommandQueue(CommandQueueService queue) {
+    _commandQueue = queue;
+  }
 
   void connect() {
     _manuallyClosed = false;
@@ -88,6 +113,7 @@ class WebSocketService {
   /// no way to shorten it. No-op while a connection attempt is already in
   /// flight (`connecting`) or after an explicit [disconnect]: this must not
   /// override a manual disconnect the trader asked for.
+  @override
   void reconnectNow() {
     if (_manuallyClosed || _status == WebSocketConnectionStatus.connecting) return;
     _reconnectTimer?.cancel();
@@ -560,7 +586,28 @@ class WebSocketService {
   bool sendDisableAutoStrategy({String? accountId}) =>
       _sendSigned('DISABLE_AUTO_STRATEGY', const <String, Object?>{}, accountId: accountId);
 
+  /// Signs and sends one command. A queueable command goes through the
+  /// attached [CommandQueueService] instead, and true then means "queued"
+  /// (the queue delivers it as soon as it can). False means nothing was sent
+  /// or queued.
   bool _sendSigned(String type, Object? payload, {String? accountId, bool broadcast = false}) {
+    final queue = _commandQueue;
+    if (queue != null &&
+        payload is Map<String, Object?> &&
+        isQueueableCommand(type, broadcast: broadcast) &&
+        (_status != WebSocketConnectionStatus.connected || queue.activeCount > 0)) {
+      return queue.enqueue(type, payload, accountId: accountId);
+    }
+    return _transmit(type, payload, accountId: accountId, broadcast: broadcast);
+  }
+
+  /// The queue's own (re)send path. It never re-enqueues, and it signs with a
+  /// fresh timestamp and nonce every time, keeping the command's msgId.
+  @override
+  bool sendQueued(QueuedCommand command) =>
+      _transmit(command.type, command.payload, accountId: command.accountId, msgId: command.msgId);
+
+  bool _transmit(String type, Object? payload, {String? accountId, bool broadcast = false, String? msgId}) {
     final channel = _channel;
     if (channel == null || _status != WebSocketConnectionStatus.connected) {
       return false;
@@ -572,6 +619,7 @@ class WebSocketService {
       timestamp: ts,
       accountId: accountId,
       broadcast: broadcast,
+      msgId: msgId,
     );
     _lastSendTimestamp = ts;
     channel.sink.add(jsonEncode(envelope));

@@ -7,7 +7,8 @@ import 'nonce_generator.dart';
 
 /// Signs outgoing messages the same way `vps_bridge` verifies them:
 /// hex(HMAC-SHA256(secret,
-/// "type.timestamp.nonce.accountId.broadcast.canonicalPayload")).
+/// "type.timestamp.nonce.accountId.broadcast.canonicalPayload")), with
+/// "msgId." spliced in before the payload when the envelope carries one.
 ///
 /// Must stay byte-for-byte in step with
 /// `vps_bridge/src/security/hmac.ts`'s computeSignature, including the
@@ -36,10 +37,15 @@ class HmacSigner {
     required Object? payload,
     String? accountId,
     bool broadcast = false,
+    String? msgId,
   }) {
     final canonicalPayload = canonicalize(payload);
     final routing = _routingSegment(accountId, broadcast);
-    final message = '$type.$timestamp.$nonce.$routing.$canonicalPayload';
+    // Mirrors computeSignature's idSegment in vps_bridge/src/security/hmac.ts:
+    // only present when there is a msgId, so an envelope without one signs
+    // exactly as before.
+    final idSegment = msgId == null ? '' : '$msgId.';
+    final message = '$type.$timestamp.$nonce.$routing.$idSegment$canonicalPayload';
     final digest = Hmac(sha256, utf8.encode(secret)).convert(utf8.encode(message));
     return digest.toString();
   }
@@ -52,12 +58,18 @@ class HmacSigner {
   /// whether one order becomes an order on every connected terminal -- so
   /// leaving them unsigned would let anyone able to alter a frame in flight
   /// retarget or fan out an order without invalidating its signature.
+  ///
+  /// `msgId` is the offline queue's idempotency key: the same on every
+  /// retransmission of one command, while the timestamp, nonce and signature
+  /// are fresh on every call. It is signed too, since vps_bridge answers a
+  /// seen msgId with the original ACK instead of executing.
   Map<String, Object?> signEnvelope({
     required String type,
     required Object? payload,
     int? timestamp,
     String? accountId,
     bool broadcast = false,
+    String? msgId,
   }) {
     final ts = timestamp ?? DateTime.now().millisecondsSinceEpoch;
     final nonce = _nonceGenerator.generate();
@@ -69,6 +81,7 @@ class HmacSigner {
       payload: payload,
       accountId: accountId,
       broadcast: broadcast,
+      msgId: msgId,
     );
     return {
       'type': type,
@@ -78,6 +91,7 @@ class HmacSigner {
       'payload': payload,
       if (accountId != null) 'accountId': accountId,
       if (broadcast) 'broadcast': true,
+      if (msgId != null) 'msgId': msgId,
     };
   }
 }

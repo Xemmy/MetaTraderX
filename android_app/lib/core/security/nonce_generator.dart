@@ -12,4 +12,10 @@ class NonceGenerator {
     final bytes = List<int>.generate(byteLength, (_) => _random.nextInt(256));
     return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
+
+  /// Idempotency key for the offline command queue: one per logical command,
+  /// reused across every retransmission (unlike [generate], which is fresh
+  /// per signed message). Hex only, so it satisfies vps_bridge's envelope
+  /// `msgId` pattern (`[A-Za-z0-9_-]{8,64}`).
+  String generateMsgId() => generate();
 }

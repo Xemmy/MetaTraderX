@@ -118,6 +118,37 @@ void main() {
       );
     });
 
+    test('matches the vps_bridge reference with a msgId in the signature', () {
+      // Offline command queue idempotency key. Pinned against
+      // vps_bridge/test/hmac.test.ts's "with a msgId" vector.
+      expect(
+        HmacSigner.computeSignature(
+          secret: 'test-secret',
+          type: 'EXECUTE_ORDER',
+          timestamp: 1700000000000,
+          nonce: 'abc123',
+          payload: referencePayload,
+          accountId: 'acct-7',
+          msgId: 'queue-msg-0001',
+        ),
+        'dee9011c3eaf4dbdc284cd9b7a7c92e0c71dc98601c65b20d419d3175e1ec9b4',
+      );
+    });
+
+    test('an absent msgId signs exactly as the pre-msgId format', () {
+      expect(
+        HmacSigner.computeSignature(
+          secret: 'test-secret',
+          type: 'EXECUTE_ORDER',
+          timestamp: 1700000000000,
+          nonce: 'abc123',
+          payload: referencePayload,
+          accountId: 'acct-7',
+        ),
+        'a0a108281b0f95e9571d1c3f851242d4b82f803074bb5f9fd21cd23aceb15a28',
+      );
+    });
+
     test('changes when the routing target is tampered with', () {
       final toOneAccount = HmacSigner.computeSignature(
         secret: 's',
@@ -206,6 +237,35 @@ void main() {
           timestamp: 1700000000000,
           nonce: envelope['nonce'] as String,
           payload: const {'orderId': 'ord-9', 'stopLoss': 1.1},
+        ),
+      );
+      expect(envelope.containsKey('msgId'), isFalse);
+    });
+
+    test('a retransmission keeps the msgId but re-signs with a fresh nonce', () {
+      final signer = HmacSigner(secret: 'shared-secret');
+      Map<String, Object?> sign(int ts) => signer.signEnvelope(
+            type: 'MODIFY_SL_TP',
+            payload: const {'ticket': 1},
+            timestamp: ts,
+            msgId: 'queue-msg-0001',
+          );
+      final first = sign(1700000000000);
+      final retry = sign(1700000005000);
+
+      expect(first['msgId'], 'queue-msg-0001');
+      expect(retry['msgId'], 'queue-msg-0001');
+      expect(retry['nonce'], isNot(first['nonce']));
+      expect(retry['signature'], isNot(first['signature']));
+      expect(
+        retry['signature'],
+        HmacSigner.computeSignature(
+          secret: 'shared-secret',
+          type: 'MODIFY_SL_TP',
+          timestamp: 1700000005000,
+          nonce: retry['nonce'] as String,
+          payload: const {'ticket': 1},
+          msgId: 'queue-msg-0001',
         ),
       );
     });

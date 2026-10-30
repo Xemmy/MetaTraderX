@@ -13,6 +13,8 @@ sealed class BridgeInboundMessage {
           ackType: json['ackType'] as String?,
           orderId: json['orderId'] as String?,
           accountId: json['accountId'] as String?,
+          msgId: json['msgId'] as String?,
+          duplicate: json['duplicate'] == true,
           timestamp: json['timestamp'] as int,
         );
       case 'ERROR':
@@ -21,6 +23,7 @@ sealed class BridgeInboundMessage {
           detail: json['detail'] as String?,
           orderId: json['orderId'] as String?,
           accountId: json['accountId'] as String?,
+          msgId: json['msgId'] as String?,
           timestamp: json['timestamp'] as int,
         );
       default:
@@ -39,7 +42,14 @@ sealed class BridgeInboundMessage {
 }
 
 class AckMessage extends BridgeInboundMessage {
-  const AckMessage({required this.ackType, this.orderId, this.accountId, required this.timestamp});
+  const AckMessage({
+    required this.ackType,
+    this.orderId,
+    this.accountId,
+    this.msgId,
+    this.duplicate = false,
+    required this.timestamp,
+  });
 
   final String? ackType;
 
@@ -49,11 +59,28 @@ class AckMessage extends BridgeInboundMessage {
   /// id of its own.
   final String? orderId;
   final String? accountId;
+
+  /// The acknowledged envelope's `msgId` (vps_bridge 1.29+), which is how
+  /// the offline command queue matches an ACK to its queued item. Null
+  /// from an older bridge, or for an asynchronous reply.
+  final String? msgId;
+
+  /// True when the bridge had already executed this msgId and is replaying
+  /// the original ACK instead of executing again (a retransmission after a
+  /// lost ACK). Still means "accepted" -- just not a second time.
+  final bool duplicate;
   final int timestamp;
 }
 
 class BridgeErrorMessage extends BridgeInboundMessage {
-  const BridgeErrorMessage({required this.code, this.detail, this.orderId, this.accountId, required this.timestamp});
+  const BridgeErrorMessage({
+    required this.code,
+    this.detail,
+    this.orderId,
+    this.accountId,
+    this.msgId,
+    required this.timestamp,
+  });
 
   final String code;
   final String? detail;
@@ -69,6 +96,9 @@ class BridgeErrorMessage extends BridgeInboundMessage {
   /// rejection of one copy-trade leg is filed under that account rather than
   /// whichever one happens to be selected.
   final String? accountId;
+
+  /// The rejected envelope's `msgId` (vps_bridge 1.29+), see [AckMessage.msgId].
+  final String? msgId;
   final int timestamp;
 }
 

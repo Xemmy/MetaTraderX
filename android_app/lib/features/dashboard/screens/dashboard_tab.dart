@@ -27,6 +27,7 @@ import '../../../widgets/status_pill.dart';
 import '../providers/dashboard_providers.dart';
 import '../dashboard_blocks.dart';
 import '../widgets/accounts_block.dart';
+import '../widgets/command_queue_indicator.dart';
 import '../../settings/widgets/breakeven_trail_section.dart';
 import '../../settings/widgets/ea_tuning_section.dart';
 import '../../settings/widgets/manual_tp_guard_section.dart';
@@ -208,6 +209,7 @@ class _ConnectionHeader extends ConsumerWidget {
           lastError: error,
           onReconnect: ref.read(dashboardProvider.notifier).reconnectNow,
         ),
+        const CommandQueueIndicator(),
         if (showLatency)
           Text(
             latency == null ? 'Latency: -- ms' : 'Latency: $latency ms',

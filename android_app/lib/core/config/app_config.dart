@@ -44,6 +44,24 @@ class AppConfig {
   static const Duration initialReconnectDelay = Duration(seconds: 1);
   static const Duration maxReconnectDelay = Duration(seconds: 15);
 
+  /// Offline command queue (core/network/command_queue_service.dart): a
+  /// queued command older than this is marked expired and never sent
+  /// automatically. Must stay <= vps_bridge's IDEMPOTENCY_TTL_MS, or a late
+  /// retry could outlive the bridge's record that it already executed.
+  static const Duration commandQueueMaxAge = Duration(minutes: 30);
+
+  /// How long a sent queued command waits for its ACK/ERROR on a live
+  /// connection before it is treated as lost and re-sent (safe: the bridge
+  /// deduplicates by msgId).
+  static const Duration commandQueueAckTimeout = Duration(seconds: 10);
+
+  /// Transmissions before a queued command is given up on as failed.
+  static const int commandQueueMaxAttempts = 5;
+
+  /// Most commands the queue holds at once; enqueueing beyond it is refused
+  /// (the send reports failure, as it did before the queue existed).
+  static const int commandQueueMaxLength = 50;
+
   /// Sentry DSN for crash/error reporting (Phase 7). Not a private secret in
   /// the same sense as [hmacSecret] -- a DSN only lets a client *submit*
   /// events, not read a project's data -- but it's still project-specific

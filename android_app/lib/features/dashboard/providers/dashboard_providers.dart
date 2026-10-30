@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/alert_rule.dart';
+import '../../../core/models/queued_command.dart';
+import '../../../core/network/command_queue_service.dart';
 import '../../../core/network/websocket_service.dart';
 import '../../../core/notifications/alert_notifier.dart';
 import '../../../core/settings/alert_rules_repository.dart';
@@ -23,9 +27,36 @@ final webSocketServiceProvider = Provider<WebSocketService>((ref) {
     allowInsecureCertificates: settings.allowInsecureCertificates,
     authToken: settings.authToken,
   );
+  // Created alongside the connection rather than in its own lazily-read
+  // provider, so queueable commands are protected from the very first send
+  // whichever screen issues it. The queue reloads from disk, so rebuilding
+  // the connection after a settings change keeps queued items.
+  final queue = CommandQueueService(transport: service);
+  service.attachCommandQueue(queue);
+  unawaited(queue.start());
   service.connect();
-  ref.onDispose(service.dispose);
+  ref.onDispose(() {
+    queue.dispose();
+    service.dispose();
+  });
   return service;
+});
+
+/// The offline command queue attached to [webSocketServiceProvider]. Null
+/// for a service built without one (test overrides).
+final commandQueueProvider = Provider<CommandQueueService?>((ref) {
+  return ref.watch(webSocketServiceProvider).commandQueue;
+});
+
+/// Live list of queued commands (pending, in flight, expired, failed).
+final commandQueueItemsProvider = StreamProvider<List<QueuedCommand>>((ref) async* {
+  final queue = ref.watch(commandQueueProvider);
+  if (queue == null) {
+    yield const [];
+    return;
+  }
+  yield queue.items;
+  yield* queue.changes;
 });
 
 final dashboardProvider = StateNotifierProvider<DashboardNotifier, DashboardState>((ref) {

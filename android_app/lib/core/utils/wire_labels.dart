@@ -116,6 +116,11 @@ String humanAckLabel(String? ackType) {
   return _ackLabels[ackType] ?? '${_humanizeToken(ackType)} accepted';
 }
 
+/// Display name for a wire command type, e.g. 'MODIFY_SL_TP' ->
+/// 'Modify sl tp'. Used by the offline command queue's list
+/// (command_queue_indicator.dart).
+String humanCommandLabel(String type) => _humanizeToken(type);
+
 /// Trader-facing text for a BridgeErrorMessage's `code`/`detail`, e.g. for
 /// [OrderFeedback.message] and [BlockedAction.reason]. `code` is untouched
 /// by this -- callers that gate on it (`kOverridableGuardCodes`) keep
