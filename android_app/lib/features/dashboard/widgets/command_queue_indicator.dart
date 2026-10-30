@@ -113,7 +113,7 @@ class CommandQueueSheet extends ConsumerWidget {
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
                   child: FilledButton(
-                    onPressed: queue == null ? null : queue.syncNow,
+                    onPressed: queue?.syncNow,
                     child: const Text('Sync now'),
                   ),
                 ),
