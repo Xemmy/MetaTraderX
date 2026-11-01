@@ -146,6 +146,33 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('SL quick-fill chips fill below the bid for BUY and above the ask for SELL', (tester) async {
+    await pump(tester);
+
+    await tester.tap(find.byKey(const Key('maxLotSlFill_1')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byKey(const Key('maxLotSlPrice'))).controller!.text, '1.07424');
+
+    await tester.tap(find.text('SELL'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('maxLotSlFill_0.5')));
+    await tester.pumpAndSettle();
+    // 1.08520 * 1.005 = 1.090626 -> ceiled to 5 digits.
+    expect(tester.widget<TextField>(find.byKey(const Key('maxLotSlPrice'))).controller!.text, '1.09063');
+  });
+
+  testWidgets('SL quick-fill chips are disabled until a quote arrives', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [webSocketServiceProvider.overrideWithValue(fake)],
+        child: const MaterialApp(home: Scaffold(body: MaxLotLadderForm())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final chip = tester.widget<ActionChip>(find.byKey(const Key('maxLotSlFill_2')));
+    expect(chip.onPressed, isNull);
+  });
+
   testWidgets('previews the ladder from the stop price alone', (tester) async {
     await pump(tester);
     await enterSl(tester, '1.08300');

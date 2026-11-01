@@ -45,10 +45,9 @@ enum DeployMode {
 /// direction, then quick-fill, then the essentials**, with everything
 /// optional folded under Advanced.
 ///
-/// A slim top badge shows how much of the hard account drawdown ceiling is
-/// still available (the Smart Strategy Recommendation Engine's
-/// REGIME_SNAPSHOT reading), refreshed on every symbol change or its own
-/// tap-to-refresh icon.
+/// A REGIME_SNAPSHOT is still requested on every symbol change (the
+/// dashboard and assistant read it), but the top of this tab only shows a
+/// badge when the EA's kill-switch is off or paused.
 ///
 /// Below it, the [DeployMode] selector picks between the manual ticket and
 /// the two strategy deploys, each independently hidden when its own Settings
@@ -126,8 +125,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
     return Column(
       children: [
         // No hero stat card in any mode: it cost a third of a phone screen
-        // and only some modes showed it. The drawdown badge below still
-        // carries the headroom figure.
+        // and only some modes showed it. Only kill-switch warnings remain.
         const _DrawdownBadgeRow(),
         // With only one mode available there is no choice to present, and a
         // one-segment control would be pure chrome.
@@ -164,9 +162,12 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
   }
 }
 
-/// `[ Drawdown Left: 7.3% of 80% ]`, or a warning-styled `[ Kill-switch OFF
-/// -- sizing uncapped ]` when the trader has disabled the EA's kill-switch
-/// -- the only thing left of the old "Analyzing market conditions" card.
+/// Safety warnings only: a warning-styled `[ Kill-switch OFF -- sizing
+/// uncapped ]` when the trader has disabled the EA's kill-switch, or
+/// `[ Kill-switch paused by Max Lot ladder ]` while a FULL ladder holds it
+/// paused. The routine "Drawdown Left: x% of y%" pill and its refresh icon
+/// are gone -- they cost a row on every mode for a figure that only matters
+/// when something is wrong. With nothing to warn about this renders nothing.
 /// Its own [Consumer] so a fresh REGIME_SNAPSHOT reply only repaints this
 /// one row, not the whole screen.
 class _DrawdownBadgeRow extends ConsumerWidget {
@@ -180,71 +181,41 @@ class _DrawdownBadgeRow extends ConsumerWidget {
     final theme = Theme.of(context);
 
     // A reading for a different symbol is stale by definition -- the trader
-    // switched markets while it was in flight -- and must not be shown as
-    // this market's drawdown headroom.
+    // switched markets while it was in flight.
     final applies = recommendation != null &&
         symbol != null &&
         symbol.trim().isNotEmpty &&
         recommendation.symbol.trim().toUpperCase() == symbol.trim().toUpperCase();
     final disabled = applies && recommendation.risk.drawdownGuardDisabled;
-    final ceilingKnown = applies && recommendation.risk.ceilingKnown;
-    final remaining = ceilingKnown ? recommendation.risk.remainingDrawdownPercent : null;
-    final maxDrawdown = ceilingKnown ? recommendation.risk.maxAccountDrawdownPercent : null;
+
+    // A FULL Max Lot ladder holds the EA's equity kill-switch paused until it
+    // closes (MaxLotLadder.mqh) -- that takes precedence over the OFF reading.
+    final String? warning = ladderPausedKillSwitch
+        ? 'Kill-switch paused by Max Lot ladder'
+        : disabled
+            ? 'Kill-switch OFF -- sizing uncapped'
+            : null;
+    if (warning == null) return const SizedBox.shrink();
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          // A FULL Max Lot ladder holds the EA's equity kill-switch paused
-          // until it closes (MaxLotLadder.mqh). Shown in place of the
-          // drawdown reading, which protects nothing while that is so.
-          if (ladderPausedKillSwitch)
-            Container(
-              key: const Key('killSwitchPausedByLadder'),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.errorContainer,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Text(
-                'Kill-switch paused by Max Lot ladder',
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: theme.colorScheme.onErrorContainer,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            )
-          else
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: disabled ? theme.colorScheme.errorContainer : theme.colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Text(
-              disabled
-                  ? 'Kill-switch OFF -- sizing uncapped'
-                  : remaining == null || maxDrawdown == null
-                      ? 'Drawdown Left: -- %'
-                      : 'Drawdown Left: ${remaining.toStringAsFixed(1)}% of ${maxDrawdown.toStringAsFixed(0)}%',
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: disabled ? theme.colorScheme.onErrorContainer : null,
-                fontWeight: disabled ? FontWeight.bold : null,
-              ),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Container(
+          key: ladderPausedKillSwitch ? const Key('killSwitchPausedByLadder') : const Key('killSwitchOff'),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.errorContainer,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Text(
+            warning,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.onErrorContainer,
+              fontWeight: FontWeight.bold,
             ),
           ),
-          IconButton(
-            icon: const Icon(Icons.refresh, size: 20),
-            tooltip: 'Re-analyze market',
-            onPressed: () {
-              final active = symbol;
-              if (active != null && active.trim().isNotEmpty) {
-                ref.read(dashboardProvider.notifier).requestRegimeSnapshot(active);
-              }
-            },
-          ),
-        ],
+        ),
       ),
     );
   }

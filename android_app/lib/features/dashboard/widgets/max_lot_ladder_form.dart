@@ -10,6 +10,7 @@ import '../../../core/settings/max_lot_prefs.dart';
 import '../../../core/settings/selected_symbol_provider.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/utils/max_lot_ladder_calculator.dart';
+import '../../../core/utils/sl_quick_fill.dart';
 import '../../../widgets/confirm_destructive_action.dart';
 import '../../../widgets/symbol_selector_widget.dart';
 import '../providers/dashboard_providers.dart';
@@ -219,7 +220,7 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
                     Expanded(
                       flex: 3,
                       child: SymbolSelectorWidget(
-                        label: 'Pair',
+                        label: null,
                         selected: _symbol.isEmpty ? const [] : [_symbol],
                         onSelectionChanged: (symbols) {
                           setState(() => _symbol = symbols.isEmpty ? '' : symbols.first);
@@ -266,6 +267,45 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
                     isDense: true,
                     contentPadding: dense,
                     border: const OutlineInputBorder(),
+                  ),
+                ),
+                // One tap to a stop a fixed share of price away, on the
+                // losing side of the chosen direction. Disabled until a live
+                // quote is in hand -- there is nothing to measure from.
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        _side == OrderSide.buy ? 'SL below:' : 'SL above:',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      for (final pct in kSlQuickFillPercents)
+                        ActionChip(
+                          key: Key('maxLotSlFill_${slQuickFillLabel(pct).replaceAll('%', '')}'),
+                          visualDensity: VisualDensity.compact,
+                          avatar: Icon(
+                            _side == OrderSide.buy ? Icons.south : Icons.north,
+                            size: 14,
+                          ),
+                          label: Text(slQuickFillLabel(pct)),
+                          onPressed: tick == null
+                              ? null
+                              : () {
+                                  final digits = state.symbolInfoForSymbol(_symbol)?.digits ?? 5;
+                                  final sl = quickFillStopLoss(
+                                    side: _side,
+                                    bid: tick.bid,
+                                    ask: tick.ask,
+                                    percent: pct,
+                                    digits: digits,
+                                  );
+                                  setState(() => _slController.text = sl.toStringAsFixed(digits));
+                                },
+                        ),
+                    ],
                   ),
                 ),
                 gap,

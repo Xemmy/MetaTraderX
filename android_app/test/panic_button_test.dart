@@ -5,6 +5,7 @@ import 'package:android_app/core/models/message_type.dart';
 import 'package:android_app/core/network/connection_status.dart';
 import 'package:android_app/core/network/websocket_service.dart';
 import 'package:android_app/features/dashboard/providers/dashboard_providers.dart';
+import 'package:android_app/features/dashboard/widgets/accounts_block.dart';
 import 'package:android_app/features/main/screens/main_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -140,6 +141,22 @@ void main() {
         of: find.byType(AlertDialog),
         matching: find.textContaining(text),
       );
+
+  testWidgets('hidden on the Execution tab only, along with the account chip', (tester) async {
+    await pump(tester);
+    expect(panicButton(), findsOneWidget);
+    expect(find.byType(AccountSwitcherButton), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Execution'));
+    await tester.pumpAndSettle();
+    expect(panicButton(), findsNothing);
+    expect(find.byType(AccountSwitcherButton), findsNothing);
+
+    await tester.tap(find.text('Positions'));
+    await tester.pumpAndSettle();
+    expect(panicButton(), findsOneWidget);
+    expect(find.byType(AccountSwitcherButton), findsOneWidget);
+  });
 
   testWidgets('a tap opens a confirmation and sends nothing', (tester) async {
     await pump(tester);

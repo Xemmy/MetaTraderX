@@ -591,10 +591,14 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
   }
 }
 
-/// `[ EURUSD v ]  Live  Spread: 1.2   Floating PnL: +$142` -- symbol picker
-/// plus three small live readouts, each sourced from [dashboardProvider]
-/// via `select` so this whole row (not the rest of the screen) is the unit
-/// that repaints on a broadcast.
+/// The ticket's symbol picker, alone on its row. The old `Live · Spread ·
+/// Floating PnL` readouts beside it are gone: [_PriceRow] already states
+/// Offline / Reconnecting... / Fetching, and floating P&L lives on Positions.
+///
+/// Full-width while the trader still has to act on it (no symbol, or no
+/// price yet). Once a symbol is chosen and its first tick is in, it fades up
+/// into a slim highlighted pill, giving its height back to the ticket below.
+/// Tapping either form opens the same picker.
 class _SymbolAndStatusRow extends ConsumerWidget {
   const _SymbolAndStatusRow({required this.symbol, required this.onSymbolChanged});
 
@@ -603,44 +607,90 @@ class _SymbolAndStatusRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Row(
-      children: [
-        _SymbolDropdown(symbol: symbol, onChanged: onSymbolChanged),
-        const SizedBox(width: 12),
-        const _ConnectionDot(),
-        const SizedBox(width: 12),
-        Expanded(child: _SpreadAndPnlLabel(symbol: symbol)),
-      ],
+    final hasTick = ref.watch(dashboardProvider.select((s) => symbol.isNotEmpty && s.tickForSymbol(symbol) != null));
+    final compact = symbol.isNotEmpty && hasTick;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOut,
+      alignment: Alignment.topLeft,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 250),
+        switchInCurve: Curves.easeOut,
+        switchOutCurve: Curves.easeIn,
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.topLeft,
+          children: [...previous, ?current],
+        ),
+        // Fade up: the outgoing field drifts upward as it fades, the incoming
+        // one settles in from slightly above.
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween<Offset>(begin: const Offset(0, -0.4), end: Offset.zero).animate(animation),
+            child: child,
+          ),
+        ),
+        child: _SymbolDropdown(
+          key: ValueKey(compact ? 'symbol-compact' : 'symbol-full'),
+          symbol: symbol,
+          compact: compact,
+          onChanged: onSymbolChanged,
+        ),
+      ),
     );
   }
 }
 
 class _SymbolDropdown extends ConsumerWidget {
-  const _SymbolDropdown({required this.symbol, required this.onChanged});
+  const _SymbolDropdown({super.key, required this.symbol, required this.compact, required this.onChanged});
 
   final String symbol;
+  final bool compact;
   final ValueChanged<String> onChanged;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return InkWell(
-      key: const ValueKey('symbol-field'),
-      borderRadius: BorderRadius.circular(8),
-      onTap: () => _pick(context, ref),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.search, size: 18),
-            const SizedBox(width: 4),
-            Text(symbol.isEmpty ? 'Symbol' : symbol, style: Theme.of(context).textTheme.titleMedium),
-            const Icon(Icons.arrow_drop_down),
-          ],
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final selected = symbol.isNotEmpty;
+    // A chosen symbol reads brighter than the fields around it: primary
+    // border, a light primary wash, bold text.
+    final borderColor = selected ? scheme.primary : scheme.outlineVariant;
+    final fill = selected ? scheme.primary.withValues(alpha: 0.12) : null;
+    final textStyle = (compact ? theme.textTheme.titleSmall : theme.textTheme.titleMedium)?.copyWith(
+      fontWeight: selected ? FontWeight.bold : null,
+      color: selected ? scheme.primary : null,
+    );
+    final radius = BorderRadius.circular(compact ? 20 : 10);
+
+    final content = Row(
+      mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
+      children: [
+        Icon(Icons.search, size: compact ? 16 : 20, color: selected ? scheme.primary : null),
+        const SizedBox(width: 6),
+        if (compact)
+          Text(symbol, style: textStyle)
+        else
+          Expanded(child: Text(selected ? symbol : 'Choose a symbol', style: textStyle)),
+        Icon(Icons.arrow_drop_down, color: selected ? scheme.primary : null),
+      ],
+    );
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: const ValueKey('symbol-field'),
+        borderRadius: radius,
+        onTap: () => _pick(context, ref),
+        child: Container(
+          height: compact ? 32 : 48,
+          padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 12),
+          decoration: BoxDecoration(
+            color: fill,
+            border: Border.all(color: borderColor, width: selected ? 1.5 : 1),
+            borderRadius: radius,
+          ),
+          child: content,
         ),
       ),
     );
@@ -652,90 +702,12 @@ class _SymbolDropdown extends ConsumerWidget {
   }
 }
 
-/// Live / Reconnecting... / Offline dot -- the connection half of "freeze
-/// the Buy/Sell buttons and show a clean Offline or Reconnecting... badge
-/// instead of the live price" (see _PriceRow/_BuySellButtons, which each
-/// read the same [WebSocketConnectionStatus] independently).
-class _ConnectionDot extends ConsumerWidget {
-  const _ConnectionDot();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final status = ref.watch(dashboardProvider.select((s) => s.connectionStatus));
-    // A stale-but-still-"connected" socket reads as Reconnecting... too --
-    // see DashboardState.telemetryStale's doc comment.
-    final stale = ref.watch(dashboardProvider.select((s) => s.telemetryStale));
-    final label = stale && status == WebSocketConnectionStatus.connected
-        ? _connectionLabel(WebSocketConnectionStatus.reconnecting)
-        : _connectionLabel(status);
-    final tokens = context.tokens;
-    final color = switch (status) {
-      WebSocketConnectionStatus.connected => stale ? tokens.brand : tokens.positive,
-      WebSocketConnectionStatus.connecting || WebSocketConnectionStatus.reconnecting => tokens.brand,
-      WebSocketConnectionStatus.disconnected => tokens.textSecondary,
-    };
-    return Tooltip(
-      message: label,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.circle, size: 10, color: color),
-          const SizedBox(width: 4),
-          Text(label, style: Theme.of(context).textTheme.bodySmall),
-        ],
-      ),
-    );
-  }
-}
-
 String _connectionLabel(WebSocketConnectionStatus status) => switch (status) {
       WebSocketConnectionStatus.connected => 'Live',
       WebSocketConnectionStatus.connecting => 'Connecting...',
       WebSocketConnectionStatus.reconnecting => 'Reconnecting...',
       WebSocketConnectionStatus.disconnected => 'Offline',
     };
-
-/// Spread (from the symbol's live tick) and floating P&L (the account's
-/// BASKET_STATUS total) -- there is no realized "Daily PnL" figure
-/// broadcast to the app today, so this shows the real number the app
-/// actually has rather than fabricating one.
-class _SpreadAndPnlLabel extends ConsumerWidget {
-  const _SpreadAndPnlLabel({required this.symbol});
-
-  final String symbol;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
-    final floatingPnl = ref.watch(dashboardProvider.select((s) => s.basketStatus?.totalFloatingPnl));
-    final currency = ref.watch(dashboardProvider.select((s) => s.currency));
-    final theme = Theme.of(context);
-    final pnlColor = floatingPnl == null ? null : context.tokens.pnl(floatingPnl);
-
-    // Scales down rather than overflowing: this shares one line with the
-    // symbol chip and the connection badge on a phone-width screen.
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: Alignment.centerRight,
-      child: Row(
-      mainAxisAlignment: MainAxisAlignment.end,
-      children: [
-        Text(
-          tick == null ? 'Spread: --' : 'Spread: ${tick.spreadPoints.toStringAsFixed(1)}',
-          style: theme.textTheme.bodySmall,
-        ),
-        const SizedBox(width: 12),
-        Text(
-          floatingPnl == null
-              ? 'Floating PnL: --'
-              : 'Floating PnL: ${floatingPnl > 0 ? '+' : ''}${formatMoney(floatingPnl, currency)}',
-          style: theme.textTheme.bodySmall?.copyWith(color: pnlColor, fontWeight: FontWeight.w600),
-        ),
-      ],
-      ),
-    );
-  }
-}
 
 /// `BID: 1.08502  |  ASK: 1.08514` when a fresh price is in hand, but no
 /// longer a dead end when it isn't: shows a `Fetching price...` + Retry

@@ -49,7 +49,9 @@ class SymbolSelectorWidget extends ConsumerStatefulWidget {
   /// single-select picks one and closes immediately.
   final bool multiSelect;
 
-  final String label;
+  /// Floating label above the field; null for none (Execution's forms, where
+  /// the selected symbol already says what the field is).
+  final String? label;
   final String? errorText;
   final bool enabled;
 
@@ -79,6 +81,8 @@ class _SymbolSelectorWidgetState extends ConsumerState<SymbolSelectorWidget> {
           child: InputDecorator(
             decoration: InputDecoration(
               labelText: widget.label,
+              // Without a label an empty field would be a blank box.
+              hintText: widget.label == null ? 'Choose a symbol' : null,
               errorText: widget.errorText,
               enabled: widget.enabled,
               suffixIcon: const Icon(Icons.arrow_drop_down),

@@ -519,6 +519,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 Expanded(
                   flex: 3,
                   child: SymbolSelectorWidget(
+              label: null,
               selected: _symbol.isEmpty ? const [] : [_symbol],
               errorText: _symbolError,
               onSelectionChanged: (symbols) {

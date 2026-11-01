@@ -133,13 +133,15 @@ void main() {
     expect(find.text('SL:'), findsOneWidget);
   });
 
-  testWidgets('shows the Drawdown Left badge instead of the recommendation card', (tester) async {
+  testWidgets('no routine Drawdown Left badge or refresh icon -- only kill-switch warnings', (tester) async {
     await tester.pumpWidget(appWithFakeSocket());
     await tester.pumpAndSettle();
 
-    // No REGIME_SNAPSHOT reply ever arrives without a live socket, so the
-    // badge renders its waiting state rather than crashing.
-    expect(find.textContaining('Drawdown Left'), findsOneWidget);
+    // Nothing is wrong (no snapshot, no ladder), so the top row is empty.
+    expect(find.textContaining('Drawdown Left'), findsNothing);
+    expect(find.byTooltip('Re-analyze market'), findsNothing);
+    expect(find.byKey(const Key('killSwitchOff')), findsNothing);
+    expect(find.byKey(const Key('killSwitchPausedByLadder')), findsNothing);
   });
 
   testWidgets('the submit button stays disabled with no connection', (tester) async {

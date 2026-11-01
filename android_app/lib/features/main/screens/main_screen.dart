@@ -376,11 +376,17 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
           // reading can be stale, and refusing to fire on a stale zero is the
           // exact failure the panic button exists to avoid. The dialog says so
           // instead.
-          IconButton(
-            icon: const Icon(Icons.dangerous),
-            tooltip: 'PANIC: Close All Positions',
-            onPressed: () => _confirmPanicCloseAll(context),
-          ),
+          //
+          // Hidden on Execution only: that screen is a ticket, and the
+          // panic button and account chip crowded its top bar. Every other
+          // tab (and the Positions tab's Emergency block) still carries it.
+          if (_index != kExecutionTabIndex)
+            IconButton(
+              key: const ValueKey('panic-close-all'),
+              icon: const Icon(Icons.dangerous),
+              tooltip: 'PANIC: Close All Positions',
+              onPressed: () => _confirmPanicCloseAll(context),
+            ),
           // The screens built from blocks get a Customize button: reorder,
           // resize, hide and re-add blocks.
           if (_customizableScreen() case final screen?)
@@ -390,7 +396,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
               tooltip: 'Customize this screen',
               onPressed: () => showEditLayoutSheet(context, screen, unavailable: _unavailableBlocks(screen)),
             ),
-          const AccountSwitcherButton(),
+          if (_index != kExecutionTabIndex) const AccountSwitcherButton(),
         ],
         bottom: haltStatus == null
             ? null
