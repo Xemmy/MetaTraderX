@@ -12,7 +12,7 @@ import { createConnection } from "node:net";
 // TCP_HOST/TCP_PORT are set in vitest.config.ts's `test.env` (must be set
 // before config.ts's module-level `const config = {...}` is first
 // evaluated, which happens as soon as anything below is imported).
-import { TcpBridgeServer } from "../src/tcp/tcpBridge";
+import { hasLoggedInAccount, TcpBridgeServer } from "../src/tcp/tcpBridge";
 import { wireRelay } from "../src/relay";
 import type {
   ConnectedAccountsProvider,
@@ -539,6 +539,40 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
     expect(ws.clearedReplayCachesFor).toContain("acct-gone");
   });
 
+  it("keeps an EA that reports account 0 (terminal not logged in yet) unregistered until it re-registers with its login", async () => {
+    const reasons: string[] = [];
+    bridge.onHandshakeDropped((reason) => reasons.push(reason));
+
+    // Two terminals the bridge just launched, both EAs up before their logins land.
+    const first = terminal({ accountId: 0 });
+    const second = terminal({ accountId: "0:XGrid" });
+    await first.connect();
+    await second.connect();
+    first.sendAccountInfo();
+    second.sendAccountInfo();
+    await sleep(100);
+
+    // No phantom account "0" for the app, and neither evicted the other.
+    expect(bridge.listAccountIds()).toEqual([]);
+    expect(ws.broadcasts).toHaveLength(0);
+    expect(reasons).toEqual(["awaiting_login", "awaiting_login"]);
+
+    // The login lands: the EA drops that socket and comes back as its account.
+    first.close();
+    await sleep(50);
+    const real = terminal({ accountId: 25049779 });
+    await real.connect();
+    await waitFor(() => bridge.isConnected("25049779"));
+    real.sendAccountInfo();
+    await waitFor(() => ws.broadcasts.length === 1);
+
+    expect(bridge.listAccountIds()).toEqual(["25049779"]);
+    expect(ws.broadcasts[0]).toMatchObject({ type: "ACCOUNT_INFO", accountId: "25049779" });
+    // The account-0 socket closing was expected: no "terminal disconnected", no dropped handshake.
+    expect(ws.clearedReplayCachesFor).toEqual([]);
+    expect(reasons).toEqual(["awaiting_login", "awaiting_login"]);
+  });
+
   it("removes a terminal from active_terminals when its socket disconnects", async () => {
     const t = terminal({ accountId: 555 });
     await t.connect();
@@ -607,5 +641,19 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
 
     await sleep(150);
     expect(t.received).toHaveLength(0);
+  });
+});
+
+describe("hasLoggedInAccount", () => {
+  it.each([
+    ["25049779", true],
+    ["25049779:XGrid", true],
+    ["0", false],
+    ["0:XGrid", false],
+    ["000", false],
+    ["", false],
+    [":XGrid", false],
+  ])("%j -> %s", (accountId, expected) => {
+    expect(hasLoggedInAccount(accountId)).toBe(expected);
   });
 });

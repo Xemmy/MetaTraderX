@@ -2,6 +2,7 @@ import { spawn, ChildProcess } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import { createLogger } from "./logger";
+import { envString } from "./utils/envString";
 
 const logger = createLogger("supervisor");
 
@@ -142,8 +143,8 @@ export class BridgeSupervisor {
 
   constructor(options: BridgeSupervisorOptions = {}) {
     const dir = defaultCommonFilesDir();
-    this.controlFilePath = options.controlFilePath ?? process.env.BRIDGE_CONTROL_FILE ?? path.join(dir, "MTX_BridgeControl.json");
-    this.statusFilePath = options.statusFilePath ?? process.env.BRIDGE_STATUS_FILE ?? path.join(dir, "MTX_BridgeStatus.json");
+    this.controlFilePath = options.controlFilePath ?? envString("BRIDGE_CONTROL_FILE") ?? path.join(dir, "MTX_BridgeControl.json");
+    this.statusFilePath = options.statusFilePath ?? envString("BRIDGE_STATUS_FILE") ?? path.join(dir, "MTX_BridgeStatus.json");
     this.bridgeEntry = options.bridgeEntry ?? path.join(__dirname, "index.js");
     this.pollIntervalMs = options.pollIntervalMs ?? POLL_INTERVAL_MS;
   }

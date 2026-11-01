@@ -10,6 +10,7 @@ import {
   ProvisioningError,
   renderStartupIni,
   TerminalProvisioner,
+  terminalSpawnOptions,
   type TerminalProcessOps,
 } from "../src/terminals/terminalProvisioner";
 import type { ManagedTerminalPayload } from "../src/schemas/types";
@@ -327,6 +328,126 @@ describe("TerminalProvisioner", () => {
       expect(p.list().terminals).toHaveLength(0);
       expect(fs.existsSync(iniPath(add.login))).toBe(false);
     });
+
+    it("says how many managed accounts are powered off when the limit is reached", async () => {
+      const p = make({ maxTerminals: 1 });
+      await p.addAccount(add);
+      p.handleEaConnected(add.login);
+      await p.standby(add.login);
+      await expect(p.addAccount({ ...add, login: "111" })).rejects.toMatchObject({
+        code: "TERMINAL_LIMIT_REACHED",
+        message: expect.stringMatching(/1 of them powered off.*Delete one/),
+      });
+      p.stop();
+    });
+
+    describe("an account the bridge already manages", () => {
+      const exe = () => path.join(terminalDir(add.login), "terminal64.exe");
+
+      it("attaches without touching the terminal while it is running", async () => {
+        const p = make();
+        await p.addAccount(add);
+        p.handleEaConnected(add.login);
+        connected = [add.login];
+
+        await expect(p.addAccount({ ...add, password: "other-pass" })).resolves.toBe("attached");
+
+        expect(ops.launches).toHaveLength(1);
+        expect(ops.killed).toHaveLength(0);
+        expect(statuses.at(-1)).toMatchObject({ login: add.login, state: "running" });
+        p.stop();
+      });
+
+      it("starts a powered-off account again with the password and settings just entered", async () => {
+        const p = make();
+        await p.addAccount(add);
+        p.handleEaConnected(add.login);
+        await p.standby(add.login);
+
+        await expect(
+          p.addAccount({ ...add, password: "new-pass", preset: "FTMO_Challenge", chartSymbol: "XAUUSDm", chartPeriod: "H1" })
+        ).resolves.toBe("started");
+
+        expect(ops.launches).toHaveLength(2);
+        const ini = ops.launches[1].iniAtLaunch;
+        expect(ini).toContain("Login=25049779\r\nPassword=new-pass\r\nServer=Exness-MT5Real8");
+        expect(ini).toContain("ExpertParameters=FTMO_Challenge.set");
+        expect(ini).toContain("Symbol=XAUUSDm");
+        expect(ini).toContain("Period=H1");
+        expect(p.isStandby(add.login)).toBe(false);
+        expect(statuses.at(-1)).toMatchObject({ login: add.login, state: "starting", preset: "FTMO_Challenge" });
+        // ...and those settings are what a bridge restart relaunches with.
+        const reloaded = make();
+        reloaded.load();
+        expect(reloaded.list().terminals[0]).toMatchObject({ preset: "FTMO_Challenge" });
+        expect(reloaded.isStandby(add.login)).toBe(false);
+        p.stop();
+      });
+
+      it("starts a managed account whose MetaTrader 5 is no longer running", async () => {
+        const p = make();
+        await p.addAccount(add);
+        p.handleEaConnected(add.login);
+        p.handleEaDisconnected(add.login);
+        ops.running.delete(exe()); // MT5 crashed
+
+        await expect(p.addAccount(add)).resolves.toBe("started");
+
+        expect(ops.launches).toHaveLength(2);
+        expect(ops.launches[1].iniAtLaunch).toContain("Password=s3cret!Pass");
+        expect(ops.killed).toHaveLength(0);
+        p.stop();
+      });
+
+      it("refuses, saying how, when MetaTrader 5 is open but its EA is not connected", async () => {
+        const p = make();
+        await p.addAccount(add);
+        p.handleEaConnected(add.login);
+        p.handleEaDisconnected(add.login); // the process is still up
+
+        await expect(p.addAccount(add)).rejects.toMatchObject({
+          code: "ACCOUNT_ALREADY_MANAGED",
+          message: expect.stringMatching(/Restart with password/),
+        });
+
+        expect(ops.launches).toHaveLength(1);
+        expect(ops.killed).toHaveLength(0);
+        p.stop();
+      });
+
+      it("a re-add whose launch fails leaves a powered-off account exactly as it was", async () => {
+        const p = make();
+        await p.addAccount(add);
+        p.handleEaConnected(add.login);
+        await p.standby(add.login);
+        fs.rmSync(path.join(root, "configs", "FTMO_Challenge.set"));
+
+        await expect(p.addAccount({ ...add, preset: "FTMO_Challenge" })).rejects.toMatchObject({
+          code: "PROVISIONING_FAILED",
+        });
+
+        expect(p.isStandby(add.login)).toBe(true);
+        expect(p.list().terminals[0]).toMatchObject({ state: "stopped", standby: true, preset: "Standard_Account" });
+        const reloaded = make();
+        reloaded.load();
+        expect(reloaded.isStandby(add.login)).toBe(true);
+        p.stop();
+      });
+    });
+
+    it("says MetaTrader 5 is missing instead of waiting out the login timeout", async () => {
+      const p = make();
+      await p.addAccount(add);
+      p.handleEaConnected(add.login);
+      fs.rmSync(path.join(terminalDir(add.login), "terminal64.exe"));
+
+      await expect(p.restart(add.login)).rejects.toMatchObject({
+        code: "PROVISIONING_FAILED",
+        message: expect.stringMatching(/MetaTrader 5 is missing/),
+      });
+      expect(ops.launches).toHaveLength(1);
+      p.stop();
+    });
   });
 
   describe("the EA's INIT completes the add", () => {
@@ -459,6 +580,36 @@ describe("TerminalProvisioner", () => {
         p.stop();
       });
 
+      it("fails a restart whose new password the broker rejects at the next check, keeping the account", async () => {
+        vi.useFakeTimers();
+        const p = make();
+        await p.addAccount(add);
+        p.handleEaConnected(add.login);
+        await p.restart(add.login, "wrong-pass");
+        writeJournal(add.login, [`${stamp(new Date())}\tNetwork\t'${add.login}': authorization failed`]);
+
+        await vi.advanceTimersByTimeAsync(5_000);
+
+        expect(statuses.at(-1)).toMatchObject({ login: add.login, state: "not_connected" });
+        expect(statuses.at(-1)?.lastError).toMatch(/could not log in/);
+        expect(p.list().terminals).toHaveLength(1);
+        p.stop();
+      });
+
+      it("keeps waiting out a plain restart, which resumes the login the terminal saved", async () => {
+        vi.useFakeTimers();
+        const p = make();
+        await p.addAccount(add);
+        p.handleEaConnected(add.login);
+        await p.restart(add.login);
+        writeJournal(add.login, [`${stamp(new Date())}\tNetwork\t'${add.login}': authorization failed`]);
+
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(statuses.at(-1)?.state).toBe("starting");
+        p.stop();
+      });
+
       it("an EA that connects first cancels the check", async () => {
         vi.useFakeTimers();
         const p = make();
@@ -486,10 +637,25 @@ describe("TerminalProvisioner", () => {
       await vi.advanceTimersByTimeAsync(60_000);
 
       const reason = statuses.at(-1)?.lastError ?? "";
-      expect(reason).toMatch(/registered with account 0/);
+      expect(reason).toMatch(/connected as account 0/);
       expect(reason).toMatch(/EAs that registered meanwhile: 1515046807/);
       expect(reason).toMatch(/1 EA socket\(s\) reached the bridge but never sent INIT/);
       expect(reason).toMatch(/TCP_ALLOWED_IPS/);
+      expect(reason).not.toMatch(/No EA socket reached/);
+      p.stop();
+    });
+
+    it("explains an EA that connected before its terminal logged in (tcpBridge leaves account 0 unregistered)", async () => {
+      vi.useFakeTimers();
+      const p = make();
+      await p.addAccount(add);
+      p.handleHandshakeDropped("awaiting_login");
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      const reason = statuses.at(-1)?.lastError ?? "";
+      expect(reason).toMatch(/connected as account 0, i\.e\. before the terminal had logged in to 25049779/);
+      // The EA did send an INIT, so it isn't counted as one that never did.
+      expect(reason).not.toMatch(/never sent INIT/);
       expect(reason).not.toMatch(/No EA socket reached/);
       p.stop();
     });
@@ -508,7 +674,8 @@ describe("TerminalProvisioner", () => {
       const written = decodeIni(fs.readFileSync(path.join(terminalDir(add.login), "config", "common.ini")));
       expect(written).toContain("ProfileLast=Default");
       expect(written).toContain("AllowDllImport=0");
-      expect(written).not.toMatch(/\u0000/);
+      // A NUL here would mean UTF-16 was misread as UTF-8 and written back as garbage.
+      expect(written).not.toContain("\u0000");
       p.stop();
     });
   });
@@ -569,6 +736,31 @@ describe("TerminalProvisioner", () => {
       expect(ops.launches[1].iniAtLaunch).not.toContain("[Common]");
       expect(ops.launches[1].iniAtLaunch).toContain("Expert=BridgeEA");
       expect(statuses.at(-1)).toMatchObject({ state: "starting" });
+    });
+
+    it("expects the EA disconnect it causes: no page, and no 'lost its connection' in between", async () => {
+      const p = make();
+      await p.addAccount(add);
+      p.handleEaConnected(add.login);
+      connected = [add.login];
+      const disconnectDuringKill: boolean[] = [];
+      const kill = ops.kill.bind(ops);
+      ops.kill = (pid: number) => {
+        // What tcpBridge -> relay.ts do when the killed EA's socket closes.
+        connected = [];
+        disconnectDuringKill.push(p.isDisconnectExpected(add.login));
+        p.handleEaDisconnected(add.login);
+        kill(pid);
+      };
+
+      await p.restart(add.login);
+
+      expect(disconnectDuringKill).toEqual([true]);
+      expect(statuses.some((s) => s.lastError === "The EA lost its connection to the bridge.")).toBe(false);
+      expect(statuses.at(-1)).toMatchObject({ state: "starting" });
+      // Once the restart is under way, a real drop is news again.
+      expect(p.isDisconnectExpected(add.login)).toBe(false);
+      p.stop();
     });
 
     it("re-sends credentials when a password is supplied", async () => {
@@ -759,6 +951,19 @@ describe("TerminalProvisioner", () => {
       const p = make();
       p.load();
       expect(p.list().terminals).toHaveLength(0);
+    });
+  });
+});
+
+describe("terminalSpawnOptions", () => {
+  it("quotes the executable on the command line, so a path with a space stays one argument", () => {
+    const exe = "C:\\Users\\John Smith\\terminals\\25049779\\terminal64.exe";
+    expect(terminalSpawnOptions(exe, "C:\\Users\\John Smith\\terminals\\25049779")).toMatchObject({
+      argv0: `"${exe}"`,
+      // The args keep carrying their own quoting (/config:"<path>").
+      windowsVerbatimArguments: true,
+      detached: true,
+      cwd: "C:\\Users\\John Smith\\terminals\\25049779",
     });
   });
 });

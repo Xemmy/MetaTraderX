@@ -209,12 +209,18 @@ the same mechanism as `mt5_ea/scripts/run-headless.ps1`, moved into the bridge.
 - The bridge writes a `/config:` startup ini (`[Common]` login/password/server, `[StartUp]`
   BridgeEA + preset + chart), then launches `terminal64.exe /portable`. It ACKs once launched.
 - When that terminal's EA sends its TCP `INIT` for the login, the account is `running` (pushed as
-  `TERMINAL_STATUS`) and appears in the app like any other. The current `BridgeEA.ex5` (from `TERMINAL_EA_DIR`, default `../mt5_ea`; falls back to the template's own copy) is copied into every clone on each add/restart, so run `mt5_ea/scripts/compile-ea.ps1` after EA changes. Algo Trading is also pre-set in the clone's `config\common.ini` before launch, and the `127.0.0.1` allow-list is copied from the template's `common.ini` -- MT5 stores that value encoded, so set it once in the template terminal (Tools > Options > Expert Advisors > Allow WebRequest for listed URL, add `127.0.0.1`) (`TERMINAL_AUTO_CONFIGURE_EXPERTS`, default on; existing allowed URLs are kept). If no EA connects within
+  `TERMINAL_STATUS`) and appears in the app like any other. An EA usually starts before its terminal
+  has finished logging in and then reports account `0`: the bridge keeps that socket unregistered (no
+  phantom account "0" in the app, no "terminal disconnected" page when it re-registers) until the EA
+  reconnects under its real login, which it does by itself the moment the login lands. The current `BridgeEA.ex5` (from `TERMINAL_EA_DIR`, default `../mt5_ea`; falls back to the template's own copy) is copied into every clone on each add/restart, so run `mt5_ea/scripts/compile-ea.ps1` after EA changes. Algo Trading is also pre-set in the clone's `config\common.ini` before launch, and the `127.0.0.1` allow-list is copied from the template's `common.ini` -- MT5 stores that value encoded, so set it once in the template terminal (Tools > Options > Expert Advisors > Allow WebRequest for listed URL, add `127.0.0.1`) (`TERMINAL_AUTO_CONFIGURE_EXPERTS`, default on; existing allowed URLs are kept). If no EA connects within
   `TERMINAL_LOGIN_TIMEOUT_MS`, the bridge stops the terminal, forgets the account and reports
   `failed`, so the trader can correct the details and add it again.
 
 `RESTART_TERMINAL` stops and relaunches one managed terminal. By default it doesn't send credentials,
-so the terminal resumes the login it saved itself; an optional `password` re-sends them.
+so the terminal resumes the login it saved itself; an optional `password` re-sends them. A launch that
+carries a password (add, restart/power-on with a password) is failed as soon as the terminal's Journal
+shows the broker rejected the login, instead of after the full timeout. The EA disconnect a restart,
+stop or delete causes raises no "terminal disconnected" notification.
 `LIST_MANAGED_TERMINALS` returns `MANAGED_TERMINALS`, including `available: false` (and a `reason`)
 when this bridge can't provision. The app then hides "Add account". On startup the bridge relaunches
 any registered terminal that isn't already running -- except ones put on standby.
@@ -243,10 +249,15 @@ stay with the broker, unwatched while the EA is down.
 - Only processes whose executable is the bridge's own clone (`<root>\<login>\terminal64.exe`) are
   ever stopped. A terminal you started by hand is never touched.
 - `ADD_ACCOUNT` is idempotent per login, so two devices adding the same account both succeed: if the
-  account is already managed, being set up, or its EA is already connected from elsewhere, the add is
-  ACKed and attaches to what exists (nothing is launched, the second request's password is unused).
-  The exception is a managed login given with a different server, which is refused
-  (`ACCOUNT_ALREADY_MANAGED`) as a likely typo.
+  account is running, being set up, or its EA is already connected from elsewhere, the add is ACKed
+  and attaches to what exists (nothing is launched, the second request's password is unused). A
+  managed account whose MT5 is **down** (powered off, crashed, not relaunched after a reboot) is
+  started again with the password, preset and chart just entered -- adding it again is how the trader
+  asks for that. A managed account whose MT5 is open but whose EA isn't connected is refused
+  (`ACCOUNT_ALREADY_MANAGED`, "use Restart with password"): only a restart could change anything, and
+  that takes down an EA that may still be guarding positions, so it stays the app's confirmed action.
+  A managed login given with a different server is refused too (`ACCOUNT_ALREADY_MANAGED`) as a
+  likely typo.
 - `MAX_MANAGED_TERMINALS` and `TERMINAL_MAX_REQUESTS_PER_MINUTE` bound how much a client can start.
 - Restarting a terminal takes its EA offline until it reconnects. Positions stay with the broker,
   but EA-side virtual SL/TP and basket guards aren't enforced in that window. The app's confirmation

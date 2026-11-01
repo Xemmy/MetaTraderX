@@ -98,7 +98,7 @@ Needs you: compile + demo run after each.
 - [ ] [med] REVERSE_ALL, ACTIVATE_DORMANT_GRID, ENABLE_AUTO_STRATEGY, RESCUE_HEDGE bypass drawdown/daily-loss guards (wsServer.ts:1353).
 - [ ] [med] Daily-loss tracker is memory-only (gridRiskGuard.ts:365); seed from the trade journal at startup.
 - [ ] [med] Trade journal does sync append/full-file read on the order path, no rotation, no rate limit on GET_TRADE_HISTORY, write errors swallowed (tradeJournal.ts:61-98).
-- [ ] [med] `BRIDGE_CONTROL_FILE=` (empty, .env.example:160) defeats `??` in supervisor.ts:145 – STOP/START/RESTART dead. Same `??`-vs-"" issue for `LOG_FILE` etc.
+- [x] [med] `BRIDGE_CONTROL_FILE=` (empty, .env.example:160) defeats `??` in supervisor.ts:145 – STOP/START/RESTART dead. Same `??`-vs-"" issue for `LOG_FILE` etc. **Fixed (bridge 1.30.0): `utils/envString.ts` reads a blank string/path setting as unset in config.ts and supervisor.ts (control/status files, TLS paths, TCP_HOST, TCP_ALLOWED_IPS, LOG_LEVEL, terminal/alert/journal paths). `LOG_FILE=` keeps meaning "no log file"; JWT issuer/audience left as they are (existing tokens). Tests: envString.test.ts, configEnvNumber.test.ts.**
 - [ ] [med] No `maxPayload` (ws default 100 MiB) and no `bufferedAmount` backpressure on sends (wsServer.ts:467, 905).
 - [ ] [med] `.env.example` drift: `HMAC_MAX_SKEW_MS=15000` vs code 3000; missing `MAX_DAILY_LOSS_MONEY`, `MIN_FREE_MARGIN_RATIO_PERCENT`, `MAX_ZVWAP_CONSECUTIVE_LOSSES`.
 - [ ] [med] Add a test that every `MESSAGE_TYPES` entry is forwarded or locally handled (relay.ts:96) – unknown ones currently ACK green.
@@ -106,7 +106,7 @@ Needs you: compile + demo run after each.
 - [ ] [low] Five different "which account" rules (wsServer.ts:537, 1270, 1718, 1756, 1871; relay.ts:220) – one helper.
 - [ ] [low] Add an `EaBroadcastType` union to drop ~10 `(type as string)` casts (wsServer.ts:646-822).
 - [ ] [low] Misplaced doc comment (wsServer.ts:922); Q_ASSISTANT logs `{ error }` not `{ err }` (:1801); critical-event notifier sets dedupe before send, so failures never retry (criticalEventNotifier.ts:59); supervisor poll promise unhandled (supervisor.ts:153).
-- [ ] [low] TCP INIT accepts empty/unbounded `account_id`; `socket.write` ignores backpressure.
+- [ ] [low] TCP INIT accepts empty/unbounded `account_id`; `socket.write` ignores backpressure. **Partly fixed (bridge 1.30.0): an empty or login-0 `account_id` (an EA that connected before its terminal logged in) is no longer registered, so it can't show up as a phantom account "0" or page "terminal disconnected"; the length bound and backpressure are still open.**
 - [ ] [low] `tsconfig` excludes `test/` and `scripts/` from type checking; `noUncheckedIndexedAccess` off. `LADDER_DRAWDOWN_OVERRIDE` unused export. `@sentry/node` v7.
 
 ## 9. App: safety and robustness

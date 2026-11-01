@@ -9,8 +9,12 @@ const logger = createLogger("tcp");
 export type TcpMessageHandler = (accountId: string, message: unknown) => void;
 export type TerminalConnectedHandler = (accountId: string, broker: string) => void;
 export type TerminalDisconnectedHandler = (accountId: string) => void;
-/** An EA socket that ended without a valid INIT (terminalProvisioner reads these back on a failed add). */
-export type HandshakeDroppedReason = "init_timeout" | "closed_before_init" | "rejected_ip";
+/**
+ * An EA socket that did not register (terminalProvisioner reads these back on
+ * a failed add): it ended without a valid INIT, or -- `awaiting_login` -- it
+ * sent one for account 0 because its terminal had not logged in yet.
+ */
+export type HandshakeDroppedReason = "init_timeout" | "closed_before_init" | "rejected_ip" | "awaiting_login";
 export type HandshakeDroppedHandler = (reason: HandshakeDroppedReason) => void;
 
 const RECONNECT_BASE_DELAY_MS = 1000;
@@ -60,6 +64,8 @@ interface TerminalConnection {
   initTimer?: NodeJS.Timeout;
   /** Set when the INIT timeout already reported this socket, so its "close" isn't reported again. */
   handshakeDropped?: boolean;
+  /** Its INIT named account 0 (no account logged in yet), so it was left unregistered. See registerTerminal. */
+  awaitingLogin?: boolean;
 }
 
 /**
@@ -254,12 +260,20 @@ export class TcpBridgeServer {
 
     conn.initTimer = setTimeout(() => {
       if (conn.accountId) return;
-      logger.warn("Dropping EA socket that never completed the INIT handshake", {
-        remoteAddress: socket.remoteAddress,
-      });
       // Counted here, not by the "close" that destroy() fires next.
       conn.handshakeDropped = true;
       socket.destroy();
+      if (conn.awaitingLogin) {
+        // Already reported once as awaiting_login. Its EA reconnects on its
+        // own and sends a fresh INIT, by then usually with its real login.
+        logger.info("Dropping EA socket whose terminal still has no account logged in; the EA will reconnect", {
+          remoteAddress: socket.remoteAddress,
+        });
+        return;
+      }
+      logger.warn("Dropping EA socket that never completed the INIT handshake", {
+        remoteAddress: socket.remoteAddress,
+      });
       this.handshakeDroppedHandler?.("init_timeout");
     }, INIT_HANDSHAKE_TIMEOUT_MS);
 
@@ -277,6 +291,10 @@ export class TcpBridgeServer {
           this.disconnectedHandler?.(conn.accountId);
         }
         logger.warn("EA terminal disconnected", { accountId: conn.accountId });
+      } else if (conn.awaitingLogin) {
+        // Expected: the EA drops this socket itself once its login lands, and
+        // reconnects to register under that login.
+        logger.info("EA socket closed before its terminal logged in");
       } else {
         logger.warn("EA socket disconnected before INIT");
         if (!conn.handshakeDropped) this.handshakeDroppedHandler?.("closed_before_init");
@@ -326,9 +344,14 @@ export class TcpBridgeServer {
     if (!conn.accountId) {
       if (isInitHandshake(message)) {
         this.registerTerminal(conn, message);
-      } else {
-        logger.warn("Discarding message from unregistered terminal (expected INIT first)", { message });
+      } else if (!conn.awaitingLogin) {
+        // The type only: one frame (a MARKET_WATCH_SYMBOLS export) can be ~100 KB.
+        logger.warn("Discarding message from unregistered terminal (expected INIT first)", {
+          type: frameTypeOf(message),
+        });
       }
+      // An awaiting-login EA keeps streaming its ACCOUNT_INFO/TICK/BASKET_STATUS
+      // for account 0: dropped silently, there is no account to file them under.
       return;
     }
 
@@ -341,7 +364,28 @@ export class TcpBridgeServer {
   }
 
   private registerTerminal(conn: TerminalConnection, init: InitHandshake): void {
-    const accountId = String(init.account_id);
+    const accountId = String(init.account_id).trim();
+    if (!hasLoggedInAccount(accountId)) {
+      // The EA starts before its terminal has finished logging in -- the
+      // normal case for a terminal the bridge has just launched for a new
+      // account -- and then reports account 0. Registering that would list a
+      // phantom account "0" in the app, page "terminal 0 disconnected" the
+      // moment the EA re-registers under its real login, and make two
+      // terminals starting at once evict each other from the shared "0"
+      // slot. So it stays unregistered: nothing is routed to it or relayed
+      // from it. The EA drops and re-opens its socket by itself as soon as
+      // its login changes (BridgeEA.mq5's PollSocket), and registers then;
+      // the INIT timeout above still bounds a terminal that never logs in.
+      if (!conn.awaitingLogin) {
+        conn.awaitingLogin = true;
+        logger.info("EA connected before its terminal logged in (account 0); waiting for it to register with its login", {
+          accountId,
+          broker: init.broker,
+        });
+        this.handshakeDroppedHandler?.("awaiting_login");
+      }
+      return;
+    }
     const existing = this.activeTerminals.get(accountId);
     if (existing && existing.socket !== conn.socket) {
       logger.warn("Replacing existing terminal connection with new one", { accountId });
@@ -379,4 +423,21 @@ function isInitHandshake(value: unknown): value is InitHandshake {
 /** The EA's heartbeat reply to our PING (see startHeartbeat) -- consumed here, never forwarded to messageHandler. */
 function isPong(value: unknown): boolean {
   return asRecord(value)?.type === "PONG";
+}
+
+/**
+ * False for the account_id an EA sends while its terminal has no account
+ * logged in: login 0 (or empty), with or without an instance label
+ * ("0:XGrid"). See BridgeEA.mq5's EaAccountId().
+ */
+export function hasLoggedInAccount(accountId: string): boolean {
+  const login = accountId.split(":")[0].trim();
+  return login !== "" && !/^0+$/.test(login);
+}
+
+/** A frame's `type` (or INIT-style `action`) for logging, without its payload. */
+function frameTypeOf(message: unknown): string | undefined {
+  const record = asRecord(message);
+  const type = record?.type ?? record?.action;
+  return typeof type === "string" ? type : undefined;
 }

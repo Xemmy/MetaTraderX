@@ -1,3 +1,4 @@
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 async function loadConfig() {
@@ -32,5 +33,39 @@ describe("config numeric env parsing", () => {
   it("rejects Infinity", async () => {
     vi.stubEnv("MAX_DRAWDOWN_PERCENT", "Infinity");
     await expect(loadConfig()).rejects.toThrow(/MAX_DRAWDOWN_PERCENT/);
+  });
+});
+
+describe("config string env parsing", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("treats a blank value as unset, so .env.example's blank keys get their defaults", async () => {
+    vi.stubEnv("TCP_HOST", "");
+    vi.stubEnv("TCP_ALLOWED_IPS", "  ");
+    vi.stubEnv("TERMINALS_ROOT_DIR", "");
+    vi.stubEnv("LOG_LEVEL", "");
+    vi.stubEnv("TERMINAL_TEMPLATE_DIR", " ");
+    const config = await loadConfig();
+    expect(config.tcp.host).toBe("127.0.0.1");
+    expect(config.tcp.allowedIps).toEqual(["127.0.0.1", "::1"]);
+    expect(config.terminals.rootDir).toBe(path.resolve("./terminals"));
+    expect(config.logging.level).not.toBe("");
+    expect(config.terminals.templateDir).toBeUndefined();
+  });
+
+  it("still takes a value that is set", async () => {
+    vi.stubEnv("TCP_HOST", "10.0.0.5");
+    vi.stubEnv("TERMINAL_TEMPLATE_DIR", "/opt/mt5-template");
+    const config = await loadConfig();
+    expect(config.tcp.host).toBe("10.0.0.5");
+    expect(config.terminals.templateDir).toBe(path.resolve("/opt/mt5-template"));
+  });
+
+  it("keeps a blank LOG_FILE meaning 'no log file'", async () => {
+    vi.stubEnv("LOG_FILE", "");
+    const config = await loadConfig();
+    expect(config.logging.file).toBe("");
   });
 });

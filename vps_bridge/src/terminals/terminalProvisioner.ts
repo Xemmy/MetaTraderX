@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type SpawnOptions } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { config } from "../config";
@@ -115,6 +115,13 @@ interface LiveState {
   iniTimer?: NodeJS.Timeout;
   /** Set while the launch is the account's first one (ADD_ACCOUNT): a timeout then removes it again. */
   adding: boolean;
+  /**
+   * The launch carried credentials (a first add, or a restart / power-on /
+   * re-add with a password), so a login the Journal shows rejected is final
+   * and is reported at once instead of after the full login timeout. A
+   * plain restart resumes the login the terminal saved and keeps waiting.
+   */
+  failFast?: boolean;
   /** this.now() at launch, so a timeout only reports handshake events from its own wait. */
   launchedAt?: number;
 }
@@ -122,9 +129,16 @@ interface LiveState {
 /**
  * EA handshake outcomes the TCP layer reports before it knows which login a
  * socket belongs to. A failed add reads back the ones from its own wait, so
- * "no EA connected" can say how far the EA got.
+ * "no EA connected" can say how far the EA got. `awaiting_login` is an EA
+ * that sent INIT for account 0 because its terminal had not logged in yet
+ * (tcpBridge leaves those unregistered).
  */
-export type HandshakeEventKind = "unmatched_init" | "init_timeout" | "closed_before_init" | "rejected_ip";
+export type HandshakeEventKind =
+  | "unmatched_init"
+  | "init_timeout"
+  | "closed_before_init"
+  | "rejected_ip"
+  | "awaiting_login";
 interface HandshakeEvent {
   at: number;
   kind: HandshakeEventKind;
@@ -454,16 +468,7 @@ export class TerminalProvisioner {
     this.assertAvailable();
     const login = request.login;
     const existing = this.records.get(login);
-    if (existing) {
-      if (existing.server !== request.server) {
-        throw new ProvisioningError(
-          "ACCOUNT_ALREADY_MANAGED",
-          `Account ${login} is already set up on this bridge on server ${existing.server}, not ${request.server}.`
-        );
-      }
-      this.emitPayload(this.describe(existing));
-      return "attached";
-    }
+    if (existing) return this.addExisting(existing, request);
     // First add still cloning/launching: its own TERMINAL_STATUS stream
     // reaches every unrestricted device, so this one just follows it.
     if (this.busy.has(login)) return "attached";
@@ -471,9 +476,12 @@ export class TerminalProvisioner {
     // already reaches the app through ordinary telemetry.
     if (this.isConnected(login)) return "attached";
     if (this.records.size + this.addsInFlight() >= this.options.maxTerminals) {
+      const poweredOff = [...this.records.values()].filter((r) => r.standby).length;
       throw new ProvisioningError(
         "TERMINAL_LIMIT_REACHED",
-        `This bridge already runs ${this.options.maxTerminals} terminals (MAX_MANAGED_TERMINALS).`
+        `This bridge already manages ${this.options.maxTerminals} accounts (MAX_MANAGED_TERMINALS)` +
+          (poweredOff > 0 ? `, ${poweredOff} of them powered off` : "") +
+          ". Delete one in the app, or raise MAX_MANAGED_TERMINALS in the bridge's .env."
       );
     }
 
@@ -515,6 +523,82 @@ export class TerminalProvisioner {
       // failed instead of leaving it on its last step.
       this.emitPayload({ ...this.describe(record), state: "failed", lastError: failure.message });
       throw failure;
+    } finally {
+      this.busy.delete(login);
+    }
+  }
+
+  /**
+   * ADD_ACCOUNT for a login this bridge already manages. Still idempotent
+   * for what it was made idempotent for -- two devices adding the same
+   * account: while the terminal is running, starting or being changed, this
+   * attaches without touching it.
+   *
+   * A managed terminal that is down (powered off, crashed, not relaunched
+   * after a VPS reboot) used to be "attached" too, which answered "starting"
+   * and then did nothing. Adding it again now starts it with the password
+   * and settings just entered: that is what the trader is asking for, and
+   * with no MT5 process up there is nothing a launch could interrupt.
+   *
+   * Process up but no EA connected is refused with the way out instead: an
+   * EA can be cut off from the bridge yet still run in MT5 and guard
+   * positions (virtual SL/TP, kill-switch), and closing it is what the
+   * app's confirmed Restart action is for.
+   */
+  private async addExisting(existing: TerminalRecord, request: AddAccountPayload): Promise<"started" | "attached"> {
+    const login = existing.login;
+    if (existing.server !== request.server) {
+      throw new ProvisioningError(
+        "ACCOUNT_ALREADY_MANAGED",
+        `Account ${login} is already set up on this bridge on server ${existing.server}, not ${request.server}.`
+      );
+    }
+    const state = this.live.get(login)?.state;
+    if (this.busy.has(login) || this.isConnected(login) || state === "starting" || state === "running") {
+      this.emitPayload(this.describe(existing));
+      return "attached";
+    }
+    this.claim(login);
+    const updated: TerminalRecord = {
+      ...existing,
+      preset: request.preset,
+      chartSymbol: request.chartSymbol ?? existing.chartSymbol,
+      chartPeriod: request.chartPeriod ?? existing.chartPeriod,
+      // TODO(security): TESTING ONLY plaintext password at rest, see TerminalRecord.password.
+      password: this.options.storePasswordsInsecure ? request.password : existing.password,
+      standby: undefined,
+    };
+    try {
+      if ((await this.options.ops.findPids(this.exePathFor(login))).length > 0) {
+        // The EA may have reconnected while the process list was being read.
+        if (this.isConnected(login)) {
+          this.emitPayload(this.describe(existing));
+          return "attached";
+        }
+        throw new ProvisioningError(
+          "ACCOUNT_ALREADY_MANAGED",
+          `Account ${login} is already on this bridge and its MetaTrader 5 is open, but its EA is not connected. ` +
+            "Use Restart with password on the account to log it in again."
+        );
+      }
+      this.records.set(login, updated);
+      this.saveRegistry();
+      await this.launch(updated, request.password, false);
+      logger.info("Managed terminal started again by ADD_ACCOUNT", { login, wasStandby: existing.standby === true });
+      return "started";
+    } catch (err) {
+      // Nothing was started: put the record back as it was (a powered-off
+      // terminal stays powered off), so a retry starts from the same place.
+      if (this.records.get(login) === updated) {
+        this.records.set(login, existing);
+        try {
+          this.saveRegistry();
+        } catch (saveErr) {
+          logger.error("Could not update the managed-terminal registry", { error: (saveErr as Error).message });
+        }
+        this.emit(login);
+      }
+      throw err instanceof ProvisioningError ? err : new ProvisioningError("PROVISIONING_FAILED", (err as Error).message);
     } finally {
       this.busy.delete(login);
     }
@@ -631,6 +715,17 @@ export class TerminalProvisioner {
     return this.records.get(loginOfAccountId(accountId))?.standby === true;
   }
 
+  /**
+   * True when this terminal's EA dropping off is the bridge's own doing:
+   * powered off (standby), or being restarted / stopped / removed right now.
+   * relay.ts skips the "terminal disconnected" page for these -- a Restart
+   * the trader confirmed in the app is not an incident.
+   */
+  isDisconnectExpected(accountId: string): boolean {
+    const login = loginOfAccountId(accountId);
+    return this.isStandby(accountId) || (this.records.has(login) && this.busy.has(login));
+  }
+
   private requireManaged(login: string): TerminalRecord {
     const record = this.records.get(login);
     if (!record) {
@@ -683,6 +778,9 @@ export class TerminalProvisioner {
     const login = loginOfAccountId(accountId);
     if (!this.records.has(login) || this.isConnected(login)) return;
     if (this.records.get(login)?.standby) return;
+    // Being restarted/stopped by this bridge: that flow reports its own state
+    // next, so no "lost its connection" error flashes up in between.
+    if (this.busy.has(login)) return;
     if (this.live.get(login)?.state !== "running") return;
     this.setState(login, "not_connected", "The EA lost its connection to the bridge.");
   }
@@ -700,7 +798,7 @@ export class TerminalProvisioner {
   /**
    * What the bridge itself saw of EA handshakes since `since`. Unmatched
    * INITs can be another, unmanaged terminal reconnecting, so they are
-   * listed rather than blamed -- except account_id 0, which is always an EA
+   * listed rather than blamed -- except account 0, which is always an EA
    * that connected before its terminal had logged in.
    */
   private describeHandshakes(login: string, since: number): string {
@@ -708,8 +806,10 @@ export class TerminalProvisioner {
     const count = (kind: HandshakeEventKind) => recent.filter((e) => e.kind === kind).length;
     const ids = [...new Set(recent.filter((e) => e.kind === "unmatched_init").map((e) => e.accountId ?? ""))];
     const parts: string[] = [];
-    if (ids.some((id) => loginOfAccountId(id) === "0")) {
-      parts.push(`An EA registered with account 0 (it connected before the terminal had logged in to ${login}).`);
+    if (count("awaiting_login") > 0 || ids.some((id) => loginOfAccountId(id) === "0")) {
+      parts.push(
+        `An EA connected as account 0, i.e. before the terminal had logged in to ${login}, and the login never completed.`
+      );
     }
     const others = ids.filter((id) => loginOfAccountId(id) !== "0");
     if (others.length > 0) {
@@ -775,6 +875,16 @@ export class TerminalProvisioner {
 
   private async launch(record: TerminalRecord, password: string | undefined, adding: boolean): Promise<void> {
     const dir = this.dirFor(record.login);
+    // A detached spawn of a missing file fails only asynchronously, which
+    // would leave this waiting out the whole login timeout and then blame the
+    // password. (A first add has just cloned it; this catches a clone whose
+    // terminal64.exe was removed afterwards, e.g. by an antivirus.)
+    if (!fs.existsSync(this.exePathFor(record.login))) {
+      throw new ProvisioningError(
+        "PROVISIONING_FAILED",
+        `MetaTrader 5 is missing from ${dir} (no ${TERMINAL_EXE}). Delete the account in the app and add it again.`
+      );
+    }
     const presetFile = path.join(this.options.presetsDir, `${record.preset}.set`);
     if (!fs.existsSync(presetFile)) {
       throw new ProvisioningError("PROVISIONING_FAILED", `Preset ${record.preset}.set not found in ${this.options.presetsDir}.`);
@@ -834,7 +944,12 @@ export class TerminalProvisioner {
     if (previous?.loginTimer) clearTimeout(previous.loginTimer);
     if (previous?.earlyTimer) clearInterval(previous.earlyTimer);
     if (previous?.iniTimer) clearTimeout(previous.iniTimer);
-    const live: LiveState = { state: "starting", adding, stage: "launching" };
+    const live: LiveState = {
+      state: "starting",
+      adding,
+      failFast: adding || password !== undefined,
+      stage: "launching",
+    };
     this.live.set(record.login, live);
     this.emitPayload(this.describe(record));
 
@@ -887,9 +1002,9 @@ export class TerminalProvisioner {
       return;
     }
     const elapsed = this.now() - (live.launchedAt ?? this.now());
-    // Only a first-time add is failed early: a restart resumes a saved login
-    // and is judged by the full timeout, as before.
-    if (!live.adding || !found) return;
+    // Only a launch that carried credentials is failed early: a plain restart
+    // resumes a saved login and is judged by the full timeout, as before.
+    if (!live.failFast || !found) return;
     const definitive =
       found.kind === "login_rejected" || (found.kind === "no_login_attempt" && elapsed >= NO_LOGIN_ATTEMPT_GRACE_MS);
     if (!definitive) return;
@@ -1103,21 +1218,33 @@ export class TerminalProvisioner {
 }
 
 /**
+ * spawn() options for a clone's terminal64.exe. `windowsVerbatimArguments`
+ * because the args carry their own quoting (`/config:"<path>"`, the form
+ * run-headless.ps1 passes) and Node's automatic quoting would wrap the whole
+ * argument instead. Verbatim applies to argv[0] as well, though: left to
+ * Node, the executable's path goes onto the command line unquoted, and a
+ * path with a space in it (C:\Users\John Smith\..., C:\MT5 Accounts\...)
+ * splits into two arguments for MT5's own parser. So argv0 carries its own
+ * quotes; the process is still started from the plain path.
+ */
+export function terminalSpawnOptions(exePath: string, cwd: string): SpawnOptions {
+  return {
+    cwd,
+    detached: true,
+    stdio: "ignore",
+    windowsVerbatimArguments: true,
+    argv0: `"${exePath}"`,
+  };
+}
+
+/**
  * Real process handling, Windows only (MT5 on a VPS). `findPids` matches on
  * the full executable path, which is unique per clone -- that is what keeps
  * kill() away from every terminal this bridge didn't start.
  */
 export const windowsProcessOps: TerminalProcessOps = {
   launch(exePath, args, cwd) {
-    const child = spawn(exePath, args, {
-      cwd,
-      detached: true,
-      stdio: "ignore",
-      // args already carry their own quoting (`/config:"<path>"`, the form
-      // run-headless.ps1 passes); Node's automatic quoting would wrap the
-      // whole argument instead.
-      windowsVerbatimArguments: true,
-    });
+    const child = spawn(exePath, args, terminalSpawnOptions(exePath, cwd));
     child.unref();
     return {
       pid: child.pid,

@@ -261,8 +261,9 @@ export function wireRelay(
     // Critical-event notifier (notifications/criticalEventNotifier.ts):
     // worth paging for even if the app is closed. Fire-and-forget, same
     // reasoning as the EMERGENCY_HALT notification in wsServer.ts.
-    // Skipped for a terminal the trader powered off on purpose (STOP_TERMINAL).
-    if (!terminalProvisioner?.isStandby(accountId)) {
+    // Skipped when the bridge itself took the terminal down: powered off on
+    // purpose (STOP_TERMINAL), or mid-restart / stop / delete from the app.
+    if (!terminalProvisioner?.isDisconnectExpected(accountId)) {
       void criticalEventNotifier.notify({
         kind: "TERMINAL_DISCONNECTED",
         accountId,

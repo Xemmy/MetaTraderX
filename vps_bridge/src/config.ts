@@ -1,5 +1,6 @@
 import "dotenv/config";
 import path from "node:path";
+import { envString } from "./utils/envString";
 
 const isProd = process.env.NODE_ENV === "production";
 
@@ -107,28 +108,28 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.29.0";
+export const BRIDGE_VERSION = "1.30.0";
 
 export const config = {
-  env: process.env.NODE_ENV ?? "development",
+  env: envString("NODE_ENV") ?? "development",
   wss: {
     port: envNumber("WSS_PORT", 8443),
-    tlsCertPath: path.resolve(process.env.TLS_CERT_PATH ?? "./certs/server.crt"),
-    tlsKeyPath: path.resolve(process.env.TLS_KEY_PATH ?? "./certs/server.key"),
+    tlsCertPath: path.resolve(envString("TLS_CERT_PATH") ?? "./certs/server.crt"),
+    tlsKeyPath: path.resolve(envString("TLS_KEY_PATH") ?? "./certs/server.key"),
     // Phase 8 hardening: pin the minimum negotiated TLS version. Defaults to
     // 1.3; only relax to "TLSv1.2" via env if a client's TLS stack genuinely
     // can't do 1.3 -- never disable version pinning entirely.
-    tlsMinVersion: (process.env.TLS_MIN_VERSION ?? "TLSv1.3") as "TLSv1.2" | "TLSv1.3",
+    tlsMinVersion: (envString("TLS_MIN_VERSION") ?? "TLSv1.3") as "TLSv1.2" | "TLSv1.3",
   },
   tcp: {
-    host: process.env.TCP_HOST ?? "127.0.0.1",
+    host: envString("TCP_HOST") ?? "127.0.0.1",
     port: envNumber("TCP_PORT", 5555),
     // Phase 8 hardening: only these remote IPs may complete the EA's INIT
     // handshake (src/security/ipAllowlist.ts). Defaults to loopback-only,
     // matching the existing TCP_HOST=127.0.0.1 default -- widen this (and
     // TCP_HOST, to actually bind somewhere reachable) only if the MT5
     // terminal runs on a separate host from the bridge.
-    allowedIps: (process.env.TCP_ALLOWED_IPS ?? "127.0.0.1,::1")
+    allowedIps: (envString("TCP_ALLOWED_IPS") ?? "127.0.0.1,::1")
       .split(",")
       .map((ip) => ip.trim())
       .filter(Boolean),
@@ -164,7 +165,7 @@ export const config = {
   logging: {
     // pino level name: "debug" | "info" | "warn" | "error" (also accepts
     // "trace"/"fatal"/"silent", pino's full level set).
-    level: process.env.LOG_LEVEL ?? (isProd ? "info" : "debug"),
+    level: envString("LOG_LEVEL") ?? (isProd ? "info" : "debug"),
     // Log file mirrored alongside stdout, so a crash's stack trace survives
     // the console window closing (scheduled-task runs). Relative paths
     // resolve against the working directory (the bridge folder). Empty
@@ -341,21 +342,21 @@ export const config = {
     // BridgeEA.ex5 compiled into its MQL5\Experts. Those settings are
     // GUI-only (/config: cannot set them -- see run-headless.ps1), so every
     // clone inherits them by being a copy of a folder that already has them.
-    templateDir: process.env.TERMINAL_TEMPLATE_DIR ? path.resolve(process.env.TERMINAL_TEMPLATE_DIR) : undefined,
+    templateDir: envString("TERMINAL_TEMPLATE_DIR") ? path.resolve(envString("TERMINAL_TEMPLATE_DIR")!) : undefined,
     // One clone per account lives at <rootDir>/<login>/.
-    rootDir: path.resolve(process.env.TERMINALS_ROOT_DIR ?? "./terminals"),
+    rootDir: path.resolve(envString("TERMINALS_ROOT_DIR") ?? "./terminals"),
     // mt5_ea/configs/*.set, copied into each clone's MQL5\Presets on every
     // launch so a redeployed preset takes effect on the next restart.
-    presetsDir: path.resolve(process.env.TERMINAL_PRESETS_DIR ?? "../mt5_ea/configs"),
+    presetsDir: path.resolve(envString("TERMINAL_PRESETS_DIR") ?? "../mt5_ea/configs"),
     // Folder with the freshly compiled BridgeEA.ex5, copied into each clone's
     // MQL5\Experts on every launch so new accounts (and restarts) always run
     // the current EA. Falls back to the template's own copy if absent.
-    eaDir: path.resolve(process.env.TERMINAL_EA_DIR ?? "../mt5_ea"),
+    eaDir: path.resolve(envString("TERMINAL_EA_DIR") ?? "../mt5_ea"),
     // Pre-sets Algo Trading in each clone's config/common.ini and carries the
     // template's (MT5-encoded) 127.0.0.1 allow-list into it before launch. Set to "false" to leave them to the template.
     autoConfigureExperts: process.env.TERMINAL_AUTO_CONFIGURE_EXPERTS !== "false",
     // Login/server/preset per managed account -- never the password.
-    registryPath: path.resolve(process.env.TERMINAL_REGISTRY_PATH ?? "./data/terminals.json"),
+    registryPath: path.resolve(envString("TERMINAL_REGISTRY_PATH") ?? "./data/terminals.json"),
     // Each MT5 terminal holds a few hundred MB of RAM; this stops a runaway
     // client (or a typo loop) from exhausting the VPS.
     maxTerminals: envNumber("MAX_MANAGED_TERMINALS", 10),
@@ -381,7 +382,7 @@ export const config = {
     // Bridge-side alert rules (alerts/alertRuleStore.ts): the trader's
     // price/trend/P&L rules plus their edge-trigger state, so a restart
     // neither forgets them nor re-fires one already met.
-    path: path.resolve(process.env.ALERT_RULES_PATH ?? "./data/alert-rules.json"),
+    path: path.resolve(envString("ALERT_RULES_PATH") ?? "./data/alert-rules.json"),
   },
   tradeJournal: {
     // Deliberate, narrowly-scoped exception to this bridge otherwise being
@@ -391,6 +392,6 @@ export const config = {
     // the bridge behaves exactly as it did before this feature existed when
     // disabled.
     enabled: (process.env.TRADE_JOURNAL_ENABLED ?? "true") !== "false",
-    dir: path.resolve(process.env.TRADE_JOURNAL_DIR ?? "./data"),
+    dir: path.resolve(envString("TRADE_JOURNAL_DIR") ?? "./data"),
   },
 } as const;
