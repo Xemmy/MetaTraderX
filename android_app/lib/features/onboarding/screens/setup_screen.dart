@@ -96,13 +96,12 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                   const ExpScreenHeader(
                     icon: Icons.link,
                     title: 'Bridge connection',
-                    subtitle: 'Your VPS bridge, over an encrypted connection',
+                    subtitle: 'Link the app to your VPS bridge',
                   ),
                   const SizedBox(height: 16),
                 ],
                 Text(
-                  'Enter the WSS address and shared secret from your vps_bridge '
-                  'deployment. These are stored securely on this device only.',
+                  'Enter the WSS address and shared secret from your vps_bridge deployment.',
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 const SizedBox(height: 24),

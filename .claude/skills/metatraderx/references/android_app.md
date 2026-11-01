@@ -72,6 +72,7 @@ The bottom bar (`features/main/screens/main_screen.dart`) has **Dashboard**, **P
 - Add or update tests in `android_app/test/` for every logic change.
 - Use theme tokens, not raw `Color(...)`. Use currency from the account, never a hardcoded one.
 - Never store the MT5 password. The add-account form clears it after sending.
+- Keep notes about how passwords or secrets are stored or secured ("stored securely", "encrypted connection", "not stored on this phone", "plaintext") out of the app's screens. They belong to the VPS operator: the bridge log and the operator docs. `setup_screen_test.dart` and `managed_terminal_test.dart` guard this.
 
 ## Companion skill: flutter-ui
 

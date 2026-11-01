@@ -7,6 +7,7 @@ import 'package:android_app/core/network/connection_status.dart';
 import 'package:android_app/core/network/websocket_service.dart';
 import 'package:android_app/core/utils/wire_labels.dart';
 import 'package:android_app/features/dashboard/providers/dashboard_providers.dart';
+import 'package:android_app/features/dashboard/screens/add_account_screen.dart';
 import 'package:android_app/features/dashboard/state/managed_terminals_provider.dart';
 import 'package:android_app/features/dashboard/widgets/managed_terminals_section.dart';
 import 'package:flutter/material.dart';
@@ -607,6 +608,27 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('add-account-submit')));
       await tester.pump();
       expect(service.adds, hasLength(2));
+    });
+
+    testWidgets('the Add account form says nothing about how the password is stored or secured', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pump(tester);
+      service.emitMessage(_list({'available': true, 'maxTerminals': 10, 'terminals': []}));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('add-account-button')));
+      await tester.pumpAndSettle();
+
+      // Notes like that are for the VPS operator (the bridge's log), not for
+      // the person adding an account.
+      final note = RegExp(r'\b(stored|saved|kept|encrypted|secure|securely|plaintext)\b', caseSensitive: false);
+      final form = find.byType(AddAccountScreen);
+      expect(form, findsOneWidget);
+      expect(find.descendant(of: form, matching: find.textContaining(note)), findsNothing);
+      // Only the note is gone: the form still says what Add does, and has its fields.
+      expect(find.textContaining('starts a new MetaTrader 5 terminal'), findsOneWidget);
+      expect(find.byKey(const ValueKey('add-account-password')), findsOneWidget);
     });
 
     testWidgets('a failed add offers Try again with the form filled in, and Dismiss', (tester) async {

@@ -61,7 +61,9 @@ EA connects. The form waits for the bridge's first answer (`ManagedTerminalsNoti
 it closes once the bridge has taken the account on (or says it was already there), while a refusal --
 another server for a managed login, the account limit, no connection -- is shown in the form with
 everything typed kept, so it can be corrected and sent again. The password is held only in the form's
-text field while the form is open, and never stored on the phone.
+text field while the form is open, and never stored on the phone. The screens carry no notes about how
+passwords or secrets are stored or secured: that belongs to the VPS operator, in the bridge's log and
+`.env` (the bridge warns at startup when `TERMINAL_STORE_PASSWORDS_INSECURE` is on).
 
 Accounts added this way are listed with their state (`TERMINAL_STATUS`), each with a menu for
 **Restart terminal** (optionally re-sending the password). A failed add keeps its reason on its row,

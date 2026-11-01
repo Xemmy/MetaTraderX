@@ -23,7 +23,10 @@ import '../state/managed_terminals_provider.dart';
 /// The password lives only in this screen's text controller: it goes to the
 /// bridge once per Add, stays in the field only while this screen is open
 /// (so a refused add can be corrected and sent again), and is never saved on
-/// the phone. The bridge doesn't save it either.
+/// the phone. Whether the bridge keeps it is the VPS operator's setting
+/// (TERMINAL_STORE_PASSWORDS_INSECURE, flagged in the bridge's log at
+/// startup), so this screen deliberately says nothing about how passwords are
+/// stored or secured.
 class AddAccountScreen extends ConsumerStatefulWidget {
   const AddAccountScreen({super.key, this.initialLogin, this.initialServer, this.initialPreset});
 
@@ -150,8 +153,7 @@ class _AddAccountScreenState extends ConsumerState<AddAccountScreen> {
               ],
               Text(
                 'Your bridge starts a new MetaTrader 5 terminal on the VPS for this account and attaches '
-                'the EA. The password goes to your bridge over the encrypted connection and is not '
-                'stored on this phone.',
+                'the EA.',
                 style: text.bodyMedium,
               ),
               AppSpacing.gapXl,

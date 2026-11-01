@@ -1,6 +1,8 @@
 import 'package:android_app/core/settings/bridge_settings.dart';
 import 'package:android_app/core/settings/settings_providers.dart';
 import 'package:android_app/core/settings/settings_repository.dart';
+import 'package:android_app/core/theme/app_design.dart';
+import 'package:android_app/core/theme/app_theme.dart';
 import 'package:android_app/features/onboarding/screens/setup_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -115,5 +117,33 @@ void main() {
 
     final saved = await repository.load();
     expect(saved.backgroundKeepAliveMinutes, 0);
+  });
+
+  group('no notes about how credentials are stored or secured', () {
+    // Notes like that are for the VPS operator (bridge log, .env), not for the
+    // person using the app. Word boundaries, because the dev toggle on this
+    // screen is itself labelled "insecure".
+    final note = RegExp(r'\b(stored|saved|kept|encrypted|secure|securely)\b', caseSensitive: false);
+
+    Future<void> pumpWithTheme(WidgetTester tester, ThemeData? theme) => tester.pumpWidget(
+          ProviderScope(
+            overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+            child: MaterialApp(theme: theme, home: const SetupScreen()),
+          ),
+        );
+
+    testWidgets('classic design', (tester) async {
+      await pumpWithTheme(tester, null);
+
+      expect(find.textContaining('Enter the WSS address and shared secret'), findsOneWidget);
+      expect(find.textContaining(note), findsNothing);
+    });
+
+    testWidgets('new design, with its header', (tester) async {
+      await pumpWithTheme(tester, AppTheme.dark(AppDesign.midnight, true));
+
+      expect(find.byKey(const Key('exp_screen_header')), findsOneWidget);
+      expect(find.textContaining(note), findsNothing);
+    });
   });
 }
