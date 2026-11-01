@@ -216,6 +216,101 @@ void main() {
       await service.disposeFake();
     });
 
+    group('submitAddAccount waits for the bridge', () {
+      const request = AddAccountRequest(
+        login: '25049779',
+        server: 'Exness-MT5Real8',
+        password: 'p',
+        preset: AccountPreset.standardAccount,
+      );
+      BridgeBroadcastMessage status(Map<String, dynamic> fields) =>
+          BridgeBroadcastMessage(type: MessageType.terminalStatus, payload: {..._terminalJson, ...fields}, timestamp: 2);
+
+      test('started once the bridge reports the account starting', () async {
+        final outcome = notifier.submitAddAccount(request);
+        expect(service.adds.single.login, '25049779');
+        service.emitMessage(status({'state': 'starting', 'stage': 'cloning', 'progress': 0}));
+        expect(await outcome, isA<AddAccountStarted>());
+      });
+
+      test('a status about another login does not answer it', () async {
+        final outcome = notifier.submitAddAccount(request, timeout: const Duration(milliseconds: 50));
+        service.emitMessage(status({'login': '111', 'state': 'starting'}));
+        expect(await outcome, isA<AddAccountNoAnswer>().having((o) => o.connectionLost, 'connectionLost', isFalse));
+      });
+
+      test('already there when the bridge reports it running, or only ACKs', () async {
+        final running = notifier.submitAddAccount(request);
+        service.emitMessage(status({'state': 'running'}));
+        final outcome = await running;
+        expect(outcome, isA<AddAccountAlreadyThere>());
+        expect((outcome as AddAccountAlreadyThere).terminal!.state, ManagedTerminalState.running);
+
+        // An EA this bridge didn't start: the bridge sends no status, only the ACK.
+        final connected = notifier.submitAddAccount(request);
+        service.emitMessage(const AckMessage(ackType: 'ADD_ACCOUNT', accountId: '25049779', timestamp: 3));
+        expect(await connected, isA<AddAccountAlreadyThere>());
+      });
+
+      test('refused by a terminal-management ERROR for its login, with the bridge\'s reason', () async {
+        final outcome = notifier.submitAddAccount(request);
+        // Someone else's refusal is not this add's answer.
+        service.emitMessage(const BridgeErrorMessage(
+          code: 'TERMINAL_RATE_LIMITED',
+          detail: 'slow down',
+          accountId: '111',
+          timestamp: 1,
+        ));
+        service.emitMessage(const BridgeErrorMessage(
+          code: 'ACCOUNT_ALREADY_MANAGED',
+          detail: 'Account 25049779 is already set up on this bridge on server Other, not Exness-MT5Real8.',
+          accountId: '25049779',
+          timestamp: 2,
+        ));
+        final result = await outcome;
+        expect(result, isA<AddAccountRefused>());
+        expect((result as AddAccountRefused).message, contains('server Other'));
+      });
+
+      test('refused by an envelope rejection, which carries no login', () async {
+        final outcome = notifier.submitAddAccount(request);
+        service.emitMessage(const BridgeErrorMessage(code: 'SIGNATURE_INVALID', detail: 'expired', timestamp: 1));
+        expect(await outcome, isA<AddAccountRefused>());
+      });
+
+      test('refused when the first word is a failed status', () async {
+        final outcome = notifier.submitAddAccount(request);
+        service.emitMessage(status({'state': 'failed', 'lastError': 'Cloning the template failed'}));
+        final result = await outcome;
+        expect((result as AddAccountRefused).message, 'Cloning the template failed');
+      });
+
+      test('not sent without a connection, and unanswered if the connection drops', () async {
+        service.connected = false;
+        expect(await notifier.submitAddAccount(request), isA<AddAccountNotSent>());
+
+        service.connected = true;
+        final outcome = notifier.submitAddAccount(request);
+        service.emitStatus(WebSocketConnectionStatus.reconnecting);
+        expect(await outcome, isA<AddAccountNoAnswer>().having((o) => o.connectionLost, 'connectionLost', isTrue));
+      });
+    });
+
+    test('dismissFailed drops a failed add, and only a failed one', () async {
+      service.emitMessage(_list({'available': true, 'maxTerminals': 10, 'terminals': [_terminalJson]}));
+      service.emitMessage(BridgeBroadcastMessage(
+        type: MessageType.terminalStatus,
+        payload: {..._terminalJson, 'login': '111', 'state': 'failed', 'lastError': 'No EA connected'},
+        timestamp: 2,
+      ));
+      await Future<void>.delayed(Duration.zero);
+
+      notifier.dismissFailed('25049779');
+      notifier.dismissFailed('111');
+
+      expect(notifier.state.terminals.keys, ['25049779']);
+    });
+
     test('stop, start and delete send their commands', () {
       expect(notifier.stop('25049779'), isTrue);
       expect(notifier.start('25049779'), isTrue);
@@ -416,7 +511,9 @@ void main() {
         payload: {..._terminalJson, 'state': 'stopped', 'standby': true},
         timestamp: 6,
       ));
-      await tester.pump();
+      // The stream delivers in a microtask that runs after this frame's build,
+      // so a single pump() still shows the previous state.
+      await tester.pumpAndSettle();
       expect(find.textContaining('Standby'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('managed-terminal-menu-25049779')));
       await tester.pumpAndSettle();
@@ -447,15 +544,125 @@ void main() {
       await tester.enterText(find.byKey(const ValueKey('add-account-server')), 'Exness-MT5Real8');
       await tester.enterText(find.byKey(const ValueKey('add-account-password')), 'hunter2!');
       await tester.tap(find.byKey(const ValueKey('add-account-submit')));
-      await tester.pumpAndSettle();
+      await tester.pump();
 
       final sent = service.adds.single;
       expect(sent.login, '25049779');
       expect(sent.server, 'Exness-MT5Real8');
       expect(sent.password, 'hunter2!');
       expect(sent.preset, AccountPreset.standardAccount);
-      // The form popped back to the section.
+      // Waiting for the bridge: locked, so a second tap cannot send it twice.
+      expect(find.text('Adding…'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('add-account-submit')));
+      await tester.pump();
+      expect(service.adds, hasLength(1));
+
+      // The bridge takes it on: the form closes and says what happens next.
+      service.emitMessage(BridgeBroadcastMessage(
+        type: MessageType.terminalStatus,
+        payload: {..._terminalJson, 'state': 'starting', 'stage': 'cloning', 'progress': 0},
+        timestamp: 2,
+      ));
+      // Bounded: the now-starting row's spinner never lets pumpAndSettle settle.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
       expect(find.byKey(const ValueKey('add-account-submit')), findsNothing);
+      expect(find.textContaining('Adding 25049779'), findsOneWidget);
+      expect(find.byKey(const ValueKey('managed-terminal-25049779')), findsOneWidget);
+    });
+
+    testWidgets('a refused add keeps the form open, with the reason and everything typed', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pump(tester);
+      service.emitMessage(_list({'available': true, 'maxTerminals': 10, 'terminals': []}));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('add-account-button')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('add-account-login')), '25049779');
+      await tester.enterText(find.byKey(const ValueKey('add-account-server')), 'Exness-MT5Real8');
+      await tester.enterText(find.byKey(const ValueKey('add-account-password')), 'hunter2!');
+      await tester.tap(find.byKey(const ValueKey('add-account-submit')));
+      await tester.pump();
+      service.emitMessage(const BridgeErrorMessage(
+        code: 'TERMINAL_LIMIT_REACHED',
+        detail: 'This bridge already manages 10 accounts (MAX_MANAGED_TERMINALS).',
+        accountId: '25049779',
+        timestamp: 3,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('add-account-error')), findsOneWidget);
+      expect(find.textContaining('already manages 10 accounts'), findsWidgets);
+      EditableText field(String key) => tester.widget<EditableText>(
+            find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(EditableText)),
+          );
+      expect(field('add-account-login').controller.text, '25049779');
+      expect(field('add-account-server').controller.text, 'Exness-MT5Real8');
+      expect(field('add-account-password').controller.text, 'hunter2!');
+
+      // Unlocked again: the corrected form can be sent.
+      await tester.tap(find.byKey(const ValueKey('add-account-submit')));
+      await tester.pump();
+      expect(service.adds, hasLength(2));
+    });
+
+    testWidgets('a failed add offers Try again with the form filled in, and Dismiss', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pump(tester);
+      service.emitMessage(_list({'available': true, 'maxTerminals': 10, 'terminals': []}));
+      service.emitMessage(BridgeBroadcastMessage(
+        type: MessageType.terminalStatus,
+        payload: {
+          ..._terminalJson,
+          'preset': 'FTMO_Challenge',
+          'state': 'failed',
+          'lastError': 'The terminal could not log in',
+        },
+        timestamp: 2,
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('The terminal could not log in'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('managed-terminal-menu-25049779')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Try again…'));
+      await tester.pumpAndSettle();
+      EditableText field(String key) => tester.widget<EditableText>(
+            find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(EditableText)),
+          );
+      expect(field('add-account-login').controller.text, '25049779');
+      expect(field('add-account-server').controller.text, 'Exness-MT5Real8');
+      expect(field('add-account-password').controller.text, isEmpty);
+      expect(find.text(AccountPreset.ftmoChallenge.label), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('managed-terminal-menu-25049779')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dismiss'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('managed-terminal-25049779')), findsNothing);
+    });
+
+    testWidgets('Restart with password says what is wrong instead of ignoring the tap', (tester) async {
+      await pump(tester);
+      service.emitMessage(_list({'available': true, 'maxTerminals': 10, 'terminals': [_terminalJson]}));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('managed-terminal-menu-25049779')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Restart with password…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Enter the account password'), findsOneWidget);
+      expect(service.restarts, isEmpty);
     });
 
     testWidgets('Add account fields use the full text keyboard; login stays digits-only', (tester) async {

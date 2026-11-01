@@ -133,10 +133,13 @@ class _ManagedTerminalRow extends ConsumerWidget {
   }
 }
 
-enum _TerminalAction { restart, restartWithPassword, standby, wake, archive, unarchive, delete }
+enum _TerminalAction { restart, restartWithPassword, standby, wake, archive, unarchive, delete, retry, dismiss }
 
-/// Actions for one managed terminal; renders nothing for a failed add
-/// (already stopped and forgotten by the bridge -- adding it again is the fix).
+/// Actions for one managed terminal.
+///
+/// A failed add has already been stopped and forgotten by the bridge, so it
+/// only offers Try again (the Add account form, filled in with its login,
+/// server and preset -- the password is never kept) and Dismiss.
 ///
 /// Power off / Power on are the standby pair: the terminal is closed on the
 /// VPS and stays closed (also across bridge restarts) until powered on again,
@@ -149,7 +152,17 @@ class ManagedTerminalMenu extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (terminal.state == ManagedTerminalState.failed) return const SizedBox.shrink();
+    if (terminal.state == ManagedTerminalState.failed) {
+      return PopupMenuButton<_TerminalAction>(
+        key: ValueKey('managed-terminal-menu-${terminal.login}'),
+        tooltip: 'Failed add actions',
+        onSelected: (action) => _run(context, ref, action),
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: _TerminalAction.retry, child: Text('Try again…')),
+          PopupMenuItem(value: _TerminalAction.dismiss, child: Text('Dismiss')),
+        ],
+      );
+    }
     final archived = ref.watch(archivedAccountsProvider).contains(terminal.login);
     return PopupMenuButton<_TerminalAction>(
       key: ValueKey('managed-terminal-menu-${terminal.login}'),
@@ -189,6 +202,20 @@ class ManagedTerminalMenu extends ConsumerWidget {
         return;
       case _TerminalAction.delete:
         return _delete(context, ref);
+      case _TerminalAction.retry:
+        await Navigator.of(context).push(
+          MaterialPageRoute<bool>(
+            builder: (_) => AddAccountScreen(
+              initialLogin: terminal.login,
+              initialServer: terminal.server,
+              initialPreset: AccountPreset.fromWire(terminal.preset),
+            ),
+          ),
+        );
+        return;
+      case _TerminalAction.dismiss:
+        ref.read(managedTerminalsProvider.notifier).dismissFailed(terminal.login);
+        return;
     }
   }
 
@@ -249,29 +276,40 @@ class ManagedTerminalMenu extends ConsumerWidget {
 
   Future<String?> _askPassword(BuildContext context) {
     final controller = TextEditingController();
+    String? error;
     return showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Account password'),
-        content: TextField(
-          controller: controller,
-          obscureText: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          decoration: const InputDecoration(labelText: 'Password'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () {
-              final value = controller.text;
-              final error = AddAccountRequest.validatePassword(value);
-              if (error != null) return;
-              Navigator.of(dialogContext).pop(value);
-            },
-            child: const Text('Continue'),
-          ),
-        ],
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
+          // Says what is wrong instead of a Continue button that silently does nothing.
+          void submit() {
+            final value = controller.text;
+            final problem = AddAccountRequest.validatePassword(value);
+            if (problem != null) {
+              setDialogState(() => error = problem);
+              return;
+            }
+            Navigator.of(dialogContext).pop(value);
+          }
+
+          return AlertDialog(
+            title: const Text('Account password'),
+            content: TextField(
+              key: const ValueKey('terminal-password-field'),
+              controller: controller,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              autofocus: true,
+              decoration: InputDecoration(labelText: 'Password', errorText: error),
+              onSubmitted: (_) => submit(),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancel')),
+              FilledButton(onPressed: submit, child: const Text('Continue')),
+            ],
+          );
+        },
       ),
     ).whenComplete(controller.dispose);
   }

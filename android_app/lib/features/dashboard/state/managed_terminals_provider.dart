@@ -8,6 +8,7 @@ import '../../../core/models/managed_terminal.dart';
 import '../../../core/models/message_type.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/network/websocket_service.dart';
+import '../../../core/utils/wire_labels.dart';
 import '../providers/dashboard_providers.dart';
 
 /// Error codes vps_bridge's terminal provisioning answers with. Matched here
@@ -24,6 +25,74 @@ const Set<String> kTerminalManagementErrorCodes = {
   'TERMINAL_NOT_MANAGED',
   'TERMINAL_RATE_LIMITED',
 };
+
+/// Envelope-level rejections the bridge sends with no `accountId`. While an
+/// ADD_ACCOUNT is waiting for its answer, one of these is that answer: the
+/// message never reached terminal provisioning at all.
+const Set<String> _kEnvelopeRejectionCodes = {
+  'INVALID_JSON',
+  'INVALID_ENVELOPE',
+  'INVALID_PAYLOAD',
+  'SIGNATURE_INVALID',
+  'REPLAY_DETECTED',
+};
+
+/// How long the Add account screen waits for the bridge's first word on an
+/// ADD_ACCOUNT. The bridge answers within a second or two (its first
+/// TERMINAL_STATUS goes out before it starts copying anything); this only
+/// bounds a bridge that has gone quiet.
+const Duration kAddAccountAnswerTimeout = Duration(seconds: 20);
+
+/// The bridge's first answer to one ADD_ACCOUNT, as the Add account screen
+/// needs it: did something start, was the account already there, or was it
+/// refused -- and in what words to tell the trader.
+sealed class AddAccountOutcome {
+  const AddAccountOutcome();
+}
+
+/// The bridge began setting the account up (copying or launching its
+/// terminal). Everything after this arrives as TERMINAL_STATUS on the
+/// account's row in the Accounts list.
+class AddAccountStarted extends AddAccountOutcome {
+  const AddAccountStarted();
+}
+
+/// The account was already on this bridge -- running, being set up from
+/// another device, or (an older bridge) managed but down -- so nothing new
+/// was started. [terminal] is the bridge's view of it, when it sent one.
+class AddAccountAlreadyThere extends AddAccountOutcome {
+  const AddAccountAlreadyThere(this.terminal);
+  final ManagedTerminal? terminal;
+}
+
+/// Refused, or failed before anything was running; [message] says why.
+class AddAccountRefused extends AddAccountOutcome {
+  const AddAccountRefused(this.message);
+  final String message;
+}
+
+/// Not sent: there is no live connection to the bridge.
+class AddAccountNotSent extends AddAccountOutcome {
+  const AddAccountNotSent();
+}
+
+/// Sent, but no answer came back -- the connection dropped
+/// ([connectionLost]) or the bridge stayed quiet past
+/// [kAddAccountAnswerTimeout]. The bridge may still have acted on it.
+class AddAccountNoAnswer extends AddAccountOutcome {
+  const AddAccountNoAnswer({required this.connectionLost});
+  final bool connectionLost;
+}
+
+/// The one ADD_ACCOUNT the Add account screen is waiting on. Matched by
+/// login: the bridge sends its replies to terminal management without the
+/// envelope's msgId, but always names the login.
+class _PendingAdd {
+  _PendingAdd(this.login);
+  final String login;
+  final Completer<AddAccountOutcome> completer = Completer<AddAccountOutcome>();
+  Timer? timer;
+}
 
 /// What the app knows about the bridge's managed terminals.
 @immutable
@@ -87,7 +156,13 @@ class ManagedTerminalsNotifier extends StateNotifier<ManagedTerminalsState> {
     // Ask on every (re)connect: a bridge restart may have relaunched or
     // dropped terminals while the app was away.
     _statusSubscription = _service.statusStream.listen((status) {
-      if (status == WebSocketConnectionStatus.connected) refresh();
+      if (status == WebSocketConnectionStatus.connected) {
+        refresh();
+      } else {
+        // Whatever the bridge answers now goes to a connection this app no
+        // longer has.
+        _resolvePendingAdd(const AddAccountNoAnswer(connectionLost: true));
+      }
     });
     if (_service.status == WebSocketConnectionStatus.connected) refresh();
   }
@@ -95,6 +170,7 @@ class ManagedTerminalsNotifier extends StateNotifier<ManagedTerminalsState> {
   final WebSocketService _service;
   late final StreamSubscription<BridgeInboundMessage> _messageSubscription;
   late final StreamSubscription<WebSocketConnectionStatus> _statusSubscription;
+  _PendingAdd? _pendingAdd;
 
   void refresh() => _service.sendListManagedTerminals();
 
@@ -103,6 +179,57 @@ class ManagedTerminalsNotifier extends StateNotifier<ManagedTerminalsState> {
     final sent = _service.sendAddAccount(request);
     if (sent) state = state.copyWith(clearLastError: true);
     return sent;
+  }
+
+  /// Sends ADD_ACCOUNT and resolves with the bridge's first answer about
+  /// [request]'s login, so the Add account screen can stay open on a
+  /// refusal (keeping what the trader typed) and close only once the bridge
+  /// has actually taken the account on:
+  ///   - TERMINAL_STATUS "starting" -> [AddAccountStarted]
+  ///   - TERMINAL_STATUS in any other live state, or an ACK with no status
+  ///     before it -> [AddAccountAlreadyThere]
+  ///   - TERMINAL_STATUS "failed", or a terminal-management / envelope ERROR
+  ///     -> [AddAccountRefused]
+  /// One add is awaited at a time; a second call supersedes the first,
+  /// which then resolves as unanswered.
+  Future<AddAccountOutcome> submitAddAccount(
+    AddAccountRequest request, {
+    Duration timeout = kAddAccountAnswerTimeout,
+  }) {
+    _resolvePendingAdd(const AddAccountNoAnswer(connectionLost: false));
+    if (!addAccount(request)) return Future.value(const AddAccountNotSent());
+    final pending = _PendingAdd(request.login);
+    pending.timer = Timer(timeout, () {
+      if (identical(_pendingAdd, pending)) _resolvePendingAdd(const AddAccountNoAnswer(connectionLost: false));
+    });
+    _pendingAdd = pending;
+    return pending.completer.future;
+  }
+
+  /// A failed add stays listed with its reason until the next full list; this
+  /// lets the trader clear it sooner. Only ever drops a failed entry.
+  void dismissFailed(String login) {
+    if (state.terminals[login]?.state != ManagedTerminalState.failed) return;
+    state = state.copyWith(terminals: {...state.terminals}..remove(login));
+  }
+
+  void _resolvePendingAdd(AddAccountOutcome outcome) {
+    final pending = _pendingAdd;
+    if (pending == null) return;
+    _pendingAdd = null;
+    pending.timer?.cancel();
+    if (!pending.completer.isCompleted) pending.completer.complete(outcome);
+  }
+
+  /// Settles the pending add from a TERMINAL_STATUS about its login.
+  void _answerPendingAdd(ManagedTerminal terminal) {
+    if (_pendingAdd?.login != terminal.login || terminal.removed) return;
+    _resolvePendingAdd(switch (terminal.state) {
+      ManagedTerminalState.starting => const AddAccountStarted(),
+      ManagedTerminalState.failed =>
+        AddAccountRefused(terminal.lastError ?? 'The bridge could not set this account up.'),
+      _ => AddAccountAlreadyThere(terminal),
+    });
   }
 
   bool restart(String login, {String? password}) {
@@ -144,11 +271,25 @@ class ManagedTerminalsNotifier extends StateNotifier<ManagedTerminalsState> {
           return;
         }
         state = state.copyWith(terminals: {...state.terminals, terminal.login: terminal});
-      case BridgeErrorMessage(:final code, :final detail) when kTerminalManagementErrorCodes.contains(code):
+        _answerPendingAdd(terminal);
+      // The bridge sends the TERMINAL_STATUS of anything it started (or found
+      // already set up) before this ACK, so an ACK reaching a still-pending
+      // add means the account was already connected and nothing was started.
+      case AckMessage(:final ackType, :final accountId)
+          when ackType == 'ADD_ACCOUNT' && accountId != null && accountId == _pendingAdd?.login:
+        _resolvePendingAdd(AddAccountAlreadyThere(state.terminals[accountId]));
+      case BridgeErrorMessage(:final code, :final detail, :final accountId)
+          when kTerminalManagementErrorCodes.contains(code):
         state = state.copyWith(
           lastError: detail ?? code,
           available: code == 'PROVISIONING_UNAVAILABLE' ? false : null,
         );
+        if (accountId == null || accountId == _pendingAdd?.login) {
+          _resolvePendingAdd(AddAccountRefused(humanGuardMessage(code, detail)));
+        }
+      case BridgeErrorMessage(:final code, :final detail, accountId: null)
+          when _pendingAdd != null && _kEnvelopeRejectionCodes.contains(code):
+        _resolvePendingAdd(AddAccountRefused(humanGuardMessage(code, detail)));
       default:
         break;
     }
@@ -156,6 +297,7 @@ class ManagedTerminalsNotifier extends StateNotifier<ManagedTerminalsState> {
 
   @override
   void dispose() {
+    _resolvePendingAdd(const AddAccountNoAnswer(connectionLost: false));
     _messageSubscription.cancel();
     _statusSubscription.cancel();
     super.dispose();

@@ -57,11 +57,15 @@ Accounts block, in the account-switcher sheet, and on the empty "Waiting for a c
 screen. The form (`features/dashboard/screens/add_account_screen.dart`) sends `ADD_ACCOUNT` with
 login, server, password, EA preset and optional chart symbol/timeframe. The bridge starts a new
 MetaTrader 5 terminal on the VPS for it, and the account then joins the list the usual way once its
-EA connects. The password is held only in the form's text field, cleared right after sending, and
-never stored on the phone.
+EA connects. The form waits for the bridge's first answer (`ManagedTerminalsNotifier.submitAddAccount`):
+it closes once the bridge has taken the account on (or says it was already there), while a refusal --
+another server for a managed login, the account limit, no connection -- is shown in the form with
+everything typed kept, so it can be corrected and sent again. The password is held only in the form's
+text field while the form is open, and never stored on the phone.
 
 Accounts added this way are listed with their state (`TERMINAL_STATUS`), each with a menu for
-**Restart terminal** (optionally re-sending the password). Restart goes through
+**Restart terminal** (optionally re-sending the password). A failed add keeps its reason on its row,
+with **Try again** (the form, filled in with its login, server and preset) and **Dismiss**. Restart goes through
 `confirmDestructiveAction`, because the EA is offline while MT5 relaunches. State lives in
 `features/dashboard/state/managed_terminals_provider.dart`, a bridge-wide provider like
 `newsFeedProvider`. The button stays hidden until the bridge reports `available: true`, and it needs

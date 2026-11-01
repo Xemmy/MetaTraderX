@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:android_app/core/models/bridge_inbound_message.dart';
-import 'package:android_app/core/models/message_type.dart';
 import 'package:android_app/core/network/connection_status.dart';
 import 'package:android_app/core/network/websocket_service.dart';
 import 'package:android_app/core/settings/selected_symbol_provider.dart';
@@ -64,20 +63,31 @@ void main() {
     return container;
   }
 
+  /// The forms read dashboard state, which builds DashboardNotifier, whose
+  /// 1-second staleness watchdog outlives the widget tree -- and flutter_test
+  /// checks for pending timers before tearDown runs. So each test ends here.
+  Future<void> finish(WidgetTester tester, ProviderContainer container) async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    container.dispose();
+  }
+
   testWidgets('a form opens on the previously picked symbol', (tester) async {
-    await pump(tester, const StrategyNNightScalpForm(), picked: 'GBPUSD');
+    final container = await pump(tester, const StrategyNNightScalpForm(), picked: 'GBPUSD');
     expect(find.text('GBPUSD'), findsOneWidget);
+    await finish(tester, container);
   });
 
   testWidgets('max lot form prefers the picked symbol over the chart symbol', (tester) async {
-    await pump(tester, const MaxLotLadderForm(), picked: 'GBPUSD');
+    final container = await pump(tester, const MaxLotLadderForm(), picked: 'GBPUSD');
     expect(find.text('GBPUSD'), findsOneWidget);
+    await finish(tester, container);
   });
 
   testWidgets('with nothing picked a standing form starts empty', (tester) async {
     final container = await pump(tester, const StrategyNNightScalpForm());
     expect(container.read(selectedSymbolProvider), isNull);
     expect(find.text('GBPUSD'), findsNothing);
+    await finish(tester, container);
   });
 
   testWidgets('picking a symbol in a form is remembered for the next form', (tester) async {
@@ -91,5 +101,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(container.read(selectedSymbolProvider), 'GBPUSD');
+    await finish(tester, container);
   });
 }

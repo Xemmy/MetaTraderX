@@ -20,4 +20,4 @@ void main() {
   test('is empty for no lookups', () {
     expect(assistantToolLabels(const []), isEmpty);
   });
-});
+}

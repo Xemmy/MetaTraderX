@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:android_app/core/settings/feature_flags_providers.dart';
+import 'package:android_app/core/settings/feature_flags_repository.dart';
 import 'package:android_app/core/theme/app_design.dart';
 import 'package:android_app/core/theme/app_experimental.dart';
 import 'package:android_app/core/theme/app_theme.dart';
@@ -73,13 +75,25 @@ void main() {
   });
 
   testWidgets('ExpTabHeader renders nothing while the flag is off', (tester) async {
-    SharedPreferences.setMockInitialValues({});
+    // The new design ships ON, so "off" has to be set explicitly -- both the
+    // stored value and the first frame's state, which FeatureFlagsNotifier
+    // would otherwise build with the shipped default before its load lands.
+    SharedPreferences.setMockInitialValues({'feature_new_design_v2': false});
     await tester.pumpWidget(
-      const ProviderScope(
-        child: MaterialApp(home: Scaffold(body: ExpTabHeader(ExpTab.positions))),
+      ProviderScope(
+        overrides: [featureFlagsProvider.overrideWith((ref) => _NewDesignOffFlags())],
+        child: const MaterialApp(home: Scaffold(body: ExpTabHeader(ExpTab.positions))),
       ),
     );
     await tester.pump();
     expect(find.byKey(const Key('exp_screen_header')), findsNothing);
+    expect(find.text('Positions'), findsNothing);
   });
+}
+
+/// The real flags notifier, starting with the new design off.
+class _NewDesignOffFlags extends FeatureFlagsNotifier {
+  _NewDesignOffFlags() : super(FeatureFlagsRepository()) {
+    state = state.copyWith(useExperimentalDesign: false);
+  }
 }

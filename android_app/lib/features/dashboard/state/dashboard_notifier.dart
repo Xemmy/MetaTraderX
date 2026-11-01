@@ -216,6 +216,12 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     // re-measure structure, not to trade -- so it stays silent for exactly
     // the same reason.
     'REQUEST_STRUCTURE_ANALYSIS',
+    // The Add account screen reports its own outcome (started, already
+    // there) and the account's row shows the progress after that. The ACK
+    // itself lands only once the terminal has launched, often well after
+    // that screen closed, and its "starting" toast was wrong for an account
+    // that was already there.
+    'ADD_ACCOUNT',
   };
 
   void _checkTelemetryStaleness() {

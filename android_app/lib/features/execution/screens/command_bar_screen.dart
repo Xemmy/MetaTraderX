@@ -655,7 +655,7 @@ class _SymbolDropdown extends ConsumerWidget {
     );
 
     return Material(
-      color: Colors.transparent,
+      color: AppColors.transparent,
       child: InkWell(
         key: const ValueKey('symbol-field'),
         borderRadius: radius,

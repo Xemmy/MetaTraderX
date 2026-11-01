@@ -45,7 +45,9 @@ A running chart keeps the old EA until it is re-attached or the terminal restart
 - One-time setup: install MT5 in **portable** mode to a template folder (e.g. `C:\MT5-Template`), enable Algo Trading, add `127.0.0.1` to the allow-list, copy `BridgeEA.ex5` in, close it, and set `TERMINAL_TEMPLATE_DIR` in `.env`.
 - `ADD_ACCOUNT {login, server, password, preset, chartSymbol?, chartPeriod?}` clones the template to `TERMINALS_ROOT_DIR\<login>\`, copies the preset and the current `BridgeEA.ex5` (`TERMINAL_EA_DIR`), pre-sets Algo Trading, writes the ini, and launches `terminal64.exe /portable`. Progress arrives as `TERMINAL_STATUS` (cloning → configuring → launching → logging_in → running/failed). If no EA INIT arrives within `TERMINAL_LOGIN_TIMEOUT_MS` (120 s), the terminal is stopped and the add is undone.
 - `RESTART_TERMINAL {login, password?}` relaunches using the **stored** chart symbol and period. `LIST_MANAGED_TERMINALS` returns `MANAGED_TERMINALS` (`available:false` + `reason` if provisioning isn't set up). Registered terminals are relaunched at bridge startup.
-- An unrestricted JWT is required. Limits: `MAX_MANAGED_TERMINALS` (10), `TERMINAL_MAX_REQUESTS_PER_MINUTE`. `ADD_ACCOUNT` is idempotent per login.
+- An unrestricted JWT is required. Limits: `MAX_MANAGED_TERMINALS` (10), `TERMINAL_MAX_REQUESTS_PER_MINUTE`. `ADD_ACCOUNT` is idempotent per login while the terminal runs or is starting; re-adding a managed account whose MT5 is down starts it with the new password/preset/chart, and one whose MT5 is open but not connected is refused with "use Restart with password".
+- An EA that connects before its terminal has logged in reports account `0`; `tcpBridge.ts` leaves it unregistered (`awaiting_login`) until the EA reconnects under its real login.
+- The app's Add account screen waits for the bridge's first answer (`submitAddAccount` in `managed_terminals_provider.dart`): refusals show inline with the form kept; a failed add's row offers Try again (pre-filled) and Dismiss.
 
 ## Chart symbol handling
 

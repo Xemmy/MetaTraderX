@@ -6,6 +6,9 @@ import 'package:android_app/core/network/websocket_service.dart';
 import 'package:android_app/features/dashboard/providers/dashboard_providers.dart';
 import 'package:android_app/core/settings/feature_flag_catalog.dart';
 import 'package:android_app/core/settings/feature_flags_providers.dart';
+import 'package:android_app/core/settings/app_lock_providers.dart';
+import 'package:android_app/core/settings/app_lock_repository.dart';
+import 'package:android_app/core/settings/secure_key_value_store.dart';
 import 'package:android_app/features/main/state/selected_tab_provider.dart';
 import 'package:android_app/features/onboarding/screens/setup_screen.dart';
 import 'package:android_app/core/theme/app_design.dart';
@@ -42,15 +45,32 @@ class _SilentWebSocketService extends WebSocketService {
   }
 }
 
+/// App Lock (Connection & security card) reads secure storage, which has no
+/// platform channel under test: its load would hang until its own 5-second
+/// fail-open timeout, a timer still pending when the test ends.
+class _MemorySecureStore implements SecureKeyValueStore {
+  final Map<String, String> _data = {};
+
+  @override
+  Future<String?> read(String key) async => _data[key];
+
+  @override
+  Future<void> write(String key, String value) async => _data[key] = value;
+
+  @override
+  Future<void> delete(String key) async => _data.remove(key);
+}
+
 void main() {
   late ProviderContainer container;
   late _SilentWebSocketService fakeService;
   var containerDisposed = false;
 
-  /// Rendering the EA Tuning section builds DashboardNotifier, whose
-  /// 1-second periodic staleness watchdog outlives the widget tree. Tests
-  /// that expand it must dispose the container inside their own body --
-  /// flutter_test asserts no timers are pending before tearDown runs.
+  /// The Settings header (the new design is on by default) and the EA
+  /// Tuning section both read dashboard state, which builds DashboardNotifier,
+  /// whose 1-second periodic staleness watchdog outlives the widget tree. So
+  /// every test that pumps the tab must dispose the container inside its own
+  /// body -- flutter_test asserts no timers are pending before tearDown runs.
   void disposeContainer() {
     if (containerDisposed) return;
     containerDisposed = true;
@@ -65,7 +85,10 @@ void main() {
     fakeService = _SilentWebSocketService();
     containerDisposed = false;
     container = ProviderContainer(
-      overrides: [webSocketServiceProvider.overrideWithValue(fakeService)],
+      overrides: [
+        webSocketServiceProvider.overrideWithValue(fakeService),
+        appLockRepositoryProvider.overrideWithValue(AppLockRepository(store: _MemorySecureStore())),
+      ],
     );
   });
 
@@ -108,6 +131,7 @@ void main() {
         expect(find.text(section.label), findsOneWidget, reason: '${section.label} section missing');
       }
       expect(find.text('Also configured elsewhere'), findsOneWidget);
+      disposeContainer();
     });
 
     testWidgets('Execution starts expanded, the rest collapsed', (tester) async {
@@ -118,6 +142,7 @@ void main() {
       expect(find.text('Price ↔ Points Calculator'), findsOneWidget);
       // Activity's only flag lives inside a collapsed card.
       expect(find.text('Structure Map'), findsNothing);
+      disposeContainer();
     });
 
     testWidgets('tapping a collapsed section reveals its settings', (tester) async {
@@ -127,6 +152,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Structure Map'), findsOneWidget);
+      disposeContainer();
     });
   });
 
@@ -179,6 +205,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Detailed Tranche Preview'), findsOneWidget);
+      disposeContainer();
     });
 
     testWidgets('searches the cross-links as well as the flags', (tester) async {
@@ -188,6 +215,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Bridge connection'), findsOneWidget);
+      disposeContainer();
     });
 
     testWidgets('shows an empty state when nothing matches', (tester) async {
@@ -197,6 +225,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('No settings match'), findsOneWidget);
+      disposeContainer();
     });
 
     testWidgets('clearing the search restores the collapsed layout', (tester) async {
@@ -226,6 +255,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(container.read(designProvider), AppDesign.carbon);
+      disposeContainer();
     });
   });
 
@@ -240,6 +270,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(container.read(featureFlagsProvider).showPricePointsCalc, !before);
+      disposeContainer();
     });
   });
 
@@ -254,6 +285,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(container.read(selectedTabProvider), kPositionsTabIndex);
+      disposeContainer();
     });
 
     testWidgets('the bridge tile pushes the setup screen instead', (tester) async {
@@ -267,6 +299,7 @@ void main() {
 
       expect(find.byType(SetupScreen), findsOneWidget);
       expect(container.read(selectedTabProvider), kDashboardTabIndex);
+      disposeContainer();
     });
   });
 
@@ -288,6 +321,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(container.read(featureFlagsProvider).showStructureMap, isFalse);
+      disposeContainer();
     });
 
     testWidgets('restores the shipped defaults, including the three that ship OFF', (tester) async {
@@ -314,6 +348,7 @@ void main() {
       // The one that opens positions on its own must come back off too --
       // a reset that left it armed would be the worst possible default.
       expect(flags.showProfitCycle, isFalse);
+      disposeContainer();
     });
   });
 

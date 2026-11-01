@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../core/theme/app_colors.dart';
+
 /// Cross-fades between a form's full-size symbol field and its slim
 /// [SymbolPill]: the outgoing one drifts up as it fades, the incoming one
 /// settles in from slightly above, and the row's height animates, so the
@@ -58,7 +60,7 @@ class SymbolPill extends StatelessWidget {
     final scheme = theme.colorScheme;
     final radius = BorderRadius.circular(20);
     return Material(
-      color: Colors.transparent,
+      color: AppColors.transparent,
       child: InkWell(
         key: inkKey,
         borderRadius: radius,

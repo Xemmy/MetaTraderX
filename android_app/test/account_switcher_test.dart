@@ -154,6 +154,9 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('archived-accounts-section')));
     await tester.pump(const Duration(milliseconds: 300));
+    // The opened folder is at the very bottom of the sheet; bring its row on screen first.
+    await tester.ensureVisible(find.byKey(const ValueKey('account-unarchive-1002')));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.byKey(const ValueKey('account-unarchive-1002')));
     await tester.pump(const Duration(milliseconds: 300));
     expect(row('1002'), findsOneWidget);

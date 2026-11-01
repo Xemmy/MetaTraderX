@@ -176,6 +176,15 @@ enum AccountPreset {
 
   final String wireValue;
   final String label;
+
+  /// The preset a [ManagedTerminal.preset] names; null for one this app
+  /// doesn't know (a newer bridge), so a caller falls back to its default.
+  static AccountPreset? fromWire(String? value) {
+    for (final preset in values) {
+      if (preset.wireValue == value) return preset;
+    }
+    return null;
+  }
 }
 
 /// An ADD_ACCOUNT payload. Built from the Add Account form and handed
