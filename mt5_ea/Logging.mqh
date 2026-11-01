@@ -57,6 +57,17 @@ void LogError(string message)
    Print(message);
 }
 
+// Printed at every level, like LogError, but for lifecycle lines that are
+// not errors. Kept to the few that tell "never reached the bridge" from
+// "reached it but never registered" in the Experts tab when a
+// bridge-launched terminal does not show up in the app (bridge connected,
+// INIT sent, chart moved to the broker's symbol) -- at the errors-only
+// default those would otherwise never be written.
+void LogAlways(string message)
+{
+   Print(message);
+}
+
 void LogWarn(string message)
 {
    if(LogOn(MTX_LOG_WARNINGS))

@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.33"
+#property version   "4.34"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -1109,7 +1109,7 @@ void EnsureBrokerChartSymbol()
       return;
    }
 
-   Print(StringFormat("BridgeEA: chart symbol %s is not on this broker's list - moving the chart to %s", _Symbol, match));
+   LogAlways(StringFormat("BridgeEA: chart symbol %s is not on this broker's list - moving the chart to %s", _Symbol, match));
    if(!ChartSetSymbolPeriod(ChartID(), match, _Period))
       LogError(StringFormat("BridgeEA: could not move the chart to %s, err=%d", match, GetLastError()));
 }
@@ -2431,7 +2431,7 @@ bool ConnectBridge()
    // Printed at every log level, like SendInit's line: these two are what
    // tells "never reached the bridge" from "reached it but never registered"
    // when a bridge-launched terminal fails to show up in the app.
-   Print(StringFormat("BridgeEA: connected to vps_bridge at %s:%d", InpBridgeHost, InpBridgePort));
+   LogAlways(StringFormat("BridgeEA: connected to vps_bridge at %s:%d", InpBridgeHost, InpBridgePort));
    return true;
 }
 
@@ -5259,7 +5259,7 @@ void SendInit()
       JsonEscape(EaAccountId()),
       JsonEscape(TerminalInfoString(TERMINAL_COMPANY)));
    if(SendLine(json))
-      Print(StringFormat("BridgeEA: INIT sent to vps_bridge as account_id %s", EaAccountId()));
+      LogAlways(StringFormat("BridgeEA: INIT sent to vps_bridge as account_id %s", EaAccountId()));
    else
       LogError(StringFormat("BridgeEA: INIT to vps_bridge failed (account_id %s), err=%d - will retry on reconnect",
                   EaAccountId(), GetLastError()));
