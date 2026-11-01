@@ -42,6 +42,7 @@ void main() {
     bool multiSelect = false,
     SymbolCatalog catalog = brokerCatalog,
     String? errorText,
+    bool compact = false,
   }) {
     final seed = DashboardState(
       accounts: {'500123': AccountSnapshot(symbolCatalog: catalog)},
@@ -56,11 +57,47 @@ void main() {
             onSelectionChanged: onChanged,
             multiSelect: multiSelect,
             errorText: errorText,
+            compact: compact,
           ),
         ),
       ),
     );
   }
+
+  testWidgets('compact collapses one chosen symbol into a slim pill that still opens the picker', (tester) async {
+    await tester.pumpWidget(host(selected: const ['EURUSDm'], onChanged: (_) {}));
+    await tester.pumpAndSettle();
+    final full = tester.getSize(find.byKey(const ValueKey('symbol-selector-field'))).height;
+
+    await tester.pumpWidget(host(selected: const ['EURUSDm'], onChanged: (_) {}, compact: true));
+    await tester.pumpAndSettle();
+    final pill = tester.getSize(find.byKey(const ValueKey('symbol-selector-field')));
+    expect(pill.height, 32);
+    expect(pill.height, lessThan(full));
+    expect(find.text('EURUSDm'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('symbol-selector-field')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('symbol-picker-search')), findsOneWidget);
+  });
+
+  testWidgets('compact is ignored with nothing chosen, an error, or multi-select', (tester) async {
+    Future<double> height(Widget w) async {
+      await tester.pumpWidget(w);
+      await tester.pumpAndSettle();
+      return tester.getSize(find.byKey(const ValueKey('symbol-selector-field'))).height;
+    }
+
+    expect(await height(host(selected: const [], onChanged: (_) {}, compact: true)), greaterThan(32));
+    expect(
+      await height(host(selected: const ['EURUSDm'], onChanged: (_) {}, compact: true, errorText: 'Pick one')),
+      greaterThan(32),
+    );
+    expect(
+      await height(host(selected: const ['EURUSDm'], onChanged: (_) {}, compact: true, multiSelect: true)),
+      greaterThan(32),
+    );
+  });
 
   testWidgets('keeps the category chips in the picker, not above the field', (tester) async {
     // The row used to be mirrored inline, costing every form carrying a

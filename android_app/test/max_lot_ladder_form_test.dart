@@ -161,6 +161,20 @@ void main() {
     expect(tester.widget<TextField>(find.byKey(const Key('maxLotSlPrice'))).controller!.text, '1.09063');
   });
 
+  testWidgets('the symbol field is a slim pill once a quote is in, full-size before', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [webSocketServiceProvider.overrideWithValue(fake)],
+        child: const MaterialApp(home: Scaffold(body: MaxLotLadderForm())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    fake.connect_();
+    fake.emitAccountAndQuote();
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byKey(const ValueKey('symbol-selector-field'))).height, 32);
+  });
+
   testWidgets('SL quick-fill chips are disabled until a quote arrives', (tester) async {
     await tester.pumpWidget(
       ProviderScope(

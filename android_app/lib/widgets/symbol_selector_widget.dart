@@ -5,6 +5,7 @@ import '../core/models/broker_symbol.dart';
 import '../core/models/symbol_category.dart';
 import '../core/settings/watchlist_repository.dart';
 import '../features/dashboard/providers/dashboard_providers.dart';
+import 'symbol_pill.dart';
 
 /// Dynamic Symbol Synchronization: replaces the free-text "Symbol" fields
 /// the deployment/execution forms used to carry.
@@ -36,6 +37,7 @@ class SymbolSelectorWidget extends ConsumerStatefulWidget {
     this.label = 'Symbol',
     this.errorText,
     this.enabled = true,
+    this.compact = false,
   });
 
   /// Currently chosen broker symbols. Single-select callers pass at most one.
@@ -55,6 +57,13 @@ class SymbolSelectorWidget extends ConsumerStatefulWidget {
   final String? errorText;
   final bool enabled;
 
+  /// Collapses a single chosen symbol into a slim highlighted [SymbolPill]
+  /// (with a fade-up) so the form below gets the height back. Callers pass it
+  /// once the symbol has a live price. Ignored for multi-select, while the
+  /// field has an [errorText], and while nothing is chosen -- those states
+  /// need the full field.
+  final bool compact;
+
   @override
   ConsumerState<SymbolSelectorWidget> createState() => _SymbolSelectorWidgetState();
 }
@@ -64,6 +73,8 @@ class _SymbolSelectorWidgetState extends ConsumerState<SymbolSelectorWidget> {
   Widget build(BuildContext context) {
     final catalog = ref.watch(dashboardProvider.select((s) => s.symbolCatalog));
     final theme = Theme.of(context);
+    final showPill =
+        widget.compact && !widget.multiSelect && widget.errorText == null && widget.selected.isNotEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -74,7 +85,20 @@ class _SymbolSelectorWidgetState extends ConsumerState<SymbolSelectorWidget> {
         // list it actually filters, and duplicating it out here cost a full
         // row of height on every form carrying a symbol -- for a control
         // that only makes sense once the list is open.
-        InkWell(
+        SymbolFieldSwitcher(
+          compact: showPill,
+          child: showPill
+              ? Align(
+                  alignment: Alignment.centerLeft,
+                  child: SymbolPill(
+                    inkKey: const ValueKey('symbol-selector-field'),
+                    symbol: widget.selected.first,
+                    onTap: widget.enabled
+                        ? () => _openPicker(context, catalog, initialCategory: SymbolCategory.all)
+                        : null,
+                  ),
+                )
+              : InkWell(
           key: const ValueKey('symbol-selector-field'),
           onTap: widget.enabled ? () => _openPicker(context, catalog, initialCategory: SymbolCategory.all) : null,
           borderRadius: BorderRadius.circular(4),
@@ -130,6 +154,7 @@ class _SymbolSelectorWidgetState extends ConsumerState<SymbolSelectorWidget> {
                         ),
                       )),
           ),
+        ),
         ),
         if (widget.selected.any((s) => catalog.synced && !catalog.contains(s)))
           Padding(

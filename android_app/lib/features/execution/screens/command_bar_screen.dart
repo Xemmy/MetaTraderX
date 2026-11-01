@@ -18,6 +18,7 @@ import '../../../core/utils/order_validation.dart';
 import '../../../core/utils/risk_calculator.dart';
 import '../../../widgets/notice_banner.dart';
 import '../../../widgets/risk_preview_widget.dart';
+import '../../../widgets/symbol_pill.dart';
 import '../../../widgets/symbol_selector_widget.dart';
 import '../../copy_trade/copy_trade_ui.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
@@ -609,40 +610,15 @@ class _SymbolAndStatusRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final hasTick = ref.watch(dashboardProvider.select((s) => symbol.isNotEmpty && s.tickForSymbol(symbol) != null));
     final compact = symbol.isNotEmpty && hasTick;
-    return AnimatedSize(
-      duration: const Duration(milliseconds: 250),
-      curve: Curves.easeOut,
-      alignment: Alignment.topLeft,
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 250),
-        switchInCurve: Curves.easeOut,
-        switchOutCurve: Curves.easeIn,
-        layoutBuilder: (current, previous) => Stack(
-          alignment: Alignment.topLeft,
-          children: [...previous, ?current],
-        ),
-        // Fade up: the outgoing field drifts upward as it fades, the incoming
-        // one settles in from slightly above.
-        transitionBuilder: (child, animation) => FadeTransition(
-          opacity: animation,
-          child: SlideTransition(
-            position: Tween<Offset>(begin: const Offset(0, -0.4), end: Offset.zero).animate(animation),
-            child: child,
-          ),
-        ),
-        child: _SymbolDropdown(
-          key: ValueKey(compact ? 'symbol-compact' : 'symbol-full'),
-          symbol: symbol,
-          compact: compact,
-          onChanged: onSymbolChanged,
-        ),
-      ),
+    return SymbolFieldSwitcher(
+      compact: compact,
+      child: _SymbolDropdown(symbol: symbol, compact: compact, onChanged: onSymbolChanged),
     );
   }
 }
 
 class _SymbolDropdown extends ConsumerWidget {
-  const _SymbolDropdown({super.key, required this.symbol, required this.compact, required this.onChanged});
+  const _SymbolDropdown({required this.symbol, required this.compact, required this.onChanged});
 
   final String symbol;
   final bool compact;
@@ -650,6 +626,12 @@ class _SymbolDropdown extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (compact) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: SymbolPill(inkKey: const ValueKey('symbol-field'), symbol: symbol, onTap: () => _pick(context, ref)),
+      );
+    }
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final selected = symbol.isNotEmpty;
@@ -657,21 +639,17 @@ class _SymbolDropdown extends ConsumerWidget {
     // border, a light primary wash, bold text.
     final borderColor = selected ? scheme.primary : scheme.outlineVariant;
     final fill = selected ? scheme.primary.withValues(alpha: 0.12) : null;
-    final textStyle = (compact ? theme.textTheme.titleSmall : theme.textTheme.titleMedium)?.copyWith(
+    final textStyle = theme.textTheme.titleMedium?.copyWith(
       fontWeight: selected ? FontWeight.bold : null,
       color: selected ? scheme.primary : null,
     );
-    final radius = BorderRadius.circular(compact ? 20 : 10);
+    final radius = BorderRadius.circular(10);
 
     final content = Row(
-      mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
       children: [
-        Icon(Icons.search, size: compact ? 16 : 20, color: selected ? scheme.primary : null),
+        Icon(Icons.search, size: 20, color: selected ? scheme.primary : null),
         const SizedBox(width: 6),
-        if (compact)
-          Text(symbol, style: textStyle)
-        else
-          Expanded(child: Text(selected ? symbol : 'Choose a symbol', style: textStyle)),
+        Expanded(child: Text(selected ? symbol : 'Choose a symbol', style: textStyle)),
         Icon(Icons.arrow_drop_down, color: selected ? scheme.primary : null),
       ],
     );
@@ -683,8 +661,8 @@ class _SymbolDropdown extends ConsumerWidget {
         borderRadius: radius,
         onTap: () => _pick(context, ref),
         child: Container(
-          height: compact ? 32 : 48,
-          padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 12),
+          height: 48,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
             color: fill,
             border: Border.all(color: borderColor, width: selected ? 1.5 : 1),

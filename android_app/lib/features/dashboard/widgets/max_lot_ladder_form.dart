@@ -221,6 +221,8 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
                       flex: 3,
                       child: SymbolSelectorWidget(
                         label: null,
+                        // Collapses into a slim pill once a live price is in.
+                        compact: tick != null,
                         selected: _symbol.isEmpty ? const [] : [_symbol],
                         onSelectionChanged: (symbols) {
                           setState(() => _symbol = symbols.isEmpty ? '' : symbols.first);
