@@ -122,7 +122,12 @@ Light/Dark/System still picks the brightness; the design picks the look.
 component flourishes that are neither colour nor radius: single-ring gauges
 drawn as watch sub-dials, the crown FAB and nav index tick, engraved section
 labels (`context.sectionLabel`), split hero figures and a once-per-launch
-entrance. Every design but Chronograph carries `AppOrnament.none`, so their
+entrance, plus three control changes -- Execution picks Buy/Sell by tapping
+the live Sell (bid) / Buy (ask) cell (`quoteCells`), position cards draw an
+SL-entry-now-TP track (`priceTrack`, `core/utils/price_track.dart`), and the
+lock screen uses the app's own number pad (`pinPad`). All three set the same
+state and take the same paths as the controls they replace (OrderSide, the
+position's own levels, `verifyPin`). Every design but Chronograph carries `AppOrnament.none`, so their
 rendering is unchanged. Motion rules: every animation ends (nothing loops,
 an idle screen schedules no frames), only transform/opacity animate, the
 entrance plays once per launch, and the system's reduce-motion setting lands

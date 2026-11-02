@@ -17,6 +17,9 @@ class AppOrnament extends ThemeExtension<AppOrnament> {
     this.crown = false,
     this.entrance = false,
     this.splitFigures = false,
+    this.quoteCells = false,
+    this.priceTrack = false,
+    this.pinPad = false,
     this.engraved,
     this.tick,
     this.brandDeep,
@@ -38,6 +41,18 @@ class AppOrnament extends ThemeExtension<AppOrnament> {
   /// Hero figures set their decimals smaller and dimmer than the whole part.
   final bool splitFigures;
 
+  /// Execution: direction is picked by tapping the live Sell (bid) or Buy
+  /// (ask) price cell, instead of a separate Buy / Sell switch. Same
+  /// `OrderSide`, same submit path -- only the control that sets it changes.
+  final bool quoteCells;
+
+  /// Position cards show a track from the stop loss to the take profit with
+  /// the entry and the current price marked on it.
+  final bool priceTrack;
+
+  /// The lock screen uses the app's own number pad (no system keyboard).
+  final bool pinPad;
+
   /// Wide, tracked caps for section labels. Null means plain `labelSmall`.
   final TextStyle? engraved;
 
@@ -55,6 +70,9 @@ class AppOrnament extends ThemeExtension<AppOrnament> {
     bool? crown,
     bool? entrance,
     bool? splitFigures,
+    bool? quoteCells,
+    bool? priceTrack,
+    bool? pinPad,
     TextStyle? engraved,
     Color? tick,
     Color? brandDeep,
@@ -64,6 +82,9 @@ class AppOrnament extends ThemeExtension<AppOrnament> {
       crown: crown ?? this.crown,
       entrance: entrance ?? this.entrance,
       splitFigures: splitFigures ?? this.splitFigures,
+      quoteCells: quoteCells ?? this.quoteCells,
+      priceTrack: priceTrack ?? this.priceTrack,
+      pinPad: pinPad ?? this.pinPad,
       engraved: engraved ?? this.engraved,
       tick: tick ?? this.tick,
       brandDeep: brandDeep ?? this.brandDeep,
@@ -81,6 +102,9 @@ class AppOrnament extends ThemeExtension<AppOrnament> {
       crown: pick.crown,
       entrance: pick.entrance,
       splitFigures: pick.splitFigures,
+      quoteCells: pick.quoteCells,
+      priceTrack: pick.priceTrack,
+      pinPad: pick.pinPad,
       engraved: TextStyle.lerp(engraved, other.engraved, t),
       tick: Color.lerp(tick, other.tick, t),
       brandDeep: Color.lerp(brandDeep, other.brandDeep, t),

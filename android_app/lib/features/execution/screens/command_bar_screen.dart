@@ -317,6 +317,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                   _PriceRow(symbol: _symbol, onRetry: () => ref.read(dashboardProvider.notifier).watchSymbol(_symbol)),
                   const SizedBox(height: 6),
                   _DirectionSelector(
+                    symbol: _symbol,
                     side: _side,
                     onChanged: (side) => setState(() {
                       _side = side;
@@ -737,6 +738,13 @@ class _PriceRow extends ConsumerWidget {
 
     final age = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(tick.timestamp));
     final indicative = age > _indicativeAfter;
+
+    // With the quote cells (Chronograph) the prices live in the cells above;
+    // only the stale-price marker remains here.
+    if (context.ornament.quoteCells) {
+      if (!indicative) return const SizedBox.shrink();
+      return Text('Indicative price', style: theme.textTheme.labelSmall?.copyWith(color: context.tokens.brand, fontWeight: FontWeight.w600));
+    }
 
     return Row(
       children: [
@@ -1496,16 +1504,51 @@ class _OrderStatusStrip extends ConsumerWidget {
 /// Colour-coded to match the submit button at the bottom of the screen, so
 /// the direction is stated twice: once where it is chosen, once where it is
 /// fired.
-class _DirectionSelector extends StatelessWidget {
-  const _DirectionSelector({required this.side, required this.onChanged});
+class _DirectionSelector extends ConsumerWidget {
+  const _DirectionSelector({required this.symbol, required this.side, required this.onChanged});
 
+  final String symbol;
   final OrderSide side;
   final ValueChanged<OrderSide> onChanged;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
     final active = side == OrderSide.buy ? tokens.positive : tokens.negative;
+
+    // Chronograph: the two live prices ARE the direction control -- tap the
+    // Sell (bid) or Buy (ask) cell. Same OrderSide, same submit path.
+    if (context.ornament.quoteCells) {
+      final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
+      final digits = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)?.digits)) ?? 5;
+      return Row(
+        children: [
+          Expanded(
+            child: _QuoteCell(
+              key: const ValueKey('quote-sell'),
+              label: 'Sell',
+              caption: 'Bid',
+              price: tick?.bid.toStringAsFixed(digits),
+              color: tokens.negative,
+              selected: side == OrderSide.sell,
+              onTap: () => onChanged(OrderSide.sell),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _QuoteCell(
+              key: const ValueKey('quote-buy'),
+              label: 'Buy',
+              caption: 'Ask',
+              price: tick?.ask.toStringAsFixed(digits),
+              color: tokens.positive,
+              selected: side == OrderSide.buy,
+              onTap: () => onChanged(OrderSide.buy),
+            ),
+          ),
+        ],
+      );
+    }
 
     return SizedBox(
       width: double.infinity,
@@ -1521,6 +1564,88 @@ class _DirectionSelector extends StatelessWidget {
           visualDensity: VisualDensity.compact,
           selectedBackgroundColor: tokens.fillOf(active),
           selectedForegroundColor: active,
+        ),
+      ),
+    );
+  }
+}
+
+/// One side of the quote: the direction label, the live price on that side,
+/// and a fill when it is the chosen direction. The price is the whole digits
+/// dimmed and the last two bright, the way a quote board prints it.
+class _QuoteCell extends StatelessWidget {
+  const _QuoteCell({
+    super.key,
+    required this.label,
+    required this.caption,
+    required this.price,
+    required this.color,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final String caption;
+
+  /// Null before the first tick: shown as `--`, never as a zero.
+  final String? price;
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final text = price;
+    final split = text == null || text.length < 3 ? null : (text.substring(0, text.length - 2), text.substring(text.length - 2));
+    final figure = context.text.headlineSmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$label at ${text ?? 'no price yet'}',
+      child: ExcludeSemantics(
+        child: Material(
+          color: selected ? tokens.fillOf(color) : tokens.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: context.shape.cardRadius,
+            side: BorderSide(color: selected ? tokens.strokeOf(color) : tokens.border, width: selected ? 1.5 : 1),
+          ),
+          child: InkWell(
+            customBorder: RoundedRectangleBorder(borderRadius: context.shape.cardRadius),
+            onTap: onTap,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 96),
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(label, style: context.text.labelLarge?.copyWith(color: selected ? color : tokens.textSecondary, fontWeight: FontWeight.w700, letterSpacing: 1)),
+                      Text(caption, style: context.text.labelSmall),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: split == null
+                        ? Text(text ?? '--', style: figure)
+                        : Text.rich(
+                            TextSpan(
+                              text: split.$1,
+                              style: figure?.copyWith(color: tokens.textSecondary),
+                              children: [TextSpan(text: split.$2, style: figure?.copyWith(fontSize: (figure.fontSize ?? 22) * 1.35, fontWeight: FontWeight.w500))],
+                            ),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );

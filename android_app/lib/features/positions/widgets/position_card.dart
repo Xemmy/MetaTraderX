@@ -7,6 +7,7 @@ import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/utils/price_format.dart';
+import '../../../widgets/price_track.dart';
 
 /// Slim single-position card, built to stay short however large the numbers
 /// get:
@@ -123,6 +124,14 @@ class PositionCard extends StatelessWidget {
           volume: position.volume,
           tickValue: symbolInfo?.tickValue,
           tickSize: symbolInfo?.tickSize,
+        ),
+        PositionPriceTrack(
+          entry: position.openPrice,
+          now: position.currentPrice,
+          sl: position.sl,
+          tp: position.tp,
+          pnl: pnl,
+          digits: symbolInfo?.digits ?? 5,
         ),
         const SizedBox(height: 6),
         Row(
