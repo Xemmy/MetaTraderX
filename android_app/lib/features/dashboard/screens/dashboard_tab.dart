@@ -17,6 +17,7 @@ import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/utils/session_trade_stats.dart';
 import '../../../widgets/app_card.dart';
+import '../../../widgets/split_figure.dart';
 import '../../../widgets/app_section_card.dart';
 import '../../../widgets/charts/gradient_line_chart.dart';
 import '../../../widgets/charts/ring_progress_chart.dart';
@@ -170,7 +171,7 @@ class _AccountsBlock extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.only(left: AppSpacing.xs, bottom: AppSpacing.sm),
-          child: Text('ACCOUNTS', style: context.text.labelSmall),
+          child: Text('ACCOUNTS', style: context.sectionLabel),
         ),
         AccountList(size: size),
         AppSpacing.gapMd,
@@ -248,12 +249,12 @@ class _EquityHero extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('EQUITY', style: context.text.labelSmall),
+          Text('EQUITY', style: context.sectionLabel),
           const SizedBox(height: 2),
           // Animated so a ticking equity eases rather than flickers.
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 180),
-            child: Text(
+            child: SplitFigure(
               equity == null ? '--' : formatMoney(equity, currency),
               key: ValueKey(equity),
               style: (small ? context.text.titleLarge : context.text.displaySmall)
@@ -300,6 +301,7 @@ class _EquityHero extends ConsumerWidget {
           if (size == BlockSize.large && history.values.length >= 2) ...[
             AppSpacing.gapMd,
             GradientLineChart(
+              drawInKey: 'dashboard-equity',
               values: history.values,
               // Coloured by the direction of the whole retained window, not
               // by the latest tick -- the curve is about the session.
@@ -592,7 +594,7 @@ class _WorkingSetCard extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('WORKING NOW', style: context.text.labelSmall),
+            Text('WORKING NOW', style: context.sectionLabel),
             AppSpacing.gapXs,
             Text('The EA has not reported its positions yet.', style: context.text.bodySmall),
           ],
@@ -608,7 +610,7 @@ class _WorkingSetCard extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('WORKING NOW', style: context.text.labelSmall),
+          Text('WORKING NOW', style: context.sectionLabel),
           AppSpacing.gapSm,
           if (managed == 0 && unmanaged == 0 && pending == 0)
             Text('Nothing open and nothing resting.', style: context.text.bodySmall)
@@ -697,7 +699,7 @@ class _ExposureCard extends ConsumerWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('EXPOSURE BY SYMBOL', style: context.text.labelSmall),
+              Text('EXPOSURE BY SYMBOL', style: context.sectionLabel),
               if (entries.isNotEmpty)
                 Text(
                   '${entries.fold<double>(0, (s, e) => s + e.activeRiskUsd).toStringAsFixed(0)}'

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/theme_context.dart';
 import 'chart_geometry.dart';
+import 'instrument_dial.dart';
 
 /// One ring's worth of data.
 class RingSpec {
@@ -48,11 +49,28 @@ class RingProgressChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final label = rings
+        .map((r) => '${r.label}: ${r.value.toStringAsFixed(1)} of ${r.max.toStringAsFixed(1)}')
+        .join('. ');
+
+    // Chronograph: a single ring reads as a watch sub-dial. Same value, same
+    // colour, same centre figure -- only the drawing changes.
+    if (rings.length == 1 && context.ornament.instrumentDials) {
+      final ring = rings.single;
+      return Semantics(
+        label: label,
+        child: InstrumentDial(
+          fraction: ringSweepFraction(ring.value, ring.max),
+          color: ring.color,
+          size: size,
+          center: center,
+          sweepKey: ring.label,
+        ),
+      );
+    }
 
     return Semantics(
-      label: rings
-          .map((r) => '${r.label}: ${r.value.toStringAsFixed(1)} of ${r.max.toStringAsFixed(1)}')
-          .join('. '),
+      label: label,
       child: SizedBox(
         width: size,
         height: size,

@@ -59,4 +59,25 @@ abstract final class AppMotion {
 
   /// Matches the PageController animation already in main_screen.dart.
   static const tabSlide = Duration(milliseconds: 250);
+
+  // Chronograph's motion. One rule over all of these: every animation ends.
+  // Nothing loops, so a screen nobody touches schedules no frames at all.
+
+  /// Switches, chevrons, the bottom bar's index tick.
+  static const toggle = Duration(milliseconds: 160);
+
+  /// A block rising into place the first time a screen is shown.
+  static const reveal = Duration(milliseconds: 420);
+
+  /// Delay between consecutive blocks' reveals, for at most
+  /// [revealStaggerSteps] steps -- a long screen must not keep its last
+  /// block waiting.
+  static const revealStagger = Duration(milliseconds: 40);
+  static const revealStaggerSteps = 6;
+
+  /// A dial's pointer and arc settling on a new reading.
+  static const settle = Duration(milliseconds: 700);
+
+  /// A chart line drawing in, left to right.
+  static const drawIn = Duration(milliseconds: 900);
 }

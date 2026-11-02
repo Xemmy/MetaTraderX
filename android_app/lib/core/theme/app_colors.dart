@@ -160,6 +160,45 @@ abstract final class AppColors {
   static const auroraLightHeroMid = Color(0xFFF1ECFF);
   static const auroraLightHeroEnd = Color(0xFFE6F7F5);
 
+  // Chronograph: a precision instrument. Obsidian dial, warm ivory figures,
+  // gilt amber indices (close to the classic brand, so the app still reads
+  // as itself). The ground is near-black because OLED pixels showing it
+  // draw almost no power. Profit and loss differ in lightness as well as
+  // hue, so they stay apart for colour-blind traders too.
+  static const chronographDarkBackground = Color(0xFF07080A);
+  static const chronographDarkSurface = Color(0xFF0F1115);
+  static const chronographDarkSurfaceRaised = Color(0xFF171A20);
+  static const chronographDarkBorder = Color(0xFF252932);
+  static const chronographDarkTextPrimary = Color(0xFFF3F0E8);
+  static const chronographDarkTextSecondary = Color(0xFF969AA3);
+  static const chronographDarkBrand = Color(0xFFE8B04E);
+  static const chronographDarkBrandAlt = Color(0xFFF6DDA8);
+  static const chronographDarkOnBrand = Color(0xFF1A1206);
+  static const chronographDarkPositive = Color(0xFF5BD6A0);
+  static const chronographDarkNegative = Color(0xFFFF7A6B);
+
+  /// Minute-track ticks on the dials. Decoration only -- too dim for text.
+  static const chronographDarkTick = Color(0xFF5B606A);
+
+  /// The shadowed end of the crown's gilt gradient.
+  static const chronographDarkBrandDeep = Color(0xFFB07C2A);
+
+  static const chronographLightBackground = Color(0xFFEDEFF2);
+  static const chronographLightSurface = Color(0xFFFFFFFF);
+  static const chronographLightSurfaceRaised = Color(0xFFF5F6F8);
+  static const chronographLightBorder = Color(0xFFD8DCE2);
+  static const chronographLightTextPrimary = Color(0xFF101217);
+  static const chronographLightTextSecondary = Color(0xFF575D68);
+
+  /// A deeper gilt than the dark dial's: #E8B04E fails contrast on white.
+  static const chronographLightBrand = Color(0xFF8A5D0C);
+  static const chronographLightBrandAlt = Color(0xFFD9A646);
+  static const chronographLightOnBrand = Color(0xFFFFFFFF);
+  static const chronographLightPositive = Color(0xFF0A6B49);
+  static const chronographLightNegative = Color(0xFFC63A2A);
+  static const chronographLightTick = Color(0xFFA0A6B0);
+  static const chronographLightBrandDeep = Color(0xFF6E4708);
+
   // ---------------------------------------------------------- fixed/utility ---
   // Theme-invariant utility colours: not part of the semantic palette above
   // (nothing here means "profit" or "brand"), just fixed values `no_raw_colors_test.dart`

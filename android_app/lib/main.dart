@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
@@ -19,6 +21,11 @@ Future<void> main() async {
   // no I/O and no permissions, so it is safe to do unconditionally here.
   tzdata.initializeTimeZones();
 
+  // The Chronograph design's bundled fonts are SIL Open Font License; the
+  // licence has to travel with them. Loaded lazily, only if the licence
+  // page is ever opened.
+  LicenseRegistry.addLicense(_bundledFontLicenses);
+
   void runMetaTraderXApp() => runApp(const ProviderScope(child: MetaTraderXApp()));
 
   // Sentry is opt-in: no DSN (the common case for local dev/CI) means no
@@ -36,4 +43,10 @@ Future<void> main() async {
     // the same spirit applies to not leaking live account data).
     options.sendDefaultPii = false;
   }, appRunner: runMetaTraderXApp);
+}
+
+Stream<LicenseEntry> _bundledFontLicenses() async* {
+  for (final (family, file) in const [('Geist', 'OFL-Geist.txt'), ('Michroma', 'OFL-Michroma.txt')]) {
+    yield LicenseEntryWithLineBreaks([family], await rootBundle.loadString('assets/fonts/licenses/$file'));
+  }
 }

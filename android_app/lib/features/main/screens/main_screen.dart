@@ -1,14 +1,17 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/background/background_keepalive_providers.dart';
 import '../../../core/layout/block_layout_providers.dart';
+import '../../../core/models/emergency_halt.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/settings/settings_providers.dart';
 import '../../../core/theme/app_experimental.dart';
+import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../activity/providers/chart_trading_provider.dart';
@@ -294,7 +297,11 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
   void _onTabTapped(int index) {
     setState(() => _index = index);
     _syncSelectedTabProvider(index);
-    _pageController.animateToPage(index, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+    if (context.reduceMotion) {
+      _pageController.jumpToPage(index);
+    } else {
+      _pageController.animateToPage(index, duration: AppMotion.tabSlide, curve: Curves.easeOut);
+    }
   }
 
   /// Writes the tab index back to [selectedTabProvider] without retriggering
@@ -309,7 +316,10 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(dashboardProvider);
+    // No whole-state watch here: this shell is always on screen, and
+    // watching all of dashboardProvider rebuilt the app bar, the bottom bar
+    // and the FAB on every telemetry frame. The lockout banner watches the
+    // two figures it shows itself (_LockoutBannerBar).
     final notifier = ref.read(dashboardProvider.notifier);
     final haltStatus = ref.watch(emergencyHaltStatusProvider);
     final showAssistant = ref.watch(featureFlagsProvider.select((f) => f.showAssistant));
@@ -357,11 +367,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         // Scales down rather than being squeezed out by the actions: the title
         // used to vanish on every tab once the action icons took the width.
         titleSpacing: 16,
-        title: FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(titles[_index]),
-        ),
+        title: _AppBarTitle(title: titles[_index]),
         actions: [
           // Phase RISK: PANIC: CLOSE ALL POSITIONS -- always visible and
           // always ENABLED (deliberately not gated on `haltStatus`/
@@ -400,18 +406,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         ],
         bottom: haltStatus == null
             ? null
-            : PreferredSize(
-                // Taller than the text-only banner used to need: it now
-                // carries the Reset button that unlatches the EA's
-                // kill-switch.
-                preferredSize: const Size.fromHeight(56),
-                child: SafetyLockoutBanner(
-                  status: haltStatus,
-                  liveEquity: state.equity,
-                  onReset: notifier.resetSafetyLockout,
-                  netExposure: state.basketStatus?.netExposure ?? const [],
-                ),
-              ),
+            : _LockoutBannerBar(status: haltStatus),
       ),
       body: Stack(
         children: [
@@ -496,14 +491,18 @@ class _ExecutionFab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final crown = context.ornament.crown;
+    final icon = Icon(active ? Icons.bolt : Icons.bolt_outlined);
     return Container(
       decoration: BoxDecoration(shape: BoxShape.circle, boxShadow: tokens.glow(tokens.brand)),
       child: FloatingActionButton(
         onPressed: onPressed,
         tooltip: 'Execution',
+        // Chronograph: the crown's own gilt face replaces the flat fill.
+        backgroundColor: crown ? AppColors.transparent : null,
         // The label lives in the tooltip rather than under the FAB, so the
         // notch stays clean. Semantics keeps it announced either way.
-        child: Icon(active ? Icons.bolt : Icons.bolt_outlined),
+        child: crown ? _CrownFace(icon: icon) : icon,
       ),
     );
   }
@@ -547,6 +546,24 @@ class _NavItem extends StatelessWidget {
               children: [
                 // Experimental design: the active destination sits in a
                 // tinted pill instead of only changing colour.
+                // Chronograph: a gilt index tick over the active item, the
+                // way a dial marks twelve. Opacity and scale only.
+                if (context.ornament.crown)
+                  AnimatedOpacity(
+                    opacity: selected ? 1 : 0,
+                    duration: AppMotion.toggle,
+                    child: AnimatedScale(
+                      scale: selected ? 1 : 0.2,
+                      duration: AppMotion.toggle,
+                      curve: Curves.easeOutQuart,
+                      child: Container(
+                        width: 14,
+                        height: 2,
+                        margin: const EdgeInsets.only(bottom: 3),
+                        decoration: BoxDecoration(color: tokens.brand, borderRadius: BorderRadius.circular(1)),
+                      ),
+                    ),
+                  ),
                 if (context.isExperimental)
                   AnimatedContainer(
                     duration: AppMotion.tabSlide,
@@ -574,4 +591,108 @@ class _NavItem extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The safety-lockout banner under the app bar. Its own Consumer so only it
+/// rebuilds when equity or exposure moves, not the whole app shell.
+class _LockoutBannerBar extends ConsumerWidget implements PreferredSizeWidget {
+  const _LockoutBannerBar({required this.status});
+
+  final EmergencyHaltStatus status;
+
+  // Taller than the text-only banner used to need: it carries the Reset
+  // button that unlatches the EA's kill-switch.
+  @override
+  Size get preferredSize => const Size.fromHeight(56);
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final equity = ref.watch(dashboardProvider.select((s) => s.equity));
+    final exposure = ref.watch(dashboardProvider.select((s) => s.basketStatus?.netExposure));
+    return SafetyLockoutBanner(
+      status: status,
+      liveEquity: equity,
+      onReset: ref.read(dashboardProvider.notifier).resetSafetyLockout,
+      netExposure: exposure ?? const [],
+    );
+  }
+}
+
+/// The app bar title. Chronograph engraves the brand above it, as a watch
+/// prints its maker over the dial.
+class _AppBarTitle extends StatelessWidget {
+  const _AppBarTitle({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    // Scales down rather than being squeezed out by the actions: the title
+    // used to vanish on every tab once the action icons took the width.
+    final text = FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(title));
+    final engraved = context.ornament.engraved;
+    if (!context.ornament.crown || engraved == null) return text;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('METATRADERX', style: engraved.copyWith(fontSize: 8, letterSpacing: 2.2, color: context.tokens.brand)),
+        const SizedBox(height: 2),
+        text,
+      ],
+    );
+  }
+}
+
+/// The Execution FAB's crown face: a gilt gradient with a knurled edge.
+/// Static -- painted once, it never animates.
+class _CrownFace extends StatelessWidget {
+  const _CrownFace({required this.icon});
+
+  final Widget icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return SizedBox.expand(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [tokens.accent2, tokens.brand, context.ornament.brandDeep ?? tokens.brand],
+            stops: const [0, 0.46, 1],
+          ),
+        ),
+        child: CustomPaint(
+          painter: _KnurlPainter(color: tokens.onBrand.withValues(alpha: 0.24)),
+          child: IconTheme.merge(data: IconThemeData(color: tokens.onBrand), child: Center(child: icon)),
+        ),
+      ),
+    );
+  }
+}
+
+class _KnurlPainter extends CustomPainter {
+  const _KnurlPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.shortestSide / 2;
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.2;
+    for (var i = 0; i < 52; i++) {
+      final a = i * math.pi * 2 / 52;
+      final d = Offset(math.cos(a), math.sin(a));
+      canvas.drawLine(c + d * (r * 0.80), c + d * (r * 0.94), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_KnurlPainter old) => old.color != color;
 }

@@ -116,6 +116,17 @@ Light/Dark/System still picks the brightness; the design picks the look.
 | **Midnight** | Deep navy, electric blue, glassy surfaces |
 | **Carbon** | True black, lime accent, tight corners -- the densest |
 | **Aurora** | Violet → teal gradient, soft rounded cards |
+| **Chronograph** | Obsidian dial, gilt indices, engraved labels -- a precision instrument. Bundled Geist + Michroma fonts (SIL OFL), watch-dial gauges, gilt crown FAB |
+
+**Ornaments** (`app_ornament.dart`, read via `context.ornament`) are the
+component flourishes that are neither colour nor radius: single-ring gauges
+drawn as watch sub-dials, the crown FAB and nav index tick, engraved section
+labels (`context.sectionLabel`), split hero figures and a once-per-launch
+entrance. Every design but Chronograph carries `AppOrnament.none`, so their
+rendering is unchanged. Motion rules: every animation ends (nothing loops,
+an idle screen schedules no frames), only transform/opacity animate, the
+entrance plays once per launch, and the system's reduce-motion setting lands
+everything on its final frame.
 
 - Stored under the `ui_design` SharedPreferences key (`design_providers.dart`).
 - Every hex value lives in `lib/core/theme/` (`no_raw_colors_test` enforces it).

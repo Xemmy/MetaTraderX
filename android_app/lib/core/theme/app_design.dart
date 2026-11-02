@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
+import 'app_ornament.dart';
 import 'app_shape.dart';
 import 'app_tokens.dart';
+import 'app_typography.dart';
 
 /// The app's selectable designs (Settings > Appearance > Design). Each is a
 /// full dark + light palette plus its own corner radii; Light / Dark /
-/// System still picks which of the two a design shows.
+/// System still picks which of the two a design shows. Chronograph also
+/// brings ornaments ([AppOrnament]) and a bundled typeface ([fontFamily]).
 ///
 /// [classic] is the original look and the default, and its tokens are the
 /// very same `AppTokens.dark`/`AppTokens.light` constants as always.
@@ -14,7 +17,8 @@ enum AppDesign {
   classic('Classic', 'Obsidian and amber. The original MetaTraderX look.'),
   midnight('Midnight', 'Deep navy with electric blue -- calm and glassy.'),
   carbon('Carbon', 'True-black terminal with lime accents and tight corners.'),
-  aurora('Aurora', 'Violet and teal with soft, rounded cards.');
+  aurora('Aurora', 'Violet and teal with soft, rounded cards.'),
+  chronograph('Chronograph', 'Obsidian dial and gilt indices -- a precision instrument.');
 
   const AppDesign(this.label, this.description);
 
@@ -35,6 +39,7 @@ enum AppDesign {
       AppDesign.midnight => dark ? _midnightDark : _midnightLight,
       AppDesign.carbon => dark ? _carbonDark : _carbonLight,
       AppDesign.aurora => dark ? _auroraDark : _auroraLight,
+      AppDesign.chronograph => dark ? _chronographDark : _chronographLight,
     };
   }
 
@@ -43,7 +48,19 @@ enum AppDesign {
     AppDesign.midnight => const AppShape(card: 18, chip: 12, hero: 24),
     AppDesign.carbon => const AppShape(card: 6, chip: 4, hero: 8),
     AppDesign.aurora => const AppShape(card: 24, chip: 16, hero: 28),
+    AppDesign.chronograph => const AppShape(card: 20, chip: 12, hero: 24),
   };
+
+  /// The design's ornaments ([AppOrnament]). Only Chronograph has any; every
+  /// other design gets [AppOrnament.none] and renders as it always did.
+  AppOrnament ornament(Brightness brightness) => switch (this) {
+    AppDesign.chronograph => brightness == Brightness.dark ? _chronographDarkOrnament : _chronographLightOrnament,
+    _ => AppOrnament.none,
+  };
+
+  /// The bundled typeface the whole design is set in, or null for the
+  /// platform default (Roboto on Android) -- every design but Chronograph.
+  String? get fontFamily => this == AppDesign.chronograph ? AppTypography.geist : null;
 }
 
 const _midnightDark = AppTokens(
@@ -134,6 +151,74 @@ const _auroraDark = AppTokens(
     end: Alignment.bottomRight,
     colors: [AppColors.auroraDarkHeroStart, AppColors.auroraDarkHeroMid, AppColors.auroraDarkHeroEnd],
   ),
+);
+
+const _chronographDark = AppTokens(
+  background: AppColors.chronographDarkBackground,
+  surface: AppColors.chronographDarkSurface,
+  surfaceRaised: AppColors.chronographDarkSurfaceRaised,
+  border: AppColors.chronographDarkBorder,
+  textPrimary: AppColors.chronographDarkTextPrimary,
+  textSecondary: AppColors.chronographDarkTextSecondary,
+  brand: AppColors.chronographDarkBrand,
+  positive: AppColors.chronographDarkPositive,
+  negative: AppColors.chronographDarkNegative,
+  brightness: Brightness.dark,
+  onBrand: AppColors.chronographDarkOnBrand,
+  brandAlt: AppColors.chronographDarkBrandAlt,
+);
+
+const _chronographLight = AppTokens(
+  background: AppColors.chronographLightBackground,
+  surface: AppColors.chronographLightSurface,
+  surfaceRaised: AppColors.chronographLightSurfaceRaised,
+  border: AppColors.chronographLightBorder,
+  textPrimary: AppColors.chronographLightTextPrimary,
+  textSecondary: AppColors.chronographLightTextSecondary,
+  brand: AppColors.chronographLightBrand,
+  positive: AppColors.chronographLightPositive,
+  negative: AppColors.chronographLightNegative,
+  brightness: Brightness.light,
+  onBrand: AppColors.chronographLightOnBrand,
+  brandAlt: AppColors.chronographLightBrandAlt,
+);
+
+/// Engraved section labels: Michroma's wide caps, tracked out the way a
+/// watch dial prints its scales.
+const _engravedDark = TextStyle(
+  fontFamily: AppTypography.michroma,
+  fontSize: 9.5,
+  fontWeight: FontWeight.w400,
+  letterSpacing: 1.7,
+  height: 1.35,
+  color: AppColors.chronographDarkTextSecondary,
+);
+
+const _chronographDarkOrnament = AppOrnament(
+  instrumentDials: true,
+  crown: true,
+  entrance: true,
+  splitFigures: true,
+  engraved: _engravedDark,
+  tick: AppColors.chronographDarkTick,
+  brandDeep: AppColors.chronographDarkBrandDeep,
+);
+
+const _chronographLightOrnament = AppOrnament(
+  instrumentDials: true,
+  crown: true,
+  entrance: true,
+  splitFigures: true,
+  engraved: TextStyle(
+    fontFamily: AppTypography.michroma,
+    fontSize: 9.5,
+    fontWeight: FontWeight.w400,
+    letterSpacing: 1.7,
+    height: 1.35,
+    color: AppColors.chronographLightTextSecondary,
+  ),
+  tick: AppColors.chronographLightTick,
+  brandDeep: AppColors.chronographLightBrandDeep,
 );
 
 const _auroraLight = AppTokens(

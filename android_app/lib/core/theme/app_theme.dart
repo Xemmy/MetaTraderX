@@ -28,19 +28,28 @@ abstract final class AppTheme {
   /// app/nav bar, pill buttons and segmented controls. Colours still come
   /// from the design's tokens.
   static ThemeData light([AppDesign design = AppDesign.classic, bool experimental = false]) =>
-      _build(design.tokens(Brightness.light), design.shape, experimental);
+      _build(design, Brightness.light, experimental);
 
   static ThemeData dark([AppDesign design = AppDesign.classic, bool experimental = false]) =>
-      _build(design.tokens(Brightness.dark), design.shape, experimental);
+      _build(design, Brightness.dark, experimental);
 
-  static ThemeData _build(AppTokens t, AppShape baseShape, bool experimental) {
+  static ThemeData _build(AppDesign design, Brightness brightness, bool experimental) {
+    final t = design.tokens(brightness);
+    final baseShape = design.shape;
+    final ornament = design.ornament(brightness);
     // Experimental: every container steps up one radius so cards read as the
     // mockup's soft panels. Widgets read `context.shape`, so this reaches
     // them without being touched.
     final shape = experimental
         ? AppShape(card: baseShape.card + 4, chip: baseShape.chip + 4, hero: baseShape.hero + 4)
         : baseShape;
-    final textTheme = AppTypography.build(t);
+    // A design with its own typeface sets it on these styles directly, not
+    // only via ThemeData.fontFamily: the app bar, dialogs, snack bars, chips
+    // and buttons below are handed these styles, and without the family
+    // they would quietly fall back to the platform font.
+    var textTheme = AppTypography.build(t, lightFigures: ornament.splitFigures);
+    final fontFamily = design.fontFamily;
+    if (fontFamily != null) textTheme = textTheme.apply(fontFamily: fontFamily);
 
     final colorScheme = ColorScheme(
       brightness: t.brightness,
@@ -81,11 +90,12 @@ abstract final class AppTheme {
       useMaterial3: true,
       brightness: t.brightness,
       colorScheme: colorScheme,
+      fontFamily: fontFamily,
       textTheme: textTheme,
       scaffoldBackgroundColor: t.background,
       canvasColor: t.background,
       dividerColor: t.border,
-      extensions: <ThemeExtension<dynamic>>[t, shape, AppExperimental(enabled: experimental)],
+      extensions: <ThemeExtension<dynamic>>[t, shape, AppExperimental(enabled: experimental), ornament],
 
       dividerTheme: DividerThemeData(color: t.border, thickness: AppStroke.hairline, space: AppSpacing.xl),
 

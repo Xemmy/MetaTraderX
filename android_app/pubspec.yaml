@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.50.1+122
+version: 2.51.0+123
 
 environment:
   sdk: ^3.9.2
@@ -146,6 +146,28 @@ flutter:
   #   - images/a_dot_ham.jpeg
   assets:
     - assets/icon/
+    # SIL Open Font License texts for the bundled fonts below, registered
+    # with LicenseRegistry in main.dart (the OFL requires shipping them).
+    - assets/fonts/licenses/
+
+  # Chronograph design only (Settings > Appearance > Design). Static
+  # instances from Google Fonts, SIL Open Font License 1.1.
+  fonts:
+    - family: Geist
+      fonts:
+        - asset: assets/fonts/Geist-Light.ttf
+          weight: 300
+        - asset: assets/fonts/Geist-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Geist-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Geist-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Geist-Bold.ttf
+          weight: 700
+    - family: Michroma
+      fonts:
+        - asset: assets/fonts/Michroma-Regular.ttf
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

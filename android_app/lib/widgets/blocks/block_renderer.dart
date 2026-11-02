@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/layout/block_layout.dart';
 import '../../core/theme/app_spacing.dart';
+import '../entrance.dart';
 
 /// What one block renders for a given size.
 ///
@@ -47,13 +48,20 @@ List<Widget> buildBlockSlivers({
 
   final slivers = <Widget>[];
   var run = <Widget>[];
+  var revealed = 0;
+  // Which screen this is, for the once-per-launch entrance: the set of block
+  // ids differs between screens and survives reordering.
+  final screen = Object.hashAllUnordered(layout.entries.map((e) => e.id));
 
   void flush({required bool last}) {
     if (run.isEmpty) return;
     final children = <Widget>[];
     for (var i = 0; i < run.length; i++) {
       if (i > 0) children.add(SizedBox(height: gap));
-      children.add(run[i]);
+      // A no-op unless the design has an entrance (Chronograph): then each
+      // block rises into place once per launch, staggered top to bottom.
+      final position = revealed++;
+      children.add(EntranceReveal(registryKey: 'block:$screen:${run[i].key ?? position}', index: position, child: run[i]));
     }
     slivers.add(
       SliverPadding(

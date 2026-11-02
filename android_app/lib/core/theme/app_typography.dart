@@ -14,17 +14,25 @@ abstract final class AppTypography {
   /// already existed in feature_info_icon.dart; this promotes it to a rule.
   static const numericFeatures = [FontFeature.tabularFigures()];
 
-  static TextTheme build(AppTokens tokens) {
+  /// Bundled families (pubspec.yaml `fonts:`), used by the Chronograph design
+  /// only. Geist carries real tabular figures, so [numericFeatures] still
+  /// holds ticking money steady.
+  static const geist = 'Geist';
+  static const michroma = 'Michroma';
+
+  /// [lightFigures] sets hero figures large and light (Chronograph) instead
+  /// of the classic 28/600.
+  static TextTheme build(AppTokens tokens, {bool lightFigures = false}) {
     final primary = tokens.textPrimary;
     final secondary = tokens.textSecondary;
 
     return TextTheme(
       // Hero figures: account equity, the number in the middle of a ring.
       displaySmall: TextStyle(
-        fontSize: 28,
-        fontWeight: FontWeight.w600,
+        fontSize: lightFigures ? 36 : 28,
+        fontWeight: lightFigures ? FontWeight.w300 : FontWeight.w600,
         color: primary,
-        letterSpacing: -0.5,
+        letterSpacing: lightFigures ? -1.2 : -0.5,
         fontFeatures: numericFeatures,
       ),
       headlineSmall: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: primary),

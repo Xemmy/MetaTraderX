@@ -23,7 +23,6 @@ import '../../../widgets/collapsible_section_card.dart';
 import '../../../widgets/exp/exp_tab_headers.dart';
 import '../../../widgets/metric_tile.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
-import '../../dashboard/state/dashboard_state.dart';
 import '../../dashboard/widgets/recent_activity_panel.dart';
 import '../../main/state/selected_tab_provider.dart';
 import '../providers/chart_trading_provider.dart';
@@ -62,13 +61,19 @@ class _ActivityTabState extends ConsumerState<ActivityTab> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(dashboardProvider);
+    // Only the five fields this tab shows. Watching the whole dashboard
+    // state rebuilt the tab on every tick, latency ping and news frame.
+    final (tradeUpdates, gridCycles, equityHistory, regimeHistory, positions) = ref.watch(
+      dashboardProvider.select(
+        (s) => (s.recentTradeUpdates, s.recentGridCycles, s.equityHistory, s.regimeHistory, s.basketStatus?.positions),
+      ),
+    );
     final showLatency = ref.watch(featureFlagsProvider.select((f) => f.showNetworkLatency));
     final showStructureMap = ref.watch(featureFlagsProvider.select((f) => f.showStructureMap));
     final showAlerts = ref.watch(featureFlagsProvider.select((f) => f.showAlerts));
     final showNews = ref.watch(featureFlagsProvider.select((f) => f.showNews));
     final structure = ref.watch(mtfStructureProvider);
-    final stats = SessionTradeStats.from(state.recentTradeUpdates);
+    final stats = SessionTradeStats.from(tradeUpdates);
     final symbols = ref.watch(watchlistProvider);
     final alertRules = ref.watch(alertRulesProvider);
     final newsFeed = ref.watch(newsFeedProvider);
@@ -131,16 +136,21 @@ class _ActivityTabState extends ConsumerState<ActivityTab> {
             children: [
               _StatsGrid(stats: stats, showLatency: showLatency),
               const SizedBox(height: 12),
-              _PerformanceSection(state: state),
+              _PerformanceSection(
+                equityHistory: equityHistory,
+                gridCycles: gridCycles,
+                positions: positions ?? const [],
+                regimeHistory: regimeHistory,
+              ),
             ],
           ),
           CollapsibleSectionCard(
             accent: context.tokens.positive,
             icon: Icons.receipt_long_outlined,
             title: 'Execution Log',
-            subtitle: _executionLogSubtitle(state),
+            subtitle: _executionLogSubtitle(tradeUpdates.length + gridCycles.length),
             children: [
-              RecentActivityPanel(updates: state.recentTradeUpdates, gridCycles: state.recentGridCycles),
+              RecentActivityPanel(updates: tradeUpdates, gridCycles: gridCycles),
             ],
           ),
         ],
@@ -178,8 +188,7 @@ String _performanceSubtitle(SessionTradeStats stats) {
   return '$sign${stats.realizedPnl.toStringAsFixed(2)} realized · $winRate win rate';
 }
 
-String _executionLogSubtitle(DashboardState state) {
-  final count = state.recentTradeUpdates.length + state.recentGridCycles.length;
+String _executionLogSubtitle(int count) {
   return count == 0 ? 'No trade activity yet' : '$count events';
 }
 
@@ -223,22 +232,30 @@ class _StatsGrid extends StatelessWidget {
 /// [_StatsGrid]'s numbers, in the same card language `dashboard_tab.dart`'s
 /// Equity Hero / Risk Rings / Exposure cards already established.
 class _PerformanceSection extends StatelessWidget {
-  const _PerformanceSection({required this.state});
+  const _PerformanceSection({
+    required this.equityHistory,
+    required this.gridCycles,
+    required this.positions,
+    required this.regimeHistory,
+  });
 
-  final DashboardState state;
+  final EquityHistory equityHistory;
+  final List<GridCycle> gridCycles;
+  final List<BasketPosition> positions;
+  final RegimeHistory regimeHistory;
 
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _EquityCurveCard(history: state.equityHistory),
+        _EquityCurveCard(history: equityHistory),
         const SizedBox(height: 12),
-        _GridCycleRingCard(cycles: state.recentGridCycles),
+        _GridCycleRingCard(cycles: gridCycles),
         const SizedBox(height: 12),
-        _SymbolPerformanceCard(positions: state.basketStatus?.positions ?? const []),
+        _SymbolPerformanceCard(positions: positions),
         const SizedBox(height: 12),
-        _RegimeTimelineCard(history: state.regimeHistory),
+        _RegimeTimelineCard(history: regimeHistory),
       ],
     );
   }
@@ -267,7 +284,7 @@ class _PerformanceCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: context.text.labelSmall),
+          Text(label, style: context.sectionLabel),
           AppSpacing.gapMd,
           child,
         ],
@@ -291,7 +308,7 @@ class _EquityCurveCard extends StatelessWidget {
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                GradientLineChart(values: history.values, color: tokens.pnl(history.change ?? 0), height: 96),
+                GradientLineChart(drawInKey: 'analytics-equity', values: history.values, color: tokens.pnl(history.change ?? 0), height: 96),
                 const SizedBox(height: 4),
                 Text('This session only — not stored between launches.', style: context.text.labelSmall),
               ],

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'app_ornament.dart';
 import 'app_shape.dart';
 import 'app_tokens.dart';
 
@@ -27,4 +28,18 @@ extension AppThemeContext on BuildContext {
 
   /// Shorthand for the text theme, which token-styled widgets read constantly.
   TextTheme get text => Theme.of(this).textTheme;
+
+  /// The active design's ornaments, falling back to [AppOrnament.none] (all
+  /// off) for a bare test harness -- same reasoning as [tokens].
+  AppOrnament get ornament => Theme.of(this).extension<AppOrnament>() ?? AppOrnament.none;
+
+  /// A card's section label ("EQUITY", "EXPOSURE BY SYMBOL"): the design's
+  /// engraved style when it has one, else the plain `labelSmall` every
+  /// design used before.
+  TextStyle? get sectionLabel => ornament.engraved ?? text.labelSmall;
+
+  /// True when the system asks for reduced motion (Android: "Remove
+  /// animations"). Every ornament animation checks this and lands on its
+  /// final frame instead.
+  bool get reduceMotion => MediaQuery.maybeDisableAnimationsOf(this) ?? false;
 }
