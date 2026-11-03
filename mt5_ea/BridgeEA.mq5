@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.34"
+#property version   "4.35"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -2550,11 +2550,13 @@ void CheckBridgeWatchdog()
    if(InpWatchdogAutoCancelPending)
    {
       int n = CancelAllPendingOrders();
-      LogWarn(StringFormat("BridgeEA: Watchdog - %s, cancelling %d pending order(s)", tierMsg, n));
+      // LogError, not LogWarn: this deletes live orders, and at the errors-only
+      // default a warning would leave the trader no trace of why they vanished.
+      LogError(StringFormat("BridgeEA: Watchdog - %s, cancelling %d pending order(s)", tierMsg, n));
    }
    else
    {
-      LogWarn(StringFormat("BridgeEA: Watchdog - %s (auto-cancel disabled)", tierMsg));
+      LogError(StringFormat("BridgeEA: Watchdog - %s (auto-cancel disabled)", tierMsg));
    }
 }
 
