@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.38"
+#property version   "4.39"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -220,7 +220,7 @@ input group "=== Disconnect Watchdog ==="
 input bool   InpWatchdogEnabled            = true;  // watch for a silent (non-erroring) bridge link
 input int    InpWatchdogDisconnectSec      = 15;    // seconds of total silence tolerated while the socket reports CONNECTED (the silently-hung-bridge case) -- see InpWatchdogReconnectGraceSec for the separate, longer allowance while the socket is disconnected and TryReconnect() is retrying
 input int    InpWatchdogReconnectGraceSec  = 120;   // seconds of total silence tolerated while the socket is disconnected and actively reconnecting -- covers a routine bridge restart/redeploy (git pull/npm run build/Scheduled Task bounce) without cancelling pending grid orders
-input bool   InpWatchdogAutoCancelPending  = true;  // auto-cancel this EA's pending orders (e.g. unfilled grid legs) when either tier above trips
+input bool   InpWatchdogAutoCancelPending  = false; // defaulted OFF 2026-11-03: the trader wants pending orders to ONLY ever be cancelled manually or by hitting TP, never by an automated watchdog trip. Leaving this true repeatedly cancelled healthy grid legs whenever HEARTBEAT_INTERVAL_MS on the bridge drifted above InpWatchdogDisconnectSec (observed: 20000ms heartbeat vs 15s fuse = cancels on a perfectly healthy link). The watchdog still LOGS every trip either way -- only the auto-cancel action is disabled. Flip back to true only if you explicitly want the EA to self-protect pendings on a dead link again.
 
 input group "=== Risk & Position Sizing ==="
 // EXECUTE_ORDER.volume is ALWAYS a literal lot size -- there is no
