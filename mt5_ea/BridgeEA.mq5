@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.37"
+#property version   "4.38"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -630,6 +630,7 @@ long   g_connectedAccountLogin = 0;
 //--- disconnect watchdog state (see CheckBridgeWatchdog) --------------------
 uint   g_lastBridgeRxTick = 0;     // GetTickCount() of the last inbound bridge message of ANY kind (incl. PING)
 bool   g_watchdogTripped  = false; // latched per outage so a sustained silence doesn't re-cancel every OnTimer tick
+uint   g_lastWatchdogCheckTick = 0; // GetTickCount() of the previous CheckBridgeWatchdog call -- a long gap means the EA itself was blocked, not the bridge
 bool   g_socketConnected       = false; // mirrors SocketIsConnected(g_socket); set once per OnTimer inside PollSocket so CheckBridgeWatchdog never needs a second socket syscall
 uint   g_disconnectedSinceTick = 0;     // GetTickCount() when the socket was first observed disconnected this outage; 0 while connected
 
@@ -2557,6 +2558,26 @@ void CheckBridgeWatchdog()
       return;
 
    uint now      = GetTickCount();
+
+   // Self-stall guard. This runs once per OnTimer pass (every InpSocketPollMs),
+   // and g_lastBridgeRxTick is stamped at the START of each inbound message.
+   // If the EA itself was blocked for a long time (a heavy command handler, a
+   // grid deploy, state persistence, an analyzer), the bridge's PINGs were
+   // queued unread and the stamp is stale through no fault of the link --
+   // which used to trip this watchdog and cancel a healthy grid ("no bridge
+   // heartbeat ... while the socket reports connected" right after a deploy).
+   // A gap this large between two checks means WE stalled: rebase the clock
+   // and give the link a fresh InpWatchdogDisconnectSec to prove it is dead.
+   // A genuinely dead bridge is still caught, one fuse later.
+   uint sinceLastCheck = (g_lastWatchdogCheckTick == 0) ? 0 : now - g_lastWatchdogCheckTick;
+   g_lastWatchdogCheckTick = now;
+   if(sinceLastCheck > 3000)
+   {
+      g_lastBridgeRxTick = now;
+      LogError(StringFormat("BridgeEA: Watchdog - EA was blocked for %u ms; bridge silence clock restarted (no orders cancelled)", sinceLastCheck));
+      return;
+   }
+
    uint silentMs = now - g_lastBridgeRxTick;
 
    bool reconnecting = (!g_socketConnected && g_disconnectedSinceTick != 0);
