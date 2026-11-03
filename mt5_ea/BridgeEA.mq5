@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.35"
+#property version   "4.37"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -466,6 +466,23 @@ input int    InpBasketStatusIntervalSec = 1;          // wall-clock cadence for 
 input group "=== Account Info Broadcast ==="
 input int    InpAccountInfoIntervalSec = 1;           // wall-clock cadence for a fresh ACCOUNT_INFO resend -- unlike BASKET_STATUS this fires even with zero open positions, so Balance/Equity/Margin/Spread in the app keep streaming instead of freezing at whatever they were on connect
 
+input group "=== Chart Object Housekeeping ==="
+// MT5's own trade-history visualization (not this EA's doing -- see
+// ControlPanel.mqh, which only ever draws its own few buttons/labels and
+// cleans them up on deinit) auto-draws an arrow + dotted line for every
+// position/order/deal a chart has ever shown. On a high-frequency grid
+// account that accumulates without bound -- one live account was observed
+// at ~224,000 objects, which alone made "loading of N objects" take over a
+// second on every terminal start/reconnect and was implicated in repeated
+// EA unload/reload cycles and eventual MT5 process exits (2026-11-02
+// incident: account 255125494's XAUUSDm chart). ObjectsTotal(0,-1,-1) counts
+// every chart object (ControlPanel's own few included, but those are
+// negligible); clearing OBJ_ARROW/OBJ_TREND (trade history's actual types)
+// above the threshold is a terminal housekeeping action, not a trading one.
+input bool   InpChartObjectCleanupEnabled    = true;   // periodically clear MT5's own trade-history chart objects once they pile up
+input int    InpChartObjectCleanupThreshold  = 5000;   // ObjectsTotal(0,-1,-1) above this triggers a sweep
+input int    InpChartObjectCleanupIntervalSec = 300;    // how often to check the count (cheap: one ObjectsTotal call)
+
 enum ENUM_TESTER_SIDE
 {
    TESTER_SIDE_ALTERNATE,  // alternate BUY/SELL on each synthesized order
@@ -598,6 +615,7 @@ uint   g_lastConnectAttemptTick = 0;
 uint   g_lastChandelierCheckTick = 0;
 uint   g_lastBasketStatusTick = 0;
 uint   g_lastAccountInfoTick = 0;
+uint   g_lastChartObjectCleanupTick = 0; // GetTickCount() of the last chart-object-count check (see ChartObjectCleanupUpdate)
 bool   g_basketWasEmpty = false; // latched so SendBasketStatus sends exactly one empty frame per empty-to-empty run, not zero (see its own comment)
 // ACCOUNT_LOGIN this EA's current socket registered under at the bridge (see
 // SendInit). Terminal Options lets a trader leave EAs running across a
@@ -1684,6 +1702,11 @@ void OnTimer()
       g_lastAccountInfoTick = now;
       SendAccountInfo();
    }
+
+   // Chart Object Housekeeping -- self-throttled to InpChartObjectCleanupIntervalSec
+   // inside the function itself, so this call is cheap even at the fast
+   // OnTimer cadence (see the "=== Chart Object Housekeeping ===" input group).
+   ChartObjectCleanupUpdate();
 }
 
 //+------------------------------------------------------------------+
@@ -2565,6 +2588,120 @@ void CheckBridgeWatchdog()
 bool BridgeLinkUp()
 {
    return (g_socket != INVALID_HANDLE && SocketIsConnected(g_socket));
+}
+
+//+------------------------------------------------------------------+
+//| Chart Object Housekeeping -- see "=== Chart Object Housekeeping  |
+//| ===" input group doc comment for why this exists (the 2026-11-02 |
+//| 255125494/XAUUSDm incident: MT5's own trade-history arrows/lines |
+//| piled up past 224,000 objects with nothing ever clearing them,   |
+//| slowing terminal start/reconnect enough to trip heartbeat misses |
+//| and eventually crash the whole terminal process).                |
+//|                                                                    |
+//| Disables CHART_SHOW_TRADE_HISTORY so MT5 stops drawing any MORE   |
+//| of these, then sweeps away whatever already piled up. The real   |
+//| object types are OBJ_ARROW_BUY and OBJ_ARROW_SELL for the         |
+//| entry/exit markers and OBJ_TREND for the dotted open-to-close     |
+//| line -- NOT plain OBJ_ARROW, a different (manually-drawn) type.   |
+//| ControlPanel.mqh only ever draws OBJ_BUTTON/OBJ_LABEL and is      |
+//| untouched either way.                                             |
+//|                                                                    |
+//| CRITICAL: walks EVERY open chart window via ChartFirst/ChartNext, |
+//| not just chart 0 (this EA's own attached chart). The 2026-11-02   |
+//| incident's actual 224k objects turned out to be split across      |
+//| THREE OTHER open chart windows (93MB+ .chr profile files each) --|
+//| chart 0 alone was clean, so a chart-0-only sweep silently did     |
+//| nothing while "loading of 224581 objects" kept appearing in the   |
+//| terminal log on every restart. Terminal-wide object bloat needs a |
+//| terminal-wide sweep.                                              |
+//+------------------------------------------------------------------+
+void ChartObjectCleanupUpdate()
+{
+   if(!InpChartObjectCleanupEnabled || IsTesterMode())
+      return;
+
+   uint now = GetTickCount();
+   if(now - g_lastChartObjectCleanupTick < (uint)InpChartObjectCleanupIntervalSec * 1000)
+      return;
+   g_lastChartObjectCleanupTick = now;
+
+   int totalRemoved = 0;
+   int chartsSwept = 0;
+   long chartId = ChartFirst();
+   while(chartId >= 0)
+   {
+      // One-time-per-chart, cheap: stop MT5 from drawing any more of these.
+      // Idempotent (ChartSetInteger on an already-false property is a
+      // no-op), so no per-chart flag needed to only-do-it-once.
+      ChartSetInteger(chartId, CHART_SHOW_TRADE_HISTORY, false);
+
+      int total = ObjectsTotal(chartId, -1, -1);
+      // Diagnostic histogram (2026-11-02 debugging): always printed once per
+      // chart over threshold, regardless of InpLogLevel, so the actual
+      // object type mix is visible without having to raise the log level
+      // and risk flooding it. Remove once the type filter above is
+      // confirmed correct against a real bloated chart.
+      if(total >= InpChartObjectCleanupThreshold)
+      {
+         int typeCounts[12];
+         ArrayInitialize(typeCounts, 0);
+         for(int i = 0; i < total; i++)
+         {
+            string name = ObjectName(chartId, i, -1, -1);
+            if(name == "")
+               continue;
+            long t = ObjectGetInteger(chartId, name, OBJPROP_TYPE);
+            if(t >= 0 && t < 12)
+               typeCounts[(int)t]++;
+         }
+         LogAlways(StringFormat(
+            "BridgeEA: Chart Object Housekeeping DEBUG - chart %I64d total=%d types[ARROW=%d ARROW_BUY=%d ARROW_SELL=%d TREND=%d TEXT=%d LABEL=%d BUTTON=%d VLINE=%d HLINE=%d RECTANGLE_LABEL(ctrlpanel? -see below)]",
+            chartId, total,
+            (ObjectsTotal(chartId, -1, OBJ_ARROW)),
+            (ObjectsTotal(chartId, -1, OBJ_ARROW_BUY)),
+            (ObjectsTotal(chartId, -1, OBJ_ARROW_SELL)),
+            (ObjectsTotal(chartId, -1, OBJ_TREND)),
+            (ObjectsTotal(chartId, -1, OBJ_TEXT)),
+            (ObjectsTotal(chartId, -1, OBJ_LABEL)),
+            (ObjectsTotal(chartId, -1, OBJ_BUTTON)),
+            (ObjectsTotal(chartId, -1, OBJ_VLINE)),
+            (ObjectsTotal(chartId, -1, OBJ_HLINE)),
+            (ObjectsTotal(chartId, -1, OBJ_RECTANGLE_LABEL))));
+      }
+
+      if(total >= InpChartObjectCleanupThreshold)
+      {
+         int removed = 0;
+         // Walk backwards: ObjectDelete shifts every later index down, which
+         // would skip an object if walking forward across a delete.
+         for(int i = ObjectsTotal(chartId, -1, -1) - 1; i >= 0; i--)
+         {
+            string name = ObjectName(chartId, i, -1, -1);
+            if(name == "")
+               continue;
+            long type = ObjectGetInteger(chartId, name, OBJPROP_TYPE);
+            if(type == OBJ_ARROW_BUY || type == OBJ_ARROW_SELL || type == OBJ_TREND)
+            {
+               if(ObjectDelete(chartId, name))
+                  removed++;
+            }
+         }
+         if(removed > 0)
+         {
+            ChartRedraw(chartId);
+            LogAlways(StringFormat("BridgeEA: Chart Object Housekeeping - chart %I64d: cleared %d trade-history object(s), %d -> %d (threshold %d)",
+                        chartId, removed, total, ObjectsTotal(chartId, -1, -1), InpChartObjectCleanupThreshold));
+         }
+         totalRemoved += removed;
+      }
+      chartsSwept++;
+      chartId = ChartNext(chartId);
+   }
+   // Visible even on a no-op pass -- confirms the sweep itself is running
+   // (distinct from "ran but found nothing to clear").
+   if(totalRemoved == 0)
+      LogAlways(StringFormat("BridgeEA: Chart Object Housekeeping - swept %d chart(s), nothing over threshold %d",
+                  chartsSwept, InpChartObjectCleanupThreshold));
 }
 
 bool SendLine(const string json)
