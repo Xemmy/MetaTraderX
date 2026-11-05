@@ -187,7 +187,7 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('manual-risk-percent-field')), '150');
     await tester.tap(find.text('Set'));
     await settle(tester);
-    expect(find.textContaining('Must be between 0.01 and 100.00'), findsOneWidget);
+    expect(find.textContaining('Enter a percent above 0, up to 100'), findsOneWidget);
 
     await tester.enterText(find.byKey(const ValueKey('manual-risk-percent-field')), '2');
     await tester.tap(find.text('Set'));

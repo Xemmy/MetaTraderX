@@ -99,15 +99,14 @@ describe("SET_EA_CONFIG", () => {
 
   it("bounds maxConcurrent to whole positive slots", () => {
     expect(ok({ maxConcurrent: 1 })).toBe(true);
-    expect(ok({ maxConcurrent: 1000 })).toBe(true);
+    expect(ok({ maxConcurrent: 5000 })).toBe(true); // no upper limit
     expect(ok({ maxConcurrent: 0 })).toBe(false);
-    expect(ok({ maxConcurrent: 1001 })).toBe(false);
     expect(ok({ maxConcurrent: 1.5 })).toBe(false);
   });
 
   it("bounds maxHedgesCeiling", () => {
     expect(ok({ maxHedgesCeiling: 50 })).toBe(true);
-    expect(ok({ maxHedgesCeiling: 51 })).toBe(false);
+    expect(ok({ maxHedgesCeiling: 500 })).toBe(true); // no upper limit
     expect(ok({ maxHedgesCeiling: 0 })).toBe(false);
   });
 
@@ -134,12 +133,11 @@ describe("SET_EA_CONFIG", () => {
     expect(ok({ maxLossMoney: 25 }, { grid: { levels: 5 } })).toBe(false);
   });
 
-  it("bounds defaultHarvestGiveBackPct to (0, 100]", () => {
+  it("bounds defaultHarvestGiveBackPct to [0, 100]", () => {
     expect(ok({ defaultHarvestGiveBackPct: 35 })).toBe(true);
     expect(ok({ defaultHarvestGiveBackPct: 100 })).toBe(true);
-    // 0 disables the ratchet, expressed by omitting the field (see
-    // defaultHarvest), so 0 itself is not a valid explicit value.
-    expect(ok({ defaultHarvestGiveBackPct: 0 })).toBe(false);
+    // 0 disables the ratchet and matches the EA's own minimum.
+    expect(ok({ defaultHarvestGiveBackPct: 0 })).toBe(true);
     expect(ok({ defaultHarvestGiveBackPct: 101 })).toBe(false);
     expect(ok({ defaultHarvestGiveBackPct: -1 })).toBe(false);
   });
@@ -151,15 +149,12 @@ describe("SET_EA_CONFIG", () => {
     expect(ok({ defaultDeleverage: 1 })).toBe(false);
   });
 
-  it("bounds defaultDeleverageReinvestPct to [0, 95] -- matching RESCUE_HEDGE's own deleverageReinvestPct cap", () => {
-    // Never 100: the same reasoning ProfitCycle.mqh caps its reinvestment
-    // ratio at 0.95 for -- a cycle that spends everything it earns never
-    // banks anything.
+  it("bounds defaultDeleverageReinvestPct to [0, 100] percent", () => {
     expect(ok({ defaultDeleverageReinvestPct: 0 })).toBe(true);
     expect(ok({ defaultDeleverageReinvestPct: 80 })).toBe(true);
     expect(ok({ defaultDeleverageReinvestPct: 95 })).toBe(true);
-    expect(ok({ defaultDeleverageReinvestPct: 96 })).toBe(false);
-    expect(ok({ defaultDeleverageReinvestPct: 100 })).toBe(false);
+    expect(ok({ defaultDeleverageReinvestPct: 100 })).toBe(true);
+    expect(ok({ defaultDeleverageReinvestPct: 101 })).toBe(false);
     expect(ok({ defaultDeleverageReinvestPct: -1 })).toBe(false);
   });
 
@@ -273,22 +268,22 @@ describe("SET_EA_CONFIG gridBreakeven", () => {
     expect(gridBreakevenOk({ enabled: 1 })).toBe(false);
   });
 
-  it("bounds triggerPoints to [0, 1000000], matching the EA's kGridBEMinTrigger/kGridBEMaxTriggerPoints", () => {
+  it("bounds triggerPoints to >= 0 with no upper limit", () => {
     // 0 is explicitly allowed and means "this trigger is off" -- it is not a
     // degenerate value to reject.
     expect(gridBreakevenOk({ triggerPoints: 0 })).toBe(true);
     expect(gridBreakevenOk({ triggerPoints: 200 })).toBe(true);
     expect(gridBreakevenOk({ triggerPoints: 1000000 })).toBe(true);
     expect(gridBreakevenOk({ triggerPoints: -1 })).toBe(false);
-    expect(gridBreakevenOk({ triggerPoints: 1000001 })).toBe(false);
+    expect(gridBreakevenOk({ triggerPoints: 5000000 })).toBe(true);
   });
 
-  it("bounds triggerMoney to [0, 1000000], matching kGridBEMinTrigger/kGridBEMaxTriggerMoney", () => {
+  it("bounds triggerMoney to >= 0 with no upper limit", () => {
     expect(gridBreakevenOk({ triggerMoney: 0 })).toBe(true);
     expect(gridBreakevenOk({ triggerMoney: 15.5 })).toBe(true);
     expect(gridBreakevenOk({ triggerMoney: 1000000 })).toBe(true);
     expect(gridBreakevenOk({ triggerMoney: -0.01 })).toBe(false);
-    expect(gridBreakevenOk({ triggerMoney: 1000001 })).toBe(false);
+    expect(gridBreakevenOk({ triggerMoney: 5000000 })).toBe(true);
   });
 
   it("allows enabled with both triggers at 0 -- the EA reports it as arming nothing rather than the schema refusing it", () => {
@@ -356,7 +351,7 @@ describe("SET_EA_CONFIG globalBreakeven", () => {
     // permanently, including while the basket is down.
     expect(globalBreakevenOk({ thresholdMoney: 0 })).toBe(false);
     expect(globalBreakevenOk({ thresholdMoney: -1 })).toBe(false);
-    expect(globalBreakevenOk({ thresholdMoney: 1000001 })).toBe(false);
+    expect(globalBreakevenOk({ thresholdMoney: 5000000 })).toBe(true); // no upper limit
   });
 
   it("rejects an empty object and unknown properties", () => {
@@ -388,11 +383,11 @@ describe("SET_EA_CONFIG manualRiskGuard", () => {
     expect(manualRiskGuardOk({ enabled: false, riskPercent: 2.5 })).toBe(true);
   });
 
-  it("bounds riskPercent to [0.01, 100]", () => {
+  it("bounds riskPercent to (0, 100]", () => {
     expect(manualRiskGuardOk({ riskPercent: 0.01 })).toBe(true);
     expect(manualRiskGuardOk({ riskPercent: 25 })).toBe(true);
     expect(manualRiskGuardOk({ riskPercent: 100 })).toBe(true);
-    expect(manualRiskGuardOk({ riskPercent: 0.009 })).toBe(false);
+    expect(manualRiskGuardOk({ riskPercent: 0.005 })).toBe(true);
     expect(manualRiskGuardOk({ riskPercent: 0 })).toBe(false);
     expect(manualRiskGuardOk({ riskPercent: 100.01 })).toBe(false);
   });
@@ -446,20 +441,20 @@ describe("SET_EA_CONFIG manualTpGuard", () => {
     expect(manualTpGuardOk({ mode: "pips" })).toBe(false);
   });
 
-  it("bounds pips to [0.1, 10000] -- a usability ceiling, not a safety one", () => {
+  it("bounds pips to > 0 with no upper limit", () => {
     expect(manualTpGuardOk({ pips: 0.1 })).toBe(true);
     expect(manualTpGuardOk({ pips: 10000 })).toBe(true);
-    expect(manualTpGuardOk({ pips: 0.09 })).toBe(false);
+    expect(manualTpGuardOk({ pips: 0.05 })).toBe(true);
     expect(manualTpGuardOk({ pips: 0 })).toBe(false);
-    expect(manualTpGuardOk({ pips: 10000.1 })).toBe(false);
+    expect(manualTpGuardOk({ pips: 50000 })).toBe(true);
   });
 
-  it("bounds money to [0.01, 1000000]", () => {
+  it("bounds money to > 0 with no upper limit", () => {
     expect(manualTpGuardOk({ money: 0.01 })).toBe(true);
     expect(manualTpGuardOk({ money: 1000000 })).toBe(true);
     expect(manualTpGuardOk({ money: 0 })).toBe(false);
     expect(manualTpGuardOk({ money: -5 })).toBe(false);
-    expect(manualTpGuardOk({ money: 1000000.01 })).toBe(false);
+    expect(manualTpGuardOk({ money: 5000000 })).toBe(true);
   });
 
   it("rejects an empty object and unknown properties", () => {
@@ -528,21 +523,21 @@ describe("SET_EA_CONFIG globalBreakevenTrail", () => {
     ).toBe(true);
   });
 
-  it("bounds stepPips to (0, 1000], the same as SET_GLOBAL_BREAKEVEN_TRAIL", () => {
+  it("bounds stepPips to > 0 with no upper limit, the same as SET_GLOBAL_BREAKEVEN_TRAIL", () => {
     expect(globalBreakevenTrailOk({ stepPips: 0.1 })).toBe(true);
     expect(globalBreakevenTrailOk({ stepPips: 1000 })).toBe(true);
     // A step of 0 would collapse the throttle to "every sweep, any
     // improvement" -- the hyperactive churn the step exists to prevent.
     expect(globalBreakevenTrailOk({ stepPips: 0 })).toBe(false);
     expect(globalBreakevenTrailOk({ stepPips: -1 })).toBe(false);
-    expect(globalBreakevenTrailOk({ stepPips: 1000.01 })).toBe(false);
+    expect(globalBreakevenTrailOk({ stepPips: 5000 })).toBe(true);
   });
 
-  it("bounds distancePips to [0, 10000] -- 0 is the original tight trail, 10000 a usability ceiling", () => {
+  it("bounds distancePips to >= 0 -- 0 is the original tight trail, no upper limit", () => {
     expect(globalBreakevenTrailOk({ distancePips: 0 })).toBe(true);
     expect(globalBreakevenTrailOk({ distancePips: 10000 })).toBe(true);
     expect(globalBreakevenTrailOk({ distancePips: -0.1 })).toBe(false);
-    expect(globalBreakevenTrailOk({ distancePips: 10000.1 })).toBe(false);
+    expect(globalBreakevenTrailOk({ distancePips: 50000 })).toBe(true);
   });
 
   it("accepts only the two coverage rules the EA implements", () => {
@@ -591,8 +586,8 @@ describe("SET_EA_CONFIG reversalGuard", () => {
     expect(reversalGuardOk({})).toBe(false);
     expect(reversalGuardOk({ peakMoney: 10 })).toBe(false);
     expect(reversalGuardOk({ armMoney: 0 })).toBe(false);
-    expect(reversalGuardOk({ givebackPercent: 2 })).toBe(false);
-    expect(reversalGuardOk({ givebackPercent: 100 })).toBe(false);
+    expect(reversalGuardOk({ givebackPercent: 0 })).toBe(false);
+    expect(reversalGuardOk({ givebackPercent: 101 })).toBe(false);
     expect(reversalGuardOk({ lockMoney: -1 })).toBe(false);
     expect(reversalGuardOk({ minBodyPoints: -5 })).toBe(false);
   });

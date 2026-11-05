@@ -56,7 +56,7 @@
 // than the group can lose even at a zero price is reported as ERROR with no
 // stop written. 100% is the ceiling -- one pair losing the whole balance.
 // The app puts an extra confirmation in front of anything above 25%.
-const double kManualRiskMinPercent = 0.01;
+const double kManualRiskMinPercent = 0.0001;
 const double kManualRiskMaxPercent = 100.0;
 
 // Sweep cadence: at most once a second while something changed (a deal, a

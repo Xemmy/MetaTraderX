@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../../core/utils/distance_preview.dart';
+import 'distance_preview_line.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,6 +12,7 @@ import '../../../core/models/set_ea_config.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/ea_config_clamps.dart';
+import '../../../core/utils/value_range_text.dart';
 import '../../../widgets/status_pill.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
@@ -198,14 +201,11 @@ class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
   bool _anyOverridden(EaConfigPayload config) =>
       kEaTuningFields.any((f) => config.isSettable(f.key) && config.isOverridden(f.key));
 
-  /// The bound to validate against: the EA's own if it sent one, otherwise
-  /// the mirrored fallback. Preferring the EA's means a newer EA with
-  /// different limits is respected without an app update.
-  ({double min, double max}) _boundsFor(EaTuningField field, EaConfigPayload config) {
-    final fromEa = config.bounds[field.key];
-    if (fromEa != null) return (min: fromEa.min, max: fromEa.max);
-    return (min: field.min, max: field.max);
-  }
+  /// Sanity bounds only: no field has a fixed upper limit any more (see
+  /// [kNoUpperLimit]), so the EA-reported bounds are deliberately not used to
+  /// narrow what the trader may type.
+  ({double min, double max}) _boundsFor(EaTuningField field, EaConfigPayload config) =>
+      (min: field.min, max: field.max);
 
   Future<void> _editField(EaTuningField field, EaConfigPayload config) async {
     final bounds = _boundsFor(field, config);
@@ -233,11 +233,14 @@ class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
                     labelText: 'Value',
-                    helperText: 'Allowed: ${formatEaTuningValue(field.key, bounds.min)}'
-                        ' – ${formatEaTuningValue(field.key, bounds.max)}',
+                    helperText: bounds.max.isFinite
+                        ? 'Up to ${formatEaTuningValue(field.key, bounds.max)}'
+                        : null,
                     errorText: error,
                   ),
                 ),
+                if (field.key == 'rehedgeUsd' || field.key == 'defaultHedgeSlDistance')
+                  DistancePreviewLine(controller: controller, unit: PreviewUnit.price),
                 const SizedBox(height: 10),
                 _ScopeChip(scope: field.scope, activeRescues: config.activeRescues),
               ],
@@ -255,9 +258,10 @@ class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
                     return;
                   }
                   if (parsed < bounds.min || parsed > bounds.max) {
-                    setDialogState(() => error =
-                        'Must be between ${formatEaTuningValue(field.key, bounds.min)} and '
-                        '${formatEaTuningValue(field.key, bounds.max)}');
+                    setDialogState(() => error = bounds.max.isFinite
+                        ? 'Enter ${formatEaTuningValue(field.key, bounds.min)} to '
+                            '${formatEaTuningValue(field.key, bounds.max)}'
+                        : 'Enter ${formatEaTuningValue(field.key, bounds.min)} or more');
                     return;
                   }
                   Navigator.of(dialogContext).pop(field.isInteger ? parsed.roundToDouble() : parsed);
@@ -347,7 +351,7 @@ class _EaTuningSectionState extends ConsumerState<EaTuningSection> {
                     child: Text.rich(
                       TextSpan(children: [
                         TextSpan(
-                          text: 'Deleverage new rescues by default\n',
+                          text: 'Use hedge profit to shrink the losing trade\n',
                           style: theme.textTheme.bodySmall,
                         ),
                         TextSpan(text: config.effective.defaultDeleverage ? 'ON' : 'OFF'),
@@ -455,7 +459,7 @@ class _Preamble extends StatelessWidget {
         ),
         const SizedBox(width: 6),
         const FeatureInfoIcon(
-          title: 'EA Tuning',
+          title: 'Hedge rescue settings',
           explanation:
               'These are the Rescue Hedge settings inside the EA itself, not app preferences. '
               'Before this existed, changing one meant opening MetaEditor, editing an input, '
@@ -597,8 +601,14 @@ class _TuningSwitchRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Deleverage new rescues by default', style: theme.textTheme.bodyLarge),
+                Text('Use hedge profit to shrink the losing trade', style: theme.textTheme.bodyLarge),
                 const SizedBox(height: 2),
+                Text(
+                  'When a hedge locks in profit, part of it closes a slice of your losing trade '
+                  'so the loss gets smaller. Off = the profit is just kept.',
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+                ),
+                const SizedBox(height: 4),
                 Row(
                   children: [
                     _ScopeChip(
@@ -979,13 +989,13 @@ class _KillSwitchTuningSectionState extends ConsumerState<KillSwitchTuningSectio
         String? error;
         return StatefulBuilder(
           builder: (builderContext, setDialogState) => AlertDialog(
-            title: const Text('Max Account Drawdown %'),
+            title: const Text('Close everything if equity falls from its peak by (%)'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'How far equity may fall below its session peak before the kill-switch trips.',
+                  'The kill switch trips when your equity drops this many percent below its highest value this session. Example: 20 means a 20% fall from the peak.',
                   style: Theme.of(builderContext).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 12),
@@ -1124,7 +1134,7 @@ class _KillSwitchPercentRow extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                'Max Account Drawdown %',
+                'Close everything if equity falls from its peak by (%)',
                 style: theme.textTheme.bodyLarge?.copyWith(color: theme.colorScheme.outline),
               ),
             ),
@@ -1149,7 +1159,7 @@ class _KillSwitchPercentRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Max Account Drawdown %', style: theme.textTheme.bodyLarge),
+                  Text('Close everything if equity falls from its peak by (%)', style: theme.textTheme.bodyLarge),
                   const SizedBox(height: 2),
                   Row(
                     children: [
@@ -1396,8 +1406,6 @@ class _GridBreakevenTuningSectionState extends ConsumerState<GridBreakevenTuning
     final enabledSettable = config.isGridBreakevenSettable('enabled');
     final pointsSettable = config.isGridBreakevenSettable('triggerPoints');
     final moneySettable = config.isGridBreakevenSettable('triggerMoney');
-    final pointsBound = config.gridBreakevenBounds['triggerPoints'];
-    final moneyBound = config.gridBreakevenBounds['triggerMoney'];
 
     final draftCount = (_draftEnabled != null ? 1 : 0) +
         (_draftTriggerPoints != null ? 1 : 0) +
@@ -1464,7 +1472,7 @@ class _GridBreakevenTuningSectionState extends ConsumerState<GridBreakevenTuning
           onChanged: (value, live) => setState(() => _draftEnabled = value == live ? null : value),
         ),
         _GridBreakevenTriggerRow(
-          label: 'Move after profit of',
+          label: 'Move stop to breakeven after profit of (points)',
           unitSuffix: ' pts',
           effective: effective.triggerPoints,
           seed: seed?.triggerPoints,
@@ -1472,19 +1480,20 @@ class _GridBreakevenTuningSectionState extends ConsumerState<GridBreakevenTuning
           draftValue: _draftTriggerPoints,
           enabled: fieldsEnabled && pointsSettable,
           onEdit: () => _editTrigger(
-            title: 'Profit in points',
-            helper: 'How far into profit a single grid leg must be, in points, before its stop moves '
-                'to that leg\'s breakeven. 0 turns this trigger off.',
+            title: 'Breakeven trigger (points)',
+            helper: 'How far into profit a single grid leg must be before its stop moves to breakeven. '
+                'Measured in POINTS (the smallest price step; 10 points = 1 pip on most 5-digit FX pairs). '
+                '0 turns this trigger off.',
             suffix: 'points',
-            min: pointsBound?.min ?? 0,
-            max: pointsBound?.max ?? 1000000,
+            min: 0,
+            max: kNoUpperLimit,
             liveValue: effective.triggerPoints,
             draft: _draftTriggerPoints,
             onResult: (v) => setState(() => _draftTriggerPoints = v),
           ),
         ),
         _GridBreakevenTriggerRow(
-          label: 'or profit of',
+          label: 'or after profit of (account currency)',
           unitPrefix: '\$',
           effective: effective.triggerMoney,
           seed: seed?.triggerMoney,
@@ -1492,12 +1501,12 @@ class _GridBreakevenTuningSectionState extends ConsumerState<GridBreakevenTuning
           draftValue: _draftTriggerMoney,
           enabled: fieldsEnabled && moneySettable,
           onEdit: () => _editTrigger(
-            title: 'Profit in account currency',
+            title: 'Breakeven trigger (account currency)',
             helper: 'How much a single grid leg must be up, counting P&L plus swap and commission, '
                 'before its stop moves to that leg\'s breakeven. 0 turns this trigger off.',
             suffix: null,
-            min: moneyBound?.min ?? 0,
-            max: moneyBound?.max ?? 1000000,
+            min: 0,
+            max: kNoUpperLimit,
             liveValue: effective.triggerMoney,
             draft: _draftTriggerMoney,
             onResult: (v) => setState(() => _draftTriggerMoney = v),
@@ -1590,10 +1599,11 @@ class _GridBreakevenTuningSectionState extends ConsumerState<GridBreakevenTuning
                   decoration: InputDecoration(
                     labelText: 'Value',
                     suffixText: suffix,
-                    helperText: 'Allowed: ${min.toStringAsFixed(0)} – ${max.toStringAsFixed(0)}',
+                    helperText: rangeHelperText(min, max, (v) => v.toStringAsFixed(0)),
                     errorText: error,
                   ),
                 ),
+                if (suffix == 'points') DistancePreviewLine(controller: controller, unit: PreviewUnit.points),
               ],
             ),
             actions: [
@@ -1609,8 +1619,7 @@ class _GridBreakevenTuningSectionState extends ConsumerState<GridBreakevenTuning
                     return;
                   }
                   if (parsed < min || parsed > max) {
-                    setDialogState(() => error =
-                        'Must be between ${min.toStringAsFixed(0)} and ${max.toStringAsFixed(0)}');
+                    setDialogState(() => error = rangeErrorText(min, max, (v) => v.toStringAsFixed(0)));
                     return;
                   }
                   Navigator.of(dialogContext).pop(parsed);
@@ -1931,7 +1940,6 @@ class _BasketScopeTuningSectionState extends ConsumerState<BasketScopeTuningSect
     final manualSettable = config.isBasketScopeSettable('includeManual');
     final foreignSettable = config.isBasketScopeSettable('includeForeign');
     final thresholdSettable = config.isGlobalBreakevenSettable('thresholdMoney');
-    final thresholdBound = config.globalBreakevenBounds['thresholdMoney'];
 
     // What the EA would be running if the staged edits landed, so the summary
     // line and the foreign switch's gating both react to the draft rather than
@@ -2048,8 +2056,8 @@ class _BasketScopeTuningSectionState extends ConsumerState<BasketScopeTuningSect
           onEdit: breakeven == null
               ? null
               : () => _editThreshold(
-                    min: thresholdBound?.min ?? 0.01,
-                    max: thresholdBound?.max ?? 1000000,
+                    min: 0.0001,
+                    max: kNoUpperLimit,
                     liveValue: breakeven.thresholdMoney,
                   ),
         ),
@@ -2193,7 +2201,7 @@ class _BasketScopeTuningSectionState extends ConsumerState<BasketScopeTuningSect
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
                     labelText: 'Value',
-                    helperText: 'Allowed: ${min.toStringAsFixed(2)} – ${max.toStringAsFixed(0)}',
+                    helperText: rangeHelperText(min, max, (v) => v.toStringAsFixed(2)),
                     errorText: error,
                   ),
                 ),
@@ -2212,8 +2220,7 @@ class _BasketScopeTuningSectionState extends ConsumerState<BasketScopeTuningSect
                     return;
                   }
                   if (parsed < min || parsed > max) {
-                    setDialogState(() => error =
-                        'Must be between ${min.toStringAsFixed(2)} and ${max.toStringAsFixed(0)}');
+                    setDialogState(() => error = rangeErrorText(min, max, (v) => v.toStringAsFixed(2)));
                     return;
                   }
                   Navigator.of(dialogContext).pop(parsed);
@@ -2406,7 +2413,7 @@ class _BasketScopeThresholdRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Global Breakeven arms at', style: theme.textTheme.bodyLarge),
+                  Text('Lock all winners once total basket profit reaches (account currency)', style: theme.textTheme.bodyLarge),
                   const SizedBox(height: 2),
                   Text(
                     effective == null

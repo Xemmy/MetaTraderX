@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.39"
+#property version   "4.40"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -678,8 +678,8 @@ double g_globalBEThresholdMoneySeed = 50.0;
 // rather than risking capital. A floor above zero is still needed -- a
 // threshold of 0 would arm the sweep permanently, including on a basket
 // sitting at a loss, which is not what "once profit crosses X" means.
-const double kGlobalBEMinThreshold = 0.01;
-const double kGlobalBEMaxThreshold = 1000000.0;
+const double kGlobalBEMinThreshold = 0.0001;
+const double kGlobalBEMaxThreshold = 1000000000000.0;
 
 // Trail Past Breakeven's settings (the Global Basket Breakeven Trail). Seeded
 // from the InpGlobalBETrail* inputs in OnInit (clamped), possibly overwritten
@@ -705,8 +705,8 @@ ENUM_BE_TRAIL_COVERAGE g_globalBETrailCoverageSeed = BE_TRAIL_ALL;
 // happens at all safely. A floor above zero avoids a step of 0 collapsing the
 // gate to "every sweep, any improvement", which is the exact hyperactive
 // behavior this feature exists to avoid.
-const double kGlobalBETrailMinStepPips = 0.1;
-const double kGlobalBETrailMaxStepPips = 1000.0;
+const double kGlobalBETrailMinStepPips = 0.0001;
+const double kGlobalBETrailMaxStepPips = 1000000000000.0;
 
 // The trail's distance behind price. 0 is a real setting -- the original
 // hug-the-price trail -- so the floor is 0, not a positive epsilon. The
@@ -716,7 +716,7 @@ const double kGlobalBETrailMaxStepPips = 1000.0;
 // moves a stop forward. Pip sizes differ enormously across symbols, hence the
 // wide range -- the same ceiling as the Manual TP Guard's pip distance.
 const double kGlobalBETrailMinDistancePips = 0.0;
-const double kGlobalBETrailMaxDistancePips = 10000.0;
+const double kGlobalBETrailMaxDistancePips = 1000000000000.0;
 
 double GlobalBETrailClampStep(double stepPips)
 {

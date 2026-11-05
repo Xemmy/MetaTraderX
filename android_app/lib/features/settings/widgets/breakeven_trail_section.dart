@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../../core/utils/distance_preview.dart';
+import 'distance_preview_line.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,7 +10,9 @@ import '../../../core/models/set_ea_config.dart';
 import '../../../core/models/set_global_breakeven_trail.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../core/utils/ea_config_clamps.dart';
 import '../../../core/utils/price_format.dart';
+import '../../../core/utils/value_range_text.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/breakeven_trail_copy.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
@@ -148,8 +152,6 @@ class _BreakevenTrailSectionState extends ConsumerState<BreakevenTrailSection> {
     final shownStep = draft.step ?? effective.stepPips;
     final shownDistance = draft.distance ?? effective.distancePips;
     final shownCoverage = draft.coverage ?? effective.coverage;
-    final stepBound = config.globalBreakevenTrailBounds['stepPips'];
-    final distanceBound = config.globalBreakevenTrailBounds['distancePips'];
     // The base lock's state only arrives on BASKET_STATUS, which the EA stops
     // sending while nothing is open and the bridge does not replay on
     // connect. Without one, say what the dependency is rather than claim a
@@ -210,20 +212,20 @@ class _BreakevenTrailSectionState extends ConsumerState<BreakevenTrailSection> {
         ListTile(
           key: const ValueKey('be-trail-step'),
           contentPadding: EdgeInsets.zero,
-          title: const Text('Step'),
+          title: const Text('Trail step (pips)'),
           subtitle: Text('Moves a stop again once it can gain ${trimPips(shownStep)} pips$stepStatus'),
           trailing: IconButton(
             tooltip: 'Edit step',
             icon: const Icon(Icons.edit_outlined),
             onPressed: fieldsEnabled && config.isGlobalBreakevenTrailSettable('stepPips')
                 ? () => _editPips(
-                    title: 'Step',
+                    title: 'Trail step (pips)',
                     helper:
                         'How far price has to run before the trail moves a stop again. Bigger steps mean '
                         'fewer, larger stop moves, which a broker or liquidity provider reads as calmer.',
                     fieldKey: 'be-trail-step-field',
-                    min: stepBound?.min ?? 0.1,
-                    max: stepBound?.max ?? 1000,
+                    min: 0.0001,
+                    max: kNoUpperLimit,
                     liveValue: effective.stepPips,
                     current: shownStep,
                     onResult: (value) => _draftStep = value,
@@ -234,14 +236,14 @@ class _BreakevenTrailSectionState extends ConsumerState<BreakevenTrailSection> {
         ListTile(
           key: const ValueKey('be-trail-distance'),
           contentPadding: EdgeInsets.zero,
-          title: const Text('Distance behind price'),
+          title: const Text('Distance behind price (pips)'),
           subtitle: Text('${describeTrailDistance(shownDistance)}$distanceStatus'),
           trailing: IconButton(
             tooltip: 'Edit distance',
             icon: const Icon(Icons.edit_outlined),
             onPressed: fieldsEnabled && config.isGlobalBreakevenTrailSettable('distancePips')
                 ? () => _editPips(
-                    title: 'Distance behind price',
+                    title: 'Distance behind price (pips)',
                     helper:
                         'Extra room between the price and the trailed stop, on top of spread, commission '
                         'and swap. 0 keeps the stop right behind price. A bigger distance rides out pullbacks '
@@ -249,8 +251,8 @@ class _BreakevenTrailSectionState extends ConsumerState<BreakevenTrailSection> {
                         'Pips as the EA counts them: 10 points on 3- and 5-digit prices (0.0001 on EURUSD), '
                         '1 point otherwise (0.01 on a 2-digit gold price).',
                     fieldKey: 'be-trail-distance-field',
-                    min: distanceBound?.min ?? 0,
-                    max: distanceBound?.max ?? 10000,
+                    min: 0,
+                    max: kNoUpperLimit,
                     liveValue: effective.distancePips,
                     current: shownDistance,
                     onResult: (value) => _draftDistance = value,
@@ -347,10 +349,11 @@ class _BreakevenTrailSectionState extends ConsumerState<BreakevenTrailSection> {
                   decoration: InputDecoration(
                     labelText: 'Value',
                     suffixText: 'pips',
-                    helperText: 'Allowed: ${trimPips(min)} – ${trimPips(max)}',
+                    helperText: rangeHelperText(min, max, trimPips),
                     errorText: error,
                   ),
                 ),
+                DistancePreviewLine(controller: controller, unit: PreviewUnit.pips),
               ],
             ),
             actions: [
@@ -363,7 +366,7 @@ class _BreakevenTrailSectionState extends ConsumerState<BreakevenTrailSection> {
                     return;
                   }
                   if (parsed < min || parsed > max) {
-                    setDialogState(() => error = 'Must be between ${trimPips(min)} and ${trimPips(max)}');
+                    setDialogState(() => error = rangeErrorText(min, max, trimPips));
                     return;
                   }
                   Navigator.of(dialogContext).pop(parsed);

@@ -12,7 +12,6 @@ import '../../../core/utils/ea_config_clamps.dart';
 import '../../../widgets/collapsible_section_card.dart';
 import '../../../widgets/exp/exp_tab_headers.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
-import '../../main/state/selected_tab_provider.dart';
 import '../../../core/theme/app_design.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/design_providers.dart';
@@ -77,10 +76,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       for (final e in groupedFlags(query: _query).entries)
         e.key: [for (final d in e.value) if (d.id != _rescueHedgeId) d],
     }..removeWhere((_, v) => v.isEmpty);
-    final links = _crossLinks.where((l) => l.matches(_query)).toList();
     final searching = _query.isNotEmpty;
     final nothingMatched = grouped.isEmpty &&
-        links.isEmpty &&
         !_eaTuningMatches(_query) &&
         !_appearanceMatches(_query) &&
         !_copyTradingMatches(_query) &&
@@ -188,21 +185,13 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                           icon: Icons.memory,
                           title: 'Risk & automation (EA)',
                           subtitle:
-                              'Limits and automatic behaviour that run inside the EA on MT5: Rescue Hedge, kill '
-                              'switch, breakeven, trail, SL/TP guards. Writes to the live EA.',
+                              'Safety limits and automatic stop-loss / take-profit behaviour that run inside the EA '
+                              'on MT5: kill switch, breakeven, trailing stop, SL/TP guards. Changes are sent to the live EA.',
                           // Starts collapsed even though it is the newest
                           // section: it is the only one that writes to a
                           // live EA, so it should be opened deliberately.
                           forceExpanded: searching,
                           children: [
-                            _FlagTile(
-                              key: const ValueKey('flag-$_rescueHedgeId'),
-                              descriptor: _rescueHedge,
-                              flags: flags,
-                              notifier: notifier,
-                            ),
-                            const EaTuningSection(),
-                            Divider(height: 24),
                             KillSwitchTuningSection(),
                             Divider(height: 24),
                             GridBreakevenTuningSection(),
@@ -220,6 +209,30 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                             ReversalGuardSection(),
                             Divider(height: 24),
                             VirtualSlTpSection(),
+                            Divider(height: 24),
+                            // Hedge rescue is a niche, advanced tool, so it
+                            // is tucked away. Opens by itself while searching.
+                            ExpansionTile(
+                              key: ValueKey('advanced-rescue-$searching'),
+                              initiallyExpanded: searching,
+                              maintainState: true,
+                              tilePadding: EdgeInsets.zero,
+                              childrenPadding: EdgeInsets.zero,
+                              title: const Text('Advanced: hedge rescue'),
+                              subtitle: const Text(
+                                'Opens an opposite trade to freeze a losing trade. Off by default; '
+                                'most traders never need it.',
+                              ),
+                              children: [
+                                _FlagTile(
+                                  key: const ValueKey('flag-$_rescueHedgeId'),
+                                  descriptor: _rescueHedge,
+                                  flags: flags,
+                                  notifier: notifier,
+                                ),
+                                const EaTuningSection(),
+                              ],
+                            ),
                           ],
                         ),
                       if (_connectionMatches(_query))
@@ -235,17 +248,6 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                             AppLockSection(),
                             Divider(height: 24),
                             BackupSection(),
-                          ],
-                        ),
-                      if (links.isNotEmpty)
-                        CollapsibleSectionCard(
-                          accent: AppColors.categoryBlueGrey,
-                          icon: Icons.open_in_new,
-                          title: 'Also configured elsewhere',
-                          subtitle: 'Settings that live next to the thing they affect',
-                          forceExpanded: searching,
-                          children: [
-                            for (final link in links) _CrossLinkTile(link: link),
                           ],
                         ),
                       if (!searching) ...[
@@ -288,7 +290,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   bool _eaTuningMatches(String query) {
     if (query.isEmpty) return true;
     final q = query.toLowerCase();
-    if ('ea tuning rescue hedge kill switch drawdown grid breakeven stop loss trigger points '
+    if ('ea tuning advanced rescue hedge deleverage shrink loss bank profit kill switch drawdown grid breakeven stop loss trigger points '
             'basket scope manual hand-opened foreign global breakeven threshold '
             'manual risk guard sl automatic stop loss risk percent balance '
             'trail past breakeven trailing step distance pips coverage half all legs '
@@ -304,79 +306,17 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   Color _sectionAccent(BuildContext context, SettingsSection section) => switch (section) {
         SettingsSection.appearance => context.tokens.brand,
         SettingsSection.execution => context.tokens.brand,
-        SettingsSection.positions => context.tokens.positive,
         SettingsSection.activity => AppColors.categoryIndigo,
-        SettingsSection.dashboard => AppColors.categoryBlue,
         SettingsSection.everywhere => AppColors.categoryPurple,
       };
 
   IconData _sectionIcon(SettingsSection section) => switch (section) {
         SettingsSection.appearance => Icons.palette_outlined,
         SettingsSection.execution => Icons.bolt_outlined,
-        SettingsSection.positions => Icons.list_alt_outlined,
         SettingsSection.activity => Icons.history_outlined,
-        SettingsSection.dashboard => Icons.dashboard_outlined,
         SettingsSection.everywhere => Icons.public,
       };
 }
-
-/// A settings surface that lives on another screen (or its own).
-///
-/// [tabIndex] null means "push a route" ([onOpen] handles it); otherwise the
-/// tile switches the bottom-nav tab via [selectedTabProvider].
-class _CrossLink {
-  const _CrossLink({
-    required this.title,
-    required this.subtitle,
-    required this.icon,
-    this.tabIndex,
-  });
-
-  final String title;
-  final String subtitle;
-  final IconData icon;
-  final int? tabIndex;
-
-  bool matches(String query) {
-    if (query.isEmpty) return true;
-    final q = query.toLowerCase();
-    return title.toLowerCase().contains(q) || subtitle.toLowerCase().contains(q);
-  }
-}
-
-const _crossLinks = <_CrossLink>[
-  _CrossLink(
-    title: 'Basket breakeven & Auto-Strategy',
-    subtitle: 'Lock winning legs at breakeven, and arm autonomous entry logic. On the Dashboard tab.',
-    icon: Icons.dashboard_outlined,
-    tabIndex: kDashboardTabIndex,
-  ),
-  _CrossLink(
-    title: 'Standing rules',
-    subtitle: 'Basket Target, Basket Equity Trail and Time Exit. In Basket Control on the Positions tab.',
-    icon: Icons.rule,
-    tabIndex: kPositionsTabIndex,
-  ),
-  _CrossLink(
-    title: 'Saved order presets',
-    subtitle: 'The SL/TP preset book and sticky ticket defaults. On the Execution tab.',
-    icon: Icons.bookmark_outline,
-    tabIndex: kExecutionTabIndex,
-  ),
-  _CrossLink(
-    title: 'Market Watch symbols',
-    subtitle: 'Add, remove and reorder the symbols you follow. On the Activity tab (and the Market screen).',
-    icon: Icons.star_outline,
-    tabIndex: kActivityTabIndex,
-  ),
-  _CrossLink(
-    title: 'Scalp Grid preset',
-    subtitle: 'Per-category grid shape and Grid Cycle percentages (Crypto, Metals, FX...). '
-        'Tap the gear next to the preset button in the Grid tab, on the Execution tab.',
-    icon: Icons.tune,
-    tabIndex: kExecutionTabIndex,
-  ),
-];
 
 /// Opens the bridge setup screen. Not a cross-link: nothing else in the app
 /// edits the connection, so it belongs with the other security settings.
@@ -394,38 +334,6 @@ class _BridgeTile extends StatelessWidget {
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const SetupScreen(isReconfigure: true)),
       ),
-    );
-  }
-}
-
-class _CrossLinkTile extends ConsumerWidget {
-  const _CrossLinkTile({required this.link});
-
-  final _CrossLink link;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: Icon(link.icon),
-      title: Text(link.title),
-      subtitle: Text(link.subtitle),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () {
-        final index = link.tabIndex;
-        if (index == null) return;
-        // Settings is a pushed route now, not a bottom-nav tab, so switching
-        // the tab underneath is not enough -- without popping first, the
-        // trader is left staring at Settings while the destination they
-        // asked for sits behind it. Pop first so the tab change lands on a
-        // screen they can actually see.
-        //
-        // Order matters the other way round too: MainScreen listens to this
-        // provider, and writing it before the pop would animate a tab change
-        // the trader never sees.
-        Navigator.of(context).maybePop();
-        ref.read(selectedTabProvider.notifier).state = index;
-      },
     );
   }
 }
@@ -691,9 +599,9 @@ class _ResetTile extends StatelessWidget {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Reset all settings?'),
         content: const Text(
-          'Puts every switch on this screen back to how the app ships. That includes turning '
-          'Rescue Hedge, Profit Cycle and Trade Copier Broadcast back OFF, since those three '
-          'deliberately ship off.\n\n'
+          'Puts every app switch back to how the app ships, including ones no longer listed '
+          'here. That includes turning Rescue Hedge, Profit Cycle and Trade Copier Broadcast back '
+          'OFF, since those deliberately ship off.\n\n'
           'Your bridge connection, saved presets and Market Watch symbols are not affected.',
         ),
         actions: [

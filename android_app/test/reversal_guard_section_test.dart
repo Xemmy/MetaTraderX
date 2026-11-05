@@ -189,7 +189,7 @@ void main() {
     fake.emitEaConfig(reversalGuard: _guard(arm: 20));
     await settle(tester);
 
-    await tester.tap(find.byTooltip('Edit Minimum profit kept'));
+    await tester.tap(find.byTooltip('Edit Never close below a profit of (account currency)'));
     await settle(tester);
     await tester.enterText(find.byKey(const ValueKey('reversal-value-field')), '20');
     await tester.tap(find.text('Set'));

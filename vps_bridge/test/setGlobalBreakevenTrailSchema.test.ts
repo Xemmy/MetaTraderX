@@ -33,12 +33,12 @@ describe("SET_GLOBAL_BREAKEVEN_TRAIL", () => {
     expect(ok({ enabled: false })).toBe(true);
   });
 
-  it("stepPips is optional but bounded when present", () => {
+  it("stepPips is optional but must be above 0 when present", () => {
     expect(ok({ enabled: true })).toBe(true);
     expect(ok({ enabled: true, stepPips: 0 })).toBe(false);
     expect(ok({ enabled: true, stepPips: -1 })).toBe(false);
     expect(ok({ enabled: true, stepPips: 1000 })).toBe(true);
-    expect(ok({ enabled: true, stepPips: 1000.1 })).toBe(false);
+    expect(ok({ enabled: true, stepPips: 5000 })).toBe(true); // no upper limit
   });
 
   it("coverage is optional and limited to ALL/HALF", () => {

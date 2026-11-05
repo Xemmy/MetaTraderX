@@ -181,9 +181,8 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
 
     final readOnly = !connected || config.manualRiskGuardSettable.isEmpty;
     final fieldsEnabled = !readOnly && _pendingRequestId == null;
-    final bound = config.manualRiskGuardBounds['riskPercent'];
-    final minPercent = bound?.min ?? 0.01;
-    final maxPercent = bound?.max ?? 100;
+    final minPercent = 0.0001;
+    final maxPercent = 100.0;
     final shownEnabled = _draftEnabled ?? effective.enabled;
     final shownPercent = _draftPercent ?? effective.riskPercent;
     final balance = state.balance;
@@ -278,7 +277,7 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
         ListTile(
           key: const ValueKey('manual-risk-percent'),
           contentPadding: EdgeInsets.zero,
-          title: const Text('Risk per pair & direction'),
+          title: const Text('Risk per pair & direction (% of balance)'),
           subtitle: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -401,7 +400,7 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
         String? error;
         return StatefulBuilder(
           builder: (builderContext, setDialogState) => AlertDialog(
-            title: const Text('Risk per pair & direction'),
+            title: const Text('Risk per pair & direction (% of balance)'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -419,7 +418,7 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
                   decoration: InputDecoration(
                     labelText: 'Value',
                     suffixText: '%',
-                    helperText: 'Allowed: ${minPercent.toStringAsFixed(2)} – ${maxPercent.toStringAsFixed(2)}',
+                    helperText: 'Any percent above 0, up to ${maxPercent.toStringAsFixed(0)}',
                     errorText: error,
                   ),
                 ),
@@ -436,7 +435,7 @@ class _ManualRiskGuardSectionState extends ConsumerState<ManualRiskGuardSection>
                   }
                   if (parsed < minPercent || parsed > maxPercent) {
                     setDialogState(() => error =
-                        'Must be between ${minPercent.toStringAsFixed(2)} and ${maxPercent.toStringAsFixed(2)}');
+                        'Enter a percent above 0, up to ${maxPercent.toStringAsFixed(0)}');
                     return;
                   }
                   Navigator.of(dialogContext).pop(parsed);

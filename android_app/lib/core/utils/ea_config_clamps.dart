@@ -62,107 +62,115 @@ class EaTuningField {
   bool isValid(double value) => value >= min && value <= max;
 }
 
+/// Effectively "no upper limit". The EA accepts any finite value; the app
+/// only enforces the sanity rules below (a number, not negative, a percent no
+/// higher than 100, a ratio no higher than 1, a cycle count the EA can hold).
+const double kNoUpperLimit = double.infinity;
+
 /// Every settable field, in display order. Mirrors the `settable` array
-/// SendEaConfig emits and the `kRescue*` consts it clamps against.
+/// SendEaConfig emits. Labels carry their unit in brackets so no value is ever
+/// ambiguous (account currency vs price units vs percent vs count).
 const kEaTuningFields = <EaTuningField>[
   EaTuningField(
     key: 'maxLossMoney',
-    label: 'Abort if combined loss reaches',
+    label: 'Close both trades if their combined loss reaches (account currency)',
     min: 0,
-    max: 1000000,
+    max: kNoUpperLimit,
     scope: EaTuningScope.nextArmOnly,
     isInteger: false,
-    helper: '0 disables the automatic abort entirely, leaving you as the only stop. '
-        'Never applied to a rescue already running: tightening an abort closes both its legs.',
+    helper: 'When a hedge rescue is losing this much money in total, the EA closes the original '
+        'trade and its hedge. 0 = never close automatically, so you are the only stop. '
+        'Only applies to rescues started after you change it.',
   ),
   EaTuningField(
     key: 'maxConcurrent',
-    label: 'Rescues allowed at once',
+    label: 'Most rescues running at once (count)',
     min: 1,
-    max: 1000,
+    max: kNoUpperLimit,
     scope: EaTuningScope.live,
     isInteger: true,
-    helper: 'Only refuses NEW rescues. Ones already running are untouched.',
+    helper: 'Only stops NEW rescues from starting. Ones already running are untouched.',
   ),
   EaTuningField(
     key: 'maxCyclesCeiling',
-    label: 'Harvest cycles per rescue',
+    label: 'Most profit-taking rounds per rescue (count, 1–20)',
     min: 1,
     max: 20,
     scope: EaTuningScope.liveDownwardOnly,
     isInteger: true,
-    helper: 'Lowering this also lowers running rescues, which can only stop them re-hedging. '
-        'Raising it applies to new rescues only -- a running one keeps the budget you armed it with.',
+    helper: 'A round = the hedge makes a profit, the EA takes it, then opens a fresh hedge. '
+        'Lowering this also lowers running rescues, which can only stop them hedging again. '
+        'Raising it applies to new rescues only.',
   ),
   EaTuningField(
     key: 'maxHedgesCeiling',
-    label: 'Hedges per rescue',
+    label: 'Most hedges opened per rescue (count)',
     min: 1,
-    max: 50,
+    max: kNoUpperLimit,
     scope: EaTuningScope.live,
     isInteger: true,
-    helper: 'A hedge stopped out at a loss spends one of these but not a harvest cycle.',
+    helper: 'A hedge that is stopped out at a loss uses up one of these.',
   ),
   EaTuningField(
     key: 'defaultHedgeRatio',
-    label: 'Hedge size vs the position',
-    min: 0.01,
+    label: 'Hedge size compared with your trade (0.01–1, 1 = same lots)',
+    min: 0.0001,
     max: 1.0,
     scope: EaTuningScope.nextArmOnly,
     isInteger: false,
-    helper: '1.0 is a full freeze. Capped at 1.0 so a hedge can never exceed what it protects.',
+    helper: '1 opens a hedge the same size as your losing trade (freezes the loss). 0.5 opens half '
+        'the size. Cannot go above 1 so a hedge never outweighs the trade it protects.',
   ),
   EaTuningField(
     key: 'defaultHedgeSlDistance',
-    label: 'Hedge stop distance — last resort',
-    min: 0.01,
-    max: 10000,
+    label: 'Backup stop distance for a hedge (price units, not pips)',
+    min: 0.0001,
+    max: kNoUpperLimit,
     scope: EaTuningScope.nextArmOnly,
     isInteger: false,
-    helper: 'NOT the usual stop distance, and rarely used at all. The EA derives the stop '
-        'from the symbol\'s own ATR; when ATR is not ready it falls back to a percentage of '
-        'price. This flat figure is reached only if price and spread are both unreadable, so '
-        'changing it will usually have no visible effect.',
+    helper: 'Rarely used. The EA normally places the hedge stop from the symbol\'s own volatility; '
+        'this flat distance is only used if that cannot be worked out, so changing it usually '
+        'has no visible effect.',
   ),
   EaTuningField(
     key: 'rehedgeUsd',
-    label: 'Re-hedge after price moves against you by',
-    min: 0.01,
-    max: 100000,
+    label: 'Open another hedge after price moves against you by (price units, not pips)',
+    min: 0.0001,
+    max: kNoUpperLimit,
     scope: EaTuningScope.nextArmOnly,
     isInteger: false,
-    helper: 'A price distance in the symbol\'s own quote currency, not pips. '
-        'Snapshotted when a rescue arms, so narrowing it can never open a hedge on a running one.',
+    helper: 'Measured in the symbol\'s own price, e.g. 7.5 on gold means the price moved 7.50. '
+        'Only applies to rescues started after you change it.',
   ),
   EaTuningField(
     key: 'defaultHarvest',
-    label: 'Profit worth banking from a hedge',
+    label: 'Hedge profit at which the EA starts protecting it (account currency)',
     min: 0,
-    max: 1000000,
+    max: kNoUpperLimit,
     scope: EaTuningScope.nextArmOnly,
     isInteger: false,
-    helper: 'A floor, not a take-profit: reaching it arms the give-back below '
-        'rather than closing the hedge. 0 leaves the trail as the only timing.',
+    helper: 'Not a take-profit: reaching it only switches on the "give back" rule below. '
+        '0 = rely on the trailing rule alone.',
   ),
   EaTuningField(
     key: 'defaultHarvestGiveBackPct',
-    label: 'Give-back that banks a hedge',
+    label: 'Close the hedge after it gives back this share of its best profit (%)',
     min: 0,
     max: 100,
     scope: EaTuningScope.nextArmOnly,
     isInteger: false,
-    helper: 'Percent of the hedge\'s best profit that, once handed back, banks '
-        'it -- but never below the floor above. The trail still runs underneath.',
+    helper: 'Example: best profit was \$20 and this is 35% -> the hedge closes if profit falls '
+        'to \$13. Never closes below the profit level above.',
   ),
   EaTuningField(
     key: 'defaultDeleverageReinvestPct',
-    label: 'Banked profit spent shrinking the position',
+    label: 'Share of banked hedge profit used to shrink your losing trade (%)',
     min: 0,
-    max: 95,
+    max: 100,
     scope: EaTuningScope.nextArmOnly,
     isInteger: false,
-    helper: 'The rest is kept as realized profit. Only used when deleveraging '
-        'is on for that rescue.',
+    helper: 'The rest is kept as profit. Only used when "Use hedge profit to shrink the losing '
+        'trade" is on.',
   ),
 ];
 

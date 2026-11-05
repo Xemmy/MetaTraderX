@@ -8,24 +8,20 @@ import 'feature_flags_providers.dart';
 /// it happen to call the section". The old single "Dashboard & Execution"
 /// heading covered nine toggles, of which only four were about either of
 /// those screens.
-enum SettingsSection { appearance, execution, positions, activity, dashboard, everywhere }
+enum SettingsSection { appearance, execution, activity, everywhere }
 
 extension SettingsSectionLabel on SettingsSection {
   String get label => switch (this) {
         SettingsSection.appearance => 'Appearance',
         SettingsSection.execution => 'Execution',
-        SettingsSection.positions => 'Positions',
         SettingsSection.activity => 'Activity',
-        SettingsSection.dashboard => 'Dashboard',
         SettingsSection.everywhere => 'Everywhere',
       };
 
   String get description => switch (this) {
         SettingsSection.appearance => 'Design, and light, dark or follow the system',
         SettingsSection.execution => 'What the order ticket and strategy forms offer',
-        SettingsSection.positions => 'Controls on open trades and the basket',
         SettingsSection.activity => 'What the Activity tab shows',
-        SettingsSection.dashboard => 'What the Dashboard shows',
         SettingsSection.everywhere => 'Settings that apply across several screens',
       };
 }
@@ -43,7 +39,7 @@ class FeatureFlagDescriptor {
     required this.id,
     required this.title,
     required this.subtitle,
-    required this.section,
+    this.section,
     required this.read,
     required this.write,
     this.infoExplanation,
@@ -57,7 +53,11 @@ class FeatureFlagDescriptor {
 
   final String title;
   final String subtitle;
-  final SettingsSection section;
+  /// Which Settings card lists this flag. Null means the flag has no tile on
+  /// the Settings screen: it keeps its persisted value and shipped default,
+  /// but is not user-editable there (or, for Rescue Hedge, is rendered inside
+  /// the Risk & automation card instead).
+  final SettingsSection? section;
 
   final bool Function(FeatureFlags flags) read;
   final void Function(FeatureFlagsNotifier notifier, bool value) write;
@@ -142,12 +142,12 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
     write: _writeDetailedTranchePreview,
   ),
 
-  // ---- Positions ----
+  // ---- Not shown in Settings (hidden; defaults apply) ----
   FeatureFlagDescriptor(
     id: 'show_emergency_nuke_buttons',
     title: 'Emergency / Nuke Buttons',
     subtitle: 'Show Close All / Nuke All / Reverse All and the Basket Control panel on the Positions tab.',
-    section: SettingsSection.positions,
+    // No Settings tile: keeps its shipped default.
     read: _readEmergencyNukeButtons,
     write: _writeEmergencyNukeButtons,
   ),
@@ -155,7 +155,7 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
     id: 'show_rescue_hedge',
     title: 'Rescue Hedge',
     subtitle: 'Offer a hedge on hand-opened losing positions. Off by default.',
-    section: SettingsSection.positions,
+    // No Settings tile: keeps its shipped default.
     read: _readRescueHedge,
     write: _writeRescueHedge,
     infoExplanation:
@@ -176,7 +176,7 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
     id: 'show_profit_cycle',
     title: 'Profit Cycle',
     subtitle: 'Pay a losing position down with scalp profits. Off by default.',
-    section: SettingsSection.positions,
+    // No Settings tile: keeps its shipped default.
     read: _readProfitCycle,
     write: _writeProfitCycle,
     infoExplanation:
@@ -235,7 +235,6 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
         'blank. Turn this off if you would rather the Activity tab stayed account-only.',
   ),
 
-  // ---- Dashboard ----
   FeatureFlagDescriptor(
     id: 'show_network_latency',
     title: 'Network Latency',
@@ -249,7 +248,7 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
     title: 'Market Sessions',
     subtitle: 'Show the Market Sessions card on the Dashboard, with session open/close times in '
         'your own timezone and the London-New York overlap.',
-    section: SettingsSection.dashboard,
+    // No Settings tile: keeps its shipped default.
     read: _readMarketSessions,
     write: _writeMarketSessions,
     infoExplanation:

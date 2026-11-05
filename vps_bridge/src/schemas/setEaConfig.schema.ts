@@ -172,7 +172,7 @@ export const setEaConfigSchema = {
          * threshold of 0 would arm the sweep permanently, including on a basket
          * sitting at a loss, which is not what "once profit crosses X" means.
          */
-        thresholdMoney: { type: "number", exclusiveMinimum: 0, maximum: 1000000 },
+        thresholdMoney: { type: "number", exclusiveMinimum: 0 },
       },
     },
     /**
@@ -212,10 +212,10 @@ export const setEaConfigSchema = {
          * buffer). 0 -- the default -- is the original behaviour: the stop
          * hugs price. A larger value only DELAYS the next move, because a move
          * still has to beat the current stop by a full step, so raising it
-         * never loosens a stop that already moved. 10000 is a usability
-         * ceiling, not a safety one (pip size varies hugely across symbols).
+         * never loosens a stop that already moved. No upper limit: pip size
+         * varies hugely across symbols.
          */
-        distancePips: { type: "number", minimum: 0, maximum: 10000 },
+        distancePips: { type: "number", minimum: 0 },
         /** Which locked legs trail -- see setGlobalBreakevenTrail.schema.ts's `coverage`. */
         coverage: breakevenTrailCoverageSchema,
       },
@@ -253,7 +253,7 @@ export const setEaConfigSchema = {
          * and 100 means one pair may lose the whole balance. The app asks for
          * an extra acknowledgement above 25.
          */
-        riskPercent: { type: "number", minimum: 0.01, maximum: 100 },
+        riskPercent: { type: "number", exclusiveMinimum: 0, maximum: 100 },
         /**
          * Hold the stops THIS guard writes inside the EA (mt5_ea/VirtualSlTp.mqh)
          * instead of at the broker, even while `virtualSlTp.enabled` is off --
@@ -295,13 +295,12 @@ export const setEaConfigSchema = {
         enabled: { type: "boolean" },
         mode: { type: "string", enum: ["PIPS", "MONEY"] },
         /**
-         * Pip distance from the average entry. Re-clamped EA-side to
-         * [0.1, 10000]: the ceiling is a usability bound, not a safety one --
-         * a TP can only ever close a trade in profit.
+         * Pip distance from the average entry. Must be above 0; no upper limit
+         * (a TP can only ever close a trade in profit).
          */
-        pips: { type: "number", minimum: 0.1, maximum: 10000 },
-        /** Group profit target in account currency. Re-clamped EA-side to [0.01, 1000000]. */
-        money: { type: "number", minimum: 0.01, maximum: 1000000 },
+        pips: { type: "number", exclusiveMinimum: 0 },
+        /** Group profit target in account currency. Must be above 0; no upper limit. */
+        money: { type: "number", exclusiveMinimum: 0 },
         /**
          * Hold the take profits THIS guard writes inside the EA
          * (mt5_ea/VirtualSlTp.mqh) instead of at the broker, even while
@@ -335,18 +334,18 @@ export const setEaConfigSchema = {
       minProperties: 1,
       properties: {
         enabled: { type: "boolean" },
-        /** Group net profit, account currency, that arms the guard. Re-clamped EA-side to [0.01, 1000000]. */
-        armMoney: { type: "number", minimum: 0.01, maximum: 1000000 },
-        /** Percent of the peak profit that may be given back before closing. Re-clamped EA-side to [5, 95]. */
-        givebackPercent: { type: "number", minimum: 5, maximum: 95 },
+        /** Group net profit, account currency, that arms the guard. Must be above 0; no upper limit. */
+        armMoney: { type: "number", exclusiveMinimum: 0 },
+        /** Percent of the peak profit that may be given back before closing. Above 0, at most 100. */
+        givebackPercent: { type: "number", exclusiveMinimum: 0, maximum: 100 },
         /** Minimum net profit kept; below it the guard stands aside. 0 = just "not a loss". */
-        lockMoney: { type: "number", minimum: 0, maximum: 1000000 },
+        lockMoney: { type: "number", minimum: 0 },
         /** Also close when a closed bar breaks against the group (BUY: close below the previous low). */
         candleSignal: { type: "boolean" },
         /** Bar size for that signal -- small on purpose, so the exit reacts close to the turn. */
         timeframe: { type: "string", enum: ["M1", "M5", "M15"] },
         /** Ignore reversal bars whose body is smaller than this many points; 0 = any. */
-        minBodyPoints: { type: "number", minimum: 0, maximum: 100000 },
+        minBodyPoints: { type: "number", minimum: 0 },
       },
     },
     /**
@@ -410,13 +409,13 @@ export const setEaConfigSchema = {
          * both at 0 arms nothing -- the EA says so in its EA_CONFIG notes
          * rather than silently protecting nothing.
          */
-        triggerPoints: { type: "number", minimum: 0, maximum: 1000000 },
+        triggerPoints: { type: "number", minimum: 0 },
         /**
          * The same trigger in account currency, counting P&L + swap +
          * commission (the formula every "profit" figure in the EA uses).
          * 0 disables this trigger.
          */
-        triggerMoney: { type: "number", minimum: 0, maximum: 1000000 },
+        triggerMoney: { type: "number", minimum: 0 },
       },
     },
     /**
@@ -456,7 +455,7 @@ export const setEaConfigSchema = {
       minProperties: 1,
       properties: {
         /** Concurrent rescue slots. Only ever refuses a NEW arm; running slots are untouched. */
-        maxConcurrent: { type: "integer", minimum: 1, maximum: 1000 },
+        maxConcurrent: { type: "integer", minimum: 1 },
         /** Hedge size as a fraction of the host's volume. Capped at 1 so a hedge never exceeds what it protects. */
         defaultHedgeRatio: { type: "number", exclusiveMinimum: 0, maximum: 1 },
         /**
@@ -466,17 +465,17 @@ export const setEaConfigSchema = {
          * figure if price and spread are both unreadable. Labelling it as
          * "the" stop distance in a UI would be misleading.
          */
-        defaultHedgeSlDistance: { type: "number", exclusiveMinimum: 0, maximum: 10000 },
+        defaultHedgeSlDistance: { type: "number", exclusiveMinimum: 0 },
         /** DEPRECATED alias for `defaultHedgeSlDistance`. See rescueHedge.schema.ts's `hedgeSlUsd`. */
-        defaultHedgeSlUsd: { type: "number", exclusiveMinimum: 0, maximum: 10000 },
+        defaultHedgeSlUsd: { type: "number", exclusiveMinimum: 0 },
         /**
          * Account-currency profit at which a hedge leg is worth banking. A
          * FLOOR that arms the give-back ratchet, not a take-profit; 0 leaves
          * the Chandelier trail as the sole harvest timing.
          */
-        defaultHarvest: { type: "number", minimum: 0, maximum: 1000000 },
+        defaultHarvest: { type: "number", minimum: 0 },
         /** Percent of the hedge's peak profit that, once given back, banks it -- never below `defaultHarvest`. */
-        defaultHarvestGiveBackPct: { type: "number", exclusiveMinimum: 0, maximum: 100 },
+        defaultHarvestGiveBackPct: { type: "number", minimum: 0, maximum: 100 },
         /**
          * Whether newly armed rescues spend banked profit permanently
          * retiring host volume. Applies to rescues armed from now on, never
@@ -486,9 +485,9 @@ export const setEaConfigSchema = {
          */
         defaultDeleverage: { type: "boolean" },
         /** Percent of each banked harvest spent shaving the host; the rest is reserved as realized equity. */
-        defaultDeleverageReinvestPct: { type: "number", minimum: 0, maximum: 95 },
+        defaultDeleverageReinvestPct: { type: "number", minimum: 0, maximum: 100 },
         /** How far price must move back against the host before re-hedging, as a price distance. */
-        rehedgeUsd: { type: "number", exclusiveMinimum: 0, maximum: 100000 },
+        rehedgeUsd: { type: "number", exclusiveMinimum: 0 },
         /**
          * Harvest-cycle ceiling. Maximum is 20 to match rescueHedge.schema.ts's
          * own `maxCycles` maximum -- a ceiling above what the ARM payload can
@@ -496,9 +495,9 @@ export const setEaConfigSchema = {
          */
         maxCyclesCeiling: { type: "integer", minimum: 1, maximum: RESCUE_MAX_CYCLES },
         /** Total hedges one rescue may open (a stopped-out hedge spends one of these but not a cycle). */
-        maxHedgesCeiling: { type: "integer", minimum: 1, maximum: 50 },
+        maxHedgesCeiling: { type: "integer", minimum: 1 },
         /** Combined-loss abort, 0 = disabled. Applies to rescues armed from now on -- never retroactively. */
-        maxLossMoney: { type: "number", minimum: 0, maximum: 1000000 },
+        maxLossMoney: { type: "number", minimum: 0 },
       },
     },
   },

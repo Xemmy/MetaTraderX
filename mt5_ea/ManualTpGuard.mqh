@@ -65,10 +65,10 @@ enum ENUM_MANUAL_TP_MODE
 // Hard bounds, applied to the inputs in OnInit, to every SET_EA_CONFIG write
 // and to a restored snapshot. Usability bounds, not safety ones: a take
 // profit can only ever close a trade in profit.
-const double kManualTpMinPips  = 0.1;
-const double kManualTpMaxPips  = 10000.0;
-const double kManualTpMinMoney = 0.01;
-const double kManualTpMaxMoney = 1000000.0;
+const double kManualTpMinPips  = 0.0001;
+const double kManualTpMaxPips  = 1000000000000.0;
+const double kManualTpMinMoney = 0.0001;
+const double kManualTpMaxMoney = 1000000000000.0;
 
 // Same cadence as the Manual Risk Guard.
 const uint kManualTpDirtyIntervalMs    = 1000;

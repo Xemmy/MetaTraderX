@@ -466,12 +466,13 @@ void main() {
       expect(eaTuningFieldFor('maxCyclesCeiling')!.clamp(40), 20);
       expect(eaTuningFieldFor('maxCyclesCeiling')!.clamp(0), 1);
       expect(eaTuningFieldFor('defaultHedgeRatio')!.clamp(2.0), 1.0);
-      expect(eaTuningFieldFor('defaultHedgeRatio')!.clamp(0), 0.01);
+      expect(eaTuningFieldFor('defaultHedgeRatio')!.clamp(0), 0.0001);
       expect(eaTuningFieldFor('maxLossMoney')!.clamp(-5), 0);
       expect(eaTuningFieldFor('maxConcurrent')!.clamp(0), 1);
-      expect(eaTuningFieldFor('maxConcurrent')!.clamp(5000), 1000);
-      expect(eaTuningFieldFor('defaultHedgeSlDistance')!.clamp(0), 0.01);
-      expect(eaTuningFieldFor('maxHedgesCeiling')!.clamp(99), 50);
+      expect(eaTuningFieldFor('maxConcurrent')!.clamp(5000), 5000, reason: 'no upper limit');
+      expect(eaTuningFieldFor('defaultHedgeSlDistance')!.clamp(0), 0.0001);
+      expect(eaTuningFieldFor('defaultHedgeSlDistance')!.clamp(999999), 999999, reason: 'no upper limit');
+      expect(eaTuningFieldFor('maxHedgesCeiling')!.clamp(99), 99, reason: 'no upper limit');
     });
 
     test('integer fields clamp to whole numbers', () {

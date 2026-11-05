@@ -1,4 +1,7 @@
 import 'dart:async';
+import '../../../core/utils/distance_preview.dart';
+import 'distance_preview_line.dart';
+import '../../../core/utils/value_range_text.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -193,51 +196,51 @@ class _ReversalGuardSectionState extends ConsumerState<ReversalGuardSection> {
         ),
         _ValueTile(
           tileKey: const ValueKey('reversal-arm'),
-          title: 'Arm at profit',
+          title: 'Start protecting once profit reaches (account currency)',
           subtitle: '${formatMoney(shownArm, currency)} net for the pair + direction',
           changed: _draftArm != null,
           onEdit: settable('armMoney')
               ? () => _editNumber(
-                    title: 'Arm at profit',
+                    title: 'Start protecting once profit reaches (account currency)',
                     help: 'Combined net profit, in account currency, at which the guard starts protecting '
                         'the trades.',
                     current: shownArm,
                     bound: config.reversalGuardBounds['armMoney'],
-                    fallbackMin: 0.01,
-                    fallbackMax: 1000000,
+                    fallbackMin: 0.0001,
+                    fallbackMax: double.infinity,
                     onSet: (v) => _draftArm = v == effective.armMoney ? null : v,
                   )
               : null,
         ),
         _ValueTile(
           tileKey: const ValueKey('reversal-giveback'),
-          title: 'Give back',
+          title: 'Close after giving back (% of peak profit)',
           subtitle: '${_trim(shownGiveback)}% of the peak profit, then close',
           changed: _draftGiveback != null,
           onEdit: settable('givebackPercent')
               ? () => _editNumber(
-                    title: 'Give back',
+                    title: 'Close after giving back (% of peak profit)',
                     help: 'How much of the best profit reached may be given back before everything closes. '
                         'Smaller reacts sooner but exits more often on noise.',
                     current: shownGiveback,
                     suffix: '%',
                     bound: config.reversalGuardBounds['givebackPercent'],
-                    fallbackMin: 5,
-                    fallbackMax: 95,
+                    fallbackMin: 0.01,
+                    fallbackMax: 100,
                     onSet: (v) => _draftGiveback = v == effective.givebackPercent ? null : v,
                   )
               : null,
         ),
         _ValueTile(
           tileKey: const ValueKey('reversal-lock'),
-          title: 'Minimum profit kept',
+          title: 'Never close below a profit of (account currency)',
           subtitle: shownLock > 0
               ? 'Never closes below ${formatMoney(shownLock, currency)}'
               : 'Never closes at a loss',
           changed: _draftLock != null,
           onEdit: settable('lockMoney')
               ? () => _editNumber(
-                    title: 'Minimum profit kept',
+                    title: 'Never close below a profit of (account currency)',
                     help: 'The guard never closes for less than this. Must be below the arming amount.',
                     current: shownLock,
                     bound: config.reversalGuardBounds['lockMoney'],
@@ -277,18 +280,18 @@ class _ReversalGuardSectionState extends ConsumerState<ReversalGuardSection> {
           ),
           _ValueTile(
             tileKey: const ValueKey('reversal-min-body'),
-            title: 'Minimum candle body',
+            title: 'Ignore reversal candles smaller than (points)',
             subtitle: shownMinBody > 0 ? '${_trim(shownMinBody)} points' : 'Any size',
             changed: _draftMinBody != null,
             onEdit: settable('minBodyPoints')
                 ? () => _editNumber(
-                      title: 'Minimum candle body',
+                      title: 'Ignore reversal candles smaller than (points)',
                       help: 'Ignore reversal candles whose body is smaller than this, in points. 0 = any.',
                       current: shownMinBody,
                       suffix: 'pts',
                       bound: config.reversalGuardBounds['minBodyPoints'],
                       fallbackMin: 0,
-                      fallbackMax: 100000,
+                      fallbackMax: double.infinity,
                       onSet: (v) => _draftMinBody = v == effective.minBodyPoints ? null : v,
                     )
                 : null,
@@ -340,8 +343,8 @@ class _ReversalGuardSectionState extends ConsumerState<ReversalGuardSection> {
     double? exclusiveMax,
     String? suffix,
   }) async {
-    final min = bound?.min ?? fallbackMin;
-    final max = bound?.max ?? fallbackMax;
+    final min = fallbackMin;
+    final max = fallbackMax;
     final controller = TextEditingController(text: _trim(current));
     final result = await showDialog<double>(
       context: context,
@@ -366,10 +369,11 @@ class _ReversalGuardSectionState extends ConsumerState<ReversalGuardSection> {
                     suffixText: suffix,
                     helperText: exclusiveMax != null
                         ? 'Allowed: ${_trim(min)} up to (not including) ${_trim(exclusiveMax)}'
-                        : 'Allowed: ${_trim(min)} – ${_trim(max)}',
+                        : rangeHelperText(min, max, _trim),
                     errorText: error,
                   ),
                 ),
+                if (suffix == 'pts') DistancePreviewLine(controller: controller, unit: PreviewUnit.points),
               ],
             ),
             actions: [
@@ -384,7 +388,7 @@ class _ReversalGuardSectionState extends ConsumerState<ReversalGuardSection> {
                   if (parsed < min || parsed > max || (exclusiveMax != null && parsed >= exclusiveMax)) {
                     setDialogState(() => error = exclusiveMax != null
                         ? 'Must be at least ${_trim(min)} and below ${_trim(exclusiveMax)}'
-                        : 'Must be between ${_trim(min)} and ${_trim(max)}');
+                        : rangeErrorText(min, max, _trim));
                     return;
                   }
                   Navigator.of(dialogContext).pop(parsed);

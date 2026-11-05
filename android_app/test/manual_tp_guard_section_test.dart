@@ -193,14 +193,14 @@ void main() {
 
     await tester.tap(find.text('Money'));
     await settle(tester);
-    expect(find.text('Profit per pair & direction'), findsOneWidget);
+    expect(find.text('Take-profit target (account currency)'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Edit take profit'));
     await settle(tester);
     await tester.enterText(find.byKey(const ValueKey('manual-tp-value-field')), '0');
     await tester.tap(find.text('Set'));
     await settle(tester);
-    expect(find.textContaining('Must be between 0.01 and 1000000'), findsOneWidget);
+    expect(find.textContaining('or more'), findsOneWidget);
 
     await tester.enterText(find.byKey(const ValueKey('manual-tp-value-field')), '25');
     await tester.tap(find.text('Set'));

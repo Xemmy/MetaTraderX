@@ -167,7 +167,7 @@ void main() {
       await settle(tester);
 
       expect(find.textContaining('Waiting for the EA'), findsOneWidget);
-      expect(find.textContaining('Abort if combined loss'), findsNothing);
+      expect(find.textContaining('Close both trades if their combined loss'), findsNothing);
       disposeContainer();
     });
 
@@ -201,7 +201,7 @@ void main() {
       fake.emitEaConfig();
       await settle(tester);
 
-      expect(find.text('Abort if combined loss reaches'), findsOneWidget);
+      expect(find.text('Close both trades if their combined loss reaches (account currency)'), findsOneWidget);
       expect(find.text('50.00'), findsOneWidget);
       disposeContainer();
     });
@@ -243,7 +243,7 @@ void main() {
 
   group('writing', () {
     Future<void> editAbortTo(WidgetTester tester, String value) async {
-      await tester.tap(find.text('Abort if combined loss reaches'));
+      await tester.tap(find.text('Close both trades if their combined loss reaches (account currency)'));
       await settle(tester);
       await tester.enterText(find.byType(TextField).last, value);
       await tester.tap(find.widgetWithText(FilledButton, 'Set'));
@@ -400,13 +400,13 @@ void main() {
       fake.emitEaConfig();
       await settle(tester);
 
-      await tester.tap(find.text('Abort if combined loss reaches'));
+      await tester.tap(find.text('Close both trades if their combined loss reaches (account currency)'));
       await settle(tester);
       await tester.enterText(find.byType(TextField).last, '-5');
       await tester.tap(find.widgetWithText(FilledButton, 'Set'));
       await settle(tester);
 
-      expect(find.textContaining('Must be between'), findsOneWidget);
+      expect(find.textContaining('or more'), findsOneWidget);
       expect(find.text('1 change pending'), findsNothing);
       disposeContainer();
     });
@@ -446,7 +446,7 @@ void main() {
       );
       await settle(tester);
 
-      await tester.tap(find.text('Give-back that banks a hedge'));
+      await tester.tap(find.text('Close the hedge after it gives back this share of its best profit (%)'));
       await settle(tester);
       await tester.enterText(find.byType(TextField).last, '40');
       await tester.tap(find.widgetWithText(FilledButton, 'Set'));
@@ -469,7 +469,7 @@ void main() {
       fake.emitEaConfig(settable: const ['maxLossMoney'], deleverage: false);
       await settle(tester);
 
-      expect(find.text('Deleverage new rescues by default'), findsNothing);
+      expect(find.text('Use hedge profit to shrink the losing trade'), findsNothing);
       disposeContainer();
     });
 
@@ -479,7 +479,7 @@ void main() {
       fake.emitEaConfig(settable: ratchetSettable, deleverage: false);
       await settle(tester);
 
-      expect(find.text('Deleverage new rescues by default'), findsOneWidget);
+      expect(find.text('Use hedge profit to shrink the losing trade'), findsOneWidget);
       final switchFinder = find.byType(Switch);
       expect(tester.widget<Switch>(switchFinder).value, isFalse);
 
@@ -492,7 +492,7 @@ void main() {
       await settle(tester);
 
       expect(find.text('Apply EA tuning?'), findsOneWidget);
-      expect(find.textContaining('Deleverage new rescues by default'), findsWidgets);
+      expect(find.textContaining('Use hedge profit to shrink the losing trade'), findsWidgets);
       expect(find.textContaining('OFF'), findsWidgets);
       expect(find.textContaining('ON'), findsWidgets);
       disposeContainer();
@@ -565,7 +565,7 @@ void main() {
 
       await tester.tap(find.byType(Switch));
       await settle(tester);
-      await tester.tap(find.text('Give-back that banks a hedge'));
+      await tester.tap(find.text('Close the hedge after it gives back this share of its best profit (%)'));
       await settle(tester);
       await tester.enterText(find.byType(TextField).last, '20');
       await tester.tap(find.widgetWithText(FilledButton, 'Set'));

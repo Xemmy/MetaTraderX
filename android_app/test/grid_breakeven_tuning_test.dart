@@ -202,8 +202,8 @@ void main() {
       await settle(tester);
 
       expect(find.text('Move grid stops to breakeven'), findsOneWidget);
-      expect(find.text('Move after profit of'), findsOneWidget);
-      expect(find.text('or profit of'), findsOneWidget);
+      expect(find.text('Move stop to breakeven after profit of (points)'), findsOneWidget);
+      expect(find.text('or after profit of (account currency)'), findsOneWidget);
       // A bare "0.00" would read as "moves immediately" -- the opposite of
       // what 0 means here.
       expect(find.text('off'), findsNWidgets(2));
@@ -291,7 +291,7 @@ void main() {
       fake.emitEaConfig(enabled: true, triggerPoints: 200);
       await settle(tester);
 
-      await tester.tap(find.text('Move after profit of'));
+      await tester.tap(find.text('Move stop to breakeven after profit of (points)'));
       await settle(tester);
       await tester.enterText(find.byType(TextField).last, '0');
       await tester.tap(find.widgetWithText(FilledButton, 'Set'));
@@ -313,13 +313,13 @@ void main() {
       fake.emitEaConfig(enabled: true);
       await settle(tester);
 
-      await tester.tap(find.text('or profit of'));
+      await tester.tap(find.text('or after profit of (account currency)'));
       await settle(tester);
-      await tester.enterText(find.byType(TextField).last, '2000000');
+      await tester.enterText(find.byType(TextField).last, '-5');
       await tester.tap(find.widgetWithText(FilledButton, 'Set'));
       await settle(tester);
 
-      expect(find.textContaining('Must be between'), findsOneWidget);
+      expect(find.textContaining('or more'), findsOneWidget);
       expect(fake.sent, isEmpty);
 
       disposeContainer();

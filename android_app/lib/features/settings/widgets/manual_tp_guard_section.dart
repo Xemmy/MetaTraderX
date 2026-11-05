@@ -1,4 +1,7 @@
 import 'dart:async';
+import '../../../core/utils/distance_preview.dart';
+import 'distance_preview_line.dart';
+import '../../../core/utils/value_range_text.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -307,7 +310,7 @@ class _ManualTpGuardSectionState extends ConsumerState<ManualTpGuardSection> {
         ListTile(
           key: const ValueKey('manual-tp-value'),
           contentPadding: EdgeInsets.zero,
-          title: Text(shownMode == ManualTpMode.money ? 'Profit per pair & direction' : 'Distance from entry'),
+          title: Text(shownMode == ManualTpMode.money ? 'Take-profit target (account currency)' : 'Take-profit distance from entry (pips)'),
           subtitle: Text(_valueLine(shownMode, shownValue, currency)),
           trailing: IconButton(
             tooltip: 'Edit take profit',
@@ -401,9 +404,8 @@ class _ManualTpGuardSectionState extends ConsumerState<ManualTpGuardSection> {
 
   Future<void> _editValue(EaConfigPayload config, EaManualTpGuardConfigValues effective, ManualTpMode mode) async {
     final isMoney = mode == ManualTpMode.money;
-    final bound = config.manualTpGuardBounds[isMoney ? 'money' : 'pips'];
-    final min = bound?.min ?? (isMoney ? 0.01 : 0.1);
-    final max = bound?.max ?? (isMoney ? 1000000 : 10000);
+    final min = 0.0001;
+    final max = double.infinity;
     final liveValue = isMoney ? effective.money : effective.pips;
     final current = (isMoney ? _draftMoney : _draftPips) ?? liveValue;
     final controller = TextEditingController(text: _trimNumber(current));
@@ -413,7 +415,7 @@ class _ManualTpGuardSectionState extends ConsumerState<ManualTpGuardSection> {
         String? error;
         return StatefulBuilder(
           builder: (builderContext, setDialogState) => AlertDialog(
-            title: Text(isMoney ? 'Profit per pair & direction' : 'Distance from entry'),
+            title: Text(isMoney ? 'Take-profit target (account currency)' : 'Take-profit distance from entry (pips)'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -434,10 +436,11 @@ class _ManualTpGuardSectionState extends ConsumerState<ManualTpGuardSection> {
                   decoration: InputDecoration(
                     labelText: 'Value',
                     suffixText: isMoney ? null : 'pips',
-                    helperText: 'Allowed: ${_trimNumber(min)} – ${_trimNumber(max)}',
+                    helperText: rangeHelperText(min, max, _trimNumber),
                     errorText: error,
                   ),
                 ),
+                if (!isMoney) DistancePreviewLine(controller: controller, unit: PreviewUnit.pips),
               ],
             ),
             actions: [
@@ -450,7 +453,7 @@ class _ManualTpGuardSectionState extends ConsumerState<ManualTpGuardSection> {
                     return;
                   }
                   if (parsed < min || parsed > max) {
-                    setDialogState(() => error = 'Must be between ${_trimNumber(min)} and ${_trimNumber(max)}');
+                    setDialogState(() => error = rangeErrorText(min, max, _trimNumber));
                     return;
                   }
                   Navigator.of(dialogContext).pop(parsed);

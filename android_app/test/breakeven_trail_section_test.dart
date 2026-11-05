@@ -222,7 +222,7 @@ void main() {
     await settle(tester);
 
     await setDistance(tester, '-1');
-    expect(find.textContaining('Must be between 0 and 10000'), findsOneWidget);
+    expect(find.textContaining('Enter 0 or more'), findsOneWidget);
     await tester.enterText(find.byKey(const ValueKey('be-trail-distance-field')), '20');
     await tester.tap(find.text('Set'));
     await settle(tester);
@@ -267,7 +267,7 @@ void main() {
     await tester.enterText(find.byKey(const ValueKey('be-trail-step-field')), '0');
     await tester.tap(find.text('Set'));
     await settle(tester);
-    expect(find.textContaining('Must be between 0.1 and 1000'), findsOneWidget);
+    expect(find.textContaining('or more'), findsOneWidget);
     disposeContainer();
   });
 

@@ -130,7 +130,10 @@ void main() {
       for (final section in SettingsSection.values) {
         expect(find.text(section.label), findsOneWidget, reason: '${section.label} section missing');
       }
-      expect(find.text('Also configured elsewhere'), findsOneWidget);
+      // Positions, Dashboard and 'Also configured elsewhere' are gone on purpose.
+      expect(find.text('Also configured elsewhere'), findsNothing);
+      expect(find.text('Positions'), findsNothing);
+      expect(find.text('Dashboard'), findsNothing);
       disposeContainer();
     });
 
@@ -274,20 +277,7 @@ void main() {
     });
   });
 
-  group('cross-links', () {
-    testWidgets('a tile that lives on another tab switches to it', (tester) async {
-      await pump(tester);
-      expect(container.read(selectedTabProvider), kDashboardTabIndex);
-
-      await tester.tap(find.text('Also configured elsewhere'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Standing rules'));
-      await tester.pumpAndSettle();
-
-      expect(container.read(selectedTabProvider), kPositionsTabIndex);
-      disposeContainer();
-    });
-
+  group('bridge tile', () {
     testWidgets('the bridge tile pushes the setup screen instead', (tester) async {
       // Connection settings are their own screen, not another tab.
       await pump(tester);

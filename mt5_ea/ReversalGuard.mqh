@@ -52,12 +52,12 @@ enum ENUM_REVERSAL_TF
 
 // Hard bounds, applied to the inputs in OnInit, to every SET_EA_CONFIG write
 // and to a restored snapshot.
-const double kReversalMinArmMoney      = 0.01;
-const double kReversalMaxArmMoney      = 1000000.0;
-const double kReversalMinGivebackPct   = 5.0;
-const double kReversalMaxGivebackPct   = 95.0;
+const double kReversalMinArmMoney      = 0.0001;
+const double kReversalMaxArmMoney      = 1000000000000.0;
+const double kReversalMinGivebackPct   = 0.01;
+const double kReversalMaxGivebackPct   = 100.0;
 const double kReversalMinLockMoney     = 0.0;
-const double kReversalMaxMinBodyPoints = 100000.0;
+const double kReversalMaxMinBodyPoints = 1000000000000.0;
 
 // A close already submitted is not re-sent for this long, so a slow fill
 // isn't hit with a second close every 100 ms.
@@ -493,9 +493,9 @@ string BuildReversalGuardConfigJson()
    string bounds = StringFormat(
       "{\"armMoney\":{\"min\":%s,\"max\":%s},\"givebackPercent\":{\"min\":%s,\"max\":%s},"
       "\"lockMoney\":{\"min\":%s,\"max\":%s},\"minBodyPoints\":{\"min\":0,\"max\":%s}}",
-      DoubleToString(kReversalMinArmMoney, 2), DoubleToString(kReversalMaxArmMoney, 2),
-      DoubleToString(kReversalMinGivebackPct, 2), DoubleToString(kReversalMaxGivebackPct, 2),
-      DoubleToString(kReversalMinLockMoney, 2), DoubleToString(kReversalMaxArmMoney, 2),
+      DoubleToString(kReversalMinArmMoney, 4), DoubleToString(kReversalMaxArmMoney, 2),
+      DoubleToString(kReversalMinGivebackPct, 4), DoubleToString(kReversalMaxGivebackPct, 2),
+      DoubleToString(kReversalMinLockMoney, 4), DoubleToString(kReversalMaxArmMoney, 2),
       DoubleToString(kReversalMaxMinBodyPoints, 0));
    string settable = "[\"enabled\",\"armMoney\",\"givebackPercent\",\"lockMoney\",\"candleSignal\",\"timeframe\",\"minBodyPoints\"]";
    string fmt = "{\"enabled\":%s,\"armMoney\":%s,\"givebackPercent\":%s,\"lockMoney\":%s,\"candleSignal\":%s,\"timeframe\":\"%s\",\"minBodyPoints\":%s}";

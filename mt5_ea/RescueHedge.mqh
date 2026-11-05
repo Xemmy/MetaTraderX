@@ -272,30 +272,30 @@ input bool   InpRescueAdoptOwnTranche   = false;   // allow rescuing this EA's O
 
 // Hard bounds. NOT inputs -- see above.
 const int    kRescueMinConcurrent      = 1;
-const int    kRescueMaxConcurrentCap   = 1000;
-const double kRescueMinHedgeRatio      = 0.01;
+const int    kRescueMaxConcurrentCap   = 100000;
+const double kRescueMinHedgeRatio      = 0.0001;
 const double kRescueMaxHedgeRatio      = 1.0;    // G1's mirror: never above the host's volume
-const double kRescueMinHedgeSlDistance      = 0.01;
-const double kRescueMaxHedgeSlDistance      = 10000.0;
+const double kRescueMinHedgeSlDistance      = 0.0001;
+const double kRescueMaxHedgeSlDistance      = 1000000000000.0;
 const double kRescueMinHarvest         = 0.0;
-const double kRescueMaxHarvest         = 1000000.0;
+const double kRescueMaxHarvest         = 1000000000000.0;
 const double kRescueMinGiveBackPct     = 0.0;    // 0 = ratchet disabled
 const double kRescueMaxGiveBackPct     = 100.0;
 const double kRescueMinReinvestPct     = 0.0;
 // 95 mirrors ProfitCycle.mqh's kPcMaxReinvestRatio, which is deliberately
 // never 1.0: a recovery that reinvests every cent it earns realizes loss
 // forever and banks nothing.
-const double kRescueMaxReinvestPct     = 95.0;
-const double kRescueMinRehedgeUsd      = 0.01;
-const double kRescueMaxRehedgeUsd      = 100000.0;
+const double kRescueMaxReinvestPct     = 100.0;
+const double kRescueMinRehedgeUsd      = 0.0001;
+const double kRescueMaxRehedgeUsd      = 1000000000000.0;
 const int    kRescueMinCyclesCeiling   = 1;
 // 20 matches rescueHedge.schema.ts's own maxCycles maximum -- a ceiling
 // above what an ARM payload can express would be a knob with no effect.
 const int    kRescueMaxCyclesCeilingCap = 20;
 const int    kRescueMinHedgesCeiling   = 1;
-const int    kRescueMaxHedgesCeilingCap = 50;
+const int    kRescueMaxHedgesCeilingCap = 100000;
 const double kRescueMinLossMoney       = 0.0;    // 0 = abort disabled
-const double kRescueMaxLossMoney       = 1000000.0;
+const double kRescueMaxLossMoney       = 1000000000000.0;
 
 // The values actually read. Seeded from the inputs by RescueInitConfig.
 int    g_rescueMaxConcurrent     = 1000;
@@ -2113,15 +2113,15 @@ void SendEaConfig(const string requestId, const string notes)
       "\"maxHedgesCeiling\":{\"min\":%d,\"max\":%d},"
       "\"maxLossMoney\":{\"min\":%s,\"max\":%s}}",
       kRescueMinConcurrent, kRescueMaxConcurrentCap,
-      DoubleToString(kRescueMinHedgeRatio, 2), DoubleToString(kRescueMaxHedgeRatio, 2),
-      DoubleToString(kRescueMinHedgeSlDistance, 2), DoubleToString(kRescueMaxHedgeSlDistance, 2),
-      DoubleToString(kRescueMinHarvest, 2), DoubleToString(kRescueMaxHarvest, 2),
-      DoubleToString(kRescueMinGiveBackPct, 2), DoubleToString(kRescueMaxGiveBackPct, 2),
-      DoubleToString(kRescueMinReinvestPct, 2), DoubleToString(kRescueMaxReinvestPct, 2),
-      DoubleToString(kRescueMinRehedgeUsd, 2), DoubleToString(kRescueMaxRehedgeUsd, 2),
+      DoubleToString(kRescueMinHedgeRatio, 4), DoubleToString(kRescueMaxHedgeRatio, 2),
+      DoubleToString(kRescueMinHedgeSlDistance, 4), DoubleToString(kRescueMaxHedgeSlDistance, 2),
+      DoubleToString(kRescueMinHarvest, 4), DoubleToString(kRescueMaxHarvest, 2),
+      DoubleToString(kRescueMinGiveBackPct, 4), DoubleToString(kRescueMaxGiveBackPct, 2),
+      DoubleToString(kRescueMinReinvestPct, 4), DoubleToString(kRescueMaxReinvestPct, 2),
+      DoubleToString(kRescueMinRehedgeUsd, 4), DoubleToString(kRescueMaxRehedgeUsd, 2),
       kRescueMinCyclesCeiling, kRescueMaxCyclesCeilingCap,
       kRescueMinHedgesCeiling, kRescueMaxHedgesCeilingCap,
-      DoubleToString(kRescueMinLossMoney, 2), DoubleToString(kRescueMaxLossMoney, 2));
+      DoubleToString(kRescueMinLossMoney, 4), DoubleToString(kRescueMaxLossMoney, 2));
 
    // defaultDeleverage is settable but carries no bounds entry: a bool has
    // no range, and inventing a {min:0,max:1} for it would have the app
@@ -2144,7 +2144,7 @@ void SendEaConfig(const string requestId, const string notes)
    // disabling as its own toggle (docs/DRAWDOWN_AND_LOTCAP_PLAN.md).
    string killSwitchBounds = StringFormat(
       "{\"maxDrawdownPercent\":{\"min\":%s,\"max\":%s}}",
-      DoubleToString(kMinDrawdownPercent, 2), DoubleToString(kMaxDrawdownPercentCeiling, 2));
+      DoubleToString(kMinDrawdownPercent, 4), DoubleToString(kMaxDrawdownPercentCeiling, 2));
    string killSwitchSettable = "[\"maxDrawdownPercent\",\"preferHedgeOnTrip\"]";
    string killSwitchJson = StringFormat(
       "{\"effective\":{\"maxDrawdownPercent\":%s,\"preferHedgeOnTrip\":%s},"
@@ -2159,8 +2159,8 @@ void SendEaConfig(const string requestId, const string notes)
    // {min:0,max:1} would have the app render a slider for a switch.
    string gridBEBounds = StringFormat(
       "{\"triggerPoints\":{\"min\":%s,\"max\":%s},\"triggerMoney\":{\"min\":%s,\"max\":%s}}",
-      DoubleToString(kGridBEMinTrigger, 2), DoubleToString(kGridBEMaxTriggerPoints, 2),
-      DoubleToString(kGridBEMinTrigger, 2), DoubleToString(kGridBEMaxTriggerMoney, 2));
+      DoubleToString(kGridBEMinTrigger, 4), DoubleToString(kGridBEMaxTriggerPoints, 2),
+      DoubleToString(kGridBEMinTrigger, 4), DoubleToString(kGridBEMaxTriggerMoney, 2));
    string gridBESettable = "[\"enabled\",\"triggerPoints\",\"triggerMoney\"]";
    string gridBreakevenJson = StringFormat(
       "{\"effective\":%s,\"seed\":%s,\"settable\":%s,\"bounds\":%s}",
@@ -2183,7 +2183,7 @@ void SendEaConfig(const string requestId, const string notes)
 
    string globalBEBounds = StringFormat(
       "{\"thresholdMoney\":{\"min\":%s,\"max\":%s}}",
-      DoubleToString(kGlobalBEMinThreshold, 2), DoubleToString(kGlobalBEMaxThreshold, 2));
+      DoubleToString(kGlobalBEMinThreshold, 4), DoubleToString(kGlobalBEMaxThreshold, 2));
    string globalBESettable = "[\"thresholdMoney\"]";
    string globalBreakevenJson = StringFormat(
       "{\"effective\":{\"thresholdMoney\":%s},"
@@ -2199,8 +2199,8 @@ void SendEaConfig(const string requestId, const string notes)
    // are settable without a bounds entry, like every other non-number here.
    string globalBETrailBounds = StringFormat(
       "{\"stepPips\":{\"min\":%s,\"max\":%s},\"distancePips\":{\"min\":%s,\"max\":%s}}",
-      DoubleToString(kGlobalBETrailMinStepPips, 2), DoubleToString(kGlobalBETrailMaxStepPips, 2),
-      DoubleToString(kGlobalBETrailMinDistancePips, 2), DoubleToString(kGlobalBETrailMaxDistancePips, 2));
+      DoubleToString(kGlobalBETrailMinStepPips, 4), DoubleToString(kGlobalBETrailMaxStepPips, 2),
+      DoubleToString(kGlobalBETrailMinDistancePips, 4), DoubleToString(kGlobalBETrailMaxDistancePips, 2));
    string globalBETrailSettable = "[\"enabled\",\"stepPips\",\"distancePips\",\"coverage\"]";
    string globalBETrailJson = StringFormat(
       "{\"effective\":{\"enabled\":%s,\"stepPips\":%s,\"distancePips\":%s,\"coverage\":\"%s\"},"
@@ -2216,7 +2216,7 @@ void SendEaConfig(const string requestId, const string notes)
    // bounds entry, same as every other bool here.
    string manualRiskBounds = StringFormat(
       "{\"riskPercent\":{\"min\":%s,\"max\":%s}}",
-      DoubleToString(kManualRiskMinPercent, 2), DoubleToString(kManualRiskMaxPercent, 2));
+      DoubleToString(kManualRiskMinPercent, 4), DoubleToString(kManualRiskMaxPercent, 2));
    string manualRiskSettable = "[\"enabled\",\"riskPercent\",\"virtual\"]";
    string manualRiskJson = StringFormat(
       "{\"effective\":{\"enabled\":%s,\"riskPercent\":%s,\"virtual\":%s},"
@@ -2232,8 +2232,8 @@ void SendEaConfig(const string requestId, const string notes)
    // without a bounds entry, like every other non-number here.
    string manualTpBounds = StringFormat(
       "{\"pips\":{\"min\":%s,\"max\":%s},\"money\":{\"min\":%s,\"max\":%s}}",
-      DoubleToString(kManualTpMinPips, 2), DoubleToString(kManualTpMaxPips, 2),
-      DoubleToString(kManualTpMinMoney, 2), DoubleToString(kManualTpMaxMoney, 2));
+      DoubleToString(kManualTpMinPips, 4), DoubleToString(kManualTpMaxPips, 2),
+      DoubleToString(kManualTpMinMoney, 4), DoubleToString(kManualTpMaxMoney, 2));
    string manualTpSettable = "[\"enabled\",\"mode\",\"pips\",\"money\",\"virtual\"]";
    string manualTpJson = StringFormat(
       "{\"effective\":{\"enabled\":%s,\"mode\":\"%s\",\"pips\":%s,\"money\":%s,\"virtual\":%s},"

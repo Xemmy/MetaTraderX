@@ -1,5 +1,5 @@
 /** `stepPips` bound, shared with SET_EA_CONFIG's `globalBreakevenTrail.stepPips`. */
-export const breakevenTrailStepPipsSchema = { type: "number", exclusiveMinimum: 0, maximum: 1000 } as const;
+export const breakevenTrailStepPipsSchema = { type: "number", exclusiveMinimum: 0 } as const;
 
 /** `coverage` enum, shared with SET_EA_CONFIG's `globalBreakevenTrail.coverage`. */
 export const breakevenTrailCoverageSchema = { type: "string", enum: ["ALL", "HALF"] } as const;

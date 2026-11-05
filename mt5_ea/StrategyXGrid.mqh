@@ -1267,8 +1267,8 @@ bool MagicInGrid(long magic, int gridId)
 
 // Hard bounds. NOT inputs: a bound that the wire could widen is not a bound.
 const double kGridBEMinTrigger        = 0.0;
-const double kGridBEMaxTriggerPoints  = 1000000.0;
-const double kGridBEMaxTriggerMoney   = 1000000.0;
+const double kGridBEMaxTriggerPoints  = 1000000000000.0;
+const double kGridBEMaxTriggerMoney   = 1000000000000.0;
 
 // The values actually read. Seeded from the inputs by GridBreakevenInitConfig.
 bool   g_gridBEEnabled       = false;
