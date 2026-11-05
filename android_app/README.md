@@ -157,6 +157,15 @@ Hidden by the `showStructureMap` visibility flag on the Settings tab.
   choices, a light tap when the bridge accepts a command, a firmer one when an
   order is sent, and a heavy one when something is closing or was refused.
   Android's own Vibration & haptics setting turns the pulses off.
+- **Switching tabs** -- tapping a tab fades it in; swiping slides. Execution
+  comes back in the same mode, and in Manual with the ticket as it was left
+  (side, SL/TP, size); every tab comes back at the same scroll position with
+  the same sections open, and Positions with its search, filter and sort.
+  Nothing of this is saved between launches.
+- **Live or not** -- a strip under the app bar says when the figures may be out
+  of date (no connection, a bridge that has stopped answering, a terminal that
+  has stopped reporting), with Retry / Reconnect where that helps. Pull down on
+  the Dashboard to do the same by hand.
 - **Blocks** -- the **Customize** button in the AppBar (Dashboard and
   Positions) adds, removes, reorders and resizes blocks (S = half-width tile,
   M = compact, L = detailed). Layouts are saved per screen; *Reset* restores

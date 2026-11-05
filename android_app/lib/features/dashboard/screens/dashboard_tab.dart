@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/feedback/app_haptics.dart';
 import '../../../core/layout/block_layout.dart';
 import '../../../core/layout/block_layout_providers.dart';
 import '../../../core/models/account_snapshot.dart';
@@ -23,6 +24,7 @@ import '../../../widgets/charts/gradient_line_chart.dart';
 import '../../../widgets/charts/ring_progress_chart.dart';
 import '../../../widgets/charts/segmented_bar_chart.dart';
 import '../../../widgets/live_flash.dart';
+import '../../../widgets/view_memory.dart';
 import '../../../widgets/pnl_text.dart';
 import '../../../widgets/blocks/block_renderer.dart';
 import '../../../widgets/status_pill.dart';
@@ -89,17 +91,24 @@ class DashboardTab extends ConsumerWidget {
     // otherwise be a screen of dashes -- whatever the layout.
     if (accountCount == 0) {
       return SafeArea(
-        child: ListView(
-          padding: AppSpacing.pagePadding,
-          children: const [
-            _ConnectionHeader(),
-            AppSpacing.gapLg,
-            AppCard(child: _waitingForAccount),
-            // The one way to get a first account without RDP-ing into the
-            // VPS -- renders nothing unless the bridge can provision.
-            AppSpacing.gapLg,
-            ManagedTerminalsSection(),
-          ],
+        child: _PullToRefresh(
+          child: RememberedScroll(
+            id: 'dashboard-waiting',
+            builder: (context, controller) => ListView(
+              controller: controller,
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: AppSpacing.pagePadding,
+              children: const [
+                _ConnectionHeader(),
+                AppSpacing.gapLg,
+                AppCard(child: _waitingForAccount),
+                // The one way to get a first account without RDP-ing into
+                // the VPS -- renders nothing unless the bridge can provision.
+                AppSpacing.gapLg,
+                ManagedTerminalsSection(),
+              ],
+            ),
+          ),
         ),
       );
     }
@@ -143,18 +152,70 @@ class DashboardTab extends ConsumerWidget {
     }
 
     return SafeArea(
-      child: CustomScrollView(
-        slivers: [
-          // Running Strategy N/S deploys, pinned above the customizable
-          // blocks so their Stop buttons can never be hidden (see
-          // StrategyDeploysCard). Renders nothing when nothing is deployed.
-          const SliverPadding(
-            padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-            sliver: SliverToBoxAdapter(child: StrategyDeploysCard()),
+      child: _PullToRefresh(
+        // Resumes at the same scroll offset after a hop to another tab.
+        child: RememberedScroll(
+          id: 'dashboard',
+          builder: (context, controller) => CustomScrollView(
+            controller: controller,
+            // A short Dashboard must still be pullable.
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              // Running Strategy N/S deploys, pinned above the customizable
+              // blocks so their Stop buttons can never be hidden (see
+              // StrategyDeploysCard). Renders nothing when nothing is deployed.
+              const SliverPadding(
+                padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+                sliver: SliverToBoxAdapter(child: StrategyDeploysCard()),
+              ),
+              ...buildBlockSlivers(context: context, layout: effectiveLayout, builders: builders),
+            ],
           ),
-          ...buildBlockSlivers(context: context, layout: effectiveLayout, builders: builders),
-        ],
+        ),
       ),
+    );
+  }
+}
+
+/// Pull down to nudge the link. Everything on this screen is pushed by the
+/// bridge as it changes, so there is nothing to re-download; what a pull can
+/// usefully do depends on the link:
+///
+/// - no live connection: retry it now ([DashboardNotifier.reconnectNow]);
+/// - connected but the bridge has gone quiet ([DashboardState.telemetryStale]):
+///   force a fresh socket ([DashboardNotifier.reconnectAfterResume]);
+/// - healthy: re-ask for the drawdown reading the risk card shows
+///   ([DashboardNotifier.refreshRiskReading]).
+///
+/// The indicator settles after a short beat rather than waiting on an answer
+/// that may never come; the connection pill and banner say what happened.
+class _PullToRefresh extends ConsumerWidget {
+  const _PullToRefresh({required this.child});
+
+  static const _settleAfter = Duration(milliseconds: 700);
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.tokens;
+    return RefreshIndicator(
+      color: tokens.brand,
+      backgroundColor: tokens.surfaceRaised,
+      onRefresh: () async {
+        AppHaptics.selection();
+        final state = ref.read(dashboardProvider);
+        final notifier = ref.read(dashboardProvider.notifier);
+        if (state.connectionStatus != WebSocketConnectionStatus.connected) {
+          notifier.reconnectNow();
+        } else if (state.telemetryStale) {
+          notifier.reconnectAfterResume();
+        } else {
+          notifier.refreshRiskReading();
+        }
+        await Future<void>.delayed(_settleAfter);
+      },
+      child: child,
     );
   }
 }

@@ -62,7 +62,28 @@ class ExecutionTab extends ConsumerStatefulWidget {
   ConsumerState<ExecutionTab> createState() => _ExecutionTabState();
 }
 
-class _ExecutionTabState extends ConsumerState<ExecutionTab> {
+class _ExecutionTabState extends ConsumerState<ExecutionTab> with AutomaticKeepAliveClientMixin {
+  /// The shell's PageView disposes every page it is not showing, which used
+  /// to throw away the ticket -- side, SL/TP, size, the order status strip --
+  /// whenever the trader glanced at Positions.
+  ///
+  /// The manual ticket is therefore kept alive while it is the mode on
+  /// screen. That is cheap: it rebuilds only its small tick-watching pieces
+  /// (see CommandBarScreen's battery note), and its symbol simply keeps
+  /// streaming, so coming back shows a live price instead of "Fetching
+  /// price...". The strategy forms are not: each watches the whole dashboard
+  /// state, and kept alive off screen they would rebuild on every tick. They
+  /// keep their mode (see [_modeMemoId]) but start fresh, as before.
+  @override
+  bool get wantKeepAlive => _mode == DeployMode.manual;
+
+  /// The chosen [DeployMode], kept in the route's PageStorage so a hop to
+  /// another tab comes back to the same mode even when this tab was not kept
+  /// alive. Session-only.
+  static const _modeMemoId = 'execution-deploy-mode';
+  PageStorageBucket? _modeBucket;
+  bool _modeRestored = false;
+
   /// The symbol the in-flight/most recent GET_REGIME_SNAPSHOT was for.
   /// Tracked so a symbol change re-requests exactly once, rather than on
   /// every rebuild. A dropped connection leaves this unset, so the next
@@ -70,6 +91,23 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
   String? _requestedSymbol;
 
   DeployMode _mode = DeployMode.manual;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _modeBucket = PageStorage.maybeOf(context);
+    if (_modeRestored) return;
+    _modeRestored = true;
+    // Read before the first build, so wantKeepAlive is right from the start.
+    final saved = _modeBucket?.readState(context, identifier: _modeMemoId);
+    if (saved is DeployMode) _mode = saved;
+  }
+
+  void _selectMode(DeployMode mode) {
+    setState(() => _mode = mode);
+    _modeBucket?.writeState(context, mode, identifier: _modeMemoId);
+    updateKeepAlive();
+  }
 
   @override
   void initState() {
@@ -98,6 +136,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final showStrategyX = ref.watch(featureFlagsProvider.select((f) => f.showStrategyXMode));
     final showStrategyZVwap = ref.watch(featureFlagsProvider.select((f) => f.showStrategyZVwapMode));
     final showNightScalp = ref.watch(featureFlagsProvider.select((f) => f.showNightScalpMode));
@@ -143,7 +182,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> {
                 ],
                 selected: {mode},
                 showSelectedIcon: false,
-                onSelectionChanged: (selection) => setState(() => _mode = selection.first),
+                onSelectionChanged: (selection) => _selectMode(selection.first),
               ),
             ),
           ),

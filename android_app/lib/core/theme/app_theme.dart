@@ -156,6 +156,9 @@ abstract final class AppTheme {
         backgroundColor: t.surfaceRaised,
         contentTextStyle: textTheme.bodyMedium,
         actionTextColor: t.brand,
+        // Material 3's default is the inverse-surface colour, which all but
+        // vanishes on this raised surface in the light theme.
+        closeIconColor: t.textSecondary,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: shape.chipRadius),
       ),

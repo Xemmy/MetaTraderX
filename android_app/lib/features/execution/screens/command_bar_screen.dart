@@ -24,6 +24,7 @@ import '../../../widgets/symbol_selector_widget.dart';
 import '../../copy_trade/copy_trade_ui.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
+import '../state/execution_return.dart';
 import 'trade_styles_screen.dart';
 
 /// Command Bar Execution screen: a compact, single-screen order ticket
@@ -269,6 +270,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
   @override
   Widget build(BuildContext context) {
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbolSubscription());
+    rewatchOnExecutionReturn(ref, () => _watchedSymbol);
 
     // See ExecutionPresetRepository's doc comment: this is the one-time
     // "load finished" transition, not a live rebuild trigger. A plain

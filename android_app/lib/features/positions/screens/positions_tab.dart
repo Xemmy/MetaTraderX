@@ -25,6 +25,7 @@ import '../../dashboard/widgets/emergency_actions_panel.dart';
 import '../../dashboard/widgets/emergency_panel.dart';
 import '../../main/state/selected_tab_provider.dart';
 import '../../../widgets/blocks/block_renderer.dart';
+import '../../../widgets/view_memory.dart';
 import '../../../widgets/panel_toggle_header.dart';
 import '../positions_blocks.dart';
 import '../widgets/blocked_action_card.dart';
@@ -362,8 +363,54 @@ class PositionsTab extends ConsumerStatefulWidget {
 /// comparator of its own.
 enum _SortMode { symbol, pnl }
 
+/// What the trader had set up on this tab -- search, filter, sort, layout and
+/// which panels were open. The tab is disposed whenever another one is shown
+/// (the shell's PageView keeps only the visible page), so this is written to
+/// the route's [PageStorage] on the way out and read back on the way in.
+/// Session-only: the bucket lives and dies with the route, so a fresh launch
+/// starts clean.
+@immutable
+class _PositionsViewMemo {
+  const _PositionsViewMemo({
+    required this.query,
+    required this.searchExpanded,
+    required this.filter,
+    required this.sortMode,
+    required this.flatView,
+    required this.collapseGeneration,
+    required this.emergencyExpanded,
+    required this.basketExpanded,
+    required this.averagesExpanded,
+    required this.expandedUnmanaged,
+  });
+
+  final String query;
+  final bool searchExpanded;
+  final _PositionsFilter filter;
+  final _SortMode sortMode;
+  final bool flatView;
+
+  /// Group cards key their expand state on it (see
+  /// [PositionGroupCard.collapseSignal]); without it, "Collapse all" would
+  /// undo itself after a tab hop.
+  final int collapseGeneration;
+  final bool emergencyExpanded;
+  final bool basketExpanded;
+  final bool averagesExpanded;
+  final Set<String> expandedUnmanaged;
+}
+
 class _PositionsTabState extends ConsumerState<PositionsTab> {
+  static const _viewMemoId = 'positions-tab-view';
+
   final _searchController = TextEditingController();
+
+  /// Focused only when the trader opens search by hand. A restored search
+  /// (see [_PositionsViewMemo]) or a tapped exposure row must not pop the
+  /// keyboard, which `autofocus` would.
+  final _searchFocus = FocusNode();
+  PageStorageBucket? _viewBucket;
+  bool _viewRestored = false;
   String _query = '';
   _PositionsFilter _filter = _PositionsFilter.all;
   _SortMode _sortMode = _SortMode.symbol;
@@ -403,8 +450,53 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
   final Set<String> _expandedUnmanaged = <String>{};
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _viewBucket = PageStorage.maybeOf(context);
+    if (_viewRestored) return;
+    _viewRestored = true;
+    final memo = _viewBucket?.readState(context, identifier: _viewMemoId);
+    if (memo is! _PositionsViewMemo) return;
+    _query = memo.query;
+    _searchController.text = memo.query;
+    _searchExpanded = memo.searchExpanded;
+    _filter = memo.filter;
+    _sortMode = memo.sortMode;
+    _flatView = memo.flatView;
+    _collapseGeneration = memo.collapseGeneration;
+    _emergencyExpanded = memo.emergencyExpanded;
+    _basketExpanded = memo.basketExpanded;
+    _averagesExpanded = memo.averagesExpanded;
+    _expandedUnmanaged
+      ..clear()
+      ..addAll(memo.expandedUnmanaged);
+  }
+
+  @override
+  void deactivate() {
+    _viewBucket?.writeState(
+      context,
+      _PositionsViewMemo(
+        query: _query,
+        searchExpanded: _searchExpanded,
+        filter: _filter,
+        sortMode: _sortMode,
+        flatView: _flatView,
+        collapseGeneration: _collapseGeneration,
+        emergencyExpanded: _emergencyExpanded,
+        basketExpanded: _basketExpanded,
+        averagesExpanded: _averagesExpanded,
+        expandedUnmanaged: {..._expandedUnmanaged},
+      ),
+      identifier: _viewMemoId,
+    );
+    super.deactivate();
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -1025,19 +1117,24 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
       // hand-opened block therefore contributes lazy slivers of its own;
       // every other block is a box, and the blocks are arranged -- ordered,
       // sized, shown or hidden -- by the trader (see positions_blocks.dart).
-      child: CustomScrollView(
-        slivers: [
-          const SliverToBoxAdapter(
-            child: ExpTabHeader(ExpTab.positions, padding: EdgeInsets.fromLTRB(12, 12, 12, 0)),
-          ),
-          ...buildBlockSlivers(
-            context: context,
-            layout: layout,
-            builders: builders,
-            padding: const EdgeInsets.all(12),
-            gap: 10,
-          ),
-        ],
+      // Resumes at the same scroll offset after a tab hop.
+      child: RememberedScroll(
+        id: 'positions',
+        builder: (context, controller) => CustomScrollView(
+          controller: controller,
+          slivers: [
+            const SliverToBoxAdapter(
+              child: ExpTabHeader(ExpTab.positions, padding: EdgeInsets.fromLTRB(12, 12, 12, 0)),
+            ),
+            ...buildBlockSlivers(
+              context: context,
+              layout: layout,
+              builders: builders,
+              padding: const EdgeInsets.all(12),
+              gap: 10,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1112,7 +1209,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
         if (_searchExpanded)
           TextField(
             controller: _searchController,
-            autofocus: true,
+            focusNode: _searchFocus,
             onChanged: (value) => setState(() => _query = value),
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
@@ -1140,7 +1237,13 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
               IconButton(
                 icon: const Icon(Icons.search),
                 tooltip: 'Search symbol, ticket, or tranche',
-                onPressed: () => setState(() => _searchExpanded = true),
+                onPressed: () {
+                  setState(() => _searchExpanded = true);
+                  // The field only exists from the next frame on.
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) _searchFocus.requestFocus();
+                  });
+                },
               ),
             Expanded(
               child: SingleChildScrollView(

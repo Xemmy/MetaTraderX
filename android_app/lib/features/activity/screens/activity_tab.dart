@@ -20,6 +20,7 @@ import '../../../widgets/charts/regime_timeline_bar.dart';
 import '../../../widgets/charts/ring_progress_chart.dart';
 import '../../../widgets/charts/segmented_bar_chart.dart';
 import '../../../widgets/collapsible_section_card.dart';
+import '../../../widgets/view_memory.dart';
 import '../../../widgets/exp/exp_tab_headers.dart';
 import '../../../widgets/metric_tile.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
@@ -93,67 +94,73 @@ class _ActivityTabState extends ConsumerState<ActivityTab> {
     }
 
     return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          const ExpTabHeader(ExpTab.analytics),
-          CollapsibleSectionCard(
-            accent: context.tokens.brand,
-            icon: Icons.candlestick_chart_outlined,
-            title: 'Market Watch',
-            subtitle: symbols.isEmpty ? 'No pairs yet' : '${symbols.length} pairs',
-            children: const [MarketWatchPanel(embedded: true)],
-          ),
-          if (showAlerts)
+      // Resumes at the same scroll offset (and, through CollapsibleSectionCard,
+      // with the same sections open) after a tab hop.
+      child: RememberedScroll(
+        id: 'analytics',
+        builder: (context, controller) => ListView(
+          controller: controller,
+          padding: const EdgeInsets.all(16),
+          children: [
+            const ExpTabHeader(ExpTab.analytics),
             CollapsibleSectionCard(
-              accent: AppColors.categoryPurple,
-              icon: Icons.notifications_active_outlined,
-              title: 'Alerts',
-              subtitle: alertRules.isEmpty ? 'No alerts set' : '${alertRules.length} rules armed',
-              children: const [AlertsPanel(embedded: true)],
+              accent: context.tokens.brand,
+              icon: Icons.candlestick_chart_outlined,
+              title: 'Market Watch',
+              subtitle: symbols.isEmpty ? 'No pairs yet' : '${symbols.length} pairs',
+              children: const [MarketWatchPanel(embedded: true)],
             ),
-          if (showStructureMap)
-            CollapsibleSectionCard(
-              accent: AppColors.categoryBlueGrey,
-              icon: Icons.account_tree_outlined,
-              title: 'Structure Map',
-              subtitle: _structureSummary(structure),
-              children: [StructureMapCard(structure: structure, embedded: true)],
-            ),
-          if (showNews)
-            CollapsibleSectionCard(
-              accent: AppColors.categoryIndigo,
-              icon: Icons.newspaper_outlined,
-              title: 'News',
-              subtitle: _newsSubtitle(newsFeed),
-              children: const [NewsPanel(embedded: true)],
-            ),
-          CollapsibleSectionCard(
-            accent: AppColors.categoryBlue,
-            icon: Icons.insights_outlined,
-            title: 'Performance',
-            subtitle: _performanceSubtitle(stats),
-            children: [
-              _StatsGrid(stats: stats, showLatency: showLatency),
-              const SizedBox(height: 12),
-              _PerformanceSection(
-                equityHistory: equityHistory,
-                gridCycles: gridCycles,
-                positions: positions ?? const [],
-                regimeHistory: regimeHistory,
+            if (showAlerts)
+              CollapsibleSectionCard(
+                accent: AppColors.categoryPurple,
+                icon: Icons.notifications_active_outlined,
+                title: 'Alerts',
+                subtitle: alertRules.isEmpty ? 'No alerts set' : '${alertRules.length} rules armed',
+                children: const [AlertsPanel(embedded: true)],
               ),
-            ],
-          ),
-          CollapsibleSectionCard(
-            accent: context.tokens.positive,
-            icon: Icons.receipt_long_outlined,
-            title: 'Execution Log',
-            subtitle: _executionLogSubtitle(tradeUpdates.length + gridCycles.length),
-            children: [
-              RecentActivityPanel(updates: tradeUpdates, gridCycles: gridCycles),
-            ],
-          ),
-        ],
+            if (showStructureMap)
+              CollapsibleSectionCard(
+                accent: AppColors.categoryBlueGrey,
+                icon: Icons.account_tree_outlined,
+                title: 'Structure Map',
+                subtitle: _structureSummary(structure),
+                children: [StructureMapCard(structure: structure, embedded: true)],
+              ),
+            if (showNews)
+              CollapsibleSectionCard(
+                accent: AppColors.categoryIndigo,
+                icon: Icons.newspaper_outlined,
+                title: 'News',
+                subtitle: _newsSubtitle(newsFeed),
+                children: const [NewsPanel(embedded: true)],
+              ),
+            CollapsibleSectionCard(
+              accent: AppColors.categoryBlue,
+              icon: Icons.insights_outlined,
+              title: 'Performance',
+              subtitle: _performanceSubtitle(stats),
+              children: [
+                _StatsGrid(stats: stats, showLatency: showLatency),
+                const SizedBox(height: 12),
+                _PerformanceSection(
+                  equityHistory: equityHistory,
+                  gridCycles: gridCycles,
+                  positions: positions ?? const [],
+                  regimeHistory: regimeHistory,
+                ),
+              ],
+            ),
+            CollapsibleSectionCard(
+              accent: context.tokens.positive,
+              icon: Icons.receipt_long_outlined,
+              title: 'Execution Log',
+              subtitle: _executionLogSubtitle(tradeUpdates.length + gridCycles.length),
+              children: [
+                RecentActivityPanel(updates: tradeUpdates, gridCycles: gridCycles),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

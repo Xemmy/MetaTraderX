@@ -32,12 +32,26 @@ import '../../../widgets/blocks/edit_layout_sheet.dart';
 import '../../../widgets/confirm_destructive_action.dart';
 import '../../settings/screens/settings_tab.dart';
 import '../state/selected_tab_provider.dart';
+import '../widgets/connection_banner.dart';
 
 /// Main app scaffold: a [BottomAppBar] of four destinations around a docked,
 /// glowing FAB for Execution -- Dashboard, Positions, (Execution), Analytics,
-/// Market (plus a floating Ask-AI chip if the Assistant is enabled in Settings) -- backed by a PageController for state-preserved navigation,
+/// Market (plus a floating Ask-AI chip if the Assistant is enabled in Settings) -- backed by a PageController,
 /// plus the PANIC button, a Settings route and the global Multi-Account
 /// Selector in the AppBar.
+///
+/// Tapping a destination fades the new tab in (Material's fade-through for
+/// top-level destinations); swiping still slides. A tap used to slide through
+/// every page in between, flashing their titles and building -- then
+/// disposing -- each one on the way past.
+///
+/// The PageView only keeps the visible page, so what survives a tab switch is
+/// deliberate: Execution keeps itself alive (the ticket and the strategy
+/// forms), and the other tabs keep their scroll offset and open sections in
+/// the route's PageStorage (Positions also its search, filter and sort).
+///
+/// [ConnectionBanner] sits above the pages and says, on every tab, when the
+/// figures may not be live.
 ///
 /// Visual order is not index order: Execution is index 1 but renders in the
 /// centre, because it is the only destination that can open a position. See
@@ -57,8 +71,18 @@ class MainScreen extends ConsumerStatefulWidget {
   ConsumerState<MainScreen> createState() => _MainScreenState();
 }
 
-class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObserver {
+class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late final PageController _pageController = PageController();
+
+  /// A tapped destination fades and settles in. Starts completed, so at rest
+  /// the pages are fully opaque and unscaled.
+  late final AnimationController _fadeThrough = AnimationController(
+    vsync: this,
+    duration: AppMotion.fadeThrough,
+    value: 1,
+  );
+  late final Animation<double> _fadeIn = CurvedAnimation(parent: _fadeThrough, curve: Curves.easeOutCubic);
+  late final Animation<double> _settleIn = Tween<double>(begin: 0.97, end: 1).animate(_fadeIn);
   int _index = 0;
   Timer? _keepAliveStopTimer;
 
@@ -78,6 +102,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
     WidgetsBinding.instance.removeObserver(this);
     _keepAliveStopTimer?.cancel();
     _pageController.dispose();
+    _fadeThrough.dispose();
     super.dispose();
   }
 
@@ -232,15 +257,23 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
               index: kDashboardTabIndex,
               current: current,
               icon: Icons.dashboard_outlined,
+              selectedIcon: Icons.dashboard,
               label: 'Dashboard',
               onTap: onTab,
             ),
-            _NavItem(
-              index: kPositionsTabIndex,
-              current: current,
-              icon: Icons.list_alt_outlined,
-              label: 'Positions',
-              onTap: onTab,
+            // Its own Consumer, so a changing count rebuilds this one item
+            // and not the shell.
+            Consumer(
+              builder: (context, ref, _) => _NavItem(
+                index: kPositionsTabIndex,
+                current: current,
+                icon: Icons.list_alt_outlined,
+                selectedIcon: Icons.list_alt,
+                label: 'Positions',
+                onTap: onTab,
+                badgeCount: ref.watch(dashboardProvider.select((s) => s.basketStatus?.positions.length ?? 0)),
+                badgeSemantics: (n) => '$n open position${n == 1 ? '' : 's'}',
+              ),
             ),
             // The notch the FAB sits in. Execution lives here visually while
             // keeping index 1.
@@ -249,6 +282,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
               index: kActivityTabIndex,
               current: current,
               icon: Icons.insights_outlined,
+              selectedIcon: Icons.insights,
               label: 'Analytics',
               onTap: onTab,
             ),
@@ -258,6 +292,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
               index: -1,
               current: current,
               icon: Icons.settings_outlined,
+              selectedIcon: Icons.settings,
               label: 'Settings',
               onTap: (_) {
                 if (current != -1) AppHaptics.selection();
@@ -299,14 +334,22 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
   }
 
   void _onTabTapped(int index) {
-    if (index != _index) AppHaptics.selection();
+    if (index == _index) return;
+    AppHaptics.selection();
+    _showTab(index);
+  }
+
+  /// Switches straight to [index] and fades it in: no page between here and
+  /// there is built, no title in between flashes past, and nothing on the
+  /// way (the Execution ticket, say) subscribes to anything just to be torn
+  /// down again. Reduce-motion lands on the final frame.
+  void _showTab(int index) {
+    // A field left focused on the tab being left would keep the keyboard up.
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _index = index);
     _syncSelectedTabProvider(index);
-    if (context.reduceMotion) {
-      _pageController.jumpToPage(index);
-    } else {
-      _pageController.animateToPage(index, duration: AppMotion.tabSlide, curve: Curves.easeOut);
-    }
+    if (_pageController.hasClients) _pageController.jumpToPage(index);
+    if (!context.reduceMotion) _fadeThrough.forward(from: 0);
   }
 
   /// Writes the tab index back to [selectedTabProvider] without retriggering
@@ -339,8 +382,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
     // the intervening tabs on the way there is noise.
     ref.listen(selectedTabProvider, (previous, next) {
       if (next == _index) return;
-      setState(() => _index = next);
-      if (_pageController.hasClients) _pageController.jumpToPage(next);
+      _showTab(next);
     });
 
     ref.listen(dashboardProvider.select((s) => s.lastOrderFeedback), (previous, feedback) {
@@ -352,12 +394,30 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
       } else {
         AppHaptics.alarm();
       }
+      // The theme's raised surface with a status icon and an accent edge.
+      // The toast used to be a solid green or red fill under white text --
+      // about 2.5:1 on the dark theme's green, below what WCAG asks for text.
+      final tokens = context.tokens;
+      final accent = feedback.success ? tokens.positive : tokens.negative;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
-            content: Text(feedback.message),
-            backgroundColor: feedback.success ? context.tokens.positive : Theme.of(context).colorScheme.error,
+            content: Row(
+              children: [
+                Icon(feedback.success ? Icons.check_circle_outline : Icons.error_outline, size: 20, color: accent),
+                const SizedBox(width: AppSpacing.md),
+                Expanded(child: Text(feedback.message)),
+              ],
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: context.shape.chipRadius,
+              side: BorderSide(color: tokens.strokeOf(accent)),
+            ),
+            // A refusal is the one worth reading twice: it stays longer and
+            // can be dismissed by hand.
+            duration: Duration(seconds: feedback.success ? 4 : 6),
+            showCloseIcon: !feedback.success,
             // A copied order reports all its accounts in this one toast;
             // the per-account breakdown is one tap away.
             action: feedback.copyBatchId == null
@@ -379,7 +439,14 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         // Scales down rather than being squeezed out by the actions: the title
         // used to vanish on every tab once the action icons took the width.
         titleSpacing: 16,
-        title: _AppBarTitle(title: titles[_index]),
+        title: AnimatedSwitcher(
+          duration: context.reduceMotion ? Duration.zero : AppMotion.toggle,
+          layoutBuilder: (current, previous) => Stack(
+            alignment: AlignmentDirectional.centerStart,
+            children: [...previous, ?current],
+          ),
+          child: _AppBarTitle(key: ValueKey(titles[_index]), title: titles[_index]),
+        ),
         actions: [
           // Phase RISK: PANIC: CLOSE ALL POSITIONS -- always visible and
           // always ENABLED (deliberately not gated on `haltStatus`/
@@ -401,7 +468,9 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
           if (_index != kExecutionTabIndex)
             IconButton(
               key: const ValueKey('panic-close-all'),
-              icon: const Icon(Icons.dangerous),
+              // The loss colour -- app_tokens.dart names `negative` as the
+              // PANIC affordance.
+              icon: Icon(Icons.dangerous, color: context.tokens.negative),
               tooltip: 'PANIC: Close All Positions',
               onPressed: () => _confirmPanicCloseAll(context),
             ),
@@ -422,13 +491,30 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
       ),
       body: Stack(
         children: [
-          PageView(
-            controller: _pageController,
-            onPageChanged: (index) {
-              setState(() => _index = index);
-              _syncSelectedTabProvider(index);
-            },
-            children: tabs,
+          Column(
+            children: [
+              ConnectionBanner(tabIndex: _index),
+              Expanded(
+                child: FadeTransition(
+                  opacity: _fadeIn,
+                  child: ScaleTransition(
+                    scale: _settleIn,
+                    child: PageView(
+                      controller: _pageController,
+                      // Fires for swipes (and once for a tap's own jump,
+                      // which is already the current index by then).
+                      onPageChanged: (index) {
+                        if (index == _index) return;
+                        FocusManager.instance.primaryFocus?.unfocus();
+                        setState(() => _index = index);
+                        _syncSelectedTabProvider(index);
+                      },
+                      children: tabs,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
           // Hidden with the keyboard open and on Execution, where it would
           // sit on the sticky BUY/SELL button.
@@ -529,26 +615,57 @@ class _NavItem extends StatelessWidget {
     required this.index,
     required this.current,
     required this.icon,
+    required this.selectedIcon,
     required this.label,
     required this.onTap,
+    this.badgeCount = 0,
+    this.badgeSemantics,
   });
 
   final int index;
   final int current;
   final IconData icon;
+
+  /// The filled variant, shown while this destination is the current one.
+  final IconData selectedIcon;
   final String label;
   final ValueChanged<int> onTap;
+
+  /// A count shown on the icon (open positions); hidden at zero.
+  final int badgeCount;
+
+  /// What a screen reader says for [badgeCount], e.g. "3 open positions".
+  final String Function(int count)? badgeSemantics;
+
+  /// The icon with its count badge, in the brand colour: an open position is
+  /// not an error, so it does not borrow the error red [Badge] defaults to.
+  /// The bare number is kept out of the semantics tree; the item's own
+  /// Semantics value says it in words instead.
+  Widget _withBadge(BuildContext context, Widget icon) {
+    if (badgeCount <= 0) return icon;
+    final tokens = context.tokens;
+    return ExcludeSemantics(
+      child: Badge.count(
+        count: badgeCount,
+        backgroundColor: tokens.brand,
+        textColor: tokens.onBrand,
+        child: icon,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final selected = index == current;
     final color = selected ? tokens.brand : tokens.textSecondary;
+    final glyph = _withBadge(context, Icon(selected ? selectedIcon : icon, size: 22, color: color));
 
     return Expanded(
       child: Semantics(
         selected: selected,
         button: true,
+        value: badgeCount > 0 ? badgeSemantics?.call(badgeCount) : null,
         child: InkWell(
           onTap: () => onTap(index),
           child: Padding(
@@ -584,10 +701,10 @@ class _NavItem extends StatelessWidget {
                       color: selected ? tokens.fillOf(tokens.brand) : null,
                       borderRadius: BorderRadius.circular(AppRadius.pill),
                     ),
-                    child: Icon(icon, size: 22, color: color),
+                    child: glyph,
                   )
                 else
-                  Icon(icon, size: 22, color: color),
+                  glyph,
                 const SizedBox(height: 2),
                 Text(
                   label,
@@ -633,7 +750,7 @@ class _LockoutBannerBar extends ConsumerWidget implements PreferredSizeWidget {
 /// The app bar title. Chronograph engraves the brand above it, as a watch
 /// prints its maker over the dial.
 class _AppBarTitle extends StatelessWidget {
-  const _AppBarTitle({required this.title});
+  const _AppBarTitle({super.key, required this.title});
 
   final String title;
 

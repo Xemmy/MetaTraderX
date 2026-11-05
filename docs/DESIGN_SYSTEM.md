@@ -223,6 +223,47 @@ last move is felt before the digits are read.
 Every `PnlText` also uses tabular figures by default now, unless the caller's
 style names its own features.
 
+### Live or not: the connection banner
+
+`ConnectionBanner` (`lib/features/main/widgets/connection_banner.dart`) is a
+slim strip under the app bar that says, on every tab, when the figures may not
+be live, with the one action that helps:
+
+| State | Says | Action |
+|---|---|---|
+| Connecting / reconnecting | Reconnecting to the bridge… | — |
+| Disconnected | No connection to the bridge — figures may be out of date. | Retry (`reconnectNow`) |
+| Connected, nothing arriving (`telemetryStale`) | The bridge isn't answering — … | Reconnect (`reconnectAfterResume`) |
+| Selected account in `staleAccountIds` | This account's MT5 terminal isn't reporting — … | — |
+
+**One signal per state, per screen.** On the Dashboard the connection pill
+already states connecting/offline, so the banner only adds what the pill
+cannot show — a quiet bridge, a quiet terminal. It opens and shuts once per
+change, carries no spinner (nothing loops), and is a screen-reader live region.
+
+### What survives a tab switch
+
+The shell's `PageView` keeps only the visible page, so every other tab is
+rebuilt on the way back. What is kept is deliberate, session-only, and lives in
+the route's `PageStorage` under **explicit identifiers**
+(`lib/widgets/view_memory.dart`) — never via a `PageStorageKey`, which would
+hand its slot to every unkeyed scroll view nested inside (a chip row inside a
+keyed section reads the section's `bool` as its scroll offset, and crashes).
+
+- **Execution** keeps its mode. In Manual the whole ticket is kept alive —
+  side, SL/TP, size, the order strip — and its symbol keeps streaming. The
+  strategy forms start fresh: each watches the whole dashboard state and would
+  rebuild on every tick off screen.
+- **Every tab** resumes at its scroll offset (`RememberedScroll`).
+- **Sections and groups** stay open or shut (`CollapsibleSectionCard`,
+  `PositionGroupCard`).
+- **Positions** keeps its search, filter, sort and layout; a restored search
+  does not take focus, so the keyboard stays down.
+
+The Dashboard also pulls to refresh: with no connection it retries now, with a
+quiet bridge it forces a fresh socket, and on a healthy link it re-asks for the
+risk reading — everything else is pushed by the bridge as it changes.
+
 ---
 
 ## 2. Screens
@@ -252,16 +293,27 @@ item: **Execution is the only place in the nav that can open a position**, and
 elevating it says so.
 
 ```
-  Dashboard(0)   Positions(2)   ( FAB → Execution(1) )   Analytics(3)   Assistant(4)
+  Dashboard(0)   Positions(2)   ( FAB → Execution(1) )   Analytics(3)   Settings
+                                                            (Market(4): swipe past Analytics)
 ```
 
 Visual order deliberately differs from index order — the constants in
 `selected_tab_provider.dart` are unchanged, so nothing that jumps between tabs
-had to be renumbered. Settings left the bar for an AppBar gear icon, which is
-how `README.md` already told people to reconfigure.
+had to be renumbered. Settings is the fifth bar item but not a page: it opens
+as a pushed route. Market is the fifth page, reached by swiping past
+Analytics, and the Assistant is a floating "Ask AI" chip when its flag is on.
 
 The four non-centre items keep visible text labels. Icon-only bars assume you
-recognise the glyphs, and the widget tests tap these by label.
+recognise the glyphs, and the widget tests tap these by label. The current
+item shows its filled icon, and Positions carries a count of open positions
+(brand-coloured — an open position is not an error; hidden at zero).
+
+**A tap fades, a swipe slides.** Tapping a destination jumps straight to it
+and fades it in (0.97 → 1 scale, `AppMotion.fadeThrough`) — Material's
+fade-through for top-level destinations. It used to slide through every page
+in between, flashing their titles and building (then disposing) each one on
+the way past. Swiping still slides, because there the pages in between are
+the point.
 
 ### Dashboard — "am I okay?"
 

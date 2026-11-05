@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/theme/app_colors.dart';
 import '../core/theme/theme_context.dart';
+import 'view_memory.dart';
 
 /// A colour-accented, collapsible card for grouping a screen's secondary
 /// controls -- the Settings tab's sections are built from these.
@@ -80,7 +81,13 @@ class CollapsibleSectionCard extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: ExpansionTile(
             key: ValueKey('section-$title-${forceExpanded ? 'forced' : 'free'}'),
-            initiallyExpanded: forceExpanded || initiallyExpanded,
+            // A section the trader opened (or shut) stays that way across a
+            // tab hop -- and, now, across a Settings search that forced it
+            // open in between (core: widgets/view_memory.dart). A forced
+            // section neither reads nor writes that memory.
+            initiallyExpanded:
+                forceExpanded || (rememberedExpansion(context, 'section:$title') ?? initiallyExpanded),
+            onExpansionChanged: forceExpanded ? null : (open) => rememberExpansion(context, 'section:$title', open),
             leading: Icon(icon, color: accent),
             iconColor: accent,
             collapsedIconColor: accent,

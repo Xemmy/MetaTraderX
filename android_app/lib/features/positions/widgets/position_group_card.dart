@@ -21,6 +21,7 @@ import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../widgets/confirm_destructive_action.dart';
 import '../../../widgets/live_flash.dart';
+import '../../../widgets/view_memory.dart';
 import '../../activity/screens/tradingview_chart_screen.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 import 'position_card.dart';
@@ -288,7 +289,13 @@ class PositionGroupCard extends StatelessWidget {
         ),
         child: ExpansionTile(
           key: ValueKey('group-$groupKey-$collapseSignal-$initiallyExpanded'),
-          initiallyExpanded: initiallyExpanded,
+          // An opened group stays open across a tab hop (widgets/
+          // view_memory.dart). The memory is keyed like the tile, so
+          // "Collapse all" and the layout toggle still start it fresh.
+          initiallyExpanded:
+              rememberedExpansion(context, 'group:$groupKey:$collapseSignal:$initiallyExpanded') ?? initiallyExpanded,
+          onExpansionChanged: (open) =>
+              rememberExpansion(context, 'group:$groupKey:$collapseSignal:$initiallyExpanded', open),
           dense: true,
           tilePadding: const EdgeInsets.symmetric(horizontal: 12),
           childrenPadding: EdgeInsets.zero,

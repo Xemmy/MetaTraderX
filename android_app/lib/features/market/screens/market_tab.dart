@@ -6,6 +6,7 @@ import '../../../core/settings/watchlist_repository.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../widgets/collapsible_section_card.dart';
+import '../../../widgets/view_memory.dart';
 import '../../../widgets/exp/exp_tab_headers.dart';
 import '../../activity/screens/news_screen.dart';
 import '../../activity/screens/structure_map_screen.dart';
@@ -29,56 +30,62 @@ class MarketTab extends ConsumerWidget {
     void open(Widget screen) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
 
     return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          const ExpTabHeader(ExpTab.market),
-          if (flags.showMarketSessions)
-            _LinkTile(
-              icon: Icons.schedule_outlined,
-              title: 'Market Sessions',
-              subtitle: 'Sydney, Tokyo, London, New York and overlaps',
-              onTap: () => open(const MarketSessionsScreen()),
+      // Resumes at the same scroll offset (and, through CollapsibleSectionCard,
+      // with the same sections open) after a tab hop.
+      child: RememberedScroll(
+        id: 'market',
+        builder: (context, controller) => ListView(
+          controller: controller,
+          padding: const EdgeInsets.all(16),
+          children: [
+            const ExpTabHeader(ExpTab.market),
+            if (flags.showMarketSessions)
+              _LinkTile(
+                icon: Icons.schedule_outlined,
+                title: 'Market Sessions',
+                subtitle: 'Sydney, Tokyo, London, New York and overlaps',
+                onTap: () => open(const MarketSessionsScreen()),
+              ),
+            if (flags.showNews)
+              _LinkTile(
+                icon: Icons.newspaper_outlined,
+                title: 'News',
+                subtitle: 'Economic calendar and headlines',
+                onTap: () => open(const NewsScreen()),
+              ),
+            if (flags.showStructureMap)
+              _LinkTile(
+                icon: Icons.account_tree_outlined,
+                title: 'Structure Map',
+                subtitle: 'Multi-timeframe structure and points of interest',
+                onTap: () => open(const StructureMapScreen()),
+              ),
+            CollapsibleSectionCard(
+              accent: context.tokens.brand,
+              icon: Icons.candlestick_chart_outlined,
+              title: 'Charts',
+              subtitle: symbols.isEmpty ? 'Add pairs in Analytics > Market Watch' : '${symbols.length} pairs',
+              initiallyExpanded: true,
+              children: [
+                if (symbols.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text('Your Market Watch is empty. Add a pair in the Analytics tab to chart it here.'),
+                  )
+                else
+                  for (final symbol in symbols)
+                    ListTile(
+                      key: ValueKey('market-chart-$symbol'),
+                      dense: true,
+                      leading: const Icon(Icons.show_chart, color: AppColors.categoryBlue),
+                      title: Text(symbol),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => open(TradingViewChartScreen(symbol: symbol)),
+                    ),
+              ],
             ),
-          if (flags.showNews)
-            _LinkTile(
-              icon: Icons.newspaper_outlined,
-              title: 'News',
-              subtitle: 'Economic calendar and headlines',
-              onTap: () => open(const NewsScreen()),
-            ),
-          if (flags.showStructureMap)
-            _LinkTile(
-              icon: Icons.account_tree_outlined,
-              title: 'Structure Map',
-              subtitle: 'Multi-timeframe structure and points of interest',
-              onTap: () => open(const StructureMapScreen()),
-            ),
-          CollapsibleSectionCard(
-            accent: context.tokens.brand,
-            icon: Icons.candlestick_chart_outlined,
-            title: 'Charts',
-            subtitle: symbols.isEmpty ? 'Add pairs in Analytics > Market Watch' : '${symbols.length} pairs',
-            initiallyExpanded: true,
-            children: [
-              if (symbols.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text('Your Market Watch is empty. Add a pair in the Analytics tab to chart it here.'),
-                )
-              else
-                for (final symbol in symbols)
-                  ListTile(
-                    key: ValueKey('market-chart-$symbol'),
-                    dense: true,
-                    leading: const Icon(Icons.show_chart, color: AppColors.categoryBlue),
-                    title: Text(symbol),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => open(TradingViewChartScreen(symbol: symbol)),
-                  ),
-            ],
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

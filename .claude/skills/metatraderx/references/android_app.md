@@ -31,7 +31,7 @@ Long-form doc: `android_app/README.md`. Design system: `docs/DESIGN_SYSTEM.md` a
 
 ## Navigation and screens
 
-The bottom bar (`features/main/screens/main_screen.dart`) has **Dashboard**, **Positions**, a centre FAB for **Execution**, **Analytics**. **Market** is the fifth page, reached by swiping. With the assistant flag on, a floating **Ask AI** chip opens the Assistant as its own screen. Settings opens from the app bar. First launch shows `SetupScreen`, which takes the WSS URL, HMAC secret and optional JWT access token.
+The bottom bar (`features/main/screens/main_screen.dart`) has **Dashboard**, **Positions**, a centre FAB for **Execution**, **Analytics** and **Settings** (a pushed route, not a page). **Market** is the fifth page, reached by swiping. With the assistant flag on, a floating **Ask AI** chip opens the Assistant as its own screen. A tap fades the destination in; a swipe slides. `ConnectionBanner` (`features/main/widgets/`) sits above the pages. Execution keeps itself alive in Manual mode; other tab view state (scroll, open sections, Positions' filters) is kept in the route's PageStorage via `lib/widgets/view_memory.dart` -- use explicit identifiers there, never a `PageStorageKey` (it collides with nested scroll views). First launch shows `SetupScreen`, which takes the WSS URL, HMAC secret and optional JWT access token.
 
 ## Networking and signing
 

@@ -32,6 +32,7 @@
 > | 24 — Track the EA's live drawdown ceiling on the risk budget, not a static setting | **done** | see below |
 > | 25 — Enforced MQL5 desk-check in CI (see `docs/MQL5_DESKCHECK_PLAN.md`) | **done** | see below |
 > | 26a — Feel: haptics vocabulary and live P&L flash (app) | **done** | see below |
+> | 26b — Steady shell: fade-through tabs, state that survives a tab switch, connection banner, readable toasts (app) | **done** | see below |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **884 Flutter tests, 481 bridge tests**, `flutter analyze` clean,
@@ -1447,4 +1448,30 @@ silently at about 1 Hz.
 - `PnlText` uses tabular figures by default. The classic hero's equity cross-fade is laid out from
   the start edge, so it no longer hops sideways when the digit count changes. The theme switch
   runs on `AppMotion.themeSwitch` (the token existed; nothing used it).
+
+### 26b — Steady shell: nothing jumps, nothing resets, nothing pretends — **done**
+
+- **Tabs.** A tapped destination now jumps and fades in (fade-through); it used to slide through
+  every page in between, flickering the AppBar title through them and building/disposing each
+  (the Execution ticket subscribed and unsubscribed its symbol on the way past). Swipes still
+  slide. The current item shows its filled icon; Positions carries an open-positions badge
+  (leaf Consumer, brand colour, spoken as "N open positions"); PANIC wears `negative`.
+- **What survives a tab switch** (`docs/DESIGN_SYSTEM.md` §1c). The PageView keeps only the
+  visible page. Execution is kept alive in Manual mode only: the ticket watches narrowly, while
+  each strategy form watches the whole dashboard state and would rebuild on every tick off
+  screen -- those keep their mode, not their fields. The ticket re-subscribes its symbol on every
+  return, because `DashboardNotifier._watchedSymbols` is a plain set that a closing Scale-in or
+  Modify-grid sheet empties for everyone. Scroll offsets, open sections/groups and Positions'
+  search/filter/sort live in the route's PageStorage under explicit identifiers
+  (`widgets/view_memory.dart`). The first cut used `PageStorageKey`s and failed the suite: a
+  nested GridView inside a keyed section read the section's `bool` as its scroll offset.
+- **Connection banner.** One strip, every tab: reconnecting / offline (Retry) / bridge not
+  answering (Reconnect) / terminal not reporting. Suppressed for the plain states on the
+  Dashboard while its pill says the same. `telemetryStale` and a stale single account were
+  invisible before.
+- **Toasts** are the theme's raised surface with a status icon and an accent hairline instead
+  of a solid green/red fill (white on the dark theme's green was ~2.5:1). Refusals stay 6 s with
+  a close icon (`closeIconColor` set in the theme; M3's default all but vanished in light).
+- **Pull to refresh** on the Dashboard: retry / force a fresh socket / re-ask the risk reading,
+  by link state.
 
