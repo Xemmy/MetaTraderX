@@ -838,9 +838,28 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
         const SizedBox(height: 10),
       ],
       if (positions.isEmpty && pendingOrders.isEmpty)
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 24),
-          child: Center(child: Text('No open positions or pending orders.')),
+        // Not a dead end: the filter bar (and its New Tranche chip) is hidden
+        // while there is nothing to filter, so the way to a first trade is
+        // offered right here.
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 24),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.inbox_outlined, size: 36, color: context.tokens.textSecondary),
+                const SizedBox(height: 8),
+                const Text('No open positions or pending orders.'),
+                const SizedBox(height: 12),
+                FilledButton.tonalIcon(
+                  key: const ValueKey('positions-empty-open-trade'),
+                  onPressed: () => ref.read(selectedTabProvider.notifier).state = kExecutionTabIndex,
+                  icon: const Icon(Icons.bolt_outlined),
+                  label: const Text('Open a trade'),
+                ),
+              ],
+            ),
+          ),
         )
       else if (filteredGroupKeys.isEmpty && filteredUnmanagedPositions.isEmpty)
         Padding(

@@ -19,6 +19,7 @@ import '../../../widgets/charts/gradient_line_chart.dart';
 import '../../../widgets/charts/regime_timeline_bar.dart';
 import '../../../widgets/charts/ring_progress_chart.dart';
 import '../../../widgets/charts/segmented_bar_chart.dart';
+import '../../../core/utils/display_labels.dart';
 import '../../../widgets/collapsible_section_card.dart';
 import '../../../widgets/view_memory.dart';
 import '../../../widgets/exp/exp_tab_headers.dart';
@@ -107,7 +108,7 @@ class _ActivityTabState extends ConsumerState<ActivityTab> {
               accent: context.tokens.brand,
               icon: Icons.candlestick_chart_outlined,
               title: 'Market Watch',
-              subtitle: symbols.isEmpty ? 'No pairs yet' : '${symbols.length} pairs',
+              subtitle: symbols.isEmpty ? 'No pairs yet' : countOf(symbols.length, 'pair'),
               children: const [MarketWatchPanel(embedded: true)],
             ),
             if (showAlerts)
@@ -115,7 +116,7 @@ class _ActivityTabState extends ConsumerState<ActivityTab> {
                 accent: AppColors.categoryPurple,
                 icon: Icons.notifications_active_outlined,
                 title: 'Alerts',
-                subtitle: alertRules.isEmpty ? 'No alerts set' : '${alertRules.length} rules armed',
+                subtitle: alertRules.isEmpty ? 'No alerts set' : '${countOf(alertRules.length, 'rule')} armed',
                 children: const [AlertsPanel(embedded: true)],
               ),
             if (showStructureMap)
@@ -185,7 +186,7 @@ String _structureSummary(MtfStructureMap? map) {
 String _newsSubtitle(NewsFeed feed) {
   if (!feed.available) return 'Not configured';
   final count = feed.events.length + feed.headlines.length;
-  return count == 0 ? 'No news yet' : '$count events today';
+  return count == 0 ? 'No news yet' : '${countOf(count, 'event')} today';
 }
 
 String _performanceSubtitle(SessionTradeStats stats) {
@@ -196,7 +197,7 @@ String _performanceSubtitle(SessionTradeStats stats) {
 }
 
 String _executionLogSubtitle(int count) {
-  return count == 0 ? 'No trade activity yet' : '$count events';
+  return count == 0 ? 'No trade activity yet' : countOf(count, 'event');
 }
 
 class _StatsGrid extends StatelessWidget {
@@ -405,7 +406,7 @@ class _GridCycleRingCard extends StatelessWidget {
                         '${winRate!.toStringAsFixed(0)}%',
                         style: context.text.titleLarge?.copyWith(fontFeatures: AppTypography.numericFeatures),
                       ),
-                      Text('${stats.total} cycles', style: context.text.labelSmall),
+                      Text(countOf(stats.total, 'cycle'), style: context.text.labelSmall),
                     ],
                   ),
                 ),

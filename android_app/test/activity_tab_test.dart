@@ -204,6 +204,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('+42.50 realized · 100% win rate'), findsOneWidget);
-    expect(find.text('1 events'), findsOneWidget);
+    expect(find.text('1 event'), findsOneWidget);
   });
 }

@@ -96,6 +96,12 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // Same reasoning for alert rules: the bridge keeps its own copy, but
         // the app may have changed them while disconnected.
         _syncAlertRules();
+      } else if (state.isAssistantResponding) {
+        // The bridge answers a question on the connection that asked it, so
+        // a drop means that answer is never coming -- not even after a
+        // reconnect. Resolve the turn (its Retry button appears) rather than
+        // leave the Assistant on "Thinking..." with its input disabled.
+        _completeLastAssistantTurn(error: 'The connection dropped before the answer arrived.');
       }
       state = state.copyWith(connectionStatus: status, telemetryStale: false);
     });

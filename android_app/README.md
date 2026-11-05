@@ -166,6 +166,12 @@ Hidden by the `showStructureMap` visibility flag on the Settings tab.
   of date (no connection, a bridge that has stopped answering, a terminal that
   has stopped reporting), with Retry / Reconnect where that helps. Pull down on
   the Dashboard to do the same by hand.
+- **The order ticket** -- after BUY/SELL the button reads "Sending…" until the
+  order is answered (or 10 s pass), so a second tap can't send a second order.
+  A stop or target typed on the wrong side of the market is refused with the
+  reason under the box, never swapped for an earlier distance. A price that
+  stops updating is marked "Indicative" within ~8 s. A decimal comma is read
+  as a point in every numeric field.
 - **Blocks** -- the **Customize** button in the AppBar (Dashboard and
   Positions) adds, removes, reorders and resizes blocks (S = half-width tile,
   M = compact, L = detailed). Layouts are saved per screen; *Reset* restores

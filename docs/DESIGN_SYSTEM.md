@@ -405,6 +405,28 @@ mirror itself if you then pressed the other button.
 **Stop Loss is not optional and does not go under Advanced.** The bridge and
 the EA each independently reject an order without one.
 
+**The ticket says exactly what it will send — once.**
+
+- *One order per tap.* After BUY/SELL the button reads "Sending…" and stays
+  disabled until that order's TRADE_UPDATE or a rejection arrives (or 10 s
+  pass, when the strip says to check Positions before sending again). It used
+  to re-enable the moment the frame was signed, so a second tap was a second
+  order.
+- *The SL/TP box sends only what it shows.* A typed price that cannot be used
+  for the chosen side — past the market, inside the spread, not a number —
+  clears the distance behind it and says why ("A Buy stop goes below
+  1.08514"), and the ticket refuses to send. The reason appears after a pause
+  in typing, or at once when the market moves through a typed price. Before,
+  the box kept the last valid distance: typing 1.0860 for a Buy passes through
+  "1.08", so a 1.0800 stop went out under a box showing 1.0860.
+- *Prices that stop are labelled.* "Indicative" follows a one-shot timer armed
+  by each tick, so a price that stops updating is marked within ~8 s — the
+  label used to appear only when a new tick rebuilt the row, i.e. never when
+  it mattered. Nothing runs while prices flow.
+- *The preview sizes like the send*, drawdown cap included.
+- *A decimal comma is a point* in every numeric field, so a European keypad no
+  longer turns "1,0850" into "10850".
+
 ### Analytics — "what has been happening?"
 
 Full-width gradient equity curve; grid-cycle win rate as rings; per-symbol

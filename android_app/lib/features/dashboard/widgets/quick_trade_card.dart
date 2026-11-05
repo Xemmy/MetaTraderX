@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/execute_order.dart';
@@ -8,6 +7,7 @@ import '../../../core/settings/selected_symbol_provider.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
+import '../../../core/utils/input_formatters.dart';
 import '../../../core/utils/order_validation.dart';
 import '../../../core/utils/price_format.dart';
 import '../../../widgets/app_section_card.dart';
@@ -144,7 +144,7 @@ class _QuickTradeCardState extends ConsumerState<QuickTradeCard> {
         key: key,
         controller: controller,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+        inputFormatters: decimalInputFormatters,
         decoration: InputDecoration(labelText: label, isDense: true),
       );
 

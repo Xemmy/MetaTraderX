@@ -5,6 +5,7 @@ import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/settings/watchlist_repository.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../core/utils/display_labels.dart';
 import '../../../widgets/collapsible_section_card.dart';
 import '../../../widgets/view_memory.dart';
 import '../../../widgets/exp/exp_tab_headers.dart';
@@ -64,7 +65,7 @@ class MarketTab extends ConsumerWidget {
               accent: context.tokens.brand,
               icon: Icons.candlestick_chart_outlined,
               title: 'Charts',
-              subtitle: symbols.isEmpty ? 'Add pairs in Analytics > Market Watch' : '${symbols.length} pairs',
+              subtitle: symbols.isEmpty ? 'Add pairs in Analytics > Market Watch' : countOf(symbols.length, 'pair'),
               initiallyExpanded: true,
               children: [
                 if (symbols.isEmpty)

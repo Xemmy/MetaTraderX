@@ -33,6 +33,7 @@
 > | 25 — Enforced MQL5 desk-check in CI (see `docs/MQL5_DESKCHECK_PLAN.md`) | **done** | see below |
 > | 26a — Feel: haptics vocabulary and live P&L flash (app) | **done** | see below |
 > | 26b — Steady shell: fade-through tabs, state that survives a tab switch, connection banner, readable toasts (app) | **done** | see below |
+> | 26c — Sure ticket: one order per tap, SL/TP boxes send only what they show, honest Indicative (app) | **done** | see below |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **884 Flutter tests, 481 bridge tests**, `flutter analyze` clean,
@@ -1474,4 +1475,32 @@ silently at about 1 Hz.
   a close icon (`closeIconColor` set in the theme; M3's default all but vanished in light).
 - **Pull to refresh** on the Dashboard: retry / force a fresh socket / re-ask the risk reading,
   by link state.
+
+### 26c — Sure ticket: the order ticket says exactly what it will send — **done**
+
+- **One order per tap.** `_submitting` was true for one synchronous span, so BUY re-enabled
+  while the strip still said "Sending..." and a second tap sent a second order (a new orderId,
+  so bridge 1.29's msgId dedup does not apply). The button now reads "Sending…" and stays
+  disabled until the order's first TRADE_UPDATE or a rejection, or for 10 s, after which the
+  strip says to check Positions before sending again.
+- **The SL/TP box sends only what it shows.** `_syncPipsFromPrice` returned early for an empty,
+  unparseable or wrong-side price and kept the last canonical distance -- and typing passes
+  through valid intermediate prices, so the ticket could send a different stop from the one on
+  screen. Those cases now clear the distance and report a reason; the ticket refuses to send.
+  The only behaviour change on a trading path in Phase 26, and it only ever refuses.
+- **"Indicative"** (flagged out of scope in Phase 18) is fixed without a periodic clock: each
+  tick arms one one-shot timer for the moment it would go stale. The quote row now wraps --
+  with the label actually showing, it overflowed narrow screens.
+- **The risk preview** passes `remainingDrawdownPercent` like the readout and the send, so under
+  the cap it no longer quotes a larger position than the one that goes out.
+- **Decimal comma** read as a point in every numeric field (`decimalInputFormatters`, plus the
+  Quick trade card's own filter), so "1,0850" no longer becomes "10850".
+- Finishing touches: Positions' empty state offers "Open a trade"; manual-order groups title as
+  `#9f8e7d` instead of a 32-hex nonce (`shortGroupLabel`; short ids unchanged); an Assistant
+  question in flight when the connection drops resolves as failed (Retry) instead of "Thinking…"
+  forever, and answers have a Copy button; counts are pluralised ("1 event", "1 pair").
+
+**Cannot be verified here** -- needs a real phone and a demo account: the feel of the haptics and
+the flash cadence, the fade-through, the banner through an actual drop (airplane mode) and a
+stopped terminal, and the in-flight button and wrong-side refusal against a live EA.
 

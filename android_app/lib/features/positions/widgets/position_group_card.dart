@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/utils/display_labels.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/ea_config.dart';
@@ -304,7 +305,7 @@ class PositionGroupCard extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  '$symbol · $groupKey',
+                  '$symbol · ${shortGroupLabel(groupKey)}',
                   style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),

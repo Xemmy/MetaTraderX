@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_spacing.dart';
@@ -388,6 +389,30 @@ class _AnswerBubble extends StatelessWidget {
                     ),
                   ),
                 ],
+              ),
+            ),
+          // An answer worth keeping is one tap from the clipboard, rather
+          // than a long-press-and-drag selection on a phone.
+          if (!isError)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: TextButton.icon(
+                key: const ValueKey('assistant-copy-button'),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: turn.answer!));
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context)
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(const SnackBar(content: Text('Answer copied')));
+                },
+                icon: const Icon(Icons.copy_outlined, size: 16),
+                label: const Text('Copy'),
+                style: TextButton.styleFrom(
+                  foregroundColor: tokens.textSecondary,
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
               ),
             ),
           if (onRetry != null)

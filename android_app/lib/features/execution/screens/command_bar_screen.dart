@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,6 +9,7 @@ import '../../../core/models/blocked_action.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/execution_preset.dart';
 import '../../../core/models/symbol_info.dart';
+import '../../../core/models/tick.dart';
 import '../../../core/models/trade_update.dart';
 import '../../../core/network/connection_status.dart';
 import '../../../core/settings/execution_preset_repository.dart';
@@ -117,6 +120,26 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
   /// Trade anyway for it.
   String? _rejectedOrderId;
 
+  /// The order just sent, while nothing has come back for it yet. The submit
+  /// button stays disabled and reads "Sending…" until its TRADE_UPDATE or a
+  /// rejection arrives, so a second tap cannot send a second order -- it used
+  /// to re-enable the moment the frame was signed, while the strip still said
+  /// "Sending...". [_awaitTimeout] lets go if no answer ever comes.
+  String? _awaitingOrderId;
+  Timer? _awaitTimer;
+  static const _awaitTimeout = Duration(seconds: 10);
+
+  /// Set when [_awaitTimeout] ran out with no answer: the button is usable
+  /// again, and the strip says to check Positions before sending again.
+  bool _awaitTimedOut = false;
+
+  /// Why the SL / TP price box can't be used as typed (wrong side of the
+  /// market, not a price), as the field itself reports it. While set the
+  /// ticket refuses to send. Plain fields, not state: only [_submit] reads
+  /// them, and the field draws its own error text.
+  String? _slFieldError;
+  String? _tpFieldError;
+
   /// Bumped whenever Buy/Sell is tapped; the SL/TP boxes re-seed from the
   /// live price when it changes.
   int _refreshTick = 0;
@@ -137,6 +160,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
 
   @override
   void dispose() {
+    _awaitTimer?.cancel();
     _slPipsController.removeListener(_deriveTp);
     final symbol = _watchedSymbol;
     if (symbol != null) ref.read(dashboardProvider.notifier).unwatchSymbol(symbol);
@@ -145,6 +169,32 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
     _tpPipsController.dispose();
     _commentController.dispose();
     super.dispose();
+  }
+
+  /// See [_awaitingOrderId].
+  void _startAwaiting(String orderId) {
+    _awaitTimer?.cancel();
+    _awaitTimer = Timer(_awaitTimeout, () {
+      if (!mounted) return;
+      setState(() {
+        _awaitingOrderId = null;
+        _awaitTimedOut = true;
+      });
+    });
+    setState(() {
+      _awaitingOrderId = orderId;
+      _awaitTimedOut = false;
+    });
+  }
+
+  void _stopAwaiting() {
+    _awaitTimer?.cancel();
+    _awaitTimer = null;
+    if (_awaitingOrderId == null && !_awaitTimedOut) return;
+    setState(() {
+      _awaitingOrderId = null;
+      _awaitTimedOut = false;
+    });
   }
 
   void _syncSymbolSubscription() {
@@ -255,6 +305,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
   void _onSymbolChanged(String newSymbol) {
     if (newSymbol == _symbol) return;
     if (newSymbol.isNotEmpty) ref.read(selectedSymbolProvider.notifier).state = newSymbol;
+    _stopAwaiting();
     setState(() {
       _symbol = newSymbol;
       _pendingOrderId = null;
@@ -299,12 +350,32 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
     // that matters.
     ref.listen(dashboardProvider.select((s) => s.lastOrderFeedback), (previous, feedback) {
       if (feedback == null || feedback.success || _pendingOrderId == null) return;
+      _stopAwaiting();
       setState(() {
         _pendingRejectReason = feedback.message;
         _rejectedOrderId = _pendingOrderId;
         _pendingOrderId = null;
       });
     });
+
+    // The awaited order's first TRADE_UPDATE settles it, filled or not; the
+    // strip then says which. (Re-registered every build, so the selector
+    // always reads the current _awaitingOrderId.)
+    ref.listen<TradeStatus?>(
+      dashboardProvider.select((s) {
+        final id = _awaitingOrderId;
+        if (id == null) return null;
+        for (final u in s.recentTradeUpdates) {
+          if (u.orderId == id) return u.status;
+        }
+        return null;
+      }),
+      (previous, status) {
+        if (status == null) return;
+        if (status == TradeStatus.rejected) AppHaptics.alarm();
+        _stopAwaiting();
+      },
+    );
 
     return SafeArea(
       child: Column(
@@ -379,6 +450,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                       side: _side,
                       refreshToken: _refreshTick,
                       onChanged: () => setState(() {}),
+                      onError: (error) => _slFieldError = error,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -396,6 +468,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                       side: _side,
                       refreshToken: _refreshTick,
                       onChanged: _onTpEditedByHand,
+                      onError: (error) => _tpFieldError = error,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -451,16 +524,21 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                     child: Text(_submitError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
                   ),
                 _OrderStatusStrip(
+                  symbol: _symbol,
                   pendingOrderId: _pendingOrderId,
                   pendingRejectReason: _pendingRejectReason,
                   rejectedOrderId: _rejectedOrderId,
                   onTradeAnyway: _tradeAnyway,
+                  awaiting: _awaitingOrderId != null,
+                  timedOut: _awaitTimedOut,
                 ),
-                if (_pendingOrderId != null || _pendingRejectReason != null) const SizedBox(height: 8),
+                if (_awaitingOrderId == null && (_pendingOrderId != null || _pendingRejectReason != null))
+                  const SizedBox(height: 8),
                 _SubmitButton(
                   symbol: _symbol,
                   side: _side,
                   submitting: _submitting,
+                  awaiting: _awaitingOrderId != null,
                   onSubmit: () => _submit(_side),
                 ),
               ],
@@ -504,6 +582,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
       _rejectedOrderId = null;
       _pendingOrderId = orderId;
     });
+    _startAwaiting(orderId);
   }
 
   Future<void> _submit(OrderSide side) async {
@@ -527,9 +606,22 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
       return;
     }
 
+    // The boxes send only what they show: a price that can't be used for
+    // this direction is refused here, never quietly replaced by the last
+    // distance that could (see _PipsAndPriceField._syncPipsFromPrice).
+    final slFieldError = _slFieldError;
+    if (slFieldError != null) {
+      setState(() => _submitError = 'Stop loss: $slFieldError');
+      return;
+    }
+    final tpFieldError = _tpFieldError;
+    if (tpFieldError != null) {
+      setState(() => _submitError = 'Take profit: $tpFieldError');
+      return;
+    }
     final slPips = double.tryParse(_slPipsController.text.trim());
     if (slPips == null || slPips <= 0) {
-      setState(() => _submitError = 'SL (pips) must be a positive number');
+      setState(() => _submitError = 'Enter a stop loss price first');
       return;
     }
     final tpPips = double.tryParse(_tpPipsController.text.trim());
@@ -597,7 +689,10 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
         _pendingOrderId = orderId;
       }
     });
-    if (orderId != null) AppHaptics.commit();
+    if (orderId != null) {
+      AppHaptics.commit();
+      _startAwaiting(orderId);
+    }
   }
 }
 
@@ -703,20 +798,56 @@ String _connectionLabel(WebSocketConnectionStatus status) => switch (status) {
 /// silent-kill-switch bug this replaces. [onRetry] re-sends the watch
 /// request (DashboardNotifier.watchSymbol), for a symbol that was only
 /// just added to the EA's Market Watch and hasn't produced a quote yet.
-class _PriceRow extends ConsumerWidget {
+class _PriceRow extends ConsumerStatefulWidget {
   const _PriceRow({required this.symbol, required this.onRetry});
 
   final String symbol;
   final VoidCallback onRetry;
 
   /// A tick older than this is shown as `Indicative` rather than a plain
-  /// live price -- computed at build time from the tick's own timestamp,
-  /// not a ticking clock, so this never triggers a rebuild on its own (see
-  /// this file's battery/perf note).
+  /// live price.
   static const _indicativeAfter = Duration(seconds: 8);
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_PriceRow> createState() => _PriceRowState();
+}
+
+/// The label used to be worked out only when something else rebuilt this
+/// row -- and a row is rebuilt by a new tick. So the one case it exists for,
+/// ticks that have stopped, never showed it. Now each tick arms a single
+/// one-shot timer for the moment it would turn indicative: nothing runs
+/// while prices flow (each new tick re-arms it), and a price that stops is
+/// labelled on time. No periodic clock (this file's battery note still
+/// holds).
+class _PriceRowState extends ConsumerState<_PriceRow> {
+  Timer? _indicativeTimer;
+
+  /// The tick the timer was armed for, and the one it has since expired --
+  /// kept so the label follows the timer even if the wall clock disagrees.
+  int? _armedFor;
+  int? _expiredFor;
+
+  void _armIndicative(int tickTimestamp, Duration age) {
+    if (_armedFor == tickTimestamp) return;
+    _indicativeTimer?.cancel();
+    _armedFor = tickTimestamp;
+    final remaining = _PriceRow._indicativeAfter - age;
+    if (remaining <= Duration.zero) return;
+    _indicativeTimer = Timer(remaining + const Duration(milliseconds: 50), () {
+      if (mounted) setState(() => _expiredFor = tickTimestamp);
+    });
+  }
+
+  @override
+  void dispose() {
+    _indicativeTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final symbol = widget.symbol;
+    final onRetry = widget.onRetry;
     final status = ref.watch(dashboardProvider.select((s) => s.connectionStatus));
     final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
     final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
@@ -745,7 +876,8 @@ class _PriceRow extends ConsumerWidget {
     }
 
     final age = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(tick.timestamp));
-    final indicative = age > _indicativeAfter;
+    final indicative = age > _PriceRow._indicativeAfter || _expiredFor == tick.timestamp;
+    if (!indicative) _armIndicative(tick.timestamp, age);
 
     // With the quote cells (Chronograph) the prices live in the cells above;
     // only the stale-price marker remains here.
@@ -754,17 +886,17 @@ class _PriceRow extends ConsumerWidget {
       return Text('Indicative price', style: theme.textTheme.labelSmall?.copyWith(color: context.tokens.brand, fontWeight: FontWeight.w600));
     }
 
-    return Row(
+    // Wraps rather than overflowing: with "Indicative" beside it, the quote
+    // no longer fits one line on a narrow phone or at a large text size.
+    return Wrap(
+      spacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text('BID: ${tick.bid.toStringAsFixed(digits)}', style: theme.textTheme.titleSmall),
-        const SizedBox(width: 8),
         Text('|', style: TextStyle(color: theme.colorScheme.outlineVariant)),
-        const SizedBox(width: 8),
         Text('ASK: ${tick.ask.toStringAsFixed(digits)}', style: theme.textTheme.titleSmall),
-        if (indicative) ...[
-          const SizedBox(width: 8),
+        if (indicative)
           Text('Indicative', style: theme.textTheme.labelSmall?.copyWith(color: context.tokens.brand, fontWeight: FontWeight.w600)),
-        ],
       ],
     );
   }
@@ -785,13 +917,13 @@ enum _LastEdited { pips, price }
 /// the trader actually pressed. The price box is an input surface over that
 /// same number, not a second source of truth.
 ///
-/// The ticket has no side selected until BUY or SELL is tapped, so a typed
-/// price infers one: an SL below the market can only be a BUY stop, above it
-/// only a SELL stop (TP mirrored). That inferred side is what the pips box
-/// is then rendered back through. Consequence worth knowing: because pips is
-/// what gets submitted, typing an SL price that implies BUY and then
-/// pressing SELL places the stop that same *distance* on the other side of
-/// the market, not at the price that was typed.
+/// The direction is chosen before these boxes are touched ([side]), and the
+/// box **sends only what it shows**: a typed price that can't be used for
+/// that direction -- wrong side of the market, inside the spread for a
+/// target, not a number -- clears the canonical pips and reports why
+/// ([onError]), so the screen refuses to send instead of sending the last
+/// distance that did work. Flipping Buy/Sell re-renders the price from the
+/// distance, so the box keeps showing what would go out.
 class _PipsAndPriceField extends ConsumerStatefulWidget {
   const _PipsAndPriceField({
     required this.pipsController,
@@ -801,11 +933,17 @@ class _PipsAndPriceField extends ConsumerStatefulWidget {
     required this.onChanged,
     this.refreshToken = 0,
     this.emptyHint,
+    this.onError,
   });
 
   /// Hint shown while the box is empty but a price is available, e.g. why a
   /// TP is blank ("auto: SL x 2").
   final String? emptyHint;
+
+  /// Told whenever the typed price becomes unusable for this direction (with
+  /// the reason) or usable again (null). The screen refuses to send while it
+  /// holds a reason.
+  final ValueChanged<String?>? onError;
 
   /// Changes whenever the trader taps Buy/Sell: re-seeds the price from the
   /// live quote even when the side itself did not change.
@@ -840,6 +978,15 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
   /// programmatic write sets this, and both listeners bail out while it's up.
   bool _syncing = false;
 
+  /// Why the typed price can't be used, if it can't -- and whether that is on
+  /// screen yet. Shown at once when the market moved through a typed price,
+  /// but only after a pause while typing: a stop typed digit by digit passes
+  /// through unusable values on its way to a good one.
+  String? _error;
+  bool _showError = false;
+  Timer? _errorTimer;
+  static const _errorAfterTyping = Duration(milliseconds: 700);
+
   @override
   void initState() {
     super.initState();
@@ -866,14 +1013,47 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
     // silently changing what it means.
     if (oldWidget.symbol == widget.symbol && oldWidget.side == widget.side && oldWidget.refreshToken == widget.refreshToken) return;
     _lastEdited = _LastEdited.pips;
-    _syncPriceFromPips();
+    // build() follows didUpdateWidget, so no setState from in here.
+    _syncPriceFromPips(rebuild: false);
   }
 
   @override
   void dispose() {
+    _errorTimer?.cancel();
     widget.pipsController.removeListener(_onPipsControllerChanged);
     _priceController.dispose();
     super.dispose();
+  }
+
+  /// Records whether the box is usable, tells the screen, and decides when
+  /// the reason is shown (see [_error]).
+  void _report(String? error, {required bool typing, bool rebuild = true}) {
+    if (error != _error) widget.onError?.call(error);
+    _error = error;
+    _errorTimer?.cancel();
+    _errorTimer = null;
+    // Already on screen and still wrong: keep it there while typing on.
+    final show = error != null && (!typing || _showError);
+    if (error != null && !show) {
+      _errorTimer = Timer(_errorAfterTyping, () {
+        if (mounted && _error != null) setState(() => _showError = true);
+      });
+    }
+    if (show == _showError) return;
+    if (rebuild) {
+      setState(() => _showError = show);
+    } else {
+      _showError = show;
+    }
+  }
+
+  /// Where a price for this box has to sit, for the reason line.
+  String _sideRule(TickPayload tick, SymbolInfo info) {
+    final ask = tick.ask.toStringAsFixed(info.digits);
+    final bid = tick.bid.toStringAsFixed(info.digits);
+    final buying = widget.side == OrderSide.buy;
+    if (widget.isStopLoss) return buying ? 'A Buy stop goes below $ask' : 'A Sell stop goes above $ask';
+    return buying ? 'A Buy target goes above $ask' : 'A Sell target goes below $bid';
   }
 
   void _write(TextEditingController controller, String text) {
@@ -891,17 +1071,19 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
 
   void _onPriceChanged(String _) {
     _lastEdited = _LastEdited.price;
-    _syncPipsFromPrice();
+    _syncPipsFromPrice(typing: true);
     widget.onChanged();
   }
 
-  /// pips -> price, rendered through the currently inferred side.
-  void _syncPriceFromPips() {
+  /// pips -> price, rendered through the currently inferred side. The price
+  /// box then shows exactly what the distance means, so nothing is wrong.
+  void _syncPriceFromPips({bool rebuild = true}) {
     final state = ref.read(dashboardProvider);
     final tick = state.tickForSymbol(widget.symbol);
     final info = state.symbolInfoForSymbol(widget.symbol);
     if (tick == null || info == null || info.pipSize <= 0) return;
 
+    _report(null, typing: false, rebuild: rebuild);
     final pips = double.tryParse(widget.pipsController.text.trim());
     if (pips == null || pips <= 0) {
       _write(_priceController, '');
@@ -914,32 +1096,45 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
   }
 
   /// price -> pips, against the side the ticket is already set to.
-  void _syncPipsFromPrice() {
+  ///
+  /// **The box sends only what it shows.** When the typed price is empty, not
+  /// a number, or unusable for this direction -- a stop above the market on a
+  /// Buy, a target inside the spread -- the canonical pips value is CLEARED,
+  /// so the screen refuses to send rather than sending something else.
+  ///
+  /// It used to be left untouched "while the trader is mid-keystroke". But a
+  /// price typed digit by digit passes through valid ones on the way: typing
+  /// 1.0860 for a Buy at 1.0851 writes a 50-pip stop at "1.08", then ignores
+  /// "1.086" and "1.0860" as wrong-side -- and the ticket would send a stop at
+  /// 1.0800 under a box showing 1.0860. (The old-old screen instead mirrored
+  /// such a price onto the other side of the market; both are gone.)
+  void _syncPipsFromPrice({required bool typing}) {
     final state = ref.read(dashboardProvider);
     final tick = state.tickForSymbol(widget.symbol);
     final info = state.symbolInfoForSymbol(widget.symbol);
     if (tick == null || info == null) return;
 
-    final price = double.tryParse(_priceController.text.trim());
-    if (price == null) return;
-    final resolved = widget.isStopLoss
-        ? pipsFromStopLossPrice(price: price, pipSize: info.pipSize, bid: tick.bid, ask: tick.ask)
-        : pipsFromTakeProfitPrice(price: price, pipSize: info.pipSize, bid: tick.bid, ask: tick.ask);
-    // An unusable price (non-positive, or a TP sitting inside the spread)
-    // leaves the pips box untouched rather than writing a nonsense distance
-    // -- the trader is most likely still mid-keystroke.
-    if (resolved == null) return;
-    // The price sits on the wrong side of the market for the direction this
-    // ticket is set to -- a stop above the market on a Buy, say. Leave pips
-    // alone rather than converting it.
-    //
-    // The old screen accepted this and silently placed the stop the same
-    // distance on the *other* side of the market, which is precisely the
-    // surprise that made the help text four paragraphs long. Declining is
-    // both safer and honest: the price box keeps showing what was typed, so
-    // the disagreement stays visible instead of being quietly resolved.
-    if (resolved.side != widget.side) return;
+    final text = _priceController.text.trim();
+    if (text.isEmpty) {
+      // Empty means none: no TP is sent, and a missing SL is refused at
+      // submit with its own message.
+      _write(widget.pipsController, '');
+      _report(null, typing: typing);
+      return;
+    }
+    final price = double.tryParse(text);
+    final resolved = price == null
+        ? null
+        : widget.isStopLoss
+            ? pipsFromStopLossPrice(price: price, pipSize: info.pipSize, bid: tick.bid, ask: tick.ask)
+            : pipsFromTakeProfitPrice(price: price, pipSize: info.pipSize, bid: tick.bid, ask: tick.ask);
+    if (resolved == null || resolved.side != widget.side) {
+      _write(widget.pipsController, '');
+      _report(price == null || price <= 0 ? 'Not a price' : _sideRule(tick, info), typing: typing);
+      return;
+    }
     _write(widget.pipsController, resolved.pips.toStringAsFixed(1));
+    _report(null, typing: typing);
   }
 
   /// A new tick moves the market under both boxes. Recompute only the one
@@ -948,7 +1143,8 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
   /// distance stays fixed (its price shifts instead).
   void _onTick() {
     if (_lastEdited == _LastEdited.price) {
-      _syncPipsFromPrice();
+      // A market moving through a typed price flags it at once.
+      _syncPipsFromPrice(typing: false);
     } else {
       _syncPriceFromPips();
     }
@@ -972,6 +1168,8 @@ class _PipsAndPriceFieldState extends ConsumerState<_PipsAndPriceField> {
       decoration: InputDecoration(
         isDense: true,
         hintText: hasPrice ? (widget.emptyHint ?? 'price') : 'waiting for price',
+        errorText: _showError ? _error : null,
+        errorMaxLines: 2,
       ),
       onChanged: (_) => _onPriceChanged(''),
     );
@@ -1339,8 +1537,12 @@ class _RiskPreviewSection extends ConsumerWidget {
     final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
     final accountValue = ref.watch(dashboardProvider.select((s) => s.equity ?? s.balance));
     final currency = ref.watch(dashboardProvider.select((s) => s.currency));
+    final remainingDrawdown = ref.watch(dashboardProvider.select((s) => s.remainingDrawdownPercentFor(symbol)));
 
     final slPips = double.tryParse(slPipsController.text.trim()) ?? 0;
+    // The same drawdown cap the send applies (_submit, _SizingBuilder): the
+    // preview used to size without it, so under the cap it quoted a bigger
+    // position than the one that would actually go out.
     final sizing = _computeSizing(
       mode: sizeMode,
       sizeValue: double.tryParse(sizeController.text.trim()),
@@ -1348,6 +1550,7 @@ class _RiskPreviewSection extends ConsumerWidget {
       symbolInfo: symbolInfo,
       accountValue: accountValue,
       currency: currency,
+      remainingDrawdownPercent: remainingDrawdown,
     );
 
     final warning = symbolInfo == null || tick == null
@@ -1423,16 +1626,27 @@ class _RiskWarningBanner extends ConsumerWidget {
 /// before the EA ever received the order.
 class _OrderStatusStrip extends ConsumerWidget {
   const _OrderStatusStrip({
+    required this.symbol,
     required this.pendingOrderId,
     required this.pendingRejectReason,
     this.rejectedOrderId,
     this.onTradeAnyway,
+    this.awaiting = false,
+    this.timedOut = false,
   });
 
+  final String symbol;
   final String? pendingOrderId;
   final String? pendingRejectReason;
   final String? rejectedOrderId;
   final ValueChanged<BlockedAction>? onTradeAnyway;
+
+  /// The submit button is carrying "Sending…" itself, so the strip stays
+  /// quiet rather than saying it twice.
+  final bool awaiting;
+
+  /// The wait for an answer ran out ([_CommandBarScreenState._awaitTimeout]).
+  final bool timedOut;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1479,6 +1693,15 @@ class _OrderStatusStrip extends ConsumerWidget {
     }));
 
     if (update == null) {
+      if (awaiting) return const SizedBox.shrink();
+      if (timedOut) {
+        return _strip(
+          theme,
+          icon: Icons.hourglass_empty,
+          color: context.tokens.brand,
+          text: 'No answer from the EA yet -- check Positions before sending again.',
+        );
+      }
       return _strip(theme, icon: null, color: theme.colorScheme.onSurfaceVariant, text: 'Sending...', spinner: true);
     }
     if (update.status == TradeStatus.rejected) {
@@ -1486,8 +1709,9 @@ class _OrderStatusStrip extends ConsumerWidget {
     }
     final price = update.price;
     final latency = formatExecutionLatencyBadge(update);
+    final digits = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)?.digits)) ?? 5;
     final text = [
-      if (price != null) 'Filled @${price.toStringAsFixed(5)}' else 'Filled',
+      if (price != null) 'Filled @${price.toStringAsFixed(digits)}' else 'Filled',
       if (latency != null) latency,
     ].join(' -- ');
     return _strip(theme, icon: Icons.check_circle_outline, color: context.tokens.positive, text: text);
@@ -1672,12 +1896,17 @@ class _SubmitButton extends ConsumerWidget {
     required this.side,
     required this.submitting,
     required this.onSubmit,
+    this.awaiting = false,
   });
 
   final String symbol;
   final OrderSide side;
   final bool submitting;
   final VoidCallback onSubmit;
+
+  /// An order from this ticket is out and unanswered: disabled, and says so
+  /// (see [_CommandBarScreenState._awaitingOrderId]).
+  final bool awaiting;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1691,7 +1920,7 @@ class _SubmitButton extends ConsumerWidget {
     final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
     final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
     final digits = symbolInfo?.digits ?? 5;
-    final enabled = connected && !stale && !submitting && tick != null;
+    final enabled = connected && !stale && !submitting && !awaiting && tick != null;
 
     final tokens = context.tokens;
     final buying = side == OrderSide.buy;
@@ -1709,7 +1938,13 @@ class _SubmitButton extends ConsumerWidget {
           padding: const EdgeInsets.symmetric(vertical: 14),
         ),
         onPressed: enabled ? onSubmit : null,
-        child: Text(price == null ? verb : '$verb ${price.toStringAsFixed(digits)}'),
+        child: Text(
+          awaiting
+              ? 'Sending…'
+              : price == null
+                  ? verb
+                  : '$verb ${price.toStringAsFixed(digits)}',
+        ),
       ),
     );
   }
