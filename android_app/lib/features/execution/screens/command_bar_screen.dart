@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/analytics/execution_latency.dart';
+import '../../../core/feedback/app_haptics.dart';
 import '../../../core/models/blocked_action.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/execution_preset.dart';
@@ -319,10 +320,13 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
                   _DirectionSelector(
                     symbol: _symbol,
                     side: _side,
-                    onChanged: (side) => setState(() {
-                      _side = side;
-                      _refreshTick++;
-                    }),
+                    onChanged: (side) {
+                      if (side != _side) AppHaptics.selection();
+                      setState(() {
+                        _side = side;
+                        _refreshTick++;
+                      });
+                    },
                   ),
                   const SizedBox(height: 6),
                   _LabeledRow(
@@ -492,6 +496,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
   void _tradeAnyway(BlockedAction blocked) {
     final orderId = ref.read(dashboardProvider.notifier).retryOrderWithOverride(blocked);
     if (orderId == null) return;
+    AppHaptics.commit();
     setState(() {
       _pendingRejectReason = null;
       _rejectedOrderId = null;
@@ -590,6 +595,7 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
         _pendingOrderId = orderId;
       }
     });
+    if (orderId != null) AppHaptics.commit();
   }
 }
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/feedback/app_haptics.dart';
 import '../core/theme/theme_context.dart';
 
 /// The one confirmation dialog every destructive control in this app goes
@@ -58,5 +59,14 @@ Future<bool> confirmDestructiveAction(
   // showDialog resolves to null when dismissed by tapping outside or by the
   // system back gesture. Both mean "no" -- never treat an absent answer as
   // consent for something that closes positions.
-  return confirmed == true;
+  if (confirmed != true) return false;
+  // Felt, not just seen: the heavy pulse is the app's "something is about to
+  // close" (core/feedback/app_haptics.dart). A routine control gets the
+  // lighter "sent" pulse instead.
+  if (danger) {
+    AppHaptics.alarm();
+  } else {
+    AppHaptics.commit();
+  }
+  return true;
 }

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/settings/app_lock_providers.dart';
 import 'core/settings/feature_flags_providers.dart';
 import 'core/settings/settings_providers.dart';
+import 'core/theme/app_spacing.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/design_providers.dart';
 import 'core/theme/theme_mode_providers.dart';
@@ -31,6 +32,10 @@ class MetaTraderXApp extends ConsumerWidget {
       themeMode: ref.watch(themeModeProvider),
       theme: AppTheme.light(design, experimental),
       darkTheme: AppTheme.dark(design, experimental),
+      // The light <-> dark (and design-to-design) blend runs on the app's own
+      // motion token rather than Flutter's default linear 200ms.
+      themeAnimationDuration: AppMotion.themeSwitch,
+      themeAnimationCurve: Curves.easeInOut,
       home: const _AppRoot(),
     );
   }

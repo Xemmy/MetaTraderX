@@ -8,6 +8,7 @@ import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../widgets/app_card.dart';
 import '../../../widgets/exp/exp_widgets.dart';
+import '../../../widgets/live_flash.dart';
 import '../providers/dashboard_providers.dart';
 
 /// TEST ONLY: the experimental Dashboard's three headline blocks, swapped in
@@ -37,6 +38,8 @@ class ExpHero extends ConsumerWidget {
     final (equity, balance, currency) = ref.watch(dashboardProvider.select((s) => (s.equity, s.balance, s.currency)));
     final floating = ref.watch(dashboardProvider.select((s) => s.basketStatus?.accountFloatingPnl));
     final ratio = ref.watch(dashboardProvider.select((s) => s.equityToBalancePercent));
+    // Switching account swaps the figure rather than moving it.
+    final accountId = ref.watch(dashboardProvider.select((s) => s.selectedAccountId));
 
     String money(double? v) => v == null ? '--' : formatMoney(v, currency);
 
@@ -57,11 +60,15 @@ class ExpHero extends ConsumerWidget {
           if (floating != null)
             Padding(
               padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                '${floating > 0 ? '▲ +' : floating < 0 ? '▼ ' : ''}${formatMoney(floating, currency)} floating',
-                style: context.text.titleSmall?.copyWith(
-                  color: tokens.pnl(floating),
-                  fontFeatures: AppTypography.numericFeatures,
+              child: LiveFlash(
+                value: floating,
+                identity: accountId,
+                child: Text(
+                  '${floating > 0 ? '▲ +' : floating < 0 ? '▼ ' : ''}${formatMoney(floating, currency)} floating',
+                  style: context.text.titleSmall?.copyWith(
+                    color: tokens.pnl(floating),
+                    fontFeatures: AppTypography.numericFeatures,
+                  ),
                 ),
               ),
             ),

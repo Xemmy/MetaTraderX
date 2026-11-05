@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import '../../../core/models/basket_status.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/symbol_info.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/utils/price_format.dart';
+import '../../../widgets/live_flash.dart';
 import '../../../widgets/price_track.dart';
 
 /// Slim single-position card, built to stay short however large the numbers
@@ -105,7 +107,7 @@ class PositionCard extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 6),
-            _PnlPill(value: pnl, currency: currency),
+            _PnlPill(value: pnl, currency: currency, identity: position.ticket),
             if (onOpenChart != null) _TinyIcon(icon: Icons.show_chart, tooltip: 'Chart', onPressed: onOpenChart),
             _TinyIcon(icon: Icons.info_outline, tooltip: 'Details', onPressed: () => _showInfoSheet(context)),
           ],
@@ -197,15 +199,29 @@ class PositionCard extends StatelessWidget {
 /// Signed P/L in account currency, shrinking to fit rather than growing the
 /// row when the figure is large.
 class _PnlPill extends StatelessWidget {
-  const _PnlPill({required this.value, this.currency});
+  const _PnlPill({required this.value, this.currency, this.identity});
 
   final double value;
   final String? currency;
+
+  /// The position this pill belongs to, so a reused row never flashes a
+  /// different position's figure as if it had moved.
+  final Object? identity;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final color = tokens.pnl(value);
+    return LiveFlash(
+      value: value,
+      identity: identity,
+      borderRadius: BorderRadius.circular(20),
+      bleed: const EdgeInsets.all(2),
+      child: _pill(tokens, color),
+    );
+  }
+
+  Widget _pill(AppTokens tokens, Color color) {
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 120),
       child: Container(

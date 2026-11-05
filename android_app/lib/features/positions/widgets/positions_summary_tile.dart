@@ -7,6 +7,7 @@ import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/utils/rank_legs.dart';
 import '../../../widgets/app_card.dart';
+import '../../../widgets/live_flash.dart';
 
 /// The Positions screen's glance line: floating P&L across every leg, how
 /// much is open, and how many positions and resting orders there are.
@@ -20,12 +21,17 @@ class PositionsSummaryTile extends StatelessWidget {
     required this.pendingCount,
     required this.currency,
     this.compact = false,
+    this.identity,
   });
 
   final List<BasketPosition> positions;
   final int pendingCount;
   final String? currency;
   final bool compact;
+
+  /// Whose figures these are (the selected account). Switching account swaps
+  /// the P&L rather than moving it, so it must not flash.
+  final Object? identity;
 
   @override
   Widget build(BuildContext context) {
@@ -42,12 +48,16 @@ class PositionsSummaryTile extends StatelessWidget {
       children: [
         Text('FLOATING P&L', style: context.text.labelSmall),
         const SizedBox(height: 2),
-        Text(
-          positions.isEmpty ? '--' : formatMoney(floating, currency),
-          key: const ValueKey('positions-summary-pnl'),
-          style: (compact ? context.text.titleLarge : context.text.headlineSmall)?.copyWith(
-            color: positions.isEmpty ? tokens.textSecondary : tokens.pnl(floating),
-            fontFeatures: numeric,
+        LiveFlash(
+          value: positions.isEmpty ? null : floating,
+          identity: identity,
+          child: Text(
+            positions.isEmpty ? '--' : formatMoney(floating, currency),
+            key: const ValueKey('positions-summary-pnl'),
+            style: (compact ? context.text.titleLarge : context.text.headlineSmall)?.copyWith(
+              color: positions.isEmpty ? tokens.textSecondary : tokens.pnl(floating),
+              fontFeatures: numeric,
+            ),
           ),
         ),
       ],

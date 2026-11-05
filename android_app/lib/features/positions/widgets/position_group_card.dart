@@ -13,11 +13,14 @@ import '../../../core/models/rescue_ended.dart';
 import '../../../core/models/rescue_hedge.dart';
 import '../../../core/models/rescue_status.dart';
 import '../../../core/models/symbol_info.dart';
+import '../../../core/feedback/app_haptics.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/utils/group_exposure_calculator.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../widgets/confirm_destructive_action.dart';
+import '../../../widgets/live_flash.dart';
 import '../../activity/screens/tradingview_chart_screen.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
 import 'position_card.dart';
@@ -320,7 +323,7 @@ class PositionGroupCard extends StatelessWidget {
                 ),
               // A group with nothing filled has no floating P&L to show --
               // a resting order has cost nothing yet.
-              if (positions.isNotEmpty) PnlBadge(value: totalPnl, color: pnlColor),
+              if (positions.isNotEmpty) PnlBadge(value: totalPnl, color: pnlColor, identity: groupKey),
             ],
           ),
           subtitle: Column(
@@ -962,19 +965,34 @@ class PositionGroupCard extends StatelessWidget {
 /// A small rounded, color-filled chip showing a signed P&L figure -- the
 /// compact card's "green/red status badge" for floating profit/loss.
 class PnlBadge extends StatelessWidget {
-  const PnlBadge({super.key, required this.value, required this.color});
+  const PnlBadge({super.key, required this.value, required this.color, this.identity});
 
   final double value;
   final Color color;
 
+  /// The group this badge totals, so a reused header never flashes another
+  /// group's figure as if it had moved.
+  final Object? identity;
+
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
-      child: Text(
-        value.toStringAsFixed(2),
-        style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 12),
+    return LiveFlash(
+      value: value,
+      identity: identity,
+      borderRadius: BorderRadius.circular(8),
+      bleed: const EdgeInsets.all(2),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
+        child: Text(
+          value.toStringAsFixed(2),
+          style: TextStyle(
+            color: color,
+            fontWeight: FontWeight.bold,
+            fontSize: 12,
+            fontFeatures: AppTypography.numericFeatures,
+          ),
+        ),
       ),
     );
   }
@@ -1047,6 +1065,11 @@ class TranchePositionRow extends StatelessWidget {
     return Dismissible(
       key: ValueKey('position-${position.ticket}'),
       direction: DismissDirection.horizontal,
+      // A click the moment the swipe passes the point where letting go would
+      // act -- and again if it is dragged back below it.
+      onUpdate: (details) {
+        if (details.reached != details.previousReached) AppHaptics.selection();
+      },
       background: _SwipeBackground(
         alignment: Alignment.centerLeft,
         color: context.tokens.brand,

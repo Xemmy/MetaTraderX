@@ -22,6 +22,7 @@ import '../../../widgets/app_section_card.dart';
 import '../../../widgets/charts/gradient_line_chart.dart';
 import '../../../widgets/charts/ring_progress_chart.dart';
 import '../../../widgets/charts/segmented_bar_chart.dart';
+import '../../../widgets/live_flash.dart';
 import '../../../widgets/pnl_text.dart';
 import '../../../widgets/blocks/block_renderer.dart';
 import '../../../widgets/status_pill.dart';
@@ -241,6 +242,8 @@ class _EquityHero extends ConsumerWidget {
       dashboardProvider.select((s) => (s.equity, s.balance, s.currency)),
     );
     final floating = ref.watch(dashboardProvider.select((s) => s.basketStatus?.accountFloatingPnl));
+    // Switching account swaps the figure rather than moving it.
+    final accountId = ref.watch(dashboardProvider.select((s) => s.selectedAccountId));
     final history = ref.watch(dashboardProvider.select((s) => s.equityHistory));
     final stats = SessionTradeStats.from(ref.watch(dashboardProvider.select((s) => s.recentTradeUpdates)));
 
@@ -251,9 +254,16 @@ class _EquityHero extends ConsumerWidget {
         children: [
           Text('EQUITY', style: context.sectionLabel),
           const SizedBox(height: 2),
-          // Animated so a ticking equity eases rather than flickers.
+          // Animated so a ticking equity eases rather than flickers. Laid
+          // out from the start edge: the default centred stack made the
+          // outgoing and incoming figures hop sideways whenever the number
+          // of digits changed.
           AnimatedSwitcher(
-            duration: const Duration(milliseconds: 180),
+            duration: AppMotion.toggle,
+            layoutBuilder: (current, previous) => Stack(
+              alignment: AlignmentDirectional.centerStart,
+              children: [...previous, ?current],
+            ),
             child: SplitFigure(
               equity == null ? '--' : formatMoney(equity, currency),
               key: ValueKey(equity),
@@ -265,10 +275,14 @@ class _EquityHero extends ConsumerWidget {
             const SizedBox(height: 2),
             Row(
               children: [
-                PnlText(
-                  floating,
-                  currency: currency,
-                  style: context.text.titleSmall?.copyWith(fontFeatures: AppTypography.numericFeatures),
+                LiveFlash(
+                  value: floating,
+                  identity: accountId,
+                  child: PnlText(
+                    floating,
+                    currency: currency,
+                    style: context.text.titleSmall?.copyWith(fontFeatures: AppTypography.numericFeatures),
+                  ),
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 Flexible(child: Text(small ? 'floating' : 'floating · all legs', style: context.text.labelMedium)),

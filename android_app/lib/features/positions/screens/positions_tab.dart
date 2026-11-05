@@ -959,6 +959,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
           pendingCount: pendingOrders.length,
           currency: state.currency,
           compact: size == BlockSize.small,
+          identity: state.selectedAccountId,
         ),
       ),
       PositionsBlocks.exposure: (_, size) => positions.isEmpty ? null : BlockContent.box(exposureStrip),

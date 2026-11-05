@@ -10,8 +10,10 @@ import '../../../core/models/rescue_ended.dart';
 import '../../../core/models/rescue_hedge.dart';
 import '../../../core/models/rescue_status.dart';
 import '../../../core/models/symbol_info.dart';
+import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../widgets/confirm_destructive_action.dart';
+import '../../../widgets/live_flash.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/utils/profit_cycle_calculator.dart';
 import '../../../core/utils/rank_legs.dart';
@@ -317,11 +319,16 @@ class UnmanagedBucketHeader extends StatelessWidget {
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerRight,
-                  child: Text(
-                    formatSignedMoney(net, currency),
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: tokens.pnl(net),
-                      fontWeight: FontWeight.w700,
+                  child: LiveFlash(
+                    value: net,
+                    identity: '${first.symbol}-$sideLabel',
+                    child: Text(
+                      formatSignedMoney(net, currency),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: tokens.pnl(net),
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: AppTypography.numericFeatures,
+                      ),
                     ),
                   ),
                 ),

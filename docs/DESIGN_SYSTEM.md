@@ -2,7 +2,7 @@
 
 A data-dense trading client that has to stay readable at a glance, in a car
 park in daylight and in bed at midnight. Hence: two themes, both first-class,
-built from one set of semantic tokens -- and four **designs** layered on top,
+built from one set of semantic tokens -- and five **designs** layered on top,
 picked in Settings › Appearance.
 
 - **Implementation:** `android_app/lib/core/theme/`
@@ -178,6 +178,50 @@ Renaming rule: display text is free to change, wire tokens are not.
 `core/utils/wire_labels.dart` is the layer that separates them, and
 feature-flag `id:` values are persisted storage keys — changing one silently
 resets that preference for every existing user.
+
+---
+
+## 1c. Feel — haptics and live figures
+
+Colour and shape say what something *is*; feel says what just *happened*.
+Both follow the motion rules above: every animation ends, only opacity and
+transform animate, and reduce-motion lands on the final frame.
+
+### Haptics (`lib/core/feedback/app_haptics.dart`)
+
+Four meanings, used everywhere and never mixed. Call sites use `AppHaptics`,
+never `HapticFeedback` directly, so a pulse always means the same thing.
+Android's own Vibration & haptics setting still governs all of them.
+
+| Call | Platform pulse | Means | Used by |
+|---|---|---|---|
+| `selection()` | selection click | Moved between choices | Bottom-bar tabs, Buy/Sell and the quote cells, a swipe-to-close passing its threshold |
+| `tap()` | light | The bridge accepted a command | The ACK toast |
+| `commit()` | medium | Something just left the phone | BUY/SELL and Trade anyway, a routine (`danger: false`) confirmation |
+| `alarm()` | heavy | Something is closing, or was refused | Every destructive confirmation (`confirmDestructiveAction` — PANIC included), the ERROR toast |
+
+The destructive pulse lives in `confirmDestructiveAction` itself, so a new
+close/cancel control gets it by going through the helper it already has to
+use. Cancelling a dialog is silent.
+
+### Live figures (`lib/widgets/live_flash.dart`)
+
+`LiveFlash` gives a figure that moved a one-shot tint behind it, in the
+positive colour when it rose and the negative one when it fell, fading out
+over `AppMotion.flash` (600 ms). The quote-board idiom: the direction of the
+last move is felt before the digits are read.
+
+- **Only a change flashes.** The first reading, an unchanged value, an unknown
+  one (`--`) and a different `identity` (a reused row now showing another
+  position, or the account switcher swapping whose figures these are) do not.
+- **P&L only** — the hero's floating line, the Positions summary, position
+  pills, group badges, hand-opened buckets and account rows. Equity, prices
+  and counts stay still; a screen where everything blinks says nothing.
+- **Zero layout cost.** The tint bleeds outside the figure without taking
+  space, and sits behind a `RepaintBoundary`.
+
+Every `PnlText` also uses tabular figures by default now, unless the caller's
+style names its own features.
 
 ---
 

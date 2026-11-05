@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/theme/app_typography.dart';
 import '../core/theme/theme_context.dart';
 import '../core/utils/format_money.dart';
 
@@ -45,9 +46,13 @@ class PnlText extends StatelessWidget {
     final body = currency == null
         ? value.toStringAsFixed(decimals)
         : formatMoney(value.toDouble(), currency);
+    // Tabular figures unless the caller's style already names its own
+    // features: a ticking P&L in proportional digits re-flows on every update
+    // and its decimal point wanders (docs/DESIGN_SYSTEM.md, rule 4).
+    final base = style ?? DefaultTextStyle.of(context).style;
     return Text(
       '$sign$body',
-      style: (style ?? DefaultTextStyle.of(context).style).copyWith(color: tokens.pnl(value)),
+      style: base.copyWith(color: tokens.pnl(value), fontFeatures: base.fontFeatures ?? AppTypography.numericFeatures),
     );
   }
 }

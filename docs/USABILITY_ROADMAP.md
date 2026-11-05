@@ -31,6 +31,7 @@
 > | 23 — Make "Breakeven auto-close" honest: name, threshold, arm state | **done** | see below |
 > | 24 — Track the EA's live drawdown ceiling on the risk budget, not a static setting | **done** | see below |
 > | 25 — Enforced MQL5 desk-check in CI (see `docs/MQL5_DESKCHECK_PLAN.md`) | **done** | see below |
+> | 26a — Feel: haptics vocabulary and live P&L flash (app) | **done** | see below |
 >
 > Branch: `claude/trade-manager-ecosystem-ydk7np`. Green baseline to hold or
 > beat: **884 Flutter tests, 481 bridge tests**, `flutter analyze` clean,
@@ -1421,3 +1422,29 @@ note now says lookup results go to the provider too. Wire change is additive and
 **Not built, flagged**: raw OHLC/candle analysis (the EA broadcasts computed readings only — a real
 candle feed needs a new EA message and its own review); per-symbol regime/structure for symbols other
 than the EA's chart symbol (the bridge caches one reading per account); streaming.
+
+---
+
+## Phase 26 — GUI feel pass: alive, steady, sure (app only)
+
+A "surprise me" GUI request. The design system was already mature (tokens, five designs,
+ornaments, blocks), so this pass is about feel rather than looks: what a trader notices on every
+screen. No wire, schema, EA, bridge or risk-guard change anywhere in it.
+
+### 26a — Feel: haptics vocabulary and live P&L flash — **done**
+
+There was one `HapticFeedback` call in all of `lib/`, and no figure ever moved: P&L updated
+silently at about 1 Hz.
+
+- `core/feedback/app_haptics.dart`: four meanings (`selection` / `tap` / `commit` / `alarm`),
+  table in `docs/DESIGN_SYSTEM.md` §1c. The destructive pulse lives inside
+  `confirmDestructiveAction`, so every close/nuke/cancel control and PANIC get it through the
+  helper they already have to use; cancelling is silent.
+- `widgets/live_flash.dart`: a one-shot tint behind a P&L figure that moved, positive or negative
+  by direction, fading over `AppMotion.flash`. Never on the first reading, an unchanged or
+  unknown value, or a different `identity` (a reused row, a switched account). Opacity only,
+  behind a `RepaintBoundary`, zero layout cost. Applied to P&L only.
+- `PnlText` uses tabular figures by default. The classic hero's equity cross-fade is laid out from
+  the start edge, so it no longer hops sideways when the digit count changes. The theme switch
+  runs on `AppMotion.themeSwitch` (the token existed; nothing used it).
+

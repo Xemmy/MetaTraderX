@@ -14,6 +14,7 @@ import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../widgets/account_mode_badge.dart';
+import '../../../widgets/live_flash.dart';
 import '../../../widgets/pnl_text.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/account_actions.dart';
@@ -231,10 +232,14 @@ class AccountRow extends StatelessWidget {
                     ),
                   ),
                   if (floating != null)
-                    PnlText(
-                      floating,
-                      currency: snapshot.currency,
-                      style: context.text.labelLarge?.copyWith(fontFeatures: AppTypography.numericFeatures),
+                    LiveFlash(
+                      value: floating,
+                      identity: accountId,
+                      child: PnlText(
+                        floating,
+                        currency: snapshot.currency,
+                        style: context.text.labelLarge?.copyWith(fontFeatures: AppTypography.numericFeatures),
+                      ),
                     ),
                 ],
               ),

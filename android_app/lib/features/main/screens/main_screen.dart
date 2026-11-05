@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/background/background_keepalive_providers.dart';
+import '../../../core/feedback/app_haptics.dart';
 import '../../../core/layout/block_layout_providers.dart';
 import '../../../core/models/emergency_halt.dart';
 import '../../../core/network/connection_status.dart';
@@ -258,7 +259,10 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
               current: current,
               icon: Icons.settings_outlined,
               label: 'Settings',
-              onTap: (_) => onSettings(),
+              onTap: (_) {
+                if (current != -1) AppHaptics.selection();
+                onSettings();
+              },
             ),
           ],
         ),
@@ -295,6 +299,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
   }
 
   void _onTabTapped(int index) {
+    if (index != _index) AppHaptics.selection();
     setState(() => _index = index);
     _syncSelectedTabProvider(index);
     if (context.reduceMotion) {
@@ -340,6 +345,13 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
 
     ref.listen(dashboardProvider.select((s) => s.lastOrderFeedback), (previous, feedback) {
       if (feedback == null) return;
+      // The phone answers when the bridge answers: a light pulse for an
+      // accepted command, the heavy one for a refusal.
+      if (feedback.success) {
+        AppHaptics.tap();
+      } else {
+        AppHaptics.alarm();
+      }
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(

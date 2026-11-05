@@ -80,4 +80,11 @@ abstract final class AppMotion {
 
   /// A chart line drawing in, left to right.
   static const drawIn = Duration(milliseconds: 900);
+
+  /// A live figure's one-shot tint fading out after it moved (LiveFlash).
+  static const flash = Duration(milliseconds: 600);
+
+  /// A tapped bottom-bar destination fading (and settling) in, instead of
+  /// sliding through every page between here and there.
+  static const fadeThrough = Duration(milliseconds: 250);
 }

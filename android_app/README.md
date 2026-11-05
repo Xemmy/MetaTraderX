@@ -150,8 +150,13 @@ Hidden by the `showStructureMap` visibility flag on the Settings tab.
 
 ## Designs and customizable screens
 
-- **Designs** -- Settings › Appearance: Classic, Midnight, Carbon or Aurora,
-  each in light and dark. See [`docs/DESIGN_SYSTEM.md`](../docs/DESIGN_SYSTEM.md).
+- **Designs** -- Settings › Appearance: Classic, Midnight, Carbon, Aurora or
+  Chronograph, each in light and dark. See [`docs/DESIGN_SYSTEM.md`](../docs/DESIGN_SYSTEM.md).
+- **Feel** -- P&L figures flash once in the profit or loss colour when they
+  move, and the phone answers with a haptic pulse: a click for moving between
+  choices, a light tap when the bridge accepts a command, a firmer one when an
+  order is sent, and a heavy one when something is closing or was refused.
+  Android's own Vibration & haptics setting turns the pulses off.
 - **Blocks** -- the **Customize** button in the AppBar (Dashboard and
   Positions) adds, removes, reorders and resizes blocks (S = half-width tile,
   M = compact, L = detailed). Layouts are saved per screen; *Reset* restores
