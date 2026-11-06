@@ -473,6 +473,7 @@ int CancelAllPendingOrders(bool sweepAllMagics = false)
 int CloseCommandablePositions(bool bySymbol, string symbol)
 {
    int closed = 0;
+   int outOfScope = 0, rescueAdopted = 0, submitFailed = 0;
    int total = PositionsTotal();
    for(int i = 0; i < total; i++)
    {
@@ -480,18 +481,31 @@ int CloseCommandablePositions(bool bySymbol, string symbol)
       if(ticket == 0)
          continue;
       if(!IsCommandableMagic((long)PositionGetInteger(POSITION_MAGIC)))
+      {
+         outOfScope++;
          continue;
+      }
       if(bySymbol && PositionGetString(POSITION_SYMBOL) != symbol)
          continue;
       if(IsRescueAdoptedTicket(ticket))
+      {
          // A live rescue is managing this ticket (InpRescueAdoptOwnTranche).
          // Skip it here, matching HedgeOrCloseAllOwnedPositions's (kill-switch)
          // existing stance -- NUKE_ALL closing it out from under an active
          // rescue would leave the hedge leg naked instead of a clean unwind.
+         rescueAdopted++;
          continue;
+      }
       if(ClosePositionAsync(ticket))
          closed++;
+      else
+         submitFailed++;
    }
+   // Without this line a sweep that closes nothing is indistinguishable, in the
+   // Experts log, from one that was never received.
+   if(!bySymbol && (outOfScope > 0 || rescueAdopted > 0 || submitFailed > 0))
+      LogWarn(StringFormat("BridgeEA: close sweep (scope=%s) - submitted %d, skipped %d out of scope, %d rescue-adopted, %d submit failure(s)",
+                  BasketScopeName(), closed, outOfScope, rescueAdopted, submitFailed));
    return closed;
 }
 

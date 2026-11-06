@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.40"
+#property version   "4.41"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -2142,6 +2142,17 @@ void ReportRejectedRequest(const MqlTradeRequest &request, const MqlTradeResult 
       result.retcode == TRADE_RETCODE_PLACED ||
       result.retcode == TRADE_RETCODE_DONE_PARTIAL)
       return;
+
+   // A refused CLOSE (ClosePositionAsync/CLOSE_ALL/NUKE_ALL) carries no magic,
+   // so the IsOurMagic filter below used to drop it without a trace: a
+   // broker-rejected "Close everything" left nothing at all in the log.
+   if(request.action == TRADE_ACTION_DEAL && request.position != 0)
+   {
+      LogError(StringFormat("BridgeEA: broker rejected CLOSE of #%I64u (%s) - retcode=%d comment=%s",
+                          request.position, request.symbol, result.retcode, result.comment));
+      // Falls through on purpose: paths that did set a magic keep their existing
+      // REJECTED TRADE_UPDATE below; this only adds the missing log line.
+   }
 
    long magic = (long)request.magic;
    if(!IsOurMagic(magic))
