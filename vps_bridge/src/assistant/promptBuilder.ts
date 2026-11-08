@@ -19,9 +19,13 @@ export function buildAssistantPrompt(
  * use the lookups: the snapshot is a starting point, the tools are the
  * source for anything it lacks, and what they return is data, not orders.
  */
-export function buildAgentSystemPrompt(context: AssistantContextPayload, nowMs: number = Date.now()): string {
+export function buildAgentSystemPrompt(
+  context: AssistantContextPayload,
+  nowMs: number = Date.now(),
+  options: { allowProposals?: boolean } = {}
+): string {
   return [
-    buildSystemPrompt(context, { withTools: true }),
+    buildSystemPrompt(context, { withTools: true, allowProposals: options.allowProposals }),
     `Current time (UTC): ${new Date(nowMs).toISOString()}.`,
   ].join("\n\n");
 }
@@ -36,7 +40,7 @@ export function buildAgentSystemPrompt(context: AssistantContextPayload, nowMs: 
  * it's read-only might still answer as if it could act, which is its own
  * kind of misleading.
  */
-function buildSystemPrompt(context: AssistantContextPayload, options: { withTools?: boolean } = {}): string {
+function buildSystemPrompt(context: AssistantContextPayload, options: { withTools?: boolean; allowProposals?: boolean } = {}): string {
   const sources = options.withTools
     ? "You answer questions about the trader's account using ONLY the JSON account snapshot below " +
       "and the results of the lookup tools you are given -- never invent, estimate, or assume a figure " +
@@ -63,6 +67,17 @@ function buildSystemPrompt(context: AssistantContextPayload, options: { withTool
         "structure and regime readings only exist for the one symbol the EA's chart is on, and the " +
         "trade journal only covers trades this bridge recorded -- state those limits when they matter. " +
         "Use get_trade_history_summary for totals instead of adding up rows yourself."
+    );
+  }
+
+  if (options.withTools && options.allowProposals) {
+    parts.push(
+      "You still cannot place, close or modify trades or change anything yourself. When the trader asks " +
+        "to change a supported EA setting, call propose_settings_change: the app shows them a card and " +
+        "THEY decide. Never say a change was made -- say it was proposed for them to confirm. Check " +
+        "get_ea_settings for current values and limits first. If the request maps to no supported " +
+        "setting (e.g. Auto SL in pips -- Auto SL is a percent of balance per symbol/side group), say " +
+        "what exists instead and do not propose anything."
     );
   }
 

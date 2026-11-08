@@ -1,5 +1,7 @@
 /**
- * A read-only data lookup the model may request mid-answer. Defined by the
+ * A data lookup (or, with the app's opt-in, the propose_settings_change
+ * tool, which only records a proposal for the app) the model may request
+ * mid-answer. Defined by the
  * bridge (assistant/tools.ts), never by the client or the model: this
  * interface only describes the shape adapters translate into each provider's
  * tool format. `inputSchema` is JSON Schema for the arguments.

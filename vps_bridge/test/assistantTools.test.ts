@@ -21,6 +21,7 @@ function dataSource(overrides: Partial<AssistantDataSource> = {}): AssistantData
     lastTick: () => undefined,
     tradeHistory: () => [],
     news: () => ({ fetchedAt: 0, stale: false, available: false, events: [], headlines: [] }),
+    eaConfig: () => undefined,
     nowMs: () => NOW,
     ...overrides,
   };
@@ -39,6 +40,26 @@ describe("assistant tool definitions", () => {
     for (const t of ASSISTANT_TOOLS) {
       expect(t.definition.name).toMatch(/^get_/);
     }
+  });
+
+  it("keeps propose_settings_change out of the read-only tool list (it is dispatched separately)", () => {
+    expect(isAssistantTool("propose_settings_change")).toBe(false);
+  });
+
+  it("get_ea_settings allow-lists groups and fields", () => {
+    const data = dataSource({
+      eaConfig: () => ({
+        manualRiskGuard: { effective: { enabled: true, riskPercent: 1, secret: 1 }, bounds: { riskPercent: { min: 0.1, max: 100 } } },
+        rescue: { effective: { maxConcurrent: 2, defaultHedgeSlUsd: 5 }, bounds: {} },
+        somethingElse: { effective: { x: 1 } },
+      }),
+    });
+    const out = run("get_ea_settings", {}, data);
+    expect(out.available).toBe(true);
+    expect(out.groups.manualRiskGuard.effective).toEqual({ enabled: true, riskPercent: 1 });
+    expect(out.groups.rescue.effective).toEqual({ maxConcurrent: 2 });
+    expect(out.groups.somethingElse).toBeUndefined();
+    expect(run("get_ea_settings", {}).available).toBe(false);
   });
 
   it("recognises only tools it defines", () => {

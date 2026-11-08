@@ -2624,6 +2624,41 @@ export interface QAssistantPayload {
    * app replays what it already displays. Absent = a fresh conversation.
    */
   history?: AssistantHistoryTurn[];
+  /**
+   * True when the app has the "assistant may propose settings changes" flag
+   * on. Only then does the bridge offer the model `propose_settings_change`
+   * and may the reply carry `proposals`. Absent/false = exactly the old
+   * read-only behaviour.
+   */
+  allowProposals?: boolean;
+}
+
+/**
+ * The only wire commands the assistant may *propose*. A proposal is data
+ * returned to the asking app; only the app sends the command, after the
+ * trader confirms. Never includes orders, closes, cancels,
+ * RESET_SAFETY_LOCKOUT or per-ticket/grid commands.
+ */
+export const ASSISTANT_PROPOSAL_COMMANDS = [
+  "SET_EA_CONFIG",
+  "SET_GLOBAL_BREAKEVEN",
+  "SET_GLOBAL_BREAKEVEN_TRAIL",
+  "ENABLE_AUTO_STRATEGY",
+  "DISABLE_AUTO_STRATEGY",
+  "SET_BASKET_TARGET",
+  "SET_BASKET_EQUITY_TRAIL",
+  "SET_TIME_EXIT_RULE",
+  "SET_SYMBOL_BREAKEVEN_CLOSE",
+  "SET_SYMBOL_BREAKEVEN_LOCK",
+] as const;
+export type AssistantProposalCommand = (typeof ASSISTANT_PROPOSAL_COMMANDS)[number];
+
+/** A settings change the assistant suggests. Nothing has been applied; the app renders it as a confirm card. */
+export interface AssistantProposalPayload {
+  id: string;
+  command: AssistantProposalCommand;
+  /** Validated against the real command's schema; never contains `requestId`. */
+  payload: Record<string, unknown>;
 }
 
 /** One completed question/answer exchange, replayed by the app as conversation memory. */
@@ -2647,6 +2682,8 @@ export interface AssistantResponsePayload {
    * it answered from the snapshot alone.
    */
   toolsUsed?: string[];
+  /** Suggested settings changes (only when the question had allowProposals). Data only -- see AssistantProposalPayload. */
+  proposals?: AssistantProposalPayload[];
 }
 
 /**

@@ -1,5 +1,7 @@
 import type { AssistantHistoryTurn } from "../schemas/types";
 import { ChatMessage, LlmProvider, LlmProviderError, ToolDefinition } from "./llmProvider";
+import type { AssistantProposalPayload } from "../schemas/types";
+import { PROPOSE_TOOL_NAME, ProposalSink, executeProposeSettingsChange } from "./proposals";
 import { AssistantDataSource, executeAssistantTool, isAssistantTool } from "./tools";
 
 export interface AssistantAgentOptions {
@@ -15,12 +17,20 @@ export interface AssistantAgentOptions {
   /** Wall-clock budget for the whole question, checked between provider calls. */
   deadlineMs: number;
   nowMs?: () => number;
+  /**
+   * When present, `propose_settings_change` is dispatched into this sink (the
+   * caller must also have put its definition in `tools`). When absent, a call
+   * to it is an unknown tool. The sink can only record data for the app.
+   */
+  proposalSink?: ProposalSink;
 }
 
 export interface AssistantAgentResult {
   answer: string;
   /** Tool names in first-call order, de-duplicated. */
   toolsUsed: string[];
+  /** Suggested settings changes, only present when the sink collected any. */
+  proposals?: AssistantProposalPayload[];
 }
 
 const BUDGET_NOTE =
@@ -31,7 +41,8 @@ const GAVE_UP_ANSWER = "I couldn't finish that analysis with the data lookups av
 
 /**
  * Runs the question through the model, executing the read-only tools it asks
- * for (assistant/tools.ts) until it answers in plain text.
+ * for (assistant/tools.ts) until it answers in plain text. With a proposalSink
+ * it may also record settings proposals (data only; nothing is sent).
  *
  * Bounded three ways so a confused or manipulated model can't run up cost:
  * `maxToolRounds` caps tool-requesting rounds, `deadlineMs` caps wall-clock
@@ -55,6 +66,11 @@ export async function runAssistantAgent(options: AssistantAgentOptions): Promise
   messages.push({ role: "user", content: options.question });
 
   const toolsUsed: string[] = [];
+  const sink = options.proposalSink;
+  const finish = (answer: string): AssistantAgentResult => {
+    const proposals = sink?.list() ?? [];
+    return { answer, toolsUsed, ...(proposals.length > 0 ? { proposals } : {}) };
+  };
 
   for (let round = 0; round <= maxToolRounds; round++) {
     const outOfTime = now() - startedAt >= deadlineMs;
@@ -69,13 +85,23 @@ export async function runAssistantAgent(options: AssistantAgentOptions): Promise
     const result = await provider.step(system, mustAnswer ? [...messages, { role: "user", content: BUDGET_NOTE }] : messages, tools);
 
     if (result.toolCalls.length === 0 || mustAnswer) {
-      return { answer: result.text.trim() !== "" ? result.text : GAVE_UP_ANSWER, toolsUsed };
+      return finish(result.text.trim() !== "" ? result.text : GAVE_UP_ANSWER);
     }
 
     messages.push({ role: "assistant", content: result.text, toolCalls: result.toolCalls });
     messages.push({
       role: "tool",
       results: result.toolCalls.map((call) => {
+        if (sink && call.name === PROPOSE_TOOL_NAME) {
+          if (!toolsUsed.includes(call.name)) toolsUsed.push(call.name);
+          let content: string;
+          try {
+            content = JSON.stringify(executeProposeSettingsChange(call.input, sink));
+          } catch {
+            content = JSON.stringify({ error: "The proposal failed." });
+          }
+          return { toolCallId: call.id, name: call.name, content };
+        }
         if (isAssistantTool(call.name) && !toolsUsed.includes(call.name)) toolsUsed.push(call.name);
         return { toolCallId: call.id, name: call.name, content: executeAssistantTool(call.name, call.input, data) };
       }),
@@ -83,5 +109,5 @@ export async function runAssistantAgent(options: AssistantAgentOptions): Promise
   }
 
   // Unreachable: the final round always returns above.
-  return { answer: GAVE_UP_ANSWER, toolsUsed };
+  return finish(GAVE_UP_ANSWER);
 }

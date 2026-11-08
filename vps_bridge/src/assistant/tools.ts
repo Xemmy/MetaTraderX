@@ -9,6 +9,7 @@ import { TRADE_HISTORY_MAX_LIMIT } from "../schemas/getTradeHistory.schema";
 import { asRecord } from "../utils/asRecord";
 import { summarizeTradeHistory } from "./historySummary";
 import type { ToolDefinition } from "./llmProvider";
+import { EA_CONFIG_ALLOWED, EA_CONFIG_DENIED_FIELDS } from "./proposals";
 
 /**
  * The read-only lookups the assistant may make mid-answer.
@@ -17,6 +18,9 @@ import type { ToolDefinition } from "./llmProvider";
  * tool reads from [AssistantDataSource], an interface that exposes caches and
  * the journal and nothing else -- no socket, no relay, no order path. A new
  * tool cannot reach a trade function because none is reachable from here.
+ * The one non-`get_` tool, propose_settings_change (proposals.ts), is
+ * dispatched separately and can only append to a ProposalSink that the app
+ * later renders as a confirm card -- it has no send path either.
  *
  * Account scope is fixed by the caller (wsServer.ts builds one data source per
  * question, already bound to the asking connection's account). No tool takes an
@@ -39,6 +43,8 @@ export interface AssistantDataSource {
   lastTick(): { symbol: string; bid: number; ask: number } | undefined;
   tradeHistory(filter: GetTradeHistoryPayload): TradeHistoryEntryPayload[];
   news(): NewsFeedPayload;
+  /** Latest cached EA_CONFIG payload for the bound account, if any. */
+  eaConfig(): unknown;
   nowMs(): number;
 }
 
@@ -120,6 +126,34 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
       const info = asRecord(data.accountInfo());
       if (!info) return { available: false };
       return { available: true, ...pickKeys(info, ACCOUNT_KEYS) };
+    },
+  },
+  {
+    definition: {
+      name: "get_ea_settings",
+      description:
+        "Current values (effective) and allowed ranges (bounds) of the EA settings the trader can change: " +
+        "Auto SL (manualRiskGuard), Auto TP (manualTpGuard), kill switch, breakevens, trail, virtual SL/TP, " +
+        "basket scope, reversal guard, rescue. Returns available:false if the EA has not reported yet.",
+      inputSchema: noArgs,
+    },
+    execute: (_input, data) => {
+      const config = asRecord(data.eaConfig());
+      if (!config) return { available: false };
+      const groups: Record<string, unknown> = {};
+      for (const [group, fields] of Object.entries(EA_CONFIG_ALLOWED)) {
+        const g = asRecord(config[group]);
+        if (!g) continue;
+        const keep = (src: unknown): Record<string, unknown> => {
+          const rec = asRecord(src) ?? {};
+          const denied = EA_CONFIG_DENIED_FIELDS[group] ?? [];
+          return Object.fromEntries(
+            Object.entries(rec).filter(([k]) => !denied.includes(k) && (fields === null || fields.includes(k)))
+          );
+        };
+        groups[group] = { effective: keep(g.effective), bounds: keep(g.bounds) };
+      }
+      return { available: true, groups };
     },
   },
   {

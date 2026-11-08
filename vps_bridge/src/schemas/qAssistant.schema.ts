@@ -9,8 +9,10 @@
  * state store (its one deliberate exception, the structure/regime caches,
  * exists for transient chart data, not account data -- see
  * docs/USABILITY_ROADMAP.md's AI Assistant phase for why this shape was
- * chosen). Read-only: no order fields anywhere in this schema, and the
- * bridge's reply can only ever be text (see assistant/llmProvider.ts).
+ * chosen). No order fields anywhere in this schema. The bridge's reply is
+ * text plus, only when `allowProposals` is set, proposed settings changes
+ * (assistant/proposals.ts) -- data the app shows as a confirm card; no
+ * assistant code can reach a send path.
  *
  * `context` is intentionally an allow-list, not "whatever DashboardState
  * has" -- see AssistantContextPayload's own doc comment in schemas/types.ts
@@ -49,6 +51,10 @@ export const qAssistantSchema = {
         },
       },
     },
+    // Opt-in from the app's feature flag. Does not make the schema carry any
+    // order field: the bridge answers with *proposals* (data) that the app
+    // may turn into a normal signed command only after the trader confirms.
+    allowProposals: { type: "boolean" },
     context: {
       type: "object",
       additionalProperties: false,

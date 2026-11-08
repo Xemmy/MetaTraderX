@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { runAssistantAgent } from "../src/assistant/agentLoop";
 import { LlmProviderError, type ChatMessage, type ChatStepResult, type LlmProvider } from "../src/assistant/llmProvider";
+import { createProposalSink, proposeSettingsChangeDefinition } from "../src/assistant/proposals";
 import { ASSISTANT_TOOL_DEFINITIONS, type AssistantDataSource } from "../src/assistant/tools";
 
 const data: AssistantDataSource = {
@@ -12,6 +13,7 @@ const data: AssistantDataSource = {
   lastTick: () => undefined,
   tradeHistory: () => [],
   news: () => ({ fetchedAt: 0, stale: false, available: false, events: [], headlines: [] }),
+  eaConfig: () => undefined,
   nowMs: () => 0,
 };
 
@@ -112,5 +114,44 @@ describe("runAssistantAgent", () => {
   it("propagates a provider error", async () => {
     const provider: LlmProvider = { complete: vi.fn(), step: vi.fn().mockRejectedValue(new LlmProviderError("down")) };
     await expect(runAssistantAgent({ ...base, provider })).rejects.toThrow("down");
+  });
+
+  describe("proposals", () => {
+    const call = { id: "p1", name: "propose_settings_change", input: { command: "SET_EA_CONFIG", payload: { manualRiskGuard: { enabled: true, riskPercent: 1 } } } };
+
+    it("collects a proposal into result.proposals", async () => {
+      const { provider } = scripted([
+        { text: "", toolCalls: [call] },
+        { text: "Proposed.", toolCalls: [] },
+      ]);
+      const result = await runAssistantAgent({
+        ...base,
+        provider,
+        tools: [...ASSISTANT_TOOL_DEFINITIONS, proposeSettingsChangeDefinition],
+        proposalSink: createProposalSink(),
+      });
+      expect(result.proposals).toHaveLength(1);
+      expect(result.proposals?.[0].command).toBe("SET_EA_CONFIG");
+    });
+
+    it("treats the tool as unknown without a sink", async () => {
+      const { provider, calls } = scripted([
+        { text: "", toolCalls: [call] },
+        { text: "Sorry.", toolCalls: [] },
+      ]);
+      const result = await runAssistantAgent({ ...base, provider });
+      expect(result.proposals).toBeUndefined();
+      const content = (calls[1][2] as { results: { content: string }[] }).results[0].content;
+      expect(JSON.parse(content).error).toMatch(/Unknown tool/);
+    });
+
+    it("keeps proposals made before the forced-final round", async () => {
+      const { provider } = scripted([
+        { text: "", toolCalls: [call] },
+        { text: "done", toolCalls: [{ id: "x", name: "get_positions", input: {} }] },
+      ]);
+      const result = await runAssistantAgent({ ...base, maxToolRounds: 1, provider, proposalSink: createProposalSink() });
+      expect(result.proposals).toHaveLength(1);
+    });
   });
 });

@@ -43,6 +43,12 @@ describe("Q_ASSISTANT envelope acceptance", () => {
 });
 
 describe("Q_ASSISTANT payload schema", () => {
+  it("accepts allowProposals boolean and rejects a non-boolean", () => {
+    const ok = { question: "auto sl 1%", context: validContext, allowProposals: true };
+    expect(validatePayloadForType("Q_ASSISTANT", ok).valid).toBe(true);
+    expect(validatePayloadForType("Q_ASSISTANT", { ...ok, allowProposals: "yes" }).valid).toBe(false);
+  });
+
   it("accepts a well-formed question and context", () => {
     expect(validatePayloadForType("Q_ASSISTANT", { question: "What is costing me most?", context: validContext }).valid).toBe(
       true

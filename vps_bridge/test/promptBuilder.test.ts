@@ -55,6 +55,15 @@ describe("buildAssistantPrompt", () => {
 describe("buildAgentSystemPrompt", () => {
   const at = Date.UTC(2026, 9, 27, 12, 0, 0);
 
+  it("adds the proposal section only when proposals are enabled", () => {
+    const off = buildAgentSystemPrompt(context, 0);
+    const on = buildAgentSystemPrompt(context, 0, { allowProposals: true });
+    expect(off).not.toContain("propose_settings_change");
+    expect(on).toContain("propose_settings_change");
+    expect(on.toLowerCase()).toContain("never say a change was made");
+    expect(on.toLowerCase()).toMatch(/cannot place/);
+  });
+
   it("keeps the read-only contract and embeds the snapshot", () => {
     const system = buildAgentSystemPrompt(context, at);
     expect(system).toContain(JSON.stringify(context));

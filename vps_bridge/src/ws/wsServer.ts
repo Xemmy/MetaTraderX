@@ -61,6 +61,7 @@ import { createAssistantProvider } from "../assistant/providerFactory";
 import { buildAgentSystemPrompt } from "../assistant/promptBuilder";
 import { runAssistantAgent } from "../assistant/agentLoop";
 import { ASSISTANT_TOOL_DEFINITIONS, type AssistantDataSource } from "../assistant/tools";
+import { createProposalSink, proposeSettingsChangeDefinition } from "../assistant/proposals";
 import { LlmProviderError } from "../assistant/llmProvider";
 import { createNewsProvider } from "../news/providerFactory";
 import { NewsPoller } from "../news/newsPoller";
@@ -1532,7 +1533,8 @@ export class WsRelayServer {
 
     // AI Assistant: same stance as GET_STRUCTURE_SNAPSHOT immediately above
     // -- answered directly, before the risk guards below, because it places
-    // nothing. The context payload was already built and redacted app-side
+    // nothing (at most it returns settings *proposals*, data the app shows as
+    // a confirm card; no assistant code can reach a send path). The context payload was already built and redacted app-side
     // (android_app's core/models/assistant_context.dart), so there is no
     // cache to consult here, only a provider call to make. That call is
     // genuinely async (an HTTP round-trip to the LLM), unlike every other
@@ -2086,14 +2088,19 @@ export class WsRelayServer {
       return;
     }
 
+    // A sink exists only when the app opted in. It can only collect data for
+    // this reply; nothing here is forwarded to the EA.
+    const proposalSink = payload.allowProposals === true ? createProposalSink() : undefined;
+
     let result: Awaited<ReturnType<typeof runAssistantAgent>>;
     try {
       result = await runAssistantAgent({
         provider: this.assistantProvider,
-        system: buildAgentSystemPrompt(payload.context),
+        system: buildAgentSystemPrompt(payload.context, Date.now(), { allowProposals: proposalSink !== undefined }),
+        proposalSink,
         question: payload.question,
         history: payload.history,
-        tools: ASSISTANT_TOOL_DEFINITIONS,
+        tools: proposalSink ? [...ASSISTANT_TOOL_DEFINITIONS, proposeSettingsChangeDefinition] : ASSISTANT_TOOL_DEFINITIONS,
         data: this.buildAssistantDataSource(this.resolveGuardAccountId(accountId)),
         maxToolRounds: config.assistant.maxToolRounds,
         deadlineMs: config.assistant.totalTimeoutMs,
@@ -2108,6 +2115,7 @@ export class WsRelayServer {
     this.sendReply(socket, "ASSISTANT_RESPONSE", accountId, {
       answer: result.answer,
       ...(result.toolsUsed.length > 0 ? { toolsUsed: result.toolsUsed } : {}),
+      ...(result.proposals && result.proposals.length > 0 ? { proposals: result.proposals } : {}),
     } satisfies AssistantResponsePayload);
     // Tool names only: lookup arguments and results carry account data and stay out of the log.
     logger.debug("Answered Q_ASSISTANT", {
@@ -2116,6 +2124,8 @@ export class WsRelayServer {
       questionLength: payload.question.length,
       historyTurns: payload.history?.length ?? 0,
       toolsUsed: result.toolsUsed,
+      // Commands only, never payload values.
+      proposals: result.proposals?.map((p) => p.command) ?? [],
     });
   }
 
@@ -2140,6 +2150,7 @@ export class WsRelayServer {
       lastTick: () => (resolvedAccountId ? this.lastTickByAccount.get(resolvedAccountId) : undefined),
       tradeHistory: (filter) => (resolvedAccountId ? this.tradeJournal.read(resolvedAccountId, filter) : []),
       news: () => newsCache.get(),
+      eaConfig: () => (resolvedAccountId ? this.lastEaConfigByAccount.get(resolvedAccountId) : undefined),
       nowMs: () => Date.now(),
     };
   }
