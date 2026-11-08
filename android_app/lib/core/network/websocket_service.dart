@@ -438,10 +438,16 @@ class WebSocketService implements CommandTransport {
     Map<String, dynamic> context, {
     String? accountId,
     List<Map<String, String>> history = const [],
+    bool allowProposals = false,
   }) {
     return _sendSigned(
       'Q_ASSISTANT',
-      {'question': question, 'context': context, if (history.isNotEmpty) 'history': history},
+      {
+        'question': question,
+        'context': context,
+        if (history.isNotEmpty) 'history': history,
+        if (allowProposals) 'allowProposals': true,
+      },
       accountId: accountId,
     );
   }

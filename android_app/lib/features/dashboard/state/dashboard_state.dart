@@ -79,6 +79,7 @@ class DashboardState {
     this.lastOrderFeedback,
     this.assistantConversation = const [],
     this.isAssistantResponding = false,
+    this.proposalOutcomes = const {},
     this.staleAccountIds = const {},
     this.copyBatches = const [],
   });
@@ -134,6 +135,9 @@ class DashboardState {
   /// or error arrives. Buffered (v1): the whole answer lands at once, so
   /// this is a simple boolean, not a streaming progress state.
   final bool isAssistantResponding;
+
+  /// Apply progress per assistant proposal id (absent = still ready).
+  final Map<String, ProposalOutcome> proposalOutcomes;
 
   /// Accounts that have sent nothing for a while (DashboardNotifier's
   /// watchdog). Shown as offline and never offered as copy targets.
@@ -372,6 +376,7 @@ class DashboardState {
     Object? lastOrderFeedback = _unset,
     List<AssistantTurn>? assistantConversation,
     bool? isAssistantResponding,
+    Map<String, ProposalOutcome>? proposalOutcomes,
     Set<String>? staleAccountIds,
     List<CopyBatch>? copyBatches,
   }) {
@@ -388,6 +393,7 @@ class DashboardState {
           identical(lastOrderFeedback, _unset) ? this.lastOrderFeedback : lastOrderFeedback as OrderFeedback?,
       assistantConversation: assistantConversation ?? this.assistantConversation,
       isAssistantResponding: isAssistantResponding ?? this.isAssistantResponding,
+      proposalOutcomes: proposalOutcomes ?? this.proposalOutcomes,
       staleAccountIds: staleAccountIds ?? this.staleAccountIds,
       copyBatches: copyBatches ?? this.copyBatches,
     );

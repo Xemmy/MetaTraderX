@@ -31,4 +31,20 @@ void main() {
       expect(d.read(const FeatureFlags(showAssistant: true)), isTrue);
     });
   });
+
+  group('FeatureFlags.assistantSettingsChanges', () {
+    test('defaults to off, copyWith toggles, persists and is in the catalogue', () async {
+      expect(const FeatureFlags().assistantSettingsChanges, isFalse);
+      expect(const FeatureFlags().copyWith(assistantSettingsChanges: true).assistantSettingsChanges, isTrue);
+
+      SharedPreferences.setMockInitialValues({});
+      final repo = FeatureFlagsRepository();
+      expect((await repo.load()).assistantSettingsChanges, isFalse);
+      await repo.save(const FeatureFlags(assistantSettingsChanges: true));
+      expect((await repo.load()).assistantSettingsChanges, isTrue);
+
+      final d = kFeatureFlagCatalog.singleWhere((f) => f.id == 'assistant_settings_changes');
+      expect(d.read(const FeatureFlags(assistantSettingsChanges: true)), isTrue);
+    });
+  });
 }

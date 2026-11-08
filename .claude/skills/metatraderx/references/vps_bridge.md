@@ -30,7 +30,7 @@ Long-form doc: `vps_bridge/README.md`, which covers the protocol, every payload 
 | `utils/symbolMapper.ts` | Broker symbol catalog per account, `normalizeSymbolId` (XAUUSDm→XAUUSD, GOLD→XAUUSD), conservative resolution. |
 | `terminals/terminalProvisioner.ts` | ADD_ACCOUNT / RESTART_TERMINAL / LIST_MANAGED_TERMINALS: clones a portable MT5 template, writes a `/config:` ini and launches `terminal64.exe /portable`. |
 | `terminals/terminalLogDiagnosis.ts` | Reads a failed terminal's log to explain the failure to the trader. |
-| `assistant/` | `Q_ASSISTANT` → LLM (`anthropicProvider.ts`, `openAiCompatibleProvider.ts`, via `fetch`, no SDK). `promptBuilder.ts` keeps it read-only. `agentLoop.ts` runs the model's read-only lookups (`tools.ts`: positions, pending orders, regime, structure, trade-history summary, news) with optional app-sent `history` for memory. |
+| `assistant/` | `Q_ASSISTANT` → LLM (`anthropicProvider.ts`, `openAiCompatibleProvider.ts`, via `fetch`, no SDK). `promptBuilder.ts` keeps it from trading; with `allowProposals` it may only record settings proposals (`proposals.ts`, data returned to the app). `agentLoop.ts` runs the model's read-only lookups (`tools.ts`: positions, pending orders, regime, structure, trade-history summary, news) with optional app-sent `history` for memory. |
 | `news/` | `GET_NEWS` → `NEWS_FEED`: `finnhubCalendarProvider.ts`, `gdeltProvider.ts`, cache + poller. Never reaches MT5. |
 | `notifications/criticalEventNotifier.ts` | Telegram/Discord page on EMERGENCY_HALT and terminal disconnect, deduped. |
 | `persistence/tradeJournal.ts` | Append-only `<TRADE_JOURNAL_DIR>/<accountId>.jsonl` of TRADE_UPDATEs, which backs `GET_TRADE_HISTORY`. |

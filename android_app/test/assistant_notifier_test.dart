@@ -4,6 +4,7 @@ import 'package:android_app/core/models/bridge_inbound_message.dart';
 import 'package:android_app/core/models/message_type.dart';
 import 'package:android_app/core/network/connection_status.dart';
 import 'package:android_app/core/network/websocket_service.dart';
+import 'package:android_app/features/assistant/state/assistant_turn.dart';
 import 'package:android_app/features/dashboard/state/dashboard_notifier.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -19,6 +20,7 @@ class _FakeWebSocketService extends WebSocketService {
   final List<({String question, Map<String, dynamic> context, String? accountId, List<Map<String, String>> history})>
       assistantCalls = [];
   bool connected = true;
+  final List<bool> allowProposalsSent = [];
 
   @override
   Stream<WebSocketConnectionStatus> get statusStream => _status.stream;
@@ -37,8 +39,10 @@ class _FakeWebSocketService extends WebSocketService {
     Map<String, dynamic> context, {
     String? accountId,
     List<Map<String, String>> history = const [],
+    bool allowProposals = false,
   }) {
     if (!connected) return false;
+    allowProposalsSent.add(allowProposals);
     assistantCalls.add((question: question, context: context, accountId: accountId, history: history));
     return true;
   }
@@ -63,6 +67,87 @@ void main() {
   tearDown(() async {
     notifier.dispose();
     await fakeService.disposeFake();
+  });
+
+  group('assistant settings proposals', () {
+    test('a local command makes no bridge call and yields a proposal turn', () {
+      notifier.askAssistant('kill switch 8%', proposalsEnabled: true);
+
+      expect(fakeService.assistantCalls, isEmpty);
+      final turn = notifier.state.assistantConversation.single;
+      expect(turn.isPending, isFalse);
+      expect(turn.proposals.single.payload, {
+        'killSwitch': {'maxDrawdownPercent': 8.0}
+      });
+      expect(notifier.state.isAssistantResponding, isFalse);
+    });
+
+    test('with the flag off the parser is skipped and allowProposals is not sent', () {
+      notifier.askAssistant('kill switch 8%');
+      expect(fakeService.assistantCalls, hasLength(1));
+      expect(fakeService.allowProposalsSent, [false]);
+    });
+
+    test('a non-command goes to the bridge with allowProposals true', () {
+      notifier.askAssistant('tighten my kill switch to 8 percent please', proposalsEnabled: true);
+      expect(fakeService.allowProposalsSent, [true]);
+    });
+
+    test('bridge proposals are parsed strictly; bad ones are dropped', () async {
+      notifier.askAssistant('tighten my kill switch', proposalsEnabled: true);
+      fakeService.emitMessage(
+        const BridgeBroadcastMessage(
+          type: MessageType.assistantResponse,
+          payload: {
+            'answer': 'Proposed.',
+            'proposals': [
+              {
+                'id': 'a',
+                'command': 'SET_EA_CONFIG',
+                'payload': {
+                  'killSwitch': {'maxDrawdownPercent': 8}
+                }
+              },
+              {'id': 'b', 'command': 'NUKE_ALL', 'payload': {}},
+            ],
+          },
+          timestamp: 0,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(notifier.state.assistantConversation.single.proposals.map((p) => p.id), ['a']);
+    });
+
+    test('proposals are ignored when the question did not opt in', () async {
+      notifier.askAssistant('hello there');
+      fakeService.emitMessage(
+        const BridgeBroadcastMessage(
+          type: MessageType.assistantResponse,
+          payload: {
+            'answer': 'Hi.',
+            'proposals': [
+              {
+                'id': 'a',
+                'command': 'SET_EA_CONFIG',
+                'payload': {
+                  'killSwitch': {'maxDrawdownPercent': 8}
+                }
+              },
+            ],
+          },
+          timestamp: 0,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(notifier.state.assistantConversation.single.proposals, isEmpty);
+    });
+
+    test('applying while disconnected is refused as stale and sends nothing', () {
+      notifier.askAssistant('kill switch 8%', proposalsEnabled: true);
+      final p = notifier.state.assistantConversation.single.proposals.single;
+      expect(notifier.applyAssistantProposal(p), isFalse);
+      expect(notifier.state.proposalOutcomes[p.id]?.status, ProposalStatus.stale);
+    });
   });
 
   group('askAssistant', () {

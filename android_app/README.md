@@ -611,9 +611,18 @@ goes over the existing signed WSS connection as `Q_ASSISTANT`; the bridge answer
 - **The preamble says what leaves the device.** Unlike the on-device version this replaced, a
   question and an account summary now go to a third-party API the bridge operator configured — the
   screen states that plainly rather than implying nothing left the phone.
-- **Still strictly read-only.** The wire protocol has no path from an answer to a trading command —
-  `LlmProvider.complete` (bridge-side) returns text and nothing else, and this screen holds no
-  controller that could send one either way.
+- **Never places or closes trades.** There is no path from an answer to an order/close command.
+- **Optional settings proposals (flag `assistantSettingsChanges`, default off, needs `showAssistant`).**
+  A strict local parser (`assistant_command_parser.dart`: `auto sl 1%`, `auto tp 30 pips`,
+  `auto tp $25`, `kill switch 8%` / `off`, `breakeven on|off`, `trail on|off|5 pips`,
+  `auto strategy on|off`) answers instantly with no LLM call; anything else goes to the bridge with
+  `allowProposals: true` and may come back with `proposals`. Both become a confirm card
+  (`assistant_proposal_card.dart`) rendered from the payload, never from model prose. Apply opens a
+  confirm dialog with the Settings gates (> 25 % Auto SL tick box, typed `DISABLE` for the kill
+  switch) and sends the normal signed command (`ai-` requestId for `SET_EA_CONFIG`). Cards go stale
+  on account switch, after 5 minutes, on disconnect, or when a newer proposal supersedes them.
+  Unsupported or malformed proposals are dropped. The app applies only Auto SL/TP, kill switch,
+  global breakeven, trail and auto strategy; other bridge-allowed commands are a follow-up.
 
 ## Running (development)
 

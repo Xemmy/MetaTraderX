@@ -64,6 +64,9 @@ import '../../../core/security/nonce_generator.dart';
 import '../../../core/utils/assistant_context.dart';
 import '../../../core/utils/symbol_breakeven_calculator.dart';
 import '../../../core/utils/wire_labels.dart';
+import '../../../core/models/assistant_proposal.dart';
+import '../../assistant/state/assistant_command_parser.dart';
+import '../../assistant/state/assistant_proposal_staleness.dart';
 import '../../assistant/state/assistant_turn.dart';
 import 'copy_batch.dart';
 import 'dashboard_state.dart';
@@ -453,7 +456,27 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// Buffered (v1): [isAssistantResponding] is a plain boolean, not a
   /// per-turn progress state, because at most one question is ever in
   /// flight -- the UI disables the send button while true (assistant_tab.dart).
-  void askAssistant(String question) {
+  void askAssistant(String question, {bool proposalsEnabled = false}) {
+    // With the settings-changes flag on, a strict local grammar answers short
+    // commands ("auto sl 1%") instantly, with no bridge/LLM call. It only ever
+    // builds a proposal (data); nothing is sent until the trader applies it.
+    if (proposalsEnabled) {
+      final now = DateTime.now();
+      final parsed = parseSettingsCommand(question, state.eaConfig, accountId: state.selectedAccountId, now: now);
+      if (parsed is! ParseNoMatch) {
+        final turn = switch (parsed) {
+          ParsedProposal(:final proposal, :final replyText) =>
+            AssistantTurn(question: question, at: now, answer: replyText, proposals: [proposal]),
+          ParsedReply(:final text) => AssistantTurn(question: question, at: now, answer: text),
+          ParseNoMatch() => AssistantTurn(question: question, at: now, answer: ''),
+        };
+        state = state.copyWith(assistantConversation: [...state.assistantConversation, turn]);
+        return;
+      }
+    }
+    _pendingAssistantProposalsEnabled = proposalsEnabled;
+    _pendingAssistantAccountId = state.selectedAccountId;
+
     // Captured before the new turn is appended, so it holds only earlier,
     // answered turns (see buildAssistantHistory).
     final history = buildAssistantHistory(state.assistantConversation);
@@ -469,6 +492,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       context,
       accountId: state.selectedAccountId,
       history: history,
+      allowProposals: proposalsEnabled,
     );
     if (!sent) {
       _completeLastAssistantTurn(error: 'Not connected to the bridge');
@@ -481,14 +505,109 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
   /// A reply arriving with no pending turn (a stale response after the
   /// conversation was somehow cleared) is dropped rather than guessed onto
   /// the wrong turn.
-  void _completeLastAssistantTurn({String? answer, String? error, List<String> toolsUsed = const []}) {
+  void _completeLastAssistantTurn({
+    String? answer,
+    String? error,
+    List<String> toolsUsed = const [],
+    List<AssistantProposal> proposals = const [],
+  }) {
     final conversation = state.assistantConversation;
     final pendingIndex = conversation.lastIndexWhere((t) => t.isPending);
     if (pendingIndex == -1) return;
 
     final updated = [...conversation];
-    updated[pendingIndex] = conversation[pendingIndex].copyWith(answer: answer, error: error, toolsUsed: toolsUsed);
+    updated[pendingIndex] = conversation[pendingIndex].copyWith(answer: answer, error: error, toolsUsed: toolsUsed, proposals: proposals);
     state = state.copyWith(assistantConversation: updated, isAssistantResponding: false);
+  }
+
+  bool _pendingAssistantProposalsEnabled = false;
+  String? _pendingAssistantAccountId;
+
+  /// requestId -> proposal id for SET_EA_CONFIG writes awaiting the EA's echo.
+  final Map<String, String> _proposalRequests = {};
+  final List<Timer> _proposalTimers = [];
+
+  /// Strictly parses the bridge's proposals, bound to the account the question
+  /// was asked for. Ignored entirely unless this question opted in; any entry
+  /// that fails validation is dropped, never shown.
+  List<AssistantProposal> _parseAssistantProposals(Object? raw) {
+    if (!_pendingAssistantProposalsEnabled || raw is! List) return const [];
+    final now = DateTime.now();
+    return [
+      for (final item in raw.take(3))
+        if (AssistantProposal.fromJson(item, accountId: _pendingAssistantAccountId, now: now) case final p?) p,
+    ];
+  }
+
+  void _setProposalOutcome(String proposalId, ProposalOutcome outcome) {
+    state = state.copyWith(proposalOutcomes: {...state.proposalOutcomes, proposalId: outcome});
+  }
+
+  /// The trader dismissed a proposal card.
+  void dismissAssistantProposal(AssistantProposal p) =>
+      _setProposalOutcome(p.id, const ProposalOutcome(ProposalStatus.dismissed));
+
+  /// Sends a confirmed proposal through the normal signed-command methods.
+  /// The card has already collected the confirmation (tick box / typed
+  /// DISABLE). Re-checks staleness here so a card left open cannot apply a
+  /// change to the wrong account or long after it was suggested. Returns
+  /// whether a command was sent.
+  bool applyAssistantProposal(AssistantProposal p) {
+    final current = state.proposalOutcomes[p.id]?.status;
+    if (current == ProposalStatus.applying || current == ProposalStatus.applied || current == ProposalStatus.dismissed) {
+      return false;
+    }
+    final stale = assistantProposalIsStale(
+      p,
+      selectedAccountId: state.selectedAccountId,
+      connected: state.connectionStatus == WebSocketConnectionStatus.connected,
+      conversation: state.assistantConversation,
+      now: DateTime.now(),
+    );
+    if (stale) {
+      _setProposalOutcome(p.id, const ProposalOutcome(ProposalStatus.stale, 'This suggestion is out of date. Ask again.'));
+      return false;
+    }
+    switch (p.command) {
+      case ProposalCommand.setEaConfig:
+        final requestId = 'ai-${p.id}';
+        final payload = p.toSetEaConfigPayload(requestId);
+        if (payload == null || !setEaConfig(payload)) {
+          _setProposalOutcome(p.id, const ProposalOutcome(ProposalStatus.failed, 'Not connected to the bridge'));
+          return false;
+        }
+        _proposalRequests[requestId] = p.id;
+        _setProposalOutcome(p.id, const ProposalOutcome(ProposalStatus.applying));
+        _proposalTimers.add(Timer(const Duration(seconds: 10), () {
+          if (_proposalRequests.remove(requestId) != null && mounted) {
+            _setProposalOutcome(
+              p.id,
+              const ProposalOutcome(ProposalStatus.timedOut, "The EA didn't confirm. Check Settings before trying again."),
+            );
+          }
+        }));
+        return true;
+      case ProposalCommand.setGlobalBreakeven:
+        setGlobalBreakeven(p.payload['enabled'] as bool);
+      case ProposalCommand.setGlobalBreakevenTrail:
+        setGlobalBreakevenTrail(p.payload['enabled'] as bool, stepPips: (p.payload['stepPips'] as num?)?.toDouble());
+      case ProposalCommand.enableAutoStrategy:
+        setAutoStrategy(true);
+      case ProposalCommand.disableAutoStrategy:
+        setAutoStrategy(false);
+    }
+    _setProposalOutcome(p.id, const ProposalOutcome(ProposalStatus.applied, 'Sent'));
+    return true;
+  }
+
+  /// Settles a pending SET_EA_CONFIG proposal from the EA's echoed requestId.
+  void _settleProposalFromEaConfig(EaConfigPayload config) {
+    final id = config.requestId == null ? null : _proposalRequests.remove(config.requestId);
+    if (id == null) return;
+    _setProposalOutcome(
+      id,
+      ProposalOutcome(ProposalStatus.applied, config.notes.isEmpty ? null : config.notes.join(' ')),
+    );
   }
 
   /// Cancels every pending order this EA owns. Returns false without
@@ -1937,6 +2056,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // the EA last said it was running rather than what we asked for.
         final config = EaConfigPayload.fromJson(payload);
         if (config != null) {
+          _settleProposalFromEaConfig(config);
           final configAccountId = _resolveAccountId(accountId);
           // Trail Past Breakeven's switch and coverage also live in this
           // frame, and it is the only confirmation the Dashboard's trail row
@@ -2148,6 +2268,7 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         _completeLastAssistantTurn(
           answer: payload['answer'] as String? ?? '',
           toolsUsed: (payload['toolsUsed'] as List<dynamic>?)?.whereType<String>().toList() ?? const [],
+          proposals: _parseAssistantProposals(payload['proposals']),
         );
       // Real-Time Telemetry Fix / watch-list housekeeping: acks for the idle
       // app-level heartbeat and other background control-plane requests are
@@ -2283,6 +2404,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     _messageSubscription.cancel();
     _latencySubscription.cancel();
     _staleWatchdog?.cancel();
+    for (final t in _proposalTimers) {
+      t.cancel();
+    }
     super.dispose();
   }
 }

@@ -22,6 +22,7 @@ class FeatureFlags {
     this.showNews = true,
     this.showMarketSessions = true,
     this.showAssistant = false,
+    this.assistantSettingsChanges = false,
     this.useExperimentalDesign = true,
   });
 
@@ -127,6 +128,12 @@ class FeatureFlags {
   /// wire handling stays in place either way.
   final bool showAssistant;
 
+  /// Assistant: lets the AI (and a strict local command parser) *propose* EA
+  /// settings changes as a confirm card. Nothing changes until the trader taps
+  /// Apply and confirms; the change then goes out as the normal signed command.
+  /// Only takes effect while [showAssistant] is on. Defaults OFF.
+  final bool assistantSettingsChanges;
+
   /// App-wide: restyles every screen with the new design (theme:
   /// app_experimental.dart; headers: exp_tab_headers.dart; Dashboard
   /// hero/risk/positions: experimental_dashboard.dart). Defaults ON -- it is
@@ -152,6 +159,7 @@ class FeatureFlags {
     bool? showNews,
     bool? showMarketSessions,
     bool? showAssistant,
+    bool? assistantSettingsChanges,
     bool? useExperimentalDesign,
   }) {
     return FeatureFlags(
@@ -172,6 +180,7 @@ class FeatureFlags {
       showNews: showNews ?? this.showNews,
       showMarketSessions: showMarketSessions ?? this.showMarketSessions,
       showAssistant: showAssistant ?? this.showAssistant,
+      assistantSettingsChanges: assistantSettingsChanges ?? this.assistantSettingsChanges,
       useExperimentalDesign: useExperimentalDesign ?? this.useExperimentalDesign,
     );
   }

@@ -1504,3 +1504,14 @@ silently at about 1 Hz.
 the flash cadence, the fade-through, the banner through an actual drop (airplane mode) and a
 stopped terminal, and the in-flight button and wrong-side refusal against a live EA.
 
+
+## Phase 18 — Assistant proposes EA settings changes — **done (Phase 1)**
+
+Supersedes the "no action capability" line of Phase 16 for EA *settings* only (plan:
+`docs/AI_ASSISTANT_SETTINGS_PLAN.md`). The assistant still cannot place, close or cancel anything. With the
+opt-in flag `assistantSettingsChanges`, a strict on-device parser and the bridge's `propose_settings_change`
+tool produce *proposals* (data). The app renders a confirm card from the payload and, only after Apply +
+the Settings screen's gates, sends the normal signed command. Bridge 1.32.0, app 2.57.0; no EA change.
+Follow-ups: app support for the remaining bridge-allowed commands (basket target/trail, time exit, symbol
+breakeven, other `SET_EA_CONFIG` groups) via shared confirm dialogs; Phase 2 modes (Auto SL pips, Auto TP
+R-multiple, per-symbol guards).

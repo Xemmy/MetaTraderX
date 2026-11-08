@@ -289,6 +289,19 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
         'unavailable, so leave this off until the bridge is set up.',
   ),
   FeatureFlagDescriptor(
+    id: 'assistant_settings_changes',
+    title: 'Let the assistant propose settings changes',
+    subtitle: 'Typing "auto sl 1%" or asking the AI shows a card you approve. Off by default.',
+    section: SettingsSection.everywhere,
+    read: _readAssistantSettingsChanges,
+    write: _writeAssistantSettingsChanges,
+    infoExplanation:
+        'Needs the AI Assistant switched on. The assistant can only suggest a change to an EA setting '
+        '(Auto SL, Auto TP, kill switch, ...). Nothing changes until you tap Apply and confirm, and the '
+        'change goes out as the same signed command the Settings screen sends. It never places or '
+        'closes trades.',
+  ),
+  FeatureFlagDescriptor(
     id: 'experimental_design',
     title: 'New look',
     subtitle: 'Softer cards, pill buttons and a live header on every tab. Look only -- trading is unchanged. '
@@ -369,6 +382,9 @@ void _writePipsFields(FeatureFlagsNotifier n, bool v) => n.setShowPipsFields(v);
 
 bool _readAssistant(FeatureFlags f) => f.showAssistant;
 void _writeAssistant(FeatureFlagsNotifier n, bool v) => n.setShowAssistant(v);
+
+bool _readAssistantSettingsChanges(FeatureFlags f) => f.assistantSettingsChanges;
+void _writeAssistantSettingsChanges(FeatureFlagsNotifier n, bool v) => n.setAssistantSettingsChanges(v);
 
 bool _readExperimentalDesign(FeatureFlags f) => f.useExperimentalDesign;
 void _writeExperimentalDesign(FeatureFlagsNotifier n, bool v) => n.setUseExperimentalDesign(v);

@@ -32,6 +32,14 @@ class _FakeWebSocketService extends WebSocketService {
   Stream<int> get latencyStream => _latency.stream;
 
   void emitMessage(BridgeInboundMessage message) => _msgs.add(message);
+  void emitStatus(WebSocketConnectionStatus s) => _status.add(s);
+
+  final List<Map<String, Object?>> eaConfigSent = [];
+  @override
+  bool sendSetEaConfig(Map<String, Object?> payloadJson, {String? accountId}) {
+    eaConfigSent.add(payloadJson);
+    return true;
+  }
 
   @override
   bool sendAssistantQuestion(
@@ -39,6 +47,7 @@ class _FakeWebSocketService extends WebSocketService {
     Map<String, dynamic> context, {
     String? accountId,
     List<Map<String, String>> history = const [],
+    bool allowProposals = false,
   }) {
     questionsSent.add(question);
     return true;
@@ -227,5 +236,101 @@ void main() {
     await tester.pump();
 
     expect(service.questionsSent, ['Exposure?', 'Exposure?']);
+  });
+
+  group('settings proposal card', () {
+    Future<_FakeWebSocketService> openWithFlag(WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues(const {
+        'feature_show_assistant': true,
+        'feature_assistant_settings_changes': true,
+      });
+      final service = _FakeWebSocketService();
+      await tester.pumpWidget(pumpable(service));
+      await tester.pumpAndSettle();
+      service.emitStatus(WebSocketConnectionStatus.connected);
+      await tester.pumpAndSettle();
+      return service;
+    }
+
+    Future<void> ask(WidgetTester tester, String text) async {
+      await tester.enterText(find.byKey(const ValueKey('assistant-question-field')), text);
+      await tester.tap(find.byKey(const ValueKey('assistant-send-button')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a local command shows a card with no bridge call; Apply -> confirm sends an ai- request', (tester) async {
+      final service = await openWithFlag(tester);
+      await ask(tester, 'auto tp 30 pips');
+
+      expect(service.questionsSent, isEmpty);
+      expect(find.text('Suggested change'), findsOneWidget);
+      expect(find.textContaining('Auto TP:'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('assistant-proposal-apply')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('assistant-proposal-confirm')));
+      await tester.pumpAndSettle();
+
+      expect(service.eaConfigSent, hasLength(1));
+      expect(service.eaConfigSent.single['requestId'], startsWith('ai-'));
+      expect(service.eaConfigSent.single['manualTpGuard'], containsPair('pips', 30.0));
+    });
+
+    testWidgets('turning the kill switch off needs DISABLE typed', (tester) async {
+      final service = await openWithFlag(tester);
+      await ask(tester, 'kill switch off');
+
+      await tester.tap(find.byKey(const ValueKey('assistant-proposal-apply')));
+      await tester.pumpAndSettle();
+      FilledButton confirm() => tester.widget<FilledButton>(find.byKey(const ValueKey('assistant-proposal-confirm')));
+      expect(confirm().onPressed, isNull);
+
+      await tester.enterText(find.byKey(const ValueKey('assistant-proposal-typed')), 'disable');
+      await tester.pump();
+      expect(confirm().onPressed, isNull);
+
+      await tester.enterText(find.byKey(const ValueKey('assistant-proposal-typed')), 'DISABLE');
+      await tester.pump();
+      expect(confirm().onPressed, isNotNull);
+      await tester.tap(find.byKey(const ValueKey('assistant-proposal-confirm')));
+      await tester.pumpAndSettle();
+      expect(service.eaConfigSent.single['killSwitch'], {'maxDrawdownPercent': 0.0});
+    });
+
+    testWidgets('Auto SL above 25 % needs the tick box', (tester) async {
+      final service = await openWithFlag(tester);
+      await ask(tester, 'auto sl 30%');
+
+      await tester.tap(find.byKey(const ValueKey('assistant-proposal-apply')));
+      await tester.pumpAndSettle();
+      FilledButton confirm() => tester.widget<FilledButton>(find.byKey(const ValueKey('assistant-proposal-confirm')));
+      expect(confirm().onPressed, isNull);
+      await tester.tap(find.byKey(const ValueKey('assistant-proposal-tick')));
+      await tester.pump();
+      expect(confirm().onPressed, isNotNull);
+      expect(service.eaConfigSent, isEmpty);
+    });
+
+    testWidgets('a dropped connection makes the card stale and disables Apply', (tester) async {
+      final service = await openWithFlag(tester);
+      await ask(tester, 'auto tp off');
+      service.emitStatus(WebSocketConnectionStatus.disconnected);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('assistant-proposal-stale')), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byKey(const ValueKey('assistant-proposal-apply'))).onPressed, isNull);
+    });
+
+    testWidgets('with the flag off a command goes to the bridge and no card appears', (tester) async {
+      SharedPreferences.setMockInitialValues(const {'feature_show_assistant': true});
+      final service = _FakeWebSocketService();
+      await tester.pumpWidget(pumpable(service));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('assistant-question-field')), 'auto tp 30 pips');
+      await tester.tap(find.byKey(const ValueKey('assistant-send-button')));
+      await tester.pump();
+      expect(service.questionsSent, ['auto tp 30 pips']);
+      expect(find.text('Suggested change'), findsNothing);
+    });
   });
 }

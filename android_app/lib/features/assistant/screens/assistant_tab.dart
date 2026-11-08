@@ -6,9 +6,11 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/state/dashboard_notifier.dart';
+import '../../../core/settings/feature_flags_providers.dart';
 import '../state/assistant_quick_questions.dart';
 import '../state/assistant_tool_labels.dart';
 import '../state/assistant_turn.dart';
+import '../widgets/assistant_proposal_card.dart';
 
 /// The Assistant screen: ask a free-text question, get an answer from a real
 /// LLM the bridge calls server-side.
@@ -99,7 +101,8 @@ class _AssistantTabState extends ConsumerState<AssistantTab> {
   }
 
   void _ask(DashboardNotifier notifier, String question) {
-    notifier.askAssistant(question);
+    final flags = ref.read(featureFlagsProvider);
+    notifier.askAssistant(question, proposalsEnabled: flags.showAssistant && flags.assistantSettingsChanges);
     _scrollToEnd();
   }
 
@@ -126,6 +129,7 @@ class _AssistantTabState extends ConsumerState<AssistantTab> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final state = ref.watch(dashboardProvider);
+    final flags = ref.watch(featureFlagsProvider);
     final notifier = ref.read(dashboardProvider.notifier);
     final conversation = state.assistantConversation;
     final responding = state.isAssistantResponding;
@@ -139,7 +143,7 @@ class _AssistantTabState extends ConsumerState<AssistantTab> {
         children: [
           Expanded(
             child: conversation.isEmpty
-                ? _EmptyState(onPick: _prefill)
+                ? _EmptyState(onPick: _prefill, settingsChanges: flags.showAssistant && flags.assistantSettingsChanges)
                 : ListView.separated(
                     controller: _scroll,
                     padding: const EdgeInsets.all(AppSpacing.lg),
@@ -159,6 +163,7 @@ class _AssistantTabState extends ConsumerState<AssistantTab> {
                                 ? () => _ask(notifier, turn.question)
                                 : null,
                           ),
+                          for (final proposal in turn.proposals) AssistantProposalCard(proposal: proposal),
                         ],
                       );
                     },
@@ -225,9 +230,10 @@ class _AssistantTabState extends ConsumerState<AssistantTab> {
 /// Starters only fill the question box, same as typing, so every question
 /// takes the identical path to the assistant.
 class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.onPick});
+  const _EmptyState({required this.onPick, this.settingsChanges = false});
 
   final ValueChanged<String> onPick;
+  final bool settingsChanges;
 
   @override
   Widget build(BuildContext context) {
@@ -247,7 +253,7 @@ class _EmptyState extends StatelessWidget {
             Text('Ask about your account', style: context.text.titleMedium),
             const SizedBox(height: AppSpacing.xs),
             Text(
-              'Reads your account, never trades.',
+              settingsChanges ? 'Reads your account. Suggests settings changes you approve; never trades.' : 'Reads your account, never trades.',
               style: context.text.bodySmall?.copyWith(color: tokens.textSecondary),
             ),
             AppSpacing.gapLg,
@@ -308,7 +314,9 @@ class _PrivacyNote extends StatelessWidget {
           'AI provider your bridge is configured to use, to generate an answer. To answer '
           'deeper questions it may also look up your trade history, open and pending '
           'orders, stop-losses, market readings and news on the bridge, and what it finds '
-          'is sent to that provider too. Nothing here can place, change, or close a trade.',
+          'is sent to that provider too. Nothing here can place, change, or close a trade by itself. If you turn on '
+          '"Let the assistant propose settings changes", it can suggest a change to an EA '
+          'setting, but nothing changes until you tap Apply and confirm.',
           style: context.text.bodyMedium?.copyWith(height: 1.4),
         ),
       ],

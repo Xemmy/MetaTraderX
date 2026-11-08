@@ -34,6 +34,7 @@ class _FakeWebSocketService extends WebSocketService {
     Map<String, dynamic> context, {
     String? accountId,
     List<Map<String, String>> history = const [],
+    bool allowProposals = false,
   }) => true;
 
   void emitStatus(WebSocketConnectionStatus s) => _status.add(s);

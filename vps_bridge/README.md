@@ -996,6 +996,15 @@ guards against runaway spend — an LLM call has real per-request cost, unlike e
 bridge relays. Provider failures/timeouts come back as `ASSISTANT_PROVIDER_ERROR` with a
 trader-readable detail, never a raw provider error string.
 
+**Settings proposals (v1.32.0).** `Q_ASSISTANT.allowProposals` (set by the app's opt-in flag) adds a
+`propose_settings_change` tool and a `get_ea_settings` lookup. A proposal is validated with the real
+command's schema (`validatePayloadForType`), restricted to the allow-list in `assistant/proposals.ts`
+(`SET_EA_CONFIG` groups, breakeven/trail, auto strategy, basket/time-exit rules; never orders, closes,
+`RESET_SAFETY_LOCKOUT` or per-ticket commands), capped at 3 per answer, and returned in
+`ASSISTANT_RESPONSE.proposals`. The `ProposalSink` has only `add`/`list`: no assistant code can reach a
+send path. The app shows a confirm card and sends a normal signed command only after the trader
+confirms. Deploy the bridge before the app: an older bridge rejects `allowProposals`.
+
 ### Max-drawdown guard
 
 `src/risk/drawdownGuard.ts` hard-blocks `EXECUTE_ORDER` and `DEPLOY_STRATEGY_X` for an account

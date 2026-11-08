@@ -1,3 +1,5 @@
+import '../../../core/models/assistant_proposal.dart';
+
 /// One question/answer round trip with the AI Assistant, kept in
 /// [DashboardState.assistantConversation]. In-memory only, like the
 /// pre-set-question screen it replaces -- not persisted across app
@@ -10,6 +12,7 @@ class AssistantTurn {
     this.answer,
     this.error,
     this.toolsUsed = const [],
+    this.proposals = const [],
   });
 
   final String question;
@@ -32,15 +35,32 @@ class AssistantTurn {
   /// Empty when it answered from the snapshot alone, or while pending.
   final List<String> toolsUsed;
 
+  /// Settings changes suggested for the trader to confirm (from the local
+  /// parser or the bridge). Data only; the card widget renders them and only
+  /// an explicit Apply + confirm sends anything.
+  final List<AssistantProposal> proposals;
+
   bool get isPending => answer == null && error == null;
 
-  AssistantTurn copyWith({String? answer, String? error, List<String>? toolsUsed}) {
+  AssistantTurn copyWith({String? answer, String? error, List<String>? toolsUsed, List<AssistantProposal>? proposals}) {
     return AssistantTurn(
       question: question,
       at: at,
       answer: answer ?? this.answer,
       error: error ?? this.error,
       toolsUsed: toolsUsed ?? this.toolsUsed,
+      proposals: proposals ?? this.proposals,
     );
   }
+}
+
+/// Progress of one proposal's Apply, kept in [DashboardState.proposalOutcomes].
+enum ProposalStatus { applying, applied, failed, timedOut, stale, dismissed }
+
+class ProposalOutcome {
+  const ProposalOutcome(this.status, [this.message]);
+  final ProposalStatus status;
+
+  /// Plain-language detail (e.g. the EA's clamp notes or a failure reason).
+  final String? message;
 }

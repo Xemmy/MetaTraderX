@@ -25,6 +25,7 @@ class FeatureFlagsRepository {
   static const _showNewsKey = 'feature_show_news';
   static const _showMarketSessionsKey = 'feature_show_market_sessions';
   static const _showAssistantKey = 'feature_show_assistant';
+  static const _assistantSettingsChangesKey = 'feature_assistant_settings_changes';
   // `_v2`: the design became the default, and every earlier save wrote an
   // explicit `false` for the old key (save() writes all flags), which would
   // have pinned existing installs to the classic look.
@@ -51,6 +52,7 @@ class FeatureFlagsRepository {
       showNews: prefs.getBool(_showNewsKey) ?? defaults.showNews,
       showMarketSessions: prefs.getBool(_showMarketSessionsKey) ?? defaults.showMarketSessions,
       showAssistant: prefs.getBool(_showAssistantKey) ?? defaults.showAssistant,
+      assistantSettingsChanges: prefs.getBool(_assistantSettingsChangesKey) ?? defaults.assistantSettingsChanges,
       useExperimentalDesign: prefs.getBool(_useExperimentalDesignKey) ?? defaults.useExperimentalDesign,
     );
   }
@@ -74,6 +76,7 @@ class FeatureFlagsRepository {
     await prefs.setBool(_showNewsKey, flags.showNews);
     await prefs.setBool(_showMarketSessionsKey, flags.showMarketSessions);
     await prefs.setBool(_showAssistantKey, flags.showAssistant);
+    await prefs.setBool(_assistantSettingsChangesKey, flags.assistantSettingsChanges);
     await prefs.setBool(_useExperimentalDesignKey, flags.useExperimentalDesign);
   }
 }
