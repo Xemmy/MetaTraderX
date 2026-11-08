@@ -57,5 +57,6 @@ The HMAC secret is a shared key that signs every message (integrity, freshness, 
 
 - `next.md`: the current audit and checklist. §7 covers EA safety fixes (many open: Z-VWAP lifecycle and persistence, grid id exhaustion after about 100 deploys, EXECUTE_ORDER SL-side check, …). §8 covers bridge safety (unauthenticated EA INIT, plaintext terminal passwords, guard gaps). §9 covers the app. §10 covers large-file splits. §11 covers tooling (`check_wiring.py --all` is broken).
 - `docs/USABILITY_ROADMAP.md`, `docs/MANUAL_ENTRY_IDEAS.md`, `docs/TELEGRAM_SIGNALS_PLAN.md`: future features.
+- `docs/AI_ASSISTANT_SETTINGS_PLAN.md`: next up. The AI Assistant proposes EA settings changes ("auto sl 1%", "auto tp 30 pips", kill switch, breakeven, …) as confirm-then-apply cards, plus a local command parser. Not started.
 - `docs/NEWS_FEED_PLAN.md`, `docs/DRAWDOWN_AND_LOTCAP_PLAN.md`, `docs/MQL5_DESKCHECK_PLAN.md`, `docs/ANALYTICS_PROGRESSIVE_DISCLOSURE_PLAN.md`, `docs/PROFIT_CYCLE_ZONE_RESCUE_USABILITY_PLAN.md`: mostly completed plans, useful as design rationale.
 - `docs/DESIGN_SYSTEM.md` + `docs/design/`: the app's visual system.
