@@ -108,7 +108,8 @@ class HeadlineRow extends StatelessWidget {
 
   Future<void> _open(BuildContext context) async {
     final uri = Uri.tryParse(headline.url);
-    if (uri == null) return;
+    // Headline URLs come from a third-party feed: open web links only.
+    if (uri == null || !isWebNewsLink(headline.url)) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!launched) {
@@ -146,4 +147,10 @@ String relativeTimeLabel(DateTime at) {
   if (age.inMinutes < 60) return '${age.inMinutes} min ago';
   if (age.inHours < 24) return '${age.inHours} h ago';
   return '${age.inDays} d ago';
+}
+
+/// Whether a feed-supplied headline URL is a plain web link (http or https).
+bool isWebNewsLink(String url) {
+  final uri = Uri.tryParse(url.trim());
+  return uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty;
 }
