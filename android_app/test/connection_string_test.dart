@@ -37,4 +37,11 @@ void main() {
     expect(parts?.url, 'wss://vps.example:8443');
     expect(parts?.token, 'a.b.c');
   });
+
+  test('pairingFromBarcodes picks the first valid pairing code and ignores the rest', () {
+    final good = _make({'u': 'wss://x.io', 'k': 'k'});
+    expect(pairingFromBarcodes([null, 'https://example.com', good]), good);
+    expect(pairingFromBarcodes(['https://example.com', null]), isNull);
+    expect(pairingFromBarcodes(const []), isNull);
+  });
 }

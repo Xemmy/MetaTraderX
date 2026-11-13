@@ -35,3 +35,12 @@ ConnectionParts? parseConnectionString(String input) {
     return null;
   }
 }
+
+/// The first scanned code that is a valid pairing string, or null. Other QR
+/// codes in view (or a damaged one) are ignored rather than reported.
+String? pairingFromBarcodes(Iterable<String?> rawValues) {
+  for (final raw in rawValues) {
+    if (raw != null && parseConnectionString(raw) != null) return raw.trim();
+  }
+  return null;
+}

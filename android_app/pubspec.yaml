@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.67.0+143
+version: 2.68.0+144
 
 environment:
   sdk: ^3.9.2
@@ -58,6 +58,9 @@ dependencies:
   # In-app TradingView chart for the Activity tab's Market Watch (visual
   # only -- TradingView's feed, not the broker's; needs internet)
   webview_flutter: ^4.13.1
+  # QR scan for the Setup screen's pairing string. Exact pin: verified
+  # publisher (steenbakker.dev), pinned to a release older than two months.
+  mobile_scanner: 7.4.2
 
   # Crash/error reporting (Phase 7). Opt-in via --dart-define=SENTRY_DSN=...;
   # main.dart skips initialization entirely when unset.

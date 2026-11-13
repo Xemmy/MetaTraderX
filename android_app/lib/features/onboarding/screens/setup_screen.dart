@@ -9,6 +9,7 @@ import '../../../core/settings/connection_string.dart';
 import '../../../core/settings/settings_providers.dart';
 import '../../../core/theme/app_experimental.dart';
 import '../../../widgets/exp/exp_widgets.dart';
+import 'qr_scan_screen.dart';
 
 /// First-run onboarding (no persisted settings yet) and the "reconfigure"
 /// screen reachable from the dashboard's settings icon. Either way, saving
@@ -89,6 +90,13 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     setState(() => _pairingMessage = 'Filled in the three fields below.');
   }
 
+  Future<void> _scanQr() async {
+    final scanned = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const QrScanScreen()),
+    );
+    if (scanned != null) _applyPairingString(scanned);
+  }
+
   Future<void> _checkConnection() async {
     setState(() {
       _checking = true;
@@ -158,6 +166,15 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                     helperText: _pairingMessage,
                   ),
                   onChanged: _applyPairingString,
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const ValueKey('scan-qr'),
+                    onPressed: _scanQr,
+                    icon: const Icon(Icons.qr_code_scanner),
+                    label: const Text('Scan QR code'),
+                  ),
                 ),
                 const SizedBox(height: 16),
                 TextFormField(
