@@ -123,14 +123,14 @@ const kEaTuningFields = <EaTuningField>[
   ),
   EaTuningField(
     key: 'defaultHedgeSlDistance',
-    label: 'Backup stop distance for a hedge (price units, not pips)',
+    label: 'Last resort stop distance for a hedge (price units, not pips)',
     min: 0.0001,
     max: kNoUpperLimit,
     scope: EaTuningScope.nextArmOnly,
     isInteger: false,
-    helper: 'Rarely used. The EA normally places the hedge stop from the symbol\'s own volatility; '
-        'this flat distance is only used if that cannot be worked out, so changing it usually '
-        'has no visible effect.',
+    helper: 'Rarely used. The EA normally places the hedge stop from the symbol\'s own volatility (ATR); '
+        'if ATR is not ready it uses a percentage of price. This flat distance is only used if both '
+        'cannot be worked out, so changing it usually has no visible effect.',
   ),
   EaTuningField(
     key: 'rehedgeUsd',

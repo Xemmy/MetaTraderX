@@ -96,10 +96,10 @@ Phases 1 and 2 run side by side. EA safety items wait on your compile and demo r
 ## Phase 0: make CI green and make it gate
 
 - **EA desk-check.** `mt5_ea/BridgeEA.mq5:2689` passes 12 arguments to a `StringFormat` with 11 specifiers: the `RECTANGLE_LABEL` count has no `%d`. The block is a temporary debug histogram whose own comment says to remove it. Delete it, or add the `%d`. EA → 4.42.
-- **App test.** Find the failing test in CI run `42480529566` (job `analyze-and-test`, the `❌` line) and fix it. I could not read the full log from this session, and Flutter is not installed here, so CI verifies the fix.
+- **App test (FIXED in app 2.58.1).** The failing test was `ea_config_test.dart` 'the hedge stop field is labelled as the last resort'; a plain-language rewrite had dropped the wording from the label and helper in `ea_config_clamps.dart`. Original note:  Find the failing test in CI run `42480529566` (job `analyze-and-test`, the `❌` line) and fix it. I could not read the full log from this session, and Flutter is not installed here, so CI verifies the fix.
 - **Bridge flaky test.** `vps_bridge/test/terminalProvisioner.test.ts`, "server list refresh" (about line 693): the template file gets mtime "now" right after the clone was copied, so "newer than" depends on timing. Give the template a clearly newer mtime.
 - **`npm audit fix`** in `vps_bridge/` for the `fast-uri` advisory (pulled in by `ajv`).
-- **Gate the APK.** Run `flutter analyze` and `flutter test` in `.github/workflows/android-apk.yml` before the build, so a failing commit publishes nothing.
+- **Gate the APK (dropped).** The owner deliberately moved analyze and test out of `android-apk.yml` so they cannot hold the APK back (comment in the workflow). Left as is; red CI is made visible by badges instead. Original note:  Run `flutter analyze` and `flutter test` in `.github/workflows/android-apk.yml` before the build, so a failing commit publishes nothing.
 - **Fix `check_wiring.py --all`** (`.claude/skills/wire-command/scripts/`). It cannot parse `MessageType = (typeof MESSAGE_TYPES)[number]` in `types.ts` and flags every command. Then run it in `vps-bridge-ci.yml`.
 - **README status badges** for the three CI workflows, so red is visible.
 
