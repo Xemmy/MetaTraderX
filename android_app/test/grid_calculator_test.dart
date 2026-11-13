@@ -3,6 +3,7 @@ import 'package:android_app/core/utils/grid_calculator.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  _gridRangeSideTests();
   group('validateGridOuterStopLoss', () {
     test('rejects a non-positive stop loss', () {
       expect(
@@ -382,6 +383,27 @@ void main() {
     test('returns 0 for an unknown balance or a disabled target', () {
       expect(estimateGridCycleTargetMoney(balance: 0, gridTpPercent: 0.25), 0);
       expect(estimateGridCycleTargetMoney(balance: 10000, gridTpPercent: 0), 0);
+    });
+  });
+}
+
+void _gridRangeSideTests() {
+  group('validateGridRangeSide', () {
+    String? check(OrderSide d, double a, double b) =>
+        validateGridRangeSide(direction: d, rangeStart: a, rangeEnd: b, bid: 1.0850, ask: 1.0851);
+    test('BUY at or below ask is fine', () {
+      expect(check(OrderSide.buy, 1.0851, 1.0800), isNull);
+      expect(check(OrderSide.buy, 1.0800, 1.0700), isNull);
+    });
+    test('BUY above ask is refused', () {
+      expect(check(OrderSide.buy, 1.0900, 1.0860), isNotNull);
+      expect(check(OrderSide.buy, 1.08511, 1.0800), isNotNull);
+    });
+    test('SELL at or above bid is fine', () {
+      expect(check(OrderSide.sell, 1.0850, 1.0900), isNull);
+    });
+    test('SELL below bid is refused', () {
+      expect(check(OrderSide.sell, 1.0800, 1.0900), isNotNull);
     });
   });
 }

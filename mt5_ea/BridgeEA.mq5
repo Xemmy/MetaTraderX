@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.41"
+#property version   "4.42"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -2668,39 +2668,6 @@ void ChartObjectCleanupUpdate()
       ChartSetInteger(chartId, CHART_SHOW_TRADE_HISTORY, false);
 
       int total = ObjectsTotal(chartId, -1, -1);
-      // Diagnostic histogram (2026-11-02 debugging): always printed once per
-      // chart over threshold, regardless of InpLogLevel, so the actual
-      // object type mix is visible without having to raise the log level
-      // and risk flooding it. Remove once the type filter above is
-      // confirmed correct against a real bloated chart.
-      if(total >= InpChartObjectCleanupThreshold)
-      {
-         int typeCounts[12];
-         ArrayInitialize(typeCounts, 0);
-         for(int i = 0; i < total; i++)
-         {
-            string name = ObjectName(chartId, i, -1, -1);
-            if(name == "")
-               continue;
-            long t = ObjectGetInteger(chartId, name, OBJPROP_TYPE);
-            if(t >= 0 && t < 12)
-               typeCounts[(int)t]++;
-         }
-         LogAlways(StringFormat(
-            "BridgeEA: Chart Object Housekeeping DEBUG - chart %I64d total=%d types[ARROW=%d ARROW_BUY=%d ARROW_SELL=%d TREND=%d TEXT=%d LABEL=%d BUTTON=%d VLINE=%d HLINE=%d RECTANGLE_LABEL(ctrlpanel? -see below)]",
-            chartId, total,
-            (ObjectsTotal(chartId, -1, OBJ_ARROW)),
-            (ObjectsTotal(chartId, -1, OBJ_ARROW_BUY)),
-            (ObjectsTotal(chartId, -1, OBJ_ARROW_SELL)),
-            (ObjectsTotal(chartId, -1, OBJ_TREND)),
-            (ObjectsTotal(chartId, -1, OBJ_TEXT)),
-            (ObjectsTotal(chartId, -1, OBJ_LABEL)),
-            (ObjectsTotal(chartId, -1, OBJ_BUTTON)),
-            (ObjectsTotal(chartId, -1, OBJ_VLINE)),
-            (ObjectsTotal(chartId, -1, OBJ_HLINE)),
-            (ObjectsTotal(chartId, -1, OBJ_RECTANGLE_LABEL))));
-      }
-
       if(total >= InpChartObjectCleanupThreshold)
       {
          int removed = 0;

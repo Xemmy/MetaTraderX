@@ -763,6 +763,23 @@ void HandleDeployStrategyX(const string &payloadJson)
                   isBuySide ? "ask" : "bid"));
    }
 
+   // Wrong-side range: legs are BUY_LIMIT / SELL_LIMIT only (no stop orders).
+   // A BUY range above the ask, or a SELL range below the bid, cannot rest
+   // as limits; the broker would reject the legs or fill them at once near
+   // the current price instead of at the typed levels. Refuse, never guess.
+   {
+      double tol = (tick.ask - tick.bid) + SymbolInfoDouble(symbolName, SYMBOL_POINT);
+      bool wrongSide = isBuySide ? (hi > tick.ask + tol) : (lo < tick.bid - tol);
+      if(wrongSide)
+      {
+         LogError("BridgeEA: rejecting grid deploy " + deployId + " - range is on the wrong side of the live price for limit orders ("
+                  + (isBuySide ? "BUY range must be at or below the ask" : "SELL range must be at or above the bid")
+                  + "); enable re-anchor or move the range");
+         SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+         return;
+      }
+   }
+
    int gridId = ++g_gridSeq;
    // Trailing SL opt-in: armed for the whole deploy, so whichever legs fill
    // -- one, two, or the full ladder -- get trailed as soon as they exist,

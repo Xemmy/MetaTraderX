@@ -80,6 +80,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   /// Total cycles including the first. 1 is the historical one-shot deploy.
   int _gridCycles = 1;
   bool _autoRecenter = false;
+  String? _rangeNotice;
   bool _trailingStop = false;
 
   /// How lots are shared across the levels (DEPLOY_STRATEGY_X.lotWeights).
@@ -594,6 +595,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                     controller: _rangeStartController,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     inputFormatters: decimalInputFormatters,
+                    onChanged: (_) => _onRangeTyped(),
                     decoration: const InputDecoration(labelText: 'Range Start'),
                     validator: (value) => _validateRequiredNumber(value, 'Range Start'),
                   ),
@@ -604,6 +606,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                     controller: _rangeEndController,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     inputFormatters: decimalInputFormatters,
+                    onChanged: (_) => _onRangeTyped(),
                     decoration: const InputDecoration(labelText: 'Range End'),
                     validator: (value) {
                       final requiredError = _validateRequiredNumber(value, 'Range End');
@@ -632,6 +635,19 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 ),
               ],
             ),
+            if (_autoRecenter)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Re-anchor is on: the EA will move this range to the current price.',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            if (_rangeNotice != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(_rangeNotice!, style: Theme.of(context).textTheme.bodySmall),
+              ),
             if (market != null) ...[
               const SizedBox(height: 8),
               QuickOffsetChips(
@@ -1020,6 +1036,45 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     return estimateGridCycleTargetMoney(balance: balance, gridTpPercent: percent);
   }
 
+  /// A hand-typed range means "use these prices", so a re-anchor left on by
+  /// the preset is switched off rather than silently moving the ladder.
+  void _onRangeTyped() {
+    if (!_autoRecenter) return;
+    setState(() {
+      _autoRecenter = false;
+      _rangeNotice = 'Re-anchor turned off so the EA uses the range you typed.';
+    });
+  }
+
+  /// Why the typed range cannot rest as limit orders, or null when fine.
+  /// BUY needs the whole range at or below the ask, SELL at or above the bid.
+  /// Skipped while re-anchor is on (the EA moves the range) or no quote.
+  String? _rangeSideError(double start, double end) {
+    if (_autoRecenter) return null;
+    final market = _liveMarket();
+    if (market == null) return null;
+    final reason = validateGridRangeSide(
+      direction: _direction,
+      rangeStart: start,
+      rangeEnd: end,
+      bid: market.bid,
+      ask: market.ask,
+    );
+    if (reason != null) return '$reason Move the range, or turn on "Re-anchor ladder at deploy".';
+    return null;
+  }
+
+  /// The range the EA will use when re-anchor is on: the near edge moves onto
+  /// the live ask (BUY) or bid (SELL), width unchanged.
+  ({double start, double end})? _reanchoredRange(double start, double end) {
+    final market = _liveMarket();
+    if (market == null) return null;
+    final lo = start < end ? start : end;
+    final hi = start < end ? end : start;
+    final delta = _direction == OrderSide.buy ? market.ask - hi : market.bid - lo;
+    return (start: start + delta, end: end + delta);
+  }
+
   Future<void> _onDeployPressed(BuildContext context, DashboardNotifier notifier) async {
     setState(() => _submitError = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;
@@ -1037,6 +1092,11 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     }
     final rangeStart = double.parse(_rangeStartController.text.trim());
     final rangeEnd = double.parse(_rangeEndController.text.trim());
+    final sideError = _rangeSideError(rangeStart, rangeEnd);
+    if (sideError != null) {
+      setState(() => _submitError = sideError);
+      return;
+    }
     final gridLevels = int.parse(_gridLevelsController.text.trim());
     final outerSL = double.parse(_outerSlController.text.trim());
     final tp1 = _tp1;
@@ -1079,6 +1139,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       gridCycles: gridCycles,
       autoRecenter: _autoRecenter,
       lotSplitPercents: lotWeights,
+      movedRange: _autoRecenter ? _reanchoredRange(rangeStart, rangeEnd) : null,
     );
     if (confirmed != true || !context.mounted) return;
     final copy = planCopyFor(ref, sourceRiskPercent: _totalRiskPercent);
@@ -1125,6 +1186,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     setState(() {
       _gridCycles = 1;
       _autoRecenter = false;
+      _rangeNotice = null;
       _trailingStop = false;
     });
   }
@@ -1147,6 +1209,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     int? gridCycles,
     required bool autoRecenter,
     List<double>? lotSplitPercents,
+    ({double start, double end})? movedRange,
   }) {
     return showDialog<bool>(
       context: context,
@@ -1158,6 +1221,8 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
           children: [
             Text('${direction.wireValue} $symbol'),
             Text('Range: $rangeStart -- $rangeEnd'),
+            if (movedRange != null)
+              Text('Will be moved to: ${movedRange.start.toStringAsFixed(5)} -- ${movedRange.end.toStringAsFixed(5)}'),
             Text('Grid Levels: $gridLevels'),
             Text('Outer SL: $outerSL'),
             Text('Total Risk: ${totalRiskPercent.toStringAsFixed(1)}%'),
@@ -1175,7 +1240,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 'Give-back lock: arms at ${gridTrailArmPercent.toStringAsFixed(2)}%, '
                 'closes on ${gridTrailGiveBackPercent.toStringAsFixed(0)}% off peak',
               ),
-            if (autoRecenter) const Text('Ladder re-anchored at the live price on deploy'),
+            if (autoRecenter) const Text('Re-anchor is on: the EA slides the ladder onto the live price'),
             // Spelled out rather than shown as a bare number: this is the one
             // setting that lets the grid re-enter the market on its own after
             // the trader has walked away.

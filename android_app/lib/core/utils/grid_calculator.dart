@@ -378,3 +378,26 @@ List<GridTpProjection> estimateGridTpProjections({
   }
   return results;
 }
+
+/// Whether a typed grid range can rest as limit orders at the live price.
+///
+/// The EA places BUY_LIMIT / SELL_LIMIT legs only, so a BUY range must sit at
+/// or below the [ask] and a SELL range at or above the [bid]. Returns a short
+/// reason, or null when the range is fine.
+String? validateGridRangeSide({
+  required OrderSide direction,
+  required double rangeStart,
+  required double rangeEnd,
+  required double bid,
+  required double ask,
+}) {
+  final lo = math.min(rangeStart, rangeEnd);
+  final hi = math.max(rangeStart, rangeEnd);
+  if (direction == OrderSide.buy && hi > ask) {
+    return 'A BUY grid must sit at or below the current ask ($ask).';
+  }
+  if (direction == OrderSide.sell && lo < bid) {
+    return 'A SELL grid must sit at or above the current bid ($bid).';
+  }
+  return null;
+}
