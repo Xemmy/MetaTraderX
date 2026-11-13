@@ -870,7 +870,7 @@ export class WsRelayServer {
         this.dailyLossTracker.recordRealizedPnl(accountId, netProfit);
         // High-Frequency Risk Guard: a no-op for any orderId that isn't a
         // registered STRATEGY_Z_VWAP deploy (see zVwapLossGuard.registerDeploy).
-        if (update.orderId) this.zVwapLossGuard.recordTradeClosed(update.orderId, netProfit);
+        if (update.orderId) this.zVwapLossGuard.recordTradeClosed(update.orderId, netProfit, accountId);
       }
       // Trade journal (persistence/tradeJournal.ts): records both halves of
       // a round-trip, unlike the daily-loss tracker above which only cares

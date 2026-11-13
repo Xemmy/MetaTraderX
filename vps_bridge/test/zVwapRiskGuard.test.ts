@@ -108,4 +108,13 @@ describe("ZVwapConsecutiveLossGuard", () => {
     vi.setSystemTime(new Date("2026-01-01T23:59:59"));
     expect(guard.checkAllowed("acc-1").allowed).toBe(false);
   });
+
+  it("keeps two accounts that reuse a deployId separate when the closing account is known", () => {
+    const guard = new ZVwapConsecutiveLossGuard();
+    guard.registerDeploy("same-id", "acc-1");
+    guard.registerDeploy("same-id", "acc-2");
+    for (let i = 0; i < 3; i++) guard.recordTradeClosed("same-id", -10, "acc-2");
+    expect(guard.checkAllowed("acc-2").allowed).toBe(false);
+    expect(guard.checkAllowed("acc-1").allowed).toBe(true);
+  });
 });

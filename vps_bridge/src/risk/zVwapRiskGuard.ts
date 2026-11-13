@@ -40,7 +40,7 @@ export class ZVwapConsecutiveLossGuard {
   /** Called once a DEPLOY_STRATEGY_Z_VWAP has passed every other check and is about to be forwarded to the EA. */
   registerDeploy(deployId: string, accountId: string): void {
     this.pruneExpiredDeploys();
-    this.accountByDeployId.set(deployId, { accountId, atMs: Date.now() });
+    this.accountByDeployId.set(deployKey(accountId, deployId), { accountId, atMs: Date.now() });
   }
 
   /**
@@ -56,8 +56,21 @@ export class ZVwapConsecutiveLossGuard {
   }
 
   /** Called on every TRADE_UPDATE CLOSED; no-ops for an orderId that isn't a registered Z-VWAP deploy. */
-  recordTradeClosed(orderId: string, netProfit: number): void {
-    const entry = this.accountByDeployId.get(orderId);
+  recordTradeClosed(orderId: string, netProfit: number, accountId?: string): void {
+    // Keyed by account AND deployId: two accounts may reuse a deployId, and
+    // one account's close must never count against the other's streak. The
+    // accountId-less form (older callers) matches by deployId alone.
+    let entry: { accountId: string; atMs: number } | undefined;
+    if (accountId !== undefined) {
+      entry = this.accountByDeployId.get(deployKey(accountId, orderId));
+    } else {
+      for (const [key, value] of this.accountByDeployId) {
+        if (key.endsWith(`\u0000${orderId}`)) {
+          entry = value;
+          break;
+        }
+      }
+    }
     if (!entry) return;
 
     const state = this.stateFor(entry.accountId);
@@ -99,6 +112,10 @@ export class ZVwapConsecutiveLossGuard {
     }
     return state;
   }
+}
+
+function deployKey(accountId: string, deployId: string): string {
+  return `${accountId}\u0000${deployId}`;
 }
 
 /** Server's own local calendar date as YYYY-MM-DD -- deliberately the process's local time zone, not UTC, to match "midnight server time". */
