@@ -697,7 +697,7 @@ describe("TerminalProvisioner", () => {
       expect(fs.readFileSync(cloneServers(), "utf8")).toBe("old-list");
 
       // The trader adds the broker's server to the template afterwards.
-      writeAt(templateServers(), "list-with-exness", 0);
+      writeAt(templateServers(), "list-with-exness", -60);
       p.handleEaConnected(add.login);
       await p.restart(add.login);
 
