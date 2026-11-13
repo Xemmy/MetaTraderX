@@ -1,3 +1,4 @@
+import '../../../core/app_version.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -253,6 +254,13 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                       if (!searching) ...[
                         const SizedBox(height: 8),
                         _ResetTile(onReset: notifier.resetToDefaults),
+                        const SizedBox(height: 8),
+                        Center(
+                          child: Text(
+                            'MetaTraderX app $kAppVersion (build $kAppBuild)',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
                       ],
                     ],
                   ),
