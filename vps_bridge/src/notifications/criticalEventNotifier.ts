@@ -47,6 +47,7 @@ export interface CriticalEventNotifierOptions {
 export class CriticalEventNotifier {
   private readonly options: Required<CriticalEventNotifierOptions>;
   private readonly lastFiredAt = new Map<string, number>();
+  private readonly inFlight = new Set<string>();
 
   constructor(options: CriticalEventNotifierOptions = {}) {
     this.options = {
@@ -66,7 +67,10 @@ export class CriticalEventNotifier {
       logger.debug("Suppressed duplicate critical event within dedupe window", { kind: event.kind, accountId: event.accountId });
       return;
     }
-    this.lastFiredAt.set(dedupeKey, now);
+    // A send already in flight for this key counts as a duplicate, but the
+    // dedupe time is only recorded after a send SUCCEEDS, so a failed halt
+    // alert is retried on the next event instead of being suppressed.
+    if (this.inFlight.has(dedupeKey)) return;
 
     const sends: Promise<void>[] = [];
     if (this.options.telegramBotToken && this.options.telegramChatId) {
@@ -77,7 +81,14 @@ export class CriticalEventNotifier {
     }
     if (sends.length === 0) return; // no channel configured -- a no-op, by design
 
-    const results = await Promise.allSettled(sends);
+    this.inFlight.add(dedupeKey);
+    let results: PromiseSettledResult<void>[];
+    try {
+      results = await Promise.allSettled(sends);
+    } finally {
+      this.inFlight.delete(dedupeKey);
+    }
+    if (results.some((r) => r.status === "fulfilled")) this.lastFiredAt.set(dedupeKey, now);
     for (const result of results) {
       if (result.status === "rejected") {
         logger.warn("Critical event notification failed", { kind: event.kind, accountId: event.accountId, error: String(result.reason) });

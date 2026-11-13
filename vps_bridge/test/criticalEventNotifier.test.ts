@@ -11,6 +11,22 @@ describe("CriticalEventNotifier", () => {
     vi.unstubAllGlobals();
   });
 
+  it("retries a halt alert whose first send failed instead of deduping it", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValue(jsonResponse(200, { ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const notifier = new CriticalEventNotifier({ telegramBotToken: "t", telegramChatId: "1" });
+    const event = { kind: "EMERGENCY_HALT" as const, accountId: "acc-1", message: "halted" };
+
+    await notifier.notify(event);
+    await notifier.notify(event); // retried: the first never reached the trader
+    await notifier.notify(event); // now deduped: the second succeeded
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("is a no-op when no channel is configured", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
