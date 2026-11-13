@@ -30,6 +30,7 @@ import '../../positions/positions_blocks.dart';
 import '../../positions/screens/positions_tab.dart';
 import '../../../widgets/blocks/edit_layout_sheet.dart';
 import '../../../widgets/confirm_destructive_action.dart';
+import '../../../widgets/wide_screen_bounds.dart';
 import '../../settings/screens/settings_tab.dart';
 import '../state/selected_tab_provider.dart';
 import '../widgets/connection_banner.dart';
@@ -495,21 +496,23 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
             children: [
               ConnectionBanner(tabIndex: _index),
               Expanded(
-                child: FadeTransition(
-                  opacity: _fadeIn,
-                  child: ScaleTransition(
-                    scale: _settleIn,
-                    child: PageView(
-                      controller: _pageController,
-                      // Fires for swipes (and once for a tap's own jump,
-                      // which is already the current index by then).
-                      onPageChanged: (index) {
-                        if (index == _index) return;
-                        FocusManager.instance.primaryFocus?.unfocus();
-                        setState(() => _index = index);
-                        _syncSelectedTabProvider(index);
-                      },
-                      children: tabs,
+                child: WideScreenBounds(
+                  child: FadeTransition(
+                    opacity: _fadeIn,
+                    child: ScaleTransition(
+                      scale: _settleIn,
+                      child: PageView(
+                        controller: _pageController,
+                        // Fires for swipes (and once for a tap's own jump,
+                        // which is already the current index by then).
+                        onPageChanged: (index) {
+                          if (index == _index) return;
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          setState(() => _index = index);
+                          _syncSelectedTabProvider(index);
+                        },
+                        children: tabs,
+                      ),
                     ),
                   ),
                 ),
