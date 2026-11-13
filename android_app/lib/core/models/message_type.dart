@@ -196,6 +196,10 @@ enum MessageType {
   /// (docs/NEWS_FEED_PLAN.md).
   newsFeed('NEWS_FEED'),
 
+  /// Bridge's point-to-point reply to GET_TRADE_HISTORY: the entries its
+  /// own trade journal recorded for one account, newest first.
+  tradeHistory('TRADE_HISTORY'),
+
   /// Bridge's point-to-point reply to LIST_MANAGED_TERMINALS: the MT5
   /// terminals it launched for accounts added from this app, and whether it
   /// can add more at all. Not an EA broadcast -- see managed_terminal.dart.

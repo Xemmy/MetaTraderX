@@ -28,6 +28,7 @@ import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/recent_activity_panel.dart';
 import '../../main/state/selected_tab_provider.dart';
 import '../providers/chart_trading_provider.dart';
+import 'trade_history_screen.dart';
 import '../state/news_feed_provider.dart';
 import '../widgets/alerts_panel.dart';
 import '../widgets/market_watch_panel.dart';
@@ -104,6 +105,15 @@ class _ActivityTabState extends ConsumerState<ActivityTab> {
           padding: const EdgeInsets.all(16),
           children: [
             const ExpTabHeader(ExpTab.analytics),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.history),
+                title: const Text('Trade history'),
+                subtitle: const Text('Closed trades, win rate and P&L by symbol and day'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const TradeHistoryScreen())),
+              ),
+            ),
             CollapsibleSectionCard(
               accent: context.tokens.brand,
               icon: Icons.candlestick_chart_outlined,

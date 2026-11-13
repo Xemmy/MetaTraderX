@@ -491,6 +491,20 @@ class WebSocketService implements CommandTransport {
   bool sendGetNews({String? accountId}) =>
       _sendSigned('GET_NEWS', const <String, Object?>{}, accountId: accountId);
 
+  /// Signs and sends a GET_TRADE_HISTORY envelope: asks the bridge for what
+  /// its trade journal recorded for [accountId]. All filters are optional.
+  /// Answered by the bridge alone (never relayed to MT5) with a TRADE_HISTORY
+  /// message on [messages].
+  bool sendGetTradeHistory({String? accountId, String? symbol, int? since, int? limit}) => _sendSigned(
+        'GET_TRADE_HISTORY',
+        <String, Object?>{
+          if (symbol != null) 'symbol': symbol,
+          if (since != null) 'since': since,
+          if (limit != null) 'limit': limit,
+        },
+        accountId: accountId,
+      );
+
   /// Signs and sends a SYNC_ALERT_RULES envelope: the trader's full alert
   /// rule list ([AlertRule.toWireJson] each), replacing the bridge's copy.
   /// The bridge evaluates them against every EA frame from then on, app open
