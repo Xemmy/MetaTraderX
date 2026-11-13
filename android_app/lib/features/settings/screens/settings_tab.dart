@@ -170,6 +170,11 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                                 flags: flags,
                                 notifier: notifier,
                               ),
+                            _SectionResetButton(
+                              section: entry.key,
+                              flags: flags,
+                              notifier: notifier,
+                            ),
                           ],
                         ),
                       if (_copyTradingMatches(_query))
@@ -571,6 +576,10 @@ class _FlagTile extends StatelessWidget {
                   Row(
                     children: [
                       Flexible(child: Text(descriptor.title, style: theme.textTheme.bodyLarge)),
+                      if (descriptor.isChanged(flags)) ...[
+                        const SizedBox(width: 6),
+                        Text('Changed', key: ValueKey('changed-${descriptor.id}'), style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.primary)),
+                      ],
                       if (descriptor.infoExplanation != null) ...[
                         const SizedBox(width: 6),
                         FeatureInfoIcon(
@@ -592,6 +601,30 @@ class _FlagTile extends StatelessWidget {
             CupertinoSwitch(value: value, onChanged: (next) => descriptor.write(notifier, next)),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// "Reset this section" -- shown only while something in the section differs
+/// from its shipped default. Resets only the switches in this card.
+class _SectionResetButton extends StatelessWidget {
+  const _SectionResetButton({required this.section, required this.flags, required this.notifier});
+
+  final SettingsSection section;
+  final FeatureFlags flags;
+  final FeatureFlagsNotifier notifier;
+
+  @override
+  Widget build(BuildContext context) {
+    final inSection = kFeatureFlagCatalog.where((f) => f.section == section).toList();
+    if (changedFlags(flags, inSection).isEmpty) return const SizedBox.shrink();
+    return Align(
+      alignment: Alignment.centerRight,
+      child: TextButton(
+        key: ValueKey('reset-section-${section.name}'),
+        onPressed: () => resetFlagsToDefault(notifier, inSection),
+        child: Text('Reset ${section.label}'),
       ),
     );
   }

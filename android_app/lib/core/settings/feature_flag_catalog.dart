@@ -68,6 +68,9 @@ class FeatureFlagDescriptor {
   final String? infoExplanation;
   final String? infoExample;
 
+  /// Whether the setting currently differs from the shipped default.
+  bool isChanged(FeatureFlags flags) => read(flags) != read(const FeatureFlags());
+
   /// Whether this setting matches a search query, over both title and
   /// subtitle so "hedge" finds Rescue Hedge and "gold" finds nothing rather
   /// than everything.
@@ -318,6 +321,18 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
         'design below still applies either way.',
   ),
 ];
+
+/// The descriptors in [descriptors] whose value differs from the default.
+List<FeatureFlagDescriptor> changedFlags(FeatureFlags flags, Iterable<FeatureFlagDescriptor> descriptors) =>
+    [for (final d in descriptors) if (d.isChanged(flags)) d];
+
+/// Puts every descriptor in [descriptors] back to its shipped default.
+void resetFlagsToDefault(FeatureFlagsNotifier notifier, Iterable<FeatureFlagDescriptor> descriptors) {
+  const defaults = FeatureFlags();
+  for (final d in descriptors) {
+    d.write(notifier, d.read(defaults));
+  }
+}
 
 /// The catalogue grouped by section, in section-declaration order, skipping
 /// sections that hold nothing after [query] filtering.
