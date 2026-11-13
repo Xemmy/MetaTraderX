@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/app_config.dart';
 import '../../../core/settings/bridge_settings.dart';
+import '../../../core/settings/connection_string.dart';
 import '../../../core/settings/settings_providers.dart';
 import '../../../core/theme/app_experimental.dart';
 import '../../../widgets/exp/exp_widgets.dart';
@@ -25,6 +26,8 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   late final TextEditingController _urlController;
   late final TextEditingController _secretController;
   late final TextEditingController _authTokenController;
+  final TextEditingController _pairingController = TextEditingController();
+  String? _pairingMessage;
   bool _allowInsecureCertificates = AppConfig.allowInsecureCertificates;
   int _backgroundKeepAliveMinutes = BridgeSettings.defaultBackgroundKeepAliveMinutes;
   bool _obscureSecret = true;
@@ -59,7 +62,27 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     _urlController.dispose();
     _secretController.dispose();
     _authTokenController.dispose();
+    _pairingController.dispose();
     super.dispose();
+  }
+
+  /// Fills the URL, shared-secret and token fields from a pasted pairing
+  /// string (`npm run issue-token -- --sub <id> --url wss://host:8443`).
+  void _applyPairingString(String value) {
+    if (value.trim().isEmpty) {
+      setState(() => _pairingMessage = null);
+      return;
+    }
+    final parts = parseConnectionString(value);
+    if (parts == null) {
+      setState(() => _pairingMessage = 'Not a valid connection string yet.');
+      return;
+    }
+    _urlController.text = parts.url;
+    _secretController.text = parts.hmacSecret;
+    _authTokenController.text = parts.token ?? '';
+    _pairingController.clear();
+    setState(() => _pairingMessage = 'Filled in the three fields below.');
   }
 
   Future<void> _save() async {
@@ -104,7 +127,17 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                   'Enter the WSS address and shared secret from your vps_bridge deployment.',
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _pairingController,
+                  decoration: InputDecoration(
+                    labelText: 'Connection string (optional)',
+                    hintText: 'Paste the mtx1:... line from the bridge',
+                    helperText: _pairingMessage,
+                  ),
+                  onChanged: _applyPairingString,
+                ),
+                const SizedBox(height: 16),
                 TextFormField(
                   controller: _urlController,
                   decoration: const InputDecoration(

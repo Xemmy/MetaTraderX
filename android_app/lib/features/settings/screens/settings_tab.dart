@@ -1,8 +1,8 @@
-import '../../../core/app_version.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/app_version.dart';
 import '../../../core/settings/feature_flag_catalog.dart';
 import '../../../core/settings/feature_flags.dart';
 import '../../../core/settings/feature_flags_providers.dart';

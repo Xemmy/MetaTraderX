@@ -262,3 +262,4 @@ python3 .claude/skills/flutter-ui/scripts/flutter_ui_audit.py android_app/lib
 - 2026-11-13: EA 4.43: atomic state-file writes (write .tmp then FileMove with FILE_REWRITE, fallback to in-place) (Phase 1 EA item 1). NOT compiled or run: needs MetaEditor compile and a demo restart check.
 - 2026-11-13: EA 4.44: unrecognised message types are logged instead of dropped silently (Phase 1 EA item 10, log only; no error ACK, which would need a wire change). Not compiled.
 - 2026-11-13: App 2.60.0: Settings shows the app version (Phase 2 item 9, About part, app version only; bridge and EA versions need the version handshake in Phase 4).
+- 2026-11-13: Bridge 1.36.0 + app 2.61.0: one-paste pairing (Phase 2 item 2, first half). `npm run issue-token -- --sub <id> --url wss://host:8443` prints a connection string; the Setup screen fills its three fields from it. Not done: QR scan (needs a vetted scanner package) and the Check connection button.
