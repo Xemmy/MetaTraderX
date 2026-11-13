@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/node";
 import { config, BRIDGE_VERSION } from "./config";
+import { checkCertificate } from "./doctor";
 import { createLogger } from "./logger";
 import { WsRelayServer } from "./ws/wsServer";
 import { TcpBridgeServer } from "./tcp/tcpBridge";
@@ -75,6 +76,12 @@ function main(): void {
     Sentry.captureException(reason);
     void shutdown("unhandledRejection", 1);
   });
+
+  // TLS certificate expiry: warn at startup (and so on every restart) when it
+  // is within 14 days of expiring, or already expired.
+  const cert = checkCertificate(config.wss.tlsCertPath);
+  if (cert.status === "fail") logger.error("TLS certificate problem", { detail: cert.detail, fix: cert.fix });
+  else if (cert.status === "warn") logger.warn("TLS certificate expires soon", { detail: cert.detail, fix: cert.fix });
 
   logger.info("vps_bridge started", {
     version: BRIDGE_VERSION,
