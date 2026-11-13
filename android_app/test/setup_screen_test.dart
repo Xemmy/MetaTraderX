@@ -35,6 +35,10 @@ void main() {
   // (unlike ensureVisible, which needs the element to already exist).
   Future<void> tapOnceVisible(WidgetTester tester, Finder finder) async {
     await tester.dragUntilVisible(finder, find.byType(Scrollable).first, const Offset(0, -200));
+    // dragUntilVisible can stop with the widget's centre just past the
+    // viewport on a short test screen; bring it fully into view first.
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
     await tester.tap(finder);
   }
 
