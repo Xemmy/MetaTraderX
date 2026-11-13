@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/app_config.dart';
+import '../../../core/network/connection_check.dart';
 import '../../../core/settings/bridge_settings.dart';
 import '../../../core/settings/connection_string.dart';
 import '../../../core/settings/settings_providers.dart';
@@ -33,6 +34,8 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   bool _obscureSecret = true;
   bool _obscureAuthToken = true;
   bool _saving = false;
+  bool _checking = false;
+  List<ConnectionCheckStep>? _checkSteps;
 
   @override
   void initState() {
@@ -83,6 +86,24 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     _authTokenController.text = parts.token ?? '';
     _pairingController.clear();
     setState(() => _pairingMessage = 'Filled in the three fields below.');
+  }
+
+  Future<void> _checkConnection() async {
+    setState(() {
+      _checking = true;
+      _checkSteps = null;
+    });
+    final steps = await runConnectionCheck(
+      url: _urlController.text,
+      hmacSecret: _secretController.text,
+      authToken: _authTokenController.text,
+      allowInsecureCertificates: _allowInsecureCertificates,
+    );
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _checkSteps = steps;
+    });
   }
 
   Future<void> _save() async {
@@ -216,6 +237,15 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                   ),
                 ),
                 const SizedBox(height: 24),
+                OutlinedButton.icon(
+                  onPressed: _checking ? null : _checkConnection,
+                  icon: _checking
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.network_check),
+                  label: Text(_checking ? 'Checking…' : 'Check connection'),
+                ),
+                if (_checkSteps != null) ConnectionCheckResult(steps: _checkSteps!),
+                const SizedBox(height: 16),
                 FilledButton(
                   onPressed: _saving ? null : _save,
                   child: _saving
@@ -245,5 +275,43 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   String? _validateSecret(String? value) {
     if ((value?.trim() ?? '').isEmpty) return 'Required';
     return null;
+  }
+}
+
+/// The step-by-step result list under the "Check connection" button.
+class ConnectionCheckResult extends StatelessWidget {
+  const ConnectionCheckResult({super.key, required this.steps});
+
+  final List<ConnectionCheckStep> steps;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        children: [
+          for (final step in steps)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                switch (step.status) {
+                  ConnectionCheckStatus.ok => Icons.check_circle,
+                  ConnectionCheckStatus.failed => Icons.error,
+                  _ => Icons.remove_circle_outline,
+                },
+                color: switch (step.status) {
+                  ConnectionCheckStatus.ok => scheme.primary,
+                  ConnectionCheckStatus.failed => scheme.error,
+                  _ => scheme.outline,
+                },
+              ),
+              title: Text(step.title),
+              subtitle: Text(step.detail),
+            ),
+        ],
+      ),
+    );
   }
 }
