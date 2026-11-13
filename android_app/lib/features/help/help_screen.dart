@@ -4,14 +4,24 @@ import '../../core/help/help_catalog.dart';
 
 /// Searchable glossary of the app's terms (core/help/help_catalog.dart).
 class HelpScreen extends StatefulWidget {
-  const HelpScreen({super.key});
+  const HelpScreen({super.key, this.initialQuery = ''});
+
+  /// Pre-fills the search box, e.g. when opened from an info icon.
+  final String initialQuery;
 
   @override
   State<HelpScreen> createState() => _HelpScreenState();
 }
 
 class _HelpScreenState extends State<HelpScreen> {
-  String _query = '';
+  late String _query = widget.initialQuery;
+  late final TextEditingController _searchController = TextEditingController(text: widget.initialQuery);
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -23,6 +33,7 @@ class _HelpScreenState extends State<HelpScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           TextField(
+            controller: _searchController,
             decoration: const InputDecoration(prefixIcon: Icon(Icons.search), labelText: 'Search terms'),
             onChanged: (value) => setState(() => _query = value),
           ),

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/help/help_catalog.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../help/help_screen.dart';
 
 /// Small info-icon affordance placed next to a complex feature's label.
 /// Tapping it opens a bottom sheet with a plain-language explanation and,
@@ -8,11 +10,15 @@ import '../../../core/theme/theme_context.dart';
 /// e.g. what "Basket Target" or "Basket Equity Trail" actually does and
 /// when it fires, without cluttering the main UI with that explanation.
 class FeatureInfoIcon extends StatelessWidget {
-  const FeatureInfoIcon({super.key, required this.title, required this.explanation, this.example});
+  const FeatureInfoIcon({super.key, required this.title, required this.explanation, this.example, this.helpId});
 
   final String title;
   final String explanation;
   final String? example;
+
+  /// Id of a matching entry in the Help glossary (core/help/help_catalog.dart).
+  /// When set, the sheet offers a "More in Help" link to it.
+  final String? helpId;
 
   @override
   Widget build(BuildContext context) {
@@ -29,6 +35,7 @@ class FeatureInfoIcon extends StatelessWidget {
   void _showExplanation(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final helpEntry = helpId == null ? null : helpEntryById(helpId!);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -78,12 +85,24 @@ class FeatureInfoIcon extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: () => Navigator.of(sheetContext).pop(),
-                  child: const Text('Got it'),
-                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (helpEntry != null)
+                    TextButton(
+                      onPressed: () {
+                        Navigator.of(sheetContext).pop();
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(builder: (_) => HelpScreen(initialQuery: helpEntry.term)),
+                        );
+                      },
+                      child: const Text('More in Help'),
+                    ),
+                  TextButton(
+                    onPressed: () => Navigator.of(sheetContext).pop(),
+                    child: const Text('Got it'),
+                  ),
+                ],
               ),
             ],
           ),

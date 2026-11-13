@@ -143,6 +143,7 @@ class RescuePanel extends StatelessWidget {
             const SizedBox(width: 8),
             const FeatureInfoIcon(
               title: 'Rescue Hedge',
+              helpId: 'rescue_hedge',
               explanation:
                   'The EA has opened a position on the opposite side of your trade, so the '
                   'two together stop moving — your loss is frozen rather than growing.\n\n'

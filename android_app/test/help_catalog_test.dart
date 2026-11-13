@@ -2,6 +2,7 @@ import 'package:android_app/core/help/help_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  helpLinkTests();
   test('entries have unique ids and non-empty text', () {
     final ids = kHelpCatalog.map((e) => e.id).toSet();
     expect(ids.length, kHelpCatalog.length);
@@ -37,5 +38,18 @@ void main() {
     expect(searchHelp('CHANDELIER').any((e) => e.id == 'chandelier'), isTrue);
     expect(searchHelp('volume-weighted').any((e) => e.id == 'vwap_fade'), isTrue);
     expect(searchHelp('zzzz-no-match'), isEmpty);
+  });
+}
+
+void helpLinkTests() {
+  test('helpEntryById finds an entry and returns null for an unknown id', () {
+    expect(helpEntryById('rescue_hedge')?.term, isNotNull);
+    expect(helpEntryById('nope'), isNull);
+  });
+
+  test('every helpId used by an info icon exists in the catalog', () {
+    for (final id in ['rescue_hedge', 'reanchor', 'grid']) {
+      expect(helpEntryById(id), isNotNull, reason: id);
+    }
   });
 }

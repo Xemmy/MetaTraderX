@@ -801,6 +801,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                   : null,
               info: const FeatureInfoIcon(
                 title: 'Grid Cycle',
+                helpId: 'grid',
                 explanation:
                     'Exits on what the grid is worth as a whole, rather than on each leg\'s own '
                     'take-profit price. Target % closes every leg of THIS grid once its combined '
@@ -909,6 +910,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                       const Flexible(child: Text('Re-anchor ladder at deploy')),
                       const FeatureInfoIcon(
                         title: 'Re-anchor ladder at deploy',
+                        helpId: 'reanchor',
                         explanation:
                             'The EA slides the whole ladder onto the live price when it deploys, and again at '
                             'each cycle. Width and stop distance stay exactly as set here.',

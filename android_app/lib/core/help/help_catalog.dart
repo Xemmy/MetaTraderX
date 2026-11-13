@@ -125,3 +125,11 @@ List<HelpEntry> searchHelp(String query, {List<HelpEntry> entries = kHelpCatalog
   if (q.isEmpty) return entries;
   return entries.where((e) => e.term.toLowerCase().contains(q) || e.summary.toLowerCase().contains(q)).toList();
 }
+
+/// The entry with [id], or null. Used by FeatureInfoIcon's "More in Help" link.
+HelpEntry? helpEntryById(String id) {
+  for (final entry in kHelpCatalog) {
+    if (entry.id == id) return entry;
+  }
+  return null;
+}
