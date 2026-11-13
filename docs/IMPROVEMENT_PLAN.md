@@ -25,8 +25,59 @@ What the review found:
 
 ## Status
 
-Nothing in this plan is started. Recommended order: Phase 0 first, then Phase 1 and the first five items of Phase 2 side by side.
+Nothing in this plan is started. Recommended order: Phase 0 and Phase 1A first, then Phase 1 and the first five items of Phase 2 side by side.
 When an item lands, tick it here with the commit and the version it shipped in. `next.md` stays as the detailed October audit that Phases 1, 3 and 6 draw on.
+
+## Phase 1A: grid range fix and strategy verification
+
+Added 2026-11-13 after a report that a Grid deploy with a typed price range opened from the current price. The path app → bridge → EA was traced; only Grid X has been verified so far.
+
+### Why the grid opens at the current price
+
+**Cause 1 (most likely): "Re-anchor ladder at deploy" is on without the trader choosing it.**
+- When `autoRecenter` is true the EA slides the whole ladder (both range edges, the outer SL and every TP) so the near edge sits on the live ask or bid (`mt5_ea/StrategyXGrid.mqh:741-764`). The typed prices only keep their width.
+- The Scalp Grid one-tap preset turns this switch on (`strategy_x_grid_form.dart:334`). Typing a Range Start and Range End afterwards does not turn it off, and it stays on until the form is reset.
+- The confirm dialog still prints the typed range, with one small extra line (`:1160`, `:1178`).
+
+**Cause 2: a range on the far side of price cannot rest as pending orders.**
+- The EA only places `BUY_LIMIT` / `SELL_LIMIT`, or a market order when a level is within one spread of price (`StrategyXGrid.mqh:970-995`). It never places `BUY_STOP` / `SELL_STOP`.
+- So a BUY range above the price, or a SELL range below it, is not a valid limit ladder. Depending on the broker those legs are rejected or fill at once near the current price.
+- Nothing in the EA checks the range against the live price before sending. The bridge only blocks a range that overlaps the price (`vps_bridge/src/risk/gridRiskGuard.ts:271`).
+
+### Fix (app, EA; bridge only if the wire changes)
+
+1. **App: never re-anchor silently** (`android_app/lib/features/dashboard/widgets/strategy_x_grid_form.dart`).
+   - Editing Range Start or Range End by hand after a preset turns "Re-anchor ladder at deploy" off, with a one-line notice.
+   - While the switch is on, show a warning under the range fields: "The EA will move this range to the current price".
+   - The confirm dialog shows the range the EA will actually use (computed from the live bid/ask) when re-anchor is on, not the typed one.
+   - Tests in `android_app/test/deploy_strategy_x_test.dart` and a form test.
+2. **App: check the range against the live price before sending.** For BUY the whole range must be at or below the ask; for SELL at or above the bid (the form already has the live quote via `_liveMarket()`). Otherwise block with a plain message that names the fix.
+3. **EA: reject instead of guessing** (`mt5_ea/StrategyXGrid.mqh`, `HandleDeployStrategyX`). With re-anchor off, reject a deploy whose levels sit on the wrong side of the live price for a limit order, with a logged reason and a `REJECTED` update. This only refuses; it opens nothing.
+4. **App: show the result.** After deploy, the grid card lists the level prices the EA really placed (it already reports them in the grid status), so a moved ladder is visible at once.
+5. **Decision for later, not built now:** support breakout grids (`BUY_STOP` / `SELL_STOP`) for a range on the far side of price. That is a new order type across all three tiers.
+
+Versions: app minor bump, EA 4.42 or next. The EA change needs a MetaEditor compile and a demo deploy.
+
+### Verify every strategy the same way
+
+One pass per strategy, comparing what the form sends, what the schema allows and what the EA does with each field, and writing the result into this file as a table (field, sent, used, mismatch). Not done yet for any row except the Grid X deploy path above.
+
+| Strategy | App form | EA file | Status |
+|---|---|---|---|
+| Grid X | `strategy_x_grid_form.dart` | `StrategyXGrid.mqh` (deploy, modify, recycle, dormant) | Deploy traced: two defects above. Modify, recycle and dormant not checked. |
+| VWAP Fade Z | `strategy_z_vwap_form.dart` | `StrategyZ_VWAP.mqh` | Not checked |
+| Night Scalp N | `strategy_n_night_scalp_form.dart` | `StrategyN_NightScalp.mqh` | Not checked |
+| Swing S | `strategy_s_swing_form.dart` | `StrategyS_Swing.mqh` | Not checked |
+| Max Lot Ladder | `max_lot_ladder_form.dart` | `MaxLotLadder.mqh` | Not checked |
+
+For each: prices used as typed or moved, direction and side rules, lot sizing against the risk the form previews, what the confirm dialog says against what is sent, and what a restart keeps. Mismatches become Phase 1A items; the rest are recorded as verified.
+
+### Done when
+
+- A demo Grid deploy with re-anchor off places its pending orders exactly at the typed levels.
+- With re-anchor on, the dialog shows the moved range and the placed levels match it.
+- A range on the wrong side of price is refused in the app and, independently, by the EA.
+- `python3 mt5_ea/scripts/deskcheck.py mt5_ea/*.mqh mt5_ea/*.mq5` and `flutter test` pass.
 
 ## Phases at a glance
 
