@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.43"
+#property version   "4.44"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -3116,7 +3116,14 @@ void HandleIncomingMessage(const string &line)
       }
       HandleRequestStructureAnalysis(payload);
    }
-   // Other message types are not consumed by the EA and are ignored.
+   else
+   {
+      // The bridge forwards only the types the EA consumes, so a type that
+      // reaches here and matches no branch is wiring drift (a bridge newer
+      // than this EA, or a branch that was never added). Say so in the log
+      // instead of dropping it silently.
+      LogWarn("BridgeEA: ignoring unrecognised message type '" + type + "'");
+   }
 }
 
 //+------------------------------------------------------------------+
