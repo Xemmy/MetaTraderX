@@ -1,5 +1,9 @@
 # MetaTraderX
 
+[![vps_bridge CI](https://github.com/Xemmy/MetaTraderX/actions/workflows/vps-bridge-ci.yml/badge.svg?branch=claude/trade-manager-ecosystem-ydk7np)](https://github.com/Xemmy/MetaTraderX/actions/workflows/vps-bridge-ci.yml)
+[![android_app CI](https://github.com/Xemmy/MetaTraderX/actions/workflows/flutter-ci.yml/badge.svg?branch=claude/trade-manager-ecosystem-ydk7np)](https://github.com/Xemmy/MetaTraderX/actions/workflows/flutter-ci.yml)
+[![mt5_ea desk-check](https://github.com/Xemmy/MetaTraderX/actions/workflows/mt5-ea-ci.yml/badge.svg?branch=claude/trade-manager-ecosystem-ydk7np)](https://github.com/Xemmy/MetaTraderX/actions/workflows/mt5-ea-ci.yml)
+
 A high-frequency trade position manager and execution ecosystem: an Android phone app talks to a
 VPS-hosted relay, which talks to a MetaTrader 5 Expert Advisor over loopback TCP. See
 [`CLAUDE.md`](CLAUDE.md) for the full architecture and security rules this repo follows.

@@ -40,3 +40,7 @@ jobs:
 
       - name: Test
         run: npm test
+
+      - name: Wire audit (bridge / app / EA registered consistently)
+        working-directory: .
+        run: python3 .claude/skills/wire-command/scripts/check_wiring.py --all

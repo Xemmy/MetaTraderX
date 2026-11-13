@@ -58,12 +58,16 @@ def block(text: str, start_pat: str, end: str = "];") -> str:
 # ---------------------------------------------------------------- collectors
 
 def message_type_union() -> set[str]:
-    body = block(read(TYPES_TS), r"export type MessageType\s*=", ";")
+    # The union is derived: `MessageType = (typeof MESSAGE_TYPES)[number]`.
+    body = block(read(TYPES_TS), r"export const MESSAGE_TYPES\s*=\s*\[", "]")
     return set(re.findall(r'"([A-Z][A-Z0-9_]*)"', body))
 
 
 def envelope_enum() -> set[str]:
-    body = block(read(ENVELOPE_TS), r"enum:\s*\[", "]")
+    text = read(ENVELOPE_TS)
+    if re.search(r"enum:\s*\[?\s*\.{0,3}\s*MESSAGE_TYPES", text):
+        return message_type_union()  # envelope enum is the shared list
+    body = block(text, r"enum:\s*\[", "]")
     return set(re.findall(r'"([A-Z][A-Z0-9_]*)"', body))
 
 
