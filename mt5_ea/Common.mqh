@@ -75,9 +75,27 @@ string ReadWholeFile(string filename, int extraFlags = 0)
 
 // Overwrites a module's JSON state snapshot. `what` names it in the error
 // log ("grid state", "EA_CONFIG state", ...).
+//
+// Atomic: the snapshot is written to `<filename>.tmp` first and only then
+// moved over the real file (FileMove with FILE_REWRITE replaces the target),
+// so a crash or terminal kill mid-write leaves the previous complete
+// snapshot instead of a truncated one. If the move is refused, the snapshot
+// is written in place as before rather than being lost.
 void WriteStateFile(string filename, string content, string what)
 {
-   int handle = FileOpen(filename, FILE_WRITE | FILE_TXT | FILE_ANSI, 0, CP_UTF8);
+   string tmpName = filename + ".tmp";
+   int handle = FileOpen(tmpName, FILE_WRITE | FILE_TXT | FILE_ANSI, 0, CP_UTF8);
+   if(handle != INVALID_HANDLE)
+   {
+      FileWriteString(handle, content);
+      FileClose(handle);
+      if(FileMove(tmpName, 0, filename, FILE_REWRITE))
+         return;
+      LogError(StringFormat("BridgeEA: WARNING - could not move %s over %s for %s (error %d); writing in place", tmpName, filename, what, GetLastError()));
+      FileDelete(tmpName);
+   }
+
+   handle = FileOpen(filename, FILE_WRITE | FILE_TXT | FILE_ANSI, 0, CP_UTF8);
    if(handle == INVALID_HANDLE)
    {
       LogError(StringFormat("BridgeEA: WARNING - could not open %s for writing %s (error %d)", filename, what, GetLastError()));
