@@ -80,6 +80,7 @@ import {
   DailyRealizedLossTracker,
 } from "../risk/gridRiskGuard";
 import { TradeJournal, type TradeJournalEntry } from "../persistence/tradeJournal";
+import { TRADE_HISTORY_MAX_LIMIT } from "../schemas/getTradeHistory.schema";
 import { criticalEventNotifier, buildEmergencyHaltMessage } from "../notifications/criticalEventNotifier";
 import { checkGridModifyRisk, type GridLeg } from "../risk/gridModifyRiskGuard";
 import { checkSlippage, pipSizeFromDigits } from "../risk/slippageGuard";
@@ -532,12 +533,30 @@ export class WsRelayServer {
 
   /** Rolling 24h realized-loss ledger backing the daily-loss cap guard (see checkDailyLossLimit). */
   private readonly dailyLossTracker = new DailyRealizedLossTracker();
+  private readonly dailyLossSeeded = new Set<string>();
 
   /** vps_bridge's one durable log -- see persistence/tradeJournal.ts's header comment. */
   private readonly tradeJournal = new TradeJournal();
 
   /** High-Frequency Risk Guard: per-account consecutive-loss tracker for STRATEGY_Z_VWAP (see risk/zVwapRiskGuard.ts). */
   private readonly zVwapLossGuard = new ZVwapConsecutiveLossGuard();
+
+  /** Loads the last 24h of journaled losses for an account the first time it is touched after a restart. */
+  private seedDailyLoss(accountId: string): void {
+    if (this.dailyLossSeeded.has(accountId)) return;
+    this.dailyLossSeeded.add(accountId);
+    const since = Date.now() - 24 * 60 * 60 * 1000;
+    const losses = this.tradeJournal
+      .read(accountId, { since, limit: TRADE_HISTORY_MAX_LIMIT })
+      .filter((e) => e.status === "CLOSED" && (e.netRealizedPnl ?? 0) < 0)
+      .map((e) => ({ lossAmount: -(e.netRealizedPnl as number), atMs: e.timestamp }));
+    this.dailyLossTracker.seed(accountId, losses);
+  }
+
+  private realizedLoss24h(accountId: string): number {
+    this.seedDailyLoss(accountId);
+    return this.dailyLossTracker.getRealizedLossLast24h(accountId);
+  }
 
   constructor() {
     this.httpsServer = createHttpsServer({
@@ -867,6 +886,7 @@ export class WsRelayServer {
       const update = payload as Partial<TradeUpdatePayload> | undefined;
       if (update?.status === "CLOSED") {
         const netProfit = netRealizedPnlOf(update);
+        this.seedDailyLoss(accountId);
         this.dailyLossTracker.recordRealizedPnl(accountId, netProfit);
         // High-Frequency Risk Guard: a no-op for any orderId that isn't a
         // registered STRATEGY_Z_VWAP deploy (see zVwapLossGuard.registerDeploy).
@@ -1698,7 +1718,7 @@ export class WsRelayServer {
       // the floating-drawdown guard above -- same "new orders/deploys
       // only" scope, independent ceiling (realized losses, not floating).
       const dailyLossCheck = checkDailyLossLimit({
-        realizedLossLast24h: guardAccountId ? this.dailyLossTracker.getRealizedLossLast24h(guardAccountId) : 0,
+        realizedLossLast24h: guardAccountId ? this.realizedLoss24h(guardAccountId) : 0,
       });
       if (!dailyLossCheck.allowed) {
         const rejection: GuardRejection = { code: "DAILY_LOSS_LIMIT_EXCEEDED", reason: dailyLossCheck.reason, correlationId: correlationId };
@@ -2007,7 +2027,7 @@ export class WsRelayServer {
       regime: resolvedAccountId ? this.lastMarketRegimeByAccount.get(resolvedAccountId) : undefined,
       accountBalance: resolvedAccountId ? this.lastBalanceByAccount.get(resolvedAccountId) : fallbackBalance,
       floatingPnl: resolvedAccountId ? this.lastFloatingPnlByAccount.get(resolvedAccountId) : undefined,
-      realizedLossLast24h: resolvedAccountId ? this.dailyLossTracker.getRealizedLossLast24h(resolvedAccountId) : 0,
+      realizedLossLast24h: resolvedAccountId ? this.realizedLoss24h(resolvedAccountId) : 0,
       maxAccountDrawdownPercentOverride: resolvedAccountId
         ? extractLiveMaxDrawdownPercent(this.lastEaConfigByAccount.get(resolvedAccountId))
         : undefined,

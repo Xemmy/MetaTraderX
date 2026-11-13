@@ -302,6 +302,17 @@ describe("DailyRealizedLossTracker", () => {
     vi.useRealTimers();
   });
 
+  it("seeded journal losses count toward the window, and stale ones age out", () => {
+    const tracker = new DailyRealizedLossTracker();
+    tracker.seed("acc-1", [
+      { lossAmount: 40, atMs: Date.now() - 60_000 },
+      { lossAmount: 10, atMs: Date.now() - 23 * 60 * 60 * 1000 },
+    ]);
+    expect(tracker.getRealizedLossLast24h("acc-1")).toBe(50);
+    vi.setSystemTime(new Date("2026-01-01T02:00:00Z"));
+    expect(tracker.getRealizedLossLast24h("acc-1")).toBe(40);
+  });
+
   it("starts an account with no recorded losses at zero", () => {
     const tracker = new DailyRealizedLossTracker();
     expect(tracker.getRealizedLossLast24h("acc-1")).toBe(0);

@@ -353,10 +353,10 @@ export function checkDailyLossLimit({ realizedLossLast24h }: DailyLossCheckInput
 }
 
 /**
- * Tracks realized P&L per account_id in a rolling 24-hour window, purely
- * in-memory -- the bridge is not a durable trade-history store, so a
- * restart resets the window (fails open on a cold start, same stance every
- * other guard here takes on missing data). Fed from TRADE_UPDATE CLOSED
+ * Tracks realized P&L per account_id in a rolling 24-hour window, in
+ * memory, seeded per account from the trade journal on first use so a
+ * restart does not reset the window (a missing journal fails open, same
+ * stance every other guard here takes on missing data). Fed from TRADE_UPDATE CLOSED
  * broadcasts by wsServer.ts's broadcast(), using the same
  * profit + commission + swap accounting BridgeEA.mq5's
  * ComputeBasketFloatingProfit/GlobalBreakevenManager use for "realized"
@@ -371,6 +371,17 @@ export class DailyRealizedLossTracker {
     if (netProfit >= 0) return;
     const entries = this.entriesByAccount.get(accountId) ?? [];
     entries.push({ lossAmount: -netProfit, atMs: Date.now() });
+    this.entriesByAccount.set(accountId, entries);
+  }
+
+  /**
+   * Loads past losses (from the durable trade journal) so a bridge restart
+   * does not reset the day's loss. Callers seed an account once, before
+   * recording any live close for it.
+   */
+  seed(accountId: string, losses: { lossAmount: number; atMs: number }[]): void {
+    const entries = this.entriesByAccount.get(accountId) ?? [];
+    for (const l of losses) if (l.lossAmount > 0) entries.push(l);
     this.entriesByAccount.set(accountId, entries);
   }
 
