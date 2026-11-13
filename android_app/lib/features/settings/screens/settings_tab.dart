@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/app_version.dart';
+import '../../help/help_screen.dart';
 import '../../../core/settings/feature_flag_catalog.dart';
 import '../../../core/settings/feature_flags.dart';
 import '../../../core/settings/feature_flags_providers.dart';
@@ -253,6 +254,17 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                         ),
                       if (!searching) ...[
                         const SizedBox(height: 8),
+                        Card(
+                          child: ListTile(
+                            leading: const Icon(Icons.help_outline),
+                            title: const Text('Help & glossary'),
+                            subtitle: const Text('What each term and feature means'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(builder: (_) => const HelpScreen()),
+                            ),
+                          ),
+                        ),
                         _ResetTile(onReset: notifier.resetToDefaults),
                         const SizedBox(height: 8),
                         Center(
