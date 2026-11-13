@@ -25,6 +25,7 @@ class _QrScanScreenState extends State<QrScanScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(title: const Text('Scan pairing code')),
       body: Stack(
@@ -47,11 +48,11 @@ class _QrScanScreenState extends State<QrScanScreen> {
             alignment: Alignment.bottomCenter,
             child: Container(
               width: double.infinity,
-              color: Colors.black54,
+              color: scheme.inverseSurface,
               padding: const EdgeInsets.all(16),
-              child: const Text(
+              child: Text(
                 'Point the camera at the QR code from the bridge.',
-                style: TextStyle(color: Colors.white),
+                style: TextStyle(color: scheme.onInverseSurface),
                 textAlign: TextAlign.center,
               ),
             ),
