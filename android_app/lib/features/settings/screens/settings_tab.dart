@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/app_version.dart';
 import '../../help/help_screen.dart';
+import '../../help/whats_new_screen.dart';
 import '../../../core/settings/feature_flag_catalog.dart';
 import '../../../core/settings/feature_flags.dart';
 import '../../../core/settings/feature_flags_providers.dart';
@@ -267,6 +268,17 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                             trailing: const Icon(Icons.chevron_right),
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute<void>(builder: (_) => const HelpScreen()),
+                            ),
+                          ),
+                        ),
+                        Card(
+                          child: ListTile(
+                            leading: const Icon(Icons.new_releases_outlined),
+                            title: const Text("What's new"),
+                            subtitle: const Text('Recent changes to the app'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(builder: (_) => const WhatsNewScreen()),
                             ),
                           ),
                         ),

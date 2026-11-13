@@ -1,0 +1,45 @@
+/// One release's user-facing changes, in plain words.
+class WhatsNewEntry {
+  const WhatsNewEntry({required this.version, required this.items});
+
+  final String version;
+  final List<String> items;
+}
+
+/// Newest first. Only what a trader can see or use: no internal refactors.
+/// Wording follows the rest of the Help text: nothing promises profit.
+const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry(version: '2.70', items: [
+    "New What's new screen under Settings (this one).",
+  ]),
+  WhatsNewEntry(version: '2.69', items: [
+    'The empty Dashboard now shows what it is waiting for, step by step.',
+  ]),
+  WhatsNewEntry(version: '2.68', items: [
+    'Scan a QR code on the Setup screen to pair with your bridge. On the VPS, run issue-token with --url and --qr.',
+  ]),
+  WhatsNewEntry(version: '2.67', items: [
+    'Try the app with sample data from the first Setup screen. Nothing is sent from demo mode.',
+  ]),
+  WhatsNewEntry(version: '2.66', items: [
+    'On tablets and in landscape, screens now stay at a readable width.',
+  ]),
+  WhatsNewEntry(version: '2.65', items: [
+    'Settings marks every switch you changed from its default, and each section can be reset.',
+  ]),
+  WhatsNewEntry(version: '2.64', items: [
+    'Info icons can open the matching entry in Help & glossary.',
+  ]),
+  WhatsNewEntry(version: '2.63', items: [
+    'Setup has a Check connection button that tests the address, certificate, token, signature and phone clock, one step at a time.',
+  ]),
+  WhatsNewEntry(version: '2.62', items: [
+    'New Help & glossary under Settings, with search.',
+  ]),
+  WhatsNewEntry(version: '2.61', items: [
+    'Pair with one pasted connection string instead of typing three fields.',
+  ]),
+  WhatsNewEntry(version: '2.60', items: [
+    'Trade history screen under Activity: totals, win rate, by day and by symbol, and CSV export.',
+  ]),
+];
