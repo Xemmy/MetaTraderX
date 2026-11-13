@@ -12,7 +12,7 @@ export const envelopeSchema = {
       enum: MESSAGE_TYPES,
     },
     timestamp: { type: "integer" },
-    nonce: { type: "string", minLength: 8, maxLength: 128 },
+    nonce: { type: "string", minLength: 8, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" },
     signature: { type: "string", minLength: 32, maxLength: 128, pattern: "^[0-9a-fA-F]+$" },
     payload: { type: "object" },
     // Multi-account routing (CLAUDE.md "simultaneous multi-account

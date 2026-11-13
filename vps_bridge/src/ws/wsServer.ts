@@ -548,6 +548,9 @@ export class WsRelayServer {
 
     this.wss = new WebSocketServer({
       server: this.httpsServer,
+      // Every legitimate frame is a small JSON command; the ws default cap is
+      // 100 MiB, which would let one client exhaust memory.
+      maxPayload: 1024 * 1024,
       // Phase 8: JWT bearer-token auth gates the handshake itself, before
       // the WS upgrade completes -- a missing/invalid/expired token gets a
       // real HTTP 401, the socket never opens. Per-message HMAC signing

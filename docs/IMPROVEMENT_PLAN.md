@@ -252,3 +252,8 @@ python3 .claude/skills/flutter-ui/scripts/flutter_ui_audit.py android_app/lib
 - Phase 0 is done when all three CI workflows are green on the same commit and a deliberately broken test stops the APK from publishing.
 - Each Phase 1 EA item is done only after your MetaEditor compile and a demo run of the affected flow.
 - Each Phase 2 item is done when its tests pass in CI, the UI audit shows no new critical finding, and you have tried the published APK on your phone against a demo account.
+
+
+## Progress log
+
+- 2026-11-13: Phase 1A app and EA reject done (app 2.58.0, EA 4.42, needs MetaEditor compile + demo). Phase 0 done except APK gate (dropped by owner's design) and bridge/app CI is green. Bridge 1.32.1: failed critical alerts retried (Phase 1 bridge item 6). Bridge 1.33.0: WebSocket `maxPayload` 1 MiB, nonce pattern, strict hex signature check, `.env.example` drift fixed with a test (Phase 3 items 2, 3, 6).

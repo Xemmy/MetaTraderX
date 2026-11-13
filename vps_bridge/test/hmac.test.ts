@@ -18,6 +18,14 @@ describe("verifySignedEnvelope", () => {
     expect(result).toEqual({ valid: true });
   });
 
+  it("rejects a signature with a trailing odd nibble or non-hex tail", () => {
+    const good = envelope().signature;
+    for (const bad of [good.slice(0, -1), good + "zz", good.slice(0, 62) + "zz", ""]) {
+      const result = verifySignedEnvelope(SECRET, envelope({ signature: bad }), 3000, 1_732_000_000_000);
+      expect(result).toEqual({ valid: false, reason: "signature_mismatch" });
+    }
+  });
+
   it("rejects a tampered payload (signature no longer matches)", () => {
     const env = envelope();
     env.payload = { orderId: "different" };

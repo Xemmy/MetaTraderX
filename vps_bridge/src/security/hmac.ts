@@ -112,6 +112,11 @@ export function verifySignedEnvelope(
 
   const expected = computeSignature(secret, type, timestamp, nonce, payload, accountId, broadcast, msgId);
 
+  // Buffer.from(hex) silently drops a trailing odd nibble and stops at the
+  // first non-hex character, so insist on exactly a full-length hex digest.
+  if (typeof signature !== "string" || signature.length !== expected.length || !/^[0-9a-fA-F]+$/.test(signature)) {
+    return { valid: false, reason: "signature_mismatch" };
+  }
   const expectedBuf = Buffer.from(expected, "hex");
   const actualBuf = Buffer.from(signature ?? "", "hex");
   if (expectedBuf.length !== actualBuf.length || !timingSafeEqual(expectedBuf, actualBuf)) {
