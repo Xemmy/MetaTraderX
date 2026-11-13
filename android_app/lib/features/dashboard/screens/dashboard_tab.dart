@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../widgets/first_run_checklist.dart';
 import '../../../core/feedback/app_haptics.dart';
 import '../../../core/layout/block_layout.dart';
 import '../../../core/layout/block_layout_providers.dart';
@@ -101,7 +102,7 @@ class DashboardTab extends ConsumerWidget {
               children: const [
                 _ConnectionHeader(),
                 AppSpacing.gapLg,
-                AppCard(child: _waitingForAccount),
+                _WaitingCard(),
                 // The one way to get a first account without RDP-ing into
                 // the VPS -- renders nothing unless the bridge can provision.
                 AppSpacing.gapLg,
@@ -246,6 +247,16 @@ class _AccountsBlock extends StatelessWidget {
 /// Kept as a named widget so the string stays in one place -- `widget_test`
 /// anchors the disconnected dashboard on it.
 const _waitingForAccount = Text('Waiting for a connected account...');
+
+class _WaitingCard extends ConsumerWidget {
+  const _WaitingCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final status = ref.watch(dashboardProvider.select((s) => s.connectionStatus));
+    return AppCard(child: FirstRunChecklist(status: status, waiting: _waitingForAccount));
+  }
+}
 
 /// Connection health, and latency when the trader has asked to see it.
 class _ConnectionHeader extends ConsumerWidget {
