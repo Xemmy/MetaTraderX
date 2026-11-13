@@ -108,7 +108,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.36.0";
+export const BRIDGE_VERSION = "1.37.0";
 
 export const config = {
   env: envString("NODE_ENV") ?? "development",

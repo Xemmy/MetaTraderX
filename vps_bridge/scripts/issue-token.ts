@@ -5,8 +5,9 @@
  * the VPS, copy the printed token into the app's setup screen once.
  *
  * Usage: npm run issue-token -- --sub <device-or-user-id> [--days 365]
- *                              [--accounts <id,id,...>] [--url wss://host:8443]
+ *                              [--accounts <id,id,...>] [--url wss://host:8443 [--qr]]
  *
+ * `--qr` (with `--url`) also prints that string as a QR code the app can scan.
  * `--url` also prints a one-paste connection string (URL + HMAC secret +
  * token) that the app's Setup screen accepts in a single paste.
  *
@@ -20,15 +21,16 @@
  */
 import "dotenv/config";
 import { config } from "../src/config";
-import { encodeConnectionString } from "../src/security/connectionString";
+import { encodeConnectionString, renderPairingQr } from "../src/security/connectionString";
 import { issueAccessToken } from "../src/security/jwt";
 
-function parseArgs(argv: string[]): { sub?: string; days?: number; accounts?: string[]; url?: string } {
-  const result: { sub?: string; days?: number; accounts?: string[]; url?: string } = {};
+function parseArgs(argv: string[]): { sub?: string; days?: number; accounts?: string[]; url?: string; qr?: boolean } {
+  const result: { sub?: string; days?: number; accounts?: string[]; url?: string; qr?: boolean } = {};
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--sub") result.sub = argv[++i];
     else if (argv[i] === "--days") result.days = Number(argv[++i]);
     else if (argv[i] === "--url") result.url = argv[++i];
+    else if (argv[i] === "--qr") result.qr = true;
     else if (argv[i] === "--accounts") {
       result.accounts = (argv[++i] ?? "")
         .split(",")
@@ -40,7 +42,7 @@ function parseArgs(argv: string[]): { sub?: string; days?: number; accounts?: st
 }
 
 function main(): void {
-  const { sub, days, accounts, url } = parseArgs(process.argv.slice(2));
+  const { sub, days, accounts, url, qr } = parseArgs(process.argv.slice(2));
   if (!sub) {
     // eslint-disable-next-line no-console
     console.error(
@@ -72,8 +74,19 @@ function main(): void {
   if (url) {
     // eslint-disable-next-line no-console
     console.log("\nConnection string (paste into the app's Setup screen):");
+    const connection = encodeConnectionString({ url, hmacSecret: config.hmac.secret, token });
     // eslint-disable-next-line no-console
-    console.log(encodeConnectionString({ url, hmacSecret: config.hmac.secret, token }));
+    console.log(connection);
+    if (qr) {
+      // eslint-disable-next-line no-console
+      console.log("\nOr scan this with the app's Setup screen (Scan QR code):\n");
+      // eslint-disable-next-line no-console
+      console.log(renderPairingQr(connection));
+    }
+  } else if (qr) {
+    // eslint-disable-next-line no-console
+    console.error("--qr needs --url (the QR carries the connection string)");
+    process.exitCode = 1;
   }
 }
 
