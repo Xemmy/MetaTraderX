@@ -65,10 +65,10 @@ One pass per strategy, comparing what the form sends, what the schema allows and
 | Strategy | App form | EA file | Status |
 |---|---|---|---|
 | Grid X | `strategy_x_grid_form.dart` | `StrategyXGrid.mqh` (deploy, modify, recycle, dormant) | Deploy traced: two defects above. Modify, recycle and dormant not checked. |
-| VWAP Fade Z | `strategy_z_vwap_form.dart` | `StrategyZ_VWAP.mqh` | Not checked |
-| Night Scalp N | `strategy_n_night_scalp_form.dart` | `StrategyN_NightScalp.mqh` | Not checked |
-| Swing S | `strategy_s_swing_form.dart` | `StrategyS_Swing.mqh` | Not checked |
-| Max Lot Ladder | `max_lot_ladder_form.dart` | `MaxLotLadder.mqh` | Not checked |
+| VWAP Fade Z | `strategy_z_vwap_form.dart` | `StrategyZ_VWAP.mqh` | Wire verified: all 6 schema fields are parsed by the EA. No price range involved. Lifecycle gaps stay in Phase 1 EA item 3. |
+| Night Scalp N | `strategy_n_night_scalp_form.dart` | `StrategyN_NightScalp.mqh` | Wire verified: all 12 schema fields are parsed by the EA. Behaviour (entries, sizing) not traced. |
+| Swing S | `strategy_s_swing_form.dart` | `StrategyS_Swing.mqh` | Wire verified: all 8 schema fields are parsed by the EA. Behaviour not traced. |
+| Max Lot Ladder | `max_lot_ladder_form.dart` | `MaxLotLadder.mqh` | Wire verified: all schema fields parsed by the EA except `overrideGuard`, which the bridge consumes. Behaviour not traced. |
 
 For each: prices used as typed or moved, direction and side rules, lot sizing against the risk the form previews, what the confirm dialog says against what is sent, and what a restart keeps. Mismatches become Phase 1A items; the rest are recorded as verified.
 
