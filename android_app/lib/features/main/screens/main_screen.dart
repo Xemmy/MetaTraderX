@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/background/background_keepalive_providers.dart';
+import '../../../core/demo/demo_mode.dart';
 import '../../../core/feedback/app_haptics.dart';
 import '../../../core/layout/block_layout_providers.dart';
 import '../../../core/models/emergency_halt.dart';
@@ -494,6 +495,7 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
         children: [
           Column(
             children: [
+              if (ref.watch(demoModeProvider)) const _DemoBanner(),
               ConnectionBanner(tabIndex: _index),
               Expanded(
                 child: WideScreenBounds(
@@ -536,6 +538,38 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
           ? null
           : _fab(active: _index == kExecutionTabIndex, onTab: _onTabTapped),
       bottomNavigationBar: _navBar(current: _index, onTab: _onTabTapped, onSettings: _openSettings),
+    );
+  }
+}
+
+/// Always visible while demo data is showing, so it can never be mistaken for
+/// a live account.
+class _DemoBanner extends ConsumerWidget {
+  const _DemoBanner();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.tertiaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                'DEMO: sample data. Nothing here is real and nothing is sent.',
+                style: TextStyle(color: scheme.onTertiaryContainer),
+              ),
+            ),
+            TextButton(
+              key: const ValueKey('exit-demo'),
+              onPressed: () => ref.read(demoModeProvider.notifier).state = false,
+              child: const Text('Exit demo'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/app_config.dart';
+import '../../../core/demo/demo_mode.dart';
 import '../../../core/network/connection_check.dart';
 import '../../../core/settings/bridge_settings.dart';
 import '../../../core/settings/connection_string.dart';
@@ -256,6 +257,12 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
                         )
                       : const Text('Save & Connect'),
                 ),
+                if (!widget.isReconfigure)
+                  TextButton(
+                    key: const ValueKey('try-demo'),
+                    onPressed: () => ref.read(demoModeProvider.notifier).state = true,
+                    child: const Text('Just looking? Try the demo (sample data, nothing is sent)'),
+                  ),
               ],
             ),
           ),

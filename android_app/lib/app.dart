@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/settings/app_lock_providers.dart';
 import 'core/settings/feature_flags_providers.dart';
+import 'core/demo/demo_mode.dart';
 import 'core/settings/settings_providers.dart';
 import 'core/theme/app_spacing.dart';
 import 'core/theme/app_theme.dart';
@@ -90,7 +91,7 @@ class _AppRootState extends ConsumerState<_AppRoot> with WidgetsBindingObserver 
     return settingsAsync.when(
       loading: () => const _LoadingScreen(),
       error: (_, _) => const _LoadingScreen(),
-      data: (settings) => settings == null ? const SetupScreen() : const MainScreen(),
+      data: (settings) => settings == null && !ref.watch(demoModeProvider) ? const SetupScreen() : const MainScreen(),
     );
   }
 }

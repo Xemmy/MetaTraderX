@@ -12,6 +12,7 @@ import '../../../core/settings/default_account_repository.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/settings/settings_providers.dart';
 import '../state/dashboard_notifier.dart';
+import '../../../core/demo/demo_mode.dart';
 import '../state/dashboard_state.dart';
 
 /// Single shared connection to vps_bridge for the app's lifetime, rebuilt
@@ -20,6 +21,11 @@ import '../state/dashboard_state.dart';
 /// non-null value -- the app router (see app.dart) doesn't build anything
 /// that reads this provider until then, so `requireValue!` is safe here.
 final webSocketServiceProvider = Provider<WebSocketService>((ref) {
+  if (ref.watch(demoModeProvider)) {
+    final demo = DemoWebSocketService()..connect();
+    ref.onDispose(demo.dispose);
+    return demo;
+  }
   final settings = ref.watch(settingsProvider).requireValue!;
   final service = WebSocketService(
     url: settings.wssUrl,
