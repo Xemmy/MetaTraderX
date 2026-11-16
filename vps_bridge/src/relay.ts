@@ -37,6 +37,10 @@ interface EaEnvelope {
  *     reason: wsServer.ts answers both from the bridge's own files
  *     (persistence/tradeJournal.ts, persistence/equityJournal.ts). The EA
  *     keeps no journal and has nothing to add to either.
+ *   - SET_TRADING_PLAN is absent: wsServer.ts stores the plan in
+ *     plan/tradingPlanStore.ts and enforces it in its own pre-trade guards.
+ *     The EA never sees a plan; it only stops receiving the entries the
+ *     plan refuses.
  *   - SYNC_ALERT_RULES is absent too: wsServer.ts stores the rules in
  *     alerts/alertRuleStore.ts, and this file evaluates them against the
  *     EA frames below. The EA never sees alert rules.

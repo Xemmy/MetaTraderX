@@ -54,6 +54,7 @@ export const MESSAGE_TYPES = [
   "GET_NEWS",
   "GET_TRADE_HISTORY",
   "GET_EQUITY_HISTORY",
+  "SET_TRADING_PLAN",
   "ADD_ACCOUNT",
   "RESTART_TERMINAL",
   "STOP_TERMINAL",
@@ -2903,6 +2904,115 @@ export interface EquityHistoryPayload {
   days: EquityHistoryDayPayload[];
   /** Null when the range holds no sample. */
   summary: EquityHistorySummaryPayload | null;
+}
+
+/** One trading-hours window -- see setTradingPlan.schema.ts. */
+export interface TradingPlanWindow {
+  /** 0 (Sunday) to 6 (Saturday), in the plan's own day boundary. */
+  days: number[];
+  /** Minute of the plan day, inclusive. */
+  start: number;
+  /** Minute of the plan day, exclusive. */
+  end: number;
+}
+
+/**
+ * The trader's rules for one account. Every rule is optional: absent means
+ * switched off. See setTradingPlan.schema.ts for each rule's meaning and
+ * bounds. A rule can only refuse a new entry -- never open, close or modify
+ * a position.
+ */
+export interface TradingPlanRules {
+  dailyLossLimitPercent?: number;
+  weeklyLossLimitPercent?: number;
+  maxEntriesPerDay?: number;
+  cooldown?: { afterLosses: number; minutes: number };
+  tradingHours?: { windows: TradingPlanWindow[] };
+  maxRiskPerOrderPercent?: number;
+  dayProfitLock?: { targetPercent: number; giveBackPercent?: number };
+}
+
+/**
+ * SET_TRADING_PLAN: the whole plan the trader wants for one account
+ * (the envelope's accountId). App->bridge only, answered by the bridge with
+ * TRADING_PLAN_STATE -- never forwarded to the EA. Accepted only from an
+ * unrestricted device, the same audience rule as SYNC_ALERT_RULES.
+ */
+export interface SetTradingPlanPayload {
+  rules: TradingPlanRules;
+  dayOffsetMinutes: number;
+  commitment: boolean;
+}
+
+/** Why the plan refused, or would refuse, a new entry. Each is an ERROR `code` on the wire. */
+export const TRADING_PLAN_REFUSAL_CODES = [
+  "PLAN_DAILY_LOSS",
+  "PLAN_WEEKLY_LOSS",
+  "PLAN_DAY_LOCKED_IN",
+  "PLAN_OUTSIDE_HOURS",
+  "PLAN_COOLDOWN",
+  "PLAN_MAX_ENTRIES",
+  "PLAN_RISK_PER_ORDER",
+] as const;
+
+export type TradingPlanRefusalCode = (typeof TRADING_PLAN_REFUSAL_CODES)[number];
+
+/** A plan as it applies, with when it was last changed. */
+export interface TradingPlanSettingsPayload extends SetTradingPlanPayload {
+  updatedAt: number;
+}
+
+/**
+ * Bridge->app only: not part of MessageType/payloadValidators, nothing
+ * sends it upstream. The plan for one account and where the account stands
+ * against it.
+ *
+ * Current state, so it IS cached and replayed to a newly connecting client
+ * (a trader must see "locked until 00:00" the moment the app opens, not
+ * after the next change). It is pushed when the plan changes, when a lock
+ * starts or ends, when the day rolls over and when the day's counters move.
+ * It is NOT pushed on every equity reading: the app works out the room left
+ * itself from `day.startBalance`, the rules and its own live equity.
+ */
+export interface TradingPlanStatePayload {
+  accountId: string;
+  /** The plan in force. Null when the account has none. */
+  plan: TradingPlanSettingsPayload | null;
+  /** A loosening change waiting for the next day boundary (commitment). Null when none is waiting. */
+  pending: (SetTradingPlanPayload & { effectiveAt: number }) | null;
+  day: {
+    startedAt: number;
+    endsAt: number;
+    /**
+     * Balance at the first reading of this plan day. Null until the EA has
+     * reported once -- the loss and profit rules cannot be judged before
+     * that and let entries through (the same fail-open stance the risk
+     * guards take on missing data).
+     */
+    startBalance: number | null;
+    /** Entries sent through the bridge today. */
+    entries: number;
+    /** Entries the plan refused today. A refusal is the plan working, not a breach. */
+    refusals: number;
+    /** Trades opened by hand in MT5 today while the plan was refusing entries -- the one thing the bridge cannot stop. */
+    breaks: number;
+    /** Best gain of the day so far, percent of `startBalance`. Backs the give-back rule. */
+    peakGainPercent: number;
+  };
+  week: {
+    startedAt: number;
+    endsAt: number;
+    startBalance: number | null;
+  };
+  /**
+   * Why a new entry would be refused right now. Null when one would be
+   * judged on its own merits. `until` is when this reason ends on its own;
+   * null when the bridge cannot tell.
+   */
+  lock: { code: TradingPlanRefusalCode; reason: string; until: number | null } | null;
+  /** Losing orders in a row, as the pause-after-losses rule counts them. */
+  consecutiveLosses: number;
+  asOf: number;
 }
 
 /**

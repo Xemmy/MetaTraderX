@@ -77,6 +77,7 @@ The bridge **caches and replays** to newly connecting apps per account: ACCOUNT_
 | `Q_ASSISTANT` | `ASSISTANT_RESPONSE` (LLM call server-side) | `assistant/` |
 | `GET_NEWS` | `NEWS_FEED` (or `NEWS_UNAVAILABLE`) | `news/` (Finnhub calendar, GDELT) |
 | `GET_TRADE_HISTORY` | `TRADE_HISTORY` from the JSONL journal | `persistence/tradeJournal.ts` |
+| `SET_TRADING_PLAN` | `TRADING_PLAN_STATE` (also pushed on change and replayed on connect) | `plan/tradingPlanStore.ts` |
 | `GET_EQUITY_HISTORY` | `EQUITY_HISTORY`: chart points, day rows and a drawdown summary from the recorded balance/equity samples | `persistence/equityJournal.ts` |
 | `ADD_ACCOUNT` / `RESTART_TERMINAL` / `LIST_MANAGED_TERMINALS` | ACK + `TERMINAL_STATUS` / `MANAGED_TERMINALS` | `terminals/terminalProvisioner.ts` |
 

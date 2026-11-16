@@ -219,6 +219,61 @@ What it is not:
 Set `EQUITY_HISTORY_ENABLED=false` to write nothing; the request then answers with an empty history
 and `recording: false`. Include `EQUITY_HISTORY_DIR` in the VPS backups.
 
+## Trading plan
+
+The trader's own rules for one account, set from the app with `SET_TRADING_PLAN` and kept on the
+bridge (`src/plan/tradingPlanStore.ts`, file `TRADING_PLAN_PATH`) so they apply to every paired
+device and survive reinstalling the app. The rule arithmetic is pure functions in
+`src/plan/tradingPlanGuard.ts`.
+
+A plan can only **refuse a new entry**. It cannot open, close or modify anything, and it is never
+asked about closing, reducing, moving a stop, breakeven or cancelling.
+
+| Rule (all optional) | Refuses new entries when | Code |
+|---|---|---|
+| `dailyLossLimitPercent` | equity is that far below the balance at the start of the plan day. Latched until the day resets, even if equity recovers. | `PLAN_DAILY_LOSS` |
+| `weeklyLossLimitPercent` | the same against the balance at the start of the week (Monday). Latched until the week resets. | `PLAN_WEEKLY_LOSS` |
+| `maxEntriesPerDay` | that many entries were delivered today. | `PLAN_MAX_ENTRIES` |
+| `cooldown` `{afterLosses, minutes}` | that many orders in a row closed at a net loss, for `minutes`. An order's tranches, or a whole grid, share one `orderId` and count once. | `PLAN_COOLDOWN` |
+| `tradingHours.windows` | the time is outside every window (`days` 0 = Sunday, `start`/`end` minutes of the plan day). | `PLAN_OUTSIDE_HOURS` |
+| `maxRiskPerOrderPercent` | an `EXECUTE_ORDER`'s lots × stop distance would lose more than that share of the balance. | `PLAN_RISK_PER_ORDER` |
+| `dayProfitLock` `{targetPercent, giveBackPercent?}` | the day reached the target; or, with a give-back, that share of the day's best gain was given back. Latched until the day resets. | `PLAN_DAY_LOCKED_IN` |
+
+`dayOffsetMinutes` sets where the plan day starts (minutes east of UTC).
+
+**Commitment.** With `commitment: true`, a change that tightens the plan applies at once, and a
+change that loosens it (a higher limit, a removed rule, wider hours, a moved day boundary, or
+switching commitment off) waits for the next day boundary. It is reported as `pending` with its
+`effectiveAt`. This is what stops a limit being raised in the middle of a loss.
+
+**What is checked.** `EXECUTE_ORDER`, the five `DEPLOY_*` types, `REVERSE_ALL`,
+`ACTIVATE_DORMANT_GRID` and `ENABLE_AUTO_STRATEGY`. Not `MODIFY_GRID` (a grid must stay
+tightenable during a lock), `RESCUE_HEDGE` or `START_PROFIT_CYCLE` (they manage a position already
+held). A Trade Copier broadcast is judged per terminal against that account's own plan. No plan
+refusal can be overridden.
+
+**State.** `TRADING_PLAN_STATE` goes to every device entitled to the account when the plan changes,
+a lock starts or ends, the day rolls over or a counter moves, and is replayed on connect. It
+carries the plan, any pending change, the day's starting balance, entries, refusals and breaks,
+and the current `lock` with the time it ends. The app works out the room left from that and its
+own live equity.
+
+Things to know:
+
+- Only a device with an unrestricted token may set a plan.
+- Losses are measured from **balance** at the start of the day or week against live **equity**, so
+  an open loss carried over from yesterday counts today.
+- On the day a plan is first set, the day counts from the moment it is set.
+- A rule that cannot be judged (no balance reading yet, no tick value for the symbol) lets the
+  entry through, like the other guards on missing telemetry.
+- A deposit or withdrawal moves balance and equity; a withdrawal can trip a loss lock.
+- A strategy already running keeps trading through a lock. Stop it yourself.
+- A trade opened by hand in MT5 never passes the bridge, so it cannot be refused. When one appears
+  while the plan is refusing entries it is counted (`day.breaks`) and sent to Telegram or Discord
+  if a channel is configured.
+- Locks, counters, the losing streak and pending changes are saved, so a restart lifts nothing.
+  Deleting the file removes every plan.
+
 ## Adding accounts from the app
 
 One MT5 terminal can be logged into exactly one account, and MQL5 has no call to switch it, so a

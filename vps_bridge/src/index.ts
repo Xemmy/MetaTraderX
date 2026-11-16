@@ -8,6 +8,7 @@ import { wireRelay } from "./relay";
 import { createTerminalProvisioner } from "./terminals/terminalProvisioner";
 import { AlertRuleStore } from "./alerts/alertRuleStore";
 import { EquityJournal } from "./persistence/equityJournal";
+import { TradingPlanStore } from "./plan/tradingPlanStore";
 
 const logger = createLogger("bootstrap");
 
@@ -31,6 +32,11 @@ function main(): void {
   const equityJournal = new EquityJournal();
   wsServer.attachEquityJournal(equityJournal);
 
+  const tradingPlans = new TradingPlanStore(config.tradingPlan.path);
+  tradingPlans.load();
+  wsServer.attachTradingPlanStore(tradingPlans);
+  logger.info("Trading plans loaded", { accounts: tradingPlans.size });
+
   wireRelay(wsServer, tcpBridge, terminalProvisioner, alertRules);
 
   wsServer.start();
@@ -41,7 +47,7 @@ function main(): void {
 
   /** Bounds how long a shutdown waits on Sentry, so a slow/unreachable DSN can't wedge the exit. */
   const SENTRY_FLUSH_TIMEOUT_MS = 2000;
-  /** Same bound for writing out the equity samples still in memory -- a stuck disk must not wedge the exit either. */
+  /** Same bound for writing out the equity samples still in memory and any queued trading-plan save -- a stuck disk must not wedge the exit either. */
   const EQUITY_FLUSH_TIMEOUT_MS = 2000;
 
   let shuttingDown = false;
@@ -59,7 +65,7 @@ function main(): void {
     // lost on every restart. After the sockets close, so no further reading
     // arrives behind the flush.
     await Promise.race([
-      equityJournal.flush().catch(() => undefined),
+      Promise.all([equityJournal.flush(), tradingPlans.flush()]).catch(() => undefined),
       new Promise<void>((resolve) => setTimeout(resolve, EQUITY_FLUSH_TIMEOUT_MS).unref()),
     ]);
     // Otherwise the exit below discards whatever crash report prompted it --

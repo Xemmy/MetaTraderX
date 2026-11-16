@@ -35,6 +35,7 @@ Long-form doc: `vps_bridge/README.md`, which covers the protocol, every payload 
 | `notifications/criticalEventNotifier.ts` | Telegram/Discord page on EMERGENCY_HALT and terminal disconnect, deduped. |
 | `persistence/tradeJournal.ts` | Append-only `<TRADE_JOURNAL_DIR>/<accountId>.jsonl` of TRADE_UPDATEs, which backs `GET_TRADE_HISTORY`. |
 | `persistence/equityJournal.ts` | One balance/equity sample per account per interval, taken from `ACCOUNT_INFO`, in monthly files under `EQUITY_HISTORY_DIR`. Async writes. Backs `GET_EQUITY_HISTORY`. Covers hand-opened trades too; does not know deposits from gains (`flowsKnown: false`). Attached in `index.ts`, so a test server without it writes nothing. |
+| `plan/tradingPlanStore.ts`, `plan/tradingPlanGuard.ts` | The trader's own per-account rules (`SET_TRADING_PLAN` → `TRADING_PLAN_STATE`): daily and weekly loss limit on equity (latched), entries per day, pause after losing orders, trading hours, risk per order, lock in a good day. Refuse-only, checked at the top of `evaluatePreTradeGuards` for entry types, never for exits. Commitment defers any loosening to the next day boundary. Persisted to `TRADING_PLAN_PATH`. Attached in `index.ts`. |
 | `signals/` | Telegram signal text parser. Step 1 of `docs/TELEGRAM_SIGNALS_PLAN.md` and **not wired yet** on purpose. |
 
 ## Risk guards (`src/risk/`)
@@ -65,6 +66,7 @@ All guards **fail open** when the data they need (balance, tick, symbol meta) is
 - **News:** `NEWS_PROVIDER`, `NEWS_API_KEY`, `NEWS_*` timing/limits.
 - **Notifier:** `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `DISCORD_WEBHOOK_URL`, `CRITICAL_EVENT_DEDUPE_WINDOW_MS`, `CRITICAL_EVENT_TIMEOUT_MS`.
 - **Journal / supervisor:** `TRADE_JOURNAL_ENABLED`, `TRADE_JOURNAL_DIR`, `BRIDGE_CONTROL_FILE`, `BRIDGE_STATUS_FILE`.
+- **Trading plan:** `TRADING_PLAN_PATH` (`./data/trading-plans.json`).
 - **Equity history:** `EQUITY_HISTORY_ENABLED` (true), `EQUITY_HISTORY_DIR` (`./data/equity`), `EQUITY_HISTORY_INTERVAL_SEC` (300, floor 60).
 - **Terminal provisioning:** `TERMINAL_TEMPLATE_DIR` (required to enable it), `TERMINALS_ROOT_DIR`, `TERMINAL_PRESETS_DIR`, `TERMINAL_EA_DIR`, `TERMINAL_AUTO_CONFIGURE_EXPERTS`, `TERMINAL_REGISTRY_PATH`, `TERMINAL_STORE_PASSWORDS_INSECURE` (**testing only**: stores plaintext passwords), `MAX_MANAGED_TERMINALS` (10), `TERMINAL_LOGIN_TIMEOUT_MS` (120 s), `TERMINAL_INI_DELETE_AFTER_MS`, `TERMINAL_MAX_REQUESTS_PER_MINUTE`.
 

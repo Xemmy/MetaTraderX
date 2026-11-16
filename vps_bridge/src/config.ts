@@ -108,7 +108,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.38.0";
+export const BRIDGE_VERSION = "1.39.0";
 
 export const config = {
   env: envString("NODE_ENV") ?? "development",
@@ -383,6 +383,12 @@ export const config = {
     // price/trend/P&L rules plus their edge-trigger state, so a restart
     // neither forgets them nor re-fires one already met.
     path: path.resolve(envString("ALERT_RULES_PATH") ?? "./data/alert-rules.json"),
+  },
+  tradingPlan: {
+    // The trader's own rules per account and where each account stands
+    // against them (plan/tradingPlanStore.ts). Durable on purpose: a
+    // restart must neither forget a plan nor lift a lock.
+    path: path.resolve(envString("TRADING_PLAN_PATH") ?? "./data/trading-plans.json"),
   },
   tradeJournal: {
     // Deliberate, narrowly-scoped exception to this bridge otherwise being

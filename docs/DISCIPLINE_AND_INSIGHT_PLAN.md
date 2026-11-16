@@ -15,7 +15,7 @@ None of the seven touches the EA, so none needs a MetaEditor compile.
 | Step | What | Version | State |
 |---|---|---|---|
 | 1 | Bridge records equity; `GET_EQUITY_HISTORY` | bridge 1.38.0 | **Done** (2026-11-16). The app does not call it yet; that is step 5. |
-| 2 | Trading plan rules enforced on the bridge | bridge 1.39.0 | Not started |
+| 2 | Trading plan rules enforced on the bridge | bridge 1.39.0 | **Done** (2026-11-16). No app screen sets a plan yet; that is step 3. |
 | 3 | Plan screen, room-left strip, lock banner | app 2.71.0 | Not started |
 | 4 | Pre-trade checklist | app 2.72.0 | Not started |
 | 5 | Performance screen | app 2.73.0 | Not started |
@@ -41,6 +41,26 @@ When a step lands, change its row here and add a line to the progress log in
   not shown in Explorer and dropped by copy tools that do not carry streams. This was reasoned
   from the code, not checked on a Windows machine. Changing the journal's file name needs a
   migration decision, so it is left as it is.
+
+### Notes from building step 2
+
+- Loss is measured from the **balance** at the start of the plan day or week against live
+  **equity**. An open loss carried over from yesterday therefore counts today.
+- On the day a plan is first set, the day counts from the moment it is set.
+- The day's starting balance, entries, latched locks, the losing streak and any pending change
+  are in `TRADING_PLAN_PATH`. Step 1's equity journal is not needed for this after all.
+- A tightening change never clears a latched lock. Only a change made while no commitment was in
+  force judges the locks afresh.
+- The weekly latch outlives the day, so when a raised or removed weekly limit comes due the week
+  is judged again.
+- `MODIFY_GRID` is left out of the plan check on purpose, and so are `RESCUE_HEDGE` and
+  `START_PROFIT_CYCLE`.
+- "Entries per day" counts `EXECUTE_ORDER`, the deploy types and `REVERSE_ALL`, after delivery.
+  `ACTIVATE_DORMANT_GRID` and `ENABLE_AUTO_STRATEGY` are refused during a lock but not counted.
+- A withdrawal lowers balance and equity and can trip a loss lock; the bridge cannot tell it from
+  a loss until the EA reports transfers.
+- Not built: a Telegram or Discord message when a limit locks the account. Only a hand-opened
+  trade during a lock is sent. Step 7's daily report carries the plan line.
 
 ## Background
 

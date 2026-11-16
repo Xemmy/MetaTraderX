@@ -33,6 +33,8 @@ import type {
   TradeHistoryPayload,
   GetEquityHistoryPayload,
   EquityHistoryPayload,
+  SetTradingPlanPayload,
+  TradingPlanStatePayload,
   MtfPoi,
   MtfStructurePayload,
   MarketRegimePayload,
@@ -84,7 +86,9 @@ import {
 import { TradeJournal, type TradeJournalEntry } from "../persistence/tradeJournal";
 import { TRADE_HISTORY_MAX_LIMIT } from "../schemas/getTradeHistory.schema";
 import type { EquityHistoryResult, EquityJournal } from "../persistence/equityJournal";
-import { criticalEventNotifier, buildEmergencyHaltMessage } from "../notifications/criticalEventNotifier";
+import type { TradingPlanStore } from "../plan/tradingPlanStore";
+import { invalidWindowReason, orderRiskPercent } from "../plan/tradingPlanGuard";
+import { criticalEventNotifier, buildEmergencyHaltMessage, buildPlanBreakMessage } from "../notifications/criticalEventNotifier";
 import { checkGridModifyRisk, type GridLeg } from "../risk/gridModifyRiskGuard";
 import { checkSlippage, pipSizeFromDigits } from "../risk/slippageGuard";
 import { checkDrawdown } from "../risk/drawdownGuard";
@@ -218,6 +222,30 @@ const PRE_TRADE_GUARDED_TYPES: ReadonlySet<string> = new Set([
   "DEPLOY_MAX_LOT_LADDER",
   "MODIFY_GRID",
 ]);
+
+/**
+ * Command types the trader's own plan (plan/tradingPlanStore.ts) can refuse:
+ * everything that opens NEW exposure. Wider than the set above on purpose --
+ * REVERSE_ALL, ACTIVATE_DORMANT_GRID and ENABLE_AUTO_STRATEGY open positions
+ * too. Deliberately absent:
+ *   - MODIFY_GRID: a trader must be able to tighten a running grid during a
+ *     lock, and its own risk guard already bounds any increase.
+ *   - RESCUE_HEDGE and START_PROFIT_CYCLE: they manage a position the trader
+ *     already holds; refusing them would leave a loser unhedged.
+ *   - every close, reduce, stop, breakeven and cancel command: a plan must
+ *     never stand between a trader and getting out.
+ */
+const PLAN_ENTRY_TYPES: ReadonlySet<string> = new Set([
+  ...PRE_TRADE_GUARDED_TYPES,
+  "REVERSE_ALL",
+  "ACTIVATE_DORMANT_GRID",
+  "ENABLE_AUTO_STRATEGY",
+].filter((type) => type !== "MODIFY_GRID"));
+
+/** The plan-refusable types that count against "maximum entries per day": the ones that place something themselves. */
+const PLAN_COUNTED_TYPES: ReadonlySet<string> = new Set(
+  [...PLAN_ENTRY_TYPES].filter((type) => type !== "ACTIVATE_DORMANT_GRID" && type !== "ENABLE_AUTO_STRATEGY")
+);
 
 /**
  * What became of a command the WSS side accepted and handed on for delivery.
@@ -559,6 +587,14 @@ export class WsRelayServer {
    */
   private equityJournal: EquityJournal | undefined;
 
+  /**
+   * The trader's own rules per account (plan/tradingPlanStore.ts).
+   * Undefined until index.ts attaches one, like [equityJournal]: a server
+   * built without it enforces no plan and answers SET_TRADING_PLAN with
+   * PLAN_UNAVAILABLE.
+   */
+  private tradingPlan: TradingPlanStore | undefined;
+
   /** Per-connection GET_EQUITY_HISTORY timestamps -- see EQUITY_HISTORY_MAX_REQUESTS_PER_MINUTE. */
   private readonly equityHistoryRequestTimestampsByClient = new Map<string, number[]>();
 
@@ -663,6 +699,23 @@ export class WsRelayServer {
 
   attachEquityJournal(journal: EquityJournal): void {
     this.equityJournal = journal;
+  }
+
+  /**
+   * Every change in an account's plan state -- a new plan, a lock starting
+   * or ending, the day rolling over, a counter moving -- goes straight to
+   * the devices entitled to see that account.
+   */
+  attachTradingPlanStore(store: TradingPlanStore): void {
+    this.tradingPlan = store;
+    store.onStateChanged((state) => this.pushTradingPlanState(state));
+  }
+
+  private pushTradingPlanState(state: TradingPlanStatePayload): void {
+    this.sendToEntitledClients(
+      state.accountId,
+      JSON.stringify({ type: "TRADING_PLAN_STATE", accountId: state.accountId, payload: state, timestamp: Date.now() })
+    );
   }
 
   /**
@@ -833,6 +886,9 @@ export class WsRelayServer {
       // does its disk writes off this path.
       if (typeof info?.balance === "number" && typeof info.equity === "number") {
         this.equityJournal?.observe(accountId, info.balance, info.equity);
+        // Trading plan: the loss and profit locks are judged on every
+        // reading and latched, so they do not depend on an order arriving.
+        this.tradingPlan?.observe(accountId, info.balance, info.equity);
       }
       const symbol = info?.symbol;
       if (
@@ -910,6 +966,11 @@ export class WsRelayServer {
         this.lastBasketPositionsByAccount.set(accountId, positions);
         this.lastPendingOrdersByAccount.set(accountId, pendingOrders);
         this.broadcastSymbolExposure(accountId, positions, pendingOrders);
+        // Trading plan: a position opened by hand in MT5 never passes the
+        // guards, so the plan can only notice it here. Skipped when the EA
+        // capped the list -- a ticket missing from a truncated frame would
+        // look new the next time it appeared.
+        if (hasPositions && status?.unmanagedTruncated !== true) this.noteHandOpenedPositions(accountId, positions);
       }
     } else if (type === "TRADE_UPDATE") {
       // Feeds the rolling 24h daily-loss cap guard: a CLOSED fill's net
@@ -925,6 +986,8 @@ export class WsRelayServer {
         // High-Frequency Risk Guard: a no-op for any orderId that isn't a
         // registered STRATEGY_Z_VWAP deploy (see zVwapLossGuard.registerDeploy).
         if (update.orderId) this.zVwapLossGuard.recordTradeClosed(update.orderId, netProfit, accountId);
+        // Trading plan: feeds the pause-after-losses rule.
+        if (update.orderId) this.tradingPlan?.noteClose(accountId, update.orderId, netProfit);
       }
       // Trade journal (persistence/tradeJournal.ts): records both halves of
       // a round-trip, unlike the daily-loss tracker above which only cares
@@ -1345,6 +1408,12 @@ export class WsRelayServer {
     for (const [accountId, payload] of this.lastMarketWatchByAccount) {
       replay("MARKET_WATCH_SYMBOLS", accountId, this.enrichMarketWatch(accountId, payload));
     }
+    // Built fresh rather than cached: "locked until 00:00" must be true at
+    // the moment the app opens, including a lock that ended while no device
+    // was connected.
+    for (const state of this.tradingPlan?.states() ?? []) {
+      replay("TRADING_PLAN_STATE", state.accountId, state);
+    }
 
     socket.on("pong", () => {
       const state = this.clients.get(socket);
@@ -1518,6 +1587,14 @@ export class WsRelayServer {
       return;
     }
 
+    // Trading plan: stored and enforced by the bridge, never forwarded to
+    // the EA. After the account-scope check above (a plan belongs to one
+    // account) and ahead of every guard, since it places nothing.
+    if (type === "SET_TRADING_PLAN") {
+      this.handleSetTradingPlan(socket, clientId, accountId, envelope.payload as SetTradingPlanPayload);
+      return;
+    }
+
     // Real-Time Telemetry Fix: idle app-level heartbeat, answered here with
     // a plain ACK (which already carries wsServer's own send-time -- see
     // sendAck) and never forwarded to the EA. Kept ahead of the drawdown/
@@ -1634,7 +1711,7 @@ export class WsRelayServer {
     // with that account so the app can tell which copy was skipped.
     let deliveryTargets: string[] | undefined;
     let payloadByAccount: Map<string, unknown> | undefined;
-    if (broadcast && PRE_TRADE_GUARDED_TYPES.has(type)) {
+    if (broadcast && (PRE_TRADE_GUARDED_TYPES.has(type) || PLAN_ENTRY_TYPES.has(type))) {
       deliveryTargets = [];
       payloadByAccount = new Map();
       for (const targetAccountId of this.connectedAccountsProvider?.() ?? []) {
@@ -1698,6 +1775,15 @@ export class WsRelayServer {
       return;
     }
 
+    // Trading plan: an entry that reached a terminal counts against that
+    // account's "maximum entries per day". Counted after delivery, so an
+    // order that reached nothing is not held against the trader.
+    if (this.tradingPlan && PLAN_COUNTED_TYPES.has(type)) {
+      for (const targetAccountId of deliveryTargets ?? (guardAccountId ? [guardAccountId] : [])) {
+        this.tradingPlan.noteEntry(targetAccountId);
+      }
+    }
+
     this.sendAck(socket, type, correlationId, accountId);
   }
 
@@ -1723,6 +1809,30 @@ export class WsRelayServer {
     correlationId: string | undefined
   ): GuardRejection | undefined {
     const accountBalance = guardAccountId ? this.lastBalanceByAccount.get(guardAccountId) : undefined;
+
+    // The trader's own plan (plan/tradingPlanStore.ts), ahead of the
+    // bridge's limits: it is the cheapest check and the one the trader set
+    // for themselves. It can only refuse. Not overridable -- there is no
+    // "Trade Anyway" past a rule whose whole purpose is to hold when the
+    // trader would rather it did not.
+    if (guardAccountId && this.tradingPlan && PLAN_ENTRY_TYPES.has(type)) {
+      const refusal = this.tradingPlan.check(
+        guardAccountId,
+        Date.now(),
+        type === "EXECUTE_ORDER"
+          ? { riskPercent: this.planOrderRiskPercent(guardAccountId, payload as ExecuteOrderPayload) }
+          : undefined
+      );
+      if (refusal) {
+        logger.warn("Rejected message: trading plan refused a new entry", {
+          clientId,
+          type,
+          accountId: guardAccountId,
+          code: refusal.code,
+        });
+        return { code: refusal.code, reason: refusal.reason, correlationId };
+      }
+    }
 
     // Maximum Drawdown & Position Limits (CLAUDE.md Phase 6): hard-blocks
     // new trades and grid deploys once floating drawdown exceeds the
@@ -2526,6 +2636,106 @@ export class WsRelayServer {
     const state = this.alertRules.replaceAll(payload.rules);
     this.sendReply(socket, "ALERT_RULES_STATE", undefined, state);
     logger.debug("Synced alert rules", { clientId, rules: payload.rules.length });
+  }
+
+  /**
+   * SET_TRADING_PLAN: stores one account's plan. Unrestricted devices only,
+   * the same audience rule as SYNC_ALERT_RULES -- a device scoped to an
+   * account can trade it but not rewrite its limits. Answered with the
+   * resulting TRADING_PLAN_STATE (pushed to every device entitled to the
+   * account, the sender included) instead of an ACK.
+   */
+  private handleSetTradingPlan(
+    socket: WebSocket,
+    clientId: string,
+    accountId: string | undefined,
+    payload: SetTradingPlanPayload
+  ): void {
+    if (!mayManageTerminals(this.clients.get(socket)?.accounts)) {
+      this.sendError(socket, "PLAN_NOT_AUTHORIZED", "Only a device with an unrestricted access token can change a trading plan.", undefined, accountId);
+      logger.warn("Rejected SET_TRADING_PLAN from a scoped device", { clientId });
+      return;
+    }
+    const store = this.tradingPlan;
+    if (!store) {
+      this.sendError(socket, "PLAN_UNAVAILABLE", "Trading plans are not set up on this bridge.", undefined, accountId);
+      return;
+    }
+    const resolvedAccountId = this.resolveGuardAccountId(accountId);
+    // A plan for an account this bridge has never heard of would be a
+    // record nothing can ever use; it is almost certainly a mistyped id.
+    const known =
+      resolvedAccountId !== undefined &&
+      (store.has(resolvedAccountId) ||
+        this.lastAccountInfoByAccount.has(resolvedAccountId) ||
+        (this.connectedAccountsProvider?.() ?? []).includes(resolvedAccountId));
+    if (!resolvedAccountId || !known) {
+      this.sendError(
+        socket,
+        "PLAN_ACCOUNT_UNKNOWN",
+        "Name a connected account for this plan. Several terminals are connected or the account is not known to the bridge.",
+        undefined,
+        accountId
+      );
+      return;
+    }
+    const windows = payload.rules.tradingHours?.windows;
+    const windowProblem = windows ? invalidWindowReason(windows) : undefined;
+    if (windowProblem) {
+      this.sendError(socket, "INVALID_PAYLOAD", windowProblem, undefined, resolvedAccountId);
+      return;
+    }
+    const state = store.setPlan(resolvedAccountId, payload);
+    logger.info("Trading plan set", { clientId, accountId: resolvedAccountId, waiting: state.pending !== null });
+  }
+
+  /**
+   * What an EXECUTE_ORDER would lose at its stop, as a percent of the
+   * balance, for the plan's risk-per-order rule. Entry price is the one the
+   * app saw, else the live quote when the cached tick is for this symbol.
+   * Null when the bridge lacks the price, the symbol's tick value or the
+   * balance -- the rule then lets the order through (see orderRiskPercent).
+   */
+  private planOrderRiskPercent(accountId: string, order: ExecuteOrderPayload): number | null {
+    const meta = this.lastSymbolMetaBySymbolByAccount.get(accountId)?.get(order.symbol);
+    const tick = this.lastTickByAccount.get(accountId);
+    const quote = tick?.symbol === order.symbol ? (order.side === "BUY" ? tick.ask : tick.bid) : undefined;
+    return orderRiskPercent({
+      volume: order.volume,
+      entryPrice: order.price ?? quote,
+      stopLoss: order.stopLoss,
+      tickValue: meta?.tickValue,
+      tickSize: meta?.tickSize,
+      balance: this.lastBalanceByAccount.get(accountId),
+    });
+  }
+
+  /**
+   * Hands the plan the hand-opened positions in a BASKET_STATUS (not EA
+   * managed, magic 0). Any that are new while the plan is refusing entries
+   * are a breach the bridge could not prevent: counted, and reported
+   * through the critical-event channel.
+   */
+  private noteHandOpenedPositions(accountId: string, positions: unknown[]): void {
+    const store = this.tradingPlan;
+    if (!store?.has(accountId)) return;
+    const tickets: number[] = [];
+    for (const raw of positions) {
+      const position = asRecord(raw);
+      if (position?.isManaged === false && position.magic === 0 && typeof position.ticket === "number") {
+        tickets.push(position.ticket);
+      }
+    }
+    const fresh = store.noteHandOpened(accountId, tickets);
+    if (fresh.length === 0) return;
+    const lockReason = store.state(accountId)?.lock?.reason ?? "";
+    logger.warn("Trading plan: position opened by hand while entries were refused", { accountId, tickets: fresh });
+    void criticalEventNotifier.notify({
+      kind: "PLAN_BREAK",
+      accountId,
+      message: buildPlanBreakMessage(accountId, fresh, lockReason),
+      dedupeKey: `plan-break:${accountId}:${fresh.join(",")}`,
+    });
   }
 
   private handleTerminalManagement(socket: WebSocket, clientId: string, type: MessageType, payload: unknown): void {

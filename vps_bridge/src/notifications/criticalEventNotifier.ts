@@ -3,7 +3,7 @@ import { createLogger } from "../logger";
 
 const logger = createLogger("critical-event-notifier");
 
-export type CriticalEventKind = "EMERGENCY_HALT" | "TERMINAL_DISCONNECTED" | "ALERT_RULE";
+export type CriticalEventKind = "EMERGENCY_HALT" | "TERMINAL_DISCONNECTED" | "ALERT_RULE" | "PLAN_BREAK";
 
 export interface CriticalEvent {
   kind: CriticalEventKind;
@@ -137,6 +137,16 @@ export function buildEmergencyHaltMessage(accountId: string, equity: number, dra
 /** Builds the terminal-disconnected notification message. */
 export function buildTerminalDisconnectedMessage(accountId: string): string {
   return `MetaTraderX: MT5 terminal for account ${accountId} disconnected from vps_bridge.`;
+}
+
+/**
+ * Builds the trading-plan breach message: a position opened by hand in MT5
+ * while the trader's own plan was refusing new entries. The bridge cannot
+ * refuse a trade it never sees as a command, so it reports it.
+ */
+export function buildPlanBreakMessage(accountId: string, tickets: number[], lockReason: string): string {
+  const what = tickets.length === 1 ? `Position #${tickets[0]} was` : `${tickets.length} positions were`;
+  return `MetaTraderX plan: ${what} opened in MT5 on account ${accountId} while your trading plan was refusing new entries. ${lockReason}`;
 }
 
 /** Builds the alert-rule notification message from the rule's own text (alerts/alertEvaluator.ts's buildAlertMessage). */
