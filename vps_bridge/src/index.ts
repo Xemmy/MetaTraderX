@@ -7,6 +7,7 @@ import { TcpBridgeServer } from "./tcp/tcpBridge";
 import { wireRelay } from "./relay";
 import { createTerminalProvisioner } from "./terminals/terminalProvisioner";
 import { AlertRuleStore } from "./alerts/alertRuleStore";
+import { EquityJournal } from "./persistence/equityJournal";
 
 const logger = createLogger("bootstrap");
 
@@ -27,6 +28,9 @@ function main(): void {
   wsServer.attachAlertRuleStore(alertRules);
   logger.info("Alert rules loaded", { rules: alertRules.size });
 
+  const equityJournal = new EquityJournal();
+  wsServer.attachEquityJournal(equityJournal);
+
   wireRelay(wsServer, tcpBridge, terminalProvisioner, alertRules);
 
   wsServer.start();
@@ -37,6 +41,8 @@ function main(): void {
 
   /** Bounds how long a shutdown waits on Sentry, so a slow/unreachable DSN can't wedge the exit. */
   const SENTRY_FLUSH_TIMEOUT_MS = 2000;
+  /** Same bound for writing out the equity samples still in memory -- a stuck disk must not wedge the exit either. */
+  const EQUITY_FLUSH_TIMEOUT_MS = 2000;
 
   let shuttingDown = false;
   const shutdown = async (signal: string, exitCode = 0): Promise<void> => {
@@ -49,6 +55,13 @@ function main(): void {
     terminalProvisioner.stop();
     wsServer.stop();
     tcpBridge.stop();
+    // The interval each account still has open in memory would otherwise be
+    // lost on every restart. After the sockets close, so no further reading
+    // arrives behind the flush.
+    await Promise.race([
+      equityJournal.flush().catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, EQUITY_FLUSH_TIMEOUT_MS).unref()),
+    ]);
     // Otherwise the exit below discards whatever crash report prompted it --
     // the reports that matter most are exactly the ones on this path.
     if (config.sentry.dsn) {

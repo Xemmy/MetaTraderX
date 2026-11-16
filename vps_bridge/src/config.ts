@@ -108,7 +108,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.37.0";
+export const BRIDGE_VERSION = "1.38.0";
 
 export const config = {
   env: envString("NODE_ENV") ?? "development",
@@ -393,5 +393,19 @@ export const config = {
     // disabled.
     enabled: (process.env.TRADE_JOURNAL_ENABLED ?? "true") !== "false",
     dir: path.resolve(envString("TRADE_JOURNAL_DIR") ?? "./data"),
+  },
+  equityHistory: {
+    // The bridge's second durable log (persistence/equityJournal.ts): one
+    // balance/equity sample per account per interval, taken from the
+    // ACCOUNT_INFO frames the EA already sends. Same off switch stance as
+    // the trade journal above -- disabled, the bridge writes nothing and
+    // GET_EQUITY_HISTORY answers with an empty history.
+    enabled: (process.env.EQUITY_HISTORY_ENABLED ?? "true") !== "false",
+    // Its own folder, not TRADE_JOURNAL_DIR: one file per account per month
+    // adds up, and they should not crowd the journals and registries there.
+    dir: path.resolve(envString("EQUITY_HISTORY_DIR") ?? "./data/equity"),
+    // Floored at a minute: the EA reports every second, and a sample per
+    // second would be ~5 MB per account per day for no visible gain.
+    intervalSec: Math.max(60, envNumber("EQUITY_HISTORY_INTERVAL_SEC", 300)),
   },
 } as const;

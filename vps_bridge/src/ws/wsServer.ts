@@ -31,6 +31,8 @@ import type {
   GetTradeHistoryPayload,
   TradeHistoryEntryPayload,
   TradeHistoryPayload,
+  GetEquityHistoryPayload,
+  EquityHistoryPayload,
   MtfPoi,
   MtfStructurePayload,
   MarketRegimePayload,
@@ -81,6 +83,7 @@ import {
 } from "../risk/gridRiskGuard";
 import { TradeJournal, type TradeJournalEntry } from "../persistence/tradeJournal";
 import { TRADE_HISTORY_MAX_LIMIT } from "../schemas/getTradeHistory.schema";
+import type { EquityHistoryResult, EquityJournal } from "../persistence/equityJournal";
 import { criticalEventNotifier, buildEmergencyHaltMessage } from "../notifications/criticalEventNotifier";
 import { checkGridModifyRisk, type GridLeg } from "../risk/gridModifyRiskGuard";
 import { checkSlippage, pipSizeFromDigits } from "../risk/slippageGuard";
@@ -110,6 +113,16 @@ const POI_KINDS = new Set<string>(STRUCTURE_POI_KINDS);
  * runaway build can push into the connect-time replay burst.
  */
 const MAX_RELAYED_POIS = 8;
+
+/**
+ * GET_EQUITY_HISTORY reads files, unlike the cache-answered reads around
+ * it, so one connection may not ask in a tight loop. Generous for real use:
+ * opening the screen, changing the range and comparing a dozen accounts
+ * stays well under it.
+ */
+const EQUITY_HISTORY_MAX_REQUESTS_PER_MINUTE = 30;
+
+const NO_EQUITY_HISTORY: EquityHistoryResult = { recordingSince: null, points: [], days: [], summary: null };
 
 /** profit + commission + swap of a closing TRADE_UPDATE, each missing figure counted as 0. */
 function netRealizedPnlOf(update: Partial<TradeUpdatePayload>): number {
@@ -538,6 +551,17 @@ export class WsRelayServer {
   /** vps_bridge's one durable log -- see persistence/tradeJournal.ts's header comment. */
   private readonly tradeJournal = new TradeJournal();
 
+  /**
+   * Balance/equity history (persistence/equityJournal.ts). Undefined until
+   * index.ts attaches one -- the same shape as [alertRules] -- so a server
+   * built without it (every routing test) records nothing and writes no
+   * files, and GET_EQUITY_HISTORY answers with an empty history.
+   */
+  private equityJournal: EquityJournal | undefined;
+
+  /** Per-connection GET_EQUITY_HISTORY timestamps -- see EQUITY_HISTORY_MAX_REQUESTS_PER_MINUTE. */
+  private readonly equityHistoryRequestTimestampsByClient = new Map<string, number[]>();
+
   /** High-Frequency Risk Guard: per-account consecutive-loss tracker for STRATEGY_Z_VWAP (see risk/zVwapRiskGuard.ts). */
   private readonly zVwapLossGuard = new ZVwapConsecutiveLossGuard();
 
@@ -635,6 +659,10 @@ export class WsRelayServer {
 
   attachAlertRuleStore(store: AlertRuleStore): void {
     this.alertRules = store;
+  }
+
+  attachEquityJournal(journal: EquityJournal): void {
+    this.equityJournal = journal;
   }
 
   /**
@@ -800,6 +828,12 @@ export class WsRelayServer {
       if (typeof info?.balance === "number") this.lastBalanceByAccount.set(accountId, info.balance);
       if (typeof info?.marginFree === "number") this.lastFreeMarginByAccount.set(accountId, info.marginFree);
       if (typeof info?.leverage === "number") this.lastLeverageByAccount.set(accountId, info.leverage);
+      // Equity history: every reading goes to the journal, which keeps one
+      // sample per interval. Synchronous and in-memory here; the journal
+      // does its disk writes off this path.
+      if (typeof info?.balance === "number" && typeof info.equity === "number") {
+        this.equityJournal?.observe(accountId, info.balance, info.equity);
+      }
       const symbol = info?.symbol;
       if (
         symbol &&
@@ -1326,6 +1360,7 @@ export class WsRelayServer {
       // let the map grow for the life of the process across reconnects.
       this.assistantRequestTimestampsByClient.delete(id);
       this.newsRequestTimestampsByClient.delete(id);
+      this.equityHistoryRequestTimestampsByClient.delete(id);
       this.terminalRequestTimestampsByClient.delete(id);
       logger.info("Client disconnected", { clientId: id });
     });
@@ -1551,6 +1586,16 @@ export class WsRelayServer {
     // symbolMapper.ts's SYMBOL_BEARING_TYPES.
     if (type === "GET_TRADE_HISTORY") {
       this.sendTradeHistory(socket, clientId, accountId, envelope.payload as Partial<GetTradeHistoryPayload> | undefined);
+      return;
+    }
+
+    // Equity history (persistence/equityJournal.ts): the same stance as
+    // GET_TRADE_HISTORY above -- a read answered from the bridge's own
+    // files, before the risk guards since it places nothing, with a reply
+    // instead of an ACK. It reads files, so the handler is asynchronous; it
+    // catches everything itself and never rejects.
+    if (type === "GET_EQUITY_HISTORY") {
+      void this.sendEquityHistory(socket, clientId, accountId, envelope.payload as Partial<GetEquityHistoryPayload> | undefined);
       return;
     }
 
@@ -2319,6 +2364,91 @@ export class WsRelayServer {
 
     this.sendReply(socket, "TRADE_HISTORY", resolvedAccountId, responsePayload);
     logger.debug("Answered GET_TRADE_HISTORY", { clientId, accountId: resolvedAccountId, count: entries.length });
+  }
+
+  /**
+   * Builds and sends the one-shot EQUITY_HISTORY reply to a
+   * GET_EQUITY_HISTORY, read from that account's own equity files
+   * (persistence/equityJournal.ts). Point-to-point to the asking socket,
+   * and resolved to an account the same way [sendTradeHistory] is: the
+   * named one, or the single connected terminal, or none (an empty reply).
+   *
+   * Never rejects. index.ts treats an unhandled rejection as fatal and
+   * restarts the bridge, and a history that cannot be read must never be
+   * able to do that -- a failed read is logged and answered as "no history".
+   */
+  private async sendEquityHistory(
+    socket: WebSocket,
+    clientId: string,
+    accountId: string | undefined,
+    filter: Partial<GetEquityHistoryPayload> | undefined
+  ): Promise<void> {
+    try {
+      if (
+        !checkSlidingMinute(this.equityHistoryRequestTimestampsByClient, clientId, EQUITY_HISTORY_MAX_REQUESTS_PER_MINUTE)
+      ) {
+        this.sendError(
+          socket,
+          "EQUITY_HISTORY_UNAVAILABLE",
+          `Too many history requests -- wait a moment before trying again (max ${EQUITY_HISTORY_MAX_REQUESTS_PER_MINUTE}/minute).`,
+          undefined,
+          accountId
+        );
+        return;
+      }
+
+      const resolvedAccountId = this.resolveGuardAccountId(accountId);
+      const journal = this.equityJournal;
+      const dayOffsetMinutes = filter?.dayOffsetMinutes ?? 0;
+
+      let history = NO_EQUITY_HISTORY;
+      if (journal && resolvedAccountId) {
+        try {
+          history = await journal.read(resolvedAccountId, {
+            since: filter?.since,
+            maxPoints: filter?.maxPoints,
+            dayOffsetMinutes,
+          });
+        } catch (err) {
+          logger.warn("Could not read equity history; answering with none", {
+            clientId,
+            accountId: resolvedAccountId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
+      const info = resolvedAccountId
+        ? (this.lastAccountInfoByAccount.get(resolvedAccountId) as Partial<AccountInfoPayload> | undefined)
+        : undefined;
+      const responsePayload: EquityHistoryPayload = {
+        accountId: resolvedAccountId ?? "",
+        ...(typeof info?.currency === "string" ? { currency: info.currency } : {}),
+        recording: journal?.recording ?? false,
+        intervalSec: journal?.intervalSec ?? config.equityHistory.intervalSec,
+        dayOffsetMinutes,
+        recordingSince: history.recordingSince,
+        // The EA does not report deposits or withdrawals -- see
+        // EquityHistoryPayload's doc comment.
+        flowsKnown: false,
+        points: history.points,
+        days: history.days,
+        summary: history.summary,
+      };
+
+      this.sendReply(socket, "EQUITY_HISTORY", resolvedAccountId, responsePayload);
+      logger.debug("Answered GET_EQUITY_HISTORY", {
+        clientId,
+        accountId: resolvedAccountId,
+        points: history.points.length,
+        days: history.days.length,
+      });
+    } catch (err) {
+      logger.error("GET_EQUITY_HISTORY handler failed", {
+        clientId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 
   /**

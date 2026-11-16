@@ -33,6 +33,10 @@ interface EaEnvelope {
  *     request -- it has nothing to do with any of them. News in particular
  *     never reaches MT5 at all, by design (docs/NEWS_FEED_PLAN.md): it is
  *     purely informational and carries no order-path implication.
+ *   - GET_TRADE_HISTORY and GET_EQUITY_HISTORY are absent for the same
+ *     reason: wsServer.ts answers both from the bridge's own files
+ *     (persistence/tradeJournal.ts, persistence/equityJournal.ts). The EA
+ *     keeps no journal and has nothing to add to either.
  *   - SYNC_ALERT_RULES is absent too: wsServer.ts stores the rules in
  *     alerts/alertRuleStore.ts, and this file evaluates them against the
  *     EA frames below. The EA never sees alert rules.

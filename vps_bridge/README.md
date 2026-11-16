@@ -178,6 +178,47 @@ since journal entries are stored under whatever the EA itself reported.
 Set `TRADE_JOURNAL_ENABLED=false` to disable entirely and get the original fully-in-memory bridge
 back. The journal file grows unbounded — no rotation yet; add one if it's ever actually needed.
 
+## Equity history
+
+The trade journal only holds trades the EA itself placed: the EA reports deals carrying its own
+magic numbers and nothing else. An account's balance and equity, on the other hand, reflect every
+trade on it, hand-opened ones included, and the EA already sends both to the bridge every second
+in `ACCOUNT_INFO` whether or not a phone is connected.
+
+`src/persistence/equityJournal.ts` writes those readings down: one sample per account per
+`EQUITY_HISTORY_INTERVAL_SEC` (default 300), holding the interval's last balance and equity and the
+highest and lowest equity seen inside it. Files are one per account per month,
+`<EQUITY_HISTORY_DIR>/<account>.equity-<YYYY-MM>.jsonl` (about 600 KB each at the default interval;
+characters outside `A-Z a-z 0-9 . _ -` in the account id become `_`, so a labelled EA instance
+`12345:Grid` is stored as `12345_Grid`). Writes are asynchronous and never block the order path.
+
+Query it from the app with `GET_EQUITY_HISTORY`, answered by the bridge and never forwarded to
+the EA. All three payload fields are optional:
+
+| Field | Meaning |
+|---|---|
+| `since` | Epoch ms. Only samples at or after it. |
+| `maxPoints` | 10 to 2000, default 400. Neighbouring samples are merged down to this, keeping each group's high and low. |
+| `dayOffsetMinutes` | −720 to 840, default 0. Where a day starts, as minutes east of UTC. |
+
+The `EQUITY_HISTORY` reply carries `points` (for a chart), `days` (open, close, high, low, and the
+balance at the start and end of each day) and a `summary` (start and end equity, peak, maximum
+drawdown and current drawdown). The summary is computed on every stored sample before any merging,
+so asking for fewer points cannot hide a drawdown. One connection may ask 30 times a minute.
+
+What it is not:
+
+- **Not the account's whole life.** It starts when the bridge first runs a build that records it
+  (`recordingSince` in the reply) and has a gap wherever the bridge or the terminal was not running.
+- **Not aware of deposits and withdrawals.** The EA does not report them, so one is stored as the
+  step in balance and equity it caused, and the reply says so with `flowsKnown: false`. Nothing
+  here guesses which steps were transfers: a guess that labelled a real loss as a withdrawal would
+  hide it.
+- A crash loses at most the interval still open in memory. A clean shutdown writes it.
+
+Set `EQUITY_HISTORY_ENABLED=false` to write nothing; the request then answers with an empty history
+and `recording: false`. Include `EQUITY_HISTORY_DIR` in the VPS backups.
+
 ## Adding accounts from the app
 
 One MT5 terminal can be logged into exactly one account, and MQL5 has no call to switch it, so a

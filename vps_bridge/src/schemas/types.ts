@@ -53,6 +53,7 @@ export const MESSAGE_TYPES = [
   "Q_ASSISTANT",
   "GET_NEWS",
   "GET_TRADE_HISTORY",
+  "GET_EQUITY_HISTORY",
   "ADD_ACCOUNT",
   "RESTART_TERMINAL",
   "STOP_TERMINAL",
@@ -2793,6 +2794,115 @@ export interface TradeHistoryEntryPayload {
 export interface TradeHistoryPayload {
   accountId: string;
   entries: TradeHistoryEntryPayload[];
+}
+
+/**
+ * Equity history request (persistence/equityJournal.ts). App->bridge only,
+ * answered by the bridge itself from the balance/equity samples it recorded
+ * off the EA's ACCOUNT_INFO stream -- never forwarded to the EA (relay.ts's
+ * forwardedToEa omits it). Account-scoped like GetTradeHistoryPayload: each
+ * account's samples live in its own files. See getEquityHistory.schema.ts
+ * for what each optional field means and why it is bounded.
+ */
+export interface GetEquityHistoryPayload {
+  since?: number;
+  maxPoints?: number;
+  dayOffsetMinutes?: number;
+}
+
+/**
+ * One chart point: the account as it stood at the end of a sampling bucket,
+ * or of several neighbouring buckets merged to fit `maxPoints`. `high` and
+ * `low` are the equity extremes seen inside it, kept through merging so a
+ * spike between two points is not smoothed away.
+ */
+export interface EquityHistoryPointPayload {
+  timestamp: number;
+  balance: number;
+  equity: number;
+  high: number;
+  low: number;
+}
+
+/**
+ * One day of an account, in the request's own day boundary. `open` is the
+ * previous day's `close` when the bridge recorded one, so an overnight gap
+ * is counted in the day it showed up; on the first recorded day it is that
+ * day's first sample. Equity figures include floating P&L; the two balance
+ * figures move only when something is realized (or deposited/withdrawn).
+ */
+export interface EquityHistoryDayPayload {
+  /** `YYYY-MM-DD` in the request's day boundary. */
+  day: string;
+  open: number;
+  close: number;
+  high: number;
+  low: number;
+  balanceOpen: number;
+  balanceClose: number;
+}
+
+/** A fall from an equity peak, in account currency and as a percent of that peak. */
+export interface EquityDrawdownPayload {
+  amount: number;
+  percent: number;
+  /** When the peak / the low were recorded (sample time); null when there was no fall. */
+  peakAt: number | null;
+  troughAt: number | null;
+}
+
+/**
+ * Figures over the requested range, computed on every recorded sample
+ * before any merging -- so asking for fewer chart points can never hide a
+ * drawdown. Drawdown is measured on equity (floating P&L included), from
+ * the highest equity seen so far in the range.
+ */
+export interface EquityHistorySummaryPayload {
+  startEquity: number;
+  endEquity: number;
+  startBalance: number;
+  endBalance: number;
+  peakEquity: number;
+  maxDrawdown: EquityDrawdownPayload;
+  /** How far the latest equity sits below the range's peak. `peakAt`/`troughAt` are always null here. */
+  currentDrawdown: EquityDrawdownPayload;
+}
+
+/**
+ * Bridge->app reply to GET_EQUITY_HISTORY. Sent point-to-point to the
+ * requesting socket only, same as TradeHistoryPayload -- each client may be
+ * asking about a different account. Bridge->app only: not part of
+ * MessageType/payloadValidators, nothing sends it upstream. Never cached or
+ * replayed: it answers one question at one moment.
+ *
+ * What this history is, so no screen overstates it:
+ *   - It starts when the bridge first ran a build that records it
+ *     (`recordingSince`), not when the account was opened.
+ *   - It has gaps wherever the bridge or the terminal was not running.
+ *   - `flowsKnown` is false: the EA does not report deposits and
+ *     withdrawals, so one shows up as a step in balance and equity that a
+ *     consumer cannot tell from a gain or a loss. A consumer must say so
+ *     rather than present a deposit as profit. (Reserved for an EA build
+ *     that reports them.)
+ */
+export interface EquityHistoryPayload {
+  accountId: string;
+  /** Account currency from the last ACCOUNT_INFO; absent until one arrived. */
+  currency?: string;
+  /** False when recording is switched off (EQUITY_HISTORY_ENABLED=false) -- "nothing yet" and "never will be" need different words on screen. */
+  recording: boolean;
+  /** Width of one recorded sample, in seconds (config.equityHistory.intervalSec). */
+  intervalSec: number;
+  dayOffsetMinutes: number;
+  /** Time of the oldest sample the bridge holds for this account; null when it holds none. */
+  recordingSince: number | null;
+  flowsKnown: boolean;
+  /** Oldest first, at most the request's `maxPoints`. */
+  points: EquityHistoryPointPayload[];
+  /** Oldest first. */
+  days: EquityHistoryDayPayload[];
+  /** Null when the range holds no sample. */
+  summary: EquityHistorySummaryPayload | null;
 }
 
 /**

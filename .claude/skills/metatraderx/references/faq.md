@@ -55,6 +55,7 @@ The HMAC secret is a shared key that signs every message (integrity, freshness, 
 
 ## Open roadmap (where to look)
 
+- `docs/DISCIPLINE_AND_INSIGHT_PLAN.md`: **the plan in progress** (approved 2026-11-16). Seven bridge and app steps, no EA change: equity history, a trading plan enforced on the bridge (daily and weekly loss limits, entries per day, pause after losses, trading hours, risk per order, commitment lock), then Performance and Review screens and a daily report. Its status table says which steps are done.
 - `next.md`: the current audit and checklist. §7 covers EA safety fixes (many open: Z-VWAP lifecycle and persistence, grid id exhaustion after about 100 deploys, EXECUTE_ORDER SL-side check, …). §8 covers bridge safety (unauthenticated EA INIT, plaintext terminal passwords, guard gaps). §9 covers the app. §10 covers large-file splits. §11 covers tooling (`check_wiring.py --all` is broken).
 - `docs/USABILITY_ROADMAP.md`, `docs/MANUAL_ENTRY_IDEAS.md`, `docs/TELEGRAM_SIGNALS_PLAN.md`: future features.
 - `docs/AI_ASSISTANT_SETTINGS_PLAN.md`: next up. The AI Assistant proposes EA settings changes ("auto sl 1%", "auto tp 30 pips", kill switch, breakeven, …) as confirm-then-apply cards, plus a local command parser. Not started.

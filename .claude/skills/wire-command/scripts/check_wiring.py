@@ -143,7 +143,9 @@ def check(wire_type: str, kind: str) -> list[tuple[str, str, str]]:
         f"add a method calling _sendSigned('{wire_type}', ...)")
     add("wire_labels.dart  _ackLabels", wire_type in ack_labels(), kind == "command",
         "without it the trader sees a raw wire token in the ACK toast")
-    add("BridgeEA.mq5  dispatch branch", ea_dispatches(wire_type), inbound,
+    # Commands only: a bridge-answered request is never forwarded, so the EA
+    # has no branch for it by design (GET_TRADE_HISTORY, GET_NEWS, ...).
+    add("BridgeEA.mq5  dispatch branch", ea_dispatches(wire_type), kind == "command",
         f'add `else if(type == "{wire_type}")` calling a handler')
     add("message_type.dart  enum member", wire_type in dart_message_types(), kind == "broadcast",
         f"add an enum member with wire value '{wire_type}'")
