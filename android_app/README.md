@@ -348,6 +348,28 @@ and "or after $X", whichever is met first. `0` turns a trigger off.
 - Never loosens a stop: a leg already carrying a tighter stop (from the trailing
   stop, say) keeps it.
 
+## Trading plan
+
+Settings → **Trading plan** (`features/plan/`). The trader's own limits for the selected account:
+daily and weekly loss limit, entries per day, a pause after losing orders, risk per order, locking
+in a good day, and trading hours. They are sent whole with `SET_TRADING_PLAN` and kept and enforced
+by the bridge (1.39 or later, see `vps_bridge/README.md`); the app only edits and displays them.
+
+- An empty field switches that rule off. Values are checked against the bridge's own ranges before
+  sending, so a rejected value is explained on the screen.
+- **Hold me to it** (on by default): a stricter plan applies at once, a looser one when the next day
+  starts. A waiting change is shown with the time it takes effect.
+- Three presets fill the fields as a starting point; nothing is sent until **Save plan**.
+- The screen edits one trading-hours window. A plan with more (set another way) keeps only the
+  first when saved from here.
+- `PlanStatusStrip` sits above the Send button on the order ticket and under the accounts list on
+  the Dashboard: the room left today ("Room today 142.00 of 200.00 · 3 of 5 entries left"), amber
+  when a quarter or less is left, or the lock with the time it ends. While the plan is refusing
+  entries the ticket's Send button is disabled and reads "Locked by your plan". Closing is never
+  blocked by a plan.
+- The room left is worked out on the phone (`PlanRoom`) from the bridge's `TRADING_PLAN_STATE` and
+  the live equity; the bridge does not push a state on every tick.
+
 ## Market Sessions
 
 A Dashboard card opens the **Market Sessions** screen

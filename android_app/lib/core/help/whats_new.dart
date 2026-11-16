@@ -9,6 +9,10 @@ class WhatsNewEntry {
 /// Newest first. Only what a trader can see or use: no internal refactors.
 /// Wording follows the rest of the Help text: nothing promises profit.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry(version: '2.71', items: [
+    'Trading plan under Settings: set your own daily and weekly loss limit, entries per day, a pause after losses, trading hours and risk per order. The bridge refuses new entries past a limit. Needs bridge 1.39 or later.',
+    'The order ticket and Dashboard show the room your plan leaves today, and say when it is locked and until when.',
+  ]),
   WhatsNewEntry(version: '2.70', items: [
     "New What's new screen under Settings (this one).",
   ]),

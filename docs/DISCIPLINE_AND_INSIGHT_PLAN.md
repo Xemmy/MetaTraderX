@@ -16,7 +16,7 @@ None of the seven touches the EA, so none needs a MetaEditor compile.
 |---|---|---|---|
 | 1 | Bridge records equity; `GET_EQUITY_HISTORY` | bridge 1.38.0 | **Done** (2026-11-16). The app does not call it yet; that is step 5. |
 | 2 | Trading plan rules enforced on the bridge | bridge 1.39.0 | **Done** (2026-11-16). No app screen sets a plan yet; that is step 3. |
-| 3 | Plan screen, room-left strip, lock banner | app 2.71.0 | Not started |
+| 3 | Plan screen, room-left strip, lock banner | app 2.71.0 | **Done** (2026-11-16). One trading-hours window in the editor; see notes. |
 | 4 | Pre-trade checklist | app 2.72.0 | Not started |
 | 5 | Performance screen | app 2.73.0 | Not started |
 | 6 | Review screen, "where the money goes" | app 2.74.0 | Not started |
@@ -61,6 +61,16 @@ When a step lands, change its row here and add a line to the progress log in
   a loss until the EA reports transfers.
 - Not built: a Telegram or Discord message when a limit locks the account. Only a hand-opened
   trade during a lock is sent. Step 7's daily report carries the plan line.
+
+### Notes from building step 3
+
+- The plan has its own provider and socket listener (`features/plan/state/`); the 2,400-line
+  `DashboardNotifier` was not touched.
+- The editor handles one trading-hours window, within one day. The bridge accepts up to 14.
+- A new plan starts its day at the phone's own midnight (`dayOffsetMinutes` from the phone's zone
+  at the first save). Daylight-saving changes are not followed: the offset is a fixed number.
+- The room left is computed on the phone from the state and live equity.
+- `pubspec.lock` now includes `mobile_scanner` and its dependencies (it was missing since 2.68).
 
 ## Background
 

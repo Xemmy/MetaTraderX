@@ -77,3 +77,7 @@ The bottom bar (`features/main/screens/main_screen.dart`) has **Dashboard**, **P
 ## Companion skill: flutter-ui
 
 `.claude/skills/flutter-ui/` is a vendored third-party Flutter UI skill (anti-patterns, animations, performance, a static audit script `scripts/flutter_ui_audit.py`). Read its `PROJECT_OVERRIDES.md` first: this app's design tokens, Navigator 1.0 (no GoRouter) and flutter_riverpod `StateNotifier` take precedence over the generic advice in it.
+
+## Trading plan (app 2.71+, bridge 1.39+)
+
+`features/plan/`: `screens/trading_plan_screen.dart` (Settings → Trading plan; edits and sends the whole plan with `sendSetTradingPlan`), `state/trading_plan_provider.dart` (latest `TRADING_PLAN_STATE` per account, its own socket listener, not part of `DashboardNotifier`), `widgets/plan_status_strip.dart` (room left or lock; on the ticket footer and under the Dashboard accounts list). Model and `PlanRoom` in `core/models/trading_plan.dart`. The ticket's `_SubmitButton` is disabled while `lockAt(now)` is non-null. Tests: `trading_plan_model_test.dart`, `trading_plan_screen_test.dart` (which also pumps `CommandBarScreen`).

@@ -27,6 +27,8 @@ import '../../../widgets/symbol_selector_widget.dart';
 import '../../copy_trade/copy_trade_ui.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../dashboard/widgets/feature_info_icon.dart';
+import '../../plan/state/trading_plan_provider.dart';
+import '../../plan/widgets/plan_status_strip.dart';
 import '../state/execution_return.dart';
 import 'trade_styles_screen.dart';
 
@@ -518,6 +520,10 @@ class _CommandBarScreenState extends ConsumerState<CommandBarScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                // The trader's own plan, right above the button it governs:
+                // the room left today, or why entries are refused and until
+                // when. Nothing when the account has no plan.
+                const PlanStatusStrip(margin: EdgeInsets.only(bottom: 8)),
                 if (_submitError != null)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
@@ -1920,7 +1926,11 @@ class _SubmitButton extends ConsumerWidget {
     final tick = ref.watch(dashboardProvider.select((s) => s.tickForSymbol(symbol)));
     final symbolInfo = ref.watch(dashboardProvider.select((s) => s.symbolInfoForSymbol(symbol)));
     final digits = symbolInfo?.digits ?? 5;
-    final enabled = connected && !stale && !submitting && !awaiting && tick != null;
+    // The bridge would refuse this order anyway while the trader's plan is
+    // refusing entries; disabling the button says so before the tap rather
+    // than in an error after it. The strip above the button gives the reason.
+    final planLocked = ref.watch(selectedTradingPlanProvider)?.lockAt(DateTime.now()) != null;
+    final enabled = connected && !stale && !submitting && !awaiting && tick != null && !planLocked;
 
     final tokens = context.tokens;
     final buying = side == OrderSide.buy;
@@ -1939,7 +1949,9 @@ class _SubmitButton extends ConsumerWidget {
         ),
         onPressed: enabled ? onSubmit : null,
         child: Text(
-          awaiting
+          planLocked
+              ? 'Locked by your plan'
+              : awaiting
               ? 'Sending…'
               : price == null
                   ? verb

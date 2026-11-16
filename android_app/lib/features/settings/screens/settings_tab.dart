@@ -28,6 +28,7 @@ import '../widgets/manual_tp_guard_section.dart';
 import '../widgets/reversal_guard_section.dart';
 import '../widgets/virtual_sl_tp_section.dart';
 import '../../onboarding/screens/setup_screen.dart';
+import '../../plan/screens/trading_plan_screen.dart';
 
 /// Settings tab: every option the app exposes, grouped by **which screen it
 /// changes** and searchable.
@@ -260,6 +261,17 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                         ),
                       if (!searching) ...[
                         const SizedBox(height: 8),
+                        Card(
+                          child: ListTile(
+                            leading: const Icon(Icons.rule),
+                            title: const Text('Trading plan'),
+                            subtitle: const Text('Your own daily limits, enforced by the bridge'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(builder: (_) => const TradingPlanScreen()),
+                            ),
+                          ),
+                        ),
                         Card(
                           child: ListTile(
                             leading: const Icon(Icons.help_outline),

@@ -16,6 +16,45 @@ final demoModeProvider = StateProvider<bool>((ref) => false);
 /// Account id every demo frame carries.
 const String kDemoAccountId = 'DEMO-0000';
 
+/// Sample TRADING_PLAN_STATE frame (same shape as the bridge's), so the demo
+/// shows the plan strip and the Trading plan screen with something in them.
+Map<String, Object?> demoTradingPlanFrame(int nowMs) {
+  const dayMs = 86400000;
+  final dayStart = nowMs - nowMs % dayMs;
+  return {
+    'type': 'TRADING_PLAN_STATE',
+    'timestamp': nowMs,
+    'accountId': kDemoAccountId,
+    'payload': {
+      'accountId': kDemoAccountId,
+      'plan': {
+        'rules': {
+          'dailyLossLimitPercent': 2,
+          'maxEntriesPerDay': 5,
+          'cooldown': {'afterLosses': 2, 'minutes': 30},
+        },
+        'dayOffsetMinutes': 0,
+        'commitment': true,
+        'updatedAt': nowMs,
+      },
+      'pending': null,
+      'day': {
+        'startedAt': dayStart,
+        'endsAt': dayStart + dayMs,
+        'startBalance': 10000.0,
+        'entries': 2,
+        'refusals': 0,
+        'breaks': 0,
+        'peakGainPercent': 2.6,
+      },
+      'week': {'startedAt': dayStart, 'endsAt': dayStart + 7 * dayMs, 'startBalance': 10000.0},
+      'lock': null,
+      'consecutiveLosses': 0,
+      'asOf': nowMs,
+    },
+  };
+}
+
 /// Sample ACCOUNT_INFO frame (same shape as the EA's).
 Map<String, Object?> demoAccountInfoFrame(int nowMs, {double equity = 10250.40}) => {
       'type': 'ACCOUNT_INFO',
@@ -89,6 +128,7 @@ class DemoWebSocketService extends WebSocketService {
     if (_closed) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     _msgs.add(BridgeInboundMessage.fromJson(demoAccountInfoFrame(now, equity: 10250.40 + (_step % 10) * 1.5)));
+    if (_step == 0) _msgs.add(BridgeInboundMessage.fromJson(demoTradingPlanFrame(now)));
     _msgs.add(BridgeInboundMessage.fromJson(demoTickFrame(now, _step++)));
     _latency.add(42);
   }

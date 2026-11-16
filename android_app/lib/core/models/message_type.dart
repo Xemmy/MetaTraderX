@@ -200,6 +200,12 @@ enum MessageType {
   /// own trade journal recorded for one account, newest first.
   tradeHistory('TRADE_HISTORY'),
 
+  /// Bridge push with one account's trading plan and where the account
+  /// stands against it (vps_bridge's plan/tradingPlanStore.ts). Current
+  /// state: sent when the plan, a lock or a counter changes, and replayed on
+  /// connect. Not an EA broadcast -- the EA never sees a plan.
+  tradingPlanState('TRADING_PLAN_STATE'),
+
   /// Bridge's point-to-point reply to LIST_MANAGED_TERMINALS: the MT5
   /// terminals it launched for accounts added from this app, and whether it
   /// can add more at all. Not an EA broadcast -- see managed_terminal.dart.

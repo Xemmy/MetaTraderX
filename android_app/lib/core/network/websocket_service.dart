@@ -505,6 +505,13 @@ class WebSocketService implements CommandTransport {
         accountId: accountId,
       );
 
+  /// Signs and sends a SET_TRADING_PLAN envelope: the WHOLE plan the trader
+  /// wants for [accountId] ([TradingPlanSettings.toWireJson]). The bridge
+  /// stores and enforces it and answers with TRADING_PLAN_STATE; it is never
+  /// relayed to MT5. Never a broadcast -- a plan belongs to one account.
+  bool sendSetTradingPlan(Map<String, Object?> plan, {required String accountId}) =>
+      _sendSigned('SET_TRADING_PLAN', plan, accountId: accountId);
+
   /// Signs and sends a SYNC_ALERT_RULES envelope: the trader's full alert
   /// rule list ([AlertRule.toWireJson] each), replacing the bridge's copy.
   /// The bridge evaluates them against every EA frame from then on, app open

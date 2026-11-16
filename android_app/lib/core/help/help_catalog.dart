@@ -80,6 +80,17 @@ const List<HelpEntry> kHelpCatalog = [
         'limits configured on the VPS. They only refuse future orders; they never close positions on their own.',
   ),
   HelpEntry(
+    id: 'trading_plan',
+    term: 'Trading plan',
+    summary: 'Your own limits for one account, set under Settings and kept on the bridge: a daily and weekly loss '
+        'limit, entries per day, a pause after losing orders, trading hours, risk per order, and locking in a good '
+        'day. When a limit is reached the bridge refuses new entries until it resets. A plan never closes a '
+        'position, and closing is never refused. With "Hold me to it" on, making the plan looser only takes effect '
+        'the next day.',
+    example: 'Daily loss limit 2% on a 10,000 balance: once equity is 200 below where the day started, new orders '
+        'are refused until the day resets, even if equity comes back.',
+  ),
+  HelpEntry(
     id: 'rescue_hedge',
     term: 'Rescue Hedge',
     summary: 'Opens a position on the opposite side of a losing trade so the two together stop moving: the loss '
