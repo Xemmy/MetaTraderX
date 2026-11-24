@@ -187,6 +187,8 @@ interface AuthenticatedRequest extends IncomingMessage {
 
 export interface MessageMeta {
   clientId: string;
+  /** JWT `sub` claim of the paired device that authenticated this connection -- stable across reconnects, unlike clientId. */
+  deviceId: string;
   timestamp: number;
   /** Which MT5 terminal this command targets; undefined when `broadcast` is true or there's a single terminal. */
   accountId?: string;
@@ -1756,6 +1758,7 @@ export class WsRelayServer {
     const delivery = this.messageHandler
       ? this.messageHandler(type, envelope.payload, {
           clientId,
+          deviceId: this.clients.get(socket)?.deviceId ?? "unknown",
           timestamp: envelope.timestamp,
           accountId,
           broadcast,

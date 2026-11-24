@@ -207,6 +207,14 @@ export function wireRelay(
       return { delivered: false, reason: `MT5 terminal ${accountId} is not connected` };
     }
     if (type === "SUBSCRIBE_SYMBOLS") lastWatchListByAccount.set(accountId, message);
+    // Attribution trail for every single-account forward, matching the
+    // Trade Copier broadcast log a few lines up. Previously only rejections
+    // and broadcasts left a trace, so a routine CANCEL_PENDINGS/NUKE_ALL/
+    // CLOSE_ALL forwarded to exactly one terminal was indistinguishable in
+    // bridge.log from an EA-side auto-cancel -- see the AUDUSDm incident
+    // (2026-11-02) that prompted this: 29 grid legs cancelled with no log
+    // line anywhere showing which client/device sent the command.
+    logger.info(`Forwarded ${type} to terminal ${accountId}`, { clientId: meta.clientId, deviceId: meta.deviceId });
     return { delivered: true };
   });
 
