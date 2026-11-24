@@ -642,6 +642,31 @@ describe("TcpBridgeServer + relay, driven by a mocked MT5 terminal", () => {
     await sleep(150);
     expect(t.received).toHaveLength(0);
   });
+
+  // Regression test for the "XAUUSD stops updating / account goes offline
+  // right after being added" bug: a freshly cloned terminal's first-ever
+  // boot runs MetaEditor's one-time full recompile (observed ~47s), which
+  // blocks the EA's entire event loop -- no PONG replies at all during that
+  // window. At HEARTBEAT_INTERVAL_MS=3000 (this suite's config) and
+  // MISSED_HEARTBEAT_LIMIT=2, that alone used to be enough for the TCP
+  // heartbeat watchdog to destroy the socket before the terminal even
+  // finished starting. STARTUP_HEARTBEAT_GRACE_MS must keep a freshly
+  // registered terminal connected through several missed PONGs.
+  it("does not disconnect a freshly registered terminal that misses several heartbeats (startup compile stall)", async () => {
+    const t = terminal({ accountId: "acct-fresh-boot" });
+    // Deliberately never answers PING with PONG, simulating an EA whose
+    // event loop is blocked in a one-time compile.
+    await t.connect();
+    await waitFor(() => bridge.isConnected("acct-fresh-boot"));
+
+    // Outlast MISSED_HEARTBEAT_LIMIT (2) heartbeat intervals (3000ms each in
+    // this suite's env) several times over -- long enough that the OLD
+    // behavior (no startup grace) would already have destroyed the socket.
+    await sleep(8000);
+
+    expect(bridge.isConnected("acct-fresh-boot")).toBe(true);
+    expect(bridge.listAccountIds()).toContain("acct-fresh-boot");
+  }, 15000);
 });
 
 describe("hasLoggedInAccount", () => {

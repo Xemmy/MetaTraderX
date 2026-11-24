@@ -36,6 +36,30 @@ const RECONNECT_MAX_DELAY_MS = 15000;
 const MISSED_HEARTBEAT_LIMIT = 2;
 
 /**
+ * Grace period after a terminal's INIT registers during which a missed
+ * heartbeat never destroys its socket (PINGs still go out and
+ * missedHeartbeats still counts, so a real recovery clears it normally --
+ * this only suppresses the kill).
+ *
+ * A freshly cloned terminal's VERY FIRST boot triggers MetaEditor's one-time
+ * "full recompilation" of the whole MQL5 tree (observed: 131 files, ~47s),
+ * which blocks the EA's entire event loop -- no OnTick, no OnTimer, no PONG
+ * -- for the whole compile. At the default 20s heartbeat interval that is
+ * enough missed pings on its own to hit MISSED_HEARTBEAT_LIMIT, and the
+ * bridge was destroying the socket out from under a terminal that was never
+ * actually unhealthy, just busy compiling for the first and only time. This
+ * showed up as "no live price (e.g. XAUUSD) right after adding an account,
+ * then the terminal goes offline" -- the EA reconnects, re-syncs, and then
+ * the SAME compile-driven stall racks up again.
+ *
+ * 180s gives roughly 4x the observed compile time without weakening the
+ * watchdog for the steady-state case this guards everywhere else: a
+ * terminal that is genuinely dead/hung well past its own startup still gets
+ * caught the moment the grace window ends.
+ */
+const STARTUP_HEARTBEAT_GRACE_MS = 180_000;
+
+/**
  * Hard ceiling on one terminal's unparsed read buffer.
  *
  * Messages are newline-delimited, so a peer that never sends a newline would
@@ -66,6 +90,8 @@ interface TerminalConnection {
   handshakeDropped?: boolean;
   /** Its INIT named account 0 (no account logged in yet), so it was left unregistered. See registerTerminal. */
   awaitingLogin?: boolean;
+  /** Date.now() when registerTerminal matched this socket to a real login. See STARTUP_HEARTBEAT_GRACE_MS. */
+  registeredAt?: number;
 }
 
 /**
@@ -206,12 +232,29 @@ export class TcpBridgeServer {
       for (const [accountId, conn] of this.activeTerminals) {
         if (conn.socket.destroyed) continue;
         if (conn.missedHeartbeats >= MISSED_HEARTBEAT_LIMIT) {
-          logger.warn("Terminating unresponsive EA terminal (missed heartbeat)", {
-            accountId,
-            missedHeartbeats: conn.missedHeartbeats,
-          });
-          conn.socket.destroy();
-          continue;
+          // A terminal's first-ever boot can block its whole event loop in
+          // MetaEditor's one-time full recompilation (see
+          // STARTUP_HEARTBEAT_GRACE_MS) -- missed PONGs during that window
+          // are the compile, not a dead link. Still counted (missedHeartbeats
+          // keeps incrementing and a real recovery still resets it to 0 on
+          // PONG) and still logged, just not killed, so a terminal that is
+          // ACTUALLY hung past its own startup is caught the moment the
+          // grace window ends rather than being masked forever.
+          const withinStartupGrace =
+            conn.registeredAt !== undefined && Date.now() - conn.registeredAt < STARTUP_HEARTBEAT_GRACE_MS;
+          if (withinStartupGrace) {
+            logger.warn("Missed heartbeat from a terminal still inside its startup grace window; not disconnecting", {
+              accountId,
+              missedHeartbeats: conn.missedHeartbeats,
+            });
+          } else {
+            logger.warn("Terminating unresponsive EA terminal (missed heartbeat)", {
+              accountId,
+              missedHeartbeats: conn.missedHeartbeats,
+            });
+            conn.socket.destroy();
+            continue;
+          }
         }
         conn.missedHeartbeats++;
         conn.socket.write(`${JSON.stringify({ type: "PING" })}\n`);
@@ -394,6 +437,7 @@ export class TcpBridgeServer {
 
     conn.accountId = accountId;
     conn.broker = init.broker;
+    conn.registeredAt = Date.now();
     if (conn.initTimer) {
       clearTimeout(conn.initTimer);
       conn.initTimer = undefined;
