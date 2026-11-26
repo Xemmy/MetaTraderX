@@ -1927,7 +1927,10 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         if (update.status == TradeStatus.filled || update.status == TradeStatus.rejected) {
           _updateCopyLeg(
             update.orderId,
-            (l) => l.copyWith(state: update.status == TradeStatus.filled ? CopyLegState.filled : CopyLegState.rejected),
+            (l) => l.copyWith(
+              state: update.status == TradeStatus.filled ? CopyLegState.filled : CopyLegState.rejected,
+              detail: update.status == TradeStatus.rejected ? update.reason : null,
+            ),
           );
         }
         // Distance-Aware Grid Deployment Guard: a parked grid has no

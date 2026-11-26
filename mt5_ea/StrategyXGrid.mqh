@@ -561,19 +561,19 @@ void HandleDeployStrategyX(const string &payloadJson)
    if(g_emergencyHalt)
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - EMERGENCY_HALT active (equity kill-switch tripped)");
-      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      SendRejectedUpdate(deployId, "Equity kill-switch (EMERGENCY_HALT) is active");
       return;
    }
    if(!hasSymbol || !hasDir || !hasStart || !hasEnd || !hasLevels || !hasOuterSL || !hasRisk)
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - missing required field(s)");
-      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      SendRejectedUpdate(deployId, "Missing required field(s)");
       return;
    }
    if(direction != "BUY" && direction != "SELL")
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - invalid direction '" + (string)direction + "'");
-      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      SendRejectedUpdate(deployId, "Invalid direction");
       return;
    }
 
@@ -581,7 +581,7 @@ void HandleDeployStrategyX(const string &payloadJson)
    if(gridLevels < 2 || gridLevels > InpMaxGridLevels)
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - gridLevels must be between 2 and " + (string)InpMaxGridLevels);
-      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      SendRejectedUpdate(deployId, "gridLevels must be between 2 and " + (string)InpMaxGridLevels);
       return;
    }
    // Optional lot split: one positive weight per level, nearest-market
@@ -596,7 +596,7 @@ void HandleDeployStrategyX(const string &payloadJson)
       {
          LogError(StringFormat("BridgeEA: rejecting grid deploy %s - lotWeights must hold exactly one number per level (%d)",
                                deployId, gridLevels));
-         SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+         SendRejectedUpdate(deployId, "lotWeights must hold one number per level");
          return;
       }
       for(int w = 0; w < gridLevels; w++)
@@ -604,7 +604,7 @@ void HandleDeployStrategyX(const string &payloadJson)
          if(lotWeights[w] <= 0)
          {
             LogError(StringFormat("BridgeEA: rejecting grid deploy %s - lotWeights[%d] must be positive", deployId, w));
-            SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+            SendRejectedUpdate(deployId, "lotWeights must all be positive");
             return;
          }
          if(w > 0)
@@ -616,20 +616,20 @@ void HandleDeployStrategyX(const string &payloadJson)
    if(rangeEnd == rangeStart)
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - rangeStart/rangeEnd identical");
-      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      SendRejectedUpdate(deployId, "Range start and end are identical");
       return;
    }
    // Hard safety rule (CLAUDE.md): no grid deploy without a Stop Loss.
    if(outerSL <= 0)
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - missing/invalid Outer SL");
-      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      SendRejectedUpdate(deployId, "Missing or invalid outer SL");
       return;
    }
    if(totalRiskPercent <= 0 || totalRiskPercent > 20)
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - invalid totalRiskPercent");
-      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      SendRejectedUpdate(deployId, "Invalid totalRiskPercent");
       return;
    }
 
@@ -641,7 +641,7 @@ void HandleDeployStrategyX(const string &payloadJson)
    if(gridTrailGiveBackPercent != 0 && (gridTrailGiveBackPercent <= 0 || gridTrailGiveBackPercent >= 100))
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - gridTrailGiveBackPercent must be between 0 and 100 exclusive");
-      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      SendRejectedUpdate(deployId, "gridTrailGiveBackPercent must be between 0 and 100");
       return;
    }
 
@@ -658,13 +658,13 @@ void HandleDeployStrategyX(const string &payloadJson)
    if(isBuySide && outerSL >= lo)
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - outerSL must be below the entire range for a BUY grid");
-      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      SendRejectedUpdate(deployId, "Outer SL must be below the entire range for a BUY grid");
       return;
    }
    if(!isBuySide && outerSL <= hi)
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - outerSL must be above the entire range for a SELL grid");
-      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      SendRejectedUpdate(deployId, "Outer SL must be above the entire range for a SELL grid");
       return;
    }
 
@@ -682,7 +682,7 @@ void HandleDeployStrategyX(const string &payloadJson)
          if(tpForBucket[b] <= 0)
          {
             LogError(StringFormat("BridgeEA: rejecting grid deploy %s - tp%d must be a positive price", deployId, b + 1));
-            SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+            SendRejectedUpdate(deployId, "A TP must be a positive price");
             return;
          }
          double bucketMin, bucketMax;
@@ -690,13 +690,13 @@ void HandleDeployStrategyX(const string &payloadJson)
          if(isBuySide && tpForBucket[b] <= bucketMax)
          {
             LogError(StringFormat("BridgeEA: rejecting grid deploy %s - tp%d must be above every entry in its bucket for a BUY grid", deployId, b + 1));
-            SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+            SendRejectedUpdate(deployId, "A TP must be above every entry in its bucket (BUY)");
             return;
          }
          if(!isBuySide && tpForBucket[b] >= bucketMin)
          {
             LogError(StringFormat("BridgeEA: rejecting grid deploy %s - tp%d must be below every entry in its bucket for a SELL grid", deployId, b + 1));
-            SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+            SendRejectedUpdate(deployId, "A TP must be below every entry in its bucket (SELL)");
             return;
          }
       }
@@ -704,13 +704,13 @@ void HandleDeployStrategyX(const string &payloadJson)
    if(!MQLInfoInteger(MQL_TRADE_ALLOWED))
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - AutoTrading disabled");
-      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      SendRejectedUpdate(deployId, "AutoTrading is disabled in the terminal");
       return;
    }
    if(!SymbolSelect(symbolName, true))
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - unknown symbol " + symbolName);
-      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      SendRejectedUpdate(deployId, "Unknown symbol " + symbolName + " on this broker");
       return;
    }
 
@@ -718,7 +718,7 @@ void HandleDeployStrategyX(const string &payloadJson)
    if(!SymbolInfoTick(symbolName, tick))
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - no tick data for " + symbolName);
-      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      SendRejectedUpdate(deployId, "No tick data for " + symbolName);
       return;
    }
 
@@ -749,7 +749,7 @@ void HandleDeployStrategyX(const string &payloadJson)
       if(outerSL + delta <= 0)
       {
          LogError("BridgeEA: rejecting grid deploy " + deployId + " - autoRecenter would move outerSL to/below zero");
-         SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+         SendRejectedUpdate(deployId, "autoRecenter would move the outer SL to or below zero");
          return;
       }
       lo      += delta;
@@ -775,7 +775,7 @@ void HandleDeployStrategyX(const string &payloadJson)
          LogError("BridgeEA: rejecting grid deploy " + deployId + " - range is on the wrong side of the live price for limit orders ("
                   + (isBuySide ? "BUY range must be at or below the ask" : "SELL range must be at or above the bid")
                   + "); enable re-anchor or move the range");
-         SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+         SendRejectedUpdate(deployId, "Range is on the wrong side of the live price for limit orders (enable re-anchor or move the range)");
          return;
       }
    }
@@ -968,7 +968,7 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
          LogError("BridgeEA: grid deploy " + deployId + " placed zero levels (risk budget exhausted before any level fit)");
       else
          LogError("BridgeEA: grid deploy " + deployId + " placed zero levels (all below broker minimum lot)");
-      SendTradeUpdate(deployId, 0, "REJECTED", 0, 0);
+      SendRejectedUpdate(deployId, (riskCutoffSkips > 0) ? "Risk budget exhausted before any level fit" : "Every level is below the broker minimum lot");
    }
 }
 

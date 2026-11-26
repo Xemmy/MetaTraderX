@@ -55,6 +55,8 @@ class TradeUpdatePayload {
     this.tEaReceivedMs,
     this.tBrokerFilledMs,
     this.executionLatencyMs,
+    this.reason,
+    this.retcode,
   });
 
   /// Throws [FormatException] on a status this build doesn't recognise --
@@ -82,6 +84,8 @@ class TradeUpdatePayload {
       tEaReceivedMs: (json['tEaReceivedMs'] as num?)?.toInt(),
       tBrokerFilledMs: (json['tBrokerFilledMs'] as num?)?.toInt(),
       executionLatencyMs: (json['executionLatencyMs'] as num?)?.toInt(),
+      reason: json['reason'] as String?,
+      retcode: (json['retcode'] as num?)?.toInt(),
     );
   }
 
@@ -124,4 +128,11 @@ class TradeUpdatePayload {
   /// not tBrokerFilledMs - tMobileSentMs, which would difference a
   /// millisecond-accurate stamp against a second-resolution one.
   final int? executionLatencyMs;
+
+  /// Why a REJECTED update was refused (EA validation text or broker
+  /// comment). Null on every other status and from an EA older than this field.
+  final String? reason;
+
+  /// Broker trade-server return code behind a REJECTED order, when known.
+  final int? retcode;
 }

@@ -1100,6 +1100,10 @@ export interface TradeUpdatePayload {
    * BridgeEA.mq5's BuildTradeUpdateJson for the full rationale.
    */
   executionLatencyMs?: number;
+  /** Why a REJECTED update was refused (EA validation text or broker comment), max 200 chars. Omitted otherwise. */
+  reason?: string;
+  /** Broker trade-server return code behind a REJECTED order, when there is one. */
+  retcode?: number;
 }
 
 export interface ClosePositionPayload {

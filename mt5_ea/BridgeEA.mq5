@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.44"
+#property version   "4.45"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -2182,7 +2182,10 @@ void ReportRejectedRequest(const MqlTradeRequest &request, const MqlTradeResult 
    long tMobileSentMs = -1, tVpsReceivedMs = -1, tEaReceivedMs = -1;
    TakeExecutionTrace(magic, tMobileSentMs, tVpsReceivedMs, tEaReceivedMs);
 
-   SendTradeUpdate(orderId, 0, "REJECTED", request.price, request.volume, label);
+   string rejectReason = (StringLen(result.comment) > 0)
+                         ? StringFormat("Broker refused: %s (retcode %d)", result.comment, (int)result.retcode)
+                         : StringFormat("Broker refused the order (retcode %d)", (int)result.retcode);
+   SendRejectedUpdate(orderId, rejectReason, (int)result.retcode, request.price, request.volume, label);
 }
 
 void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request, const MqlTradeResult &result)
@@ -5420,15 +5423,26 @@ void SendTickUpdate(string symbol, double bid, double ask, int spreadPoints)
 
 void SendTradeUpdate(string orderId, long ticket, string status, double price, double volume,
                       string tranche = "", double profit = 0.0, double commission = 0.0, double swap = 0.0, long latencyMs = -1,
-                      long tMobileSentMs = -1, long tVpsReceivedMs = -1, long tEaReceivedMs = -1, long tBrokerFilledMs = -1)
+                      long tMobileSentMs = -1, long tVpsReceivedMs = -1, long tEaReceivedMs = -1, long tBrokerFilledMs = -1,
+                      string reason = "", int retcode = 0)
 {
    SendLine(BuildEnvelope("TRADE_UPDATE", BuildTradeUpdateJson(orderId, ticket, status, price, volume, tranche, profit, commission, swap, latencyMs,
-                                                                tMobileSentMs, tVpsReceivedMs, tEaReceivedMs, tBrokerFilledMs)));
+                                                                tMobileSentMs, tVpsReceivedMs, tEaReceivedMs, tBrokerFilledMs, reason, retcode)));
+}
+
+// A REJECTED TRADE_UPDATE that says why, so the app can show the reason
+// instead of a bare "Rejected". `reason` is the operator-facing text (the
+// same wording the matching LogError uses), `retcode` the broker's
+// TRADE_RETCODE_* when one exists (0 = none, omitted from the wire).
+void SendRejectedUpdate(string orderId, string reason, int retcode = 0, double price = 0.0, double volume = 0.0, string tranche = "")
+{
+   SendTradeUpdate(orderId, 0, "REJECTED", price, volume, tranche, 0.0, 0.0, 0.0, -1, -1, -1, -1, -1, reason, retcode);
 }
 
 string BuildTradeUpdateJson(string orderId, long ticket, string status, double price, double volume,
                              string tranche, double profit, double commission, double swap, long latencyMs,
-                             long tMobileSentMs = -1, long tVpsReceivedMs = -1, long tEaReceivedMs = -1, long tBrokerFilledMs = -1)
+                             long tMobileSentMs = -1, long tVpsReceivedMs = -1, long tEaReceivedMs = -1, long tBrokerFilledMs = -1,
+                             string reason = "", int retcode = 0)
 {
    string json = StringFormat(
       "{\"orderId\":\"%s\",\"ticket\":%I64d,\"status\":\"%s\",\"price\":%s,\"volume\":%s,\"timestamp\":%I64d",
@@ -5466,6 +5480,13 @@ string BuildTradeUpdateJson(string orderId, long ticket, string status, double p
       if(tVpsReceivedMs >= 0 && latencyMs >= 0)
          json += StringFormat(",\"executionLatencyMs\":%d", (int)((tVpsReceivedMs - tMobileSentMs) + latencyMs));
    }
+   // Rejection detail (schema: TRADE_UPDATE.reason maxLength 200, .retcode).
+   // Only ever set on REJECTED; omitted when empty/zero so every other
+   // status serialises exactly as before.
+   if(StringLen(reason) > 0)
+      json += StringFormat(",\"reason\":\"%s\"", JsonEscape(StringSubstr(reason, 0, 160)));
+   if(retcode != 0)
+      json += StringFormat(",\"retcode\":%d", retcode);
    json += "}";
    return json;
 }

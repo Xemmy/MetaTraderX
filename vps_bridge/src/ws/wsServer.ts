@@ -81,6 +81,7 @@ import {
   checkGridMarginRequirement,
   checkDailyLossLimit,
   checkMarketRegimeForGrid,
+  regimeIfForSymbol,
   DailyRealizedLossTracker,
 } from "../risk/gridRiskGuard";
 import { TradeJournal, type TradeJournalEntry } from "../persistence/tradeJournal";
@@ -1953,7 +1954,12 @@ export class WsRelayServer {
       // Checked first, alongside the drawdown/daily-loss guards above --
       // cheapest reason to reject, and independent of the risk-percent/
       // margin checks below.
-      const cachedRegime = guardAccountId ? this.lastMarketRegimeByAccount.get(guardAccountId) : undefined;
+      // Only a reading computed for THIS grid's symbol counts: the EA analyses
+      // its own chart symbol, so another instrument's ADX says nothing here.
+      const cachedRegime = regimeIfForSymbol(
+        guardAccountId ? this.lastMarketRegimeByAccount.get(guardAccountId) : undefined,
+        gridPayload.symbol
+      );
       const cachedTick = guardAccountId ? this.lastTickByAccount.get(guardAccountId) : undefined;
       const tickMatchesGridSymbol = cachedTick?.symbol === gridPayload.symbol;
       const regimeCheck = checkMarketRegimeForGrid({

@@ -24,5 +24,9 @@ export const tradeUpdateSchema = {
     tEaReceivedMs: { type: "integer", minimum: 0 },
     tBrokerFilledMs: { type: "integer", minimum: 0 },
     executionLatencyMs: { type: "integer", minimum: 0 },
+    /** Why a REJECTED update was refused (EA validation text or broker comment). Omitted on every other status. */
+    reason: { type: "string", maxLength: 200 },
+    /** Broker trade-server return code behind a REJECTED order, when there is one. */
+    retcode: { type: "integer" },
   },
 } as const;

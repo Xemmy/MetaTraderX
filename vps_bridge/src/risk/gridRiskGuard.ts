@@ -286,6 +286,18 @@ export interface MarketRegimeCheckResult extends GridRiskCheckResult {
  * the range/tick data needed to tell dormant apart from active isn't known
  * yet -- there's no safe default to let an unverifiable range through.
  */
+/**
+ * The regime reading, but only when it was computed for `symbol`. The EA
+ * analyses its own chart symbol, so a terminal whose chart is another
+ * instrument must not have that instrument's ADX applied to this grid.
+ * Returns undefined (treated as "no reading", i.e. not TRENDING) otherwise.
+ * An empty/absent regime symbol is treated as unknown and also ignored.
+ */
+export function regimeIfForSymbol<T extends { symbol?: string }>(regime: T | undefined, symbol: string): T | undefined {
+  if (!regime || typeof regime.symbol !== "string") return undefined;
+  return regime.symbol.toUpperCase() === symbol.toUpperCase() ? regime : undefined;
+}
+
 export function checkMarketRegimeForGrid({
   regime,
   adx,
