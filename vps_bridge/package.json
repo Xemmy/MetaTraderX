@@ -1,6 +1,6 @@
 {
   "name": "vps-bridge",
-  "version": "1.39.0",
+  "version": "1.40.0",
   "private": true,
   "description": "Secure WSS <-> TCP relay bridging the Android client and the MT5 EA for MetaTraderX",
   "main": "dist/index.js",

@@ -225,6 +225,16 @@ const PRE_TRADE_GUARDED_TYPES: ReadonlySet<string> = new Set([
   "MODIFY_GRID",
 ]);
 
+/** Order-placing types whose `symbol` must exist on the target terminal (see checkSymbolAvailable). MODIFY_GRID is excluded: it addresses a running grid, not a new symbol. */
+const SYMBOL_STRICT_TYPES: ReadonlySet<string> = new Set([
+  "EXECUTE_ORDER",
+  "DEPLOY_STRATEGY_X",
+  "DEPLOY_STRATEGY_Z_VWAP",
+  "DEPLOY_STRATEGY_N_NIGHT_SCALP",
+  "DEPLOY_STRATEGY_S_SWING",
+  "DEPLOY_MAX_LOT_LADDER",
+]);
+
 /**
  * Command types the trader's own plan (plan/tradingPlanStore.ts) can refuse:
  * everything that opens NEW exposure. Wider than the set above on purpose --
@@ -1804,6 +1814,32 @@ export class WsRelayServer {
    * caller fanning one payload out to several accounts must hand each its
    * own copy.
    */
+  private checkSymbolAvailable(
+    type: MessageType,
+    payload: unknown,
+    guardAccountId: string | undefined,
+    correlationId: string | undefined
+  ): GuardRejection | undefined {
+    if (!SYMBOL_STRICT_TYPES.has(type) || !guardAccountId) return undefined;
+    if (typeof payload !== "object" || payload === null) return undefined;
+    const symbol = (payload as { symbol?: unknown }).symbol;
+    if (typeof symbol !== "string" || symbol.length === 0) return undefined;
+
+    const diagnosis = symbolCatalog.diagnose(guardAccountId, symbol);
+    if (diagnosis.status === "no-catalog") {
+      this.symbolRefreshRequester?.(guardAccountId);
+      logger.warn("Symbol not verified: terminal has not exported its symbol list", { accountId: guardAccountId, type, symbol });
+      return undefined;
+    }
+    if (diagnosis.status === "ok") return undefined;
+    if (this.lastMarketWatchByAccount.get(guardAccountId)?.truncated) return undefined;
+
+    const hint = diagnosis.sample.length > 0 ? ` Similar on this broker: ${diagnosis.sample.join(", ")}.` : "";
+    const reason = `${symbol} is not available on this account's broker.${hint}`;
+    logger.warn("Rejected: symbol not available on terminal", { accountId: guardAccountId, type, symbol });
+    return { code: "SYMBOL_NOT_AVAILABLE", reason, correlationId };
+  }
+
   private evaluatePreTradeGuards(
     type: MessageType,
     payload: unknown,
@@ -1812,6 +1848,15 @@ export class WsRelayServer {
     correlationId: string | undefined
   ): GuardRejection | undefined {
     const accountBalance = guardAccountId ? this.lastBalanceByAccount.get(guardAccountId) : undefined;
+
+    // Symbol must exist on the target terminal. withResolvedSymbol is
+    // best-effort and silently leaves an unmatched symbol alone, which the EA
+    // then refuses with a bare REJECTED (no reason). Refuse here, naming the
+    // symbol and the terminal's close matches. Skipped when the catalogue
+    // was truncated (absence proves nothing) or has not been exported yet
+    // (nothing to verify against; a refresh is requested for next time).
+    const symbolRejection = this.checkSymbolAvailable(type, payload, guardAccountId, correlationId);
+    if (symbolRejection) return symbolRejection;
 
     // The trader's own plan (plan/tradingPlanStore.ts), ahead of the
     // bridge's limits: it is the cheapest check and the one the trader set

@@ -96,6 +96,7 @@ void main() {
         'TREND_REGIME_BLOCKED',
         'SLIPPAGE_EXCEEDED',
         'TERMINAL_NOT_CONNECTED',
+        'SYMBOL_NOT_AVAILABLE',
         'INVALID_JSON',
         'INVALID_ENVELOPE',
         'REPLAY_DETECTED',

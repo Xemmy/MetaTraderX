@@ -304,6 +304,32 @@ export class SymbolCatalog {
     return match.broker;
   }
 
+  /**
+   * Whether `requested` is something `accountId`'s terminal can actually
+   * trade, as far as its exported catalogue can tell. Unlike [resolve] this
+   * never lets an unmatched symbol slide through silently:
+   *   - "no-catalog": nothing exported yet, so nothing can be verified.
+   *   - "no-match":   a catalogue exists and has no exact, case-insensitive or
+   *                   canonical match -- the EA's SymbolSelect would fail.
+   *   - "ok":         `symbol` is the terminal's own spelling.
+   */
+  diagnose(
+    accountId: string | undefined,
+    requested: string
+  ): { status: "ok" | "no-catalog" | "no-match"; symbol: string; sample: string[] } {
+    const entries = accountId ? this.byAccount.get(accountId) : undefined;
+    if (!entries || entries.length === 0) return { status: "no-catalog", symbol: requested, sample: [] };
+    if (this.isAvailable(accountId, requested)) {
+      return { status: "ok", symbol: this.resolve(accountId, requested), sample: [] };
+    }
+    const canonical = normalizeSymbolId(requested);
+    const sample = entries
+      .filter((e) => canonical.length > 0 && (e.canonical.startsWith(canonical.slice(0, 3)) || e.broker.toUpperCase().includes(canonical.slice(0, 3))))
+      .slice(0, 5)
+      .map((e) => e.broker);
+    return { status: "no-match", symbol: requested, sample };
+  }
+
   /** Whether `symbol` (in any spelling) exists on `accountId`'s terminal -- backs the picker's live "exists on this broker" badge. */
   isAvailable(accountId: string | undefined, symbol: string): boolean {
     if (!accountId) return false;

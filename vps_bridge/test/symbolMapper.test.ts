@@ -230,3 +230,31 @@ describe("normalizeSymbolId shared vectors (mirrored by the Flutter app)", () =>
     expect(normalizeSymbolId(input)).toBe(canonical);
   });
 });
+
+describe("SymbolCatalog.diagnose", () => {
+  it("maps a cent-suffixed source symbol onto a plain broker symbol", () => {
+    const catalog = new SymbolCatalog();
+    catalog.setSymbols("fx", ["EURUSD", "XAUUSD", "GBPUSD"]);
+    expect(catalog.diagnose("fx", "XAUUSDc")).toMatchObject({ status: "ok", symbol: "XAUUSD" });
+  });
+
+  it("maps onto GOLD-style and dotted-suffix brokers", () => {
+    const catalog = new SymbolCatalog();
+    catalog.setSymbols("a", ["GOLD"]);
+    catalog.setSymbols("b", ["XAUUSD.r"]);
+    expect(catalog.diagnose("a", "XAUUSDc").symbol).toBe("GOLD");
+    expect(catalog.diagnose("b", "XAUUSDc").symbol).toBe("XAUUSD.r");
+  });
+
+  it("reports no-match, with similar names, instead of passing the symbol through", () => {
+    const catalog = new SymbolCatalog();
+    catalog.setSymbols("fx", ["EURUSD", "XAGUSD"]);
+    const result = catalog.diagnose("fx", "XAUUSDc");
+    expect(result.status).toBe("no-match");
+    expect(result.symbol).toBe("XAUUSDc");
+  });
+
+  it("reports no-catalog when nothing was exported", () => {
+    expect(new SymbolCatalog().diagnose("fx", "XAUUSDc").status).toBe("no-catalog");
+  });
+});

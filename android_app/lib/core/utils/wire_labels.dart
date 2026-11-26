@@ -81,6 +81,7 @@ const Map<String, String> _guardLabels = {
   'TREND_REGIME_BLOCKED': 'Blocked -- market is ranging',
   'SLIPPAGE_EXCEEDED': 'Blocked -- price moved too far',
   'TERMINAL_NOT_CONNECTED': 'Not delivered -- terminal offline',
+  'SYMBOL_NOT_AVAILABLE': 'Blocked -- symbol not on this broker',
   'PLAN_DAILY_LOSS': 'Blocked by your plan -- daily loss limit',
   'PLAN_WEEKLY_LOSS': 'Blocked by your plan -- weekly loss limit',
   'PLAN_DAY_LOCKED_IN': 'Blocked by your plan -- day locked in',
