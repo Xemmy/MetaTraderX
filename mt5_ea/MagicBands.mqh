@@ -17,7 +17,8 @@
 //   [MTX_NIGHT_SCALP_..., MTX_SWING_...)              Night Scalp (StrategyN_NightScalp.mqh)
 //   [MTX_SWING_..., MTX_RETIRED_ENVELOPES_...)        Swing (StrategyS_Swing.mqh)
 //   [MTX_RETIRED_ENVELOPES_..., InpProfitCycle...)    retired: Envelopes and Trend
-//   [InpProfitCycleMagicOffset, InpRescue...)         Profit Cycle scalp legs
+//   [InpProfitCycleMagicOffset, MTX_TRADE_ZONE_...)   Profit Cycle scalp legs
+//   [MTX_TRADE_ZONE_..., InpRescueMagicOffset)        Zones (TradeZones.mqh)
 //   [InpRescueMagicOffset, MTX_MAX_LOT_LADDER_...)    Rescue Hedge legs
 //   [MTX_MAX_LOT_LADDER_..., InpKillSwitchHedge...)   Max Lot ladders (MaxLotLadder.mqh)
 //   InpKillSwitchHedgeMagicOffset exactly             Kill-Switch Hedge (one magic)
@@ -57,6 +58,7 @@
 #define MTX_NIGHT_SCALP_MAGIC_OFFSET        1100000 // Strategy N Night Scalp band start; upper bound of IsZVwapMagic
 #define MTX_SWING_MAGIC_OFFSET              1200000 // Strategy S Swing band start; upper bound of IsNsMagic
 #define MTX_MAX_LOT_LADDER_MAGIC_OFFSET     1800000 // Max Lot ladder band start; upper bound of IsRescueMagic
+#define MTX_TRADE_ZONE_MAGIC_OFFSET         1600000 // Zones band start ([1600000, InpRescueMagicOffset)); upper bound of IsProfitCycleMagic. Carved off the top of Profit Cycle, whose magics are InpProfitCycleMagicOffset + a slot below kPcMaxCycles (50), so nothing live sits up here. TradeZoneBandsValid (TradeZones.mqh) checks the inputs still leave room.
 
 // True for a magic inside one of the retired strategies' reserved bands.
 // Decoders (ResolveOrderIdForMagic, OnTradeTransaction) test this before

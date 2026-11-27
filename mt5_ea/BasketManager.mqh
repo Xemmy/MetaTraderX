@@ -1565,6 +1565,14 @@ void HandleModifyPendingOrder(const string &payloadJson)
                            cmd, ticket));
       return;
    }
+   // A zone limit's price and expiry define the ladder the trader previewed and
+   // sized; moving one changes its risk. SL/TP edits are allowed.
+   if(IsTradeZoneMagic(magic) && (setPrice || setExpiry))
+   {
+      LogWarn(StringFormat("BridgeEA: %s refused for #%I64u - a zone limit's price and expiry belong to its zone; remove and re-place the zone (SL/TP edits are allowed)",
+                           cmd, ticket));
+      return;
+   }
    if(PendingOrderIsFrozen(ticket, cmd))
       return;
 

@@ -241,7 +241,8 @@ long MagicForProfitCycle(int slotIdx)
 bool IsProfitCycleMagic(long magic)
 {
    long rel = magic - InpMagicBase;
-   return IsOurMagic(magic) && rel >= InpProfitCycleMagicOffset && rel < InpRescueMagicOffset;
+   // Bounded above by the Zones band, carved off its top (MagicBands.mqh).
+   return IsOurMagic(magic) && rel >= InpProfitCycleMagicOffset && rel < MTX_TRADE_ZONE_MAGIC_OFFSET;
 }
 
 int ParseProfitCycleSlotIdx(long magic)

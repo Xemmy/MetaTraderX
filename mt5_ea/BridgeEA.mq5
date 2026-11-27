@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.45"
+#property version   "4.46"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -199,6 +199,7 @@
 #include "ManualTpGuard.mqh"
 #include "ReversalGuard.mqh"
 #include "ProfitCycle.mqh"
+#include "TradeZones.mqh"
 #include "MarketRegimeAnalyzer.mqh"
 #include "MtfStructureAnalyzer.mqh"
 #include "ControlPanel.mqh"
@@ -1375,6 +1376,12 @@ int OnInit()
    if(!IsTesterMode())
       MaxLotLadderRestore();
 
+   // Zones (TradeZones.mqh): rebuilt from the saved file and reconciled against
+   // the live limits and positions. Nothing is re-placed on a restart.
+   TradeZonesInit();
+   if(!IsTesterMode())
+      RestoreTradeZones();
+
    // Standing Strategy N/S deploys survive restarts (StrategyS_Swing.mqh),
    // restored before the handshake for the same reason as the grid state.
    if(!IsTesterMode())
@@ -1418,6 +1425,7 @@ int OnInit()
       // not on a timer -- it is sent here and after each accepted write.
       SendEaConfig("", "");
       SendStrategyDeploysStatus(); // restored Strategy N/S deploys, so the app's Stop controls are right at once
+      SendTradeZonesStatus(); // on EVERY connect, even with no zones: the bridge reads its arrival as "this EA supports Zones"
    }
 
    EventSetMillisecondTimer(MathMax(InpSocketPollMs, 10));
@@ -1450,6 +1458,7 @@ void OnDeinit(const int reason)
    if(!IsTesterMode() && g_groupStateDirty)
       PersistGroupState();
    PersistStandingStrategyState(); // no-op in the Strategy Tester
+   PersistTradeZones();            // no-op in the Strategy Tester
    ReleaseStandingStrategyHandles();
 
    EventKillTimer();
@@ -1616,6 +1625,9 @@ void OnTimer()
    // and ending the kill-switch pause once a FULL ladder is gone. A no-op
    // with no ladder live.
    MaxLotLadderUpdate();
+   // Zones: fill counts, reentries after a take profit, expiry, the pause
+   // sweep and the status frame. Throttled; a no-op with no zones (TradeZones.mqh).
+   TradeZonesUpdate();
    VirtualSlTpCheck();
 
    // Manual Risk Guard: stops on hand-opened positions. Self-throttled (once
@@ -2122,6 +2134,9 @@ void CheckEquityKillSwitch()
    // so the app stops reporting cycles that have nothing left to run,
    // rather than leaving them looking active against a halted EA.
    ProfitCycleOnKillSwitch();
+   // Zones: the limits are already cancelled; this stops any reentry and
+   // pauses or ends each zone so nothing is ever re-placed on its own.
+   TradeZonesOnKillSwitch();
 }
 
 //+------------------------------------------------------------------+
@@ -2159,6 +2174,8 @@ void ReportRejectedRequest(const MqlTradeRequest &request, const MqlTradeResult 
       return;
    if(IsMaxLotLadderMagic(magic))
       MaxLotLadderNoteRejected(magic);
+   if(IsTradeZoneMagic(magic))
+      TradeZoneNoteRejected(magic, result.comment);
 
    string label = "";
    string orderId = ResolveOrderIdForMagic(magic, label);
@@ -2240,6 +2257,14 @@ void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest 
    if(IsProfitCycleMagic(magic))
    {
       HandleProfitCycleDealTransaction(magic, trans.deal);
+      return;
+   }
+
+   // The Zones band sits between Profit Cycle's and Rescue's, carved off
+   // Profit Cycle's top, so it too has to be tested before IsRescueMagic.
+   if(IsTradeZoneMagic(magic))
+   {
+      HandleTradeZoneDeal(magic, trans.deal);
       return;
    }
 
@@ -2489,6 +2514,7 @@ void TryReconnect()
       SendMarketWatchSymbols(); // same fresh-connect handshake as OnInit
       SendEaConfig("", "");
       SendStrategyDeploysStatus(); // restored Strategy N/S deploys, so the app's Stop controls are right at once
+      SendTradeZonesStatus(); // on EVERY connect, even with no zones: the bridge reads its arrival as "this EA supports Zones"
       g_mtfStructure.ForceBroadcastNext(); // bridge cleared its structure cache on our disconnect
    }
    else
@@ -2846,6 +2872,46 @@ void HandleIncomingMessage(const string &line)
          return;
       }
       HandleDeployStrategySSwing(payload);
+   }
+   else if(type == "DEPLOY_TRADE_ZONE")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         LogError("BridgeEA: DEPLOY_TRADE_ZONE missing payload object: " + line);
+         return;
+      }
+      HandleDeployTradeZone(payload);
+   }
+   else if(type == "PAUSE_TRADE_ZONE")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         LogError("BridgeEA: PAUSE_TRADE_ZONE missing payload object: " + line);
+         return;
+      }
+      HandlePauseTradeZone(payload);
+   }
+   else if(type == "RESUME_TRADE_ZONE")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         LogError("BridgeEA: RESUME_TRADE_ZONE missing payload object: " + line);
+         return;
+      }
+      HandleResumeTradeZone(payload);
+   }
+   else if(type == "REMOVE_TRADE_ZONE")
+   {
+      string payload;
+      if(!JsonExtractObject(line, "payload", payload))
+      {
+         LogError("BridgeEA: REMOVE_TRADE_ZONE missing payload object: " + line);
+         return;
+      }
+      HandleRemoveTradeZone(payload);
    }
    else if(type == "STOP_STRATEGY_DEPLOY")
    {
@@ -4903,6 +4969,23 @@ string ResolveOrderIdForMagic(long magic, string &label)
    // one -- and because the Chandelier trail resolves its arming key through
    // here, so a rescue hedge that failed to resolve would never be trailed,
    // which is the mechanism the whole harvest depends on.
+   // Zones: orderId is the zoneId, so BASKET_STATUS groups every leg of a
+   // zone under one card and TRADE_UPDATEs correlate to it.
+   if(IsTradeZoneMagic(magic))
+   {
+      int tzi = FindTradeZoneBySlot(ParseTradeZoneSlot(magic));
+      label = StringFormat("Zone-T%d", ParseTradeZoneLeg(magic) + 1);
+      return (tzi >= 0) ? g_tradeZones[tzi].zoneId : "";
+   }
+   // Profit Cycle scalps used to fall through to the tranche decode below and
+   // read as "A-Scalp"/"B-Structure" legs with no orderId (the app then counted
+   // them as tranches A/B/C). Resolve them to their cycle instead.
+   if(IsProfitCycleMagic(magic))
+   {
+      int pci = FindProfitCycleBySlotIdx(ParseProfitCycleSlotIdx(magic));
+      label = "ProfitCycle";
+      return (pci >= 0) ? g_profitCycles[pci].cycleId : "";
+   }
    if(IsMaxLotLadderMagic(magic))
    {
       int li = FindLadderBySlot(ParseLadderSlot(magic));

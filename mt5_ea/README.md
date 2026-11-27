@@ -864,6 +864,50 @@ touched from `OnInit`.
 chart — the same limitation `MARKET_REGIME` already has. The bridge answers a request for any other
 symbol with "unavailable" rather than another instrument's levels.
 
+## Zones
+
+`TradeZones.mqh`. A Zone is a Buy or Sell price band on one symbol. One `DEPLOY_TRADE_ZONE` places an
+equal-risk ladder of broker **limit orders** inside it at once (BUY_LIMIT for a Buy zone, SELL_LIMIT
+for a Sell zone), every leg sharing the trader's stop loss and take profit. Nothing is sent at market
+and nothing waits on a trigger, so a zone keeps working while MT5 is closed.
+
+| Command | Effect |
+|---|---|
+| `DEPLOY_TRADE_ZONE` | `zoneId` (`tz-` prefix), `symbol`, `direction`, `lowerPrice`, `upperPrice`, **`stopLoss`**, **`takeProfit`**, `totalRiskPercent` (<= 20); optional `tranches` (1-5, default 3), `reentries` (0-5), `alert`, `approachPips`, `expiresAt`, `startPaused`. The same `zoneId` replaces a zone that has nothing live |
+| `PAUSE_TRADE_ZONE` | cancels the unfilled limits; open positions keep their SL/TP |
+| `RESUME_TRADE_ZONE` | re-places the ladder through the same pre-check (not while positions are open) |
+| `REMOVE_TRADE_ZONE` | cancels the limits; closes positions only with `closePositions: true`, else the record stays `REMOVING` until flat |
+
+**Geometry.** For a Buy zone the near edge is `upperPrice`, the far edge `lowerPrice`; leg `k` rests at
+`upper - k*(upper-lower)/n`. The stop must be strictly beyond the far edge, the take profit beyond the
+near edge, and the market must already be outside the zone by at least the broker stop level (else the
+deploy is refused with the reason). Each leg risks `totalRiskPercent / n` of balance down to the shared
+stop, sized with `MoneyPerPriceUnitLoss`, `ApplyLotCap` and `NormalizeVolume` (floored to the step). The
+**whole ladder is refused, never trimmed**, when any leg is under the broker minimum or inside the stop
+distance, when the margin of every leg together exceeds free margin, or when it would exceed
+`ACCOUNT_LIMIT_ORDERS`. Hedging accounts only.
+
+**Reentries (scalping).** When every position of a fill has closed and every close was at the take
+profit, the same ladder is placed again, up to `reentries` times. A stop-loss, a manual close,
+`REVERSE_ALL` or the kill-switch ends the zone. The exit kind is read from deal history
+(`DEAL_REASON_TP`), so a stop-out whose deal event is late is never mistaken for a win. Only one ladder
+is live at a time, so exposure never exceeds `totalRiskPercent`.
+
+**States** (in `TRADE_ZONES_STATUS`): `PENDING`, `APPROACHING` (within `approachPips` of the near edge),
+`ACTIVE`, `PAUSED`, `REMOVING`, and the terminal `DONE` / `EXPIRED` / `CANCELLED`. The status is sent on
+change, every 2 s while a zone is near price or live, every 15 s otherwise, and **on every connect even
+with no zones**: the bridge treats its arrival as "this EA supports Zones".
+
+**Safety.** The kill-switch pauses a zone that never filled and ends one that did; pause, remove, expiry
+and a restart only ever cancel, and nothing is re-placed after a restart (a zone whose orders are gone
+becomes `CANCELLED`). `MODIFY_PENDING_ORDER` refuses price/expiry edits on zone limits. State is saved to
+`MTX_TradeZones_<login>_<magicBase>.json`.
+
+**Magics.** `InpMagicBase + 1600000 + slot*10 + leg` (`MagicBands.mqh`), carved off the top of the Profit
+Cycle band (whose magics are `InpProfitCycleMagicOffset + slot`, slot < 50). `TradeZoneBandsValid` turns
+Zones off if the magic-offset inputs leave no room. Legs resolve to `orderId = zoneId`, label `Zone-T1`
+to `Zone-T5`.
+
 ## Max Lot Ladder
 
 `MaxLotLadder.mqh`, driven by the app's Execution tab "Max Lot" mode. The trader picks the pair,
@@ -2045,7 +2089,7 @@ control in a backtest, and a `MessageBox` would block on a modal no one is prese
   `[1100000, 1200000)` Night Scalp (`MTX_NIGHT_SCALP_MAGIC_OFFSET`) ·
   `[1200000, 1300000)` Swing (`MTX_SWING_MAGIC_OFFSET`) ·
   `[1300000, InpProfitCycleMagicOffset)` reserved (retired Envelopes and Trend) ·
-  `[InpProfitCycleMagicOffset, InpRescueMagicOffset)` Profit Cycle scalp legs ·
+  `[InpProfitCycleMagicOffset, 1600000)` Profit Cycle scalp legs · `[1600000, InpRescueMagicOffset)` Zones (`TradeZones.mqh`) ·
   `[InpRescueMagicOffset, InpKillSwitchHedgeMagicOffset)` Rescue Hedge legs ·
   `InpKillSwitchHedgeMagicOffset` exactly (one magic, and `IsOurMagic`'s upper bound) the equity
   kill-switch's emergency freeze hedges (`MagicForKillSwitchHedge`, `CheckEquityKillSwitch`).
