@@ -84,6 +84,21 @@ oversight: during a strong trend the correct action for a mean-reversion book is
 
 ---
 
+## Zones (a discretionary tool, not an edge)
+
+A Zone is a Buy or Sell price band the trader marks by hand; the EA rests an equal-risk ladder of limit
+orders inside it, all sharing one stop loss and one take profit. It automates *placement*, not the
+decision that the level matters. Nothing in this repo shows that a level the trader drew has any edge, so
+treat each zone as a trade idea with a defined loss, not as a source of income.
+
+- **Risk is per ladder**: `totalRiskPercent` is the share of balance lost if every limit fills and the
+  stop is hit. Size it for a losing *streak*, not one trade.
+- **Reentries** re-place the same ladder after a take-profit exit only; a stop loss ends the zone. Only one
+  ladder is live at a time, so reentries add *attempts*, never exposure. They do not make a level more
+  likely to hold, and a run of take profits followed by one stop loss can give back more than it made.
+- **Limits fill into weakness.** A Buy zone buys as price falls, so a zone that fails fills every leg
+  on the way to the stop: the full ladder is the loss you sized for.
+
 ## The risk controls already in place
 
 These apply to every strategy. They are the part that determines whether a

@@ -348,6 +348,26 @@ and "or after $X", whichever is met first. `0` turns a trigger off.
 - Never loosens a stop: a leg already carrying a tighter stop (from the trailing
   stop, say) keeps it.
 
+## Zones (app 2.74+, bridge 1.42+, EA 4.46+)
+
+Settings turns it on (**Zones**, off by default); it then appears as a mode on the Execution tab. A zone is a Buy or Sell
+price band: the EA places a ladder of **limit orders** inside it at once, every leg sharing one stop loss and one take
+profit. Files: `features/zones/` (`state/trade_zones_provider.dart`, `screens/trade_zones_panel.dart`,
+`widgets/trade_zone_card.dart`, `widgets/trade_zone_sheet.dart`, `widgets/trade_zone_strip.dart`), models in
+`core/models/deploy_trade_zone.dart` and `trade_zones_status.dart`, the form maths in `core/utils/trade_zone_calculator.dart`.
+
+The form follows one order: **zone range** with quick-fill chips (0.5/1/2% from the live price, below it for a Buy and
+above it for a Sell), **SL**, **TP** (one editable price; *Scalp Small / Mid / Big* fill it with 1R / 2R / 3R from the
+near edge to the stop), **Risk**, **Reentries** (re-place the limits after each take profit; a stop loss ends the zone),
+and an optional **Alert**. Legs, the approach distance, expiry and start-paused sit under Advanced. The ladder preview
+uses the same maths as the EA, which re-sizes against its own quote and refuses a ladder it cannot place whole.
+
+- The Zones panel says so, and offers nothing to place, until the EA has sent a `TRADE_ZONES_STATUS` (an EA older than
+  4.46 never does, and the bridge refuses new zones for it).
+- Zone commands have no `broadcast` parameter: a zone belongs to one terminal. Only **pause** may wait in the offline
+  queue; deploy, resume and remove never do.
+- The Dashboard gets one quiet line while a zone is close to price or filled, and nothing otherwise.
+
 ## Trading plan
 
 Settings → **Trading plan** (`features/plan/`). The trader's own limits for the selected account:

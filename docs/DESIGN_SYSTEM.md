@@ -156,6 +156,7 @@ table is the mapping between them:
 |---|---|
 | `DEPLOY_STRATEGY_X`, `StrategyXGrid.mqh`, `STRATEGY_X_GRID` | **Grid** |
 | `DEPLOY_STRATEGY_Z_VWAP`, `StrategyZ_VWAP.mqh` | **VWAP Fade** |
+| `DEPLOY_TRADE_ZONE`, `TradeZones.mqh`, `TRADE_ZONES_STATUS` | **Zones** (a Buy or Sell price band holding a ladder of limit orders). Not the Grid's **Zone guard** (`RESET_ZONE`, `GRID_ZONE_STATUS`), which is a different feature that shares the word |
 
 `VWAP Fade` was labelled "Scalping" until it collided with the **Scalp Grid
 preset** button inside the Grid form — two unrelated features sharing one word,

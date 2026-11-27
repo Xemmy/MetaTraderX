@@ -27,6 +27,7 @@ Long-form doc: `mt5_ea/README.md`, about 2100 lines. Grep it for a command name 
 | `Common.mqh` | Shared helpers: `ClampD`, `ClampI`, `DayStart`, `TruncateComment`, `ReadWholeFile`, `WriteStateFile`, `PruneClosedTicketVars`, `MoneyPerPriceUnitLoss` |
 | `VirtualSlTp.mqh` | Keeps SL/TP inside the EA instead of on the broker server (optional) |
 | `StrategyXGrid.mqh` | Strategy X price-range grid: TP1/2/3 buckets, Runner Isolation, Zone Exhaustion, Scalp Grid cycles, dormant grids, MODIFY_GRID, persistence |
+| `TradeZones.mqh` | Zones: DEPLOY/PAUSE/RESUME/REMOVE_TRADE_ZONE, limit-order ladders with reentries, `TRADE_ZONES_STATUS` |
 | `StrategyZ_VWAP.mqh` | Strategy Z daily-VWAP fade standing watcher |
 | `StrategyN_NightScalp.mqh` | Strategy N late-US/Asian mean-reversion scalp (persisted) |
 | `StrategyS_Swing.mqh` | Strategy S D1-trend/H4-pullback swing (persisted) |
@@ -83,7 +84,8 @@ Everything is relative to `InpMagicBase` (default 900000). The canonical table i
 | `[1100000, 1200000)` | Night Scalp |
 | `[1200000, 1300000)` | Swing |
 | `[1300000, 1500000)` | reserved (retired Envelopes/Trend) |
-| `[1500000, 1700000)` | Profit Cycle scalps |
+| `[1500000, 1600000)` | Profit Cycle scalps (slot < 50) |
+| `[1600000, 1700000)` | Zones (`TradeZones.mqh`): `base + 1600000 + slot*10 + leg` |
 | `[1700000, 1800000)` | Rescue Hedge legs |
 | `[1800000, 1900000)` | Max Lot Ladders |
 | `1900000` exactly | Kill-switch hedge; this is also `IsOurMagic`'s upper bound |
