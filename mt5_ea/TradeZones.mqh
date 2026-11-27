@@ -122,6 +122,8 @@ bool      g_tzEnabled = true;
 bool      g_tzDirty = false;
 uint      g_tzLastEvalMs = 0;
 uint      g_tzLastStatusMs = 0;
+bool      g_tzReconciled = true; // false between a restore and its first reconcile (see TradeZonesReconcile)
+uint      g_tzLoadedMs = 0;
 
 //+------------------------------------------------------------------+
 //| Magic band                                                        |
@@ -135,7 +137,9 @@ long MagicForTradeZone(int slot, int leg)
 bool IsTradeZoneMagic(long magic)
 {
    long rel = magic - InpMagicBase;
-   return IsOurMagic(magic) && rel >= MTX_TRADE_ZONE_MAGIC_OFFSET && rel < InpRescueMagicOffset;
+   // Only while Zones are enabled: with the offsets overlapping (see
+   // TradeZoneBandsValid) the band still belongs to Profit Cycle / Rescue.
+   return g_tzEnabled && IsOurMagic(magic) && rel >= MTX_TRADE_ZONE_MAGIC_OFFSET && rel < InpRescueMagicOffset;
 }
 
 int ParseTradeZoneSlot(long magic)
@@ -399,6 +403,11 @@ bool PlaceTradeZoneLadder(int zi, string &why)
    double sl = NormalizePrice(symbol, g_tradeZones[zi].sl);
    double tp = NormalizePrice(symbol, g_tradeZones[zi].tp);
 
+   if(g_tradeZones[zi].expiresAtMs > 0 && EpochMillis() >= g_tradeZones[zi].expiresAtMs)
+   {
+      why = "the zone has expired";
+      return false;
+   }
    if(g_emergencyHalt)
    {
       why = "safety lockout is active";
@@ -527,7 +536,8 @@ bool PlaceTradeZoneLadder(int zi, string &why)
    }
 
    // From here the ladder is committed: persist first, so a crash mid-send
-   // leaves a record that restore turns into a cancel, never a re-send.
+   // leaves a record. Restore never re-sends; any order that did reach the
+   // broker keeps resting with its stop loss and is reconciled on the next start.
    g_tradeZones[zi].hadFill = false;
    g_tradeZones[zi].nonTpExit = false;
    g_tradeZones[zi].legsFilled = 0;
@@ -696,11 +706,16 @@ void HandleDeployTradeZone(const string &payloadJson)
    int existing = FindTradeZoneById(zoneId);
    if(existing >= 0)
    {
+      // Only a FINISHED zone may be replaced. Orders sent with OrderSendAsync
+      // are not visible in OrdersTotal() until the server acknowledges them,
+      // so "nothing live" cannot be trusted for a zone that is still working:
+      // a repeated DEPLOY (a retry, a double delivery, a resend after a
+      // reconnect) would otherwise reuse the slot and place a second ladder.
       TradeZoneStats st;
       TradeZoneStatsFor(g_tradeZones[existing].slot, st);
-      if(st.filled > 0 || st.pending > 0)
+      if(!g_tradeZones[existing].terminal || st.filled > 0 || st.pending > 0)
       {
-         RejectTradeZone(zoneId, "this zone still has live orders; remove it first", payloadJson);
+         RejectTradeZone(zoneId, "this zone already exists; remove it first", payloadJson);
          return;
       }
       TradeZoneDelete(existing);
@@ -827,6 +842,17 @@ void HandleResumeTradeZone(const string &payloadJson)
    }
    TradeZoneStats st;
    TradeZoneStatsFor(g_tradeZones[zi].slot, st);
+   // A zone whose positions closed while it was paused must not reload after a
+   // stop-out or a manual close: only a take-profit exit may continue.
+   if(g_tradeZones[zi].hadFill && st.filled == 0
+      && (g_tradeZones[zi].nonTpExit || !TradeZoneClosedOnlyAtTp(g_tradeZones[zi].slot, g_tradeZones[zi].placedAt)))
+   {
+      TradeZoneFinish(zi, "DONE", "closed before take profit");
+      SendRejectedUpdate(zoneId, "the zone closed before its take profit, so it cannot be resumed");
+      PersistTradeZones();
+      SendTradeZonesStatus();
+      return;
+   }
    g_tradeZones[zi].paused = false;
    if(st.filled > 0)
    {
@@ -1030,6 +1056,15 @@ void TradeZonesUpdate()
    if(now - g_tzLastEvalMs < TZ_EVAL_MS)
       return;
    g_tzLastEvalMs = now;
+   // Nothing is evaluated until the loaded zones have been reconciled with a
+   // synced terminal (or 60 s have passed, so a zone is never stuck unmanaged).
+   if(!g_tzReconciled)
+   {
+      if((TerminalInfoInteger(TERMINAL_CONNECTED) && now - g_tzLoadedMs >= 3000) || now - g_tzLoadedMs >= 60000)
+         TradeZonesReconcile();
+      else
+         return;
+   }
    if(ArraySize(g_tradeZones) == 0)
    {
       if(now - g_tzLastStatusMs >= TZ_STATUS_SLOW_MS)
@@ -1116,11 +1151,15 @@ void TradeZonesUpdate()
          bool tpOnly = !g_tradeZones[zi].nonTpExit && TradeZoneClosedOnlyAtTp(g_tradeZones[zi].slot, g_tradeZones[zi].placedAt);
          if(tpOnly && !expired && !g_emergencyHalt && g_tradeZones[zi].reentriesUsed < g_tradeZones[zi].reentries)
          {
-            g_tradeZones[zi].reentriesUsed++;
             string why = "";
             if(PlaceTradeZoneLadder(zi, why))
+            {
+               // Counted only once the ladder is actually out: the bridge adds
+               // each increase to the trader's entries-per-day.
+               g_tradeZones[zi].reentriesUsed++;
                LogInfo(StringFormat("BridgeEA: Zone %s reentry %d of %d placed", g_tradeZones[zi].zoneId,
                                     g_tradeZones[zi].reentriesUsed, g_tradeZones[zi].reentries));
+            }
             else
                TradeZoneFinish(zi, "DONE", "reentry not placed: " + why);
          }
@@ -1307,12 +1346,29 @@ void RestoreTradeZones()
       g_tradeZones[zi].lastFilled    = 0;
       g_tradeZones[zi].lastPending   = 0;
       g_tradeZones[zi].lastStateSent = "";
+   }
+   LogInfo(StringFormat("BridgeEA: loaded %d trade zone(s); reconciling with the terminal once it has synced", ArraySize(g_tradeZones)));
+   // The reconcile below reads live positions and orders. Straight after
+   // OnInit the terminal may not have synced them yet, and "nothing live"
+   // would then end a working zone (and the paused/terminal sweeps would cancel
+   // its limits). TradeZonesUpdate runs it once the terminal is connected.
+   g_tzReconciled = false;
+   g_tzLoadedMs = GetTickCount();
+}
 
-      // Reconcile with what is live. Never re-place anything.
-      TradeZoneStats st;
-      TradeZoneStatsFor(slot, st);
+// Reconciles each loaded zone against the live positions and orders on its
+// magics. NOTHING is ever re-placed here: a zone whose orders are gone is
+// cancelled or finished, never re-sent, so a restart can only reduce what the
+// trader has working.
+void TradeZonesReconcile()
+{
+   g_tzReconciled = true;
+   for(int zi = 0; zi < ArraySize(g_tradeZones); zi++)
+   {
       if(g_tradeZones[zi].terminal || g_tradeZones[zi].removing)
          continue;
+      TradeZoneStats st;
+      TradeZoneStatsFor(g_tradeZones[zi].slot, st);
       if(st.filled > 0)
       {
          g_tradeZones[zi].hadFill = true;
@@ -1338,8 +1394,9 @@ void RestoreTradeZones()
       if(st.filled > 0 || st.pending > 0)
          LogError(StringFormat("BridgeEA: zone slot %d has %d open and %d pending order(s) but no saved zone; leaving them unmanaged", slot, st.filled, st.pending));
    }
-   LogInfo(StringFormat("BridgeEA: restored %d trade zone(s)", ArraySize(g_tradeZones)));
+   LogInfo(StringFormat("BridgeEA: reconciled %d trade zone(s)", ArraySize(g_tradeZones)));
    PersistTradeZones();
+   g_tzDirty = true;
 }
 
 #endif // TRADE_ZONES_MQH

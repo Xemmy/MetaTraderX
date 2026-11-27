@@ -1956,7 +1956,9 @@ export class WsRelayServer {
           ? { riskPercent: this.planOrderRiskPercent(guardAccountId, payload as ExecuteOrderPayload) }
           : type === "DEPLOY_TRADE_ZONE"
             ? { riskPercent: (payload as DeployTradeZonePayload).totalRiskPercent }
-            : undefined
+            : type === "RESUME_TRADE_ZONE"
+              ? { riskPercent: this.cachedZoneRiskPercent(guardAccountId, (payload as { zoneId?: string }).zoneId) }
+              : undefined
       );
       if (refusal) {
         logger.warn("Rejected message: trading plan refused a new entry", {
@@ -2850,6 +2852,17 @@ export class WsRelayServer {
       tickSize: meta?.tickSize,
       balance: this.lastBalanceByAccount.get(accountId),
     });
+  }
+
+  /**
+   * The risk % of a zone the EA has reported, for the trader's per-order risk
+   * rule on RESUME (re-placing a ladder is a new entry). Null when the zone is
+   * not in the cache: the plan then skips that one rule, like every guard on
+   * unknown data.
+   */
+  private cachedZoneRiskPercent(accountId: string, zoneId: string | undefined): number | null {
+    const zone = this.lastTradeZonesStatusByAccount.get(accountId)?.zones.find((z) => z.zoneId === zoneId);
+    return typeof zone?.totalRiskPercent === "number" ? zone.totalRiskPercent : null;
   }
 
   /**

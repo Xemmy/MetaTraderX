@@ -188,6 +188,16 @@ describe("zone routing", () => {
       expect(ctx.delivered).toEqual([]);
     });
 
+    it("applies the plan's per-order risk rule to RESUME, using the zone's reported risk", () => {
+      const ctx = makeServer({ store });
+      ctx.server.broadcast("ACCOUNT_INFO" as never, { broker: "Demo", accountId: A, balance: 10_000, equity: 10_000, currency: "USD", leverage: 100, server: "Demo-1" }, A);
+      eaStatus(ctx, statusEntry({ state: "PAUSED", totalRiskPercent: 1 }));
+      ctx.send("SET_TRADING_PLAN", { rules: { maxRiskPerOrderPercent: 0.5 }, dayOffsetMinutes: 0, commitment: false }, A);
+      ctx.send("RESUME_TRADE_ZONE", { zoneId: "tz-1" }, A);
+      expect(ctx.replies().at(-1)?.code).toMatch(/^PLAN_/);
+      expect(ctx.delivered).toEqual([]);
+    });
+
     it("counts a delivered deploy as one entry for the plan, and never counts RESUME", () => {
       const ctx = makeServer({ store });
       ctx.server.broadcast("ACCOUNT_INFO" as never, { broker: "Demo", accountId: A, balance: 10_000, equity: 10_000, currency: "USD", leverage: 100, server: "Demo-1" }, A);
