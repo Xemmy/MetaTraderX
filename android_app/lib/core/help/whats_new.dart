@@ -9,6 +9,10 @@ class WhatsNewEntry {
 /// Newest first. Only what a trader can see or use: no internal refactors.
 /// Wording follows the rest of the Help text: nothing promises profit.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry(version: '2.74', items: [
+    'Zones (turn on under Settings, then Execution): mark a Buy or Sell price band and place a ladder of limit orders inside it, with one stop loss, one take profit (Scalp Small, Mid or Big, which you can edit) and a risk percent. Optional reentries re-place the limits after each take profit; a stop loss ends the zone. Needs bridge 1.42 and EA 4.46 or later.',
+    'An optional alert tells you when price gets close to a zone and when a limit fills. The Dashboard shows one quiet line while a zone is close or filled.',
+  ]),
   WhatsNewEntry(version: '2.71', items: [
     'Trading plan under Settings: set your own daily and weekly loss limit, entries per day, a pause after losses, trading hours and risk per order. The bridge refuses new entries past a limit. Needs bridge 1.39 or later.',
     'The order ticket and Dashboard show the room your plan leaves today, and say when it is locked and until when.',

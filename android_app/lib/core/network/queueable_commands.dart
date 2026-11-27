@@ -27,6 +27,9 @@ const Set<String> kQueueableCommandTypes = {
   'SET_EA_CONFIG',
   'SET_TIME_EXIT_RULE',
   'STOP_STRATEGY_DEPLOY',
+  // A late pause only ever cancels resting limits. REMOVE is left out: with
+  // closePositions it would be a delayed close, which is a surprise close.
+  'PAUSE_TRADE_ZONE',
   'STOP_PROFIT_CYCLE',
   'DISABLE_AUTO_STRATEGY',
   'CANCEL_PENDINGS',

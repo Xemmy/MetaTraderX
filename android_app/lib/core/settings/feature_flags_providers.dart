@@ -32,6 +32,7 @@ class FeatureFlagsNotifier extends StateNotifier<FeatureFlags> {
   void setShowNightScalpMode(bool value) => _update(state.copyWith(showNightScalpMode: value));
   void setShowSwingMode(bool value) => _update(state.copyWith(showSwingMode: value));
   void setShowMaxLotMode(bool value) => _update(state.copyWith(showMaxLotMode: value));
+  void setShowTradeZonesMode(bool value) => _update(state.copyWith(showTradeZonesMode: value));
   void setShowDetailedTranchePreview(bool value) => _update(state.copyWith(showDetailedTranchePreview: value));
   void setShowEmergencyNukeButtons(bool value) => _update(state.copyWith(showEmergencyNukeButtons: value));
   void setShowNetworkLatency(bool value) => _update(state.copyWith(showNetworkLatency: value));

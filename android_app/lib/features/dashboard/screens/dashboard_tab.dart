@@ -49,6 +49,7 @@ import '../widgets/managed_terminals_section.dart';
 import '../widgets/market_sessions_card.dart';
 import '../../../core/utils/price_format.dart';
 import '../../plan/widgets/plan_status_strip.dart';
+import '../../zones/widgets/trade_zone_strip.dart';
 
 /// Dashboard tab: the answer to "is my account okay right now?", read top to
 /// bottom -- how much money is there and which way it is moving, how much of
@@ -240,6 +241,9 @@ class _AccountsBlock extends StatelessWidget {
         AccountList(size: size),
         // The selected account's trading plan: room left today, or the lock.
         const PlanStatusStrip(margin: EdgeInsets.only(top: AppSpacing.sm)),
+        // A zone that is close to price or filled, as one quiet line. Renders
+        // nothing otherwise, and changes no control on this screen.
+        const TradeZoneStrip(margin: EdgeInsets.only(top: AppSpacing.xs)),
         AppSpacing.gapMd,
         const ManagedTerminalsSection(),
       ],

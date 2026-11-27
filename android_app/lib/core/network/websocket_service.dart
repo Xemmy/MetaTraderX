@@ -245,6 +245,26 @@ class WebSocketService implements CommandTransport {
     return _sendSigned('STOP_STRATEGY_DEPLOY', payloadJson, accountId: accountId);
   }
 
+  /// Zones (DEPLOY/PAUSE/RESUME/REMOVE_TRADE_ZONE). A zone belongs to one
+  /// terminal and the bridge refuses the Trade Copier broadcast for all of
+  /// them, so none of these has a `broadcast` parameter: the mistake is
+  /// unrepresentable here rather than merely unlikely.
+  bool sendDeployTradeZone(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('DEPLOY_TRADE_ZONE', payloadJson, accountId: accountId);
+  }
+
+  bool sendPauseTradeZone(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('PAUSE_TRADE_ZONE', payloadJson, accountId: accountId);
+  }
+
+  bool sendResumeTradeZone(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('RESUME_TRADE_ZONE', payloadJson, accountId: accountId);
+  }
+
+  bool sendRemoveTradeZone(Map<String, Object?> payloadJson, {String? accountId}) {
+    return _sendSigned('REMOVE_TRADE_ZONE', payloadJson, accountId: accountId);
+  }
+
   /// Signs and sends a CANCEL_PENDINGS envelope (no fields).
   bool sendCancelPendings({String? accountId}) =>
       _sendSigned('CANCEL_PENDINGS', const <String, Object?>{}, accountId: accountId);

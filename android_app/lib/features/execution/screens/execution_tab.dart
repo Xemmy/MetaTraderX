@@ -8,6 +8,7 @@ import '../../dashboard/widgets/strategy_x_grid_form.dart';
 import '../../dashboard/widgets/strategy_n_night_scalp_form.dart';
 import '../../dashboard/widgets/strategy_s_swing_form.dart';
 import '../../dashboard/widgets/strategy_z_vwap_form.dart';
+import '../../zones/screens/trade_zones_panel.dart';
 import 'command_bar_screen.dart';
 
 /// How the trader is opening this position. The **first** decision on the
@@ -34,12 +35,18 @@ enum DeployMode {
   vwapFade('VWAP Fade'),
   nightScalp('Night Scalp'),
   swing('Swing'),
-  maxLot('Max Lot');
+  maxLot('Max Lot'),
+  zones('Zones');
 
   const DeployMode(this.label);
 
   final String label;
 }
+
+/// A request to open the Execution tab in a particular mode, set by something
+/// elsewhere that cannot reach this tab's private state (the Dashboard's zone
+/// strip). The tab applies it and clears it. Null = nothing requested.
+final requestedDeployModeProvider = StateProvider<DeployMode?>((ref) => null);
 
 /// Execution tab: one linear decision, top to bottom -- **strategy, then
 /// direction, then quick-fill, then the essentials**, with everything
@@ -115,7 +122,19 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with AutomaticKeepA
     // The first request has to wait for the frame: the WebSocket connection
     // (and the account the request is routed to) is resolved through
     // providers that aren't safe to read during initState.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncRecommendationRequest());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncRecommendationRequest();
+      _applyRequestedMode(ref.read(requestedDeployModeProvider));
+    });
+  }
+
+  /// Applies a mode asked for from elsewhere, then clears the request so it
+  /// fires once. Covers a request made before this tab was ever built; the
+  /// `ref.listen` in [build] covers one made while it is.
+  void _applyRequestedMode(DeployMode? requested) {
+    if (!mounted || requested == null) return;
+    ref.read(requestedDeployModeProvider.notifier).state = null;
+    _selectMode(requested);
   }
 
   /// The market being analyzed: the EA's own attached chart symbol, which is
@@ -137,11 +156,13 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with AutomaticKeepA
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    ref.listen<DeployMode?>(requestedDeployModeProvider, (previous, next) => _applyRequestedMode(next));
     final showStrategyX = ref.watch(featureFlagsProvider.select((f) => f.showStrategyXMode));
     final showStrategyZVwap = ref.watch(featureFlagsProvider.select((f) => f.showStrategyZVwapMode));
     final showNightScalp = ref.watch(featureFlagsProvider.select((f) => f.showNightScalpMode));
     final showSwing = ref.watch(featureFlagsProvider.select((f) => f.showSwingMode));
     final showMaxLot = ref.watch(featureFlagsProvider.select((f) => f.showMaxLotMode));
+    final showZones = ref.watch(featureFlagsProvider.select((f) => f.showTradeZonesMode));
 
     // Covers both "the EA's symbol just arrived/changed" and "the
     // connection came back after a drop" -- either way the request is
@@ -155,6 +176,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with AutomaticKeepA
       if (showNightScalp) DeployMode.nightScalp,
       if (showSwing) DeployMode.swing,
       if (showMaxLot) DeployMode.maxLot,
+      if (showZones) DeployMode.zones,
     ];
 
     // A flag turned off while its mode was selected would otherwise strand
@@ -194,6 +216,7 @@ class _ExecutionTabState extends ConsumerState<ExecutionTab> with AutomaticKeepA
             DeployMode.nightScalp => const StrategyNNightScalpForm(),
             DeployMode.swing => const StrategySSwingForm(),
             DeployMode.maxLot => const MaxLotLadderForm(),
+            DeployMode.zones => const TradeZonesPanel(),
           },
         ),
       ],

@@ -11,6 +11,7 @@ class FeatureFlags {
     this.showNightScalpMode = false,
     this.showSwingMode = false,
     this.showMaxLotMode = true,
+    this.showTradeZonesMode = false,
     this.showDetailedTranchePreview = true,
     this.showEmergencyNukeButtons = true,
     this.showNetworkLatency = true,
@@ -57,6 +58,11 @@ class FeatureFlags {
   /// Defaults ON: unlike Night Scalp and Swing it never trades on its own --
   /// every ladder is one explicit, confirmed trader action.
   final bool showMaxLotMode;
+
+  /// Execution tab: the Zones mode (the wire's DEPLOY_TRADE_ZONE). Defaults
+  /// OFF: with reentries a zone re-places its own orders after a take profit,
+  /// so it is opt-in until the trader has chosen to use it.
+  final bool showTradeZonesMode;
 
   /// Execution tab: the per-tranche (A/B/C) lot breakdown inside the Order
   /// Summary / Grid Summary cards.
@@ -148,6 +154,7 @@ class FeatureFlags {
     bool? showNightScalpMode,
     bool? showSwingMode,
     bool? showMaxLotMode,
+    bool? showTradeZonesMode,
     bool? showDetailedTranchePreview,
     bool? showEmergencyNukeButtons,
     bool? showNetworkLatency,
@@ -169,6 +176,7 @@ class FeatureFlags {
       showNightScalpMode: showNightScalpMode ?? this.showNightScalpMode,
       showSwingMode: showSwingMode ?? this.showSwingMode,
       showMaxLotMode: showMaxLotMode ?? this.showMaxLotMode,
+      showTradeZonesMode: showTradeZonesMode ?? this.showTradeZonesMode,
       showDetailedTranchePreview: showDetailedTranchePreview ?? this.showDetailedTranchePreview,
       showEmergencyNukeButtons: showEmergencyNukeButtons ?? this.showEmergencyNukeButtons,
       showNetworkLatency: showNetworkLatency ?? this.showNetworkLatency,

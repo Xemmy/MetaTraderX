@@ -363,7 +363,8 @@ void main() {
       // and to 17 for showMaxLotMode (Execution tab Max Lot ladder), and to 18 for
       // useExperimentalDesign (test-only Dashboard layout).
       // And to 19 for assistantSettingsChanges (assistant proposes settings changes).
-      expect(kFeatureFlagCatalog, hasLength(19));
+      // And to 20 for showTradeZonesMode (Execution tab Zones).
+      expect(kFeatureFlagCatalog, hasLength(20));
     });
 
     test('every descriptor is bound to a distinct flag', () {

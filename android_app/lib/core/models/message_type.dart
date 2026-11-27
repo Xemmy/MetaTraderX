@@ -163,6 +163,13 @@ enum MessageType {
   /// deploy/stop (and cached by the bridge, replayed on connect).
   strategyDeploysStatus('STRATEGY_DEPLOYS_STATUS'),
 
+  /// Zones: every Buy/Sell zone the EA holds (mt5_ea/TradeZones.mqh's
+  /// SendTradeZonesStatus). Current state, cached and replayed by the bridge.
+  /// It is also how the app learns the EA supports Zones at all: an EA that
+  /// predates them never sends one, and the bridge then refuses new zones
+  /// with EA_CAPABILITY_MISSING.
+  tradeZonesStatus('TRADE_ZONES_STATUS'),
+
   /// Dynamic Symbol Synchronization: the connected terminal's Market Watch,
   /// pushed unprompted by the EA on every connect (and replayed by the
   /// bridge to each newly connecting client, like ACCOUNT_INFO).

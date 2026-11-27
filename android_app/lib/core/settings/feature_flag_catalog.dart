@@ -137,6 +137,14 @@ const kFeatureFlagCatalog = <FeatureFlagDescriptor>[
     write: _writeMaxLotMode,
   ),
   FeatureFlagDescriptor(
+    id: 'show_trade_zones_mode',
+    title: 'Zones',
+    subtitle: 'Show Zones on the Execution tab: mark a Buy or Sell price band and place a ladder of limit orders inside it, with a stop loss, a take profit and optional scalping reentries.',
+    section: SettingsSection.execution,
+    read: _readTradeZonesMode,
+    write: _writeTradeZonesMode,
+  ),
+  FeatureFlagDescriptor(
     id: 'show_detailed_tranche_preview',
     title: 'Detailed Tranche Preview',
     subtitle: 'Show the per-tranche (A/B/C) lot breakdown in order summaries.',
@@ -364,6 +372,9 @@ bool _readSwingMode(FeatureFlags f) => f.showSwingMode;
 void _writeSwingMode(FeatureFlagsNotifier n, bool v) => n.setShowSwingMode(v);
 bool _readMaxLotMode(FeatureFlags f) => f.showMaxLotMode;
 void _writeMaxLotMode(FeatureFlagsNotifier n, bool v) => n.setShowMaxLotMode(v);
+
+bool _readTradeZonesMode(FeatureFlags f) => f.showTradeZonesMode;
+void _writeTradeZonesMode(FeatureFlagsNotifier n, bool v) => n.setShowTradeZonesMode(v);
 
 bool _readDetailedTranchePreview(FeatureFlags f) => f.showDetailedTranchePreview;
 void _writeDetailedTranchePreview(FeatureFlagsNotifier n, bool v) => n.setShowDetailedTranchePreview(v);
