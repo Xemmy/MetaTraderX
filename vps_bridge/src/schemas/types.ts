@@ -16,6 +16,10 @@ export const MESSAGE_TYPES = [
   "DEPLOY_STRATEGY_S_SWING",
   "DEPLOY_MAX_LOT_LADDER",
   "STOP_STRATEGY_DEPLOY",
+  "DEPLOY_TRADE_ZONE",
+  "PAUSE_TRADE_ZONE",
+  "RESUME_TRADE_ZONE",
+  "REMOVE_TRADE_ZONE",
   "CANCEL_PENDINGS",
   "CANCEL_PENDING_ORDER",
   "MODIFY_PENDING_ORDER",
@@ -1544,6 +1548,98 @@ export interface StrategyDeployStatusEntry {
   tradesToday: number;
   /** Short human-readable reason for the latest BLOCKED/skip. Optional: absent while nothing has blocked. */
   lastReason?: string;
+}
+
+/**
+ * A Zone: a Buy or Sell price band on one symbol. The EA places an
+ * equal-risk ladder of broker LIMIT orders inside it at once, every leg
+ * sharing `stopLoss` / `takeProfit` (see mt5_ea/TradeZones.mqh and
+ * deployTradeZone.schema.ts). Persisted on the EA across restarts.
+ */
+export interface DeployTradeZonePayload {
+  zoneId: string;
+  symbol: string;
+  direction: "BUY_ZONE" | "SELL_ZONE";
+  lowerPrice: number;
+  upperPrice: number;
+  /** Required: strictly beyond the far edge (below `lowerPrice` for a BUY_ZONE, above `upperPrice` for a SELL_ZONE). */
+  stopLoss: number;
+  /** Required: beyond the near edge on the profit side. */
+  takeProfit: number;
+  /** % of balance lost if one whole ladder hits the stop. */
+  totalRiskPercent: number;
+  /** Absent = EA default (3). */
+  tranches?: number;
+  /** Absent = 0. After a TP close the EA re-places the same ladder this many times; a stop-loss ends the zone. */
+  reentries?: number;
+  /** Absent = false. Notification only; never changes what is sent. */
+  alert?: boolean;
+  approachPips?: number;
+  /** Epoch ms. */
+  expiresAt?: number;
+  startPaused?: boolean;
+}
+
+export interface PauseTradeZonePayload {
+  zoneId: string;
+}
+
+export interface ResumeTradeZonePayload {
+  zoneId: string;
+}
+
+export interface RemoveTradeZonePayload {
+  zoneId: string;
+  /** Default false: removing a zone never closes a position the trader did not ask to close. */
+  closePositions?: boolean;
+}
+
+/**
+ * EA->bridge->app only (mt5_ea/TradeZones.mqh's SendTradeZonesStatus), not
+ * app-originated -- not part of MessageType/payloadValidators. Current
+ * state, not an event: the full list of zones, sent on change, on a fast
+ * cadence while any zone is near price or live, and ON EVERY CONNECT even
+ * when empty. The bridge caches the latest one per account and replays it to
+ * newly connecting clients, and treats its presence as the "this EA supports
+ * Zones" capability (an older EA never sends it, so zone commands fail closed
+ * with EA_CAPABILITY_MISSING). Deliberately carries no ticket.
+ */
+export interface TradeZonesStatusPayload {
+  zones: TradeZoneStatusEntry[];
+  timestamp: number;
+}
+
+export interface TradeZoneStatusEntry {
+  zoneId: string;
+  /** Broker spelling, like BASKET_STATUS. */
+  symbol: string;
+  direction: "BUY_ZONE" | "SELL_ZONE";
+  lowerPrice: number;
+  upperPrice: number;
+  /**
+   * PENDING: limits resting. APPROACHING: PENDING and price is within
+   * `approachPips` of the near edge (display and alert only). ACTIVE: at least one leg filled. PAUSED,
+   * REMOVING (removed, waiting to go flat), EXPIRED, CANCELLED (its limits
+   * were cancelled elsewhere), DONE. Unknown strings must be tolerated.
+   */
+  state: string;
+  /** Short human-readable reason for PAUSED / DONE / CANCELLED. Absent while there is nothing to say. */
+  lastReason?: string;
+  /** Pips from the market to the near edge; 0 when at or inside it. */
+  distancePips: number;
+  tranchesPlanned: number;
+  tranchesFilled: number;
+  openVolume: number;
+  /** Volume-weighted entry. Absent unless openVolume > 0. */
+  avgEntry?: number;
+  /** The live SL of the zone's legs when it has any, else the configured one. */
+  stopLoss: number;
+  takeProfit: number;
+  totalRiskPercent: number;
+  floatingPnl: number;
+  alert: boolean;
+  reentries: number;
+  reentriesUsed: number;
 }
 
 export interface CancelPendingsPayload {}

@@ -96,9 +96,17 @@ import { checkDrawdown } from "../risk/drawdownGuard";
 import { isOverridden } from "../risk/overridableGuards";
 import { checkMaxLotLadderMargin, isLadderDrawdownOverride } from "../risk/maxLotLadderGuard";
 import { ZVwapConsecutiveLossGuard } from "../risk/zVwapRiskGuard";
+import { checkTradeZoneCapability, checkTradeZoneGeometry, checkTradeZoneNotBroadcast } from "../risk/tradeZoneGuard";
+import { diffTradeZones, indexZones, narrowTradeZonesStatus } from "../alerts/tradeZoneAlerts";
 import { ProvisioningError, type TerminalProvisioner } from "../terminals/terminalProvisioner";
 import type { AlertRuleStore, FiredAlert } from "../alerts/alertRuleStore";
-import type { AlertFiredPayload, SyncAlertRulesPayload } from "../schemas/types";
+import type {
+  AlertFiredPayload,
+  DeployTradeZonePayload,
+  SyncAlertRulesPayload,
+  TradeZoneStatusEntry,
+  TradeZonesStatusPayload,
+} from "../schemas/types";
 
 const logger = createLogger("wss");
 
@@ -224,6 +232,7 @@ const PRE_TRADE_GUARDED_TYPES: ReadonlySet<string> = new Set([
   "DEPLOY_STRATEGY_S_SWING",
   "DEPLOY_MAX_LOT_LADDER",
   "MODIFY_GRID",
+  "DEPLOY_TRADE_ZONE",
 ]);
 
 /** Order-placing types whose `symbol` must exist on the target terminal (see checkSymbolAvailable). MODIFY_GRID is excluded: it addresses a running grid, not a new symbol. */
@@ -234,7 +243,21 @@ const SYMBOL_STRICT_TYPES: ReadonlySet<string> = new Set([
   "DEPLOY_STRATEGY_N_NIGHT_SCALP",
   "DEPLOY_STRATEGY_S_SWING",
   "DEPLOY_MAX_LOT_LADDER",
+  "DEPLOY_TRADE_ZONE",
 ]);
+
+/**
+ * Zone commands. A zone belongs to one terminal, so none may be broadcast
+ * (Trade Copier). Capability-gated ones open new exposure; PAUSE and REMOVE
+ * are protective and deliberately never gated or refused.
+ */
+const TRADE_ZONE_TYPES: ReadonlySet<string> = new Set([
+  "DEPLOY_TRADE_ZONE",
+  "PAUSE_TRADE_ZONE",
+  "RESUME_TRADE_ZONE",
+  "REMOVE_TRADE_ZONE",
+]);
+const TRADE_ZONE_EXPOSURE_TYPES: ReadonlySet<string> = new Set(["DEPLOY_TRADE_ZONE", "RESUME_TRADE_ZONE"]);
 
 /**
  * Command types the trader's own plan (plan/tradingPlanStore.ts) can refuse:
@@ -253,11 +276,14 @@ const PLAN_ENTRY_TYPES: ReadonlySet<string> = new Set([
   "REVERSE_ALL",
   "ACTIVATE_DORMANT_GRID",
   "ENABLE_AUTO_STRATEGY",
+  "RESUME_TRADE_ZONE",
 ].filter((type) => type !== "MODIFY_GRID"));
 
 /** The plan-refusable types that count against "maximum entries per day": the ones that place something themselves. */
 const PLAN_COUNTED_TYPES: ReadonlySet<string> = new Set(
-  [...PLAN_ENTRY_TYPES].filter((type) => type !== "ACTIVATE_DORMANT_GRID" && type !== "ENABLE_AUTO_STRATEGY")
+  [...PLAN_ENTRY_TYPES].filter(
+    (type) => type !== "ACTIVATE_DORMANT_GRID" && type !== "ENABLE_AUTO_STRATEGY" && type !== "RESUME_TRADE_ZONE"
+  )
 );
 
 /**
@@ -479,6 +505,18 @@ export class WsRelayServer {
    * controls must be correct immediately, not after the next status tick.
    */
   private readonly lastStrategyDeploysStatusByAccount = new Map<string, StrategyDeploysStatusPayload>();
+  /**
+   * Latest TRADE_ZONES_STATUS per account. Cached and replayed like the
+   * deploys status, and its presence doubles as the "this EA supports Zones"
+   * capability (an older EA never sends one).
+   */
+  private readonly lastTradeZonesStatusByAccount = new Map<string, TradeZonesStatusPayload>();
+  /**
+   * The previous zone states, for edge detection (alert on approach / fill,
+   * plan entry on reentry). Deliberately NOT cleared when a terminal
+   * disconnects, so a reconnect that re-sends every state is not news.
+   */
+  private readonly previousTradeZonesByAccount = new Map<string, Map<string, TradeZoneStatusEntry>>();
 
   /**
    * Latest EA_CONFIG per account_id (Settings tab's EA Tuning section),
@@ -815,6 +853,7 @@ export class WsRelayServer {
     this.lastBasketStatusByAccount.delete(accountId);
     this.lastAutoStrategyStatusByAccount.delete(accountId);
     this.lastStrategyDeploysStatusByAccount.delete(accountId);
+    this.lastTradeZonesStatusByAccount.delete(accountId);
     this.lastMarketRegimeByAccount.delete(accountId);
     this.lastMtfStructureByAccount.delete(accountId);
   }
@@ -841,6 +880,8 @@ export class WsRelayServer {
       this.lastEmergencyHaltByAccount,
       this.lastAutoStrategyStatusByAccount,
       this.lastStrategyDeploysStatusByAccount,
+      this.lastTradeZonesStatusByAccount,
+      this.previousTradeZonesByAccount,
       this.lastEaConfigByAccount,
       this.lastMarketRegimeByAccount,
       this.lastMtfStructureByAccount,
@@ -1100,6 +1141,16 @@ export class WsRelayServer {
       const status = payload as Partial<StrategyDeploysStatusPayload> | undefined;
       if (Array.isArray(status?.deploys) && typeof status.timestamp === "number") {
         this.lastStrategyDeploysStatusByAccount.set(accountId, status as StrategyDeploysStatusPayload);
+      }
+    } else if ((type as string) === "TRADE_ZONES_STATUS") {
+      // Zones: EA-originated only, same caveat as STRATEGY_DEPLOYS_STATUS.
+      // Cached (replayed to new clients, and the capability marker), then
+      // diffed against the previous frame for the optional alert and for the
+      // trading plan's entry count on each reentry.
+      const status = narrowTradeZonesStatus(payload);
+      if (status) {
+        this.lastTradeZonesStatusByAccount.set(accountId, status);
+        this.noteTradeZoneEdges(accountId, status);
       }
     } else if ((type as string) === "EA_CONFIG") {
       // EA Tuning: EA-originated only, same EA-broadcast-only caveat as
@@ -1415,6 +1466,9 @@ export class WsRelayServer {
     for (const [accountId, payload] of this.lastStrategyDeploysStatusByAccount) {
       replay("STRATEGY_DEPLOYS_STATUS", accountId, payload);
     }
+    for (const [accountId, payload] of this.lastTradeZonesStatusByAccount) {
+      replay("TRADE_ZONES_STATUS", accountId, payload);
+    }
     for (const [accountId, payload] of this.lastEaConfigByAccount) {
       replay("EA_CONFIG", accountId, payload);
     }
@@ -1716,6 +1770,16 @@ export class WsRelayServer {
       return;
     }
 
+    // A zone belongs to one terminal: acting on every account's prices at
+    // once is never what "place this zone" means.
+    if (TRADE_ZONE_TYPES.has(type)) {
+      const copier = checkTradeZoneNotBroadcast(broadcast === true);
+      if (!copier.allowed) {
+        this.sendError(socket, "BROADCAST_NOT_ALLOWED", copier.reason, correlationId, accountId);
+        return;
+      }
+    }
+
     // Pre-trade guards (drawdown, daily loss, grid risk, margin, regime,
     // slippage). A single-account command is checked once against its
     // resolved terminal. A Trade Copier broadcast is checked once PER
@@ -1859,6 +1923,26 @@ export class WsRelayServer {
     const symbolRejection = this.checkSymbolAvailable(type, payload, guardAccountId, correlationId);
     if (symbolRejection) return symbolRejection;
 
+    // Zones: capability first (fails closed), then the zone's own geometry.
+    // Only for commands that open exposure; PAUSE and REMOVE always pass.
+    if (TRADE_ZONE_EXPOSURE_TYPES.has(type) && guardAccountId && (this.connectedAccountsProvider?.() ?? []).includes(guardAccountId)) {
+      const capability = checkTradeZoneCapability(this.lastTradeZonesStatusByAccount.has(guardAccountId));
+      if (!capability.allowed) {
+        return { code: "EA_CAPABILITY_MISSING", reason: capability.reason, correlationId };
+      }
+    }
+    if (type === "DEPLOY_TRADE_ZONE") {
+      const zone = payload as DeployTradeZonePayload;
+      const geometry = checkTradeZoneGeometry(zone, {
+        tick: guardAccountId ? this.lastTickByAccount.get(guardAccountId) : undefined,
+        now: Date.now(),
+      });
+      if (!geometry.allowed) {
+        logger.warn("Rejected DEPLOY_TRADE_ZONE: invalid zone", { clientId, accountId: guardAccountId, reason: geometry.reason });
+        return { code: "TRADE_ZONE_INVALID", reason: geometry.reason, correlationId };
+      }
+    }
+
     // The trader's own plan (plan/tradingPlanStore.ts), ahead of the
     // bridge's limits: it is the cheapest check and the one the trader set
     // for themselves. It can only refuse. Not overridable -- there is no
@@ -1870,7 +1954,9 @@ export class WsRelayServer {
         Date.now(),
         type === "EXECUTE_ORDER"
           ? { riskPercent: this.planOrderRiskPercent(guardAccountId, payload as ExecuteOrderPayload) }
-          : undefined
+          : type === "DEPLOY_TRADE_ZONE"
+            ? { riskPercent: (payload as DeployTradeZonePayload).totalRiskPercent }
+            : undefined
       );
       if (refusal) {
         logger.warn("Rejected message: trading plan refused a new entry", {
@@ -1894,7 +1980,9 @@ export class WsRelayServer {
       type === "DEPLOY_STRATEGY_Z_VWAP" ||
       type === "DEPLOY_STRATEGY_N_NIGHT_SCALP" ||
       type === "DEPLOY_STRATEGY_S_SWING" ||
-      type === "DEPLOY_MAX_LOT_LADDER"
+      type === "DEPLOY_MAX_LOT_LADDER" ||
+      type === "DEPLOY_TRADE_ZONE" ||
+      type === "RESUME_TRADE_ZONE"
     ) {
       const drawdownCheck = checkDrawdown({
         floatingPnl: guardAccountId ? this.lastFloatingPnlByAccount.get(guardAccountId) : undefined,
@@ -2130,10 +2218,10 @@ export class WsRelayServer {
       if (guardAccountId) this.zVwapLossGuard.registerDeploy(zVwapPayload.deployId, guardAccountId);
     }
 
-    if (type === "DEPLOY_STRATEGY_N_NIGHT_SCALP" || type === "DEPLOY_STRATEGY_S_SWING") {
+    if (type === "DEPLOY_STRATEGY_N_NIGHT_SCALP" || type === "DEPLOY_STRATEGY_S_SWING" || type === "DEPLOY_TRADE_ZONE") {
       // Same account-risk ceiling as DEPLOY_STRATEGY_X/Z (checkGridRisk is
       // generic over totalRiskPercent/accountBalance).
-      const standingPayload = payload as DeployStrategyNNightScalpPayload | DeployStrategySSwingPayload;
+      const standingPayload = payload as DeployStrategyNNightScalpPayload | DeployStrategySSwingPayload | DeployTradeZonePayload;
       const riskCheck = checkGridRisk({ totalRiskPercent: standingPayload.totalRiskPercent, accountBalance });
       if (!riskCheck.allowed) {
         const rejection: GuardRejection = { code: "GRID_RISK_EXCEEDED", reason: riskCheck.reason, correlationId: correlationId };
@@ -2185,7 +2273,7 @@ export class WsRelayServer {
   private correlationIdFor(payload: unknown): string | undefined {
     const record = asRecord(payload);
     if (!record) return undefined;
-    const candidate = record.deployId ?? record.orderId;
+    const candidate = record.deployId ?? record.orderId ?? record.zoneId;
     return typeof candidate === "string" ? candidate : undefined;
   }
 
@@ -2762,6 +2850,30 @@ export class WsRelayServer {
       tickSize: meta?.tickSize,
       balance: this.lastBalanceByAccount.get(accountId),
     });
+  }
+
+  /**
+   * Edge handling for a fresh TRADE_ZONES_STATUS: the optional alert on
+   * approach / first fill, and a plan entry for every reentry (each re-placed
+   * ladder is a new entry the trader's "entries per day" rule must see, even
+   * though the EA placed it on its own).
+   */
+  private noteTradeZoneEdges(accountId: string, status: TradeZonesStatusPayload): void {
+    const previous = this.previousTradeZonesByAccount.get(accountId);
+    const edges = diffTradeZones(previous, status);
+    this.previousTradeZonesByAccount.set(accountId, indexZones(status));
+    for (let i = 0; i < edges.reentryPlacements; i += 1) this.tradingPlan?.noteEntry(accountId);
+    for (const { zone, state } of edges.alerts) {
+      void criticalEventNotifier.notify({
+        kind: "TRADE_ZONE",
+        accountId,
+        dedupeKey: `${accountId}:TRADE_ZONE:${zone.zoneId}:${state}`,
+        message:
+          state === "APPROACHING"
+            ? `Zone ${zone.direction === "BUY_ZONE" ? "Buy" : "Sell"} ${zone.symbol} ${zone.lowerPrice}-${zone.upperPrice} (${accountId}): price is ${zone.distancePips.toFixed(1)} pips away.`
+            : `Zone ${zone.direction === "BUY_ZONE" ? "Buy" : "Sell"} ${zone.symbol} ${zone.lowerPrice}-${zone.upperPrice} (${accountId}): a limit order filled.`,
+      });
+    }
   }
 
   /**

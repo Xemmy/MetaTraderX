@@ -219,6 +219,30 @@ What it is not:
 Set `EQUITY_HISTORY_ENABLED=false` to write nothing; the request then answers with an empty history
 and `recording: false`. Include `EQUITY_HISTORY_DIR` in the VPS backups.
 
+## Zones
+
+A Zone is a Buy or Sell price band on one symbol. The EA places an equal-risk ladder of broker
+**limit orders** inside it at once (`mt5_ea/TradeZones.mqh`), every leg sharing the trader's stop
+loss and take profit. Zones persist on the EA across restarts and are listed in the app's
+Execution tab as "Zones".
+
+| Type | Direction | Notes |
+|---|---|---|
+| `DEPLOY_TRADE_ZONE` | app -> EA | `zoneId` (`tz-` prefix), `symbol`, `direction` (`BUY_ZONE`/`SELL_ZONE`), `lowerPrice`, `upperPrice`, **`stopLoss`** and **`takeProfit`** (both required), `totalRiskPercent` (<= 20), optional `tranches` (1-5), `reentries` (0-5), `alert`, `approachPips`, `expiresAt`, `startPaused` |
+| `PAUSE_TRADE_ZONE` | app -> EA | cancels the unfilled limits; protective, never refused, queueable offline |
+| `RESUME_TRADE_ZONE` | app -> EA | re-places the ladder through the same pre-check; plan-refusable |
+| `REMOVE_TRADE_ZONE` | app -> EA | cancels limits; closes legs only with `closePositions: true` |
+| `TRADE_ZONES_STATUS` | EA -> app | current state; cached per account and replayed on connect |
+
+Bridge behaviour, in order: capability (DEPLOY/RESUME only), zone geometry, the trader's trading plan
+(`totalRiskPercent` feeds its per-order risk limit; a delivered deploy counts as one entry, and so
+does every reentry the EA places), then the drawdown, daily-loss and account-risk (`MAX_GRID_RISK_PERCENT`)
+guards. Refusal codes: `EA_CAPABILITY_MISSING` (fails closed: an older EA never sends
+`TRADE_ZONES_STATUS`, and would drop the command while the bridge ACKed it), `TRADE_ZONE_INVALID`,
+`BROADCAST_NOT_ALLOWED` (a zone belongs to one terminal, so the Trade Copier broadcast is refused for
+all four commands). None is overridable. A zone with `alert: true` pages Telegram/Discord when price
+comes within `approachPips` and when a limit fills (edge-triggered, never on a reconnect).
+
 ## Trading plan
 
 The trader's own rules for one account, set from the app with `SET_TRADING_PLAN` and kept on the

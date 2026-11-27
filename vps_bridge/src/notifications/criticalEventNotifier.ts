@@ -3,7 +3,7 @@ import { createLogger } from "../logger";
 
 const logger = createLogger("critical-event-notifier");
 
-export type CriticalEventKind = "EMERGENCY_HALT" | "TERMINAL_DISCONNECTED" | "ALERT_RULE" | "PLAN_BREAK";
+export type CriticalEventKind = "EMERGENCY_HALT" | "TERMINAL_DISCONNECTED" | "ALERT_RULE" | "PLAN_BREAK" | "TRADE_ZONE";
 
 export interface CriticalEvent {
   kind: CriticalEventKind;

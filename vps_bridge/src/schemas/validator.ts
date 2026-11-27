@@ -18,6 +18,10 @@ import { deployStrategyZVwapSchema } from "./deployStrategyZVwap.schema";
 import { deployStrategyNNightScalpSchema } from "./deployStrategyNNightScalp.schema";
 import { deployStrategySSwingSchema } from "./deployStrategySSwing.schema";
 import { stopStrategyDeploySchema } from "./stopStrategyDeploy.schema";
+import { deployTradeZoneSchema } from "./deployTradeZone.schema";
+import { pauseTradeZoneSchema } from "./pauseTradeZone.schema";
+import { resumeTradeZoneSchema } from "./resumeTradeZone.schema";
+import { removeTradeZoneSchema } from "./removeTradeZone.schema";
 import { cancelPendingsSchema } from "./cancelPendings.schema";
 import { cancelPendingOrderSchema } from "./cancelPendingOrder.schema";
 import { modifyPendingOrderSchema } from "./modifyPendingOrder.schema";
@@ -85,6 +89,10 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   DEPLOY_STRATEGY_N_NIGHT_SCALP: ajv.compile(deployStrategyNNightScalpSchema),
   DEPLOY_STRATEGY_S_SWING: ajv.compile(deployStrategySSwingSchema),
   STOP_STRATEGY_DEPLOY: ajv.compile(stopStrategyDeploySchema),
+  DEPLOY_TRADE_ZONE: ajv.compile(deployTradeZoneSchema),
+  PAUSE_TRADE_ZONE: ajv.compile(pauseTradeZoneSchema),
+  RESUME_TRADE_ZONE: ajv.compile(resumeTradeZoneSchema),
+  REMOVE_TRADE_ZONE: ajv.compile(removeTradeZoneSchema),
   CANCEL_PENDINGS: ajv.compile(cancelPendingsSchema),
   CANCEL_PENDING_ORDER: ajv.compile(cancelPendingOrderSchema),
   MODIFY_PENDING_ORDER: ajv.compile(modifyPendingOrderSchema),
