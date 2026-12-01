@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.48"
+#property version   "4.49"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -2125,10 +2125,12 @@ void CheckEquityKillSwitch()
       return;
    }
 
-   // A FULL Max Lot ladder is live: the trader chose to risk the whole
-   // balance on it, so the trip below is paused until it closes
-   // (MaxLotLadder.mqh). g_peakEquity above keeps updating meanwhile.
-   if(MaxLotKillSwitchPaused())
+   // A FULL Max Lot ladder or a FULL fixed-lot grid is live: the trader
+   // chose to risk the whole balance on it, so the trip below is paused
+   // until it closes (MaxLotLadder.mqh, StrategyXGrid.mqh's
+   // GridFullTierKillSwitchPaused). g_peakEquity above keeps updating
+   // meanwhile.
+   if(MaxLotKillSwitchPaused() || GridFullTierKillSwitchPaused())
    {
       g_maxLotKillSwitchWasPaused = true;
       return;

@@ -31,8 +31,11 @@
 //    "direction":"BUY"|"SELL","rangeStart":N,"rangeEnd":N,"gridLevels":N,
 //    "outerSL":N,"totalRiskPercent":N,"tp1":N,"tp2":N,"tp3":N,
 //    "is_dormant":true|false,"gridTpPercent":N,"gridTrailArmPercent":N,
-//    "gridTrailGiveBackPercent":N,"gridCycles":N,"autoRecenter":true|false}}
-// (the last five are the Scalp Grid profit cycle -- see its own section below)
+//    "gridTrailGiveBackPercent":N,"gridCycles":N,"autoRecenter":true|false,
+//    "lotPerLevel":N,"tpParts":3|4,"riskTier":"HALF"|"FULL"}}
+// (gridTpPercent..autoRecenter are the Scalp Grid profit cycle -- see its own
+// section below; the last three are the fixed-lot grid, see
+// PlaceGridLevelsFixedLot and GridFullTierKillSwitchPaused)
 //
 // Distance-Aware Grid Deployment Guard (is_dormant): bridge-injected only,
 // never sent by the app directly -- vps_bridge/src/ws/wsServer.ts sets it
@@ -409,6 +412,18 @@ struct GridDeployInfo
    // means the historical equal-risk split.
    string lotWeightsCsv;
 
+   // Fixed-lot grid (DEPLOY_STRATEGY_X.lotPerLevel / tpParts / riskTier).
+   // lotPerLevel > 0: every leg carries exactly this lot and the grid is
+   // placed whole or refused (PlaceGridLevelsFixedLot), with
+   // cycleRiskPercent as the ceiling on the loss at outerSL. tpParts is how
+   // many TP buckets the ladder is split into (3, or 4 = last quarter is a
+   // runner with no TP); every bucket lookup reads it through GridTpParts.
+   // riskTier is 0, 50 (HALF) or 100 (FULL); a FULL grid with any leg live
+   // pauses the equity kill-switch (GridFullTierKillSwitchPaused).
+   double lotPerLevel;
+   int    tpParts;
+   int    riskTier;
+
    // Cycle-close state machine. closingCycle is set ONLY by
    // BeginGridCycleClose, which is the entire mechanism keeping a stop-out
    // sweep, a manual CLOSE_ALL/NUKE_ALL, or the equity kill-switch from ever
@@ -613,6 +628,70 @@ void HandleDeployStrategyX(const string &payloadJson)
       }
    }
 
+   // Fixed-lot grid (DEPLOY_STRATEGY_X.lotPerLevel / tpParts / riskTier).
+   // Every pairing the bridge enforces (risk/gridRiskGuard.ts's
+   // checkGridRiskTier) is repeated here, so an outdated or bypassed bridge
+   // still can't place an unpaired grid. Absent fields keep the historical
+   // behaviour: risk-sized legs, TP thirds, no tier.
+   double lotPerLevel = 0;
+   bool hasLotPerLevel = JsonExtractNumber(payloadJson, "lotPerLevel", lotPerLevel);
+   if(hasLotPerLevel && (lotPerLevel <= 0 || lotPerLevel > 1.0))
+   {
+      LogError(StringFormat("BridgeEA: rejecting grid deploy %s - lotPerLevel %.4f must be above 0 and at most 1", deployId, lotPerLevel));
+      SendRejectedUpdate(deployId, "Lot per order must be above 0 and at most 1");
+      return;
+   }
+   if(lotPerLevel > 0 && StringLen(lotWeightsCsv) > 0)
+   {
+      LogError("BridgeEA: rejecting grid deploy " + deployId + " - lotPerLevel and lotWeights both decide the lots");
+      SendRejectedUpdate(deployId, "A grid can use a fixed lot per order or a lot split, not both");
+      return;
+   }
+   double tpPartsField = 3;
+   JsonExtractNumber(payloadJson, "tpParts", tpPartsField);
+   int tpParts = (int)MathRound(tpPartsField);
+   if(tpParts != 3 && tpParts != 4)
+   {
+      LogError(StringFormat("BridgeEA: rejecting grid deploy %s - tpParts must be 3 or 4, got %d", deployId, tpParts));
+      SendRejectedUpdate(deployId, "TP parts must be 3 or 4");
+      return;
+   }
+   string riskTierField = "";
+   JsonExtractString(payloadJson, "riskTier", riskTierField);
+   int riskTier = 0;
+   if(riskTierField == "HALF")
+      riskTier = 50;
+   else if(riskTierField == "FULL")
+      riskTier = 100;
+   else if(StringLen(riskTierField) > 0)
+   {
+      LogError("BridgeEA: rejecting grid deploy " + deployId + " - unknown riskTier '" + riskTierField + "'");
+      SendRejectedUpdate(deployId, "Unknown risk tier");
+      return;
+   }
+   if(riskTier > 0)
+   {
+      if(lotPerLevel <= 0)
+      {
+         LogError("BridgeEA: rejecting grid deploy " + deployId + " - a " + riskTierField + " grid needs lotPerLevel");
+         SendRejectedUpdate(deployId, "A Half or Full grid needs a fixed lot per order");
+         return;
+      }
+      if(MathAbs(totalRiskPercent - riskTier) > 1e-9)
+      {
+         LogError(StringFormat("BridgeEA: rejecting grid deploy %s - a %s grid must risk exactly %d%%, not %.4f%%",
+                               deployId, riskTierField, riskTier, totalRiskPercent));
+         SendRejectedUpdate(deployId, StringFormat("A %s grid must risk exactly %d%% of balance", riskTierField, riskTier));
+         return;
+      }
+      if(gridCycles > 1)
+      {
+         LogError("BridgeEA: rejecting grid deploy " + deployId + " - a " + riskTierField + " grid can't recycle");
+         SendRejectedUpdate(deployId, "A Half or Full grid can't recycle (set cycles to 1)");
+         return;
+      }
+   }
+
    if(rangeEnd == rangeStart)
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - rangeStart/rangeEnd identical");
@@ -626,7 +705,8 @@ void HandleDeployStrategyX(const string &payloadJson)
       SendRejectedUpdate(deployId, "Missing or invalid outer SL");
       return;
    }
-   if(totalRiskPercent <= 0 || totalRiskPercent > 20)
+   // 20 for an ordinary grid; a tier (validated above) is exactly 50 or 100.
+   if(totalRiskPercent <= 0 || (riskTier == 0 && totalRiskPercent > 20))
    {
       LogError("BridgeEA: rejecting grid deploy " + deployId + " - invalid totalRiskPercent");
       SendRejectedUpdate(deployId, "Invalid totalRiskPercent");
@@ -675,6 +755,8 @@ void HandleDeployStrategyX(const string &payloadJson)
       double preStep = (hi - lo) / (gridLevels - 1);
       double tpForBucket[3] = {tp1, tp2, tp3};
       bool hasTpForBucket[3] = {hasTp1, hasTp2, hasTp3};
+      // With 4 parts the 4th bucket has no TP to check; buckets 0-2 cover
+      // quarters instead of thirds, so their price spans change.
       for(int b = 0; b < 3; b++)
       {
          if(!hasTpForBucket[b])
@@ -686,7 +768,7 @@ void HandleDeployStrategyX(const string &payloadJson)
             return;
          }
          double bucketMin, bucketMax;
-         GridBucketPriceRange(b, gridLevels, lo, preStep, bucketMin, bucketMax);
+         GridBucketPriceRange(b, gridLevels, lo, preStep, bucketMin, bucketMax, tpParts);
          if(isBuySide && tpForBucket[b] <= bucketMax)
          {
             LogError(StringFormat("BridgeEA: rejecting grid deploy %s - tp%d must be above every entry in its bucket for a BUY grid", deployId, b + 1));
@@ -792,6 +874,11 @@ void HandleDeployStrategyX(const string &payloadJson)
    RegisterGridDeploy(gridId, deployId, symbolName, gridLevels, hasTp1 ? tp1 : 0, hasTp2 ? tp2 : 0, hasTp3 ? tp3 : 0,
                        isBuySide, outerSL);
    g_gridDeploys[FindGridDeploy(gridId)].lotWeightsCsv = lotWeightsCsv;
+   g_gridDeploys[FindGridDeploy(gridId)].lotPerLevel   = lotPerLevel;
+   g_gridDeploys[FindGridDeploy(gridId)].tpParts       = tpParts;
+   g_gridDeploys[FindGridDeploy(gridId)].riskTier      = riskTier;
+   if(riskTier == 100)
+      LogWarn(StringFormat("BridgeEA: grid %s is a FULL (100%%) grid - the equity kill-switch is paused while any of its legs is live", deployId));
    ArmGridProfitCycle(FindGridDeploy(gridId), gridTpPercent, gridTrailArmPercent, gridTrailGiveBackPercent,
                        gridCycles, autoRecenter, lo, hi, outerSL, isBuySide, totalRiskPercent);
 
@@ -846,6 +933,16 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
                       const MqlTick &tick)
 {
    double step = (hi - lo) / (gridLevels - 1);
+
+   // A fixed lot per order is placed whole or refused, never trimmed by the
+   // per-level risk cutoff below -- see PlaceGridLevelsFixedLot.
+   int fixedGi = FindGridDeploy(gridId);
+   if(fixedGi >= 0 && g_gridDeploys[fixedGi].lotPerLevel > 0)
+   {
+      PlaceGridLevelsFixedLot(fixedGi, deployId, symbolName, isBuySide, lo, hi, gridLevels, outerSL, totalRiskPercent,
+                              tp1, tp2, tp3, hasTp1, hasTp2, hasTp3, tick);
+      return;
+   }
 
    // Even split of the requested total account risk across every level --
    // the default, used unless this grid carries a lot split (below).
@@ -945,8 +1042,8 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
       }
       committedRiskMoney += levelRiskMoney;
 
-      int bucket = GridBucketForLevel(level, gridLevels);
-      double legTp = hasTpForLevel[bucket] ? NormalizePrice(symbolName, tpForLevel[bucket]) : 0;
+      int bucket = GridBucketForLevel(level, gridLevels, GridTpParts(gi));
+      double legTp = (bucket < 3 && hasTpForLevel[bucket]) ? NormalizePrice(symbolName, tpForLevel[bucket]) : 0;
 
       if(SubmitGridLevel(gridId, level, symbolName, tick, levelPrice, isBuySide, lots, outerSL, legTp, deployId))
       {
@@ -970,6 +1067,211 @@ void PlaceGridLevels(int gridId, string deployId, string symbolName, bool isBuyS
          LogError("BridgeEA: grid deploy " + deployId + " placed zero levels (all below broker minimum lot)");
       SendRejectedUpdate(deployId, (riskCutoffSkips > 0) ? "Risk budget exhausted before any level fit" : "Every level is below the broker minimum lot");
    }
+}
+
+//+------------------------------------------------------------------+
+//| Fixed-lot grid placement (DEPLOY_STRATEGY_X.lotPerLevel). The app  |
+//| chose gridLevels as the most legs of this lot that fit the risk   |
+//| ceiling at outerSL and keep the account above stop-out there      |
+//| (fixed_lot_grid_calculator.dart); this re-checks that against the |
+//| EA's own live data and places EVERY leg or NONE -- unlike the     |
+//| risk-sized path above, which skips the legs that don't fit.       |
+//| Skipping here would place a smaller grid than the trader saw.     |
+//| Refuses when:                                                      |
+//|   - the lot is not a valid broker volume (off-step, under the     |
+//|     minimum, over the maximum) or the EA's lot cap would shrink it;|
+//|   - a leg sits inside the broker's stop distance of outerSL;       |
+//|   - every leg stopping out would lose more than totalRiskPercent  |
+//|     of balance (0.5% tolerance for tick-value rounding);           |
+//|   - every leg filled would need more margin than is free;          |
+//|   - the broker's open-positions + pending-orders cap would bind.   |
+//+------------------------------------------------------------------+
+#define GRID_FIXED_LOT_RISK_TOLERANCE 1.005
+
+void PlaceGridLevelsFixedLot(int gi, string deployId, string symbolName, bool isBuySide,
+                             double lo, double hi, int gridLevels, double outerSL, double totalRiskPercent,
+                             double tp1, double tp2, double tp3, bool hasTp1, bool hasTp2, bool hasTp3,
+                             const MqlTick &tick)
+{
+   int    gridId   = g_gridDeploys[gi].gridId;
+   double wanted   = g_gridDeploys[gi].lotPerLevel;
+   int    parts    = GridTpParts(gi);
+   int    digits   = (int)SymbolInfoInteger(symbolName, SYMBOL_DIGITS);
+
+   double volStep = SymbolInfoDouble(symbolName, SYMBOL_VOLUME_STEP);
+   if(volStep <= 0)
+      volStep = 0.01;
+   double lot = NormalizeVolume(symbolName, wanted);
+   if(lot <= 0 || MathAbs(lot - wanted) > volStep * 0.5)
+   {
+      string why = StringFormat("lot %.4f is not a valid size for %s (step %s, min %s, max %s)", wanted, symbolName,
+                                DoubleToString(volStep, 4), DoubleToString(SymbolInfoDouble(symbolName, SYMBOL_VOLUME_MIN), 4),
+                                DoubleToString(SymbolInfoDouble(symbolName, SYMBOL_VOLUME_MAX), 4));
+      LogError("BridgeEA: rejecting fixed-lot grid " + deployId + " - " + why);
+      SendRejectedUpdate(deployId, why);
+      return;
+   }
+   if(ApplyLotCap(lot) < lot)
+   {
+      string why = StringFormat("lot %.2f is above the EA lot cap (%.2f)", lot, InpMaxLotCap);
+      LogError("BridgeEA: rejecting fixed-lot grid " + deployId + " - " + why);
+      SendRejectedUpdate(deployId, why);
+      return;
+   }
+   double moneyPerPrice = MoneyPerPriceUnitLoss(symbolName);
+   if(moneyPerPrice <= 0)
+   {
+      LogError("BridgeEA: rejecting fixed-lot grid " + deployId + " - no tick value for " + symbolName);
+      SendRejectedUpdate(deployId, "Symbol tick value unavailable");
+      return;
+   }
+
+   double step      = (hi - lo) / (gridLevels - 1);
+   double point     = SymbolInfoDouble(symbolName, SYMBOL_POINT);
+   double spread    = tick.ask - tick.bid;
+   double stopsDist = (double)SymbolInfoInteger(symbolName, SYMBOL_TRADE_STOPS_LEVEL) * point;
+   double tpForBucket[3]  = {tp1, tp2, tp3};
+   bool   hasTpForBucket[3] = {hasTp1, hasTp2, hasTp3};
+
+   double prices[];
+   double tps[];
+   ArrayResize(prices, gridLevels);
+   ArrayResize(tps, gridLevels);
+   double loss = 0, margin = 0;
+   for(int level = 0; level < gridLevels; level++)
+   {
+      double levelPrice = NormalizePrice(symbolName, lo + step * level);
+      // Same at-market rule SubmitGridLevel applies: that leg enters at the
+      // live quote, so its distance to the stop is measured from there.
+      bool atMarket = isBuySide ? MathAbs(levelPrice - tick.ask) <= spread + point
+                                : MathAbs(levelPrice - tick.bid) <= spread + point;
+      double entry = atMarket ? (isBuySide ? tick.ask : tick.bid) : levelPrice;
+      double dist  = isBuySide ? entry - outerSL : outerSL - entry;
+      // A BUY's stop triggers on the bid and a SELL's on the ask, so the
+      // broker measures the stop distance from the far side of the spread.
+      if(dist <= 0 || dist - spread < stopsDist)
+      {
+         string why = StringFormat("level %d (%s) is inside the broker stop distance of the outer SL", level, DoubleToString(levelPrice, digits));
+         LogError("BridgeEA: rejecting fixed-lot grid " + deployId + " - " + why);
+         SendRejectedUpdate(deployId, why);
+         return;
+      }
+      if(atMarket && lot > InpTotalVolume)
+      {
+         // QueueStaggeredEntry would cap this leg at InpTotalVolume -- a
+         // smaller grid than the one previewed.
+         string why = StringFormat("lot %.2f is above the staggered-entry cap (%.2f) for the leg at market", lot, InpTotalVolume);
+         LogError("BridgeEA: rejecting fixed-lot grid " + deployId + " - " + why);
+         SendRejectedUpdate(deployId, why);
+         return;
+      }
+      loss += lot * dist * moneyPerPrice;
+      double m = 0;
+      if(!OrderCalcMargin(isBuySide ? ORDER_TYPE_BUY : ORDER_TYPE_SELL, symbolName, lot, entry, m))
+      {
+         string why = StringFormat("margin calculation failed, err=%d", GetLastError());
+         LogError("BridgeEA: rejecting fixed-lot grid " + deployId + " - " + why);
+         SendRejectedUpdate(deployId, why);
+         return;
+      }
+      margin += m;
+      prices[level] = levelPrice;
+      int bucket = GridBucketForLevel(level, gridLevels, parts);
+      tps[level] = (bucket < 3 && hasTpForBucket[bucket]) ? NormalizePrice(symbolName, tpForBucket[bucket]) : 0;
+   }
+
+   double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+   double budget  = balance * totalRiskPercent / 100.0;
+   if(budget <= 0 || loss > budget * GRID_FIXED_LOT_RISK_TOLERANCE)
+   {
+      string why = StringFormat("%d x %.2f lots would lose %.2f at the outer SL, more than %.2f%% of balance (%.2f)",
+                                gridLevels, lot, loss, totalRiskPercent, budget);
+      LogError("BridgeEA: rejecting fixed-lot grid " + deployId + " - " + why);
+      SendRejectedUpdate(deployId, why);
+      return;
+   }
+   double freeMargin = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
+   if(margin > freeMargin)
+   {
+      string why = StringFormat("needs %.2f margin with every leg filled, only %.2f free", margin, freeMargin);
+      LogError("BridgeEA: rejecting fixed-lot grid " + deployId + " - " + why);
+      SendRejectedUpdate(deployId, why);
+      return;
+   }
+   int limitOrders = (int)AccountInfoInteger(ACCOUNT_LIMIT_ORDERS);
+   int liveNow = PositionsTotal() + OrdersTotal();
+   if(limitOrders > 0 && liveNow + gridLevels > limitOrders)
+   {
+      string why = StringFormat("%d legs would exceed the broker cap of %d open positions + pending orders (%d live)",
+                                gridLevels, limitOrders, liveNow);
+      LogError("BridgeEA: rejecting fixed-lot grid " + deployId + " - " + why);
+      SendRejectedUpdate(deployId, why);
+      return;
+   }
+
+   int placed = 0;
+   for(int level = 0; level < gridLevels; level++)
+   {
+      if(SubmitGridLevel(gridId, level, symbolName, tick, prices[level], isBuySide, lot, outerSL, tps[level], deployId))
+      {
+         placed++;
+         RegisterGridLevel(gridId, level, prices[level], lot, tps[level]);
+      }
+   }
+   LogInfo(StringFormat("BridgeEA: fixed-lot grid %s - submitted %d of %d leg(s) x %.2f lots, %.2f at risk at the outer SL (%.2f%% of balance)%s",
+                        deployId, placed, gridLevels, lot, loss, balance > 0 ? loss / balance * 100.0 : 0,
+                        g_gridDeploys[gi].riskTier == 100 ? ", FULL: kill-switch paused while live" : ""));
+   if(placed == 0)
+      SendRejectedUpdate(deployId, "No leg could be submitted");
+}
+
+//+------------------------------------------------------------------+
+//| True while a FULL (riskTier 100) grid has any leg live: an open    |
+//| position, a resting order, or a staggered slice still queued. The |
+//| trader chose to risk the whole balance on it, which is exactly    |
+//| what the equity kill-switch exists to stop, so CheckEquityKillSwitch|
+//| skips its trip meanwhile -- the same exemption a FULL Max Lot      |
+//| ladder gets (MaxLotKillSwitchPaused). Reads live legs, not the    |
+//| deploy record, so a FULL grid whose legs are all gone re-arms the |
+//| switch even if its record lingers. The tier is persisted with the |
+//| grid, so an EA restart mid-grid keeps the pause.                  |
+//+------------------------------------------------------------------+
+bool GridFullTierKillSwitchPaused()
+{
+   for(int gi = 0; gi < ArraySize(g_gridDeploys); gi++)
+   {
+      if(g_gridDeploys[gi].riskTier != 100)
+         continue;
+      int gridId = g_gridDeploys[gi].gridId;
+      for(int qi = 0; qi < ArraySize(g_staggerQueues); qi++)
+         if(g_staggerQueues[qi].active && g_staggerQueues[qi].gridId == gridId)
+            return true;
+      for(int p = PositionsTotal() - 1; p >= 0; p--)
+      {
+         if(PositionGetTicket(p) == 0)
+            continue;
+         long magic = PositionGetInteger(POSITION_MAGIC);
+         if(!IsGridMagic(magic))
+            continue;
+         int legGridId, legLevel;
+         ParseGridMagic(magic, legGridId, legLevel);
+         if(legGridId == gridId)
+            return true;
+      }
+      for(int o = OrdersTotal() - 1; o >= 0; o--)
+      {
+         if(OrderGetTicket(o) == 0)
+            continue;
+         long magic = OrderGetInteger(ORDER_MAGIC);
+         if(!IsGridMagic(magic))
+            continue;
+         int legGridId, legLevel;
+         ParseGridMagic(magic, legGridId, legLevel);
+         if(legGridId == gridId)
+            return true;
+      }
+   }
+   return false;
 }
 
 //+------------------------------------------------------------------+
@@ -1437,6 +1739,9 @@ void RegisterGridDeploy(int gridId, string deployId, string symbolName, int grid
    g_gridDeploys[n].isDormant = false;
    g_gridDeploys[n].dormantTriggerWarned = false;
    g_gridDeploys[n].lotWeightsCsv = ""; // equal-risk split unless HandleDeployStrategyX / restore sets one
+   g_gridDeploys[n].lotPerLevel   = 0;  // risk-sized legs unless HandleDeployStrategyX / restore sets a fixed lot
+   g_gridDeploys[n].tpParts       = 3;
+   g_gridDeploys[n].riskTier      = 0;
 
    // Scalp Grid profit cycle: every field explicitly off, so a deploy that
    // carries none of the new payload fields is byte-for-byte the old
@@ -1594,6 +1899,7 @@ string BuildGridDeployJson(int gi)
       "\"peakProfit\":%s,\"trailArmed\":%s,\"giveBackSuspended\":%s,"
       "\"cyclesRemaining\":%d,\"cyclesDone\":%d,\"cyclesTotal\":%d,\"autoRecenter\":%s,"
       "\"cycleWidth\":%s,\"cycleSlOffset\":%s,\"cycleRiskPercent\":%s,\"lotWeights\":\"%s\","
+      "\"lotPerLevel\":%s,\"tpParts\":%d,\"riskTier\":%d,"
       "\"levels\":[%s]}",
       g_gridDeploys[gi].gridId,
       JsonEscape(g_gridDeploys[gi].deployId),
@@ -1625,6 +1931,9 @@ string BuildGridDeployJson(int gi)
       DoubleToString(g_gridDeploys[gi].cycleSlOffset, 8),
       DoubleToString(g_gridDeploys[gi].cycleRiskPercent, 8),
       JsonEscape(g_gridDeploys[gi].lotWeightsCsv),
+      DoubleToString(g_gridDeploys[gi].lotPerLevel, 8),
+      g_gridDeploys[gi].tpParts,
+      g_gridDeploys[gi].riskTier,
       levelsJson);
 }
 
@@ -1809,6 +2118,17 @@ void RestoreGridDeployFromJson(const string &obj)
    string lotWeightsCsv = "";
    JsonExtractString(obj, "lotWeights", lotWeightsCsv);
    g_gridDeploys[gi].lotWeightsCsv = lotWeightsCsv;
+
+   // Absent in a snapshot written before fixed-lot grids (EA 4.49): 0 keeps
+   // risk-sized legs, 3 keeps TP thirds, 0 means no tier.
+   double lotPerLevel = 0, tpPartsField = 3, riskTierField = 0;
+   JsonExtractNumber(obj, "lotPerLevel", lotPerLevel);
+   JsonExtractNumber(obj, "tpParts", tpPartsField);
+   JsonExtractNumber(obj, "riskTier", riskTierField);
+   g_gridDeploys[gi].lotPerLevel = MathMax(0.0, lotPerLevel);
+   g_gridDeploys[gi].tpParts     = ((int)MathRound(tpPartsField) == 4) ? 4 : 3;
+   int restoredTier = (int)MathRound(riskTierField);
+   g_gridDeploys[gi].riskTier    = (restoredTier == 50 || restoredTier == 100) ? restoredTier : 0;
 
    // Recomputes cycleTargetMoney/cycleArmMoney against the CURRENT balance
    // and resets peakProfit/trailArmed/giveBackFloorLogged -- then peakProfit/
@@ -2234,19 +2554,35 @@ int FindGridDeployByOrderId(const string &deployId)
 //| direction, so a bucket's max price is always at its highest index |
 //| and its min price at its lowest index.                            |
 //+------------------------------------------------------------------+
-int GridBucketForLevel(int level, int gridLevels)
+// `parts` is 3 (TP1/TP2/TP3 thirds) or 4 (quarters, the last one a runner
+// with no TP -- DEPLOY_STRATEGY_X.tpParts). The last bucket absorbs the
+// remainder either way, so 9 levels in 4 parts split 2/2/2/3.
+int GridBucketForLevel(int level, int gridLevels, int parts = 3)
 {
-   int bucketSize = MathMax(1, gridLevels / 3);
-   return (int)MathMin(level / bucketSize, 2);
+   if(parts != 4)
+      parts = 3;
+   int bucketSize = MathMax(1, gridLevels / parts);
+   return (int)MathMin(level / bucketSize, parts - 1);
 }
 
-void GridBucketPriceRange(int bucket, int gridLevels, double lo, double step, double &minPrice, double &maxPrice)
+void GridBucketPriceRange(int bucket, int gridLevels, double lo, double step, double &minPrice, double &maxPrice, int parts = 3)
 {
-   int bucketSize = MathMax(1, gridLevels / 3);
-   int startIdx = bucket * bucketSize;
-   int endIdx   = (bucket == 2) ? (gridLevels - 1) : MathMin(bucketSize * (bucket + 1) - 1, gridLevels - 1);
+   if(parts != 4)
+      parts = 3;
+   int bucketSize = MathMax(1, gridLevels / parts);
+   int startIdx = MathMin(bucket * bucketSize, gridLevels - 1);
+   int endIdx   = (bucket == parts - 1) ? (gridLevels - 1) : MathMin(bucketSize * (bucket + 1) - 1, gridLevels - 1);
    minPrice = lo + step * startIdx;
    maxPrice = lo + step * endIdx;
+}
+
+// The deploy's TP bucket count; 3 for anything unexpected (a snapshot from
+// before tpParts existed restores as 0 -> 3).
+int GridTpParts(int gi)
+{
+   if(gi < 0 || gi >= ArraySize(g_gridDeploys))
+      return 3;
+   return g_gridDeploys[gi].tpParts == 4 ? 4 : 3;
 }
 
 //+------------------------------------------------------------------+
@@ -2309,7 +2645,7 @@ void HandleGridDealTransaction(long magic, ulong dealTicket)
       // manual closes are excluded (moving the rest of the grid to
       // breakeven and partial-closing its worst legs off the back of a
       // loss, not a win, would be wrong).
-      if(gi >= 0 && isGenuineTp && !cycleClosing && GridBucketForLevel(level, g_gridDeploys[gi].gridLevels) == 0)
+      if(gi >= 0 && isGenuineTp && !cycleClosing && GridBucketForLevel(level, g_gridDeploys[gi].gridLevels, GridTpParts(gi)) == 0)
       {
          HandleGridTp1Hit(gridId);
       }
@@ -3235,10 +3571,11 @@ bool GridLadderBoundsAfterMoves(int gi, const string &payloadJson, double &lo, d
 //+------------------------------------------------------------------+
 double GridTpForLevel(int gi, int level, int gridLevels)
 {
-   int bucket = GridBucketForLevel(level, gridLevels);
+   int bucket = GridBucketForLevel(level, gridLevels, GridTpParts(gi));
    if(bucket == 0) return g_gridDeploys[gi].tp1;
    if(bucket == 1) return g_gridDeploys[gi].tp2;
-   return g_gridDeploys[gi].tp3;
+   if(bucket == 2) return g_gridDeploys[gi].tp3;
+   return 0; // the 4th part of a tpParts=4 grid: a runner, never a fixed TP
 }
 
 //+------------------------------------------------------------------+

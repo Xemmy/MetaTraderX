@@ -1323,6 +1323,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     bool? autoRecenter,
     bool trailingStop = false,
     List<double>? lotWeights,
+    double? lotPerLevel,
+    int? tpParts,
+    GridRiskTier? riskTier,
     CopyPlan? copy,
   }) {
     final deployId = _nonceGenerator.generate();
@@ -1345,6 +1348,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
       gridCycles: gridCycles,
       autoRecenter: autoRecenter,
       lotWeights: lotWeights,
+      lotPerLevel: lotPerLevel,
+      tpParts: tpParts,
+      riskTier: riskTier,
     );
     final sourceAccountId = state.selectedAccountId;
     _rememberGridDeploy(deployId, payload, sourceAccountId);
@@ -1354,7 +1360,9 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
     // by the grid card's switch -- record it either way, or the card would
     // show "off" for a grid that is in fact being trailed.
     if (trailingStop) noteGridTrailArmedOnDeploy(deployId);
-    if (copy != null && copy.legs.isNotEmpty) {
+    // A fixed-lot grid's order count was sized from this account's own
+    // balance, margin and stop-out, so it is never fanned out to others.
+    if (copy != null && copy.legs.isNotEmpty && lotPerLevel == null) {
       _startCopyBatch(
         title: 'Grid ${direction.wireValue} $symbol',
         source: _sourceLeg(sourceAccountId, deployId, '${totalRiskPercent.toStringAsFixed(2)}% risk'),

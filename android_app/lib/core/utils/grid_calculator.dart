@@ -278,13 +278,15 @@ List<double> gridLevelRawLots(List<double> moneyPerLotByLevel, double totalRiskM
   return [for (var i = 0; i < n; i++) moneyPerLotByLevel[i] > 0 ? k * weightsByLevel[i] : 0.0];
 }
 
-/// Splits `[0, gridLevels)` into thirds by index, last bucket absorbing any
-/// remainder -- mirrors mt5_ea/StrategyXGrid.mqh's GridBucketForLevel
-/// exactly, so the app's TP1/TP2/TP3 preview always agrees with which
-/// bucket the EA actually assigns a given level to.
-int gridBucketForLevel(int level, int gridLevels) {
-  final bucketSize = math.max(1, gridLevels ~/ 3);
-  return math.min(level ~/ bucketSize, 2);
+/// Splits `[0, gridLevels)` into [parts] buckets by index (3 = TP1/TP2/TP3
+/// thirds, 4 = quarters whose last one is a runner with no TP --
+/// DEPLOY_STRATEGY_X.tpParts), last bucket absorbing any remainder. Mirrors
+/// mt5_ea/StrategyXGrid.mqh's GridBucketForLevel exactly, so the app's
+/// preview always agrees with which bucket the EA assigns a given level to.
+int gridBucketForLevel(int level, int gridLevels, [int parts = 3]) {
+  final p = parts == 4 ? 4 : 3;
+  final bucketSize = math.max(1, gridLevels ~/ p);
+  return math.min(level ~/ bucketSize, p - 1);
 }
 
 /// The `[minPrice, maxPrice]` span of level prices in `bucket` (0/1/2),
@@ -297,10 +299,12 @@ int gridBucketForLevel(int level, int gridLevels) {
   required int gridLevels,
   required double lo,
   required double step,
+  int parts = 3,
 }) {
-  final bucketSize = math.max(1, gridLevels ~/ 3);
-  final startIdx = bucket * bucketSize;
-  final endIdx = bucket == 2 ? gridLevels - 1 : math.min(bucketSize * (bucket + 1) - 1, gridLevels - 1);
+  final p = parts == 4 ? 4 : 3;
+  final bucketSize = math.max(1, gridLevels ~/ p);
+  final startIdx = math.min(bucket * bucketSize, gridLevels - 1);
+  final endIdx = bucket == p - 1 ? gridLevels - 1 : math.min(bucketSize * (bucket + 1) - 1, gridLevels - 1);
   return (minPrice: lo + step * startIdx, maxPrice: lo + step * endIdx);
 }
 
@@ -316,12 +320,13 @@ String? validateGridTpLevel({
   required int gridLevels,
   required double rangeStart,
   required double rangeEnd,
+  int parts = 3,
 }) {
   if (tp <= 0) return 'Must be a positive price';
   final lo = math.min(rangeStart, rangeEnd);
   final hi = math.max(rangeStart, rangeEnd);
   final step = (hi - lo) / (gridLevels - 1);
-  final range = gridBucketPriceRange(bucket: bucket, gridLevels: gridLevels, lo: lo, step: step);
+  final range = gridBucketPriceRange(bucket: bucket, gridLevels: gridLevels, lo: lo, step: step, parts: parts);
   if (direction == OrderSide.buy && tp <= range.maxPrice) {
     return 'Must be above every entry in this bucket for a BUY grid';
   }

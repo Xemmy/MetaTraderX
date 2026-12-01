@@ -45,12 +45,18 @@ describe("DEPLOY_STRATEGY_X schema boundaries", () => {
     expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, gridLevels: 5.5 }).valid).toBe(false);
   });
 
-  it("accepts totalRiskPercent at its schema maximum (20)", () => {
+  it("accepts totalRiskPercent at the untiered ceiling (20)", () => {
     expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, totalRiskPercent: 20 }).valid).toBe(true);
   });
 
+  // The schema's own bound is 100 (a FULL grid); the 20% ceiling for an
+  // untiered grid is a cross-field rule, tested in gridRiskTier.test.ts.
+  it("accepts totalRiskPercent at its schema maximum (100, a FULL grid)", () => {
+    expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, totalRiskPercent: 100 }).valid).toBe(true);
+  });
+
   it("rejects totalRiskPercent above its schema maximum", () => {
-    expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, totalRiskPercent: 20.01 }).valid).toBe(false);
+    expect(validatePayloadForType("DEPLOY_STRATEGY_X", { ...basePayload, totalRiskPercent: 100.01 }).valid).toBe(false);
   });
 
   it("rejects a zero totalRiskPercent (exclusiveMinimum 0 -- 'zero distance' risk request)", () => {

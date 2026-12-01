@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/utils/input_formatters.dart';
 import '../../../core/models/broker_symbol.dart';
+import '../../../core/models/deploy_strategy_x.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/models/grid_lot_split.dart';
 import '../../../core/models/symbol_category.dart';
@@ -13,14 +14,19 @@ import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/settings/grid_preset_repository.dart';
 import '../../../core/settings/range_extend_presets_repository.dart';
 import '../../../core/settings/selected_symbol_provider.dart';
+import '../../../core/utils/fixed_lot_grid_calculator.dart';
 import '../../../core/utils/format_money.dart';
 import '../../../core/utils/grid_calculator.dart';
+import '../../../core/utils/max_lot_ladder_calculator.dart';
 import '../../../core/utils/price_points_converter.dart';
+import '../../../widgets/confirm_destructive_action.dart';
 import '../../../widgets/symbol_selector_widget.dart';
 import '../../copy_trade/copy_trade_ui.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
+import '../state/dashboard_state.dart';
 import 'feature_info_icon.dart';
+import 'fixed_lot_grid_section.dart';
 import 'grid_lot_split_section.dart';
 import 'grid_preset_editor_sheet.dart';
 import 'range_extend_presets_editor.dart';
@@ -83,6 +89,22 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   String? _rangeNotice;
   bool _trailingStop = false;
 
+  /// "Fixed lot" sizing (DEPLOY_STRATEGY_X.lotPerLevel): every order gets
+  /// the typed lot and the app picks the level count -- the most orders that
+  /// fit the max loss at the Outer SL and survive to it
+  /// (fixed_lot_grid_calculator.dart). Off = the historical risk-sized legs.
+  bool _fixedLot = false;
+  final _lotPerLevelController = TextEditingController(text: '0.05');
+  final _fixedRiskController = TextEditingController(text: '10');
+
+  /// "TP4 open": split the ladder into quarters, the last one a runner with
+  /// no take profit (DEPLOY_STRATEGY_X.tpParts = 4).
+  bool _runnerPart = false;
+
+  /// The fixed-lot sizing from the latest build, read by the TP validators
+  /// and the deploy. Null outside fixed-lot mode or while a field is blank.
+  FixedLotGridResult? _fixedResult;
+
   /// How lots are shared across the levels (DEPLOY_STRATEGY_X.lotWeights).
   /// Equal risk is the historical default and sends nothing.
   GridLotSplit _lotSplit = const GridLotSplit();
@@ -113,9 +135,15 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   /// `_watchedSymbol`.
   String? _watchedSymbol;
 
+  /// Held from initState so dispose can unwatch the symbol: `ref` may not be
+  /// used once the widget is unmounting (Riverpod throws "Cannot use ref
+  /// after the widget was disposed").
+  late final DashboardNotifier _dashboardNotifier;
+
   @override
   void initState() {
     super.initState();
+    _dashboardNotifier = ref.read(dashboardProvider.notifier);
     final state = ref.read(dashboardProvider);
     _symbol = ref.read(selectedSymbolProvider) ?? state.symbolInfo?.name ?? '';
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncSymbolSubscription());
@@ -130,6 +158,8 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       _gridTpPercentController,
       _gridTrailArmPercentController,
       _gridTrailGiveBackPercentController,
+      _lotPerLevelController,
+      _fixedRiskController,
     ]) {
       controller.addListener(() => setState(() {}));
     }
@@ -138,7 +168,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   @override
   void dispose() {
     final symbol = _watchedSymbol;
-    if (symbol != null) ref.read(dashboardProvider.notifier).unwatchSymbol(symbol);
+    if (symbol != null) _dashboardNotifier.unwatchSymbol(symbol);
     _rangeStartController.dispose();
     _rangeEndController.dispose();
     _gridLevelsController.dispose();
@@ -149,6 +179,8 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     _gridTpPercentController.dispose();
     _gridTrailArmPercentController.dispose();
     _gridTrailGiveBackPercentController.dispose();
+    _lotPerLevelController.dispose();
+    _fixedRiskController.dispose();
     super.dispose();
   }
 
@@ -172,6 +204,11 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
   }
 
   int? get _gridLevels => int.tryParse(_gridLevelsController.text.trim());
+  int get _tpParts => _runnerPart ? 4 : 3;
+  double? get _fixedRisk => double.tryParse(_fixedRiskController.text.trim());
+
+  /// The level count the deploy will carry: typed, or the fixed-lot sizer's.
+  int? get _effectiveLevels => _fixedLot ? _fixedResult?.plan?.gridLevels : _gridLevels;
   double? get _rangeStart => double.tryParse(_rangeStartController.text.trim());
   double? get _rangeEnd => double.tryParse(_rangeEndController.text.trim());
   double? get _outerSl => double.tryParse(_outerSlController.text.trim());
@@ -465,7 +502,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     if (value == null || value.trim().isEmpty) return null;
     final tp = double.tryParse(value.trim());
     if (tp == null || tp <= 0) return 'Must be a positive price';
-    final levels = _gridLevels;
+    final levels = _effectiveLevels;
     final start = _rangeStart;
     final end = _rangeEnd;
     if (levels == null || levels < 2 || start == null || end == null || start == end) return null;
@@ -476,6 +513,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       gridLevels: levels,
       rangeStart: start,
       rangeEnd: end,
+      parts: _tpParts,
     );
   }
 
@@ -495,12 +533,68 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     );
   }
 
+  /// Sizes the fixed-lot grid from the live account and quote, the same
+  /// inputs the Max Lot ladder sizes from. Null while a field is blank.
+  FixedLotGridResult? _computeFixedResult(DashboardState state) {
+    final symbol = _symbol.trim();
+    final start = _rangeStart;
+    final end = _rangeEnd;
+    final sl = _outerSl;
+    final lot = double.tryParse(_lotPerLevelController.text.trim());
+    final risk = _fixedRisk;
+    if (symbol.isEmpty || start == null || end == null || sl == null || lot == null || risk == null) return null;
+    if (validateFixedLotRiskPercent(risk) != null) return null;
+    final info = state.symbolInfoForSymbol(symbol);
+    final tick = state.tickForSymbol(symbol);
+    final account = state.accountInfo;
+    final balance = state.balance;
+    final equity = state.equity;
+    if (info == null || tick == null || account == null || balance == null || equity == null) {
+      return const FixedLotGridResult.error(FixedLotGridError.missingData);
+    }
+    // Brokers commonly count open positions and pending orders together
+    // against their order limit, as the EA checks before placing.
+    var maxOrders = maxFixedLotGridOrders;
+    final brokerLimit = account.limitOrders;
+    if (brokerLimit != null && brokerLimit > 0) {
+      final live = (state.basketStatus?.pendingOrders.length ?? 0) + (state.basketStatus?.positions.length ?? 0);
+      maxOrders = math.min(maxOrders, brokerLimit - live);
+    }
+    return computeFixedLotGrid(
+      FixedLotGridInput(
+        side: _direction,
+        rangeStart: start,
+        rangeEnd: end,
+        slPrice: sl,
+        lotPerLevel: lot,
+        riskPercent: risk,
+        balance: balance,
+        equity: equity,
+        freeMargin: account.marginFree,
+        leverage: account.leverage,
+        bid: tick.bid,
+        ask: tick.ask,
+        symbol: info,
+        tpParts: _tpParts,
+        maxOrders: maxOrders,
+        stopOutLevel: account.marginSoStopOut ?? MaxLotLadderInput.defaultStopOutPercent,
+        stopOutIsMoney: account.marginSoMode == 'MONEY',
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(dashboardProvider);
     final notifier = ref.read(dashboardProvider.notifier);
-    final plan = _computeGridPlan(state.balance);
-    final blockedByEmptyPlan = plan != null && plan.levels.isEmpty;
+    _fixedResult = _fixedLot ? _computeFixedResult(state) : null;
+    final plan = _fixedLot ? null : _computeGridPlan(state.balance);
+    // Fixed lot: blocked only once the sizer has an answer and it is "none
+    // fits"; while a field is blank or invalid the button stays live so a tap
+    // shows the field errors, as in risk-based mode.
+    final blockedByEmptyPlan = _fixedLot
+        ? (_fixedResult != null && _fixedResult!.plan == null)
+        : (plan != null && plan.levels.isEmpty);
     final market = _liveMarket();
     final atr = _liveAtr();
 
@@ -619,6 +713,18 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                   ),
                 ),
                 const SizedBox(width: 8),
+                if (_fixedLot)
+                  SizedBox(
+                    width: 84,
+                    child: InputDecorator(
+                      decoration: const InputDecoration(labelText: 'Levels', helperText: 'auto'),
+                      child: Text(
+                        '${_fixedResult?.plan?.gridLevels ?? '--'}',
+                        key: const ValueKey('fixed-lot-auto-levels'),
+                      ),
+                    ),
+                  )
+                else
                 SizedBox(
                   width: 84,
                   child: TextFormField(
@@ -657,6 +763,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 onEdit: () => showRangeExtendPresetsEditor(context),
               ),
             ],
+            if (!_fixedLot) ...[
             const SizedBox(height: 8),
             _ExpandableSection(
               title: 'Lot split',
@@ -674,6 +781,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                 ),
               ],
             ),
+            ],
             const SizedBox(height: 8),
             TextFormField(
               controller: _outerSlController,
@@ -773,6 +881,28 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                       ),
                     ),
                   ],
+                ),
+                CheckboxListTile(
+                  key: const ValueKey('grid-runner-part'),
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: Row(
+                    children: [
+                      const Flexible(child: Text('4th part open (no TP)')),
+                      const FeatureInfoIcon(
+                        title: '4th part open',
+                        explanation:
+                            'Splits the levels into quarters instead of thirds: TP1, TP2 and TP3 each get a '
+                            'quarter, and the last quarter (the highest-priced orders) has no take profit and '
+                            'runs. It keeps the Outer SL, and is moved to breakeven with the other winners '
+                            'when TP1 fills.',
+                        example: '9 orders: 2 at TP1, 2 at TP2, 2 at TP3, 3 running with no TP.',
+                      ),
+                    ],
+                  ),
+                  value: _runnerPart,
+                  onChanged: (value) => setState(() => _runnerPart = value ?? false),
                 ),
               ],
             ),
@@ -925,6 +1055,18 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               ],
             ),
             const SizedBox(height: 8),
+            SegmentedButton<bool>(
+              key: const ValueKey('grid-sizing-mode'),
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: false, label: Text('Risk-based')),
+                ButtonSegment(value: true, label: Text('Fixed lot')),
+              ],
+              selected: {_fixedLot},
+              onSelectionChanged: (selection) => setState(() => _fixedLot = selection.first),
+            ),
+            const SizedBox(height: 8),
+            if (!_fixedLot) ...[
             Text('Total Risk: ${_totalRiskPercent.toStringAsFixed(1)}%', style: Theme.of(context).textTheme.titleSmall),
             Slider(
               value: _totalRiskPercent,
@@ -943,6 +1085,25 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
               showLevelDetail: ref.watch(featureFlagsProvider.select((f) => f.showDetailedTranchePreview)),
               tpProjections: _computeTpProjections(plan),
             ),
+            ] else ...[
+              FixedLotGridInputs(
+                lotController: _lotPerLevelController,
+                riskController: _fixedRiskController,
+                onRiskChip: (percent) => _fixedRiskController.text = percent.toStringAsFixed(0),
+              ),
+              const SizedBox(height: 8),
+              FixedLotGridPreview(
+                result: _fixedResult,
+                currency: state.currency,
+                digits: state.symbolInfoForSymbol(_symbol.trim())?.digits ?? 5,
+                riskPercent: _fixedRisk,
+                isBuy: _direction == OrderSide.buy,
+                killSwitchPercent: state.eaConfig?.killSwitchEffective?.maxDrawdownPercent,
+                tp1: _tp1,
+                tp2: _tp2,
+                tp3: _tp3,
+              ),
+            ],
           ],
               ),
             ),
@@ -969,7 +1130,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
                     },
               child: Text(
                 blockedByEmptyPlan
-                    ? 'Risk/SL ratio yields no valid levels'
+                    ? (_fixedLot ? 'Fewer than 2 orders fit' : 'Risk/SL ratio yields no valid levels')
                     : switch (state.connectionStatus) {
                         WebSocketConnectionStatus.connected => 'Deploy Grid',
                         WebSocketConnectionStatus.disconnected ||
@@ -1099,6 +1260,10 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       setState(() => _submitError = sideError);
       return;
     }
+    if (_fixedLot) {
+      await _deployFixedLot(context, notifier, symbol: symbol, rangeStart: rangeStart, rangeEnd: rangeEnd);
+      return;
+    }
     final gridLevels = int.parse(_gridLevelsController.text.trim());
     final outerSL = double.parse(_outerSlController.text.trim());
     final tp1 = _tp1;
@@ -1142,6 +1307,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       autoRecenter: _autoRecenter,
       lotSplitPercents: lotWeights,
       movedRange: _autoRecenter ? _reanchoredRange(rangeStart, rangeEnd) : null,
+      runnerPart: _runnerPart,
     );
     if (confirmed != true || !context.mounted) return;
     final copy = planCopyFor(ref, sourceRiskPercent: _totalRiskPercent);
@@ -1167,6 +1333,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       autoRecenter: _autoRecenter ? true : null,
       trailingStop: _trailingStop,
       lotWeights: lotWeights,
+      tpParts: _runnerPart ? 4 : null,
       copy: copy,
     );
     if (!context.mounted) return;
@@ -1176,6 +1343,112 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
       setState(() => _submitError = 'Grid was not sent -- check the connection.');
       return;
     }
+    _clearAfterDeploy();
+  }
+
+  /// Fixed-lot deploy: the sizer's own level count and lot, the typed max
+  /// loss as the ceiling the EA re-checks, and the Half/Full tier when the
+  /// max loss is 50 or 100. Never copied to other accounts: the count was
+  /// sized from this account's balance, margin and stop-out.
+  Future<void> _deployFixedLot(
+    BuildContext context,
+    DashboardNotifier notifier, {
+    required String symbol,
+    required double rangeStart,
+    required double rangeEnd,
+  }) async {
+    final plan = _fixedResult?.plan;
+    final risk = _fixedRisk;
+    if (plan == null || risk == null) {
+      setState(() => _submitError = 'No grid fits yet -- see the preview above the button.');
+      return;
+    }
+    final tier = riskTierForPercent(risk);
+    final gridCycles = _hasCycleExit && _gridCycles > 1 ? _gridCycles : null;
+    if (tier != null && gridCycles != null) {
+      setState(() => _submitError = 'A Half or Full grid can\'t recycle. Set Cycles to 1 under Grid Cycle.');
+      return;
+    }
+    final state = ref.read(dashboardProvider);
+    final digits = state.symbolInfoForSymbol(symbol)?.digits ?? 5;
+    final outerSL = double.parse(_outerSlController.text.trim());
+    final isBuy = _direction == OrderSide.buy;
+    final near = (isBuy ? plan.levels.last : plan.levels.first).toStringAsFixed(digits);
+    final far = (isBuy ? plan.levels.first : plan.levels.last).toStringAsFixed(digits);
+    final tps = [_tp1, _tp2, _tp3];
+    final parts = [
+      for (var i = 0; i < plan.partCounts.length; i++)
+        if (plan.partCounts[i] > 0)
+          i < 3 && tps[i] != null
+              ? '${plan.partCounts[i]} at TP${i + 1} ${tps[i]!.toStringAsFixed(digits)}'
+              : '${plan.partCounts[i]} with no TP',
+    ].join(' · ');
+    final body = StringBuffer()
+      ..write(
+        'Places ${plan.gridLevels} × ${plan.lotPerLevel.toStringAsFixed(2)} lot ${_direction.wireValue} orders on $symbol '
+        'from $near ${isBuy ? 'down' : 'up'} to $far. An order at the current price fills at market, the rest are limits. '
+        'Every order has stop loss ${outerSL.toStringAsFixed(digits)}.\n\n',
+      )
+      ..write('Take profit: $parts.\n\n')
+      ..write(
+        'If every order fills and the SL is hit you lose ≈ ${formatMoney(plan.lossAtSl, state.currency)} '
+        '(${plan.effectiveRiskPercent.toStringAsFixed(1)}% of balance).',
+      );
+    if (gridCycles != null) {
+      body.write('\n\nAuto-recycles up to $gridCycles times without asking again.');
+    }
+    if (tier == GridRiskTier.full) {
+      body.write(
+        '\n\nFull risk: the EA kill switch is paused until every order of this grid is closed. '
+        'Nothing else protects the account while it runs.',
+      );
+    }
+    final confirmed = await confirmDestructiveAction(
+      context,
+      title: tier == null
+          ? 'Fixed-lot grid ${_direction.wireValue} $symbol'
+          : '${tier == GridRiskTier.full ? 'Full' : 'Half'} risk grid ${_direction.wireValue} $symbol',
+      body: body.toString(),
+      confirmLabel: 'Place ${plan.gridLevels} orders',
+      danger: tier != null,
+    );
+    if (!confirmed || !context.mounted) return;
+
+    setState(() => _submitting = true);
+    final deployId = notifier.deployStrategyXGrid(
+      symbol: symbol,
+      direction: _direction,
+      rangeStart: rangeStart,
+      rangeEnd: rangeEnd,
+      gridLevels: plan.gridLevels,
+      outerSL: outerSL,
+      totalRiskPercent: tier?.percent ?? risk,
+      tp1: _tp1,
+      tp2: _tp2,
+      tp3: _tp3,
+      gridTpPercent: _gridTpPercent,
+      gridTrailArmPercent: _gridTrailArmPercent,
+      gridTrailGiveBackPercent: _gridTrailGiveBackPercent,
+      gridCycles: gridCycles,
+      autoRecenter: _autoRecenter ? true : null,
+      trailingStop: _trailingStop,
+      lotPerLevel: plan.lotPerLevel,
+      tpParts: _runnerPart ? 4 : null,
+      riskTier: tier,
+    );
+    if (!context.mounted) return;
+    setState(() => _submitting = false);
+    if (deployId == null) {
+      setState(() => _submitError = 'Grid was not sent -- check the connection.');
+      return;
+    }
+    _clearAfterDeploy();
+  }
+
+  /// Clears the per-trade fields after a deploy. The sizing choices (mode,
+  /// lot, max loss, risk %, the 4th part) stay: they are how the trader
+  /// trades, not part of one setup.
+  void _clearAfterDeploy() {
     _rangeStartController.clear();
     _rangeEndController.clear();
     _outerSlController.clear();
@@ -1212,6 +1485,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
     required bool autoRecenter,
     List<double>? lotSplitPercents,
     ({double start, double end})? movedRange,
+    bool runnerPart = false,
   }) {
     return showDialog<bool>(
       context: context,
@@ -1236,6 +1510,7 @@ class _StrategyXGridFormState extends ConsumerState<StrategyXGridForm> {
             if (tp1 != null) Text('TP1: $tp1'),
             if (tp2 != null) Text('TP2: $tp2'),
             if (tp3 != null) Text('TP3: $tp3'),
+            if (runnerPart) const Text('Split into quarters: the last quarter runs with no TP'),
             if (gridTpPercent != null) Text('Cycle target: ${gridTpPercent.toStringAsFixed(2)}% of balance'),
             if (gridTrailArmPercent != null && gridTrailGiveBackPercent != null)
               Text(

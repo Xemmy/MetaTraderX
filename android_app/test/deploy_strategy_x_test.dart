@@ -85,4 +85,48 @@ void main() {
       });
     });
   });
+  group('DeployStrategyXPayload fixed-lot fields', () {
+    DeployStrategyXPayload fixed({double? lotPerLevel, int? tpParts, GridRiskTier? riskTier}) => DeployStrategyXPayload(
+          deployId: 'd2',
+          symbol: 'XAUUSD',
+          direction: OrderSide.buy,
+          rangeStart: 3607,
+          rangeEnd: 3602,
+          gridLevels: 9,
+          outerSL: 3594,
+          totalRiskPercent: 50,
+          lotPerLevel: lotPerLevel,
+          tpParts: tpParts,
+          riskTier: riskTier,
+        );
+
+    test('carries the lot, the four parts and the tier on the wire', () {
+      final json = fixed(lotPerLevel: 0.05, tpParts: 4, riskTier: GridRiskTier.half).toJson();
+      expect(json['lotPerLevel'], 0.05);
+      expect(json['tpParts'], 4);
+      expect(json['riskTier'], 'HALF');
+    });
+
+    test('omits every fixed-lot key when unset (the schema rejects null)', () {
+      final json = fixed().toJson();
+      expect(json.containsKey('lotPerLevel'), isFalse);
+      expect(json.containsKey('tpParts'), isFalse);
+      expect(json.containsKey('riskTier'), isFalse);
+    });
+
+    test('keeps the fixed-lot fields through a Trade Anyway re-send', () {
+      final json = fixed(lotPerLevel: 0.05, tpParts: 4, riskTier: GridRiskTier.full)
+          .withOverrideGuard('MARKET_REGIME_TRENDING')
+          .toJson();
+      expect(json['lotPerLevel'], 0.05);
+      expect(json['tpParts'], 4);
+      expect(json['riskTier'], 'FULL');
+      expect(json['overrideGuard'], 'MARKET_REGIME_TRENDING');
+    });
+
+    test('maps each tier to its exact percent', () {
+      expect(GridRiskTier.half.percent, 50);
+      expect(GridRiskTier.full.percent, 100);
+    });
+  });
 }

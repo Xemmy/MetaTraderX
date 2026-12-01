@@ -33,6 +33,9 @@ class DeployStrategyXPayload {
     this.overrideGuard,
     this.trailingStop = false,
     this.lotWeights,
+    this.lotPerLevel,
+    this.tpParts,
+    this.riskTier,
   });
 
   final String deployId;
@@ -114,6 +117,25 @@ class DeployStrategyXPayload {
   /// is also what an EA older than 3.20 does with any value here.
   final List<double>? lotWeights;
 
+  /// Fixed lot for every leg ("0.05 per order"). [gridLevels] is then the
+  /// most legs of this lot that fit [totalRiskPercent] at [outerSL]
+  /// (fixed_lot_grid_calculator.dart), and [totalRiskPercent] becomes the
+  /// ceiling the EA re-checks: it places every leg or refuses the grid,
+  /// never trims it. Not combinable with [lotWeights]. Null keeps the
+  /// risk-sized legs.
+  final double? lotPerLevel;
+
+  /// 3 (null) = TP1/TP2/TP3 thirds; 4 = quarters, the last one a runner with
+  /// no TP ("TP4 open"). Buckets go by level index from the range's low edge
+  /// (gridBucketForLevel), so the runner is the highest-priced quarter.
+  final int? tpParts;
+
+  /// Half (50%) or Full (100%) of balance at the stop, for a fixed-lot grid
+  /// only; [totalRiskPercent] must then be exactly 50 or 100. A Full grid
+  /// pauses the EA's equity kill-switch while any of its legs is live. Null
+  /// on an ordinary grid (at most 20%).
+  final GridRiskTier? riskTier;
+
   DeployStrategyXPayload withOverrideGuard(String code) => DeployStrategyXPayload(
         deployId: deployId,
         symbol: symbol,
@@ -133,6 +155,9 @@ class DeployStrategyXPayload {
         autoRecenter: autoRecenter,
         trailingStop: trailingStop,
         lotWeights: lotWeights,
+        lotPerLevel: lotPerLevel,
+        tpParts: tpParts,
+        riskTier: riskTier,
         overrideGuard: code,
       );
 
@@ -159,6 +184,9 @@ class DeployStrategyXPayload {
         autoRecenter: autoRecenter,
         trailingStop: trailingStop,
         lotWeights: lotWeights,
+        lotPerLevel: lotPerLevel,
+        tpParts: tpParts,
+        riskTier: riskTier,
         overrideGuard: overrideGuard,
       );
 
@@ -182,5 +210,22 @@ class DeployStrategyXPayload {
         if (trailingStop) 'trailingStop': true,
         if (overrideGuard != null) 'overrideGuard': overrideGuard,
         if (lotWeights != null) 'lotWeights': lotWeights,
+        if (lotPerLevel != null) 'lotPerLevel': lotPerLevel,
+        if (tpParts != null) 'tpParts': tpParts,
+        if (riskTier != null) 'riskTier': riskTier!.wireValue,
       };
+}
+
+/// DEPLOY_STRATEGY_X.riskTier: the two whole-balance shares a fixed-lot grid
+/// may be sized to, the same two a Max Lot ladder offers.
+enum GridRiskTier {
+  half('HALF', 50),
+  full('FULL', 100);
+
+  const GridRiskTier(this.wireValue, this.percent);
+
+  final String wireValue;
+
+  /// The exact totalRiskPercent this tier must be sent with.
+  final double percent;
 }

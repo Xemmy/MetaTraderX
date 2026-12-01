@@ -78,7 +78,10 @@ import {
 } from "../analysis/symbolExposure";
 import {
   checkGridRisk,
+  checkGridRiskTier,
   checkGridMarginRequirement,
+  gridLevelPrices,
+  GRID_RISK_TIER_PERCENT,
   checkDailyLossLimit,
   checkMarketRegimeForGrid,
   regimeIfForSymbol,
@@ -486,6 +489,15 @@ export class WsRelayServer {
 
   /** Latest ACCOUNT_INFO.leverage per account_id, used by the Free Margin Ratio guard. */
   private readonly lastLeverageByAccount = new Map<string, number>();
+  /**
+   * Half/Full grids this bridge forwarded, per account then deployId, so a
+   * later MODIFY_GRID on one is measured against its own 50/100% rather than
+   * the bridge-wide grid cap. In memory only: after a bridge restart a tiered
+   * grid's stop can still be tightened (a risk-reducing modify always passes
+   * checkGridModifyRisk), but widening it past the bridge-wide cap is refused
+   * -- the safe direction to forget in.
+   */
+  private readonly gridRiskTierByAccount = new Map<string, Map<string, number>>();
 
   /** Latest EMERGENCY_HALT payload per account_id, replayed to newly connecting clients same as ACCOUNT_INFO. */
   private readonly lastEmergencyHaltByAccount = new Map<string, unknown>();
@@ -1345,6 +1357,21 @@ export class WsRelayServer {
    * so the first non-zero value is the grid's. Undefined when no leg reports
    * a stop, which the guard treats as "cannot prove this is a reduction".
    */
+  private noteGridRiskTier(accountId: string, deployId: string, tier: keyof typeof GRID_RISK_TIER_PERCENT): void {
+    let byDeploy = this.gridRiskTierByAccount.get(accountId);
+    if (!byDeploy) {
+      byDeploy = new Map();
+      this.gridRiskTierByAccount.set(accountId, byDeploy);
+    }
+    byDeploy.set(deployId, GRID_RISK_TIER_PERCENT[tier]);
+  }
+
+  /** The 50/100% a Half/Full grid was deployed at, or undefined for an ordinary grid (see gridRiskTierByAccount). */
+  private gridRiskTierPercent(accountId: string | undefined, deployId: string): number | undefined {
+    if (!accountId) return undefined;
+    return this.gridRiskTierByAccount.get(accountId)?.get(deployId);
+  }
+
   private currentGridOuterSl(accountId: string | undefined, orderId: string): number | undefined {
     if (!accountId) return undefined;
     for (const raw of this.cachedLegs(accountId)) {
@@ -1780,6 +1807,14 @@ export class WsRelayServer {
       }
     }
 
+    // A Half/Full grid risks a share of ONE account's balance the trader
+    // confirmed for that account; copying it to every terminal would risk
+    // the same share of each without that confirmation.
+    if (type === "DEPLOY_STRATEGY_X" && broadcast === true && (envelope.payload as DeployStrategyXPayload | undefined)?.riskTier !== undefined) {
+      this.sendError(socket, "BROADCAST_NOT_ALLOWED", "A Half or Full grid cannot be sent to every account at once.", correlationId, accountId);
+      return;
+    }
+
     // Pre-trade guards (drawdown, daily loss, grid risk, margin, regime,
     // slippage). A single-account command is checked once against its
     // resolved terminal. A Trade Copier broadcast is checked once PER
@@ -2034,6 +2069,20 @@ export class WsRelayServer {
         return rejection;
       }
 
+      // Field pairings the schema can't express (tier <-> percent, tier ->
+      // fixed lot, fixed lot vs lot split). Before every market-dependent
+      // guard: an unpaired grid is refused whatever the market is doing.
+      const tierCheck = checkGridRiskTier(gridPayload);
+      if (!tierCheck.allowed) {
+        const rejection: GuardRejection = {
+          code: tierCheck.code ?? "GRID_RISK_EXCEEDED",
+          reason: tierCheck.reason,
+          correlationId: gridPayload.deployId,
+        };
+        logger.warn("Rejected DEPLOY_STRATEGY_X: risk tier pairing", { clientId, reason: tierCheck.reason });
+        return rejection;
+      }
+
       // Phase 13 Smart Market Regime Detection: pause automated grid
       // deployment/expansion while the EA's most recently broadcast regime
       // for this account is Trending AND the requested range overlaps the
@@ -2097,6 +2146,7 @@ export class WsRelayServer {
       const riskCheck = checkGridRisk({
         totalRiskPercent: gridPayload.totalRiskPercent,
         accountBalance,
+        riskTier: gridPayload.riskTier,
       });
       if (!riskCheck.allowed) {
         const rejection: GuardRejection = { code: "GRID_RISK_EXCEEDED", reason: riskCheck.reason, correlationId: correlationId };
@@ -2107,30 +2157,53 @@ export class WsRelayServer {
         return rejection;
       }
 
-      // Free Margin Ratio pre-validation (Phase RISK): estimates the total
-      // margin every proposed grid level would reserve and rejects the
-      // deploy before it ever reaches the EA if free margin would fall
-      // below config.risk.minFreeMarginRatioPercent of that total.
-      const marginCheck = checkGridMarginRequirement({
-        rangeStart: gridPayload.rangeStart,
-        rangeEnd: gridPayload.rangeEnd,
-        gridLevels: gridPayload.gridLevels,
-        outerSL: gridPayload.outerSL,
-        totalRiskPercent: gridPayload.totalRiskPercent,
-        accountBalance,
-        freeMargin: guardAccountId ? this.lastFreeMarginByAccount.get(guardAccountId) : undefined,
-        leverage: guardAccountId ? this.lastLeverageByAccount.get(guardAccountId) : undefined,
-        symbolMeta: guardAccountId ? this.lastSymbolMetaByAccount.get(guardAccountId) : undefined,
-        direction: gridPayload.direction,
-        lotWeights: gridPayload.lotWeights,
-      });
-      if (!marginCheck.allowed) {
-        const rejection: GuardRejection = { code: "MARGIN_REQUIREMENT_EXCEEDED", reason: marginCheck.reason, correlationId: correlationId };
-        logger.warn("Rejected DEPLOY_STRATEGY_X: free margin ratio guard tripped", {
-          clientId,
-          reason: marginCheck.reason,
+      // A Half/Full grid is sized app-side to the edge of what the account
+      // can carry to its stop, like a Max Lot ladder, so the 300% reserve
+      // below would refuse every one of them by design. It gets the ladder's
+      // own stale-data backstop instead: every leg filled must fit the free
+      // margin. The EA re-checks with OrderCalcMargin before placing anything.
+      if (gridPayload.riskTier !== undefined && gridPayload.lotPerLevel !== undefined) {
+        const tierMargin = checkMaxLotLadderMargin({
+          symbol: gridPayload.symbol,
+          levels: gridLevelPrices(gridPayload.rangeStart, gridPayload.rangeEnd, gridPayload.gridLevels),
+          lotPerLevel: gridPayload.lotPerLevel,
+          freeMargin: guardAccountId ? this.lastFreeMarginByAccount.get(guardAccountId) : undefined,
+          leverage: guardAccountId ? this.lastLeverageByAccount.get(guardAccountId) : undefined,
+          symbolMeta: guardAccountId ? this.lastSymbolMetaByAccount.get(guardAccountId) : undefined,
         });
-        return rejection;
+        if (!tierMargin.allowed) {
+          const rejection: GuardRejection = { code: "MARGIN_REQUIREMENT_EXCEEDED", reason: tierMargin.reason, correlationId: gridPayload.deployId };
+          logger.warn("Rejected DEPLOY_STRATEGY_X: tiered grid margin guard tripped", { clientId, reason: tierMargin.reason });
+          return rejection;
+        }
+        if (guardAccountId) this.noteGridRiskTier(guardAccountId, gridPayload.deployId, gridPayload.riskTier);
+      } else {
+        // Free Margin Ratio pre-validation (Phase RISK): estimates the total
+        // margin every proposed grid level would reserve and rejects the
+        // deploy before it ever reaches the EA if free margin would fall
+        // below config.risk.minFreeMarginRatioPercent of that total.
+        const marginCheck = checkGridMarginRequirement({
+          rangeStart: gridPayload.rangeStart,
+          rangeEnd: gridPayload.rangeEnd,
+          gridLevels: gridPayload.gridLevels,
+          outerSL: gridPayload.outerSL,
+          totalRiskPercent: gridPayload.totalRiskPercent,
+          accountBalance,
+          freeMargin: guardAccountId ? this.lastFreeMarginByAccount.get(guardAccountId) : undefined,
+          leverage: guardAccountId ? this.lastLeverageByAccount.get(guardAccountId) : undefined,
+          symbolMeta: guardAccountId ? this.lastSymbolMetaByAccount.get(guardAccountId) : undefined,
+          direction: gridPayload.direction,
+          lotWeights: gridPayload.lotWeights,
+          lotPerLevel: gridPayload.lotPerLevel,
+        });
+        if (!marginCheck.allowed) {
+          const rejection: GuardRejection = { code: "MARGIN_REQUIREMENT_EXCEEDED", reason: marginCheck.reason, correlationId: correlationId };
+          logger.warn("Rejected DEPLOY_STRATEGY_X: free margin ratio guard tripped", {
+            clientId,
+            reason: marginCheck.reason,
+          });
+          return rejection;
+        }
       }
     }
 
@@ -2172,6 +2245,7 @@ export class WsRelayServer {
           newOuterSL,
           symbolMeta: this.gridSymbolMeta(guardAccountId, modifyPayload.orderId),
           accountBalance,
+          maxPercentOverride: this.gridRiskTierPercent(guardAccountId, modifyPayload.orderId),
         });
         if (!riskCheck.allowed) {
           const rejection: GuardRejection = { code: "GRID_RISK_EXCEEDED", reason: riskCheck.reason, correlationId: modifyPayload.orderId };

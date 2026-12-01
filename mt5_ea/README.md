@@ -385,6 +385,19 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   (`lotWeightsCsv`, persisted in the grid-state snapshot) so dormant activation and every Scalp Grid
   recycle keep it. A count that doesn't match `gridLevels`, or a non-positive weight, rejects the
   deploy. Omitted = the historical equal-risk-per-level split.
+  **Fixed-lot grid** (EA 4.49+): optional `lotPerLevel` (0 < lot <= 1) gives every leg exactly
+  that lot; the app chose `gridLevels` as the most legs that fit, and `totalRiskPercent` becomes the
+  ceiling. `PlaceGridLevelsFixedLot` places every leg or none: it refuses the whole grid when the lot
+  is not a valid broker volume, the lot cap or the staggered-entry cap (`InpTotalVolume`, for the leg
+  at market) would shrink it, a leg sits inside the broker stop distance, the summed loss at
+  `outerSL` is over the ceiling (0.5% tolerance), every leg filled needs more than the free margin,
+  or the broker's order cap would bind. Not combinable with `lotWeights`. Optional `tpParts` 4
+  splits the TP buckets into quarters, the last (highest-priced) quarter a runner with no TP; every
+  bucket lookup (placement, MODIFY_GRID re-bucketing, the TP1 trigger) reads it. Optional
+  `riskTier` `HALF`/`FULL` allows `totalRiskPercent` of exactly 50/100 (otherwise at most 20), needs
+  `lotPerLevel` and refuses `gridCycles` > 1; while a FULL grid has any leg live
+  (`GridFullTierKillSwitchPaused`) the equity kill-switch skips its trip, as for a FULL Max Lot
+  ladder, and re-arms when the grid is gone. All three are persisted in the grid-state snapshot.
 - `EXECUTE_ORDER.reanchorStops` (optional, EA 3.30+) — set by the app on a **copy-trade leg bound
   for a different broker** than the one the stops were priced on, together with `price` (the source
   feed's quote). `HandleExecuteOrder` shifts `stopLoss`/`takeProfit` by (this terminal's entry −

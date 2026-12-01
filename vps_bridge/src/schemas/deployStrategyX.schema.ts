@@ -49,7 +49,13 @@ export const deployStrategyXSchema = {
     // `legVolumes[].level` for the same bound from the other direction.
     gridLevels: { type: "integer", minimum: 2, maximum: 500 },
     outerSL: { type: "number", exclusiveMinimum: 0 },
-    totalRiskPercent: { type: "number", exclusiveMinimum: 0, maximum: 20 },
+    /**
+     * At most 20 for an ordinary grid. 50 and 100 exist only for a fixed-lot
+     * grid that names the matching `riskTier` (HALF/FULL). JSON Schema can't
+     * pair two fields, so wsServer.ts and the EA each enforce that pairing
+     * (risk/gridRiskGuard.ts's checkGridRiskTier).
+     */
+    totalRiskPercent: { type: "number", exclusiveMinimum: 0, maximum: 100 },
     tp1: { type: "number", exclusiveMinimum: 0 },
     tp2: { type: "number", exclusiveMinimum: 0 },
     tp3: { type: "number", exclusiveMinimum: 0 },
@@ -167,5 +173,36 @@ export const deployStrategyXSchema = {
       maxItems: 500,
       items: { type: "number", exclusiveMinimum: 0, maximum: 100 },
     },
+    /**
+     * Fixed lot for every leg ("0.05 per order"). The app picks `gridLevels`
+     * as the most legs that fit `totalRiskPercent` at `outerSL` and still
+     * leave the account above the broker's stop-out there
+     * (fixed_lot_grid_calculator.dart). `totalRiskPercent` stays required and
+     * becomes the CEILING: the EA sums lot x distance to the stop over every
+     * leg and refuses the whole grid -- never trims it -- when that is over
+     * the ceiling, when the lot is not a valid broker volume, or when the
+     * EA's lot cap would shrink it. Not combinable with `lotWeights`. The
+     * 1-lot ceiling is the same per-order bound DEPLOY_MAX_LOT_LADDER uses.
+     */
+    lotPerLevel: { type: "number", exclusiveMinimum: 0, maximum: 1 },
+    /**
+     * How many take-profit parts the ladder is split into. 3 (the default)
+     * is the TP1/TP2/TP3 thirds. 4 adds a last quarter with no take profit,
+     * a runner ("TP4 open"): the levels are split into quarters by index
+     * (level 0 = the range's low edge), so the runner is the highest-priced
+     * quarter. It keeps the shared outer stop and is moved to breakeven by
+     * the TP1 trigger like any other winner.
+     */
+    tpParts: { type: "integer", enum: [3, 4] },
+    /**
+     * HALF (50) or FULL (100): the trader has chosen to risk that share of
+     * the balance on this one grid, the same two sizes DEPLOY_MAX_LOT_LADDER
+     * offers. Requires `lotPerLevel` and a `totalRiskPercent` of exactly 50
+     * or 100, and no Scalp Grid recycling (`gridCycles` > 1). A FULL grid
+     * pauses the EA's equity kill-switch while any of its legs is live, as a
+     * FULL ladder does. An enum rather than a free percent so a stray value
+     * can't ask for, say, a 70% grid.
+     */
+    riskTier: { type: "string", enum: ["HALF", "FULL"] },
   },
 } as const;

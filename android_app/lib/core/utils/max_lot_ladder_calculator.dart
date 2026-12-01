@@ -321,6 +321,45 @@ List<double> _levels(double entry, double last, int n, double tickSize, int digi
   ];
 }
 
+/// The money limits a ladder of equal-lot orders must meet to reach its stop,
+/// exposed so fixed_lot_grid_calculator.dart judges a grid with exactly the
+/// same maths as a Max Lot ladder. [levels] are in FILL ORDER (nearest the
+/// market first); [moneyPerPrice] and [marginPerUnitPrice] are for one
+/// order's lot. `failure` is null when the ladder passes:
+///  * the loss with every order filled at the stop is within [riskBudget];
+///  * walking price from the first fill to the stop, there is always free
+///    margin for the next fill;
+///  * at the stop, everything filled, equity is still above the broker's
+///    stop-out -- the stop ends the trade, not the broker.
+({double loss, double margin, MaxLotLimit? failure}) checkLadderSurvival({
+  required List<double> levels,
+  required double sl,
+  required bool isBuy,
+  required double moneyPerPrice,
+  required double marginPerUnitPrice,
+  required double spread,
+  required double equity,
+  required double usedMargin,
+  required double riskBudget,
+  required double stopOutLevel,
+  required bool stopOutIsMoney,
+}) {
+  final c = _check(
+    levels: levels,
+    sl: sl,
+    isBuy: isBuy,
+    moneyPerPrice: moneyPerPrice,
+    marginPerUnitPrice: marginPerUnitPrice,
+    spread: spread,
+    equity: equity,
+    usedMargin: usedMargin,
+    riskBudget: riskBudget,
+    stopOutLevel: stopOutLevel,
+    stopOutIsMoney: stopOutIsMoney,
+  );
+  return (loss: c.loss, margin: c.margin, failure: c.failure);
+}
+
 _Check _check({
   required List<double> levels,
   required double sl,

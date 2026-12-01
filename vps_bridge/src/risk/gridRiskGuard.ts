@@ -37,7 +37,22 @@ export interface GridRiskCheckInput {
    * a future cash-denominated rule here needs no call-site churn.
    */
   accountBalance?: number;
+  /**
+   * DEPLOY_STRATEGY_X.riskTier. A tiered grid has already been bounded to
+   * exactly 50% or 100% by checkGridRiskTier, a size the trader chose on
+   * purpose, so the account-risk ceiling below does not apply to it (the
+   * same stance maxLotLadderGuard.ts takes for Max Lot ladders).
+   */
+  riskTier?: GridRiskTier;
 }
+
+export type GridRiskTier = "HALF" | "FULL";
+
+/** Percent of balance each tier stands for -- the only two values a tiered grid may carry. */
+export const GRID_RISK_TIER_PERCENT: Readonly<Record<GridRiskTier, number>> = { HALF: 50, FULL: 100 };
+
+/** Ceiling for an untiered grid: the schema's maximum before tiers existed, mirrored by the EA. */
+export const GRID_UNTIERED_MAX_RISK_PERCENT = 20;
 
 export interface GridRiskCheckResult {
   allowed: boolean;
@@ -59,7 +74,10 @@ export interface GridRiskCheckResult {
  * checkGridMarginRequirement (free-margin ratio) and checkDailyLossLimit
  * (money loss cap); this one is purely the percent cap it says it is.
  */
-export function checkGridRisk({ totalRiskPercent }: GridRiskCheckInput): GridRiskCheckResult {
+export function checkGridRisk({ totalRiskPercent, riskTier }: GridRiskCheckInput): GridRiskCheckResult {
+  if (riskTier !== undefined) {
+    return { allowed: true };
+  }
   const maxPercent = config.risk.maxGridRiskPercent;
 
   if (totalRiskPercent > maxPercent) {
@@ -70,6 +88,85 @@ export function checkGridRisk({ totalRiskPercent }: GridRiskCheckInput): GridRis
   }
 
   return { allowed: true };
+}
+
+export interface GridRiskTierResult extends GridRiskCheckResult {
+  /** The ERROR code to refuse with: a field conflict is INVALID_PAYLOAD, a risk size is GRID_RISK_EXCEEDED. */
+  code?: "INVALID_PAYLOAD" | "GRID_RISK_EXCEEDED";
+}
+
+export interface GridRiskTierInput {
+  totalRiskPercent: number;
+  riskTier?: GridRiskTier;
+  lotPerLevel?: number;
+  lotWeights?: readonly number[];
+  gridCycles?: number;
+}
+
+/**
+ * The field pairings deployStrategyX.schema.ts can't express, checked before
+ * any other grid guard. The EA repeats every one of them (StrategyXGrid.mqh's
+ * HandleDeployStrategyX), so a bypassed or outdated bridge still can't place
+ * an unpaired grid.
+ *
+ *   - Over 20% needs a tier, and a tier needs exactly its own percent: a
+ *     stray 70, or a HALF grid sent at 100, is refused rather than guessed.
+ *   - A tier needs `lotPerLevel`: the app sized that grid leg by leg and
+ *     showed the trader the loss at the stop, which is what the tier confirms.
+ *   - A tier can't recycle (`gridCycles` > 1): each recycle would re-risk the
+ *     whole tier with no confirmation in between.
+ *   - `lotPerLevel` and `lotWeights` both decide each leg's lots, so a grid
+ *     carrying both has no single meaning.
+ */
+export function checkGridRiskTier({
+  totalRiskPercent,
+  riskTier,
+  lotPerLevel,
+  lotWeights,
+  gridCycles,
+}: GridRiskTierInput): GridRiskTierResult {
+  if (lotPerLevel !== undefined && lotWeights !== undefined) {
+    return { allowed: false, code: "INVALID_PAYLOAD", reason: "A grid can use a fixed lot per order or a lot split, not both" };
+  }
+  if (riskTier === undefined) {
+    if (totalRiskPercent > GRID_UNTIERED_MAX_RISK_PERCENT) {
+      return {
+        allowed: false,
+        code: "GRID_RISK_EXCEEDED",
+        reason: `Total grid risk ${totalRiskPercent}% is above ${GRID_UNTIERED_MAX_RISK_PERCENT}%: only a fixed-lot Half (50%) or Full (100%) grid may go higher`,
+      };
+    }
+    return { allowed: true };
+  }
+  const tierPercent = GRID_RISK_TIER_PERCENT[riskTier];
+  if (tierPercent === undefined || totalRiskPercent !== tierPercent) {
+    return {
+      allowed: false,
+      code: "GRID_RISK_EXCEEDED",
+      reason: `A ${riskTier} grid must risk exactly ${tierPercent}% of balance, not ${totalRiskPercent}%`,
+    };
+  }
+  if (lotPerLevel === undefined) {
+    return { allowed: false, code: "INVALID_PAYLOAD", reason: `A ${riskTier} grid needs a fixed lot per order` };
+  }
+  if (gridCycles !== undefined && gridCycles > 1) {
+    return { allowed: false, code: "INVALID_PAYLOAD", reason: `A ${riskTier} grid can't recycle: set cycles to 1` };
+  }
+  return { allowed: true };
+}
+
+/**
+ * Entry price of every level, ascending from the range's low edge -- the same
+ * `lo + step * level` StrategyXGrid.mqh's PlaceGridLevels walks.
+ */
+export function gridLevelPrices(rangeStart: number, rangeEnd: number, gridLevels: number): number[] {
+  const lo = Math.min(rangeStart, rangeEnd);
+  const hi = Math.max(rangeStart, rangeEnd);
+  if (!Number.isFinite(gridLevels) || gridLevels < 2) return [];
+  const step = (hi - lo) / (gridLevels - 1);
+  const prices: number[] = [];
+  for (let level = 0; level < gridLevels; level++) prices.push(lo + step * level);
+  return prices;
 }
 
 /** Symbol contract specs needed to estimate margin -- mirrors the `symbol` block BridgeEA.mq5's BuildAccountInfoJson sends on ACCOUNT_INFO. */
@@ -94,6 +191,8 @@ export interface GridMarginCheckInput {
   direction?: "BUY" | "SELL";
   /** DEPLOY_STRATEGY_X.lotWeights -- see gridLevelRiskShares below. */
   lotWeights?: number[];
+  /** DEPLOY_STRATEGY_X.lotPerLevel: every level carries exactly this lot, so the estimate needs no risk split. */
+  lotPerLevel?: number;
 }
 
 /**
@@ -173,6 +272,7 @@ export function checkGridMarginRequirement({
   symbolMeta,
   direction,
   lotWeights,
+  lotPerLevel,
 }: GridMarginCheckInput): GridRiskCheckResult {
   if (
     accountBalance === undefined ||
@@ -211,7 +311,10 @@ export function checkGridMarginRequirement({
   // fall back to the equal-risk estimate rather than guessing.
   const weights =
     lotWeights && direction ? lotWeightsByLevel(lotWeights, direction) : undefined;
-  const lotsByLevel = gridLevelLots(moneyPerLotByLevel, totalRiskMoney, weights);
+  const lotsByLevel =
+    lotPerLevel !== undefined && lotPerLevel > 0
+      ? moneyPerLotByLevel.map(() => lotPerLevel)
+      : gridLevelLots(moneyPerLotByLevel, totalRiskMoney, weights);
   if (!lotsByLevel) {
     return { allowed: true };
   }

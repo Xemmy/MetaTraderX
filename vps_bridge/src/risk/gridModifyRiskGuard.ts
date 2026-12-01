@@ -50,6 +50,13 @@ export interface GridModifyRiskInput {
   symbolMeta?: { tickValue: number; tickSize: number };
   /** Latest known ACCOUNT_INFO balance for this account, if any. */
   accountBalance?: number;
+  /**
+   * The ceiling for THIS grid when it is not the bridge-wide
+   * config.risk.maxGridRiskPercent: a Half/Full grid (DEPLOY_STRATEGY_X.riskTier)
+   * was deployed at 50/100% on purpose, so moving its stop is measured
+   * against that. Never lowers the ceiling below the bridge-wide one.
+   */
+  maxPercentOverride?: number;
 }
 
 export interface GridModifyRiskResult {
@@ -91,6 +98,7 @@ export function checkGridModifyRisk({
   newOuterSL,
   symbolMeta,
   accountBalance,
+  maxPercentOverride,
 }: GridModifyRiskInput): GridModifyRiskResult {
   if (
     legs.length === 0 ||
@@ -106,7 +114,7 @@ export function checkGridModifyRisk({
 
   const projectedRiskUsd = sumLegRisk(legs, newOuterSL, symbolMeta);
   const projectedRiskPercent = (projectedRiskUsd / accountBalance) * 100;
-  const maxPercent = config.risk.maxGridRiskPercent;
+  const maxPercent = Math.max(config.risk.maxGridRiskPercent, maxPercentOverride ?? 0);
 
   if (projectedRiskPercent <= maxPercent + 1e-9) {
     return { allowed: true, projectedRiskUsd, projectedRiskPercent };

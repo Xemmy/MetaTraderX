@@ -9,6 +9,10 @@ class WhatsNewEntry {
 /// Newest first. Only what a trader can see or use: no internal refactors.
 /// Wording follows the rest of the Help text: nothing promises profit.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry(version: '2.75', items: [
+    'X Grid has a Fixed lot mode: type the lot per order (for example 0.05) and your max loss at the Outer SL, and the app places as many orders across the range as fit, while the account still reaches the SL without a broker stop-out. Half (50%) and Full (100%) are offered with an extra confirmation; Full pauses the kill switch until the grid is closed. Needs bridge 1.43 and EA 4.49.',
+    'The take-profit ladder can split into four parts with the last one open: TP1, TP2 and TP3 each get a quarter and the last quarter runs with no take profit.',
+  ]),
   WhatsNewEntry(version: '2.74', items: [
     'Zones (turn on under Settings, then Execution): mark a Buy or Sell price band and place a ladder of limit orders inside it, with one stop loss, one take profit (Scalp Small, Mid or Big, which you can edit) and a risk percent. Optional reentries re-place the limits after each take profit; a stop loss ends the zone. Needs bridge 1.42 and EA 4.46 or later.',
     'The drawdown kill switch now measures from your best closed balance, so giving back open profit on a winning day no longer closes your trades. Needs EA 4.48.',

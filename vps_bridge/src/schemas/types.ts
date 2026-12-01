@@ -1252,6 +1252,12 @@ export interface DeployStrategyXPayload {
    * ignores the field.
    */
   lotWeights?: number[];
+  /** Fixed lot for every leg; `totalRiskPercent` becomes the ceiling (deployStrategyX.schema.ts). Not with `lotWeights`. */
+  lotPerLevel?: number;
+  /** 3 (default) = TP1/TP2/TP3 thirds; 4 = quarters, the last one a runner with no TP. */
+  tpParts?: 3 | 4;
+  /** HALF = 50%, FULL = 100% of balance at the stop; fixed-lot grids only. FULL pauses the EA kill-switch while live. */
+  riskTier?: "HALF" | "FULL";
 }
 
 /**
