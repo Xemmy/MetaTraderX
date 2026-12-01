@@ -71,8 +71,9 @@ class SafetyLockoutResetInfo {
 
   final double equity;
 
-  /// The freshly re-seeded high-water mark -- equal to [equity], since the
-  /// EA re-seeds from current equity and discards the pre-halt peak.
+  /// The freshly re-seeded kill-switch base. The EA re-seeds from current
+  /// equity, or (EA 4.48+) from the lower of balance and equity, so open
+  /// profit is never part of it; the pre-halt base is discarded.
   final double peakEquity;
   final int timestamp;
 

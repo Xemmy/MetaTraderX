@@ -11,6 +11,7 @@ class WhatsNewEntry {
 const List<WhatsNewEntry> kWhatsNew = [
   WhatsNewEntry(version: '2.74', items: [
     'Zones (turn on under Settings, then Execution): mark a Buy or Sell price band and place a ladder of limit orders inside it, with one stop loss, one take profit (Scalp Small, Mid or Big, which you can edit) and a risk percent. Optional reentries re-place the limits after each take profit; a stop loss ends the zone. Needs bridge 1.42 and EA 4.46 or later.',
+    'The drawdown kill switch now measures from your best closed balance, so giving back open profit on a winning day no longer closes your trades. Needs EA 4.48.',
     'An optional alert tells you when price gets close to a zone and when a limit fills. The Dashboard shows one quiet line while a zone is close or filled.',
   ]),
   WhatsNewEntry(version: '2.71', items: [

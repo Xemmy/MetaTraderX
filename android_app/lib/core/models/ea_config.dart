@@ -175,7 +175,9 @@ class EaKillSwitchConfigValues {
     required this.preferHedgeOnTrip,
   });
 
-  /// Equity floor as percent of peak equity. Clamped EA-side to 0 (disabled)
+  /// Equity floor as percent below the kill-switch base: the session's best
+  /// closed balance (EA 4.48+; open profit never raises it), or the day's
+  /// start in day-start mode. Clamped EA-side to 0 (disabled)
   /// or [1, 99].
   final double maxDrawdownPercent;
 

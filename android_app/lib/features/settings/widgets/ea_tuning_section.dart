@@ -995,7 +995,7 @@ class _KillSwitchTuningSectionState extends ConsumerState<KillSwitchTuningSectio
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'The kill switch trips when your equity drops this many percent below its highest value this session. Example: 20 means a 20% fall from the peak.',
+                  'The kill switch trips when your equity drops this many percent below your best closed balance this session. Open profit never counts, so giving back a winning trade cannot trip it. Example: 20 means equity 20% below that balance.',
                   style: Theme.of(builderContext).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 12),

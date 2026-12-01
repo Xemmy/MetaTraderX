@@ -67,7 +67,8 @@ class SetEaConfigPayload {
   /// its own confirmation rather than on any later frame.
   final String? requestId;
 
-  /// Equity kill-switch ceiling, percent of peak equity. Applies live to the
+  /// Equity kill-switch ceiling, percent below the best closed balance (EA
+  /// 4.48+; open profit never counts). Applies live to the
   /// NEXT trip -- not itself an action, so unlike every `rescue` field below
   /// there is no arm-time snapshot to reason about.
   final double? maxDrawdownPercent;

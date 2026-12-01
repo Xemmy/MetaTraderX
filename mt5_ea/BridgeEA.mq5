@@ -181,7 +181,7 @@
 //   needed.
 //
 #property copyright "Trade Manager Ecosystem"
-#property version   "4.47"
+#property version   "4.48"
 #property description "Bridges MT5 to the vps_bridge TCP relay: account snapshot, live quotes, multi-tranche async execution, FIBL, Chandelier trailing runner, Strategy X Grid."
 
 #include "Logging.mqh"
@@ -274,11 +274,16 @@ const double kMinDrawdownPercent       = 1.0;
 const double kMaxDrawdownPercentCeiling = 99.0;
 input double InpMaxAccountDrawdownPercent = 80.0;   // equity kill-switch ceiling %, 0 = off, else 1-99
 // What InpMaxAccountDrawdownPercent is measured FROM.
-//   KS_BASE_PEAK      -- the session's equity high-water mark (historical
-//                        behaviour). It ratchets up with every unrealized gain
-//                        and only resets on EA restart / RESET_SAFETY_LOCKOUT,
-//                        so "4%" can mean a much larger dollar loss than 4% of
-//                        the balance the trader started the day with.
+//   KS_BASE_PEAK      -- the session's best CLOSED balance (EA 4.48+). Seeded
+//                        at min(balance, equity) on start / reset, then raised
+//                        only by realized profit. Open profit never moves it,
+//                        so giving back a floating gain can never trip the
+//                        switch; an open LOSS still counts, because equity is
+//                        what is compared against the line. Before 4.48 this
+//                        was the equity high-water mark, which ratcheted up
+//                        with every unrealized gain and tripped on a profitable
+//                        day once enough open profit was given back. Resets on
+//                        EA restart / RESET_SAFETY_LOCKOUT.
 //   KS_BASE_DAY_START -- max(balance, equity) captured at each server-day
 //                        rollover, then raised to the latest BALANCE whenever
 //                        realized profit lifts it (closed losses never lower
@@ -636,7 +641,14 @@ bool   g_socketConnected       = false; // mirrors SocketIsConnected(g_socket); 
 uint   g_disconnectedSinceTick = 0;     // GetTickCount() when the socket was first observed disconnected this outage; 0 while connected
 
 //--- Account Capital Protection hard equity kill-switch (see CheckEquityKillSwitch) ------
-double g_peakEquity     = 0.0;   // the kill-switch's drawdown base: session high-water mark of ACCOUNT_EQUITY, or (InpKillSwitchBaseline == KS_BASE_DAY_START) the day's starting max(balance, equity)
+double g_peakEquity     = 0.0;   // the kill-switch's drawdown base: the session's best closed balance (KS_BASE_PEAK, see KillSwitchSeedPeakBase), or (KS_BASE_DAY_START) the day's starting max(balance, equity). Name kept for the "peakEquity" wire field.
+// KS_BASE_PEAK's base is g_ksSeedBase + max(0, g_ksMaxBalance - g_ksSeedBalance):
+// the seed plus realized profit made since. An offset, not max(base, balance),
+// so a reset taken with a hedged loss open does not jump straight back to the
+// balance and re-trip, and recovering a closed loss does not inflate the line.
+double g_ksSeedBase     = 0.0;
+double g_ksSeedBalance  = 0.0;
+double g_ksMaxBalance   = 0.0;
 int    g_baselineDay    = -1;    // server-day number g_peakEquity was last seeded for (DAY_START mode only)
 bool   g_emergencyHalt  = false; // latched true once tripped; cleared only by an EA restart (OnInit) or RESET_SAFETY_LOCKOUT
 // Throttle for SweepResidualHaltExposure's retry pass. The halt is checked on
@@ -1186,6 +1198,7 @@ int OnInit()
    // session's starting equity is -- a restarted EA is a deliberate reset
    // of the kill-switch, same as g_emergencyHalt below.
    g_peakEquity = AccountInfoDouble(ACCOUNT_EQUITY);
+   KillSwitchSeedPeakBase(); // KS_BASE_PEAK; DAY_START overrides it just below
    g_baselineDay = KillSwitchServerDay();
    if(InpKillSwitchBaseline == KS_BASE_DAY_START)
    {
@@ -2047,6 +2060,22 @@ bool KillSwitchRestoreBaseline()
    return true;
 }
 
+// KS_BASE_PEAK seed: the lower of balance and equity, so open profit is never
+// in the base, and a start / reset taken during an open loss does not trip at
+// once (the loss already on the books is the starting point, as before 4.48).
+// From here only realized profit raises it (CheckEquityKillSwitch). A no-op on
+// g_peakEquity in KS_BASE_DAY_START, which keeps its own daily seed.
+void KillSwitchSeedPeakBase()
+{
+   double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+   double equity  = AccountInfoDouble(ACCOUNT_EQUITY);
+   g_ksSeedBase    = MathMin(balance, equity);
+   g_ksSeedBalance = balance;
+   g_ksMaxBalance  = balance;
+   if(InpKillSwitchBaseline != KS_BASE_DAY_START)
+      g_peakEquity = g_ksSeedBase;
+}
+
 void CheckEquityKillSwitch()
 {
    double equity = AccountInfoDouble(ACCOUNT_EQUITY);
@@ -2074,8 +2103,14 @@ void CheckEquityKillSwitch()
          }
       }
    }
-   else if(equity > g_peakEquity)
-      g_peakEquity = equity;
+   else
+   {
+      // Realized profit only: open profit never raises the line.
+      double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+      if(balance > g_ksMaxBalance)
+         g_ksMaxBalance = balance;
+      g_peakEquity = g_ksSeedBase + MathMax(0.0, g_ksMaxBalance - g_ksSeedBalance);
+   }
 
    if(g_emergencyHalt)
    {
@@ -2126,7 +2161,7 @@ void CheckEquityKillSwitch()
    HedgeOrCloseAllOwnedPositions(positionsHedged, positionsClosed);
    LogError(StringFormat("BridgeEA: EMERGENCY HALT - equity %.2f fell below the %.1f%% floor %.2f (base %.2f, %s). Cancelled %d pending order(s), hedged %d position(s), closed %d position(s).",
                equity, g_maxDrawdownPercent, equityFloor, g_peakEquity,
-               (InpKillSwitchBaseline == KS_BASE_DAY_START) ? "day-start baseline" : "session peak",
+               (InpKillSwitchBaseline == KS_BASE_DAY_START) ? "day-start baseline" : "best closed balance",
                pendingsCancelled, positionsHedged, positionsClosed));
    SendEmergencyHalt("MAX_DRAWDOWN", equity, g_peakEquity, drawdownPercent, positionsHedged, positionsClosed);
    // HedgeOrCloseAllOwnedPositions above already flattened or frozen the
@@ -5428,6 +5463,7 @@ void HandleResetSafetyLockout()
 
    g_emergencyHalt = false;
    g_peakEquity = equity;
+   KillSwitchSeedPeakBase(); // KS_BASE_PEAK: min(balance, equity), then closed profit only
    g_baselineDay = KillSwitchServerDay(); // DAY_START: today's base is now the post-reset equity, not re-seeded again until tomorrow
    KillSwitchPersistBaseline();
 
@@ -5450,6 +5486,7 @@ void MaxLotRearmKillSwitch()
 {
    double previousPeak = g_peakEquity;
    g_peakEquity = AccountInfoDouble(ACCOUNT_EQUITY);
+   KillSwitchSeedPeakBase(); // KS_BASE_PEAK: min(balance, equity), then closed profit only
    g_baselineDay = KillSwitchServerDay();
    KillSwitchPersistBaseline();
    LogWarn(StringFormat("BridgeEA: kill-switch re-armed after MaxLot ladder: peak %.2f -> %.2f, %.1f%% floor now %.2f",

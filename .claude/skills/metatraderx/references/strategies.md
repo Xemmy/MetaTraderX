@@ -59,7 +59,7 @@ Sources: `docs/STRATEGY_PLAYBOOK.md` (evidence base + sizing), `mt5_ea/README.md
 |---|---|---|
 | No order without SL | bridge schema + EA | Both reject |
 | `InpMaxLotCap` | EA `ApplyLotCap` | Hard cap on every sizing path (0 = unlimited) |
-| Equity kill-switch | EA `CheckEquityKillSwitch` | Latches `g_emergencyHalt` at `InpMaxAccountDrawdownPercent` (80) from peak or day start. Hedges or closes. Reset only by `RESET_SAFETY_LOCKOUT` or the chart panel. |
+| Equity kill-switch | EA `CheckEquityKillSwitch` | Latches `g_emergencyHalt` at `InpMaxAccountDrawdownPercent` (80) below the best closed balance (EA 4.48+, open profit never counts) or the day start. Hedges or closes. Reset only by `RESET_SAFETY_LOCKOUT` or the chart panel. |
 | Floating drawdown | bridge `checkDrawdown` | `MAX_DRAWDOWN_PERCENT` |
 | Daily realized loss | bridge | `MAX_DAILY_LOSS_MONEY` (500 currency units; **set it to match your balance**) |
 | Grid/strategy risk % | bridge `checkGridRisk` | `MAX_GRID_RISK_PERCENT` (15) |

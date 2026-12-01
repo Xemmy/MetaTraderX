@@ -94,7 +94,9 @@ presets covering the risk-relevant inputs (lot cap, the equity kill-switch, bask
 command scope, and which automations are armed at startup) -- load one from the Inputs
 tab's Load... button after attaching the EA. Each has a matching `.md` spec in the same
 directory explaining every value and, for the FTMO preset in particular, why
-`InpMaxAccountDrawdownPercent` is, by default, a peak-equity guard and **not** the same thing
+`InpMaxAccountDrawdownPercent` is, by default, measured from the session's **best closed balance**
+(EA 4.48+: seeded at min(balance, equity), raised only by realized profit, so giving back open profit
+never trips it; before 4.48 it was the equity high-water mark) and **not** the same thing
 as a prop firm's daily drawdown rule. Set `InpKillSwitchBaseline=1` (`KS_BASE_DAY_START`) to
 measure it from a daily base instead (server-day start max(balance, equity), raised by realized profit, stored across restarts) -- the FTMO preset does.
 Read the spec before trading a real challenge on it.
