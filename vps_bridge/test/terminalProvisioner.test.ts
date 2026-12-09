@@ -8,6 +8,7 @@ import {
   mergeCommonIniExperts,
   loginOfAccountId,
   ProvisioningError,
+  pruneDefaultChartProfile,
   renderStartupIni,
   TerminalProvisioner,
   terminalSpawnOptions,
@@ -985,6 +986,55 @@ describe("renderStartupIni", () => {
         chartPeriod: "M15",
       })
     ).toThrow(ProvisioningError);
+  });
+});
+
+describe("pruneDefaultChartProfile", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "mtx-chart-prune-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("deletes every chartNN.chr in both Default profile locations, leaving order.wnd alone", () => {
+    const profileDirs = [
+      path.join(dir, "Profiles", "Charts", "Default"),
+      path.join(dir, "MQL5", "Profiles", "Charts", "Default"),
+    ];
+    for (const p of profileDirs) {
+      fs.mkdirSync(p, { recursive: true });
+      fs.writeFileSync(path.join(p, "chart01.chr"), "a");
+      fs.writeFileSync(path.join(p, "chart02.chr"), "b");
+      fs.writeFileSync(path.join(p, "order.wnd"), "c");
+    }
+
+    pruneDefaultChartProfile(dir);
+
+    for (const p of profileDirs) {
+      expect(fs.existsSync(path.join(p, "chart01.chr"))).toBe(false);
+      expect(fs.existsSync(path.join(p, "chart02.chr"))).toBe(false);
+      expect(fs.existsSync(path.join(p, "order.wnd"))).toBe(true);
+    }
+  });
+
+  it("is a no-op when neither Default profile folder exists", () => {
+    expect(() => pruneDefaultChartProfile(dir)).not.toThrow();
+  });
+
+  it("only touches files matching chartNN.chr, not other profile files", () => {
+    const p = path.join(dir, "Profiles", "Charts", "Default");
+    fs.mkdirSync(p, { recursive: true });
+    fs.writeFileSync(path.join(p, "chart01.chr"), "a");
+    fs.writeFileSync(path.join(p, "notachart.txt"), "b");
+
+    pruneDefaultChartProfile(dir);
+
+    expect(fs.existsSync(path.join(p, "chart01.chr"))).toBe(false);
+    expect(fs.existsSync(path.join(p, "notachart.txt"))).toBe(true);
   });
 });
 
