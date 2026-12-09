@@ -57,6 +57,7 @@ const Map<String, String> _ackLabels = {
   'RESET_ZONE': 'Zone guard reset',
   'RESET_SAFETY_LOCKOUT': 'Safety lockout reset',
   'RESET_DAILY_LOSS_LIMIT': 'Daily loss limit reset',
+  'RESTART_BRIDGE': 'Bridge restart requested',
   'ACTIVATE_DORMANT_GRID': 'Grid activated',
   'ENABLE_AUTO_STRATEGY': 'Auto-strategy enabled',
   'DISABLE_AUTO_STRATEGY': 'Auto-strategy disabled',

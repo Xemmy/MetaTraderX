@@ -53,6 +53,7 @@ import { getAvailableSymbolsSchema } from "./getAvailableSymbols.schema";
 import { resetZoneSchema } from "./resetZone.schema";
 import { resetSafetyLockoutSchema } from "./resetSafetyLockout.schema";
 import { resetDailyLossLimitSchema } from "./resetDailyLossLimit.schema";
+import { restartBridgeSchema } from "./restartBridge.schema";
 import { activateDormantGridSchema } from "./activateDormantGrid.schema";
 import { enableAutoStrategySchema } from "./enableAutoStrategy.schema";
 import { disableAutoStrategySchema } from "./disableAutoStrategy.schema";
@@ -125,6 +126,7 @@ const payloadValidators: Record<MessageType, ValidateFunction> = {
   RESET_ZONE: ajv.compile(resetZoneSchema),
   RESET_SAFETY_LOCKOUT: ajv.compile(resetSafetyLockoutSchema),
   RESET_DAILY_LOSS_LIMIT: ajv.compile(resetDailyLossLimitSchema),
+  RESTART_BRIDGE: ajv.compile(restartBridgeSchema),
   ACTIVATE_DORMANT_GRID: ajv.compile(activateDormantGridSchema),
   ENABLE_AUTO_STRATEGY: ajv.compile(enableAutoStrategySchema),
   DISABLE_AUTO_STRATEGY: ajv.compile(disableAutoStrategySchema),

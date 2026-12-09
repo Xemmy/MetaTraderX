@@ -1203,6 +1203,15 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         () => _webSocketService.sendResetDailyLossLimit(accountId: state.selectedAccountId),
       );
 
+  /// Writes the bridge's control file with a restart command -- the
+  /// app-facing twin of the EA panel's own "Restart Bridge" button.
+  /// Disconnects every account this bridge serves, not just the selected
+  /// one, momentarily; every device reconnects on its own once the new
+  /// process is listening. No optimistic state change here: the socket
+  /// drop and reconnect IS the confirmation, the same way the EA panel's
+  /// own status label settles on "RUNNING" again after a restart.
+  bool restartBridge() => _sendOrReportDisconnected(() => _webSocketService.sendRestartBridge());
+
   bool _sendOrReportDisconnected(bool Function() send) {
     final sent = send();
     if (!sent) {

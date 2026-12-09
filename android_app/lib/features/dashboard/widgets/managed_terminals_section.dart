@@ -53,16 +53,48 @@ class ManagedTerminalsSection extends ConsumerWidget {
           ),
           AppSpacing.gapSm,
         ],
-        OutlinedButton.icon(
-          key: const ValueKey('add-account-button'),
-          icon: const Icon(Icons.add),
-          label: const Text('Add account'),
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<bool>(builder: (_) => const AddAccountScreen()),
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const ValueKey('add-account-button'),
+                icon: const Icon(Icons.add),
+                label: const Text('Add account'),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<bool>(builder: (_) => const AddAccountScreen()),
+                ),
+              ),
+            ),
+            AppSpacing.gapSm,
+            IconButton(
+              key: const ValueKey('restart-bridge-button'),
+              tooltip: 'Restart bridge',
+              icon: const Icon(Icons.restart_alt),
+              onPressed: () => _restartBridge(context, ref),
+            ),
+          ],
         ),
       ],
     );
+  }
+
+  Future<void> _restartBridge(BuildContext context, WidgetRef ref) async {
+    final confirmed = await confirmDestructiveAction(
+      context,
+      title: 'Restart bridge',
+      body: 'The vps_bridge process will restart. Every account routed through it -- not just one -- '
+          'disconnects momentarily and reconnects on its own once the new process is up (usually a '
+          'few seconds). Nothing watches positions while it is down: virtual SL/TP, basket targets, '
+          "grids and the kill-switch all pause until it's back.",
+      confirmLabel: 'Restart',
+    );
+    if (!confirmed || !context.mounted) return;
+    final sent = ref.read(dashboardProvider.notifier).restartBridge();
+    if (!sent && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Not connected to the bridge -- try again once connected.')),
+      );
+    }
   }
 }
 
