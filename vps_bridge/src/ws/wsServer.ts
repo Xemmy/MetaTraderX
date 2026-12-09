@@ -1689,6 +1689,19 @@ export class WsRelayServer {
       return;
     }
 
+    // Rolling 24h daily-loss cap (risk/gridRiskGuard.ts's
+    // DailyRealizedLossTracker): the ledger lives on the bridge, not the
+    // EA, so this is answered here and never forwarded (relay.ts's
+    // forwardedToEa omits it) -- there is nothing for an EA to do with it.
+    // Admin-only, same audience as RESET_SAFETY_LOCKOUT/terminal
+    // management: this clears a capital-protection guard's memory of
+    // recent losses, not a per-order judgement call. Ahead of every guard
+    // below since it places nothing.
+    if (type === "RESET_DAILY_LOSS_LIMIT") {
+      this.handleResetDailyLossLimit(socket, clientId, accountId);
+      return;
+    }
+
     // Real-Time Telemetry Fix: idle app-level heartbeat, answered here with
     // a plain ACK (which already carries wsServer's own send-time -- see
     // sendAck) and never forwarded to the EA. Kept ahead of the drawdown/
@@ -2905,6 +2918,58 @@ export class WsRelayServer {
     }
     const state = store.setPlan(resolvedAccountId, payload);
     logger.info("Trading plan set", { clientId, accountId: resolvedAccountId, waiting: state.pending !== null });
+  }
+
+  /**
+   * RESET_DAILY_LOSS_LIMIT: clears the bridge's own rolling 24h
+   * realized-loss ledger (risk/gridRiskGuard.ts's DailyRealizedLossTracker)
+   * for one account, so the next EXECUTE_ORDER/DEPLOY_* is judged against a
+   * clean slate instead of the trailing losses that tripped
+   * DAILY_LOSS_LIMIT_EXCEEDED. Same admin-only audience as
+   * RESET_SAFETY_LOCKOUT/terminal management -- this resets a
+   * capital-protection guard's memory, not a judgement call a scoped
+   * device should be able to wave through.
+   *
+   * Deliberately does NOT touch the trade journal (persistence/
+   * tradeJournal.ts): that stays the durable historical record. It also
+   * does not touch plan/tradingPlanStore.ts's own PLAN_DAILY_LOSS lock --
+   * that is the trader's own plan, a separate guard with its own day
+   * boundary, and resetting one must not silently lift the other. A
+   * trader who set both wants two explicit resets, not one.
+   */
+  private handleResetDailyLossLimit(socket: WebSocket, clientId: string, accountId: string | undefined): void {
+    if (!mayManageTerminals(this.clients.get(socket)?.accounts)) {
+      this.sendError(
+        socket,
+        "DAILY_LOSS_RESET_NOT_AUTHORIZED",
+        "Only a device with an unrestricted access token can reset the daily loss limit.",
+        undefined,
+        accountId
+      );
+      logger.warn("Rejected RESET_DAILY_LOSS_LIMIT from a scoped device", { clientId });
+      return;
+    }
+    const resolvedAccountId = this.resolveGuardAccountId(accountId);
+    if (!resolvedAccountId) {
+      this.sendError(
+        socket,
+        "ACCOUNT_AMBIGUOUS",
+        "Name a connected account to reset. Several terminals are connected or none is.",
+        undefined,
+        accountId
+      );
+      return;
+    }
+    this.dailyLossTracker.clear(resolvedAccountId);
+    // seedDailyLoss only ever loads once per account per process lifetime
+    // (dailyLossSeeded gate) -- without dropping that flag too, the next
+    // realizedLoss24h call would see "already seeded" and skip reloading,
+    // which is correct (there is nothing to reload: clear() already wiped
+    // the in-memory entries this seed would have populated), so no change
+    // needed there. Kept as a comment, not a TODO: the gate is already
+    // inert after a clear.
+    this.sendAck(socket, "RESET_DAILY_LOSS_LIMIT", undefined, resolvedAccountId);
+    logger.info("Daily loss limit ledger reset", { clientId, accountId: resolvedAccountId });
   }
 
   /**

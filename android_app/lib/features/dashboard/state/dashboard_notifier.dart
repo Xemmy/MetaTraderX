@@ -1194,6 +1194,15 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         () => _webSocketService.sendResetSafetyLockout(accountId: state.selectedAccountId),
       );
 
+  /// Clears the bridge's rolling 24h realized-loss ledger for the selected
+  /// account so a DAILY_LOSS_LIMIT_EXCEEDED block lifts immediately instead
+  /// of waiting out the 24h window. Bridge-answered (plain ACK, see
+  /// websocket_service.dart's sendResetDailyLossLimit) -- there is no EA
+  /// broadcast to wait for, unlike [resetSafetyLockout].
+  bool resetDailyLossLimit() => _sendOrReportDisconnected(
+        () => _webSocketService.sendResetDailyLossLimit(accountId: state.selectedAccountId),
+      );
+
   bool _sendOrReportDisconnected(bool Function() send) {
     final sent = send();
     if (!sent) {
@@ -2337,12 +2346,18 @@ class DashboardNotifier extends StateNotifier<DashboardState> {
         // STRATEGY sends an empty payload, so the bridge's correlationIdFor
         // has no deployId/orderId to tag it with.
         if (code == 'TERMINAL_NOT_CONNECTED') _revertAutomationOptimism();
-        // Beyond the transient snackbar above, keep an overridable rejection
-        // around so the trader can act on it -- a "Trade Anyway" button needs
-        // something to retry, and a snackbar is gone in seconds.
+        // Beyond the transient snackbar above, keep a rejection around so
+        // the trader can act on it instead of watching a snackbar
+        // disappear -- either a "Trade Anyway" retry (overridable guards)
+        // or, for the daily-loss cap specifically, a "Reset Daily Limit"
+        // card even though that guard is deliberately NOT on
+        // kOverridableGuardCodes (resetting the ledger is not a per-order
+        // bypass, see BlockedActionCard.onResetDailyLossLimit).
         final blockedPayload = orderId == null ? null : _recentGridDeploys[orderId];
         final blockedOrder = orderId == null ? null : _recentOrders[orderId];
-        if ((blockedPayload != null || blockedOrder != null) && kOverridableGuardCodes.contains(code)) {
+        final isDailyLossBlock = code == 'DAILY_LOSS_LIMIT_EXCEEDED';
+        if ((blockedPayload != null || blockedOrder != null || isDailyLossBlock) &&
+            (kOverridableGuardCodes.contains(code) || isDailyLossBlock)) {
           final blocked = BlockedAction(
             code: code,
             reason: humanGuardMessage(code, detail),
