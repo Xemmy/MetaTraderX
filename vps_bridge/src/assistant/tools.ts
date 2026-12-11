@@ -213,7 +213,9 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
       description:
         "Multi-timeframe market structure for a symbol: macro/swing/entry biases, ranges and ATR, Asian-session " +
         "levels, points of interest, VWAP and bands, EMA 9/21, Stochastic RSI, directional bias with " +
-        "confidence, entry zone / SL / TP levels and the invalidation note. Only the EA's chart symbol has data.",
+        "confidence, entry zone / SL / TP levels, the invalidation note, and the nearest unfilled fair value gaps " +
+        "above and below price per timeframe (fvgs; fvgTimeframes null = the EA does not report gaps). " +
+        "Only the EA's chart symbol has data.",
       inputSchema: symbolArg,
     },
     execute: (input, data) => {

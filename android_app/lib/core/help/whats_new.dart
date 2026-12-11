@@ -9,6 +9,9 @@ class WhatsNewEntry {
 /// Newest first. Only what a trader can see or use: no internal refactors.
 /// Wording follows the rest of the Help text: nothing promises profit.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry(version: '2.76', items: [
+    'The Structure Map shows Fair Value Gaps: for each timeframe (M5, M15, H1, H4 and D1 by default) the nearest unfilled gap above and below price, how far away it is and how much of it price has already traded into. Needs bridge 1.44 and EA 4.50.',
+  ]),
   WhatsNewEntry(version: '2.75', items: [
     'X Grid has a Fixed lot mode: type the lot per order (for example 0.05) and your max loss at the Outer SL, and the app places as many orders across the range as fit, while the account still reaches the SL without a broker stop-out. Half (50%) and Full (100%) are offered with an extra confirmation; Full pauses the kill switch until the grid is closed. Needs bridge 1.43 and EA 4.49.',
     'The take-profit ladder can split into four parts with the last one open: TP1, TP2 and TP3 each get a quarter and the last quarter runs with no take profit.',

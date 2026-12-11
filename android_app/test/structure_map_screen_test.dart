@@ -8,7 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'mtf_structure_test.dart' show broadcast;
+import 'mtf_structure_test.dart' show broadcast, fvgFields;
 
 void main() {
   setUp(() {
@@ -260,6 +260,111 @@ void main() {
     expect(find.textContaining('price 4130.55'), findsOneWidget);
   });
 
+  testWidgets('lists the nearest open gaps above and below per timeframe', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      screenWith(
+        map: MtfStructureMap.fromJson(broadcast(overrides: fvgFields())),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Fair Value Gaps'), findsOneWidget);
+    expect(
+      find.text('3 open gaps on 3 timeframes · 1 in watch band'),
+      findsOneWidget,
+    );
+
+    // One block per scanned timeframe, shortest first.
+    final m15 = tester.getTopLeft(find.text('M15')).dy;
+    final h1 = tester.getTopLeft(find.text('H1')).dy;
+    final h4 = tester.getTopLeft(find.text('H4')).dy;
+    expect(m15, lessThan(h1));
+    expect(h1, lessThan(h4));
+
+    expect(find.text('4131.20–4133.00'), findsOneWidget);
+    expect(
+      find.text(
+        'Bearish · ↑ 6.5 pips · 40% filled · 4 bars back · in watch band',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('4121.90–4126.40'), findsOneWidget);
+    expect(find.text('Bullish · ↓ 41.5 pips · 9 bars back'), findsOneWidget);
+    expect(find.text('4098.00–4104.25'), findsOneWidget);
+
+    // H1 has nothing above; H4 was scanned and has nothing open at all.
+    // A scanned side with no gap is an answer, so it says so in words.
+    expect(find.text('none open'), findsNWidgets(3));
+    expect(find.text('Price inside'), findsNothing);
+  });
+
+  testWidgets('shows a gap price is inside on its own line', (tester) async {
+    final fields = fvgFields()
+      ..['fvgTimeframes'] = ['M15']
+      ..['fvgs'] = [
+        {
+          'timeframe': 'M15',
+          'direction': 'BEARISH',
+          'top': 4131.00,
+          'bottom': 4130.50,
+          'side': 'AT',
+          'distancePips': 0.0,
+          'sizePips': 5.0,
+          'filledPercent': 72.0,
+          'ageBars': 3,
+          'near': true,
+        },
+      ];
+    await tester.pumpWidget(
+      screenWith(map: MtfStructureMap.fromJson(broadcast(overrides: fields))),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Price inside'), findsOneWidget);
+    expect(find.text('4130.50–4131.00'), findsOneWidget);
+    expect(
+      find.text('Bearish · 72% filled · 3 bars back · in watch band'),
+      findsOneWidget,
+    );
+    expect(find.text('none open'), findsNWidgets(2));
+  });
+
+  // An EA before 4.50 sends no gap fields; "none open" would be a claim the
+  // EA never made.
+  testWidgets('says gaps are not reported rather than none open', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      screenWith(map: MtfStructureMap.fromJson(broadcast())),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Fair Value Gaps'), findsOneWidget);
+    expect(find.text('Not reported'), findsOneWidget);
+    expect(
+      find.textContaining('does not report fair value gaps'),
+      findsOneWidget,
+    );
+    expect(find.text('none open'), findsNothing);
+  });
+
+  testWidgets('says when no timeframe could be scanned yet', (tester) async {
+    await tester.pumpWidget(
+      screenWith(
+        map: MtfStructureMap.fromJson(
+          broadcast(overrides: {'fvgTimeframes': <String>[], 'fvgs': []}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('No timeframe scanned yet'), findsOneWidget);
+    expect(find.textContaining('enough history to scan'), findsOneWidget);
+    expect(find.text('none open'), findsNothing);
+  });
+
   testWidgets(
     'offers all three timeframe presets with their triplets spelled out',
     (tester) async {
@@ -364,8 +469,12 @@ void main() {
   testWidgets('exposes no control that could submit or pre-fill a trade', (
     tester,
   ) async {
+    // With the gap card populated too, so its rows are held to the same
+    // contract as every other card.
     await tester.pumpWidget(
-      screenWith(map: MtfStructureMap.fromJson(broadcast())),
+      screenWith(
+        map: MtfStructureMap.fromJson(broadcast(overrides: fvgFields())),
+      ),
     );
     await tester.pumpAndSettle();
 

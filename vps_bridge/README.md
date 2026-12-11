@@ -1055,6 +1055,16 @@ bias to the human-readable `message`. Every field is optional on the wire, so an
 the layer still produces a valid snapshot with them absent — `structureSnapshot.ts` maps that to
 nulls and the app says so explicitly instead of rendering zeroes.
 
+EA 4.50+ also sends **fair value gaps**: `fvgLookbackBars`, `fvgTimeframes` (the timeframes the EA
+actually scanned) and `fvgs` — per timeframe, the nearest unfilled three-candle gap above and below
+price (`MtfFvg` in `src/schemas/types.ts`; how they are found is in `mt5_ea/README.md`).
+`fvgTimeframes` is the anchor: without it the EA does not report gaps, and the snapshot returns
+`fvgTimeframes: null` with an empty `fvgs` so the app can tell "not reported" from "scanned, none
+open". Before caching, `analysis/structureFvgs.ts` narrows the three fields the way the POI list
+is narrowed (allow-listed timeframes, gaps filtered one by one, at most `MAX_RELAYED_FVGS` = 24
+kept), and the `message` gains one sentence when a gap is inside the watch band. Same rule as below:
+no guard reads them.
+
 **No guard reads this payload.** Unlike `MARKET_REGIME`, which `checkMarketRegimeForGrid` gates
 `DEPLOY_STRATEGY_X` on, nothing in `src/risk/` imports `MtfStructurePayload`. Keep it that way —
 and note that the confluence layer makes this rule *more* load-bearing, not less. That layer states

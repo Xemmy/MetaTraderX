@@ -108,6 +108,12 @@ export function buildStructureSnapshot({
     takeProfit1: structure.takeProfit1 ?? null,
     takeProfit2: structure.takeProfit2 ?? null,
     invalidationNote: structure.invalidationNote ?? null,
+    // Same pass-through stance. fvgTimeframes is what tells the app the EA
+    // reports gaps at all, so without it the list is forced empty rather
+    // than shown against an unknown set of scanned timeframes.
+    fvgLookbackBars: structure.fvgLookbackBars ?? null,
+    fvgTimeframes: Array.isArray(structure.fvgTimeframes) ? structure.fvgTimeframes : null,
+    fvgs: Array.isArray(structure.fvgTimeframes) && Array.isArray(structure.fvgs) ? structure.fvgs : [],
     message: buildMessage({ structure, stale, ageMs }),
     asOfMs: structure.timestamp,
     ageMs,
@@ -170,6 +176,9 @@ function unavailable(requestedSymbol: string, structure?: MtfStructurePayload): 
     takeProfit1: null,
     takeProfit2: null,
     invalidationNote: null,
+    fvgLookbackBars: null,
+    fvgTimeframes: null,
+    fvgs: [],
     message: structure
       ? `No cached structural map for ${requestedSymbol} yet -- the EA's periodic reading is for ${structure.symbol}. ` +
         "Re-run the analysis for this symbol from the Structure Map screen to request a live one."
@@ -217,6 +226,13 @@ function buildMessage({
   const near = (structure.pois ?? []).filter((poi) => poi.near);
   if (near.length > 0) {
     parts.push(`${near.length} point${near.length === 1 ? "" : "s"} of interest within the watch band.`);
+  }
+
+  // Only when the EA says which timeframes it scanned -- see the fvgs
+  // pass-through above.
+  const nearGaps = Array.isArray(structure.fvgTimeframes) ? (structure.fvgs ?? []).filter((fvg) => fvg.near) : [];
+  if (nearGaps.length > 0) {
+    parts.push(`${nearGaps.length} unfilled fair value gap${nearGaps.length === 1 ? "" : "s"} within the watch band.`);
   }
 
   // "UNKNOWN" means an EA build that predates the Indicator Confluence

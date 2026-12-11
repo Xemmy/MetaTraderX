@@ -65,6 +65,54 @@ Map<String, dynamic> broadcast({Map<String, dynamic> overrides = const {}}) {
   };
 }
 
+/// The fair value gap fields an EA 4.50+ build appends to [broadcast], for
+/// the same XAUUSD reading (mid 4130.55, 0.1 pip). Spread into
+/// `broadcast(overrides: ...)`. H4 was scanned and has nothing open.
+Map<String, dynamic> fvgFields() {
+  return {
+    'fvgLookbackBars': 200,
+    'fvgTimeframes': ['M15', 'H1', 'H4'],
+    'fvgs': [
+      {
+        'timeframe': 'M15',
+        'direction': 'BEARISH',
+        'top': 4133.00,
+        'bottom': 4131.20,
+        'side': 'ABOVE',
+        'distancePips': 6.5,
+        'sizePips': 18.0,
+        'filledPercent': 40.0,
+        'ageBars': 4,
+        'near': true,
+      },
+      {
+        'timeframe': 'M15',
+        'direction': 'BULLISH',
+        'top': 4126.40,
+        'bottom': 4121.90,
+        'side': 'BELOW',
+        'distancePips': 41.5,
+        'sizePips': 45.0,
+        'filledPercent': 0.0,
+        'ageBars': 9,
+        'near': false,
+      },
+      {
+        'timeframe': 'H1',
+        'direction': 'BULLISH',
+        'top': 4104.25,
+        'bottom': 4098.00,
+        'side': 'BELOW',
+        'distancePips': 263.0,
+        'sizePips': 62.5,
+        'filledPercent': 12.5,
+        'ageBars': 14,
+        'near': false,
+      },
+    ],
+  };
+}
+
 void main() {
   group('MtfStructureMap.fromJson', () {
     test('parses a full broadcast', () {
@@ -356,7 +404,198 @@ void main() {
     });
   });
 
+  group('MtfStructureMap.fromJson -- fair value gaps', () {
+    Map<String, dynamic> gap(Map<String, dynamic> overrides) => {
+      ...(fvgFields()['fvgs'] as List).first as Map<String, dynamic>,
+      ...overrides,
+    };
+
+    test('parses the gaps and the scanned timeframes', () {
+      final map = MtfStructureMap.fromJson(broadcast(overrides: fvgFields()));
+
+      expect(map.reportsFvgs, isTrue);
+      expect(map.fvgLookbackBars, 200);
+      expect(map.fvgTimeframes, ['M15', 'H1', 'H4']);
+      expect(map.fvgs, hasLength(3));
+
+      final above = map.fvgs.first;
+      expect(above.timeframe, 'M15');
+      expect(above.direction, FvgDirection.bearish);
+      expect(above.side, PoiSide.above);
+      expect(above.top, 4133.00);
+      expect(above.bottom, 4131.20);
+      expect(above.distancePips, 6.5);
+      expect(above.sizePips, 18.0);
+      expect(above.filledPercent, 40.0);
+      expect(above.ageBars, 4);
+      expect(above.near, isTrue);
+      expect(map.nearFvgs, [above]);
+    });
+
+    // An EA build before 4.50 (or InpMtfFvgEnabled off) sends none of the
+    // fields, which must not read as "scanned, none open".
+    test('reports nothing when the EA does not send fvgTimeframes', () {
+      final map = MtfStructureMap.fromJson(broadcast());
+
+      expect(map.reportsFvgs, isFalse);
+      expect(map.fvgTimeframes, isNull);
+      expect(map.fvgLookbackBars, isNull);
+      expect(map.fvgs, isEmpty);
+    });
+
+    test('ignores a stray gap list without its scanned timeframes', () {
+      final fields = fvgFields()..remove('fvgTimeframes');
+      final map = MtfStructureMap.fromJson(broadcast(overrides: fields));
+
+      expect(map.reportsFvgs, isFalse);
+      expect(map.fvgs, isEmpty);
+    });
+
+    test('keeps an empty scan distinct from no gap data', () {
+      final map = MtfStructureMap.fromJson(
+        broadcast(overrides: {'fvgTimeframes': <String>[], 'fvgs': []}),
+      );
+
+      expect(map.reportsFvgs, isTrue);
+      expect(map.fvgTimeframes, isEmpty);
+      expect(map.fvgs, isEmpty);
+    });
+
+    test('orders timeframes shortest first and keeps unknown names last', () {
+      final map = MtfStructureMap.fromJson(
+        broadcast(
+          overrides: {
+            'fvgTimeframes': ['D1', 'H2', 'M5', 7, '', 'M5', 'H1'],
+          },
+        ),
+      );
+
+      expect(map.fvgTimeframes, ['M5', 'H1', 'D1', 'H2']);
+    });
+
+    test('drops gaps it cannot trust instead of mislabelling them', () {
+      final map = MtfStructureMap.fromJson(
+        broadcast(
+          overrides: {
+            'fvgTimeframes': ['M15'],
+            'fvgs': [
+              'not a map',
+              gap({'direction': 'BUY'}),
+              gap({'side': 'SELL'}),
+              gap({'side': null}),
+              gap({'top': null}),
+              gap({'bottom': '4131.20'}),
+              gap({'top': 4130.0, 'bottom': 4131.2}),
+              gap({'distancePips': null}),
+              gap({'timeframe': 'H4'}),
+              gap({'timeframe': 15}),
+              gap({}),
+            ],
+          },
+        ),
+      );
+
+      expect(map.fvgs, hasLength(1));
+      expect(map.fvgs.single.side, PoiSide.above);
+    });
+
+    // PoiSide.fromWireValue falls back to "at" for the POI ladder; a gap
+    // must not, or an unknown side would tell the trader price is inside it.
+    test('never coerces an unknown side to price-inside', () {
+      final map = MtfStructureMap.fromJson(
+        broadcast(
+          overrides: {
+            'fvgTimeframes': ['M15'],
+            'fvgs': [
+              gap({'side': 'INSIDE'}),
+            ],
+          },
+        ),
+      );
+
+      expect(map.fvgs, isEmpty);
+      expect(map.nearestFvg('M15', PoiSide.at), isNull);
+    });
+
+    test('defaults the descriptive fields and clamps the fill share', () {
+      final raw = gap({'filledPercent': 140.0, 'near': 'yes'})
+        ..remove('sizePips')
+        ..remove('ageBars');
+      final map = MtfStructureMap.fromJson(
+        broadcast(
+          overrides: {
+            'fvgTimeframes': ['M15'],
+            'fvgs': [raw],
+          },
+        ),
+      );
+
+      final parsed = map.fvgs.single;
+      expect(parsed.filledPercent, 100.0);
+      expect(parsed.sizePips, 0);
+      expect(parsed.ageBars, 0);
+      expect(parsed.near, isFalse);
+    });
+
+    test('nearestFvg picks the closest gap on the asked side', () {
+      final map = MtfStructureMap.fromJson(
+        broadcast(
+          overrides: {
+            'fvgTimeframes': ['M15'],
+            'fvgs': [
+              gap({'bottom': 4140.0, 'top': 4142.0, 'distancePips': 94.5}),
+              gap({}),
+              gap({
+                'direction': 'BULLISH',
+                'side': 'BELOW',
+                'bottom': 4120.0,
+                'top': 4125.0,
+                'distancePips': 55.5,
+              }),
+            ],
+          },
+        ),
+      );
+
+      expect(map.nearestFvg('M15', PoiSide.above)?.distancePips, 6.5);
+      expect(map.nearestFvg('M15', PoiSide.below)?.top, 4125.0);
+      expect(map.nearestFvg('M15', PoiSide.at), isNull);
+      expect(map.nearestFvg('H1', PoiSide.above), isNull);
+    });
+  });
+
   group('MtfStructureSnapshot.fromJson', () {
+    test('carries the gap fields through the snapshot reparse', () {
+      final snapshot = MtfStructureSnapshot.fromJson({
+        ...broadcast(overrides: fvgFields()),
+        'available': true,
+        'message': '',
+        'asOfMs': DateTime.now().millisecondsSinceEpoch,
+        'ageMs': 0,
+        'stale': false,
+      });
+
+      expect(snapshot.map!.fvgTimeframes, ['M15', 'H1', 'H4']);
+      expect(snapshot.map!.fvgs, hasLength(3));
+    });
+
+    test('reads the bridge\'s null fvgTimeframes as not reported', () {
+      final snapshot = MtfStructureSnapshot.fromJson({
+        ...broadcast(),
+        'fvgLookbackBars': null,
+        'fvgTimeframes': null,
+        'fvgs': [],
+        'available': true,
+        'message': '',
+        'asOfMs': DateTime.now().millisecondsSinceEpoch,
+        'ageMs': 0,
+        'stale': false,
+      });
+
+      expect(snapshot.map!.reportsFvgs, isFalse);
+      expect(snapshot.map!.fvgs, isEmpty);
+    });
+
     test('carries no map when the bridge reports it unavailable', () {
       final snapshot = MtfStructureSnapshot.fromJson({
         'symbol': 'EURUSD',

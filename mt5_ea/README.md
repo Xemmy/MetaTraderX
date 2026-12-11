@@ -292,7 +292,11 @@ JSON, `{"type": "...", "payload": {...}}`, no TLS/HMAC (trust boundary is the lo
   array (`kind`, `timeframe`, `price`, `side`, `distancePips`, `near`), and `timestamp`. Sent on a
   new entry-timeframe bar or every `InpMtfBroadcastSeconds` (whichever comes first), and once more
   per `REQUEST_STRUCTURE_ANALYSIS` answered. Read-only — nothing here selects, modifies or trades a
-  symbol. See Multi-Timeframe Structure & POI Engine below.
+  symbol. See Multi-Timeframe Structure & POI Engine below. Since 4.50 it also carries
+  `fvgLookbackBars`, `fvgTimeframes` (the timeframes actually scanned) and an `fvgs` array
+  (`timeframe`, `direction`, `top`, `bottom`, `side`, `distancePips`, `sizePips`, `filledPercent`,
+  `ageBars`, `near`) — see Fair Value Gaps below. All three are omitted while
+  `InpMtfFvgEnabled` is off.
 
 - `STRUCTURE_ANALYSIS_ERROR` — `{ requestId?, symbol, preset, reason, message, retryAfterSeconds?,
   timestamp }`. The EA's explicit answer to a `REQUEST_STRUCTURE_ANALYSIS` it could not satisfy,
@@ -864,6 +868,46 @@ evaluation.
 
 `InpMtfMaxSessionBars` matters once M1 is the entry timeframe — a 7-hour window is ~28 M15 bars but
 ~420 M1 bars.
+
+### Fair Value Gaps
+
+Since 4.50 every reading also reports, for each timeframe on its own ladder (independent of the
+preset triplet), the **nearest unfilled three-candle fair value gap above price, the nearest below
+it**, and — rarely — the one mid price is sitting inside. A **bullish** gap is a third candle whose
+low is above the first candle's high; a **bearish** gap is a third candle whose high is below the
+first candle's low. `direction` names how that past candle moved; where the gap sits relative to
+price is the same geometric `ABOVE`/`BELOW`/`AT` `side` the POIs use, never BUY/SELL.
+
+- **Only closed candles form a gap.** The forming bar can still trade back across the first
+  candle's wick before it prints, so it is never treated as a third candle.
+- **Fills are tracked through the forming bar.** Every later wick into a gap shrinks it: `top` and
+  `bottom` are the *still-unfilled remainder*, `filledPercent` is how much of the original height
+  has been traded into, and a gap traded through its far edge disappears. A gap price is trading
+  inside therefore usually reads as `BELOW`/`ABOVE` with a small `distancePips` and a non-zero
+  `filledPercent`; `AT` only appears when mid price sits within the remainder itself (for example
+  half a spread above the bid that printed the bar's high).
+- **Noise filter.** Gaps shorter than `InpMtfFvgMinSizeAtrMult` × that timeframe's average true
+  range (the last `InpMtfAtrPeriod` closed bars, computed from the bars the scan already copied —
+  no extra indicator handle) are ignored.
+- **Scanned vs. empty.** `fvgTimeframes` lists only the timeframes that actually had history to
+  scan (at least four bars). A configured timeframe missing from it is "not scanned yet", which the
+  app shows differently from "scanned, none open". A short series (a young symbol, or one still
+  downloading right after attach) is scanned as-is and re-read on the next broadcast.
+- **Never fails the reading.** The gaps run after everything else succeeded and are an extra layer:
+  a timeframe that can't be read is left out rather than failing the structural map.
+
+Advisory like the POIs: nothing on either side of the bridge reads the gaps for a guard decision,
+and nothing here places, modifies or closes anything.
+
+| Input | Default | Purpose |
+|---|---|---|
+| `InpMtfFvgEnabled` | `true` | report fair value gaps on `MTF_STRUCTURE` (off: the three `fvg*` fields are omitted) |
+| `InpMtfFvgTimeframes` | `M5,M15,H1,H4,D1` | comma-separated ladder; allowed `M1`, `M5`, `M15`, `M30`, `H1`, `H4`, `D1`, `W1`, at most 6. Unknown names and extras are skipped with a warning at init; the list is sorted shortest first |
+| `InpMtfFvgLookbackBars` | `200` | closed bars scanned per timeframe, clamped to 10–1000 (one `CopyRates` per timeframe per reading) |
+| `InpMtfFvgMinSizeAtrMult` | `0.10` | ignore gaps shorter than this × the timeframe's ATR; `0` keeps every gap |
+
+`MN1` is deliberately not allowed: a monthly candle spans weeks, and the trader-typed input must not
+be able to make the terminal copy years of history.
 
 ### Cost and limitations
 

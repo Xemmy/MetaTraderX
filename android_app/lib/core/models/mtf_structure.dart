@@ -301,6 +301,145 @@ class PointOfInterest {
   final bool near;
 }
 
+/// Which way the displacement candle moved when a fair value gap formed.
+/// Standard FVG vocabulary describing a past candle, not a trade
+/// instruction -- where the gap sits relative to price is
+/// [FairValueGap.side], the same geometric [PoiSide] the levels use.
+enum FvgDirection {
+  bullish('BULLISH', 'Bullish'),
+  bearish('BEARISH', 'Bearish');
+
+  const FvgDirection(this.wireValue, this.label);
+
+  final String wireValue;
+  final String label;
+
+  /// Null for anything else: a gap whose direction this build can't name is
+  /// dropped rather than shown as one of the two (see [FairValueGap.fromJson]).
+  static FvgDirection? fromWireValue(String? value) {
+    for (final direction in FvgDirection.values) {
+      if (direction.wireValue == value) return direction;
+    }
+    return null;
+  }
+}
+
+/// The fair value gap ladder's timeframes, shortest first. Mirrors
+/// STRUCTURE_FVG_TIMEFRAMES in vps_bridge/src/schemas/types.ts and the EA's
+/// MtfTimeframeFromString allow-list; only used to order rows.
+const List<String> fvgTimeframeOrder = [
+  'M1',
+  'M5',
+  'M15',
+  'M30',
+  'H1',
+  'H4',
+  'D1',
+  'W1',
+];
+
+/// One unfilled three-candle fair value gap (EA 4.50+) -- see MtfFvg in
+/// vps_bridge/src/schemas/types.ts.
+///
+/// [top]/[bottom] are what is still UNFILLED, not the original gap: every
+/// later wick into it shrinks the zone and raises [filledPercent], and a gap
+/// traded through its far edge is gone. So a gap price is trading inside
+/// usually reads as above/below with a small distance and a non-zero fill.
+class FairValueGap {
+  const FairValueGap({
+    required this.timeframe,
+    required this.direction,
+    required this.top,
+    required this.bottom,
+    required this.side,
+    required this.distancePips,
+    required this.sizePips,
+    required this.filledPercent,
+    required this.ageBars,
+    required this.near,
+  });
+
+  /// Null for an entry this build can't trust -- a missing timeframe, an
+  /// unknown direction or side, a missing or inverted zone, no distance -- so
+  /// the card shows one gap fewer rather than a mislabelled one. Unlike
+  /// [PoiSide.fromWireValue], an unknown side is not coerced to "at": telling
+  /// the trader price is inside a gap the wire never said it was inside
+  /// would be the worst misreading available here.
+  static FairValueGap? fromJson(Map<String, dynamic> json) {
+    final timeframe = json['timeframe'];
+    final rawDirection = json['direction'];
+    final rawSide = json['side'];
+    final top = _asDouble(json['top']);
+    final bottom = _asDouble(json['bottom']);
+    final distancePips = _asDouble(json['distancePips']);
+    if (timeframe is! String || timeframe.isEmpty) return null;
+    final direction = rawDirection is String
+        ? FvgDirection.fromWireValue(rawDirection)
+        : null;
+    final side = rawSide is String ? _strictSide(rawSide) : null;
+    if (direction == null ||
+        side == null ||
+        top == null ||
+        bottom == null ||
+        top < bottom ||
+        distancePips == null) {
+      return null;
+    }
+
+    return FairValueGap(
+      timeframe: timeframe,
+      direction: direction,
+      top: top,
+      bottom: bottom,
+      side: side,
+      distancePips: distancePips,
+      sizePips: _asDouble(json['sizePips']) ?? 0,
+      filledPercent: (_asDouble(json['filledPercent']) ?? 0)
+          .clamp(0.0, 100.0)
+          .toDouble(),
+      ageBars: _asInt(json['ageBars']) ?? 0,
+      near: json['near'] == true,
+    );
+  }
+
+  static PoiSide? _strictSide(String value) {
+    for (final side in PoiSide.values) {
+      if (side.wireValue == value) return side;
+    }
+    return null;
+  }
+
+  /// MQL5 period name ("M5", "H1", ...).
+  final String timeframe;
+  final FvgDirection direction;
+
+  /// Edges of the still-unfilled remainder.
+  final double top;
+  final double bottom;
+  final PoiSide side;
+
+  /// Mid price to the nearest edge of the remainder; 0 when price is inside.
+  final double distancePips;
+
+  /// Height of the remainder.
+  final double sizePips;
+
+  /// Share of the original gap already traded into: 0 means untouched.
+  final double filledPercent;
+
+  /// Bars back to the gap's displacement (middle) candle on its own
+  /// timeframe; 2 is the newest possible gap.
+  final int ageBars;
+
+  /// True when the EA flagged this gap as inside its proximity watch band,
+  /// same as [PointOfInterest.near].
+  final bool near;
+}
+
+double? _asDouble(Object? value) => value is num ? value.toDouble() : null;
+
+int? _asInt(Object? value) => value is num ? value.toInt() : null;
+
 /// The EA's MTF_STRUCTURE broadcast.
 class MtfStructureMap {
   const MtfStructureMap({
@@ -353,10 +492,17 @@ class MtfStructureMap {
     this.takeProfit1,
     this.takeProfit2,
     this.invalidationNote,
+    this.fvgLookbackBars,
+    this.fvgTimeframes,
+    this.fvgs = const [],
     required this.timestamp,
   });
 
   factory MtfStructureMap.fromJson(Map<String, dynamic> json) {
+    // Fair value gaps (EA 4.50+): fvgTimeframes is the anchor. Absent means
+    // this EA build doesn't report gaps at all, and then any stray list is
+    // ignored rather than shown against an unknown set of timeframes.
+    final fvgTimeframes = _parseFvgTimeframes(json['fvgTimeframes']);
     return MtfStructureMap(
       symbol: json['symbol'] as String? ?? '',
       preset: StructurePreset.fromWireValue(json['preset'] as String?),
@@ -423,8 +569,46 @@ class MtfStructureMap {
       takeProfit1: (json['takeProfit1'] as num?)?.toDouble(),
       takeProfit2: (json['takeProfit2'] as num?)?.toDouble(),
       invalidationNote: json['invalidationNote'] as String?,
+      fvgLookbackBars: _asInt(json['fvgLookbackBars']),
+      fvgTimeframes: fvgTimeframes,
+      fvgs: fvgTimeframes == null
+          ? const []
+          : _parseFvgs(json['fvgs'], fvgTimeframes),
       timestamp: (json['timestamp'] as num?)?.toInt() ?? 0,
     );
+  }
+
+  /// Null when absent or not a list. Otherwise the distinct names, known
+  /// timeframes shortest first, then any name this build doesn't know in
+  /// arrival order -- kept rather than dropped, since a timeframe is only
+  /// ever a row label here.
+  static List<String>? _parseFvgTimeframes(Object? raw) {
+    if (raw is! List) return null;
+    final names = <String>[];
+    for (final entry in raw) {
+      if (entry is String && entry.isNotEmpty && !names.contains(entry)) {
+        names.add(entry);
+      }
+    }
+    return [
+      for (final tf in fvgTimeframeOrder)
+        if (names.contains(tf)) tf,
+      for (final tf in names)
+        if (!fvgTimeframeOrder.contains(tf)) tf,
+    ];
+  }
+
+  /// Same per-entry tolerance as [_parsePois]. A gap on a timeframe the same
+  /// reading says it did not scan contradicts itself and is dropped.
+  static List<FairValueGap> _parseFvgs(Object? raw, List<String> scanned) {
+    if (raw is! List) return const [];
+    final parsed = <FairValueGap>[];
+    for (final entry in raw) {
+      if (entry is! Map) continue;
+      final gap = FairValueGap.fromJson(Map<String, dynamic>.from(entry));
+      if (gap != null && scanned.contains(gap.timeframe)) parsed.add(gap);
+    }
+    return parsed;
   }
 
   /// Defensive on every axis: a missing key, a non-list, a non-map entry, or
@@ -534,7 +718,38 @@ class MtfStructureMap {
   /// invalidate. Null only when the EA build predates this layer.
   final String? invalidationNote;
 
+  // --- Fair value gaps (EA 4.50+) -- see [FairValueGap].
+
+  /// Closed bars the EA scanned per timeframe; null when not reported.
+  final int? fvgLookbackBars;
+
+  /// The timeframes actually scanned for this reading, shortest first. Null
+  /// means the EA does not report gaps at all (a build before 4.50, or
+  /// InpMtfFvgEnabled off), which the screen shows differently from a scan
+  /// that found none open. A configured timeframe missing from the list had
+  /// too little history to scan this time.
+  final List<String>? fvgTimeframes;
+
+  /// Empty whenever [fvgTimeframes] is null.
+  final List<FairValueGap> fvgs;
+
   final int timestamp;
+
+  bool get reportsFvgs => fvgTimeframes != null;
+
+  List<FairValueGap> get nearFvgs => fvgs.where((gap) => gap.near).toList();
+
+  /// The open gap closest to price on [side] of it on [timeframe], or null
+  /// when there is none. The EA sends at most one per side and timeframe,
+  /// but the closest is picked anyway rather than trusting list order.
+  FairValueGap? nearestFvg(String timeframe, PoiSide side) {
+    FairValueGap? best;
+    for (final gap in fvgs) {
+      if (gap.timeframe != timeframe || gap.side != side) continue;
+      if (best == null || gap.distancePips < best.distancePips) best = gap;
+    }
+    return best;
+  }
 
   /// Whether the confluence layer produced a real bullish/bearish reading
   /// worth rendering an execution-plan section for.

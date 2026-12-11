@@ -326,6 +326,54 @@ export interface MtfPoi {
 }
 
 /**
+ * Timeframes the EA's fair value gap ladder may report (its
+ * MtfTimeframeFromString allow-list, InpMtfFvgTimeframes). MN1 is absent on
+ * purpose: the trader-typed input must not be able to make the terminal copy
+ * years of history.
+ */
+export const STRUCTURE_FVG_TIMEFRAMES = ["M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1"] as const;
+export type StructureFvgTimeframe = (typeof STRUCTURE_FVG_TIMEFRAMES)[number];
+
+/**
+ * One unfilled three-candle fair value gap (since EA 4.50).
+ *
+ * BULLISH: the third candle's low is above the first candle's high; BEARISH:
+ * its high is below the first candle's low. `direction` names how that past
+ * displacement candle moved -- standard FVG vocabulary, not a trade
+ * instruction -- and `side` is the same geometric ABOVE/BELOW/AT relative to
+ * mid price that MtfPoi uses, never BUY/SELL, for the same reason.
+ *
+ * `top`/`bottom` are what is STILL UNFILLED, not the original gap: every
+ * later wick into the gap, the still-forming bar's included, shrinks it, and
+ * `filledPercent` says how much of the original height has been traded into.
+ * A gap traded through its far edge is gone and never reported. So a gap
+ * price is trading inside reads as BELOW/ABOVE with a small `distancePips`
+ * and a non-zero `filledPercent`; AT is only reported when mid price sits
+ * within the unfilled remainder itself (e.g. half a spread above the bid
+ * that printed the bar's high).
+ *
+ * Per timeframe the EA sends at most one gap per side: the nearest above,
+ * the nearest below, and the newest one price is AT.
+ */
+export interface MtfFvg {
+  timeframe: StructureFvgTimeframe;
+  direction: "BULLISH" | "BEARISH";
+  top: number;
+  bottom: number;
+  side: "ABOVE" | "BELOW" | "AT";
+  /** Mid price to the nearest edge of the unfilled remainder; 0 when AT. */
+  distancePips: number;
+  /** Height of the unfilled remainder. */
+  sizePips: number;
+  /** 0 = untouched; approaches (never reaches) 100 as price trades into it. */
+  filledPercent: number;
+  /** Bars back to the gap's displacement (middle) candle on its own timeframe; 2 is the newest possible gap. */
+  ageBars: number;
+  /** True when `distancePips` is inside the EA's InpMtfProximityPips watch band, same as MtfPoi.near. */
+  near: boolean;
+}
+
+/**
  * EA->bridge->app only (mt5_ea/MtfStructureAnalyzer.mqh's SendStructureError),
  * not app-originated -- not part of MessageType/payloadValidators, same as
  * MtfStructurePayload above.
@@ -457,6 +505,21 @@ export interface MtfStructurePayload {
   /** Empty string when directionalBias is NEUTRAL -- no setup to invalidate. */
   invalidationNote?: string;
 
+  // --- Fair value gaps (EA 4.50+) -- see MtfFvg. Advisory like the POIs:
+  // nothing on the bridge reads them for a guard decision. All three are
+  // optional because an older EA build (or one with InpMtfFvgEnabled off)
+  // omits them entirely, and the app reads that absence as "this EA does not
+  // report gaps", which is different from an empty list.
+  /** Closed bars the EA scanned per timeframe (InpMtfFvgLookbackBars, clamped 10-1000). */
+  fvgLookbackBars?: number;
+  /**
+   * The timeframes actually scanned for this reading, shortest first. A
+   * configured timeframe missing here had too little history to scan this
+   * time -- "not scanned", not "nothing open".
+   */
+  fvgTimeframes?: StructureFvgTimeframe[];
+  fvgs?: MtfFvg[];
+
   timestamp: number;
 }
 
@@ -556,6 +619,14 @@ export interface StructureSnapshotPayload {
   takeProfit1: number | null;
   takeProfit2: number | null;
   invalidationNote: string | null;
+
+  // --- Fair value gaps -- see MtfStructurePayload. fvgTimeframes and
+  // fvgLookbackBars are null whenever `available` is false or the cached
+  // reading carries no gap data (EA build before 4.50, or InpMtfFvgEnabled
+  // off); `fvgs` is then empty.
+  fvgLookbackBars: number | null;
+  fvgTimeframes: StructureFvgTimeframe[] | null;
+  fvgs: MtfFvg[];
 
   /** Human-readable rationale, rendered verbatim by the app. */
   message: string;

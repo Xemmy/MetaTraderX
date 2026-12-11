@@ -310,6 +310,7 @@ class _StructureMapScreenState extends ConsumerState<StructureMapScreen> {
       _SessionCard(map: map, notes: forSection(StructureSection.entry)),
       _ConfluenceCard(map: map),
       _PoiCard(map: map, notes: forSection(StructureSection.poi)),
+      _FvgCard(map: map),
       if (forSection(StructureSection.freshness).isNotEmpty)
         _NoteBanner(notes: forSection(StructureSection.freshness)),
     ];
@@ -1161,6 +1162,188 @@ class _PoiRow extends StatelessWidget {
           Align(
             alignment: Alignment.centerLeft,
             child: Text(poi.kind.idea, style: theme.textTheme.bodySmall),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Fair value gaps: for each timeframe the EA scanned, the nearest unfilled
+/// gap above price and the nearest below (plus one price is inside, when
+/// there is one). Same read-only contract as every other card -- a zone and
+/// its numbers, never a control -- and the same neutral colouring as the POI
+/// ladder: a gap's direction describes a past candle, and green/red would
+/// read as a signal.
+///
+/// Needs its own "not reported" branch, same reasoning as [_ConfluenceCard]:
+/// an EA build before 4.50, or one with InpMtfFvgEnabled off, sends no gap
+/// fields at all, and saying "none open" then would be a fabrication.
+class _FvgCard extends StatelessWidget {
+  const _FvgCard({required this.map});
+
+  final MtfStructureMap map;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final timeframes = map.fvgTimeframes;
+    final nearCount = map.nearFvgs.length;
+
+    final String subtitle;
+    if (timeframes == null) {
+      subtitle = 'Not reported';
+    } else if (timeframes.isEmpty) {
+      subtitle = 'No timeframe scanned yet';
+    } else {
+      final count = map.fvgs.length;
+      subtitle =
+          '$count open gap${count == 1 ? '' : 's'} on ${timeframes.length} '
+          'timeframe${timeframes.length == 1 ? '' : 's'}'
+          '${nearCount > 0 ? ' · $nearCount in watch band' : ''}';
+    }
+
+    return Card(
+      child: ExpansionTile(
+        initiallyExpanded: true,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        leading: Icon(Icons.unfold_more, color: AppColors.categoryBlueGrey),
+        title: Text('Fair Value Gaps', style: theme.textTheme.titleSmall),
+        subtitle: Text(subtitle),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        children: [
+          if (timeframes == null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Not available -- the connected EA does not report fair value gaps '
+                '(needs EA 4.50 or later with InpMtfFvgEnabled on).',
+                style: theme.textTheme.bodySmall,
+              ),
+            )
+          else if (timeframes.isEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'No timeframe had enough history to scan yet -- '
+                'MT5 may still be downloading it.',
+                style: theme.textTheme.bodySmall,
+              ),
+            )
+          else ...[
+            for (final timeframe in timeframes)
+              _FvgTimeframeBlock(map: map, timeframe: timeframe),
+            const SizedBox(height: 4),
+            Text(
+              'Nearest unfilled three-candle gap on each side of price'
+              '${map.fvgLookbackBars == null ? '' : ', from the last ${map.fvgLookbackBars} bars of each timeframe'}. '
+              'A gap shrinks as price trades into it and disappears once traded through.',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _FvgTimeframeBlock extends StatelessWidget {
+  const _FvgTimeframeBlock({required this.map, required this.timeframe});
+
+  final MtfStructureMap map;
+  final String timeframe;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final above = map.nearestFvg(timeframe, PoiSide.above);
+    final inside = map.nearestFvg(timeframe, PoiSide.at);
+    final below = map.nearestFvg(timeframe, PoiSide.below);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(timeframe, style: theme.textTheme.labelLarge),
+          _FvgLine(label: 'Above', gap: above, map: map),
+          if (inside != null)
+            _FvgLine(label: 'Price inside', gap: inside, map: map),
+          _FvgLine(label: 'Below', gap: below, map: map),
+        ],
+      ),
+    );
+  }
+}
+
+/// One side of one timeframe. "none open" rather than an em dash: the EA
+/// did scan this timeframe (it is in fvgTimeframes), so the absence is a
+/// real answer, not a missing reading.
+class _FvgLine extends StatelessWidget {
+  const _FvgLine({required this.label, required this.gap, required this.map});
+
+  final String label;
+  final FairValueGap? gap;
+  final MtfStructureMap map;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final gap = this.gap;
+
+    if (gap == null) {
+      return _KeyValueRow(label: label, value: 'none open');
+    }
+
+    // Floored, not rounded: an open gap is never 100% filled, and 99.6 must
+    // not read as if it were.
+    final filled = gap.filledPercent.floor();
+    final details = [
+      gap.direction.label,
+      if (gap.side == PoiSide.above)
+        '↑ ${gap.distancePips.toStringAsFixed(1)} pips'
+      else if (gap.side == PoiSide.below)
+        '↓ ${gap.distancePips.toStringAsFixed(1)} pips',
+      if (filled > 0) '$filled% filled',
+      '${gap.ageBars} bars back',
+      if (gap.near) 'in watch band',
+    ].join(' · ');
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Same neutral watch-band marker the POI ladder uses.
+          Container(
+            width: 4,
+            height: 34,
+            margin: const EdgeInsets.only(right: 8),
+            decoration: BoxDecoration(
+              color: gap.near
+                  ? AppColors.categoryBlueGrey
+                  : AppColors.transparent,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(label, style: theme.textTheme.bodySmall),
+                    Text(
+                      '${_price(map, gap.bottom)}–${_price(map, gap.top)}',
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  ],
+                ),
+                Text(details, style: theme.textTheme.bodySmall),
+              ],
+            ),
           ),
         ],
       ),

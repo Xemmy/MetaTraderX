@@ -50,6 +50,24 @@
 // volume, and an estimate dressed up as real order flow would be worse
 // than omitting it.
 //
+// FAIR VALUE GAPS (since 4.50). Independently of the preset triplet, the
+// engine scans a fixed ladder of timeframes (InpMtfFvgTimeframes, default
+// M5/M15/H1/H4/D1) for three-candle fair value gaps and reports, per
+// timeframe, the nearest UNFILLED gap above price, the nearest below, and
+// the one price is sitting inside (if any). A bullish gap is a third
+// candle whose low is above the first candle's high; a bearish gap is a
+// third candle whose high is below the first candle's low. Gaps are only
+// ever formed by closed candles, but fills are tracked through the forming
+// bar: every later wick into a gap shrinks the reported remainder
+// (top/bottom are what is still unfilled, filledPercent how much of the
+// original height has been traded into), and a wick through its far edge
+// removes it. Gaps smaller than InpMtfFvgMinSizeAtrMult x that timeframe's
+// ATR are ignored as noise. Same advisory stance as the POIs: geometric
+// ABOVE/BELOW/AT, never BUY/SELL, and nothing here is a trade gate. A
+// timeframe whose history or ATR is not readable yet is left out of
+// fvgTimeframes rather than reported as "no gaps", so the app can tell
+// "scanned, nothing open" from "not scanned".
+//
 // Consumers:
 //   - vps_bridge/src/ws/wsServer.ts's lastMtfStructureByAccount (cache +
 //     replay to newly connecting clients)
@@ -84,7 +102,13 @@
 //     "entryZoneLow":N,"entryZoneHigh":N,
 //     "stopLoss":N,"takeProfit1":N,"takeProfit2":N,
 //     "invalidationNote":"...",
+//     "fvgLookbackBars":N,"fvgTimeframes":["M5","M15","H1","H4","D1"],
+//     "fvgs":[{"timeframe":"H1","direction":"BULLISH","top":N,"bottom":N,
+//              "side":"BELOW","distancePips":N,"sizePips":N,
+//              "filledPercent":N,"ageBars":N,"near":false}],
 //     "timestamp":N}}
+//
+//   The three fvg* fields are omitted entirely when InpMtfFvgEnabled is off.
 //
 // TIMEFRAME PRESETS. Rather than three free-form timeframe fields, the
 // engine offers a closed set of three vetted triplets, so the app can never
@@ -146,6 +170,12 @@
 // BridgeEA.mq5's MARKET_WATCH_SYMBOL_LIMIT.
 #define MTF_POI_MAX 5
 
+// Fair value gaps: at most MTF_FVG_TF_MAX timeframes are scanned, and each
+// reports at most three gaps (nearest above, nearest below, the one price
+// is inside), so the list can never exceed MTF_FVG_MAX entries.
+#define MTF_FVG_TF_MAX 6
+#define MTF_FVG_MAX    18
+
 enum ENUM_MTF_PRESET
 {
    MTF_PRESET_SWING,      // Swing: D1 / H4 / M15
@@ -186,6 +216,12 @@ input double InpMtfStochOversold             = 20.0;               // %K/%D at o
 input double InpMtfSlAtrMult                 = 1.5;                // stop-loss distance, entry-TF ATR multiples
 input double InpMtfTpAtrMult                 = 3.0;                // first take-profit distance, entry-TF ATR multiples (second target is 2x this)
 input double InpMtfEntryZoneAtrMult          = 0.25;               // entry zone half-width, entry-TF ATR multiples
+
+input group "=== Structure Map: Fair Value Gaps ==="
+input bool   InpMtfFvgEnabled                = true;               // report the nearest unfilled fair value gaps per timeframe
+input string InpMtfFvgTimeframes             = "M5,M15,H1,H4,D1";  // comma-separated: M1,M5,M15,M30,H1,H4,D1,W1 (at most 6)
+input int    InpMtfFvgLookbackBars           = 200;                // closed bars scanned per timeframe (clamped 10-1000)
+input double InpMtfFvgMinSizeAtrMult         = 0.10;               // ignore gaps shorter than this x that timeframe's ATR
 
 enum ENUM_MTF_MACRO_BIAS { MTF_MACRO_UNKNOWN, MTF_MACRO_RANGE_COMPRESSION, MTF_MACRO_EXPANSION };
 enum ENUM_MTF_SWING_BIAS { MTF_SWING_UNKNOWN, MTF_SWING_CONSOLIDATION, MTF_SWING_NEUTRAL };
@@ -230,6 +266,28 @@ enum ENUM_MTF_DIRECTIONAL_BIAS { MTF_DIRECTION_UNKNOWN, MTF_DIRECTION_BULLISH, M
 // three. LOW: the NEUTRAL case -- no working majority, or the layers
 // actively disagree.
 enum ENUM_MTF_CONFIDENCE { MTF_CONFIDENCE_LOW, MTF_CONFIDENCE_MEDIUM, MTF_CONFIDENCE_HIGH };
+
+// Which way the displacement candle moved when the gap formed. Standard
+// fair-value-gap vocabulary; it describes the past candle, not a trade --
+// the gap's position relative to price is carried separately, as the same
+// geometric ABOVE/BELOW/AT side the POIs use.
+enum ENUM_MTF_FVG_DIRECTION { MTF_FVG_BULLISH, MTF_FVG_BEARISH };
+
+// POD like MtfPoi. top/bottom are the still-unfilled remainder, not the
+// original gap: see the header's FAIR VALUE GAPS note.
+struct MtfFvg
+{
+   ENUM_TIMEFRAMES        timeframe;
+   ENUM_MTF_FVG_DIRECTION direction;
+   ENUM_MTF_POI_SIDE      side;
+   double                 top;
+   double                 bottom;
+   double                 distancePips;   // mid price to the nearest edge; 0 when price is inside
+   double                 sizePips;       // height of the unfilled remainder
+   double                 filledPercent;  // share of the original height already traded into
+   int                    ageBars;        // bars back to the gap's displacement (middle) candle; 0 is the forming bar
+   bool                   isNear;         // within InpMtfProximityPips, like a POI
+};
 
 // POD (no string members): MQL5 makes a struct with string fields non-POD,
 // which costs ArrayCopy/FileWriteStruct for no benefit here. The wire
@@ -308,6 +366,16 @@ struct MtfStructure
    double               takeProfit1;
    double               takeProfit2;
    string               invalidationNote;
+
+   // --- Fair value gaps -- see header note ---------------------------------
+   // fvgTfs lists the timeframes actually scanned for this reading. A
+   // configured timeframe missing from it had too little history to scan,
+   // which is not the same as "scanned, nothing open" -- the app shows the
+   // two differently.
+   int                  fvgTfCount;
+   ENUM_TIMEFRAMES      fvgTfs[MTF_FVG_TF_MAX];
+   int                  fvgCount;
+   MtfFvg               fvgs[MTF_FVG_MAX];
 };
 
 //+------------------------------------------------------------------+
@@ -350,17 +418,45 @@ string MtfPresetToString(ENUM_MTF_PRESET p)
    return "SWING";
 }
 
-// Only the five periods the presets can produce need a name here; anything
-// else would mean MtfResolvePreset gained a case without this being updated,
-// so "" is the honest answer rather than a guess.
+// Only the periods the presets and the fair value gap ladder can produce
+// need a name here (MtfTimeframeFromString below is the FVG allow-list);
+// anything else would mean one of them gained a case without this being
+// updated, so "" is the honest answer rather than a guess.
 string MtfTimeframeToString(ENUM_TIMEFRAMES tf)
 {
+   if(tf == PERIOD_W1)  return "W1";
    if(tf == PERIOD_D1)  return "D1";
    if(tf == PERIOD_H4)  return "H4";
+   if(tf == PERIOD_H1)  return "H1";
+   if(tf == PERIOD_M30) return "M30";
    if(tf == PERIOD_M15) return "M15";
    if(tf == PERIOD_M5)  return "M5";
    if(tf == PERIOD_M1)  return "M1";
    return "";
+}
+
+// Strict allow-list for InpMtfFvgTimeframes, same stance as
+// MtfPresetFromString: an unknown name is skipped (and logged once at Init)
+// rather than guessed at. MN1 is deliberately absent -- a monthly candle
+// spans weeks of trading, and the trader-typed input must not be able to
+// drive the terminal into copying years of history.
+bool MtfTimeframeFromString(const string s, ENUM_TIMEFRAMES &out)
+{
+   if(s == "M1")  { out = PERIOD_M1;  return true; }
+   if(s == "M5")  { out = PERIOD_M5;  return true; }
+   if(s == "M15") { out = PERIOD_M15; return true; }
+   if(s == "M30") { out = PERIOD_M30; return true; }
+   if(s == "H1")  { out = PERIOD_H1;  return true; }
+   if(s == "H4")  { out = PERIOD_H4;  return true; }
+   if(s == "D1")  { out = PERIOD_D1;  return true; }
+   if(s == "W1")  { out = PERIOD_W1;  return true; }
+   return false;
+}
+
+string MtfFvgDirectionToString(ENUM_MTF_FVG_DIRECTION d)
+{
+   if(d == MTF_FVG_BEARISH) return "BEARISH";
+   return "BULLISH";
 }
 
 string MtfMacroBiasToString(ENUM_MTF_MACRO_BIAS b)
@@ -468,6 +564,11 @@ private:
    int             m_rsiPeriods[];
    int             m_rsiHandles[];
 
+   // Parsed once from InpMtfFvgTimeframes at Init (an input cannot change
+   // without a re-init), deduplicated and sorted shortest period first.
+   ENUM_TIMEFRAMES m_fvgTfs[MTF_FVG_TF_MAX];
+   int             m_fvgTfCount;
+
 public:
    MtfStructureAnalyzer()
    {
@@ -477,6 +578,7 @@ public:
       m_lastManualRunTime = 0;
       m_ready             = false;
       m_historyWarned     = false;
+      m_fvgTfCount        = 0;
    }
 
    void Init(string symbol)
@@ -501,6 +603,10 @@ public:
       m_lastBroadcastTime = 0;
       m_lastManualRunTime = 0;
       m_ready             = (symbol != "");
+
+      m_fvgTfCount = 0;
+      if(InpMtfEnabled && InpMtfFvgEnabled)
+         ParseFvgTimeframes();
 
       // Deliberately no CopyRates here. A series the terminal hasn't
       // downloaded yet returns <= 0 and kicks off an async fetch; doing that
@@ -689,6 +795,10 @@ public:
 
       out.preset = preset;
       MtfResolvePreset(preset, out.macroTf, out.swingTf, out.entryTf);
+      // Local MtfStructure values are not zero-initialized, and BuildFvgs
+      // only runs once every check below has passed.
+      out.fvgTfCount = 0;
+      out.fvgCount   = 0;
 
       double macroLastClose, swingLastClose;
       if(!CopyCorridor(symbol, out.macroTf, InpMtfMacroBars, out.macroHigh, out.macroLow, macroLastClose))
@@ -756,6 +866,12 @@ public:
       if(!ComputeStochRsi(symbol, out.entryTf, out))
          return false;
       ComputeDirectionalBias(out, symbol);
+
+      // Last, and unlike everything above it never fails the reading: the
+      // gaps are an extra layer on a map that already stands on its own.
+      // Running it only after the confluence layer succeeded also means no
+      // history is copied for a reading that would not be sent anyway.
+      BuildFvgs(out, symbol, pip);
 
       return true;
    }
@@ -1333,6 +1449,299 @@ private:
       s.poiCount = i + 1;
    }
 
+   //--- fair value gaps -----------------------------------------------------
+
+   void ParseFvgTimeframes()
+   {
+      m_fvgTfCount = 0;
+
+      string parts[];
+      int n = StringSplit(InpMtfFvgTimeframes, ',', parts);
+      for(int i = 0; i < n; i++)
+      {
+         string name = parts[i];
+         StringTrimLeft(name);
+         StringTrimRight(name);
+         StringToUpper(name);
+         if(StringLen(name) == 0)
+            continue;
+
+         ENUM_TIMEFRAMES tf = PERIOD_CURRENT;
+         if(!MtfTimeframeFromString(name, tf))
+         {
+            LogWarn(StringFormat("BridgeEA: InpMtfFvgTimeframes -- ignoring unknown timeframe \"%s\" (allowed: M1, M5, M15, M30, H1, H4, D1, W1)",
+                                 name));
+            continue;
+         }
+
+         bool duplicate = false;
+         for(int j = 0; j < m_fvgTfCount; j++)
+            if(m_fvgTfs[j] == tf)
+               duplicate = true;
+         if(duplicate)
+            continue;
+
+         if(m_fvgTfCount >= MTF_FVG_TF_MAX)
+         {
+            LogWarn(StringFormat("BridgeEA: InpMtfFvgTimeframes -- at most %d timeframes, ignoring \"%s\" and any after it",
+                                 MTF_FVG_TF_MAX, name));
+            break;
+         }
+         m_fvgTfs[m_fvgTfCount] = tf;
+         m_fvgTfCount++;
+      }
+
+      // Shortest period first, so the wire and the app read as a ladder
+      // whatever order the input was typed in. Insertion sort over at most
+      // MTF_FVG_TF_MAX entries; the bounds test is its own statement so no
+      // index below zero is ever read.
+      for(int i = 1; i < m_fvgTfCount; i++)
+      {
+         ENUM_TIMEFRAMES key = m_fvgTfs[i];
+         int j = i - 1;
+         while(j >= 0)
+         {
+            if(PeriodSeconds(m_fvgTfs[j]) <= PeriodSeconds(key))
+               break;
+            m_fvgTfs[j + 1] = m_fvgTfs[j];
+            j--;
+         }
+         m_fvgTfs[j + 1] = key;
+      }
+
+      if(m_fvgTfCount == 0)
+         LogWarn("BridgeEA: InpMtfFvgTimeframes names no usable timeframe -- fair value gaps will not be reported");
+
+      if(InpMtfFvgLookbackBars != FvgLookbackBars())
+         LogWarn(StringFormat("BridgeEA: InpMtfFvgLookbackBars %d is outside 10-1000 -- using %d",
+                              InpMtfFvgLookbackBars, FvgLookbackBars()));
+   }
+
+   // Bounded on both sides: too few bars finds nothing useful, and the input
+   // must not be able to drive a CopyRates of arbitrary size per timeframe on
+   // every broadcast.
+   int FvgLookbackBars()
+   {
+      int bars = InpMtfFvgLookbackBars;
+      if(bars < 10)
+         bars = 10;
+      if(bars > 1000)
+         bars = 1000;
+      return bars;
+   }
+
+   // See the header's FAIR VALUE GAPS note. Never fails the reading: a
+   // timeframe whose history can't be read yet is left out of fvgTfs and
+   // the others still ship.
+   void BuildFvgs(MtfStructure &s, string symbol, double pip)
+   {
+      s.fvgTfCount = 0;
+      s.fvgCount   = 0;
+      if(!InpMtfFvgEnabled || pip <= 0 || s.midPrice <= 0)
+         return;
+
+      int lookback = FvgLookbackBars();
+      for(int t = 0; t < m_fvgTfCount; t++)
+      {
+         if(!ScanFvgTimeframe(s, symbol, m_fvgTfs[t], lookback, pip))
+            continue;
+         s.fvgTfs[s.fvgTfCount] = m_fvgTfs[t];
+         s.fvgTfCount++;
+      }
+   }
+
+   // One timeframe: the nearest unfilled gap above mid price, the nearest
+   // below it, and the newest one mid price is inside -- at most one of each.
+   //
+   // rates[] is series-ordered with the still-forming bar at index 0, so the
+   // gap at k is the candle triplet k+2 (first), k+1 (displacement), k
+   // (third). k starts at 1: a gap only exists once its third candle has
+   // closed, because the forming bar can still trade back across the first
+   // candle's wick before it prints. Indexes k-1 down to 0 traded after the
+   // gap formed, and the forming bar counts -- a wick into a gap fills it
+   // whether or not that bar has closed yet. Walking k upward (newest gap
+   // first) while folding each third candle into the running high/low of
+   // the bars after it keeps every gap's fill check O(1).
+   bool ScanFvgTimeframe(MtfStructure &s, string symbol, ENUM_TIMEFRAMES tf, int lookback, double pip)
+   {
+      MqlRates rates[];
+      ArraySetAsSeries(rates, true);
+      int copied = CopyRates(symbol, tf, 0, lookback + 1, rates);
+      // A short copy is scanned as-is: a young symbol simply has little
+      // history, and a series still downloading right after attach is read
+      // again on the next broadcast. Below one closed triplet plus the
+      // forming bar there is nothing to scan.
+      if(copied < 4)
+      {
+         if(LogDebugOn())
+            LogDebug(StringFormat("BridgeEA: MTF Structure FVG scan skipped %s %s -- %d bar(s) of history (err=%d)",
+                                  symbol, MtfTimeframeToString(tf), copied, GetLastError()));
+         return false;
+      }
+
+      double minSize = 0.0;
+      if(InpMtfFvgMinSizeAtrMult > 0)
+      {
+         double atr = AverageTrueRange(rates, copied);
+         if(atr <= 0)
+            return false;
+         minSize = InpMtfFvgMinSizeAtrMult * atr;
+      }
+
+      MtfFvg bestAbove, bestBelow, bestAt;
+      ZeroMemory(bestAbove);
+      ZeroMemory(bestBelow);
+      ZeroMemory(bestAt);
+      bool haveAbove = false, haveBelow = false, haveAt = false;
+
+      // High/low of everything that traded after the gap at k (indexes
+      // k-1 .. 0), seeded with the forming bar for k = 1.
+      double afterHigh = rates[0].high;
+      double afterLow  = rates[0].low;
+
+      for(int k = 1; k + 2 < copied; k++)
+      {
+         bool bullish = (rates[k].low  > rates[k + 2].high);
+         bool bearish = (rates[k].high < rates[k + 2].low);
+
+         if(bullish || bearish)
+         {
+            double gapTop    = bullish ? rates[k].low      : rates[k + 2].low;
+            double gapBottom = bullish ? rates[k + 2].high : rates[k].high;
+            double height    = gapTop - gapBottom;
+
+            if(height > 0 && height >= minSize)
+            {
+               // A bullish gap sits below the move that made it and is
+               // filled from above as price trades back down into it; a
+               // bearish one is filled from below. Trading through the far
+               // edge closes the gap outright.
+               double top    = gapTop;
+               double bottom = gapBottom;
+               bool   open   = true;
+               if(bullish)
+               {
+                  if(afterLow <= gapBottom)
+                     open = false;
+                  else if(afterLow < gapTop)
+                     top = afterLow;
+               }
+               else
+               {
+                  if(afterHigh >= gapTop)
+                     open = false;
+                  else if(afterHigh > gapBottom)
+                     bottom = afterHigh;
+               }
+
+               if(open)
+               {
+                  MtfFvg g;
+                  g.timeframe     = tf;
+                  g.direction     = bullish ? MTF_FVG_BULLISH : MTF_FVG_BEARISH;
+                  g.top           = top;
+                  g.bottom        = bottom;
+                  g.sizePips      = (top - bottom) / pip;
+                  g.filledPercent = (1.0 - (top - bottom) / height) * 100.0;
+                  g.ageBars       = k + 1;
+
+                  if(bottom > s.midPrice)
+                  {
+                     g.side         = MTF_SIDE_ABOVE;
+                     g.distancePips = (bottom - s.midPrice) / pip;
+                  }
+                  else if(top < s.midPrice)
+                  {
+                     g.side         = MTF_SIDE_BELOW;
+                     g.distancePips = (s.midPrice - top) / pip;
+                  }
+                  else
+                  {
+                     g.side         = MTF_SIDE_AT;
+                     g.distancePips = 0.0;
+                  }
+                  g.isNear = (g.distancePips <= InpMtfProximityPips);
+
+                  // Strictly closer wins, so on a tie the newer gap -- found
+                  // first -- is the one kept.
+                  if(g.side == MTF_SIDE_ABOVE)
+                  {
+                     if(!haveAbove || g.distancePips < bestAbove.distancePips)
+                     {
+                        bestAbove = g;
+                        haveAbove = true;
+                     }
+                  }
+                  else if(g.side == MTF_SIDE_BELOW)
+                  {
+                     if(!haveBelow || g.distancePips < bestBelow.distancePips)
+                     {
+                        bestBelow = g;
+                        haveBelow = true;
+                     }
+                  }
+                  else if(!haveAt)
+                  {
+                     bestAt = g;
+                     haveAt = true;
+                  }
+               }
+            }
+         }
+
+         // The third candle at k traded after the gap at k+1.
+         if(rates[k].high > afterHigh)
+            afterHigh = rates[k].high;
+         if(rates[k].low < afterLow)
+            afterLow = rates[k].low;
+      }
+
+      // Highest price first, matching how the app stacks the levels.
+      if(haveAbove)
+         AddFvg(s, bestAbove);
+      if(haveAt)
+         AddFvg(s, bestAt);
+      if(haveBelow)
+         AddFvg(s, bestBelow);
+      return true;
+   }
+
+   // Simple average of the true range of the newest InpMtfAtrPeriod CLOSED
+   // bars, worked out from the bars the scan already copied instead of
+   // through an iATR handle: the FVG ladder usually includes timeframes the
+   // presets never read (M5, H1), and a freshly created indicator handle
+   // has nothing to return on its first call, which would hide that
+   // timeframe's gaps until the following broadcast.
+   double AverageTrueRange(const MqlRates &rates[], int copied)
+   {
+      int period = (InpMtfAtrPeriod > 0) ? InpMtfAtrPeriod : 14;
+      // Bar i needs bar i+1's close, and index 0 is still forming, so the
+      // usable range is 1 .. copied-2.
+      int count = period;
+      if(copied - 2 < count)
+         count = copied - 2;
+      if(count < 1)
+         return 0.0;
+
+      double sum = 0.0;
+      for(int i = 1; i <= count; i++)
+      {
+         double prevClose = rates[i + 1].close;
+         double hi = (rates[i].high > prevClose) ? rates[i].high : prevClose;
+         double lo = (rates[i].low  < prevClose) ? rates[i].low  : prevClose;
+         sum += hi - lo;
+      }
+      return sum / count;
+   }
+
+   void AddFvg(MtfStructure &s, const MtfFvg &g)
+   {
+      if(s.fvgCount >= MTF_FVG_MAX)
+         return;
+      s.fvgs[s.fvgCount] = g;
+      s.fvgCount++;
+   }
+
    //--- wire ----------------------------------------------------------------
 
    // Explicit failure answer to a REQUEST_STRUCTURE_ANALYSIS (see
@@ -1422,20 +1831,63 @@ private:
          DoubleToString(s.stopLoss, digits), DoubleToString(s.takeProfit1, digits), DoubleToString(s.takeProfit2, digits),
          JsonEscape(s.invalidationNote));
 
-      string payload = core + confluence + StringFormat(",\"timestamp\":%I64d}", EpochMillis());
+      string payload = core + confluence + BuildFvgJson(s, digits) + StringFormat(",\"timestamp\":%I64d}", EpochMillis());
 
       bool sent = SendLine(BuildEnvelope("MTF_STRUCTURE", payload));
       if(!sent)
          LogError(StringFormat("BridgeEA: MTF Structure %s not delivered -- socket write failed (err %d)", symbol, GetLastError()));
-      LogDebug(StringFormat("BridgeEA: MTF Structure %s [%s %s/%s/%s] -> %s / %s / %s, %d POI(s), Asian %s (%d bars), offset %+d min%s | %s conf %s, SL %s TP %s/%s",
+      LogDebug(StringFormat("BridgeEA: MTF Structure %s [%s %s/%s/%s] -> %s / %s / %s, %d POI(s), %d FVG(s) on %d TF(s), Asian %s (%d bars), offset %+d min%s | %s conf %s, SL %s TP %s/%s",
                          symbol, MtfPresetToString(s.preset),
                          MtfTimeframeToString(s.macroTf), MtfTimeframeToString(s.swingTf), MtfTimeframeToString(s.entryTf),
                          MtfMacroBiasToString(s.macroBias), MtfSwingBiasToString(s.swingBias), MtfEntryBiasToString(s.entryBias),
-                         s.poiCount, s.asianValid ? "valid" : "unavailable", s.asianBars,
+                         s.poiCount, s.fvgCount, s.fvgTfCount, s.asianValid ? "valid" : "unavailable", s.asianBars,
                          s.serverGmtOffsetMinutes, onDemand ? " (on demand)" : "",
                          MtfDirectionalBiasToString(s.directionalBias), MtfConfidenceToString(s.confidence),
                          DoubleToString(s.stopLoss, digits), DoubleToString(s.takeProfit1, digits), DoubleToString(s.takeProfit2, digits)));
       return sent;
+   }
+
+   // The three fvg* fields, each with its leading comma, or "" while
+   // InpMtfFvgEnabled is off: absent is how an older build looks too, and
+   // the app already reads that as "this EA does not report gaps". Keys must
+   // match MtfFvg in vps_bridge/src/schemas/types.ts and FairValueGap in
+   // android_app/lib/core/models/mtf_structure.dart exactly.
+   string BuildFvgJson(const MtfStructure &s, int digits)
+   {
+      if(!InpMtfFvgEnabled)
+         return "";
+
+      string tfs = "[";
+      for(int i = 0; i < s.fvgTfCount; i++)
+      {
+         if(i > 0)
+            tfs += ",";
+         tfs += "\"" + MtfTimeframeToString(s.fvgTfs[i]) + "\"";
+      }
+      tfs += "]";
+
+      string fvgs = "[";
+      for(int i = 0; i < s.fvgCount; i++)
+      {
+         if(i > 0)
+            fvgs += ",";
+         fvgs += StringFormat("{\"timeframe\":\"%s\",\"direction\":\"%s\",\"top\":%s,\"bottom\":%s,\"side\":\"%s\","
+                              "\"distancePips\":%s,\"sizePips\":%s,\"filledPercent\":%s,\"ageBars\":%d,\"near\":%s}",
+                              MtfTimeframeToString(s.fvgs[i].timeframe),
+                              MtfFvgDirectionToString(s.fvgs[i].direction),
+                              DoubleToString(s.fvgs[i].top, digits),
+                              DoubleToString(s.fvgs[i].bottom, digits),
+                              MtfPoiSideToString(s.fvgs[i].side),
+                              DoubleToString(s.fvgs[i].distancePips, 1),
+                              DoubleToString(s.fvgs[i].sizePips, 1),
+                              DoubleToString(s.fvgs[i].filledPercent, 1),
+                              s.fvgs[i].ageBars,
+                              s.fvgs[i].isNear ? "true" : "false");
+      }
+      fvgs += "]";
+
+      return StringFormat(",\"fvgLookbackBars\":%d,\"fvgTimeframes\":%s,\"fvgs\":%s",
+                          FvgLookbackBars(), tfs, fvgs);
    }
 };
 

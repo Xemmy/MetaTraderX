@@ -61,6 +61,7 @@ import { symbolCatalog, withResolvedSymbol } from "../utils/symbolMapper";
 import { asRecord } from "../utils/asRecord";
 import { recommendStrategy } from "../analysis/strategyRecommender";
 import { buildStructureSnapshot } from "../analysis/structureSnapshot";
+import { narrowFvgFields } from "../analysis/structureFvgs";
 import { createAssistantProvider } from "../assistant/providerFactory";
 import { buildAgentSystemPrompt } from "../assistant/promptBuilder";
 import { runAssistantAgent } from "../assistant/agentLoop";
@@ -2595,7 +2596,17 @@ export class WsRelayServer {
       if (pois.length >= MAX_RELAYED_POIS) break;
     }
 
-    return { ...(s as MtfStructurePayload), pois, poiCount: pois.length };
+    // The raw gap fields are taken out of the spread and replaced by their
+    // narrowed form (absent entirely when the frame carries no usable
+    // fvgTimeframes), so an unchecked list can never reach the replay cache.
+    const { fvgs: _rawFvgs, fvgTimeframes: _rawFvgTimeframes, fvgLookbackBars: _rawFvgLookback, ...rest } =
+      s as MtfStructurePayload;
+    return {
+      ...rest,
+      pois,
+      poiCount: pois.length,
+      ...narrowFvgFields(s as Record<string, unknown>),
+    };
   }
 
   /**

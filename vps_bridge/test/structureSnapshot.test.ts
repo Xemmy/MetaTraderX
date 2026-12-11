@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildStructureSnapshot } from "../src/analysis/structureSnapshot";
 import { config } from "../src/config";
-import type { MtfPoi, MtfStructurePayload } from "../src/schemas/types";
+import type { MtfFvg, MtfPoi, MtfStructurePayload } from "../src/schemas/types";
 
 const NOW = 1_700_000_000_000;
 
@@ -285,6 +285,100 @@ describe("buildStructureSnapshot", () => {
       });
 
       expect(snapshot.message).toMatch(/no confluence setup right now/i);
+    });
+  });
+
+  describe("fair value gaps", () => {
+    function gap(overrides: Partial<MtfFvg> = {}): MtfFvg {
+      return {
+        timeframe: "H1",
+        direction: "BULLISH",
+        top: 4126.4,
+        bottom: 4121.9,
+        side: "BELOW",
+        distancePips: 36,
+        sizePips: 45,
+        filledPercent: 0,
+        ageBars: 9,
+        near: false,
+        ...overrides,
+      };
+    }
+
+    it("passes the gap fields through unchanged when the EA reports them", () => {
+      const gaps = [gap({ timeframe: "M5", direction: "BEARISH", side: "ABOVE", near: true }), gap()];
+      const snapshot = buildStructureSnapshot({
+        requestedSymbol: "XAUUSD",
+        structure: structure({ fvgLookbackBars: 200, fvgTimeframes: ["M5", "H1"], fvgs: gaps }),
+        nowMs: NOW,
+      });
+
+      expect(snapshot.fvgLookbackBars).toBe(200);
+      expect(snapshot.fvgTimeframes).toEqual(["M5", "H1"]);
+      expect(snapshot.fvgs).toEqual(gaps);
+      expect(snapshot.message).toMatch(/1 unfilled fair value gap within the watch band/i);
+    });
+
+    // Absent and empty are different answers: an EA build before 4.50 says
+    // nothing about gaps, while an empty scan says there are none open.
+    it("nulls the gap fields when the cached reading predates them", () => {
+      const snapshot = buildStructureSnapshot({ requestedSymbol: "XAUUSD", structure: structure(), nowMs: NOW });
+
+      expect(snapshot.fvgLookbackBars).toBeNull();
+      expect(snapshot.fvgTimeframes).toBeNull();
+      expect(snapshot.fvgs).toEqual([]);
+      expect(snapshot.message).not.toMatch(/fair value gap/i);
+    });
+
+    it("keeps an empty scan as an empty list with its timeframes", () => {
+      const snapshot = buildStructureSnapshot({
+        requestedSymbol: "XAUUSD",
+        structure: structure({ fvgLookbackBars: 200, fvgTimeframes: ["H1", "H4"], fvgs: [] }),
+        nowMs: NOW,
+      });
+
+      expect(snapshot.fvgTimeframes).toEqual(["H1", "H4"]);
+      expect(snapshot.fvgs).toEqual([]);
+    });
+
+    it("does not show gaps without the list of timeframes they were scanned on", () => {
+      const snapshot = buildStructureSnapshot({
+        requestedSymbol: "XAUUSD",
+        structure: structure({ fvgs: [gap({ near: true })] }),
+        nowMs: NOW,
+      });
+
+      expect(snapshot.fvgs).toEqual([]);
+      expect(snapshot.message).not.toMatch(/fair value gap/i);
+    });
+
+    it("pluralizes the watch-band count and skips it when no gap is near", () => {
+      const near = buildStructureSnapshot({
+        requestedSymbol: "XAUUSD",
+        structure: structure({ fvgTimeframes: ["H1"], fvgs: [gap({ near: true }), gap({ near: true, side: "AT" })] }),
+        nowMs: NOW,
+      });
+      expect(near.message).toMatch(/2 unfilled fair value gaps within the watch band/i);
+
+      const far = buildStructureSnapshot({
+        requestedSymbol: "XAUUSD",
+        structure: structure({ fvgTimeframes: ["H1"], fvgs: [gap()] }),
+        nowMs: NOW,
+      });
+      expect(far.message).not.toMatch(/fair value gap/i);
+    });
+
+    it("reports no gaps when the snapshot is unavailable", () => {
+      const snapshot = buildStructureSnapshot({
+        requestedSymbol: "EURUSD",
+        structure: structure({ fvgTimeframes: ["H1"], fvgs: [gap()] }),
+        nowMs: NOW,
+      });
+
+      expect(snapshot.available).toBe(false);
+      expect(snapshot.fvgLookbackBars).toBeNull();
+      expect(snapshot.fvgTimeframes).toBeNull();
+      expect(snapshot.fvgs).toEqual([]);
     });
   });
 });

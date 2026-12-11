@@ -112,6 +112,15 @@ arrives on the existing `MTF_STRUCTURE` payload; the app renders it and does
 nothing else with it. When the connected EA build predates the layer, or when
 the indicators disagree, the card says exactly that instead of showing a plan.
 
+A **Fair Value Gaps** card (EA 4.50+) lists, for each timeframe the EA
+scanned (default M5, M15, H1, H4, D1), the nearest unfilled three-candle gap
+above price and the nearest below: the still-unfilled zone, its distance, how
+much of it has been traded into, and how many bars back it formed. A scanned
+side with no gap says "none open"; an EA that does not report gaps at all says
+so instead, so the two are never confused. Like the POI ladder it uses neutral
+colours -- a gap's bullish/bearish direction describes a past candle, not a
+signal.
+
 Two rules govern the screen, and both are enforced by tests rather than
 convention. Note that the first is about *controls*, not about tone: the
 confluence card genuinely does suggest a trade, and the screen's caption says

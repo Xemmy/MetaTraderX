@@ -38,7 +38,7 @@ Long-form doc: `mt5_ea/README.md`, about 2100 lines. Grep it for a command name 
 | `ManualRiskGuard.mqh` / `ManualTpGuard.mqh` | Auto SL / TP on hand-opened (magic 0) positions per symbol+side |
 | `ReversalGuard.mqh` | Close a profitable symbol+side group when it gives back or a candle reverses |
 | `MarketRegimeAnalyzer.mqh` | ADX/SMA regime → `MARKET_REGIME` (gates grid deploys bridge-side) |
-| `MtfStructureAnalyzer.mqh` | Read-only multi-timeframe structure, POIs and indicator confluence → `MTF_STRUCTURE` |
+| `MtfStructureAnalyzer.mqh` | Read-only multi-timeframe structure, POIs, indicator confluence and (EA 4.50+) the nearest unfilled fair value gaps per timeframe (`InpMtfFvg*`) → `MTF_STRUCTURE` |
 | `ControlPanel.mqh` | On-chart buttons: Reset Safety Lockout, Restart/Stop Bridge (via a `Common\Files` control file) |
 | `configs/*.set` + `*.md` | `Standard_Account` and `FTMO_Challenge` input presets, each with an explanation |
 | `scripts/` | `install-ea.ps1`, `compile-ea.ps1`, `deploy-ea.ps1`, `run-headless.ps1`, `deskcheck.py` (+ tests), `.bat` wrappers |
