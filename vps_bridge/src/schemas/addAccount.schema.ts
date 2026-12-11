@@ -26,8 +26,12 @@ export const addAccountSchema = {
     // so digits-only doubles as the path-traversal guard.
     login: { type: "string", pattern: "^[0-9]{1,20}$" },
     // Broker server name exactly as MT5's login dialog spells it, e.g.
-    // "Exness-MT5Real8" or "FTMO-Demo".
-    server: { type: "string", pattern: "^[A-Za-z0-9 ._()-]{1,64}$" },
+    // "Exness-MT5Real8" or "FTMO-Demo" -- or the server's address as
+    // host:port ("185.97.160.18:443"), which MT5's [Common] Server= also
+    // takes and which needs no entry in the terminal's server list
+    // (terminals/serverListDiscovery.ts). No ":" in a name, so the two
+    // forms can't be confused.
+    server: { type: "string", pattern: "^(?:[A-Za-z0-9 ._()-]{1,64}|[A-Za-z0-9.-]{1,64}:[0-9]{1,5})$" },
     // Never stored by the bridge, never logged: written once into the
     // startup ini, which is deleted after the terminal has read it. Any
     // later remembering is the terminal's own (its saved-accounts store in

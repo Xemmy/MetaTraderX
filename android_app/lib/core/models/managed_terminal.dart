@@ -229,9 +229,18 @@ class AddAccountRequest {
     return null;
   }
 
+  /// A server name exactly as MT5 spells it, or (bridge 1.45+) the server's
+  /// address as host:port, which logs in without the broker being in any
+  /// server list on the VPS.
   static String? validateServer(String? value) {
     final v = value?.trim() ?? '';
     if (v.isEmpty) return 'Enter the broker server, e.g. Exness-MT5Real8';
+    if (v.contains(':')) {
+      if (!RegExp(r'^[A-Za-z0-9.-]{1,64}:[0-9]{1,5}$').hasMatch(v)) {
+        return 'An address is host:port, e.g. 185.97.160.18:443';
+      }
+      return null;
+    }
     if (!RegExp(r'^[A-Za-z0-9 ._()-]{1,64}$').hasMatch(v)) return 'Letters, digits, spaces and . _ - ( ) only';
     return null;
   }

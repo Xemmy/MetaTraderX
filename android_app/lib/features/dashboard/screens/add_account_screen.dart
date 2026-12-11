@@ -175,7 +175,8 @@ class _AddAccountScreenState extends ConsumerState<AddAccountScreen> {
                 enabled: editable,
                 decoration: const InputDecoration(
                   labelText: 'Server',
-                  hintText: 'Exactly as in MT5, e.g. Exness-MT5Real8',
+                  hintText:
+                      'Exactly as in MT5, e.g. Exness-MT5Real8, or host:port',
                 ),
                 keyboardType: TextInputType.text,
                 validator: AddAccountRequest.validateServer,

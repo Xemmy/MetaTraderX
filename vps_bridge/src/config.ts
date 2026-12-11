@@ -108,7 +108,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.44.0";
+export const BRIDGE_VERSION = "1.45.0";
 
 export const config = {
   env: envString("NODE_ENV") ?? "development",
@@ -355,6 +355,21 @@ export const config = {
     // Pre-sets Algo Trading in each clone's config/common.ini and carries the
     // template's (MT5-encoded) 127.0.0.1 allow-list into it before launch. Set to "false" to leave them to the template.
     autoConfigureExperts: process.env.TERMINAL_AUTO_CONFIGURE_EXPERTS !== "false",
+    // A new account's terminal needs a server list (config\servers.dat) that
+    // knows its broker's server. When its copy of the template's list shows
+    // no sign of that, the bridge borrows the surest one on this VPS --
+    // another account's terminal, an installed MT5 -- read-only
+    // (terminals/serverListDiscovery.ts). These are more MT5 folders (an
+    // install or a data folder) to look in, separated by ";".
+    serverListDirs: (envString("TERMINAL_SERVER_SOURCES") ?? "")
+      .split(";")
+      .map((dir) => dir.trim())
+      .filter((dir) => dir.length > 0)
+      .map((dir) => path.resolve(dir)),
+    // Also look in MT5 installed on this machine (%APPDATA%\MetaQuotes\Terminal\*
+    // and %ProgramFiles%\*). Set to "false" to look only at the template,
+    // the accounts' terminals and TERMINAL_SERVER_SOURCES.
+    scanInstalledTerminals: process.env.TERMINAL_SCAN_INSTALLED_TERMINALS !== "false",
     // Login/server/preset per managed account -- never the password.
     registryPath: path.resolve(envString("TERMINAL_REGISTRY_PATH") ?? "./data/terminals.json"),
     // Each MT5 terminal holds a few hundred MB of RAM; this stops a runaway

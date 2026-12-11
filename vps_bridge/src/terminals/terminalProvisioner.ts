@@ -3,7 +3,20 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { config } from "../config";
 import { createLogger } from "../logger";
-import { decodeLogBuffer, diagnoseTerminalLogsDetailed } from "./terminalLogDiagnosis";
+import { envString } from "../utils/envString";
+import { decodeLogBuffer, diagnoseTerminalLogsDetailed, type DiagnosisKind } from "./terminalLogDiagnosis";
+import {
+  assessServerList,
+  collectServerListSources,
+  evidenceRank,
+  INSTALL_MARKER,
+  installServerList,
+  isServerAddress,
+  rankServerLists,
+  readInstallMarker,
+  SERVERS_DAT,
+  type ServerListEvidence,
+} from "./serverListDiscovery";
 import type {
   AddAccountPayload,
   ManagedTerminalPayload,
@@ -83,6 +96,30 @@ export interface TerminalProvisionerOptions {
   /** Live EA connections (tcpBridge.listAccountIds), to spot a login that is already running somewhere. */
   connectedAccounts: () => string[];
   now?: () => number;
+  /** TERMINAL_SERVER_SOURCES: more MT5 folders whose server list a new account may borrow (serverListDiscovery.ts). */
+  serverListDirs?: string[];
+  /** TERMINAL_SCAN_INSTALLED_TERMINALS: also look at MT5 installed on this machine (default on). */
+  scanInstalledTerminals?: boolean;
+  /** %APPDATA%, where a non-portable MT5 keeps its data. Injected so tests never read the real one. */
+  appDataDir?: string;
+  /** %ProgramFiles% (and %ProgramW6432%), searched for installs run with /portable. Injected likewise. */
+  programFilesDirs?: string[];
+}
+
+/**
+ * What a launch did about the clone's server list, so a terminal that then
+ * never tries to log in can be told what was already tried (serverListHint).
+ *   address    the server was given as host:port, which needs no list.
+ *   kept       the clone's own list already shows it knows the server.
+ *   copied     a first add borrowed a list from `from` (serverListDiscovery.ts).
+ *   searched   a first add looked at `checked` lists and none showed it knows the server.
+ *   unchanged  not a first add, and nothing shows its list knows the server.
+ */
+export interface ServerListOutcome {
+  action: "address" | "kept" | "copied" | "searched" | "unchanged";
+  from?: string;
+  evidence?: ServerListEvidence;
+  checked?: number;
 }
 
 /** What survives a bridge restart. Never the password. */
@@ -124,6 +161,8 @@ interface LiveState {
   failFast?: boolean;
   /** this.now() at launch, so a timeout only reports handshake events from its own wait. */
   launchedAt?: number;
+  /** What this launch did about the server list; see ServerListOutcome. */
+  serverList?: ServerListOutcome;
 }
 
 /**
@@ -151,8 +190,13 @@ export type TerminalStatusListener = (status: ManagedTerminalPayload) => void;
 const TERMINAL_EXE = "terminal64.exe";
 const EA_FILE = "BridgeEA.ex5";
 const STARTUP_INI = "mtx-startup.ini";
-/** MT5's broker server list (config/servers.dat): login needs the server's name in it. */
-const SERVERS_DAT = "servers.dat";
+/**
+ * Journal files read to tell whether a clone has logged in to its server
+ * before. More than for other folders (SOURCE_LOG_FILES): this answer decides
+ * whether its list may be replaced at all, and a terminal left running for
+ * weeks only logs a login when it reconnects.
+ */
+const OWN_LOG_FILES = 31;
 const DEFAULT_CHART_SYMBOL = "EURUSD";
 const DEFAULT_CHART_PERIOD = "M15";
 /** How long a restart waits for the old process to go away before launching the new one. */
@@ -334,6 +378,61 @@ export function mergeCommonIniExperts(existing: string | undefined, templateWebR
 /** The login part of an EA account_id ("12345678" or "12345678:XGrid", see BridgeEA.mq5's BuildAccountId). */
 export function loginOfAccountId(accountId: string): string {
   return accountId.split(":")[0];
+}
+
+/**
+ * The second half of a "never tried to log in" failure: what the launch
+ * already did about the server list, and the way forward that is left.
+ * A missing server is the usual cause (terminalLogDiagnosis.ts), and the
+ * trader can't see the VPS, so this says where the bridge looked.
+ */
+export function serverListHint(server: string, outcome: ServerListOutcome | undefined): string {
+  const byAddress = "add the account with the server's address instead of its name (host:port, which the broker can give you)";
+  /** Why a list was taken to know the server, said of the list. */
+  const why = (evidence: ServerListEvidence | undefined): string => {
+    switch (evidence) {
+      case "logged_in":
+        return "a terminal using it has logged in to that server";
+      case "listed":
+        return "the server's name is in it";
+      case "broker_name":
+        return "it looks like the broker's own install";
+      default:
+        return "nothing showed it was wrong";
+    }
+  };
+  switch (outcome?.action) {
+    case "address":
+      return `It was given the address ${server} directly: check the host and port with the broker.`;
+    case "copied":
+      return (
+        `The bridge gave it the server list of ${outcome.from ?? "another MT5 on this VPS"} (${why(outcome.evidence)}), ` +
+        `so check that "${server}" is spelled exactly as in MT5, or ${byAddress}.`
+      );
+    case "kept":
+      return (
+        `Its server list already seemed to have ${server} (${why(outcome.evidence)}), ` +
+        `so check that the name is spelled exactly as in MT5, or ${byAddress}.`
+      );
+    case "searched": {
+      const checked = outcome.checked ?? 0;
+      const looked =
+        checked > 1
+          ? `None of the ${checked} MT5 server lists on this VPS (the template, other accounts' terminals, installed MT5s) is known to have ${server}.`
+          : checked === 1
+            ? `The one MT5 server list found on this VPS is not known to have ${server}.`
+            : "No MT5 server list on this VPS is known to have it.";
+      return (
+        `${looked} Install the broker's own MetaTrader 5 on this VPS and open it once, or log in to ${server} once in ` +
+        `any MetaTrader 5 there, then add the account again -- the bridge finds that list by itself -- or ${byAddress}.`
+      );
+    }
+    default:
+      return (
+        `Delete the account and add it again: adding looks across this VPS for a server list that has ${server}. ` +
+        `Or ${byAddress}.`
+      );
+  }
 }
 
 export class TerminalProvisioner {
@@ -838,30 +937,143 @@ export class TerminalProvisioner {
   }
 
   /**
-   * The clone is copied from the template once and reused by every retry, so
-   * a broker server added to the template afterwards (File > Open an
-   * Account) would never reach it. Copy the template's server list over when
-   * it is newer; an older one is left alone so a server the trader added
-   * inside the clone itself survives. Best effort: a failure here only means
+   * Gives the clone a server list that knows record.server before launch, so
+   * an add no longer needs the broker added to the template by hand. Best
+   * effort throughout: a failure only means the terminal keeps the list it had.
+   *
+   *  - host:port needs no list.
+   *  - A list the clone has logged in with, that names the server, or that an
+   *    earlier add installed for this server is kept: nothing replaces a list
+   *    that shows it knows the server with one that only may.
+   *  - A first add (ADD_ACCOUNT, `adding`) whose list shows none of that
+   *    borrows the surest list on this VPS: the template, other accounts'
+   *    terminals, installed MT5s (serverListDiscovery.ts). Only first adds:
+   *    every other launch is of a terminal that has logged in before, and a
+   *    list that worked must not be swapped for a guess.
+   *  - Otherwise a newer template list is copied over, as before.
+   */
+  private async prepareServerList(record: TerminalRecord, adding: boolean): Promise<ServerListOutcome> {
+    const { login, server } = record;
+    if (isServerAddress(server)) return { action: "address" };
+    if (!adding) {
+      const kept = await this.refreshServerList(login, server);
+      return kept ? { action: "kept", evidence: kept } : { action: "unchanged" };
+    }
+    const target = path.join(this.dirFor(login), "config", SERVERS_DAT);
+    try {
+      const own = await this.ownServerList(login, server);
+      if (own.proven) return { action: "kept", evidence: "logged_in" };
+      const sources = await collectServerListSources({
+        templateDir: this.options.templateDir,
+        rootDir: this.options.rootDir,
+        excludeLogin: login,
+        serverOfLogin: (other) => this.records.get(other)?.server,
+        server,
+        extraDirs: this.options.serverListDirs,
+        scanInstalled: this.options.scanInstalledTerminals,
+        appDataDir: this.options.appDataDir,
+        programFilesDirs: this.options.programFilesDirs,
+      });
+      const { candidates, checked } = await rankServerLists(sources, server);
+      // Only a surer list replaces the clone's own: a retry after a failed
+      // add searches again (the trader may since have logged in to the
+      // server somewhere on the VPS) but never trades down.
+      for (const candidate of candidates.filter((c) => evidenceRank(c.evidence) > evidenceRank(own.evidence))) {
+        try {
+          await installServerList(candidate.file, target, { server, evidence: candidate.evidence, source: candidate.source.label });
+          logger.info("Gave the new terminal a server list that knows its server", {
+            login,
+            server,
+            from: candidate.source.label,
+            evidence: candidate.evidence,
+          });
+          return { action: "copied", from: candidate.source.label, evidence: candidate.evidence, checked };
+        } catch (err) {
+          // Locked by its running terminal, say: try the next one.
+          logger.warn("Could not copy a server list into the new terminal", {
+            login,
+            from: candidate.source.label,
+            error: (err as Error).message,
+          });
+        }
+      }
+      if (own.evidence) {
+        await this.refreshServerList(login, server, own.evidence);
+        return { action: "kept", evidence: own.evidence, checked };
+      }
+      logger.info("No server list on this VPS is known to have the new account's server", { login, server, checked });
+      await this.refreshServerList(login, server, null);
+      return { action: "searched", checked };
+    } catch (err) {
+      logger.warn("Could not look for a server list for the new terminal", { login, error: (err as Error).message });
+    }
+    const kept = await this.refreshServerList(login, server);
+    return kept ? { action: "kept", evidence: kept } : { action: "unchanged" };
+  }
+
+  /**
+   * How sure it is that the clone's own list knows `server`. `proven` when
+   * the clone's own Journal shows a login to it; otherwise the surer of the
+   * list's bytes and what an earlier add recorded when it installed the
+   * list (INSTALL_MARKER).
+   */
+  private async ownServerList(login: string, server: string): Promise<{ evidence?: ServerListEvidence; proven: boolean }> {
+    const dir = this.dirFor(login);
+    const own = await assessServerList({ dir, label: "this account's terminal", kind: "account" }, server, OWN_LOG_FILES);
+    if (!own) return { proven: false };
+    if (own.evidence === "logged_in") return { evidence: "logged_in", proven: true };
+    const installed = await readInstallMarker(path.join(dir, "config"), server);
+    return { evidence: evidenceRank(installed) > evidenceRank(own.evidence) ? installed : own.evidence, proven: false };
+  }
+
+  /**
+   * The clone is copied from the template once and reused by every later
+   * launch, so a server the trader adds to the template afterwards (File >
+   * Open an Account) would never reach it. Copy the template's server list
+   * over when it is newer -- unless the clone's own list shows it knows the
+   * server and the template's does not show that as surely. An older
+   * template list is left alone, so a server added inside the clone itself
+   * survives. `own` is the clone's evidence when the caller already has it
+   * (null: none); otherwise it is read only if the template is newer, so a
+   * plain restart costs no log reading. Returns that evidence when it is
+   * why the template list was not copied. Best effort: a failure only means
    * the terminal keeps the list it had.
    */
-  private refreshServerList(login: string): void {
-    if (!this.options.templateDir) return;
+  private async refreshServerList(
+    login: string,
+    server: string,
+    own?: ServerListEvidence | null
+  ): Promise<ServerListEvidence | undefined> {
+    if (!this.options.templateDir) return undefined;
     const source = path.join(this.options.templateDir, "config", SERVERS_DAT);
     const target = path.join(this.dirFor(login), "config", SERVERS_DAT);
     try {
-      if (!fs.existsSync(source)) return;
-      if (fs.existsSync(target) && fs.statSync(target).mtimeMs >= fs.statSync(source).mtimeMs) return;
+      if (!fs.existsSync(source)) return undefined;
+      if (fs.existsSync(target) && fs.statSync(target).mtimeMs >= fs.statSync(source).mtimeMs) return undefined;
+      const ownEvidence = own === undefined ? (await this.ownServerList(login, server)).evidence : (own ?? undefined);
+      if (ownEvidence) {
+        const template = await assessServerList({ dir: this.options.templateDir, label: "the template", kind: "template" }, server);
+        if (evidenceRank(template?.evidence) < evidenceRank(ownEvidence)) {
+          logger.info("Kept the terminal's server list: the newer template list is not known to have its server", {
+            login,
+            server,
+          });
+          return ownEvidence;
+        }
+      }
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.copyFileSync(source, target);
       // copyFileSync stamps "now"; carry the template's time so the next
       // launch compares like with like.
       const { atime, mtime } = fs.statSync(source);
       fs.utimesSync(target, atime, mtime);
+      // The list is the template's now, not one an add chose for this server.
+      fs.rmSync(path.join(path.dirname(target), INSTALL_MARKER), { force: true });
       logger.info("Refreshed the terminal's server list from the template", { login });
     } catch (err) {
       logger.warn("Could not refresh the terminal's server list", { login, error: (err as Error).message });
     }
+    return undefined;
   }
 
   /** The compiled EA to install: the freshly built one if present, else whatever the template already carries. */
@@ -902,7 +1114,7 @@ export class TerminalProvisioner {
     fs.mkdirSync(presetsTarget, { recursive: true });
     fs.copyFileSync(presetFile, path.join(presetsTarget, `${record.preset}.set`));
 
-    this.refreshServerList(record.login);
+    const serverList = await this.prepareServerList(record, adding);
 
     if (this.options.autoConfigureExperts !== false) {
       // Before launch: MT5 rewrites common.ini on exit, so this must not race a running terminal.
@@ -949,6 +1161,7 @@ export class TerminalProvisioner {
       adding,
       failFast: adding || password !== undefined,
       stage: "launching",
+      serverList,
     };
     this.live.set(record.login, live);
     this.emitPayload(this.describe(record));
@@ -1011,7 +1224,14 @@ export class TerminalProvisioner {
     // Re-check: the EA may have connected while the logs were being read.
     if (this.live.get(login) !== live || live.state !== "starting") return;
     const seconds = Math.round(elapsed / 1000);
-    await this.failStart(login, live, `No EA connected for ${login} after ${seconds}s. ${found.message}`);
+    await this.failStart(login, live, `No EA connected for ${login} after ${seconds}s. ${this.explain(login, live, found)}`);
+  }
+
+  /** A log diagnosis, plus what was done about the server list when the terminal never tried to log in. */
+  private explain(login: string, live: LiveState, found: { message: string; kind: DiagnosisKind }): string {
+    if (found.kind !== "no_login_attempt") return found.message;
+    const server = this.records.get(login)?.server;
+    return server ? `${found.message} ${serverListHint(server, live.serverList)}` : found.message;
   }
 
   private async handleLoginTimeout(login: string): Promise<void> {
@@ -1020,7 +1240,8 @@ export class TerminalProvisioner {
     const seconds = Math.round(this.options.loginTimeoutMs / 1000);
     let diagnosis: string | undefined;
     try {
-      diagnosis = diagnoseTerminalLogsDetailed(this.dirFor(login), (live.launchedAt ?? 0) - LOG_CLOCK_SLACK_MS)?.message;
+      const found = diagnoseTerminalLogsDetailed(this.dirFor(login), (live.launchedAt ?? 0) - LOG_CLOCK_SLACK_MS);
+      diagnosis = found ? this.explain(login, live, found) : undefined;
     } catch (err) {
       // Diagnostics must never break the timeout path (it runs off a timer).
       logger.warn("Could not read the terminal logs", { login, error: (err as Error).message });
@@ -1288,10 +1509,14 @@ export const windowsProcessOps: TerminalProcessOps = {
 };
 
 export function createTerminalProvisioner(connectedAccounts: () => string[]): TerminalProvisioner {
+  // %ProgramW6432% is the 64-bit Program Files even for a 32-bit process; usually the same folder.
+  const programFiles = [envString("ProgramFiles"), envString("ProgramW6432")].filter((dir): dir is string => dir !== undefined);
   return new TerminalProvisioner({
     ...config.terminals,
     platform: process.platform,
     ops: windowsProcessOps,
     connectedAccounts,
+    appDataDir: envString("APPDATA"),
+    programFilesDirs: [...new Set(programFiles)],
   });
 }

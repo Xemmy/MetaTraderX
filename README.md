@@ -112,7 +112,9 @@ parameter and a longer explanation of what it does and why.
 
 Once step 1-6 work for one account, the bridge can also start more MetaTrader 5 terminals for you,
 so further accounts are added from the phone (**Add account** under the account list) instead of
-over RDP. That needs one portable MT5 "template" install set up by hand once. See
+over RDP. That needs one portable MT5 "template" install set up by hand once. Brokers don't have
+to be added to it: the bridge finds a server list on the VPS that knows the account's server, and
+the server can also be entered as `host:port`. See
 [vps_bridge/README.md](vps_bridge/README.md#adding-accounts-from-the-app).
 
 ## Reconfiguring later

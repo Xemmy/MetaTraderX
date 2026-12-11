@@ -57,7 +57,9 @@ Accounts block, in the account-switcher sheet, and on the empty "Waiting for a c
 screen. The form (`features/dashboard/screens/add_account_screen.dart`) sends `ADD_ACCOUNT` with
 login, server, password, EA preset and optional chart symbol/timeframe. The bridge starts a new
 MetaTrader 5 terminal on the VPS for it, and the account then joins the list the usual way once its
-EA connects. The form waits for the bridge's first answer (`ManagedTerminalsNotifier.submitAddAccount`):
+EA connects. The server is the name exactly as MT5 spells it, or (bridge 1.45+) the server's address
+as `host:port`; `AddAccountRequest.validateServer` mirrors the bridge schema for both. With a name,
+the broker need not be in the VPS template: the bridge finds a server list that knows it. The form waits for the bridge's first answer (`ManagedTerminalsNotifier.submitAddAccount`):
 it closes once the bridge has taken the account on (or says it was already there), while a refusal --
 another server for a managed login, the account limit, no connection -- is shown in the form with
 everything typed kept, so it can be corrected and sent again. The password is held only in the form's

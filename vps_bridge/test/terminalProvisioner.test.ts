@@ -9,6 +9,7 @@ import {
   loginOfAccountId,
   ProvisioningError,
   renderStartupIni,
+  serverListHint,
   TerminalProvisioner,
   terminalSpawnOptions,
   type TerminalProcessOps,
@@ -715,6 +716,256 @@ describe("TerminalProvisioner", () => {
 
       expect(fs.readFileSync(cloneServers(), "utf8")).toBe("added-inside-the-clone");
       p.stop();
+    });
+  });
+
+  describe("server list discovery", () => {
+    const cloneConfig = () => path.join(terminalDir(add.login), "config");
+    const cloneServers = () => path.join(cloneConfig(), "servers.dat");
+    const utf16 = (text: string) => Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]);
+    const stamp = (d: Date) => {
+      const pad = (n: number, w = 2) => String(n).padStart(w, "0");
+      return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+    };
+    /** Writes `lines` as an MT5 Journal (UTF-16LE) in `dir`/logs. */
+    const journal = (dir: string, lines: string[], file = "20261210.log") => {
+      fs.mkdirSync(path.join(dir, "logs"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "logs", file), utf16(lines.join("\r\n") + "\r\n"));
+    };
+    const loginLine = (server: string) => `${stamp(new Date())}\tNetwork\t'1': authorized on ${server} through Access Point EU 2`;
+    /** Another MT5 folder with a server list, optionally showing a login to `loggedInTo`. */
+    const mt5Folder = (dir: string, list: string, loggedInTo?: string) => {
+      fs.mkdirSync(path.join(dir, "config"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "config", "servers.dat"), list);
+      if (loggedInTo) journal(dir, [loginLine(loggedInTo)]);
+      return dir;
+    };
+    const writeList = (dir: string, content: string, secondsAgo: number) => {
+      const file = path.join(dir, "config", "servers.dat");
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content);
+      const t = new Date(Date.now() - secondsAgo * 1000);
+      fs.utimesSync(file, t, t);
+    };
+    /** An install's data folder in %APPDATA%, the way a non-portable MT5 keeps one. */
+    const appDataInstall = (appData: string, origin: string, list: string) => {
+      const dir = path.join(appData, "MetaQuotes", "Terminal", "D0E8209F77C8CF37AD8BF550E51FF075");
+      mt5Folder(dir, list);
+      fs.writeFileSync(path.join(dir, "origin.txt"), utf16(origin));
+      return dir;
+    };
+    const neverLogsIn = () =>
+      journal(terminalDir(add.login), [`${stamp(new Date())}\tExperts\texpert BridgeEA (EURUSD,M15) loaded successfully`], "20261211.log");
+
+    beforeEach(() => writeList(template, "template-list", 600));
+
+    it("borrows the list of another account's terminal that has logged in to the same server", async () => {
+      mt5Folder(path.join(root, "terminals", "11111111"), "list-of-111", add.server);
+      const p = make();
+      await p.addAccount(add);
+
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe("list-of-111");
+      expect(fs.readFileSync(`${cloneServers()}.mtx-backup`, "utf8")).toBe("template-list");
+      expect(JSON.parse(fs.readFileSync(path.join(cloneConfig(), "servers.dat.mtx-source"), "utf8"))).toMatchObject({
+        server: add.server,
+        evidence: "logged_in",
+        source: "account 11111111's terminal",
+      });
+      expect(ops.launches).toHaveLength(1);
+      p.stop();
+    });
+
+    it("uses the broker's own MT5 installed on the VPS when no terminal has logged in to the server", async () => {
+      const appData = path.join(root, "AppData");
+      appDataInstall(appData, "C:\\Program Files\\Exness MetaTrader 5", "exness-install-list");
+      appDataInstall(path.join(root, "AppData-unused"), "C:\\Program Files\\Exness MetaTrader 5", "never-read");
+      const p = make({ appDataDir: appData });
+      await p.addAccount(add);
+
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe("exness-install-list");
+      p.stop();
+    });
+
+    it("leaves installed MT5s alone when TERMINAL_SCAN_INSTALLED_TERMINALS is off", async () => {
+      const appData = path.join(root, "AppData");
+      appDataInstall(appData, "C:\\Program Files\\Exness MetaTrader 5", "exness-install-list");
+      const p = make({ appDataDir: appData, scanInstalledTerminals: false });
+      await p.addAccount(add);
+
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe("template-list");
+      p.stop();
+    });
+
+    it("looks in the folders listed in TERMINAL_SERVER_SOURCES", async () => {
+      const extra = mt5Folder(path.join(root, "D-drive", "MT5"), "list-on-d", add.server);
+      const p = make({ serverListDirs: [extra] });
+      await p.addAccount(add);
+
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe("list-on-d");
+      p.stop();
+    });
+
+    it("keeps the clone's list when it names the server and nothing on the VPS is surer", async () => {
+      writeList(template, `\u0000${add.server}\u0000`, 600);
+      const appData = path.join(root, "AppData");
+      appDataInstall(appData, "C:\\Program Files\\Exness MetaTrader 5", "exness-install-list");
+      const p = make({ appDataDir: appData });
+      await p.addAccount(add);
+
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe(`\u0000${add.server}\u0000`);
+      expect(fs.existsSync(`${cloneServers()}.mtx-backup`)).toBe(false);
+      p.stop();
+    });
+
+    it("prefers a list a terminal has logged in with over one that only names the server", async () => {
+      writeList(template, `\u0000${add.server}\u0000`, 600);
+      mt5Folder(path.join(root, "terminals", "11111111"), "list-of-111", add.server);
+      const p = make();
+      await p.addAccount(add);
+
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe("list-of-111");
+      p.stop();
+    });
+
+    it("a retry after a failed add searches again and takes a list that has since logged in to the server", async () => {
+      vi.useFakeTimers();
+      const appData = path.join(root, "AppData");
+      appDataInstall(appData, "C:\\Program Files\\Exness MetaTrader 5", "exness-install-list");
+      const p = make({ appDataDir: appData });
+      await p.addAccount(add);
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe("exness-install-list");
+      neverLogsIn();
+      await vi.advanceTimersByTimeAsync(50_000);
+      expect(statuses.at(-1)?.state).toBe("failed");
+
+      // What the failure message suggests: log in to the server once in another MT5 on the VPS.
+      mt5Folder(path.join(root, "terminals", "11111111"), "list-of-111", add.server);
+      await p.addAccount(add);
+
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe("list-of-111");
+      // The list kept for a rollback is still the original, not the first borrowed one.
+      expect(fs.readFileSync(`${cloneServers()}.mtx-backup`, "utf8")).toBe("template-list");
+      p.stop();
+    });
+
+    it("does not search again for a terminal whose own Journal shows it logged in to the server", async () => {
+      const p = make();
+      await p.addAccount(add);
+      p.handleEaConnected(add.login);
+      journal(terminalDir(add.login), [loginLine(add.server)]);
+      await p.remove(add.login);
+      mt5Folder(path.join(root, "terminals", "11111111"), "list-of-111", add.server);
+
+      await p.addAccount(add);
+
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe("template-list");
+      p.stop();
+    });
+
+    it("looks for no list when the server is given as host:port", async () => {
+      mt5Folder(path.join(root, "terminals", "11111111"), "list-of-111", "185.97.160.18:443");
+      const p = make();
+      await p.addAccount({ ...add, server: "185.97.160.18:443" });
+
+      expect(ops.launches[0].iniAtLaunch).toContain("Server=185.97.160.18:443");
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe("template-list");
+      p.stop();
+    });
+
+    it("a newer template list does not replace a list the terminal has logged in with", async () => {
+      const p = make();
+      await p.addAccount(add);
+      p.handleEaConnected(add.login);
+      journal(terminalDir(add.login), [loginLine(add.server)]);
+      writeList(template, "template-list-v2", -60);
+
+      await p.restart(add.login);
+
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe("template-list");
+      p.stop();
+    });
+
+    it("a newer template list does not replace one an add borrowed for the server", async () => {
+      mt5Folder(path.join(root, "terminals", "11111111"), "list-of-111", add.server);
+      const p = make();
+      await p.addAccount(add);
+      p.handleEaConnected(add.login);
+      writeList(template, "template-list-v2", -60);
+
+      await p.restart(add.login);
+
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe("list-of-111");
+      p.stop();
+    });
+
+    it("a newer template list that names the server does replace a borrowed one", async () => {
+      const appData = path.join(root, "AppData");
+      appDataInstall(appData, "C:\\Program Files\\Exness MetaTrader 5", "exness-install-list");
+      const p = make({ appDataDir: appData });
+      await p.addAccount(add);
+      p.handleEaConnected(add.login);
+      writeList(template, `template-list-v2 ${add.server}`, -60);
+
+      await p.restart(add.login);
+
+      expect(fs.readFileSync(cloneServers(), "utf8")).toBe(`template-list-v2 ${add.server}`);
+      expect(fs.existsSync(path.join(cloneConfig(), "servers.dat.mtx-source"))).toBe(false);
+      p.stop();
+    });
+
+    it("an add that never logs in says which lists were looked at and what is left to try", async () => {
+      vi.useFakeTimers();
+      const p = make();
+      await p.addAccount(add);
+      neverLogsIn();
+
+      await vi.advanceTimersByTimeAsync(50_000);
+
+      const reason = statuses.at(-1)?.lastError ?? "";
+      expect(statuses.at(-1)?.state).toBe("failed");
+      expect(reason).toMatch(/never logged in to the broker/);
+      expect(reason).toMatch(/The one MT5 server list found on this VPS is not known to have Exness-MT5Real8/);
+      expect(reason).toMatch(/host:port/);
+      expect(reason).not.toMatch(/template terminal use File > Open an Account/);
+      p.stop();
+    });
+
+    it("an add given a borrowed list that still never logs in names where the list came from", async () => {
+      vi.useFakeTimers();
+      mt5Folder(path.join(root, "terminals", "11111111"), "list-of-111", add.server);
+      const p = make();
+      await p.addAccount(add);
+      neverLogsIn();
+
+      await vi.advanceTimersByTimeAsync(50_000);
+
+      expect(statuses.at(-1)?.lastError).toMatch(
+        /server list of account 11111111's terminal \(a terminal using it has logged in to that server\), so check that "Exness-MT5Real8" is spelled exactly/
+      );
+      p.stop();
+    });
+  });
+
+  describe("serverListHint", () => {
+    it("tells an address apart from a name", () => {
+      expect(serverListHint("185.97.160.18:443", { action: "address" })).toMatch(/check the host and port/);
+    });
+
+    it("says the list already seemed right when the clone's own list showed it knows the server", () => {
+      expect(serverListHint("Exness-MT5Real8", { action: "kept", evidence: "listed" })).toMatch(
+        /already seemed to have Exness-MT5Real8 \(the server's name is in it\)/
+      );
+    });
+
+    it("words a search that found nothing at all", () => {
+      expect(serverListHint("Exness-MT5Real8", { action: "searched", checked: 0 })).toMatch(
+        /^No MT5 server list on this VPS is known to have it\. Install the broker's own MetaTrader 5 on this VPS and open it once, or log in to Exness-MT5Real8 once/
+      );
+      expect(serverListHint("Exness-MT5Real8", { action: "searched", checked: 3 })).toMatch(/None of the 3 MT5 server lists/);
+    });
+
+    it("sends a terminal that was not just added back through an add", () => {
+      expect(serverListHint("Exness-MT5Real8", { action: "unchanged" })).toMatch(/Delete the account and add it again/);
     });
   });
 

@@ -9,6 +9,10 @@ class WhatsNewEntry {
 /// Newest first. Only what a trader can see or use: no internal refactors.
 /// Wording follows the rest of the Help text: nothing promises profit.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry(version: '2.77', items: [
+    "Adding an account no longer needs its broker set up in the VPS template first: the bridge looks for a server list on the VPS that already knows the server (another account at the same broker, or the broker's own MetaTrader 5 installed there) and uses it. If an add still cannot log in, the message says where it looked and what to try next. Needs bridge 1.45.",
+    "The Server field also takes the server's address as host:port (for example 185.97.160.18:443), which logs in without any server list. Your broker can give you the address.",
+  ]),
   WhatsNewEntry(version: '2.76', items: [
     'The Structure Map shows Fair Value Gaps: for each timeframe (M5, M15, H1, H4 and D1 by default) the nearest unfilled gap above and below price, how far away it is and how much of it price has already traded into. Needs bridge 1.44 and EA 4.50.',
   ]),

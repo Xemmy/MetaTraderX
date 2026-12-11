@@ -326,6 +326,26 @@ the same mechanism as `mt5_ea/scripts/run-headless.ps1`, moved into the bridge.
 - Every step is pushed to the app as a `TERMINAL_STATUS` with `state: "starting"` plus a `stage`
   (`cloning` with `progress` 0-100, then `configuring`, `launching`, `logging_in`), which the app
   shows as "Step n of 4". `stage`/`progress` are absent once the terminal is `running` or `failed`.
+- **Server list, without touching the template** (`src/terminals/serverListDiscovery.ts`). A
+  terminal only logs in to a server named in its `config\servers.dat`; without it, it makes no login
+  attempt at all. So before an add's launch, unless the clone's own Journal shows it has logged in
+  to the server, the bridge looks for a list that shows more surely than the clone's that it knows
+  the server, and copies it in. A retry after a failed add looks again. It looks, read-only, at the
+  template, the folders in `TERMINAL_SERVER_SOURCES`, other accounts' terminals
+  (including deleted ones, whose folders stay) and, unless `TERMINAL_SCAN_INSTALLED_TERMINALS=false`,
+  MT5 installed on the VPS (`%APPDATA%\MetaQuotes\Terminal\*`, `%ProgramFiles%\*`). It takes the surest
+  list it finds: a terminal whose Journal shows `authorized on <server>`, then a list whose bytes
+  name the server, then the broker's own install, recognised by its folder name
+  (`C:\Program Files\Exness MetaTrader 5` for `Exness-MT5Real8`). Between equals it takes the most
+  recently written list. The clone's previous list is kept once as `servers.dat.mtx-backup`, and
+  `servers.dat.mtx-source` records where the new one came from. A list a terminal has logged in with,
+  or that an add chose for its server, is never swapped for a newer template list that doesn't show
+  the server as surely. Restarts don't search at all. Copying `servers.dat` between terminals is a
+  community workaround rather than a documented MT5 feature, so it is best effort. The server can
+  also be entered as **`host:port`** (e.g. `185.97.160.18:443`): MT5's `[Common] Server=` takes an
+  address, which needs no server list. If an add still never tries to log in, its `failed` message
+  says what was looked at and what is left: install the broker's own MT5 on the VPS and open it
+  once (or log in to that server once in any MT5 there) and add again, or use host:port.
 - The bridge writes a `/config:` startup ini (`[Common]` login/password/server, `[StartUp]`
   BridgeEA + preset + chart), then launches `terminal64.exe /portable`. It ACKs once launched.
 - When that terminal's EA sends its TCP `INIT` for the login, the account is `running` (pushed as

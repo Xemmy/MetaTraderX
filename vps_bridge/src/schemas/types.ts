@@ -3206,6 +3206,10 @@ export interface TradingPlanStatePayload {
  */
 export interface AddAccountPayload {
   login: string;
+  /**
+   * The broker server's name as MT5 spells it, or its address as host:port
+   * (since bridge 1.45.0), which needs no entry in the terminal's server list.
+   */
   server: string;
   password: string;
   preset: "Standard_Account" | "FTMO_Challenge";

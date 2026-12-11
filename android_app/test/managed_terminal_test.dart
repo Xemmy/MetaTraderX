@@ -190,6 +190,19 @@ void main() {
       expect(AddAccountRequest.validateLogin('../x'), isNotNull);
       expect(AddAccountRequest.validateServer('Broker Live (2)'), isNull);
       expect(AddAccountRequest.validateServer('a\nLogin=1'), isNotNull);
+      // The server's address works too (bridge 1.45+), and only as host:port.
+      expect(AddAccountRequest.validateServer('185.97.160.18:443'), isNull);
+      expect(
+        AddAccountRequest.validateServer(' access.broker.com:443 '),
+        isNull,
+      );
+      expect(
+        AddAccountRequest.validateServer('Broker Live:443'),
+        'An address is host:port, e.g. 185.97.160.18:443',
+      );
+      expect(AddAccountRequest.validateServer('host:port'), isNotNull);
+      expect(AddAccountRequest.validateServer('host:443\nLogin=1'), isNotNull);
+      expect(AddAccountRequest.validateServer('a:b:443'), isNotNull);
       expect(AddAccountRequest.validatePassword('s3cret!'), isNull);
       expect(AddAccountRequest.validatePassword('a\nb'), isNotNull);
       expect(AddAccountRequest.validatePassword(''), isNotNull);

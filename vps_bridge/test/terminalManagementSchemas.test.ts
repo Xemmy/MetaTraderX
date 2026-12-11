@@ -65,6 +65,20 @@ describe("ADD_ACCOUNT payload schema", () => {
     expect(validatePayloadForType("ADD_ACCOUNT", { ...validAdd, server: "Broker Live (2)" }).valid).toBe(true);
   });
 
+  it.each(["185.97.160.18:443", "access.broker.com:443", "mt5-eu.example.net:1950"])(
+    "accepts the server as an address, %s (MT5's Server= takes host:port)",
+    (server) => {
+      expect(validatePayloadForType("ADD_ACCOUNT", { ...validAdd, server }).valid).toBe(true);
+    }
+  );
+
+  it.each(["Broker Live:443", "host:port", "host:443\nLogin=1", "host:123456", ":443", "a:b:443", "[::1]:443"])(
+    "rejects %j as a server (an address is host:port, nothing else)",
+    (server) => {
+      expect(validatePayloadForType("ADD_ACCOUNT", { ...validAdd, server }).valid).toBe(false);
+    }
+  );
+
   it("rejects an unknown preset", () => {
     expect(validatePayloadForType("ADD_ACCOUNT", { ...validAdd, preset: "Yolo" }).valid).toBe(false);
   });
