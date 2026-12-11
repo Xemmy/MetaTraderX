@@ -51,6 +51,23 @@
   account routed through it, so this is an explicit opt-in, not the default
   startup path.
 
+.PARAMETER RunElevated
+  Only together with -RegisterStartupTask, and only when this script runs
+  as administrator (right-click 0_Setup-Bridge.bat > Run as administrator).
+  Registers the task with "Run with highest privileges", so the bridge, and
+  every MetaTrader 5 terminal it starts, runs with administrator rights.
+  MT5 installs its updates by itself and, where Windows' User Account
+  Control is on, asks for administrator permission on the VPS desktop to do
+  it; a terminal started with administrator rights is not asked, so updates
+  install without anyone clicking that prompt.
+  Off by default, because it is a security trade-off: the bridge listens on
+  the internet-facing WSS port, and with this a flaw in it -- or in an EA,
+  indicator or DLL running in one of its terminals -- runs with
+  administrator rights. Without it the bridge still copies the newest MT5
+  build on the VPS into each terminal before starting it
+  (TERMINAL_SYNC_PROGRAM_FILES), so a new build normally needs the prompt
+  answered once, not once per terminal. Re-run without -RunElevated to undo.
+
 .PARAMETER PublicHost
   The public IP address or DNS name the phone will use to reach this
   machine. Added to the certificate's SAN and used to print the wss:// URL.
@@ -75,11 +92,16 @@
 
 .EXAMPLE
   .\setup-windows.ps1 -RegisterStartupTask -EnableBridgeControlPanel
+
+.EXAMPLE
+  .\setup-windows.ps1 -RegisterStartupTask -RunElevated
+  (from a PowerShell opened with "Run as administrator")
 #>
 [CmdletBinding()]
 param(
     [switch]$RegisterStartupTask,
     [switch]$EnableBridgeControlPanel,
+    [switch]$RunElevated,
     [string]$PublicHost,
     [string]$DeviceId = "my-phone",
     [switch]$RegenerateCert,
@@ -440,18 +462,40 @@ if ($LASTEXITCODE -eq 0 -and $tokenLine -and $tokenLine.Trim() -match '^[\w-]+\.
     Write-Warn "Do it by hand later: npm run issue-token -- --sub $DeviceId"
 }
 
+if ($RunElevated -and -not $RegisterStartupTask) {
+    Write-Warn "-RunElevated is a setting of the startup task: add -RegisterStartupTask too. Ignoring it."
+}
+
+$taskRegistered = $false
 if ($RegisterStartupTask) {
     $startupArg = if ($EnableBridgeControlPanel) { "run supervise" } else { "start" }
+    # "Limited" is spelled out so that re-running without -RunElevated really
+    # takes administrator rights away from a task registered with them.
+    $runLevel = "Limited"
+    if ($RunElevated) {
+        if (Test-IsAdmin) {
+            $runLevel = "Highest"
+        } else {
+            Write-Warn "-RunElevated needs this script to run as administrator (right-click 0_Setup-Bridge.bat > 'Run as administrator', or an elevated PowerShell). Registering the task without administrator rights for now."
+        }
+    }
     Write-Step "Registering a Scheduled Task to start the bridge at logon (npm $startupArg)"
     $npmCmd = Get-Command npm -ErrorAction Stop
     $action = New-ScheduledTaskAction -Execute $npmCmd.Source -Argument $startupArg -WorkingDirectory $bridgeRoot
     $trigger = New-ScheduledTaskTrigger -AtLogOn
-    $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive
+    $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel $runLevel
     Register-ScheduledTask -TaskName "MetaTraderX-vps_bridge" -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
+    $taskRegistered = $true
     Write-Host "Registered scheduled task 'MetaTraderX-vps_bridge' -- it starts at your next login."
     Write-Host "Run it right now instead of waiting: Start-ScheduledTask -TaskName 'MetaTraderX-vps_bridge'"
     if ($EnableBridgeControlPanel) {
         Write-Host "Bridge Control Panel enabled: mt5_ea's on-chart panel can now stop/restart this bridge (see mt5_ea/ControlPanel.mqh and vps_bridge/src/supervisor.ts)."
+    }
+    if ($runLevel -eq "Highest") {
+        Write-Ok "The task runs with administrator rights ('Run with highest privileges'): MetaTrader 5 installs updates in the terminals the bridge starts without the administrator prompt."
+        Write-Warn "Security trade-off: the bridge listens on port $wssPort, and with administrator rights a flaw in it -- or in an EA, indicator or DLL in one of its terminals -- can change anything on this VPS. Keep Windows, Node.js and the bridge up to date. Re-run this setup without -RunElevated to undo."
+    } else {
+        Write-Host "The task runs without administrator rights. When MetaTrader 5 installs an update, Windows asks for administrator permission on the VPS desktop; the bridge copies the newest build into each terminal before starting it, so that is normally once per new build. To avoid even that, re-run this setup as administrator with -RegisterStartupTask -RunElevated (see 'MetaTrader 5 updates' in vps_bridge/README.md for the trade-off)."
     }
 }
 
@@ -468,12 +512,22 @@ else { Write-Host "  Access token : (not created -- see warning above)" }
 Write-Host ""
 Write-Warn "Treat the secret and token like passwords: don't screenshot or share them. Copy them to your phone via a password manager or a private note."
 
-Show-ManualStep -Title "Start the bridge" -Instructions @(
-    "Open the folder $bridgeRoot in File Explorer.",
-    "Click the address bar, type 'cmd' and press Enter (a black window opens in that folder).",
-    "Type:  npm start   and press Enter.",
-    "Wait until you see 'WSS server listening'. Keep that window open (or re-run this setup with -RegisterStartupTask to start it automatically at logon)."
-)
+if ($taskRegistered) {
+    # Through the task, so the bridge gets the task's rights (-RunElevated) and
+    # isn't started twice when the task also runs at the next logon.
+    Show-ManualStep -Title "Start the bridge" -Instructions @(
+        "Sign out of Windows and back in, or start the task straight away from PowerShell:",
+        "   Start-ScheduledTask -TaskName 'MetaTraderX-vps_bridge'",
+        "From now on it starts by itself when you log in; 1_Restart-Bridge.bat restarts it through the same task."
+    )
+} else {
+    Show-ManualStep -Title "Start the bridge" -Instructions @(
+        "Open the folder $bridgeRoot in File Explorer.",
+        "Click the address bar, type 'cmd' and press Enter (a black window opens in that folder).",
+        "Type:  npm start   and press Enter.",
+        "Wait until you see 'WSS server listening'. Keep that window open (or re-run this setup with -RegisterStartupTask to start it automatically at logon)."
+    )
+}
 
 Show-ManualStep -Title "Connect the Android app" -Instructions @(
     "Install and open the MetaTraderX app on your phone; on first run the Setup screen appears (otherwise tap the Settings gear).",

@@ -108,7 +108,7 @@ if (newsApiKey && newsProviderRaw === "gdelt") {
 // Mirrors package.json's "version" -- bump both together on every release
 // (see CLAUDE.md's Versioning Policy). Not imported from package.json
 // directly: that file sits outside tsconfig.json's rootDir ("src").
-export const BRIDGE_VERSION = "1.45.0";
+export const BRIDGE_VERSION = "1.46.0";
 
 export const config = {
   env: envString("NODE_ENV") ?? "development",
@@ -370,6 +370,14 @@ export const config = {
     // and %ProgramFiles%\*). Set to "false" to look only at the template,
     // the accounts' terminals and TERMINAL_SERVER_SOURCES.
     scanInstalledTerminals: process.env.TERMINAL_SCAN_INSTALLED_TERMINALS !== "false",
+    // MT5's LiveUpdate installs a new build into each terminal at its next
+    // start, asking for administrator permission where UAC is on. Before a
+    // launch the bridge copies the newest build it finds (the template's, or
+    // one an account's terminal installed) into the template and that
+    // terminal, so a new build is installed once per VPS, not once per
+    // terminal (terminals/programFileSync.ts). Only top-level programs move,
+    // never a folder. Set to "false" to leave every terminal to update itself.
+    syncProgramFiles: process.env.TERMINAL_SYNC_PROGRAM_FILES !== "false",
     // Login/server/preset per managed account -- never the password.
     registryPath: path.resolve(envString("TERMINAL_REGISTRY_PATH") ?? "./data/terminals.json"),
     // Each MT5 terminal holds a few hundred MB of RAM; this stops a runaway

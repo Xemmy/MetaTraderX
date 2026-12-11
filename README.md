@@ -115,7 +115,13 @@ so further accounts are added from the phone (**Add account** under the account 
 over RDP. That needs one portable MT5 "template" install set up by hand once. Brokers don't have
 to be added to it: the bridge finds a server list on the VPS that knows the account's server, and
 the server can also be entered as `host:port`. See
-[vps_bridge/README.md](vps_bridge/README.md#adding-accounts-from-the-app).
+[vps_bridge/README.md](vps_bridge/README.md#adding-accounts-from-the-app). MT5 updates itself, and
+under Windows' User Account Control each install asks for administrator permission on the VPS
+desktop. The bridge copies the newest MT5 build it finds into each terminal before starting it, so a
+new build is installed once per VPS rather than once per terminal. With
+`0_Setup-Bridge.bat -RegisterStartupTask -RunElevated` (run as administrator) no prompt appears at
+all, at the cost of running the bridge with administrator rights; see
+[MetaTrader 5 updates](vps_bridge/README.md#metatrader-5-updates-without-the-administrator-prompt).
 
 ## Reconfiguring later
 

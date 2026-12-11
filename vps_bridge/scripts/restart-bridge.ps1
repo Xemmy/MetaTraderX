@@ -29,6 +29,12 @@
   seconds) -- same caveat mt5_ea's on-chart Control Panel already confirms
   before sending either command.
 
+  Also says whether the restarted bridge has administrator rights, which
+  the MT5 terminals it starts inherit: with them, MT5 installs its updates
+  without the administrator prompt on the VPS desktop. Through the task that
+  is the task's own setting (setup-windows.ps1 -RunElevated); a bridge
+  started directly gets the rights of this window.
+
 .PARAMETER Rebuild
   Update before restarting: `git pull` (skipped with -SkipPull), then
   `npm install`, then `npm run build`. This is what makes the script an
@@ -93,6 +99,16 @@ function Write-Warn {
     Write-Host "!! $Message" -ForegroundColor Yellow
 }
 
+function Test-IsAdmin {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+$updatesNote = "MetaTrader 5 updates in the terminals it starts ask for administrator permission on the VPS desktop " +
+    "(the bridge copies the newest build into each terminal first, so normally once per new build). To avoid that: " +
+    "setup-windows.ps1 -RegisterStartupTask -RunElevated, as administrator -- see 'MetaTrader 5 updates' in vps_bridge/README.md."
+
 # vps_bridge/ -- this script lives in vps_bridge/scripts/
 $bridgeRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $bridgeRoot
@@ -130,14 +146,29 @@ if ($Rebuild) {
 $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 
 if ($task) {
+    # "Highest", or its value TASK_RUNLEVEL_HIGHEST = 1, depending on how the CIM property comes back.
+    $elevatedTask = @("Highest", "1") -contains "$($task.Principal.RunLevel)"
     Write-Step "Restarting via Scheduled Task '$TaskName'"
-    Stop-ScheduledTask -TaskName $TaskName
-    Write-Host "Stopped. Waiting ${WaitSeconds}s..."
-    Start-Sleep -Seconds $WaitSeconds
-    Start-ScheduledTask -TaskName $TaskName
+    try {
+        Stop-ScheduledTask -TaskName $TaskName
+        Write-Host "Stopped. Waiting ${WaitSeconds}s..."
+        Start-Sleep -Seconds $WaitSeconds
+        Start-ScheduledTask -TaskName $TaskName
+    } catch {
+        Write-Warn "Could not restart the task: $($_.Exception.Message)"
+        if ($elevatedTask -and -not (Test-IsAdmin)) {
+            Write-Warn "The task runs with administrator rights; right-click 1_Restart-Bridge.bat > 'Run as administrator' and try again."
+        }
+        exit 1
+    }
     Start-Sleep -Seconds 1
     $info = Get-ScheduledTaskInfo -TaskName $TaskName
     Write-Host "Started. Last run result: $($info.LastTaskResult) (0 = still starting/OK)."
+    if ($elevatedTask) {
+        Write-Host "The task runs with administrator rights: MetaTrader 5 installs updates in the terminals the bridge starts without the administrator prompt."
+    } else {
+        Write-Host "The task runs without administrator rights. $updatesNote"
+    }
     exit 0
 }
 
@@ -167,3 +198,9 @@ $startupArg = if ($useSupervise) { "run supervise" } else { "start" }
 Write-Step "Starting bridge (npm $startupArg) in a new window"
 Start-Process -FilePath $npmCmd.Source -ArgumentList $startupArg -WorkingDirectory $bridgeRoot
 Write-Host "Launched. Check the new window (or its logs) for 'TCP bridge listening' / 'WSS server listening'."
+# A process started from here gets this window's rights.
+if (Test-IsAdmin) {
+    Write-Host "Started with administrator rights (this window has them): MetaTrader 5 installs updates in the terminals the bridge starts without the administrator prompt."
+} else {
+    Write-Host "Started without administrator rights. $updatesNote"
+}

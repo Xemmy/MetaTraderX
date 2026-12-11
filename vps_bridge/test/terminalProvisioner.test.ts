@@ -15,6 +15,8 @@ import {
   type TerminalProcessOps,
 } from "../src/terminals/terminalProvisioner";
 import type { ManagedTerminalPayload } from "../src/schemas/types";
+import { readFileVersion } from "../src/terminals/peVersion";
+import { fakeExe } from "./helpers/fakePe";
 
 /**
  * Real filesystem (a temp dir) with fake process handling: nothing is ever
@@ -25,6 +27,8 @@ class FakeOps implements TerminalProcessOps {
   readonly launches: { exePath: string; args: string[]; cwd: string; iniAtLaunch: string }[] = [];
   readonly killed: number[] = [];
   readonly running = new Map<string, number>();
+  /** Left out by default, like the bridge off Windows: nothing is known about administrator rights. */
+  isElevated?: () => Promise<boolean | undefined>;
   private nextPid = 1000;
   private readonly exitCallbacks = new Map<number, (code: number | null) => void>();
 
@@ -110,6 +114,8 @@ describe("TerminalProvisioner", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    // A test that failed mid-way must not leave its fs spy for the next one.
+    vi.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -966,6 +972,241 @@ describe("TerminalProvisioner", () => {
 
     it("sends a terminal that was not just added back through an add", () => {
       expect(serverListHint("Exness-MT5Real8", { action: "unchanged" })).toMatch(/Delete the account and add it again/);
+    });
+  });
+
+  describe("MetaTrader 5 updates", () => {
+    const other = { ...add, login: "111" };
+    const exeOf = (dir: string) => path.join(dir, "terminal64.exe");
+    /** MT5 build `build` in `dir`; sizes differ per build, as real ones do. */
+    const setBuild = (dir: string, build: number) =>
+      fs.writeFileSync(exeOf(dir), fakeExe([5, 0, 0, build], { padding: build % 97 }));
+    const buildIn = async (dir: string) => (await readFileVersion(exeOf(dir)))?.[3];
+
+    beforeEach(() => setBuild(template, 4620));
+
+    it("starts a terminal on the template's newer build", async () => {
+      const p = make();
+      await p.addAccount(other);
+      expect(await buildIn(terminalDir(other.login))).toBe(4620);
+      // The template was updated by hand (opened once, LiveUpdate ran).
+      setBuild(template, 4755);
+
+      await p.restart(other.login);
+
+      expect(await buildIn(terminalDir(other.login))).toBe(4755);
+      expect(ops.launches).toHaveLength(2);
+      expect(fs.readdirSync(terminalDir(other.login)).filter((n) => n.includes(".mtx-"))).toEqual([]);
+      p.stop();
+    });
+
+    it("passes a build one account's terminal installed to the template and to the next terminal started", async () => {
+      const p = make();
+      await p.addAccount(other);
+      const otherPid = ops.running.get(exeOf(terminalDir(other.login)));
+      // That terminal installed an update itself (someone answered the prompt once).
+      setBuild(terminalDir(other.login), 4755);
+
+      await p.addAccount(add);
+
+      expect(await buildIn(template)).toBe(4755);
+      expect(await buildIn(terminalDir(add.login))).toBe(4755);
+      // The terminal it came from keeps running, untouched; the template keeps its data.
+      expect(ops.killed).not.toContain(otherPid);
+      expect(await buildIn(terminalDir(other.login))).toBe(4755);
+      expect(fs.readFileSync(path.join(template, "MQL5", "Experts", "BridgeEA.ex5"), "utf8")).toBe("ea");
+      p.stop();
+    });
+
+    it("leaves the template alone while its MetaTrader 5 is open, but still starts the terminal on the newest build", async () => {
+      const p = make();
+      await p.addAccount(other);
+      setBuild(terminalDir(other.login), 4755);
+      ops.running.set(exeOf(template), 4242);
+
+      await p.addAccount(add);
+
+      expect(await buildIn(template)).toBe(4620);
+      expect(await buildIn(terminalDir(add.login))).toBe(4755);
+      p.stop();
+    });
+
+    it("keeps a terminal's own newer build, and the template catches up from it", async () => {
+      const p = make();
+      await p.addAccount(other);
+      setBuild(terminalDir(other.login), 4800);
+
+      await p.restart(other.login);
+
+      expect(await buildIn(terminalDir(other.login))).toBe(4800);
+      expect(await buildIn(template)).toBe(4800);
+      p.stop();
+    });
+
+    it("changes nothing when the template's build can't be read", async () => {
+      const p = make();
+      await p.addAccount(other);
+      setBuild(terminalDir(other.login), 4755);
+      fs.writeFileSync(exeOf(template), "exe");
+
+      await p.addAccount(add);
+
+      expect(fs.readFileSync(exeOf(template), "utf8")).toBe("exe");
+      expect(fs.readFileSync(exeOf(terminalDir(add.login)), "utf8")).toBe("exe");
+      p.stop();
+    });
+
+    it("still starts the terminal, on its old build, when the copy fails", async () => {
+      const p = make();
+      await p.addAccount(other);
+      setBuild(template, 4755);
+      // A folder where the old terminal64.exe would be set aside makes the swap fail.
+      fs.mkdirSync(path.join(terminalDir(other.login), "terminal64.exe.mtx-prev", "x"), { recursive: true });
+
+      await p.restart(other.login);
+
+      expect(ops.launches).toHaveLength(2);
+      expect(await buildIn(terminalDir(other.login))).toBe(4620);
+      expect(statuses.at(-1)).toMatchObject({ login: other.login, state: "starting" });
+      p.stop();
+    });
+
+    it("can be switched off (TERMINAL_SYNC_PROGRAM_FILES=false)", async () => {
+      const p = make({ syncProgramFiles: false });
+      await p.addAccount(other);
+      setBuild(template, 4755);
+
+      await p.restart(other.login);
+
+      expect(await buildIn(terminalDir(other.login))).toBe(4620);
+      p.stop();
+    });
+
+    it("never clones the template while a newer build is being copied into it", async () => {
+      const p = make();
+      await p.addAccount(other);
+      setBuild(terminalDir(other.login), 4755);
+      // Hold the template update at its "is the template's MT5 open?" check.
+      let checking = false;
+      let open: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (open = resolve));
+      const findPids = ops.findPids.bind(ops);
+      ops.findPids = async (exe: string) => {
+        if (exe === exeOf(template)) {
+          checking = true;
+          await gate;
+        }
+        return findPids(exe);
+      };
+      const copies: string[] = [];
+      const copyFile = fs.promises.copyFile.bind(fs.promises);
+      vi.spyOn(fs.promises, "copyFile").mockImplementation(async (src, dest, mode) => {
+        copies.push(String(dest));
+        await copyFile(src, dest, mode);
+      });
+
+      const restarting = p.restart(other.login);
+      await vi.waitFor(() => expect(checking).toBe(true));
+      const adding = p.addAccount(add);
+      // Time enough for a clone that didn't wait to have started copying.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(copies.filter((c) => c.startsWith(terminalDir(add.login)))).toEqual([]);
+      open();
+      await Promise.all([restarting, adding]);
+
+      const firstClone = copies.findIndex((c) => c.startsWith(terminalDir(add.login)));
+      const lastTemplate = copies.map((c) => c.startsWith(template)).lastIndexOf(true);
+      expect(lastTemplate).toBeGreaterThanOrEqual(0);
+      expect(firstClone).toBeGreaterThan(lastTemplate);
+      expect(await buildIn(template)).toBe(4755);
+      expect(await buildIn(terminalDir(add.login))).toBe(4755);
+      p.stop();
+    });
+
+    it("never copies a newer build into the template while an add is cloning it", async () => {
+      const p = make();
+      await p.addAccount(other);
+      setBuild(terminalDir(other.login), 4755);
+      // Hold the add's clone at its first file.
+      let cloning = false;
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const copyFile = fs.promises.copyFile.bind(fs.promises);
+      vi.spyOn(fs.promises, "copyFile").mockImplementation(async (src, dest, mode) => {
+        if (String(dest).startsWith(terminalDir(add.login)) && !cloning) {
+          cloning = true;
+          await held;
+        }
+        await copyFile(src, dest, mode);
+      });
+
+      const adding = p.addAccount(add);
+      await vi.waitFor(() => expect(cloning).toBe(true));
+      await p.restart(other.login);
+      expect(await buildIn(template)).toBe(4620);
+
+      release();
+      await adding;
+      // The add's own start, once it is done copying, brings the template up to date.
+      expect(await buildIn(template)).toBe(4755);
+      expect(await buildIn(terminalDir(add.login))).toBe(4755);
+      p.stop();
+    });
+
+    describe("administrator rights", () => {
+      it("offers the administrator prompt as a cause when a start times out and the bridge isn't elevated", async () => {
+        vi.useFakeTimers();
+        ops.isElevated = async () => false;
+        const p = make();
+        await p.resumeAll();
+        await p.addAccount(add);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(statuses.at(-1)?.lastError).toMatch(
+          /waiting for administrator permission on the VPS desktop: this bridge runs without administrator rights \(setup-windows\.ps1 -RunElevated\)\.$/
+        );
+        p.stop();
+      });
+
+      it("doesn't when the bridge runs elevated, or when it can't tell", async () => {
+        for (const elevated of [true, undefined]) {
+          vi.useFakeTimers();
+          statuses = [];
+          ops.isElevated = async () => elevated;
+          const p = make();
+          await p.resumeAll();
+          await p.addAccount(add);
+          await vi.advanceTimersByTimeAsync(60_000);
+          expect(statuses.at(-1)?.state).toBe("failed");
+          expect(statuses.at(-1)?.lastError).not.toMatch(/administrator/);
+          p.stop();
+          vi.useRealTimers();
+        }
+      });
+
+      it("relaunches terminals at startup without waiting for the answer", async () => {
+        const first = make();
+        await first.addAccount(add);
+        first.stop();
+        // VPS rebooted: the bridge restarts and its terminal isn't running.
+        ops.running.clear();
+        let answer: (elevated: boolean) => void = () => undefined;
+        ops.isElevated = () => new Promise((resolve) => (answer = resolve));
+
+        const second = make();
+        second.load();
+        const resuming = second.resumeAll();
+        await vi.waitFor(() => expect(ops.launches).toHaveLength(2));
+        answer(true);
+        await resuming;
+        second.stop();
+      });
+
+      it("doesn't ask off Windows", async () => {
+        const isElevated = vi.fn(async () => false);
+        ops.isElevated = isElevated;
+        await make({ platform: "linux" }).checkUpdatePermissions();
+        expect(isElevated).not.toHaveBeenCalled();
+      });
     });
   });
 

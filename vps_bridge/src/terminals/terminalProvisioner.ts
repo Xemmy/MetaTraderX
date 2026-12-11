@@ -17,6 +17,8 @@ import {
   SERVERS_DAT,
   type ServerListEvidence,
 } from "./serverListDiscovery";
+import { compareVersions, formatVersion, type FileVersion } from "./peVersion";
+import { buildOf, copyProgramFiles, isSyncLeftover, newestBuild } from "./programFileSync";
 import type {
   AddAccountPayload,
   ManagedTerminalPayload,
@@ -75,6 +77,12 @@ export interface TerminalProcessOps {
   /** PIDs of running processes whose executable is exactly `exePath`. */
   findPids(exePath: string): Promise<number[]>;
   kill(pid: number): void;
+  /**
+   * Whether this process has administrator rights, which the terminals it
+   * starts inherit: MT5 then installs its updates without Windows asking for
+   * permission. Undefined when it can't tell.
+   */
+  isElevated?(): Promise<boolean | undefined>;
 }
 
 export interface TerminalProvisionerOptions {
@@ -104,6 +112,12 @@ export interface TerminalProvisionerOptions {
   appDataDir?: string;
   /** %ProgramFiles% (and %ProgramW6432%), searched for installs run with /portable. Injected likewise. */
   programFilesDirs?: string[];
+  /**
+   * TERMINAL_SYNC_PROGRAM_FILES: before a launch, bring the template and the
+   * terminal up to the newest MT5 build on the VPS (programFileSync.ts), so
+   * MT5 doesn't install a build there that the VPS already has (default on).
+   */
+  syncProgramFiles?: boolean;
 }
 
 /**
@@ -233,7 +247,7 @@ function collectCloneFiles(root: string, relative = ""): string[] {
     if (entry.isDirectory()) {
       if (CLONE_EXCLUDED_DIRS.has(rel.toLowerCase())) continue;
       files.push(...collectCloneFiles(root, rel));
-    } else if (entry.isFile()) {
+    } else if (entry.isFile() && !isSyncLeftover(entry.name)) {
       files.push(rel);
     }
   }
@@ -443,6 +457,12 @@ export class TerminalProvisioner {
   private readonly busy = new Set<string>();
   private readonly listeners: TerminalStatusListener[] = [];
   private readonly now: () => number;
+  /** Adds copying the template right now: its programs are not replaced meanwhile. */
+  private cloning = 0;
+  /** A copy of a newer MT5 build into the template in progress: adds wait for it before cloning. */
+  private templateUpdate: Promise<void> | undefined;
+  /** Whether this bridge, and so every terminal it starts, has administrator rights; undefined until checked. */
+  private elevated: boolean | undefined;
 
   constructor(private readonly options: TerminalProvisionerOptions) {
     this.now = options.now ?? Date.now;
@@ -533,6 +553,9 @@ export class TerminalProvisioner {
    */
   async resumeAll(): Promise<void> {
     if (!this.availability().available) return;
+    // Alongside the relaunches, not before them: the answer is only needed for
+    // the startup log and for login timeouts, which come much later.
+    const permissions = this.checkUpdatePermissions();
     for (const record of this.records.values()) {
       // A terminal the trader powered off stays off across bridge restarts.
       if (record.standby) continue;
@@ -546,6 +569,36 @@ export class TerminalProvisioner {
       } catch (err) {
         this.setState(record.login, "not_connected", (err as Error).message);
       }
+    }
+    await permissions;
+  }
+
+  /**
+   * Whether MT5 updates in the terminals this bridge starts will need someone
+   * to answer Windows' administrator prompt on the VPS desktop. MT5's
+   * LiveUpdate can't be switched off and, where UAC is on, asks for that
+   * permission when it installs a build; a terminal started with
+   * administrator rights (inherited from this process) is not asked. Logged
+   * once at startup; also used in login-timeout messages.
+   */
+  async checkUpdatePermissions(): Promise<void> {
+    if (this.options.platform !== "win32" || !this.options.ops.isElevated) return;
+    try {
+      this.elevated = await this.options.ops.isElevated();
+    } catch {
+      this.elevated = undefined;
+    }
+    if (this.elevated === true) {
+      logger.info("Running with administrator rights: MetaTrader 5 installs updates in the terminals this bridge starts without a prompt");
+    } else if (this.elevated === false) {
+      logger.warn(
+        "Running without administrator rights: when MetaTrader 5 installs an update in a terminal this bridge starts, Windows asks " +
+          "for administrator permission on the VPS desktop and that terminal waits until someone answers. To avoid it, run " +
+          "setup-windows.ps1 -RegisterStartupTask -RunElevated as administrator." +
+          (this.options.syncProgramFiles !== false
+            ? " Meanwhile the bridge copies the newest MT5 build it finds into each terminal before starting it, which avoids most of these installs."
+            : "")
+      );
     }
   }
 
@@ -1076,6 +1129,90 @@ export class TerminalProvisioner {
     return undefined;
   }
 
+  /**
+   * Brings the template and this login's terminal up to the newest MT5 build
+   * on the VPS before the terminal starts (programFileSync.ts), so MT5 has no
+   * update to install in it -- and no administrator prompt to wait on.
+   *
+   * The newest build is the template's, or one an account's terminal
+   * installed itself. The template is only written while it isn't open and no
+   * add is copying it; the terminal only before its own launch. Best effort:
+   * a failure only means MT5 installs the update itself, as before.
+   */
+  private async syncProgramFiles(login: string): Promise<void> {
+    const template = this.options.templateDir;
+    if (this.options.syncProgramFiles === false || !template) return;
+    try {
+      const templateBuild = await buildOf(template);
+      if (!templateBuild) return;
+      let accounts: string[] = [];
+      try {
+        accounts = (await fs.promises.readdir(this.options.rootDir, { withFileTypes: true }))
+          .filter((e) => e.isDirectory() && /^[0-9]{1,20}$/.test(e.name))
+          .map((e) => this.dirFor(e.name));
+      } catch {
+        // No terminals folder yet: only the template counts.
+      }
+      const installed = await newestBuild(accounts);
+      let newest = { dir: template, version: templateBuild };
+      if (installed && compareVersions(installed.version, templateBuild) > 0) {
+        newest = installed;
+        await this.updateTemplate(installed, templateBuild);
+      }
+
+      const dir = this.dirFor(login);
+      const own = await buildOf(dir);
+      if (own && newest.dir !== dir && compareVersions(newest.version, own) > 0) {
+        await copyProgramFiles(newest.dir, dir, newest.version);
+        logger.info("Brought the terminal up to the newest MetaTrader 5 build on this VPS before starting it", {
+          login,
+          build: formatVersion(newest.version),
+          was: formatVersion(own),
+          from: newest.dir === template ? "template" : newest.dir,
+        });
+      }
+    } catch (err) {
+      logger.warn("Could not bring MetaTrader 5 up to the newest build; it installs the update itself", {
+        login,
+        error: (err as Error).message,
+      });
+    }
+  }
+
+  /** The template's half of syncProgramFiles: copy in a newer build an account's terminal installed. */
+  private async updateTemplate(newest: { dir: string; version: FileVersion }, current: FileVersion): Promise<void> {
+    const template = this.options.templateDir!;
+    if (this.cloning > 0 || this.templateUpdate) {
+      logger.info("An add is copying the template; it gets the newer MetaTrader 5 build at a later launch");
+      return;
+    }
+    // Claimed before the first await, so an add can't start cloning in between.
+    let release: () => void = () => undefined;
+    this.templateUpdate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      if ((await this.options.ops.findPids(path.join(template, TERMINAL_EXE))).length > 0) {
+        logger.info("The template's MetaTrader 5 is open; it gets the newer build at a later launch", {
+          build: formatVersion(newest.version),
+        });
+        return;
+      }
+      await copyProgramFiles(newest.dir, template, newest.version);
+      logger.info("Brought the template up to the MetaTrader 5 build an account's terminal installed", {
+        from: newest.dir,
+        build: formatVersion(newest.version),
+        was: formatVersion(current),
+      });
+    } catch (err) {
+      // The account's terminal can still take the build straight from newest.dir.
+      logger.warn("Could not copy the newer MetaTrader 5 build into the template", { error: (err as Error).message });
+    } finally {
+      this.templateUpdate = undefined;
+      release();
+    }
+  }
+
   /** The compiled EA to install: the freshly built one if present, else whatever the template already carries. */
   private findEaSource(): string | undefined {
     const candidates = [
@@ -1106,6 +1243,7 @@ export class TerminalProvisioner {
       throw new ProvisioningError("PROVISIONING_FAILED", `${EA_FILE} not found; compile the EA (mt5_ea/scripts/compile-ea.ps1).`);
     }
     this.reportStage(record, "configuring", undefined, adding);
+    await this.syncProgramFiles(record.login);
     const expertsTarget = path.join(dir, "MQL5", "Experts");
     fs.mkdirSync(expertsTarget, { recursive: true });
     fs.copyFileSync(eaSource, path.join(expertsTarget, EA_FILE));
@@ -1251,7 +1389,12 @@ export class TerminalProvisioner {
       `${this.describeHandshakes(login, live.launchedAt ?? 0)} ` +
       (diagnosis ??
         "Check the password and server, and the terminal's Experts tab log (Algo Trading and 127.0.0.1 are " +
-          "pre-set in config/common.ini unless TERMINAL_AUTO_CONFIGURE_EXPERTS=false).");
+          "pre-set in config/common.ini unless TERMINAL_AUTO_CONFIGURE_EXPERTS=false).") +
+      // Can't be read from the logs, so it is only ever offered as a possibility.
+      (this.elevated === false
+        ? " If MetaTrader 5 was installing an update, it may be waiting for administrator permission on the VPS desktop: " +
+          "this bridge runs without administrator rights (setup-windows.ps1 -RunElevated)."
+        : "");
     await this.failStart(login, live, reason);
   }
 
@@ -1309,6 +1452,11 @@ export class TerminalProvisioner {
       // Leftovers of an earlier failed attempt (no terminal64.exe, so never a usable clone).
       fs.rmSync(partial, { recursive: true, force: true });
       fs.rmSync(dir, { recursive: true, force: true });
+      // Never copy the template while a newer MT5 build is being swapped into
+      // it. Re-checked after each wait; the increment right after the loop
+      // runs before anything else can claim the template.
+      while (this.templateUpdate) await this.templateUpdate;
+      this.cloning++;
       try {
         const files = collectCloneFiles(template);
         let lastEmit = 0;
@@ -1332,6 +1480,8 @@ export class TerminalProvisioner {
             ? " -- a file in the template is locked; close MetaTrader 5 in TERMINAL_TEMPLATE_DIR (and any antivirus scan of it) and retry."
             : "";
         throw new ProvisioningError("PROVISIONING_FAILED", `Cloning the template failed: ${(err as Error).message}${hint}`);
+      } finally {
+        this.cloning--;
       }
     }
     if (!fs.existsSync(path.join(dir, TERMINAL_EXE))) {
@@ -1505,6 +1655,25 @@ export const windowsProcessOps: TerminalProcessOps = {
     } catch (err) {
       logger.warn("Could not stop terminal process", { pid, error: (err as Error).message });
     }
+  },
+  isElevated() {
+    // The same test setup-windows.ps1's Test-IsAdmin makes. A child process
+    // runs with this process's token, so it answers for the bridge itself.
+    const script =
+      "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent())" +
+      ".IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)";
+    return new Promise((resolve) => {
+      const options = { timeout: 15_000, windowsHide: true };
+      execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], options, (err, stdout) => {
+        if (err) {
+          logger.warn("Could not tell whether the bridge has administrator rights", { error: err.message });
+          resolve(undefined);
+          return;
+        }
+        const answer = stdout.trim().toLowerCase();
+        resolve(answer === "true" ? true : answer === "false" ? false : undefined);
+      });
+    });
   },
 };
 

@@ -24,7 +24,10 @@ Double-click `scripts\0_Setup-Bridge.bat` (or run `.\scripts\setup-windows.ps1`;
   (provider firewall, starting the bridge, app setup, EA install), waiting for Enter after each.
 
 Pass `-RegisterStartupTask` to also register a Scheduled Task that starts the bridge at logon, and
-`-Unattended` to never pause. See `scripts/setup-windows.ps1 -?` for all options, and the root
+`-Unattended` to never pause. Adding `-RunElevated` (setup run as administrator) makes that task run
+the bridge with administrator rights, so MT5 installs its updates without the administrator prompt;
+read [MetaTrader 5 updates](#metatrader-5-updates-without-the-administrator-prompt) for the
+trade-off first. See `scripts/setup-windows.ps1 -?` for all options, and the root
 [README.md](../README.md) for how this fits into the full setup (EA + bridge + app).
 
 ### Manual / other platforms
@@ -80,7 +83,9 @@ checkout with local-only changes), then `npm install`, then `npm run build`, the
 the bridge is running as the `MetaTraderX-vps_bridge` Scheduled Task or as a plain `npm
 start`/`npm run supervise` process and restarts it either way. Running the script with no
 `-Rebuild` only restarts whatever `dist/` is already sitting there -- a no-op if nothing new has
-been pulled yet. Or do all four steps by hand:
+been pulled yet. It also says whether the restarted bridge has administrator rights (see
+[MetaTrader 5 updates](#metatrader-5-updates-without-the-administrator-prompt)). Or do all four
+steps by hand:
 
 ```powershell
 git pull
@@ -402,6 +407,49 @@ stay with the broker, unwatched while the EA is down.
 - Restarting a terminal takes its EA offline until it reconnects. Positions stay with the broker,
   but EA-side virtual SL/TP and basket guards aren't enforced in that window. The app's confirmation
   dialog says this.
+
+### MetaTrader 5 updates, without the administrator prompt
+
+MT5 updates itself, and this can't be switched off. It downloads a new build in the background,
+once for every MT5 on the machine (`%APPDATA%\MetaQuotes\WebInstall`), then offers *Restart* or
+*Later*; with *Later* (or nobody there to click) the build is installed at the terminal's next
+start. Where Windows' User Account Control applies, installing asks for administrator permission,
+and an unattended terminal waits on that prompt on the VPS desktop
+([MetaTrader 5 help: platform updates](https://www.metatrader5.com/en/terminal/help/start_advanced/autoupdate)).
+Two things keep that from stalling the terminals the bridge starts:
+
+- **One install per VPS, not one per terminal** (`src/terminals/programFileSync.ts`,
+  `TERMINAL_SYNC_PROGRAM_FILES`, default on). Before it starts a terminal (add, restart, power on,
+  bridge startup), the bridge reads the version of `terminal64.exe` (*Properties > Details*, whose
+  last part is the build) in the template and in every account's terminal. When one of them has a
+  newer build than the template -- say a terminal installed an update itself -- its programs are
+  copied into the template; when the template (or that terminal) is newer than the terminal about
+  to start, they are copied into it, so that terminal doesn't install the build again. Only the
+  top-level `.exe` and `.dll` files are copied, never `config\`, `MQL5\`, history or logs. Each file
+  is staged beside the old one and swapped in only when all are copied and checked (the copied
+  `terminal64.exe` must be the expected build, and the source's files must not have changed
+  meanwhile, as they would while an update installs there); a failed swap puts the old files back,
+  and the terminal then installs the update itself, as before. The template is only written while
+  its MT5 is closed and no add is copying it, and a terminal only right before its own start. A
+  build is never replaced by an older one, nothing is copied when a version can't be read, and a
+  running terminal is not restarted for a new build: it takes it at its next start. Files an
+  update may also put in subfolders are not copied either (for example the `MQL5\Include`
+  headers, which only matter when compiling in that terminal's MetaEditor).
+- **No prompt at all: `-RunElevated`** (opt-in). Run as administrator,
+  `setup-windows.ps1 -RegisterStartupTask -RunElevated` registers the startup task with *Run with
+  highest privileges*. The bridge then has administrator rights, and so does every terminal it
+  starts: a process started by an elevated one is elevated too, without being asked again
+  ([How User Account Control works](https://learn.microsoft.com/windows/security/application-security/application-control/user-account-control/how-it-works)).
+  **This is a security trade-off:** the bridge listens on the internet-facing WSS port, and a flaw
+  in it -- or in an EA, indicator or DLL loaded by one of its terminals -- would then run with
+  administrator rights on the VPS. Re-run the setup without `-RunElevated` to undo it. The bridge
+  logs at startup which of the two it runs as, `1_Restart-Bridge.bat` prints it, and when a start
+  times out without administrator rights the `failed` message names the prompt as a possible cause.
+
+Without `-RunElevated`, the first terminal to install a new build still asks once. To answer that
+prompt yourself rather than leave an account's terminal waiting on it: when a new build comes out,
+open the template's MT5 over RDP, let it update, allow the prompt and close it. Every terminal then
+gets the build from the template at its next start.
 
 ## Critical-Event Notifier
 
