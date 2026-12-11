@@ -58,6 +58,16 @@
   `npm start`. If no running process is found to inspect, defaults to
   whatever the Scheduled Task's own action already specifies.
 
+.PARAMETER RunElevated
+  Run as administrator (right-click 1_Restart-Bridge.bat > Run as
+  administrator). Sets the "MetaTraderX-vps_bridge" Scheduled Task to "Run
+  with highest privileges" before restarting it, so the bridge and the MT5
+  terminals it starts have administrator rights and MT5 installs updates
+  without the administrator prompt. Needs the task (setup-windows.ps1
+  -RegisterStartupTask). A security trade-off, see "MetaTrader 5 updates"
+  in vps_bridge/README.md. Without the switch the task keeps whatever run
+  level it has; setup-windows.ps1 without -RunElevated sets it back.
+
 .PARAMETER WaitSeconds
   Seconds to wait between stopping and starting. Default: 3.
 
@@ -75,6 +85,10 @@
 
 .EXAMPLE
   .\restart-bridge.ps1 -UseSupervisor
+
+.EXAMPLE
+  .\restart-bridge.ps1 -Rebuild -RunElevated
+  (from a PowerShell opened with "Run as administrator")
 #>
 [CmdletBinding()]
 param(
@@ -82,6 +96,7 @@ param(
     [string]$Branch,
     [switch]$SkipPull,
     [switch]$UseSupervisor,
+    [switch]$RunElevated,
     [int]$WaitSeconds = 3
 )
 
@@ -145,7 +160,22 @@ if ($Rebuild) {
 
 $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 
+if ($RunElevated -and -not $task) {
+    Write-Warn "-RunElevated sets the run level of the '$TaskName' Scheduled Task, which doesn't exist: run setup-windows.ps1 -RegisterStartupTask -RunElevated as administrator first. Ignoring it."
+}
+
 if ($task) {
+    if ($RunElevated) {
+        if (Test-IsAdmin) {
+            $highest = New-ScheduledTaskPrincipal -UserId $task.Principal.UserId -LogonType $task.Principal.LogonType -RunLevel Highest
+            Set-ScheduledTask -TaskName $TaskName -Principal $highest | Out-Null
+            $task = Get-ScheduledTask -TaskName $TaskName
+            Write-Host "Set '$TaskName' to run with highest privileges (administrator rights)."
+            Write-Warn "Security trade-off: the bridge listens on the internet-facing WSS port, and with administrator rights a flaw in it, or in an EA, indicator or DLL in one of its terminals, can change anything on this VPS. Undo: setup-windows.ps1 -RegisterStartupTask (without -RunElevated)."
+        } else {
+            Write-Warn "-RunElevated needs this script to run as administrator (right-click 1_Restart-Bridge.bat > 'Run as administrator'). The task keeps its current run level."
+        }
+    }
     # "Highest", or its value TASK_RUNLEVEL_HIGHEST = 1, depending on how the CIM property comes back.
     $elevatedTask = @("Highest", "1") -contains "$($task.Principal.RunLevel)"
     Write-Step "Restarting via Scheduled Task '$TaskName'"

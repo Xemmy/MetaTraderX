@@ -443,6 +443,10 @@ Two things keep that from stalling the terminals the bridge starts:
   **This is a security trade-off:** the bridge listens on the internet-facing WSS port, and a flaw
   in it -- or in an EA, indicator or DLL loaded by one of its terminals -- would then run with
   administrator rights on the VPS. Re-run the setup without `-RunElevated` to undo it. The bridge
+  Already set up the task without it? Right-click `1_Restart-Bridge.bat` > *Run as
+  administrator* and pass `-RunElevated` (`.\scripts\restart-bridge.ps1 -Rebuild -RunElevated`):
+  the update then sets the task to *Run with highest privileges* before restarting it.
+  The bridge
   logs at startup which of the two it runs as, `1_Restart-Bridge.bat` prints it, and when a start
   times out without administrator rights the `failed` message names the prompt as a possible cause.
 
