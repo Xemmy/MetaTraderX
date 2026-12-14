@@ -255,6 +255,65 @@ function collectCloneFiles(root: string, relative = ""): string[] {
 }
 
 /**
+ * The "Default" chart profile folders a /portable MT5 clone may load on
+ * launch (config/common.ini's [Charts] ProfileLast, which every clone
+ * inherits as "Default" from the template). There are two because MT5 in
+ * portable mode resolves profile paths against the install dir itself,
+ * and the template was built by copying both an installer-created
+ * top-level `Profiles/` and the data folder's own `MQL5/Profiles/` --
+ * whichever one a given MT5 build actually reads, clearing both is a
+ * harmless no-op on the other.
+ */
+const CHART_PROFILE_DEFAULT_DIRS = [
+  path.join("Profiles", "Charts", "Default"),
+  path.join("MQL5", "Profiles", "Charts", "Default"),
+];
+
+/**
+ * Deletes every `chartNN.chr` in a clone's Default chart profile so the
+ * terminal opens ONLY the one chart the EA's own StartUp Symbol=/Period=
+ * requests (renderStartupIni), instead of also restoring the template's
+ * four-pair default layout (EURUSD/USDCHF/GBPUSD/USDJPY -- MetaQuotes'
+ * stock profile every fresh install/clone ships with).
+ *
+ * Safe specifically because this bridge's startup ini always sets Symbol:
+ * per MT5's own documented startup behaviour, setting [StartUp] Symbol
+ * opens that chart independent of what the loaded profile already
+ * contains -- an empty profile does not prevent the EA's own chart from
+ * opening, it only removes the other four that have nothing to do with
+ * this account. `order.wnd` (the floating order-entry panel's last
+ * position, not a chart) is deliberately left alone.
+ *
+ * Called on EVERY launch (first add, restart, resume-on-boot), not just
+ * the initial clone, so an existing clone that predates this behaviour is
+ * self-healed the next time it starts rather than needing a re-add.
+ * Best-effort: a clone mid-copy or a locked file must never block launch
+ * over cosmetic chart clutter.
+ */
+export function pruneDefaultChartProfile(cloneDir: string): void {
+  for (const rel of CHART_PROFILE_DEFAULT_DIRS) {
+    const dir = path.join(cloneDir, rel);
+    let entries: string[];
+    try {
+      entries = fs.readdirSync(dir);
+    } catch {
+      continue; // folder doesn't exist in this MT5 build's layout -- fine
+    }
+    for (const name of entries) {
+      if (!/^chart\d+\.chr$/i.test(name)) continue;
+      try {
+        fs.unlinkSync(path.join(dir, name));
+      } catch (err) {
+        logger.warn("Could not remove a leftover default chart profile entry", {
+          path: path.join(dir, name),
+          error: (err as Error).message,
+        });
+      }
+    }
+  }
+}
+
+/**
  * Renders the `/config:` startup ini, the same keys run-headless.ps1 writes.
  * [Common] only when credentials are being supplied; without it the terminal
  * resumes whatever login it saved itself.
@@ -1253,6 +1312,11 @@ export class TerminalProvisioner {
     fs.copyFileSync(presetFile, path.join(presetsTarget, `${record.preset}.set`));
 
     const serverList = await this.prepareServerList(record, adding);
+
+    // Only the EA's own chart (its StartUp Symbol=/Period=, set just below)
+    // should end up open -- not the template's four-pair default profile.
+    // See pruneDefaultChartProfile's doc comment for why this is safe.
+    pruneDefaultChartProfile(dir);
 
     if (this.options.autoConfigureExperts !== false) {
       // Before launch: MT5 rewrites common.ini on exit, so this must not race a running terminal.

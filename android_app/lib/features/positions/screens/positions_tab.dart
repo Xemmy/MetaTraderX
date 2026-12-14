@@ -656,6 +656,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
           blocked: blocked,
           onDismiss: () => notifier.dismissBlockedAction(blocked),
           onTradeAnyway: connected ? () => notifier.retryWithOverride(blocked) : null,
+          onResetDailyLossLimit: connected ? () => notifier.resetDailyLossLimit() : null,
         ),
     ];
 

@@ -126,6 +126,69 @@ export interface BridgeSupervisorOptions {
   pollIntervalMs?: number;
 }
 
+/** Same control/status file resolution BridgeSupervisor's constructor uses, exposed so other code (wsServer.ts) can write/read them without instantiating a supervisor. */
+export function resolveControlFilePath(): string {
+  return envString("BRIDGE_CONTROL_FILE") ?? path.join(defaultCommonFilesDir(), "MTX_BridgeControl.json");
+}
+export function resolveStatusFilePath(): string {
+  return envString("BRIDGE_STATUS_FILE") ?? path.join(defaultCommonFilesDir(), "MTX_BridgeStatus.json");
+}
+
+/**
+ * Writes one bridge control command, the same JSON shape
+ * mt5_ea/ControlPanel.mqh's CpWriteBridgeControlCommand writes and
+ * BridgeSupervisor.pollControlFile reads. Lets the app's own
+ * RESTART_BRIDGE/STOP_BRIDGE/START_BRIDGE (wsServer.ts) drive the exact
+ * same mechanism as the EA's on-chart buttons, without this process (the
+ * bridge itself) needing to kill or relaunch anything -- that is the
+ * external supervisor process's job, polling this file on its own
+ * interval. The requestId is tagged `app-...` (distinct from the EA
+ * panel's numeric `<login>-<tick>` format) only so an app-originated
+ * command is identifiable by eye in the supervisor's log; parseControlFile
+ * does not care about its shape beyond non-empty.
+ */
+export function writeControlCommand(command: BridgeControlCommand, filePath: string = resolveControlFilePath()): void {
+  const requestId = `app-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const payload: ControlFilePayload = { command, requestId, requestedAt: Date.now() };
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(payload));
+}
+
+/**
+ * Reads back the supervisor's own status file (same one
+ * mt5_ea/ControlPanel.mqh's UpdateControlPanelStatus polls), so a caller
+ * can tell "a supervisor is actually running and will act on this" from
+ * "nothing is polling this file" the same way the EA panel does -- a
+ * plain `npm start` (no supervisor) never writes this file at all.
+ * `maxAgeMs` mirrors the EA panel's CP_SUPERVISOR_GRACE_MS: a status file
+ * older than that is treated as stale (supervisor process died without
+ * writing STOPPED, e.g. killed -9) rather than trusted.
+ */
+export function readStatus(
+  filePath: string = resolveStatusFilePath(),
+  maxAgeMs = 15000
+): { state: BridgeState; lastCommand: string | null; asOf: number } | null {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as { state?: unknown; lastCommand?: unknown; asOf?: unknown };
+    if (
+      (parsed.state === "RUNNING" || parsed.state === "STOPPED" || parsed.state === "RESTARTING") &&
+      typeof parsed.asOf === "number"
+    ) {
+      if (Date.now() - parsed.asOf > maxAgeMs) return null;
+      return { state: parsed.state, lastCommand: typeof parsed.lastCommand === "string" ? parsed.lastCommand : null, asOf: parsed.asOf };
+    }
+  } catch {
+    // malformed -- treated the same as missing
+  }
+  return null;
+}
+
 export class BridgeSupervisor {
   private readonly controlFilePath: string;
   private readonly statusFilePath: string;

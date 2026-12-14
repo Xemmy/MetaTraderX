@@ -621,6 +621,28 @@ class WebSocketService implements CommandTransport {
   bool sendResetSafetyLockout({String? accountId}) =>
       _sendSigned('RESET_SAFETY_LOCKOUT', const <String, Object?>{}, accountId: accountId);
 
+  /// Signs and sends a RESET_DAILY_LOSS_LIMIT envelope (no fields): clears
+  /// the bridge's own rolling 24h realized-loss ledger for this account, so
+  /// the next order is judged against a clean slate instead of the trailing
+  /// losses that tripped DAILY_LOSS_LIMIT_EXCEEDED. Answered by the bridge
+  /// with a plain ACK (never forwarded to the EA -- see relay.ts's
+  /// forwardedToEa) rather than a broadcast like RESET_SAFETY_LOCKOUT, since
+  /// there is no EA-side kill-switch state to confirm.
+  ///
+  /// Always routed to a single `accountId` (never `broadcast`): resetting
+  /// one account's daily-loss memory must never fan out to the others.
+  bool sendResetDailyLossLimit({String? accountId}) =>
+      _sendSigned('RESET_DAILY_LOSS_LIMIT', const <String, Object?>{}, accountId: accountId);
+
+  /// Signs and sends a RESTART_BRIDGE envelope (no fields): the app-facing
+  /// twin of mt5_ea/ControlPanel.mqh's own "Restart Bridge" on-chart
+  /// button. The bridge answers with a plain ACK confirming the command
+  /// was written to its control file, not that the restart finished --
+  /// the process answering is the one about to be killed, so there is no
+  /// later point it could reply from. Disconnects every account routed
+  /// through this bridge, not just one.
+  bool sendRestartBridge() => _sendSigned('RESTART_BRIDGE', const <String, Object?>{});
+
   /// Signs and sends an ENABLE_AUTO_STRATEGY envelope (Dashboard
   /// Auto-Strategy toggle -- no fields). The EA confirms back with an
   /// AUTO_STRATEGY_STATUS broadcast on [messages].

@@ -507,4 +507,16 @@ export class DailyRealizedLossTracker {
     this.entriesByAccount.set(accountId, entries);
     return entries.reduce((sum, e) => sum + e.lossAmount, 0);
   }
+
+  /**
+   * RESET_DAILY_LOSS_LIMIT: forgets every tracked loss for this account, so
+   * checkDailyLossLimit sees a clean trailing 24h on the very next order.
+   * Deliberately per-account -- clearing one trader's own ledger must never
+   * touch another account's. The seeded-from-journal flag
+   * (wsServer.ts's dailyLossSeeded) is left alone: the journal itself is
+   * historical record and is not rewritten, only the in-memory guard tally.
+   */
+  clear(accountId: string): void {
+    this.entriesByAccount.delete(accountId);
+  }
 }

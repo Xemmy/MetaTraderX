@@ -20,6 +20,7 @@ class BlockedActionCard extends StatelessWidget {
     required this.guardCode,
     required this.onDismiss,
     this.onTradeAnyway,
+    this.onResetDailyLossLimit,
     this.detail,
   });
 
@@ -28,6 +29,7 @@ class BlockedActionCard extends StatelessWidget {
     required BlockedAction blocked,
     required VoidCallback onDismiss,
     VoidCallback? onTradeAnyway,
+    VoidCallback? onResetDailyLossLimit,
   }) {
     return BlockedActionCard(
       title: 'Deploy blocked',
@@ -36,6 +38,11 @@ class BlockedActionCard extends StatelessWidget {
       detail: blocked.deployId,
       onDismiss: onDismiss,
       onTradeAnyway: blocked.overridable ? onTradeAnyway : null,
+      // Offered regardless of [BlockedAction.overridable]: this is not a
+      // per-order bypass (the guard stays on and judges the next order
+      // normally) -- it clears the bridge's own realized-loss tally so the
+      // block lifts, which is a deliberate reset action, not an override.
+      onResetDailyLossLimit: blocked.code == 'DAILY_LOSS_LIMIT_EXCEEDED' ? onResetDailyLossLimit : null,
     );
   }
 
@@ -73,6 +80,14 @@ class BlockedActionCard extends StatelessWidget {
   /// Null hides the button entirely — which is what a non-overridable guard
   /// (drawdown, daily loss, margin, grid risk, slippage) must get.
   final VoidCallback? onTradeAnyway;
+
+  /// Only set for a DAILY_LOSS_LIMIT_EXCEEDED block: clears the bridge's
+  /// realized-loss ledger for this account (RESET_DAILY_LOSS_LIMIT) so the
+  /// block lifts now instead of waiting out the rolling 24h window. Distinct
+  /// from [onTradeAnyway] -- this does not bypass the guard for one order,
+  /// it resets the guard's own memory, so every future order is still
+  /// judged normally against a clean slate.
+  final VoidCallback? onResetDailyLossLimit;
 
   @override
   Widget build(BuildContext context) {
@@ -113,6 +128,12 @@ class BlockedActionCard extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
               TextButton(onPressed: onDismiss, child: const Text('Dismiss')),
+              if (onResetDailyLossLimit != null)
+                FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: accent),
+                  onPressed: () => _confirmResetDailyLossLimit(context),
+                  child: const Text('Reset Daily Limit'),
+                ),
               if (onTradeAnyway != null)
                 FilledButton(
                   style: FilledButton.styleFrom(backgroundColor: accent),
@@ -124,6 +145,38 @@ class BlockedActionCard extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _confirmResetDailyLossLimit(BuildContext context) async {
+    final accent = context.tokens.brand;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Reset daily loss limit?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(reason),
+            const SizedBox(height: 12),
+            const Text(
+              'This clears the bridge\'s record of today\'s realized losses for this account. '
+              'New orders are allowed again immediately. Your drawdown, margin and grid-risk '
+              'protections still apply.',
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: accent),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) onResetDailyLossLimit?.call();
   }
 
   Future<void> _confirm(BuildContext context) async {
