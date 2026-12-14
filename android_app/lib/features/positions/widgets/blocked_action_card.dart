@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/models/blocked_action.dart';
 import '../../../core/theme/theme_context.dart';
+import '../../../widgets/confirm_destructive_action.dart';
 
 /// One card for anything the system is holding back: a grid the EA parked
 /// (Distance-Aware Grid Deployment Guard) or a command a bridge guard
@@ -148,35 +149,17 @@ class BlockedActionCard extends StatelessWidget {
   }
 
   Future<void> _confirmResetDailyLossLimit(BuildContext context) async {
-    final accent = context.tokens.brand;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Reset daily loss limit?'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(reason),
-            const SizedBox(height: 12),
-            const Text(
-              'This clears the bridge\'s record of today\'s realized losses for this account. '
-              'New orders are allowed again immediately. Your drawdown, margin and grid-risk '
-              'protections still apply.',
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancel')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: accent),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Reset'),
-          ),
-        ],
-      ),
+    final confirmed = await confirmDestructiveAction(
+      context,
+      title: 'Reset daily loss limit?',
+      body: '$reason\n\n'
+          'This clears the bridge\'s record of today\'s realized losses for this account. '
+          'New orders are allowed again immediately. Your drawdown, margin and grid-risk '
+          'protections still apply.',
+      confirmLabel: 'Reset',
+      danger: false,
     );
-    if (confirmed == true) onResetDailyLossLimit?.call();
+    if (confirmed) onResetDailyLossLimit?.call();
   }
 
   Future<void> _confirm(BuildContext context) async {

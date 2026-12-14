@@ -99,6 +99,36 @@ void main() {
     expect(overrides, 1);
   });
 
+  testWidgets('Reset Daily Limit shows only on a daily-loss block and fires only after confirmation', (tester) async {
+    var resets = 0;
+    await tester.pumpWidget(pumpable(BlockedActionCard.forBlocked(
+      blocked: BlockedAction(code: 'DRAWDOWN_LIMIT_EXCEEDED', reason: 'too far down', at: DateTime.now()),
+      onDismiss: () {},
+      onResetDailyLossLimit: () => resets++,
+    )));
+    expect(find.text('Reset Daily Limit'), findsNothing);
+
+    await tester.pumpWidget(pumpable(BlockedActionCard.forBlocked(
+      blocked: BlockedAction(code: 'DAILY_LOSS_LIMIT_EXCEEDED', reason: 'lost too much today', at: DateTime.now()),
+      onDismiss: () {},
+      onResetDailyLossLimit: () => resets++,
+    )));
+    await tester.tap(find.text('Reset Daily Limit'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reset daily loss limit?'), findsOneWidget);
+    expect(resets, 0, reason: 'must not fire before the trader confirms');
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(resets, 0);
+
+    await tester.tap(find.text('Reset Daily Limit'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Reset').last);
+    await tester.pumpAndSettle();
+    expect(resets, 1);
+  });
+
   testWidgets('a parked grid explains itself and offers the override', (tester) async {
     await tester.pumpWidget(pumpable(BlockedActionCard.forPending(
       pending: PendingDeploy(deployId: 'deploy-1', at: DateTime.now()),

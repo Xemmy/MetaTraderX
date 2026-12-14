@@ -9,6 +9,11 @@ class WhatsNewEntry {
 /// Newest first. Only what a trader can see or use: no internal refactors.
 /// Wording follows the rest of the Help text: nothing promises profit.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry(version: '2.79', items: [
+    'When the daily loss limit blocks an order, the Positions card has a Reset Daily Limit button (asks first). It clears the bridge\'s record of today\'s losses for that account so new orders are allowed again; your drawdown, margin and grid-risk protections still apply. Needs bridge 1.47.',
+    'Managed Terminals has a Restart Bridge button (asks first), so you can restart the bridge without remote desktop. It only works when the bridge runs under npm run supervise; otherwise it says so. Needs bridge 1.47.',
+    'Adding or restarting an account now opens only that account\'s own chart, not the default four-pair layout.',
+  ]),
   WhatsNewEntry(version: '2.78', items: [
     'The on-chart order builder and the floating trade bar size lots from the real distance to your stop. On 5-digit and 3-digit symbols they used to send about ten times the lot, and the confirm step now shows the loss for the lot that is actually sent.',
     'Scale In shows the new risk correctly, refuses a stop on the wrong side of price, and waits for a live price before sending.',
