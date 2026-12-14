@@ -151,7 +151,7 @@ class BlockedActionCard extends StatelessWidget {
   Future<void> _confirmResetDailyLossLimit(BuildContext context) async {
     final confirmed = await confirmDestructiveAction(
       context,
-      title: 'Reset daily loss limit?',
+      title: 'Reset daily loss limit',
       body: '$reason\n\n'
           'This clears the bridge\'s record of today\'s realized losses for this account. '
           'New orders are allowed again immediately. Your drawdown, margin and grid-risk '
