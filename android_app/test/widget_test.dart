@@ -89,17 +89,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Cancel Pendings'), findsOneWidget);
 
-    // The empty state covers pending orders as well as positions now that
-    // BASKET_STATUS reports working orders -- a grid with nothing filled
-    // yet still has rows to show, so "no positions" alone would be wrong.
+    // Never connected, so the EA has not reported: the list says so rather
+    // than claiming the account is flat (unknown is not zero). The known-
+    // empty state is covered by grid_pending_edit_test.dart.
     await tester.dragUntilVisible(
-      find.text('No open positions or pending orders.'),
+      find.text('The EA has not reported its positions yet.'),
       // positions_tab.dart scrolls via CustomScrollView + slivers, not a
       // plain ListView -- see that file's own doc comment on why.
       find.byType(CustomScrollView),
       const Offset(0, -300),
     );
-    expect(find.text('No open positions or pending orders.'), findsOneWidget);
+    expect(find.text('The EA has not reported its positions yet.'), findsOneWidget);
+    expect(find.text('No open positions or pending orders.'), findsNothing);
   });
 
   testWidgets('Bottom navigation switches between all 5 tabs', (tester) async {
@@ -129,7 +130,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Positions'), findsOneWidget);
     // Here it's enough to confirm the tab itself rendered.
-    expect(find.text('No open positions or pending orders.', skipOffstage: false), findsOneWidget);
+    expect(find.text('The EA has not reported its positions yet.', skipOffstage: false), findsOneWidget);
 
     // Labelled "Analytics" in the bar; the AppBar title matches.
     await tester.tap(find.text('Analytics'));

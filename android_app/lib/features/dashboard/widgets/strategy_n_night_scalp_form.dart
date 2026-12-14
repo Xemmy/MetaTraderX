@@ -27,7 +27,11 @@ class _StrategyNNightScalpFormState extends ConsumerState<StrategyNNightScalpFor
     (icon: Icons.schedule, text: 'This does not open a trade now. It arms a rule that only trades inside the GMT session window below -- by default the quiet late-US / Asian hours.'),
     (icon: Icons.swap_vert, text: 'It buys when price closes below the lower Bollinger band with RSI oversold, and sells the mirror case -- only while ADX says the market is ranging and the spread is tight.'),
     (icon: Icons.shield_outlined, text: 'Every trade has a hard stop loss at the broker. Anything still open when the session ends is closed at market.'),
-    (icon: Icons.repeat, text: 'It keeps running every night, even after an EA restart, until you stop it from the Dashboard.'),
+    (
+      icon: Icons.repeat,
+      text: 'It is kept every night, even after an EA restart, until you stop it from the Dashboard -- '
+          'but it only trades while Auto-Strategy is on.',
+    ),
   ];
 
   final _formKey = GlobalKey<FormState>();

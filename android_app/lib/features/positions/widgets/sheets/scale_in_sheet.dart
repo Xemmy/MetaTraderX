@@ -2,8 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/models/execute_order.dart';
+import '../../../../core/utils/input_formatters.dart';
+import '../../../../core/utils/order_validation.dart';
+import '../../../../core/utils/risk_calculator.dart';
 import '../../../../widgets/risk_preview_widget.dart';
 import '../../../dashboard/providers/dashboard_providers.dart';
+import '../../../dashboard/state/dashboard_notifier.dart';
 import '../../../dashboard/state/dashboard_state.dart';
 import 'edit_sheet_row.dart';
 
@@ -46,10 +50,15 @@ class _ScaleInSheetState extends ConsumerState<ScaleInSheet> {
     // rather than sent alone, so this doesn't clobber whatever the Execution
     // tab is already watching. Fire-and-forget: this sheet already shows its
     // own "no live price" fallback if the request never lands.
+    // Captured now: Riverpod refuses `ref` inside dispose(), so reading the
+    // notifier there threw every time the sheet closed.
+    _dashboard = ref.read(dashboardProvider.notifier);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) ref.read(dashboardProvider.notifier).watchSymbol(widget.symbol);
+      if (mounted) _dashboard.watchSymbol(widget.symbol);
     });
   }
+
+  late final DashboardNotifier _dashboard;
 
   @override
   void dispose() {
@@ -58,27 +67,35 @@ class _ScaleInSheetState extends ConsumerState<ScaleInSheet> {
     // Stop watching once this sheet closes -- the Execution tab (or another
     // still-open sheet) keeps its own symbol watched independently, since
     // the set is shared and additive.
-    ref.read(dashboardProvider.notifier).unwatchSymbol(widget.symbol);
+    _dashboard.unwatchSymbol(widget.symbol);
     super.dispose();
   }
 
-  /// This scale-in's own projected dollar risk: entry-to-stop price
-  /// distance (entry approximated by the live ask/bid for the group's
-  /// side, since this submits as a market order) converted to USD the same
-  /// stopLossPoints*tickValue convention used everywhere else in the app
-  /// (see RiskCalculator.calculateLotSize). Null when there's no live tick
-  /// or symbol specs yet for this symbol -- the preview just shows $0 new
-  /// risk in that case, same as an unset field.
+  static double? _parse(String text) => double.tryParse(text.trim().replaceAll(',', '.'));
+
+  /// This scale-in's own projected loss at the stop, in account currency:
+  /// entry-to-stop price distance (entry approximated by the live ask/bid
+  /// for the group's side, since this submits as a market order) through
+  /// [RiskCalculator.moneyAtStop] -- the EA's own (distance / tickSize) *
+  /// tickValue formula. Dividing by the pip size, as this used to, showed
+  /// about a tenth of the real loss on 3/5-digit symbols. Null when there's
+  /// no live tick or symbol specs yet for this symbol.
   double? _newRiskUsd(DashboardState state) {
     final symbolInfo = state.symbolInfoForSymbol(widget.symbol);
     final tick = state.tickForSymbol(widget.symbol);
     if (symbolInfo == null || tick == null) return null;
-    final volume = double.tryParse(_volumeController.text.trim());
-    final stopLoss = double.tryParse(_slController.text.trim());
+    final volume = _parse(_volumeController.text);
+    final stopLoss = _parse(_slController.text);
     if (volume == null || volume <= 0 || stopLoss == null || stopLoss <= 0) return null;
     final entry = widget.side == OrderSide.buy ? tick.ask : tick.bid;
-    final distancePoints = (entry - stopLoss).abs() / symbolInfo.pipSize;
-    return distancePoints * symbolInfo.tickValue * volume;
+    if (symbolInfo.tickSize <= 0 && symbolInfo.point <= 0) return null;
+    return RiskCalculator.moneyAtStop(
+      lots: volume,
+      distance: entry - stopLoss,
+      tickSize: symbolInfo.tickSize,
+      tickValue: symbolInfo.tickValue,
+      point: symbolInfo.point,
+    );
   }
 
   @override
@@ -86,7 +103,7 @@ class _ScaleInSheetState extends ConsumerState<ScaleInSheet> {
     final theme = Theme.of(context);
     final state = ref.watch(dashboardProvider);
     final exposure = state.exposureForSymbol(widget.symbol);
-    final volume = double.tryParse(_volumeController.text.trim()) ?? 0;
+    final volume = _parse(_volumeController.text) ?? 0;
     return SafeArea(
       child: Padding(
         padding: editSheetPadding(context),
@@ -105,12 +122,14 @@ class _ScaleInSheetState extends ConsumerState<ScaleInSheet> {
             TextField(
               controller: _volumeController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: decimalInputFormatters,
               decoration: const InputDecoration(labelText: 'Volume (lots)', isDense: true),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _slController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: decimalInputFormatters,
               decoration: const InputDecoration(labelText: 'Stop loss (price, required)', isDense: true),
             ),
             if (_error != null) ...[
@@ -142,14 +161,27 @@ class _ScaleInSheetState extends ConsumerState<ScaleInSheet> {
   }
 
   void _submit() {
-    final volume = double.tryParse(_volumeController.text.trim());
+    final volume = _parse(_volumeController.text);
     if (volume == null || volume <= 0) {
       setState(() => _error = 'Volume must be a positive lot size');
       return;
     }
-    final stopLoss = double.tryParse(_slController.text.trim());
+    final stopLoss = _parse(_slController.text);
     if (stopLoss == null || stopLoss <= 0) {
       setState(() => _error = 'Stop loss is required and must be a positive price');
+      return;
+    }
+    // This is a market order: the stop must be on the losing side of the
+    // live price. Without a price the side cannot be checked, so wait for
+    // one instead of skipping the check.
+    final tick = ref.read(dashboardProvider).tickForSymbol(widget.symbol);
+    if (tick == null) {
+      setState(() => _error = 'Waiting for a live ${widget.symbol} price to check the stop loss');
+      return;
+    }
+    final sideError = validateStopLossPrice(side: widget.side, stopLossPrice: stopLoss, bid: tick.bid, ask: tick.ask);
+    if (sideError != null) {
+      setState(() => _error = sideError);
       return;
     }
     Navigator.of(context).pop((volume: volume, stopLoss: stopLoss));

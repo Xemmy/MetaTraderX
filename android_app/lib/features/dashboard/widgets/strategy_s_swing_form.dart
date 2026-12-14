@@ -22,7 +22,11 @@ class _StrategySSwingFormState extends ConsumerState<StrategySSwingForm> {
     (icon: Icons.schedule, text: 'This does not open a trade now. It arms a rule that checks the market every 4 hours.'),
     (icon: Icons.trending_up, text: 'It only trades with the daily trend (EMA 50 vs EMA 200, both sloping the same way, ADX strong enough), entering when an H4 bar pulls back to the EMA 20 and closes back in the trend direction.'),
     (icon: Icons.shield_outlined, text: 'Every trade has a broker-side stop beyond the pullback and a take profit at your reward:risk multiple. One position at a time, closed after the max hold days.'),
-    (icon: Icons.repeat, text: 'It keeps running, even after an EA restart, until you stop it from the Dashboard.'),
+    (
+      icon: Icons.repeat,
+      text: 'It is kept even after an EA restart, until you stop it from the Dashboard -- but it only '
+          'trades while Auto-Strategy is on.',
+    ),
   ];
 
   final _formKey = GlobalKey<FormState>();

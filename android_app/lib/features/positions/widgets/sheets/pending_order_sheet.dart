@@ -7,6 +7,7 @@ import '../../../../core/models/symbol_info.dart';
 import '../../../../core/utils/format_money.dart';
 import 'edit_sheet_row.dart';
 import '../../../../core/utils/price_format.dart';
+import '../../../../core/utils/input_formatters.dart';
 
 /// What [PendingOrderSheet] resolved to: either a [modify] to send as
 /// MODIFY_PENDING_ORDER, or [cancel] (CANCEL_PENDING_ORDER). Null from the
@@ -205,6 +206,7 @@ class _PendingOrderSheetState extends State<PendingOrderSheet> {
               controller: _price,
               enabled: entryEditable,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: decimalInputFormatters,
               onChanged: (_) => setState(() => _error = null),
               decoration: const InputDecoration(labelText: 'Entry price', isDense: true),
             ),
@@ -213,6 +215,7 @@ class _PendingOrderSheetState extends State<PendingOrderSheet> {
               key: const ValueKey('pending-sl'),
               controller: _sl,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: decimalInputFormatters,
               onChanged: (_) => setState(() => _error = null),
               decoration: const InputDecoration(labelText: 'Stop loss (price, blank = unchanged)', isDense: true),
             ),
@@ -221,6 +224,7 @@ class _PendingOrderSheetState extends State<PendingOrderSheet> {
               key: const ValueKey('pending-tp'),
               controller: _tp,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: decimalInputFormatters,
               onChanged: (_) => setState(() => _error = null),
               decoration: const InputDecoration(labelText: 'Take profit (price, 0 = remove)', isDense: true),
             ),

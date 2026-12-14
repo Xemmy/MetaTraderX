@@ -4,6 +4,31 @@ import '../../../core/models/basket_status.dart';
 import '../../../core/models/execute_order.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/price_format.dart';
+import '../../../core/utils/input_formatters.dart';
+
+/// What the EA's automatic rescue abort will do, from the live
+/// `EaRescueConfig.maxLossMoney` -- shared by the single-position Rescue
+/// dialog and the bulk Hedge All dialog so the two can never state different
+/// limits. Never invents a figure the EA has not reported.
+String rescueAbortText(double? maxLossMoney, {bool plural = false}) {
+  final it = plural ? 'each hedge' : 'the hedge';
+  final pair = plural ? 'its pair' : 'the pair';
+  if (maxLossMoney == null) {
+    // This EA build hasn't reported its config yet.
+    return 'The EA can auto-abort and flatten $it once $pair has lost a further amount set on the '
+        'EA beyond where it starts, but this build has not reported that limit yet. You can also '
+        'stop ${plural ? 'any of them' : 'it'} manually at any time.';
+  }
+  if (maxLossMoney > 0) {
+    return 'The EA auto-aborts and flattens $it once $pair is ${maxLossMoney.toStringAsFixed(2)} '
+        'worse than where it starts now. Either way, you can also stop ${plural ? 'any of them' : 'it'} '
+        'manually at any time.';
+  }
+  // 0 is a real, deliberate setting -- the entire safety story turns on
+  // saying so rather than leaving it implied.
+  return 'No automatic abort is configured on the EA — you are the only stop on '
+      '${plural ? 'these rescues' : 'this rescue'}.';
+}
 
 /// The "Start a rescue hedge?" confirm dialog, shared by every card that can
 /// offer a Rescue action -- [UnmanagedPositionCard] (hand-opened/foreign-EA
@@ -103,22 +128,7 @@ Future<void> showRescueArmDialog(
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          maxLossMoney == null
-                              // This EA build hasn't reported its config yet
-                              // -- never invent a figure it hasn't confirmed.
-                              ? 'The EA can auto-abort and flatten the hedge once the pair has '
-                                  'lost a further amount set on the EA beyond where it starts, but '
-                                  'this build has not reported that limit yet. You can also stop it '
-                                  'manually at any time.'
-                              : maxLossMoney > 0
-                                  ? 'The EA auto-aborts and flattens the hedge once the pair is '
-                                      '${maxLossMoney.toStringAsFixed(2)} worse than where it starts '
-                                      'now. Either way, you can also stop it manually at any time.'
-                                  // 0 is a real, deliberate setting -- the
-                                  // entire safety story turns on saying so
-                                  // rather than leaving it implied.
-                                  : 'No automatic abort is configured on the EA — you are the only '
-                                      'stop on this rescue.',
+                          rescueAbortText(maxLossMoney),
                           style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
                         ),
                       ),
@@ -160,6 +170,7 @@ Future<void> showRescueArmDialog(
                 TextField(
                   onChanged: (value) => slText = value,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: decimalInputFormatters,
                   decoration: InputDecoration(
                     isDense: true,
                     border: const OutlineInputBorder(),

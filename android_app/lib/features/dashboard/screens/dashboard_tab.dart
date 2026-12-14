@@ -519,6 +519,7 @@ class _RiskCard extends ConsumerWidget {
             Center(
               child: RingProgressChart(
                 size: 96,
+                semanticsLabel: _drawdownSemantics(known: known, used: used ?? 0, max: max ?? 0),
                 stroke: 8,
                 rings: [
                   RingSpec(
@@ -568,6 +569,7 @@ class _RiskCard extends ConsumerWidget {
         children: [
           RingProgressChart(
             size: 124,
+            semanticsLabel: _drawdownSemantics(known: known, used: used ?? 0, max: max ?? 0),
             stroke: 10,
             rings: [
               RingSpec(
@@ -1283,3 +1285,11 @@ const _autoStrategyExample =
     'fade condition.\n\n'
     'Example 3 -- Market order: you place a plain Market Order on the Execution '
     'tab. It fills immediately either way -- this switch has no effect on it.';
+
+/// Screen-reader text for the drawdown ring. Unknown is not zero: the ring
+/// is drawn with placeholder 0 / 100 values when no reading has arrived, and
+/// the generated label used to announce exactly those.
+String _drawdownSemantics({required bool known, required double used, required double max}) => known
+    ? 'Drawdown used ${used.toStringAsFixed(1)} percent of a ${max.toStringAsFixed(1)} percent limit, '
+        '${(max - used).toStringAsFixed(1)} percent headroom'
+    : 'Drawdown used: not reported yet';

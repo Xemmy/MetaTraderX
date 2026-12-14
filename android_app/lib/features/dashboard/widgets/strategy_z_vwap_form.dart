@@ -11,6 +11,7 @@ import '../providers/dashboard_providers.dart';
 import '../state/dashboard_notifier.dart';
 import 'feature_info_icon.dart';
 import 'market_preview.dart';
+import '../../../core/utils/input_formatters.dart';
 
 /// Strategy Z VWAP tab: deploys a standing XAUUSD-oriented (but
 /// symbol-agnostic) scalp that fades extreme moves away from the day's VWAP
@@ -137,6 +138,7 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
                   child: TextFormField(
                     controller: _atrMultiplierController,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: decimalInputFormatters,
                     decoration: const InputDecoration(labelText: 'ATR Multiplier'),
                     validator: (value) => _validatePositiveNumber(value, 'ATR Multiplier'),
                   ),
@@ -180,14 +182,18 @@ class _StrategyZVwapFormState extends ConsumerState<StrategyZVwapForm> {
                     const SizedBox(height: 8),
                     Text(
                       'Arms a standing watcher on ${_symbol.trim().isEmpty ? '(symbol)' : _symbol.trim()} '
-                      '-- the EA fades every qualifying VWAP band breakout automatically until you close the position or restart the EA. '
+                      '-- the EA fades every qualifying VWAP band breakout automatically, and keeps watching after every trade. '
+                      'Closing a position does not stop it. It cannot be stopped on its own from the app: switching '
+                      'Auto-Strategy off pauses every standing watcher, and restarting the EA removes it. Deploying '
+                      'again on the same symbol adds a second watcher. '
                       'There is no fixed lot size shown here: it\'s computed by the EA at signal time from the risk % above.',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.outline),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'A daily loss limit applies: after 3 consecutive losing trades on this strategy, the bridge blocks '
-                      'further deploys until midnight (server time).',
+                      'A daily loss limit applies to NEW deploys only: after a run of losing trades on this strategy '
+                      '(3 by default, set on the bridge) the bridge refuses further deploys until midnight (server time). '
+                      'A watcher that is already armed keeps trading.',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.error),
                     ),
                   ],
@@ -343,8 +349,8 @@ class _HowScalpingWorksCard extends StatelessWidget {
     ),
     (
       icon: Icons.repeat,
-      text: 'It keeps watching after each trade, until you disarm it or the EA '
-          'restarts.',
+      text: 'It keeps watching after each trade. There is no stop for one watcher: '
+          'Auto-Strategy off pauses all of them, and an EA restart removes it.',
     ),
   ];
 
@@ -422,8 +428,8 @@ class _XauVolatilityWarning extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             'Gold can move dozens of pips in seconds around news and session opens. This strategy carries a '
-            'strict daily loss limit -- 3 consecutive losing trades blocks further deploys until midnight '
-            '(server time) -- but individual losses can still be sharp. Only deploy risk you can afford to '
+            'daily loss limit -- after a run of losing trades (3 by default) the bridge refuses NEW deploys until '
+            'midnight (server time), while an armed watcher keeps trading -- and individual losses can still be sharp. Only deploy risk you can afford to '
             'lose to a fast-moving market.',
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
           ),

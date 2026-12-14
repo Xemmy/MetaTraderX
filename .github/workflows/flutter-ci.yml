@@ -10,15 +10,27 @@ on:
   # APK build, not in front of it).
   push:
     branches:
+      - main
       - claude/trade-manager-ecosystem-ydk7np
     paths:
       - "android_app/**"
       - ".github/workflows/flutter-ci.yml"
+      # Read by android_app tests (design_token_parity_test,
+      # symbol_normalizer_test): a change there can break them.
+      - "docs/design/**"
+      - "vps_bridge/test/fixtures/symbol_normalize_vectors.json"
   pull_request:
     paths:
       - "android_app/**"
       - ".github/workflows/flutter-ci.yml"
+      # Read by android_app tests (design_token_parity_test,
+      # symbol_normalizer_test): a change there can break them.
+      - "docs/design/**"
+      - "vps_bridge/test/fixtures/symbol_normalize_vectors.json"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: flutter-ci-${{ github.ref }}
@@ -30,6 +42,7 @@ env:
 jobs:
   analyze-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: android_app
@@ -80,6 +93,11 @@ jobs:
         # new/changed code should be run through `dart format` locally.
         run: dart format --output=none --set-exit-if-changed .
         continue-on-error: true
+
+      - name: UI rules (ratcheted; tool/ui_rules.json)
+        run: |
+          python3 tool/test_ui_scan.py
+          python3 tool/ui_scan.py
 
       - run: flutter analyze
 

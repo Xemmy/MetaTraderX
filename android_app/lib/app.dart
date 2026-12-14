@@ -9,7 +9,7 @@ import 'core/theme/app_spacing.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/design_providers.dart';
 import 'core/theme/theme_mode_providers.dart';
-import 'features/lock/screens/lock_screen.dart';
+import 'features/lock/widgets/app_lock_gate.dart';
 import 'features/main/screens/main_screen.dart';
 import 'features/onboarding/screens/setup_screen.dart';
 
@@ -37,6 +37,9 @@ class MetaTraderXApp extends ConsumerWidget {
       // motion token rather than Flutter's default linear 200ms.
       themeAnimationDuration: AppMotion.themeSwitch,
       themeAnimationCurve: Curves.easeInOut,
+      // App Lock covers the whole Navigator -- every pushed route, dialog
+      // and sheet -- not just the home route (see AppLockGate).
+      builder: (context, child) => AppLockGate(child: child ?? const SizedBox.shrink()),
       home: const _AppRoot(),
     );
   }
@@ -58,6 +61,12 @@ class _AppRoot extends ConsumerStatefulWidget {
 }
 
 class _AppRootState extends ConsumerState<_AppRoot> with WidgetsBindingObserver {
+  /// False until the lock has been passed once in this process. Before that
+  /// nothing is built behind the lock (same as before AppLockGate existed:
+  /// no connection is opened until the trader unlocks). After it, a re-lock
+  /// on resume keeps the screens mounted under the gate.
+  bool _passedLockOnce = false;
+
   @override
   void initState() {
     super.initState();
@@ -85,7 +94,9 @@ class _AppRootState extends ConsumerState<_AppRoot> with WidgetsBindingObserver 
   Widget build(BuildContext context) {
     final lockState = ref.watch(appLockProvider);
     if (!lockState.loaded) return const _LoadingScreen();
-    if (lockState.enabled && lockState.locked) return const LockScreen();
+    // AppLockGate (MaterialApp.builder) draws the lock screen itself.
+    if (lockState.enabled && lockState.locked && !_passedLockOnce) return const _LoadingScreen();
+    _passedLockOnce = true;
 
     final settingsAsync = ref.watch(settingsProvider);
     return settingsAsync.when(

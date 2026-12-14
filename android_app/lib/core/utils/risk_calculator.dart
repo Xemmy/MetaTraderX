@@ -77,6 +77,31 @@ class RiskCalculator {
     );
   }
 
+  /// Number of ticks in a stop-loss price distance -- the `stopLossPoints`
+  /// argument [calculateLotSize] expects. Mirrors the EA's
+  /// `MoneyPerLotAtDistance` (BridgeEA.mq5): `tickValue` is the money per
+  /// `tickSize` move, so the distance must be divided by `tickSize`, never by
+  /// the pip size (which is 10x the tick on 3/5-digit symbols). Falls back to
+  /// [point] when the EA reports no tick size.
+  static double ticksForPriceDistance({required double distance, required double tickSize, double point = 0}) {
+    final step = tickSize > 0 ? tickSize : point;
+    if (step <= 0) throw ArgumentError.value(tickSize, 'tickSize', 'must be positive');
+    return distance.abs() / step;
+  }
+
+  /// Loss in account currency if a [lots] position is stopped out
+  /// [distance] away: `(distance / tickSize) * tickValue * lots`, the same
+  /// formula the EA uses to size and budget orders.
+  static double moneyAtStop({
+    required double lots,
+    required double distance,
+    required double tickSize,
+    required double tickValue,
+    double point = 0,
+  }) {
+    return ticksForPriceDistance(distance: distance, tickSize: tickSize, point: point) * tickValue * lots;
+  }
+
   /// Reward-to-risk ratio (e.g. `2.0` means "2:1") for a single Entry/SL/TP
   /// order, as plain price distance -- valid regardless of position size
   /// since both legs scale by the same lot size. Returns null when there's

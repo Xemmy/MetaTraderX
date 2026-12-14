@@ -11,6 +11,7 @@ import '../../../../widgets/risk_preview_widget.dart';
 import '../../../dashboard/providers/dashboard_providers.dart';
 import '../../../dashboard/state/dashboard_notifier.dart';
 import 'edit_sheet_row.dart';
+import '../../../../core/utils/input_formatters.dart';
 
 /// What [ModifyGridSheet] hands back: the payload to send, plus the
 /// sentence the confirm dialog shows. The text is built in the sheet
@@ -254,6 +255,7 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
               TextField(
                 controller: _slController,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: decimalInputFormatters,
                 decoration: const InputDecoration(
                   labelText: 'Outer stop loss (price, shared by every leg)',
                   isDense: true,
@@ -285,6 +287,7 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
                       child: TextField(
                         controller: _spacingController,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        inputFormatters: decimalInputFormatters,
                         decoration: const InputDecoration(labelText: 'Step between legs', isDense: true),
                         onSubmitted: (text) {
                           final step = double.tryParse(text.trim());
@@ -335,6 +338,7 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
                           child: TextField(
                             controller: _priceControllers[leg.ticket],
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            inputFormatters: decimalInputFormatters,
                             // A leg with no decoded level can't be addressed
                             // by MODIFY_GRID, so neither field is editable.
                             enabled: leg.level != null,
@@ -350,6 +354,7 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
                           child: TextField(
                             controller: _volumeControllers[leg.ticket],
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            inputFormatters: decimalInputFormatters,
                             enabled: leg.level != null,
                             decoration: const InputDecoration(labelText: 'Lots', isDense: true),
                           ),
@@ -419,6 +424,7 @@ class _ModifyGridSheetState extends ConsumerState<ModifyGridSheet> {
   Widget _tpField(TextEditingController controller, String label) => TextField(
         controller: controller,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        inputFormatters: decimalInputFormatters,
         decoration: InputDecoration(labelText: label, hintText: 'blank = keep', isDense: true),
       );
 

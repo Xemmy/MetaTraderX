@@ -4,7 +4,9 @@ import '../../../core/models/basket_status.dart';
 import '../../../core/models/modify_sl_tp.dart';
 import '../../../core/utils/scale_out_percent.dart';
 import '../../../widgets/confirm_destructive_action.dart';
+import '../../../widgets/notice_banner.dart';
 import 'feature_info_icon.dart';
+import '../../../core/utils/input_formatters.dart';
 
 /// Basket Control Tools: one-shot commands (Cancel Pendings, Scale Out) plus
 /// standing rules armed/disarmed here (Basket Target, Basket Equity Trail,
@@ -118,9 +120,9 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
                   ? () => _confirmAndRun(
                         context,
                         'Cancel Pendings',
-                        'Cancels every pending order this EA owns, including the resting legs of any '
-                            'grid. Open positions are left alone. A grid cannot be un-cancelled — it '
-                            'has to be redeployed.',
+                        'Cancels every pending order ${widget.basketScope.describeTargets}, including the '
+                            'resting legs of any grid. Open positions are left alone. A grid cannot be '
+                            'un-cancelled — it has to be redeployed.',
                         widget.onCancelPendings,
                       )
                   : null,
@@ -137,6 +139,7 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
                 controller: _scaleOutController,
                 enabled: widget.connected,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: decimalInputFormatters,
                 decoration: InputDecoration(labelText: 'Scale out %', errorText: _scaleOutError, isDense: true),
               ),
             ),
@@ -194,6 +197,7 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
                 controller: _accountSlController,
                 enabled: widget.connected,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: decimalInputFormatters,
                 decoration: InputDecoration(
                   labelText: _accountMode == SlTpMode.pips ? 'SL (pips)' : 'SL (price)',
                   isDense: true,
@@ -206,6 +210,7 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
                 controller: _accountTpController,
                 enabled: widget.connected,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: decimalInputFormatters,
                 decoration: InputDecoration(
                   labelText: _accountMode == SlTpMode.pips ? 'TP (pips)' : 'TP (price)',
                   isDense: true,
@@ -229,10 +234,22 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
         const Divider(height: 32),
         Text('Standing rules', style: theme.textTheme.labelLarge),
         const SizedBox(height: 8),
+        // These rules follow the Basket Command Scope in the EA
+        // (BasketManager.mqh: ComputeBasketFloatingProfit, the Time Exit loop
+        // and NukeAll all ask IsCommandableMagic). Say so when it is widened.
+        if (widget.basketScope != BasketCommandScope.eaOnly) ...[
+          NoticeBanner(
+            severity: NoticeSeverity.caution,
+            headline: 'These rules also act on positions ${widget.basketScope.describeTargets}',
+            detail: 'The Basket Command Scope is widened, so a rule that fires closes those trades too.',
+          ),
+          const SizedBox(height: 8),
+        ],
         _ArmableRule(
           title: 'Basket Target',
           subtitle: widget.basketTargetEnabled
-              ? 'Armed at ${widget.basketTargetMoney?.toStringAsFixed(2) ?? '?'} -- flattens the basket once hit, then disarms'
+              ? 'Armed at ${widget.basketTargetMoney?.toStringAsFixed(2) ?? '?'} -- closes every position '
+                  '${widget.basketScope.describeTargets} once hit, then disarms'
               : 'Off',
           enabled: widget.basketTargetEnabled,
           controller: _targetController,
@@ -245,13 +262,13 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
             setError: (e) => setState(() => _targetError = e),
             apply: (money) => widget.onSetBasketTarget?.call(value, money),
           ),
-          info: const FeatureInfoIcon(
+          info: FeatureInfoIcon(
             title: 'Basket Target',
             explanation:
-                'Arms an auto-flatten rule: once your basket\'s total floating profit (every '
-                'position this EA owns, across every tranche/group) reaches the target, the EA '
-                'cancels every pending order and closes every open position -- then disarms '
-                'itself. Re-arm it for the next basket.',
+                'Arms an auto-flatten rule: once the total floating profit of every position '
+                '${widget.basketScope.describeTargets} reaches the target, the EA cancels those '
+                'pending orders and closes those positions -- then disarms itself. Re-arm it for '
+                'the next basket.',
             example: 'Target set to \$100. Basket profit climbs from \$40 -> \$85 -> \$102: at '
                 '\$102 the whole basket is flattened, locking in that profit, and the rule turns '
                 'itself off.',
@@ -261,7 +278,8 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
         _ArmableRule(
           title: 'Basket Equity Trail',
           subtitle: widget.basketEquityTrailEnabled
-              ? 'Armed, trailing by ${widget.basketEquityTrailMoney?.toStringAsFixed(2) ?? '?'} -- flattens on pullback, then disarms'
+              ? 'Armed, trailing by ${widget.basketEquityTrailMoney?.toStringAsFixed(2) ?? '?'} -- closes every position '
+                  '${widget.basketScope.describeTargets} on pullback, then disarms'
               : 'Off',
           enabled: widget.basketEquityTrailEnabled,
           controller: _trailController,
@@ -274,12 +292,13 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
             setError: (e) => setState(() => _trailError = e),
             apply: (money) => widget.onSetBasketEquityTrail?.call(value, money),
           ),
-          info: const FeatureInfoIcon(
+          info: FeatureInfoIcon(
             title: 'Basket Equity Trail',
             explanation:
-                'Tracks your basket\'s floating-profit high-water mark while armed. Once profit '
-                'has been positive and then gives back the trail amount from that peak, the EA '
-                'flattens the whole basket and disarms -- the same "only ever tighten" idea as a '
+                'Tracks the floating-profit high-water mark of every position '
+                '${widget.basketScope.describeTargets} while armed. Once profit has been positive '
+                'and then gives back the trail amount from that peak, the EA closes those '
+                'positions and disarms -- the same "only ever tighten" idea as a '
                 'Chandelier trailing stop, applied to total basket money instead of one '
                 'position\'s price.',
             example: 'Trail set to \$30. Profit rises to a peak of \$120, then pulls back to '
@@ -291,7 +310,8 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
         _ArmableRule(
           title: 'Time Exit Rule',
           subtitle: widget.timeExitEnabled
-              ? 'Armed -- closes any position older than ${widget.timeExitMaxMinutes ?? '?'} min'
+              ? 'Armed -- closes any position ${widget.basketScope.describeTargets} older than '
+                  '${widget.timeExitMaxMinutes ?? '?'} min'
               : 'Off',
           enabled: widget.timeExitEnabled,
           controller: _timeExitController,
@@ -304,11 +324,11 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
             setError: (e) => setState(() => _timeExitError = e),
             apply: (minutes) => widget.onSetTimeExitRule?.call(value, minutes),
           ),
-          info: const FeatureInfoIcon(
+          info: FeatureInfoIcon(
             title: 'Time Exit Rule',
             explanation:
-                'A standing rule, not a one-shot event: every position this EA owns that\'s '
-                'older than the configured age gets force-closed on its own, independently of '
+                'A standing rule, not a one-shot event: every position '
+                '${widget.basketScope.describeTargets} that\'s older than the configured age gets force-closed on its own, independently of '
                 'every other position\'s age or the basket\'s total profit. Stays armed until '
                 'you turn it off.',
             example: 'Max age set to 240 minutes. A position opened 4 hours and 5 minutes ago '
@@ -340,7 +360,8 @@ class _EmergencyActionsPanelState extends State<EmergencyActionsPanel> {
     _confirmAndRun(
       context,
       'Scale Out',
-      'Partially closes ${percent.toStringAsFixed(1)}% of every open position\'s volume at market.',
+      'Partially closes ${percent.toStringAsFixed(1)}% of the volume of every open position '
+          '${widget.basketScope.describeTargets}, at market.',
       () => widget.onScaleOut?.call(percent),
     );
   }
@@ -465,6 +486,7 @@ class _ArmableRule extends StatelessWidget {
                 controller: controller,
                 enabled: canToggle && !enabled,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: decimalInputFormatters,
                 decoration: InputDecoration(labelText: fieldLabel, errorText: error, isDense: true),
               ),
             ),

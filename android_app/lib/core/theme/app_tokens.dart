@@ -74,6 +74,32 @@ class AppTokens extends ThemeExtension<AppTokens> {
   /// the classic light theme's amber from white text to black.
   final Color onBrand;
 
+  /// Text/icons drawn ON a [positive] fill (the BUY submit button, a
+  /// positive-filled tag). Whichever of black or white contrasts more with
+  /// this palette's [positive]: at least 4.7:1 in every shipped palette
+  /// (app_design_test.dart asserts 4.5). Hard-coded white measured 1.7-2.5:1
+  /// on the dark palettes' greens.
+  Color get onPositive => readableOn(positive);
+
+  /// Text/icons drawn ON a [negative] fill (the SELL submit button, the
+  /// safety-lockout banner, a Close swipe background). See [onPositive].
+  Color get onNegative => readableOn(negative);
+
+  /// Black or white, whichever contrasts more with [fill]. For text on an
+  /// accent-coloured fill that is not one of the named tokens (a chart tag
+  /// filled with whichever accent its line uses).
+  static Color readableOn(Color fill) {
+    double contrast(Color a, Color b) {
+      final la = a.computeLuminance();
+      final lb = b.computeLuminance();
+      final hi = la > lb ? la : lb;
+      final lo = la > lb ? lb : la;
+      return (hi + 0.05) / (lo + 0.05);
+    }
+
+    return contrast(AppColors.black, fill) >= contrast(AppColors.white, fill) ? AppColors.black : AppColors.white;
+  }
+
   /// A design's second accent, used with [brand] for gradients. Null (the
   /// classic design) means the design has none -- read [accent2] instead,
   /// which falls back to [brand].

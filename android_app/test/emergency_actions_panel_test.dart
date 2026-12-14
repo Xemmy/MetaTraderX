@@ -1,3 +1,4 @@
+import 'package:android_app/core/models/basket_status.dart';
 import 'package:android_app/core/models/modify_sl_tp.dart';
 import 'package:android_app/features/dashboard/widgets/emergency_actions_panel.dart';
 import 'package:flutter/material.dart';
@@ -20,9 +21,11 @@ void main() {
     void Function(bool, double?)? onSetBasketEquityTrail,
     void Function(bool, int?)? onSetTimeExitRule,
     void Function(SlTpMode, double?, double?)? onModifyAccountSlTp,
+    BasketCommandScope basketScope = BasketCommandScope.eaOnly,
   }) {
     return EmergencyActionsPanel(
       connected: connected,
+      basketScope: basketScope,
       basketTargetEnabled: basketTargetEnabled,
       basketTargetMoney: basketTargetMoney,
       basketEquityTrailEnabled: basketEquityTrailEnabled,
@@ -210,5 +213,44 @@ void main() {
     for (final s in tester.widgetList<Switch>(find.byType(Switch))) {
       expect(s.onChanged, isNull);
     }
+  });
+
+  group('copy follows the Basket Command Scope (the EA applies it to every rule here)', () {
+    testWidgets('default scope names the EA\'s own trades and shows no warning', (tester) async {
+      await tester.pumpWidget(pumpable(buildPanel(timeExitEnabled: true, timeExitMaxMinutes: 240)));
+      expect(find.textContaining('closes any position the EA opened older than'), findsOneWidget);
+      expect(find.textContaining('These rules also act on'), findsNothing);
+    });
+
+    testWidgets('a widened scope warns and names the hand-opened trades', (tester) async {
+      await tester.pumpWidget(
+        pumpable(
+          buildPanel(
+            basketScope: BasketCommandScope.eaAndManual,
+            timeExitEnabled: true,
+            timeExitMaxMinutes: 240,
+            basketTargetEnabled: true,
+            basketTargetMoney: 100,
+          ),
+        ),
+      );
+      expect(find.textContaining('These rules also act on positions the EA opened, plus your hand-opened trades'),
+          findsOneWidget);
+      expect(find.textContaining('closes any position the EA opened, plus your hand-opened trades older than'),
+          findsOneWidget);
+      expect(find.textContaining('this EA owns'), findsNothing);
+    });
+
+    testWidgets('the Cancel Pendings confirmation names the scope', (tester) async {
+      await tester.pumpWidget(pumpable(buildPanel(basketScope: BasketCommandScope.all)));
+      await tester.tap(find.text('Cancel Pendings'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: find.byType(AlertDialog), matching: find.textContaining("including other EAs' trades")),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+    });
   });
 }

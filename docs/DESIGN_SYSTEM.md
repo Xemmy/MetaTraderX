@@ -32,6 +32,15 @@ what lets one call site serve both themes.
 | `positive` | `#10B981` | `#0D9488` | Profit, connected, armed, completed |
 | `negative` | `#F43F5E` | `#E11D48` | Loss, drawdown limits, warnings, PANIC |
 
+**Text on an accent fill.** `onBrand` is set per design. `onPositive` and
+`onNegative` are derived: black or white, whichever contrasts more with that
+palette's `positive` / `negative` (`AppTokens.readableOn` does the same for any
+other fill, such as a chart line's tag). `app_design_test` asserts at least
+4.5:1 for both in every design and brightness. Never hard-code white on an
+accent: it measured 1.7-3.8:1 on the dark palettes. The theme maps
+`onError`, `onSecondary`, `onSurfaceVariant`, `tertiary*` and `inverse*` to
+tokens, so Material widgets that read those slots follow the design too.
+
 **Why the accents differ per theme.** `#F59E0B` on white fails contrast; the
 light variants are each a step darker so the *same meaning* stays equally
 legible on the opposite ground. The three accents keep their hue across themes
@@ -136,7 +145,11 @@ everything on its final frame.
 - Stored under the `ui_design` SharedPreferences key (`design_providers.dart`).
 - Every hex value lives in `lib/core/theme/` (`no_raw_colors_test` enforces it).
 - `AppTokens` gained `onBrand` (text on a brand fill -- no more
-  `isDark ? black : white`), `brandAlt` and a nullable `heroGradient`.
+  `isDark ? black : white`), `brandAlt` and a nullable `heroGradient`, then
+  the derived `onPositive` / `onNegative` (December 2026).
+- Every design is rendered in light and dark at 1.0x and 1.3x text by
+  `test/all_looks_sweep_test.dart`; design rules are counted by
+  `android_app/tool/ui_scan.py` (ratcheted, see `tool/ui_rules.json`).
 - `AppShape` is a second `ThemeExtension`, read via `context.shape`: card,
   chip and hero radii. Cards, panels and block chrome use it rather than
   hard-coded `BorderRadius`, so Carbon is square and Aurora is soft without
@@ -379,7 +392,9 @@ does not own the latter, and no bulk action touches them.
 
 Blocks: **P&L summary**, **Exposure**, **Parked & blocked**, **Positions**
 and **Hand-opened** by default; **Emergency**, **Basket** and **Averages per
-pair** are opt-in. PANIC stays in the AppBar whatever the layout. The search /
+pair** are opt-in. PANIC stays in the main shell's AppBar whatever the layout
+(it is not on pushed routes such as Settings). Its confirmation names the
+account and which positions it closes, per the Basket Command Scope. The search /
 filter bar sits above whichever list block comes first. Size L on the
 Positions list opens every group card; on Hand-opened it opens every bucket.
 
@@ -439,12 +454,16 @@ behind its visibility flag.
 Conversational column with pre-set query pills: *Where's my drawdown? · What's
 XAUUSD costing me? · Is this a trending market? · What's my biggest exposure?*
 
-**Deterministic and fully on-device.** It composes answers from data the app
-already receives — `StrategyRecommendation`, `MarketRegime`,
-`RecommendationRiskBudget`, `BasketStatusPayload`, `SymbolExposureEntry`. No
-LLM, no network call, no new secret or endpoint. It is **read-only**: it never
-places, modifies or closes a trade. The copy says what it is rather than
-implying a model.
+**Answered by a language model on the bridge.** Every question goes to the
+bridge as `Q_ASSISTANT` with an allow-listed account context; the bridge
+relays it to whichever LLM provider its operator configured
+(`vps_bridge/src/assistant/`). The privacy sheet (the (i) button) says that
+data leaves the device. It is **read-only**: it never places, modifies or
+closes a trade, and the model reaches more data only through read-only
+lookups that the answer names. When proposals are allowed, it can suggest a
+settings change, shown as a card built from the proposal payload; Apply opens
+the same confirm gates as the Settings screen. (Earlier versions answered five
+fixed questions on-device; that path is gone.)
 
 ---
 

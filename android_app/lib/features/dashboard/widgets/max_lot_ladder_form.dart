@@ -16,6 +16,7 @@ import '../../../widgets/symbol_selector_widget.dart';
 import '../providers/dashboard_providers.dart';
 import '../state/dashboard_state.dart';
 import 'market_preview.dart';
+import '../../../core/utils/input_formatters.dart';
 
 /// Execution tab "Max Lot" mode: pick the pair, BUY or SELL, Full or Half,
 /// and type the stop price. Everything else is computed by
@@ -263,6 +264,7 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
                   key: const Key('maxLotSlPrice'),
                   controller: _slController,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: decimalInputFormatters,
                   decoration: InputDecoration(
                     labelText: 'Stop loss price',
                     hintText: _side == OrderSide.buy ? 'Below the current price' : 'Above the current price',
@@ -342,6 +344,7 @@ class _MaxLotLadderFormState extends ConsumerState<MaxLotLadderForm> {
                           key: const Key('maxLotSlDistance'),
                           controller: _slDistanceController,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          inputFormatters: decimalInputFormatters,
                           decoration: const InputDecoration(
                             labelText: 'Last → SL dist.',
                             isDense: true,

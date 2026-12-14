@@ -173,42 +173,64 @@ class _MainScreenState extends ConsumerState<MainScreen> with WidgetsBindingObse
   /// from the last BASKET_STATUS, and a trader about to close everything
   /// deserves to read what "everything" currently means.
   ///
-  /// Counts come from `managedPositions`, not `positions`: NUKE_ALL only ever
-  /// reaches positions this EA owns. Hand-opened trades survive it (every EA
-  /// write path keeps its own IsOurMagic filter -- see mt5_ea/README.md's
-  /// unmanaged-position reporting), so counting them here would overstate the
-  /// blast radius. `totalFloatingPnl` is EA-owned-only for the same reason.
+  /// Counts come from [BasketStatusPayload.canCommand], not `isManaged`:
+  /// NUKE_ALL closes and cancels whatever the Basket Command Scope covers
+  /// (the EA's `IsCommandableMagic`, BasketManager.mqh's CloseAllPositions /
+  /// CancelAllPendingOrders). At the default scope that is the EA's own
+  /// trades only; once the trader widens it, hand-opened (and possibly
+  /// other EAs') positions close too, and saying "not touched" then would
+  /// be false. The quoted P&L is the scope's own figure for the same reason.
   Future<void> _confirmPanicCloseAll(BuildContext context) async {
-    final basket = ref.read(dashboardProvider).basketStatus;
+    final state = ref.read(dashboardProvider);
+    final basket = state.basketStatus;
+    final accountId = state.selectedAccountId;
+    final accountLabel = accountId == null ? null : (state.accounts[accountId]?.displayLabel(accountId) ?? accountId);
+    final accountLine = accountLabel == null ? '' : 'Account: $accountLabel.\n\n';
 
     final String body;
     if (basket == null) {
       body =
-          'The EA has not reported its positions yet, so this cannot say what is open. '
-          'Sending it closes every position and cancels every pending order this EA owns.';
+          '${accountLine}The EA has not reported its positions yet, so this cannot say what is open. '
+          'Sending it closes every position and cancels every pending order the Basket Command '
+          'Scope covers (by default only the trades the EA opened).';
     } else {
-      final positions = basket.managedPositions.length;
+      final scope = basket.basketScope;
+      final closing = basket.positions.where(basket.canCommand).toList();
+      final kept = basket.positions.where((p) => !basket.canCommand(p)).toList();
+      final positions = closing.length;
       final pendings = basket.pendingOrders.length;
       if (positions == 0 && pendings == 0) {
         // Deliberately still sendable. This reading can be stale, and refusing
         // to fire on a stale zero is precisely the failure a panic button
         // exists to avoid.
         body =
-            'The EA last reported nothing open. Sending it anyway is harmless — it closes '
+            '${accountLine}The EA last reported nothing open. Sending it anyway is harmless — it closes '
             'whatever is actually there, which is what matters if that reading is out of date.';
       } else {
+        final pnl = basket.effectiveBasketFloatingPnl;
         final parts = <String>[
           if (pendings > 0) 'cancels $pendings pending order${pendings == 1 ? '' : 's'}',
           if (positions > 0)
             'force-closes $positions open position${positions == 1 ? '' : 's'} '
-                '(currently ${basket.totalFloatingPnl > 0 ? '+' : ''}'
-                '${basket.totalFloatingPnl.toStringAsFixed(2)})',
+                '${scope.describeTargets} '
+                '(currently ${pnl > 0 ? '+' : ''}${pnl.toStringAsFixed(2)})',
         ];
-        final unmanaged = basket.unmanagedPositions.length;
-        body =
-            'This ${parts.join(' and ')}.'
-            '${unmanaged > 0 ? '\n\nYour $unmanaged hand-opened position${unmanaged == 1 ? ' is' : 's are'} '
-                      'not touched — the EA does not own ${unmanaged == 1 ? 'it' : 'them'}.' : ''}';
+        final handOpenedClosing = closing.where((p) => p.isHandOpened).length;
+        final keptHand = kept.where((p) => p.isHandOpened).length;
+        final keptForeign = kept.length - keptHand;
+        String plural(int n, String one, String many) => n == 1 ? one : many;
+        final notes = <String>[
+          if (handOpenedClosing > 0)
+            'This includes $handOpenedClosing hand-opened ${plural(handOpenedClosing, 'position', 'positions')}: '
+                'the Basket Command Scope is widened.',
+          if (keptHand > 0)
+            'Your $keptHand hand-opened ${plural(keptHand, 'position is', 'positions are')} not touched — '
+                'the Basket Command Scope leaves ${plural(keptHand, 'it', 'them')} out.',
+          if (keptForeign > 0)
+            '$keptForeign ${plural(keptForeign, "position opened by another EA is", "positions opened by other EAs are")} '
+                'not touched.',
+        ];
+        body = '${accountLine}This ${parts.join(' and ')}.${notes.isEmpty ? '' : '\n\n${notes.join('\n')}'}';
       }
     }
 
@@ -743,11 +765,23 @@ class _NavItem extends StatelessWidget {
                 else
                   glyph,
                 const SizedBox(height: 2),
-                Text(
-                  label,
-                  style: context.text.labelSmall?.copyWith(
-                    color: color,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                // One line, shrunk to fit: the bar's height is fixed, so a
+                // label that wrapped at large text sizes (or on a narrow
+                // phone) overflowed it.
+                // Flexible: the height left after Chronograph's index tick
+                // and the icon is what the label gets.
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: context.text.labelSmall?.copyWith(
+                        color: color,
+                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -798,14 +832,20 @@ class _AppBarTitle extends StatelessWidget {
     final text = FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(title));
     final engraved = context.ornament.engraved;
     if (!context.ornament.crown || engraved == null) return text;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('METATRADERX', style: engraved.copyWith(fontSize: 8, letterSpacing: 2.2, color: context.tokens.brand)),
-        const SizedBox(height: 2),
-        text,
-      ],
+    // The two lines together scale down too: at larger text sizes they were
+    // taller than the toolbar.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('METATRADERX', style: engraved.copyWith(fontSize: 8, letterSpacing: 2.2, color: context.tokens.brand)),
+          const SizedBox(height: 2),
+          Text(title),
+        ],
+      ),
     );
   }
 }

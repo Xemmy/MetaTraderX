@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/utils/price_points_converter.dart';
+import '../../../core/utils/input_formatters.dart';
 
 enum _LastEdited { none, price, pips }
 
@@ -122,6 +123,7 @@ class _PricePointsCalculatorState extends State<PricePointsCalculator> {
                   child: TextField(
                     controller: _priceController,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: decimalInputFormatters,
                     decoration: const InputDecoration(labelText: 'Price'),
                     onChanged: _onPriceChanged,
                   ),
@@ -131,6 +133,7 @@ class _PricePointsCalculatorState extends State<PricePointsCalculator> {
                   child: TextField(
                     controller: _pipsController,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: decimalInputFormatters,
                     decoration: const InputDecoration(labelText: 'Pips'),
                     onChanged: _onPipsChanged,
                   ),

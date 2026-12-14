@@ -59,6 +59,22 @@ void main() {
   }
 
   group('FloatingTradeBar market-order metrics', () {
+    testWidgets('sizes a 5-digit symbol from ticks, not pips (was ~10x too large)', (tester) async {
+      // Realistic EURUSD: tick 0.00001 worth \$1 per lot, pip 0.0001.
+      // 0.02 stop distance = 2000 ticks; 1% of 10000 = 100 -> 0.05 lots.
+      // Dividing by the pip size gave 200 "points" and 0.50 lots.
+      await tester.pumpWidget(
+        host(
+          draft: const ChartOrderDraft(side: OrderSide.buy, stopLoss: 1.0800, riskPercent: 1.0),
+          tickSize: 0.00001,
+        ),
+      );
+
+      expect(find.text('0.05'), findsOneWidget);
+      expect(find.text('0.50'), findsNothing);
+      expect(find.text('100.00'), findsOneWidget);
+    });
+
     testWidgets('shows the placeholder until a stop loss is set', (tester) async {
       await tester.pumpWidget(host(draft: const ChartOrderDraft(side: OrderSide.buy)));
 

@@ -56,6 +56,7 @@ class UnmanagedSectionHeader extends StatelessWidget {
     required this.showRescue,
     required this.enabled,
     required this.onHedgeAll,
+    this.maxLossMoney,
   });
 
   final int count;
@@ -72,6 +73,10 @@ class UnmanagedSectionHeader extends StatelessWidget {
   final bool showRescue;
   final bool enabled;
   final void Function(List<int> tickets) onHedgeAll;
+
+  /// `EaRescueConfig.maxLossMoney` from the EA's last EA_CONFIG. Null until
+  /// the EA reports it; 0 means no automatic abort.
+  final double? maxLossMoney;
 
   @override
   Widget build(BuildContext context) {
@@ -193,9 +198,9 @@ class UnmanagedSectionHeader extends StatelessWidget {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'By default the EA auto-aborts a rescue once its combined loss '
-                          'reaches -\$50, set by InpRescueMaxLossMoney -- adjustable in the '
-                          'EA\'s inputs, or you can stop any of them manually at any time.',
+                          // Live EA value, never a hard-coded default: the
+                          // shipped configs differ and 0 means no abort.
+                          rescueAbortText(maxLossMoney, plural: true),
                           style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
                         ),
                       ),

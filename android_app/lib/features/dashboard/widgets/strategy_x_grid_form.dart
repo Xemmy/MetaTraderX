@@ -1783,6 +1783,10 @@ class _ExpandableSection extends StatelessWidget {
         shape: const RoundedRectangleBorder(side: BorderSide.none),
         collapsedShape: const RoundedRectangleBorder(side: BorderSide.none),
         initiallyExpanded: initiallyExpanded,
+        // Keep collapsed children mounted: FormState.validate() only visits
+        // mounted fields, so a collapsed Lot split / TP ladder / Advanced
+        // section skipped its validators while Deploy still sent its values.
+        maintainState: true,
         title: Row(
           children: [
             Flexible(child: Text(title, style: theme.textTheme.titleSmall)),

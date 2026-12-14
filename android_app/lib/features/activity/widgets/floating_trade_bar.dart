@@ -6,6 +6,7 @@ import '../../../core/utils/grid_calculator.dart';
 import '../../../core/utils/risk_calculator.dart';
 import '../../dashboard/widgets/risk_preset_selector.dart';
 import '../state/chart_order_draft.dart';
+import '../../../core/utils/input_formatters.dart';
 
 /// Mobile floating execution bar anchored to the bottom of the chart
 /// screen (CLAUDE.md "Mobile Floating Execution Bar"): the compact
@@ -76,14 +77,16 @@ class FloatingTradeBar extends StatelessWidget {
 
   ({double cashAtRisk, double lotSize, double? riskReward})? _marketBreakdown() {
     if (balance == null || balance! <= 0 || entryPrice == null || draft.stopLoss == null) return null;
-    if (tickValue == null || pipSize == null) return null;
-    final slPoints = (entryPrice! - draft.stopLoss!).abs() / pipSize!;
-    if (slPoints <= 0) return null;
+    if (tickValue == null || tickSize == null || tickSize! <= 0) return null;
+    final distance = (entryPrice! - draft.stopLoss!).abs();
+    if (distance <= 0) return null;
     try {
+      // Ticks, not pips: see RiskCalculator.ticksForPriceDistance.
+      final slTicks = RiskCalculator.ticksForPriceDistance(distance: distance, tickSize: tickSize!);
       final risk = RiskCalculator.calculateLotSize(
         accountValue: balance!,
         riskPercent: draft.riskPercent,
-        stopLossPoints: slPoints,
+        stopLossPoints: slTicks,
         tickValue: tickValue!,
         lotStep: lotStep ?? 0.01,
         minLot: minLot ?? 0.01,
@@ -94,7 +97,8 @@ class FloatingTradeBar extends StatelessWidget {
         stopLoss: draft.stopLoss!,
         takeProfit: draft.takeProfit,
       );
-      return (cashAtRisk: balance! * (draft.riskPercent / 100), lotSize: risk.lotSize, riskReward: riskReward);
+      // Loss at the stop for the lot actually sent, not the requested budget.
+      return (cashAtRisk: slTicks * tickValue! * risk.lotSize, lotSize: risk.lotSize, riskReward: riskReward);
     } catch (_) {
       return null;
     }
@@ -175,6 +179,7 @@ class FloatingTradeBar extends StatelessWidget {
                     child: TextField(
                       controller: outerSlController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: decimalInputFormatters,
                       decoration: const InputDecoration(labelText: 'Outer SL (price)', isDense: true),
                       onChanged: (v) => onOuterSlChanged(double.tryParse(v.trim())),
                     ),

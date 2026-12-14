@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
-import '../../../core/theme/app_colors.dart';
+import '../../../core/feedback/app_haptics.dart';
+import '../../../core/theme/app_tokens.dart';
 
 /// A full-width horizontal line pinned to a price, positioned by the
 /// caller (via [Positioned]'s implicit `top` from an outer transform --
@@ -52,7 +52,7 @@ class DraggableChartLine extends StatelessWidget {
           decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(4)),
           child: Text(
             '$label  $priceText',
-            style: const TextStyle(color: AppColors.white, fontSize: 12, fontWeight: FontWeight.bold),
+            style: TextStyle(color: AppTokens.readableOn(color), fontSize: 12, fontWeight: FontWeight.bold),
           ),
         ),
       ],
@@ -64,7 +64,7 @@ class DraggableChartLine extends StatelessWidget {
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
-      onVerticalDragStart: (_) => HapticFeedback.selectionClick(),
+      onVerticalDragStart: (_) => AppHaptics.selection(),
       onVerticalDragUpdate: (details) => onDragDelta?.call(details.delta.dy),
       onVerticalDragEnd: (_) => onDragEnd?.call(),
       onVerticalDragCancel: onDragEnd,

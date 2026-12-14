@@ -18,6 +18,7 @@ import '../../../core/feedback/app_haptics.dart';
 import '../../../core/settings/feature_flags_providers.dart';
 import '../../../core/utils/group_exposure_calculator.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../widgets/confirm_destructive_action.dart';
@@ -1131,6 +1132,8 @@ class TranchePositionRow extends StatelessWidget {
               onAdvanced: () => _showEditSheet(context),
               onNewTranche: onNewTranche,
               newTrancheDisabledReason: onNewTranche == null ? 'Not available right now' : null,
+              // A tap alternative to swipe-left, through the same confirm.
+              onClose: enabled ? () => _confirmClose(context) : null,
             ),
             if (rescue != null) ...[
               const Divider(height: 20),
@@ -1339,6 +1342,8 @@ class _SwipeBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Readable on whichever accent fills this side (white was 1.5-3.8:1).
+    final foreground = AppTokens.readableOn(color);
     return Container(
       color: color,
       alignment: alignment,
@@ -1347,13 +1352,13 @@ class _SwipeBackground extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (alignment == Alignment.centerRight) ...[
-            Text(label, style: const TextStyle(color: AppColors.white)),
+            Text(label, style: TextStyle(color: foreground)),
             const SizedBox(width: 8),
           ],
-          Icon(icon, color: AppColors.white),
+          Icon(icon, color: foreground),
           if (alignment == Alignment.centerLeft) ...[
             const SizedBox(width: 8),
-            Text(label, style: const TextStyle(color: AppColors.white)),
+            Text(label, style: TextStyle(color: foreground)),
           ],
         ],
       ),

@@ -148,7 +148,17 @@ class ExpPositions extends ConsumerWidget {
         child: Text('The EA has not reported its positions yet.', style: context.text.bodySmall),
       );
     }
+    // Rows list the EA's own legs; the header and the summary line count
+    // everything that is open or resting, so hand-opened trades and pending
+    // orders are never reported as "nothing open" (the classic working-set
+    // card already counted all three).
     final positions = basket.managedPositions;
+    final handOpened = basket.unmanagedPositions.length;
+    final pendings = basket.pendingOrders.length;
+    final handLabel = '$handOpened${basket.unmanagedTruncated ? '+' : ''}';
+    final pendingLabel = '$pendings${basket.pendingTruncated ? '+' : ''}';
+    final total = positions.length + handOpened;
+    final nothingAtAll = positions.isEmpty && handOpened == 0 && pendings == 0;
 
     return AppCard(
       key: const Key('exp_positions'),
@@ -159,19 +169,33 @@ class ExpPositions extends ConsumerWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text('Open positions', style: context.text.titleSmall),
-              Text('${positions.length}', style: context.text.labelMedium),
+              Text('$total${basket.unmanagedTruncated ? '+' : ''}', style: context.text.labelMedium),
             ],
           ),
-          if (positions.isEmpty)
+          if (nothingAtAll)
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.sm),
-              child: Text('Nothing open.', style: context.text.bodySmall),
+              child: Text('Nothing open and nothing resting.', style: context.text.bodySmall),
             )
-          else
+          else ...[
             for (final p in positions) ...[
               Divider(height: AppSpacing.lg * 2, color: tokens.border),
               _ExpPositionRow(position: p, currency: currency),
             ],
+            if (handOpened > 0 || pendings > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.sm),
+                child: Text(
+                  [
+                    if (positions.isEmpty) 'No EA-managed positions',
+                    if (handOpened > 0) 'Hand-opened $handLabel',
+                    if (pendings > 0) 'Pending $pendingLabel',
+                  ].join(' · '),
+                  key: const Key('exp_positions_other'),
+                  style: context.text.bodySmall?.copyWith(color: tokens.textSecondary),
+                ),
+              ),
+          ],
         ],
       ),
     );

@@ -85,7 +85,7 @@ class _RegimeBadge extends StatelessWidget {
     final safe = current.isSafeForGrid;
     return _Badge(
       color: safe ? context.tokens.positive : theme.colorScheme.error,
-      foreground: AppColors.white,
+      foreground: safe ? context.tokens.onPositive : context.tokens.onNegative,
       icon: safe ? Icons.grid_on : Icons.trending_up,
       label: safe
           ? 'Ranging Market -- Safe for Grid (ADX ${current.adx.toStringAsFixed(1)})'

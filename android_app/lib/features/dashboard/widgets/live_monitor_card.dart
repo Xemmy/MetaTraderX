@@ -39,7 +39,12 @@ class LiveMonitorCard extends ConsumerWidget {
           ),
           AppSpacing.gapSm,
           if (tranches.isEmpty)
-            Text('No EA positions open.', key: const Key('liveMonitorEmpty'), style: context.text.bodySmall)
+            Text(
+              // Unknown is not zero: no BASKET_STATUS yet is not "nothing open".
+              positions == null ? 'The EA has not reported its positions yet.' : 'No EA positions open.',
+              key: const Key('liveMonitorEmpty'),
+              style: context.text.bodySmall,
+            )
           else
             for (final t in tranches)
               Padding(

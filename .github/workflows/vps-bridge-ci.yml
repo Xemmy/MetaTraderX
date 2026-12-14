@@ -5,6 +5,11 @@ on:
     paths:
       - "vps_bridge/**"
       - ".github/workflows/vps-bridge-ci.yml"
+      # The wire audit also reads the app's sender and the EA's dispatch.
+      - "scripts/check_wiring.py"
+      - "scripts/test_check_wiring.py"
+      - "android_app/lib/core/network/websocket_service.dart"
+      - "mt5_ea/**"
   push:
     branches:
       - main
@@ -12,7 +17,15 @@ on:
     paths:
       - "vps_bridge/**"
       - ".github/workflows/vps-bridge-ci.yml"
+      # The wire audit also reads the app's sender and the EA's dispatch.
+      - "scripts/check_wiring.py"
+      - "scripts/test_check_wiring.py"
+      - "android_app/lib/core/network/websocket_service.dart"
+      - "mt5_ea/**"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 defaults:
   run:
@@ -21,6 +34,7 @@ defaults:
 jobs:
   build-lint-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -41,6 +55,10 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Wire audit self-test
+        working-directory: .
+        run: python3 scripts/test_check_wiring.py
+
       - name: Wire audit (bridge / app / EA registered consistently)
         working-directory: .
-        run: python3 .claude/skills/wire-command/scripts/check_wiring.py --all
+        run: python3 scripts/check_wiring.py --all

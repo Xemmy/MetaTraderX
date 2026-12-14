@@ -1284,10 +1284,22 @@ _SizingResult _computeSizing({
     lots = sizeValue;
     riskUsd = (symbolInfo == null || slPips <= 0)
         ? null
-        : pipsToPoints(pips: slPips, pipSize: symbolInfo.pipSize, point: symbolInfo.point) * symbolInfo.tickValue * sizeValue;
+        : RiskCalculator.moneyAtStop(
+            lots: sizeValue,
+            distance: slPips * symbolInfo.pipSize,
+            tickSize: symbolInfo.tickSize,
+            tickValue: symbolInfo.tickValue,
+            point: symbolInfo.point,
+          );
   } else {
     if (symbolInfo == null || slPips <= 0 || accountValue == null || accountValue <= 0) return const _SizingResult();
-    final stopLossPoints = pipsToPoints(pips: slPips, pipSize: symbolInfo.pipSize, point: symbolInfo.point);
+    // Ticks of tickSize (not points): tickValue is money per tickSize move,
+    // and tickSize differs from point on some CFDs and metals.
+    final stopLossPoints = RiskCalculator.ticksForPriceDistance(
+      distance: slPips * symbolInfo.pipSize,
+      tickSize: symbolInfo.tickSize,
+      point: symbolInfo.point,
+    );
     if (stopLossPoints <= 0 || symbolInfo.tickValue <= 0) return const _SizingResult();
 
     try {
@@ -1842,6 +1854,8 @@ class _QuoteCell extends StatelessWidget {
       button: true,
       selected: selected,
       label: '$label at ${text ?? 'no price yet'}',
+      // The InkWell's own action is excluded below; carry it here.
+      onTap: onTap,
       child: ExcludeSemantics(
         child: Material(
           color: selected ? tokens.fillOf(color) : tokens.surface,
@@ -1944,7 +1958,7 @@ class _SubmitButton extends ConsumerWidget {
       child: FilledButton(
         style: FilledButton.styleFrom(
           backgroundColor: buying ? tokens.positive : tokens.negative,
-          foregroundColor: AppColors.white,
+          foregroundColor: buying ? tokens.onPositive : tokens.onNegative,
           padding: const EdgeInsets.symmetric(vertical: 14),
         ),
         onPressed: enabled ? onSubmit : null,

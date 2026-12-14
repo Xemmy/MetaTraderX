@@ -36,6 +36,7 @@ class RingProgressChart extends StatelessWidget {
     this.size = 172,
     this.stroke = 12,
     this.center,
+    this.semanticsLabel,
   });
 
   final List<RingSpec> rings;
@@ -46,12 +47,16 @@ class RingProgressChart extends StatelessWidget {
   /// eye already is.
   final Widget? center;
 
+  /// Replaces the generated "label: value of max" announcement. Callers
+  /// whose reading can be unknown must pass one: the generated label reads
+  /// the placeholder value as a real figure ("0.0 of 100.0").
+  final String? semanticsLabel;
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final label = rings
-        .map((r) => '${r.label}: ${r.value.toStringAsFixed(1)} of ${r.max.toStringAsFixed(1)}')
-        .join('. ');
+    final label = semanticsLabel ??
+        rings.map((r) => '${r.label}: ${r.value.toStringAsFixed(1)} of ${r.max.toStringAsFixed(1)}').join('. ');
 
     // Chronograph: a single ring reads as a watch sub-dial. Same value, same
     // colour, same centre figure -- only the drawing changes.
@@ -59,6 +64,7 @@ class RingProgressChart extends StatelessWidget {
       final ring = rings.single;
       return Semantics(
         label: label,
+        excludeSemantics: semanticsLabel != null,
         child: InstrumentDial(
           fraction: ringSweepFraction(ring.value, ring.max),
           color: ring.color,
@@ -71,6 +77,7 @@ class RingProgressChart extends StatelessWidget {
 
     return Semantics(
       label: label,
+      excludeSemantics: semanticsLabel != null,
       child: SizedBox(
         width: size,
         height: size,

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/models/modify_sl_tp.dart';
 import '../../../../core/models/symbol_info.dart';
 import 'edit_sheet_row.dart';
+import '../../../../core/utils/input_formatters.dart';
 
 /// Result of [ModifySlTpSheet]: [sl]/[tp] mean a price under
 /// [SlTpMode.price], a pips distance under [SlTpMode.pips] or an amount of
@@ -260,6 +261,7 @@ class _ModifySlTpSheetState extends State<ModifySlTpSheet> {
             TextField(
               controller: _tpController,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: decimalInputFormatters,
               onChanged: combined != null ? (_) => setState(() {}) : null,
               decoration: InputDecoration(
                 helperText: combined != null ? _preview(combined, _tpController.text, isStop: false) : null,

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../core/network/connection_status.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/price_format.dart';
+import '../../../core/utils/input_formatters.dart';
 
 /// Shared pieces of the two standing-strategy deploy forms (Night Scalp and
 /// Swing). Both arm a persisted rule on the EA rather than opening a trade,
@@ -50,6 +52,9 @@ class StandingNumberField extends StatelessWidget {
     return TextFormField(
       controller: controller,
       keyboardType: integer ? TextInputType.number : const TextInputType.numberWithOptions(decimal: true),
+      // A decimal comma ("0,5") is read as the point; without this the 11
+      // Night Scalp / Swing fields failed or misread it.
+      inputFormatters: integer ? [FilteringTextInputFormatter.digitsOnly] : decimalInputFormatters,
       decoration: InputDecoration(labelText: label),
       validator: validator,
     );
@@ -155,7 +160,8 @@ Future<bool?> confirmStandingDeploy(
           for (final line in lines) Text(line),
           const SizedBox(height: 12),
           Text(
-            'It keeps trading on its own, across EA restarts, until you stop it from the Dashboard.',
+            'The deploy is kept across EA restarts until you stop it from the Dashboard, but it only '
+            'trades while Auto-Strategy is on -- and Auto-Strategy returns to its EA default after a restart.',
             style: Theme.of(dialogContext).textTheme.bodySmall,
           ),
         ],

@@ -4,6 +4,7 @@ import '../../../../core/models/execute_order.dart';
 import '../../../../core/models/modify_sl_tp.dart';
 import '../../../../core/models/tp_ladder.dart';
 import 'edit_sheet_row.dart';
+import '../../../../core/utils/input_formatters.dart';
 
 /// Result of [TpLadderSheet]. An empty [levels] means "clear the armed
 /// ladder for this side" -- the same "explicit off" shape
@@ -137,6 +138,7 @@ class _TpLadderSheetState extends State<TpLadderSheet> {
                     child: TextField(
                       controller: _rows[i].valueController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: decimalInputFormatters,
                       decoration: InputDecoration(labelText: pipsMode ? 'Pips' : 'Price', isDense: true),
                     ),
                   ),
@@ -146,6 +148,7 @@ class _TpLadderSheetState extends State<TpLadderSheet> {
                     child: TextField(
                       controller: _rows[i].percentController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: decimalInputFormatters,
                       decoration: const InputDecoration(labelText: '%', isDense: true),
                     ),
                   ),

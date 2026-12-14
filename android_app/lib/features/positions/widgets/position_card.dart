@@ -47,6 +47,7 @@ class PositionCard extends StatelessWidget {
     this.advancedDisabledReason,
     this.onNewTranche,
     this.newTrancheDisabledReason,
+    this.onClose,
   });
 
   final BasketPosition position;
@@ -77,6 +78,12 @@ class PositionCard extends StatelessWidget {
   final String? advancedDisabledReason;
   final VoidCallback? onNewTranche;
   final String? newTrancheDisabledReason;
+
+  /// Closes this one position. Callers route it through the same
+  /// confirmDestructiveAction their swipe-to-close uses: the swipe was the
+  /// only way to close a single managed leg, which switch access and many
+  /// screen-reader users cannot perform. Null hides the button.
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -110,6 +117,14 @@ class PositionCard extends StatelessWidget {
             _PnlPill(value: pnl, currency: currency, identity: position.ticket),
             if (onOpenChart != null) _TinyIcon(icon: Icons.show_chart, tooltip: 'Chart', onPressed: onOpenChart),
             _TinyIcon(icon: Icons.info_outline, tooltip: 'Details', onPressed: () => _showInfoSheet(context)),
+            if (onClose != null)
+              _TinyIcon(
+                key: ValueKey('position-close-${position.ticket}'),
+                icon: Icons.close,
+                tooltip: 'Close position',
+                onPressed: onClose,
+                color: context.tokens.negative,
+              ),
           ],
         ),
         Text(meta, style: muted),
@@ -250,11 +265,12 @@ class _PnlPill extends StatelessWidget {
 }
 
 class _TinyIcon extends StatelessWidget {
-  const _TinyIcon({required this.icon, required this.tooltip, required this.onPressed});
+  const _TinyIcon({super.key, required this.icon, required this.tooltip, required this.onPressed, this.color});
 
   final IconData icon;
   final String tooltip;
   final VoidCallback? onPressed;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -265,7 +281,7 @@ class _TinyIcon extends StatelessWidget {
       padding: EdgeInsets.zero,
       visualDensity: VisualDensity.compact,
       constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-      color: context.tokens.textSecondary,
+      color: color ?? context.tokens.textSecondary,
       onPressed: onPressed,
     );
   }

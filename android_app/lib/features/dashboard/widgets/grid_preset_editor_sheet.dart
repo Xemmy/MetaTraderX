@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/models/grid_preset_config.dart';
 import '../../../core/models/symbol_category.dart';
 import '../../../core/settings/grid_preset_repository.dart';
+import '../../../core/utils/input_formatters.dart';
 
 /// Lets the trader edit the Scalp Grid preset's shape per [SymbolCategory]
 /// (Crypto, Metals & Energy, FX Majors, ...) instead of the app carrying one
@@ -129,6 +130,7 @@ class _GridPresetEditorSheetState extends ConsumerState<_GridPresetEditorSheet> 
                     child: TextFormField(
                       controller: _stepController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: decimalInputFormatters,
                       decoration: const InputDecoration(labelText: 'Step (x ATR)'),
                     ),
                   ),
@@ -137,6 +139,7 @@ class _GridPresetEditorSheetState extends ConsumerState<_GridPresetEditorSheet> 
                     child: TextFormField(
                       controller: _slController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: decimalInputFormatters,
                       decoration: const InputDecoration(labelText: 'Outer SL (x ATR)'),
                     ),
                   ),
@@ -155,6 +158,7 @@ class _GridPresetEditorSheetState extends ConsumerState<_GridPresetEditorSheet> 
                     child: TextFormField(
                       controller: _tpController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: decimalInputFormatters,
                       decoration: const InputDecoration(labelText: 'Cycle Target %'),
                     ),
                   ),
@@ -163,6 +167,7 @@ class _GridPresetEditorSheetState extends ConsumerState<_GridPresetEditorSheet> 
                     child: TextFormField(
                       controller: _armController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: decimalInputFormatters,
                       decoration: const InputDecoration(labelText: 'Trail Arm %'),
                     ),
                   ),
@@ -172,6 +177,7 @@ class _GridPresetEditorSheetState extends ConsumerState<_GridPresetEditorSheet> 
               TextFormField(
                 controller: _giveBackController,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: decimalInputFormatters,
                 decoration: const InputDecoration(labelText: 'Trail Give-back %'),
               ),
               const SizedBox(height: 20),

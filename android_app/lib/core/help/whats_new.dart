@@ -9,6 +9,15 @@ class WhatsNewEntry {
 /// Newest first. Only what a trader can see or use: no internal refactors.
 /// Wording follows the rest of the Help text: nothing promises profit.
 const List<WhatsNewEntry> kWhatsNew = [
+  WhatsNewEntry(version: '2.78', items: [
+    'The on-chart order builder and the floating trade bar size lots from the real distance to your stop. On 5-digit and 3-digit symbols they used to send about ten times the lot, and the confirm step now shows the loss for the lot that is actually sent.',
+    'Scale In shows the new risk correctly, refuses a stop on the wrong side of price, and waits for a live price before sending.',
+    'App Lock now covers every screen, dialog and sheet, not only the home screen.',
+    'PANIC, Time Exit, Basket Target, Equity Trail, Cancel Pendings and Scale Out say which positions they act on, following your Basket Command Scope, and PANIC names the account.',
+    'Hedge All states the abort limit your EA actually uses. Positions and the Dashboard say when the EA has not reported yet instead of showing nothing open, and count hand-opened trades and pending orders.',
+    'Buy and Sell labels, the safety-lockout banner and swipe actions are readable in every look. Each managed position has a Close button as well as the swipe, and screen readers can use the PIN keys and the bid/ask cells.',
+    'Number fields read a decimal comma (0,5) as a point, and the Grid form checks the fields in collapsed sections too.',
+  ]),
   WhatsNewEntry(version: '2.77', items: [
     "Adding an account no longer needs its broker set up in the VPS template first: the bridge looks for a server list on the VPS that already knows the server (another account at the same broker, or the broker's own MetaTrader 5 installed there) and uses it. If an add still cannot log in, the message says where it looked and what to try next. Needs bridge 1.45.",
     "The Server field also takes the server's address as host:port (for example 185.97.160.18:443), which logs in without any server list. Your broker can give you the address.",

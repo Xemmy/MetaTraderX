@@ -9,7 +9,6 @@ import '../../../core/theme/theme_context.dart';
 import '../../../core/utils/grid_calculator.dart';
 import '../../../core/utils/order_validation.dart';
 import '../../../core/utils/price_axis_mapper.dart';
-import '../../../core/utils/price_points_converter.dart';
 import '../../../core/utils/risk_calculator.dart';
 import '../../copy_trade/copy_trade_ui.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
@@ -482,19 +481,30 @@ class _ChartOrderOverlayState extends ConsumerState<ChartOrderOverlay> {
   ({double cashAtRisk, double lotSize})? _marketBreakdown(_LiveMarket market, ChartOrderDraft draft, double? balance, symbolInfo) {
     if (balance == null || balance <= 0 || symbolInfo == null || draft.stopLoss == null) return null;
     final reference = draft.side == OrderSide.buy ? market.ask : market.bid;
-    final slPoints = pointsBetween(priceA: reference, priceB: draft.stopLoss!, point: market.pipSize);
-    if (slPoints <= 0) return null;
+    final distance = (reference - draft.stopLoss!).abs();
+    if (distance <= 0) return null;
     try {
+      // Ticks, not pips: tickValue is money per tickSize move (see
+      // RiskCalculator.ticksForPriceDistance). Dividing by pipSize sized
+      // orders ~10x too large on 3/5-digit symbols.
+      final slTicks = RiskCalculator.ticksForPriceDistance(
+        distance: distance,
+        tickSize: symbolInfo.tickSize as double,
+        point: symbolInfo.point as double,
+      );
       final risk = RiskCalculator.calculateLotSize(
         accountValue: balance,
         riskPercent: draft.riskPercent,
-        stopLossPoints: slPoints,
+        stopLossPoints: slTicks,
         tickValue: symbolInfo.tickValue,
         lotStep: symbolInfo.volumeStep,
         minLot: symbolInfo.volumeMin,
         maxLot: symbolInfo.volumeMax,
       );
-      return (cashAtRisk: balance * (draft.riskPercent / 100), lotSize: risk.lotSize);
+      // The loss at the stop for the lot actually sent (after step flooring
+      // and the broker min/max clamp), not the requested budget.
+      final tickValue = symbolInfo.tickValue as double;
+      return (cashAtRisk: slTicks * tickValue * risk.lotSize, lotSize: risk.lotSize);
     } catch (_) {
       return null;
     }

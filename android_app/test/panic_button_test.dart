@@ -46,7 +46,7 @@ class _FakeWebSocketService extends WebSocketService {
 
   /// [managed] EA-owned positions at -70.00 each, [unmanaged] hand-opened ones
   /// (magic 0) that NUKE_ALL cannot reach, and [pendings] resting orders.
-  void emitBasket({int managed = 0, int unmanaged = 0, int pendings = 0}) {
+  void emitBasket({int managed = 0, int unmanaged = 0, int pendings = 0, String? scope, double? scopePnl}) {
     final positions = <Map<String, dynamic>>[
       for (var i = 0; i < managed; i++)
         {
@@ -78,6 +78,8 @@ class _FakeWebSocketService extends WebSocketService {
         payload: {
           // EA-owned only, deliberately -- the same figure the dialog quotes.
           'totalFloatingPnl': -70.0 * managed,
+          if (scope != null) 'basketScope': scope,
+          if (scopePnl != null) 'basketScopeFloatingPnl': scopePnl,
           'breakevenEnabled': false,
           'breakevenLocked': false,
           'timestamp': 1735689600000,
@@ -226,6 +228,23 @@ void main() {
     expect(inDialog('force-closes 2 open positions'), findsOneWidget);
     expect(inDialog('-140.00'), findsOneWidget);
     expect(inDialog('1 hand-opened position is not touched'), findsOneWidget);
+  });
+
+  testWidgets('a widened Basket Command Scope counts hand-opened positions and never says "not touched"', (tester) async {
+    // NUKE_ALL follows IsCommandableMagic: at EA_MANUAL the hand-opened trade
+    // closes too, so the dialog must count it and quote the scope's P&L.
+    await pump(tester);
+    fake.emitBasket(managed: 2, unmanaged: 1, pendings: 0, scope: 'EA_MANUAL', scopePnl: -640.0);
+    await tester.pumpAndSettle();
+
+    await tester.tap(panicButton());
+    await tester.pumpAndSettle();
+
+    expect(inDialog('force-closes 3 open positions'), findsOneWidget);
+    expect(inDialog('plus your hand-opened trades'), findsOneWidget);
+    expect(inDialog('-640.00'), findsOneWidget);
+    expect(inDialog('includes 1 hand-opened position'), findsOneWidget);
+    expect(inDialog('not touched'), findsNothing);
   });
 
   testWidgets('stays fireable when the last reading says nothing is open', (tester) async {

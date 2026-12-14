@@ -3,6 +3,7 @@ import 'package:android_app/core/network/websocket_service.dart';
 import 'package:android_app/core/settings/feature_flags.dart';
 import 'package:android_app/core/theme/app_theme.dart';
 import 'package:android_app/features/dashboard/providers/dashboard_providers.dart';
+import 'package:android_app/features/dashboard/widgets/standing_strategy_form_parts.dart';
 import 'package:android_app/features/dashboard/widgets/strategy_deploys_card.dart';
 import 'package:android_app/features/dashboard/widgets/strategy_n_night_scalp_form.dart';
 import 'package:android_app/features/dashboard/widgets/strategy_s_swing_form.dart';
@@ -47,6 +48,23 @@ void main() {
     await tester.pumpWidget(host(const StrategyDeploysCard()));
     await tester.pumpAndSettle();
     expect(find.text('STRATEGY DEPLOYS'), findsNothing);
+  });
+
+  testWidgets('StandingNumberField reads a decimal comma as the point; integer fields take digits only', (tester) async {
+    final decimal = TextEditingController();
+    final whole = TextEditingController();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Column(children: [
+          StandingNumberField(key: const ValueKey('d'), controller: decimal, label: 'Risk %', validator: (_) => null),
+          StandingNumberField(key: const ValueKey('i'), controller: whole, label: 'Hour', validator: (_) => null, integer: true),
+        ]),
+      ),
+    ));
+    await tester.enterText(find.byKey(const ValueKey('d')), '0,5');
+    await tester.enterText(find.byKey(const ValueKey('i')), '2,3');
+    expect(decimal.text, '0.5');
+    expect(whole.text, '23');
   });
 
   test('StrategyDeployStatus labels both kinds for the card', () {

@@ -6,6 +6,7 @@ import '../../../core/models/grid_lot_split.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/theme_context.dart';
 import 'feature_info_icon.dart';
+import '../../../core/utils/input_formatters.dart';
 
 /// "50 / 30 / 20" -- whole numbers when they are whole, one decimal otherwise.
 String formatLotSplit(List<double> percents) =>
@@ -223,6 +224,7 @@ class _CustomSplitEditor extends StatelessWidget {
                   key: ValueKey('lot-split-custom-$i'),
                   initialValue: i < percents.length ? _fmt(percents[i]) : '',
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: decimalInputFormatters,
                   decoration: InputDecoration(labelText: 'L${i + 1} %', isDense: true),
                   onChanged: (value) {
                     final next = List<double>.generate(levels, (k) => k < percents.length ? percents[k] : 0);

@@ -19,9 +19,13 @@ on:
       - ".github/workflows/mt5-ea-ci.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   desk-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 

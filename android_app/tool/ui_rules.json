@@ -1,0 +1,49 @@
+{
+  "_doc": "UI rules shared by tool/ui_scan.py (CI, the Claude edit hook) and test/ui_rules_test.dart (flutter test). Each rule: a regex matched per line of lib/**/*.dart, minus exempt path prefixes (relative to lib/). With unless_nearby, a hit only counts when that regex is absent within window lines either side. Counts are ratcheted against tool/ui_scan_baseline.json: they may go down, never up.",
+  "rules": [
+    {
+      "id": "raw_haptics",
+      "why": "Haptics go through AppHaptics (selection/tap/commit/alarm) so the vocabulary stays consistent.",
+      "pattern": "\\bHapticFeedback\\.",
+      "exempt": ["core/feedback/"]
+    },
+    {
+      "id": "white_on_accent",
+      "why": "White on an accent fill fails contrast in the dark palettes. Use tokens.onBrand / onPositive / onNegative or AppTokens.readableOn(fill).",
+      "pattern": "\\b(AppColors|Colors)\\.white\\b",
+      "exempt": ["core/theme/"]
+    },
+    {
+      "id": "literal_font_size",
+      "why": "Font sizes come from the text theme (context.text.*) so text scale and designs apply.",
+      "pattern": "fontSize:\\s*[0-9]",
+      "exempt": ["core/theme/"]
+    },
+    {
+      "id": "literal_radius",
+      "why": "Corner radii come from context.shape so each design keeps its own shape.",
+      "pattern": "BorderRadius\\.circular\\(\\s*[0-9]",
+      "exempt": ["core/theme/"]
+    },
+    {
+      "id": "hand_rolled_confirm",
+      "why": "Confirmations go through confirmDestructiveAction (lib/widgets/confirm_destructive_action.dart).",
+      "pattern": "showDialog<bool>",
+      "exempt": ["widgets/confirm_destructive_action.dart"]
+    },
+    {
+      "id": "strategy_code_in_copy",
+      "why": "Trader-facing text names strategies (Grid, VWAP Fade, Night Scalp, Swing), not internal letter codes.",
+      "pattern": "['\"][^'\"]*\\bStrategy [XZNS]\\b",
+      "exempt": ["core/help/help_catalog.dart"]
+    },
+    {
+      "id": "decimal_field_without_formatter",
+      "why": "Unsigned decimal fields take decimalInputFormatters, which reads a decimal comma as the point.",
+      "pattern": "numberWithOptions\\(decimal: true\\)",
+      "unless_nearby": "inputFormatters",
+      "window": 6,
+      "exempt": []
+    }
+  ]
+}

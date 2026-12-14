@@ -56,9 +56,11 @@ abstract final class AppTheme {
       primary: t.brand,
       onPrimary: t.onBrand,
       secondary: t.positive,
-      onSecondary: t.isDark ? Colors.black : Colors.white,
+      onSecondary: t.onPositive,
       error: t.negative,
-      onError: Colors.white,
+      // Was Colors.white: 2.6-3.8:1 on the dark palettes' negatives (the
+      // safety-lockout banner text). onNegative is >= 4.5 everywhere.
+      onError: t.onNegative,
       surface: t.surface,
       onSurface: t.textPrimary,
 
@@ -82,6 +84,18 @@ abstract final class AppTheme {
       onPrimaryContainer: t.brand,
       secondaryContainer: t.fillOf(t.positive),
       onSecondaryContainer: t.positive,
+
+      // Slots that call sites read but this scheme used to leave unset, so
+      // they fell back to Material defaults: onSurfaceVariant resolved to
+      // onSurface (secondary text drawn as primary), tertiary* to the profit
+      // colour, inverse* to Material's own.
+      onSurfaceVariant: t.textSecondary,
+      tertiary: t.accent2,
+      onTertiary: t.onBrand,
+      tertiaryContainer: t.fillOf(t.brand),
+      onTertiaryContainer: t.textPrimary,
+      inverseSurface: t.textPrimary,
+      onInverseSurface: t.background,
     );
 
     final border = BorderSide(color: t.border, width: AppStroke.hairline);

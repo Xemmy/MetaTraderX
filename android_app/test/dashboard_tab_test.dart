@@ -1110,6 +1110,30 @@ void main() {
       expect(find.byKey(const Key('block-bank_partial')), findsOneWidget);
     });
 
+    testWidgets('the default positions card counts hand-opened trades instead of saying "Nothing open."',
+        (tester) async {
+      await pumpExperimental(tester, on: true);
+      // Only a hand-opened position: the card used to count EA legs only.
+      fake.emitBasket(positions: [_position(ticket: 9, symbol: 'GBPUSD', isManaged: false)]);
+      await tester.pumpAndSettle();
+
+      final card = find.byKey(const Key('exp_positions'));
+      expect(find.descendant(of: card, matching: find.text('Nothing open.')), findsNothing);
+      expect(find.descendant(of: card, matching: find.text('1')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.textContaining('Hand-opened 1')), findsOneWidget);
+    });
+
+    testWidgets('the default positions card says nothing open only when nothing is open or resting',
+        (tester) async {
+      await pumpExperimental(tester, on: true);
+      fake.emitBasket();
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: find.byKey(const Key('exp_positions')), matching: find.text('Nothing open and nothing resting.')),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('flag off keeps the classic block layout', (tester) async {
       await pumpExperimental(tester, on: false);
       expect(find.byKey(const Key('exp_hero')), findsNothing);

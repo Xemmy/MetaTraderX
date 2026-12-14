@@ -351,6 +351,9 @@ bool _matchesSearch(
   return false;
 }
 
+/// Shown on Positions until the EA's first BASKET_STATUS arrives.
+const kPositionsNotReportedText = 'The EA has not reported its positions yet.';
+
 class PositionsTab extends ConsumerStatefulWidget {
   const PositionsTab({super.key});
 
@@ -837,7 +840,31 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
         _buildFilterBar(context, pendingCount: pendingOrders.length),
         const SizedBox(height: 10),
       ],
-      if (positions.isEmpty && pendingOrders.isEmpty)
+      if (state.basketStatus == null)
+        // Unknown is not zero: before the first BASKET_STATUS (offline, or a
+        // terminal that has not reported) this screen must not claim the
+        // account is flat or invite a "first" trade.
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 24),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.hourglass_empty, size: 36, color: context.tokens.textSecondary),
+                const SizedBox(height: 8),
+                const Text(kPositionsNotReportedText, key: ValueKey('positions-not-reported'), textAlign: TextAlign.center),
+                if (!connected) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Not connected to the bridge.',
+                    style: context.text.bodySmall?.copyWith(color: context.tokens.textSecondary),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        )
+      else if (positions.isEmpty && pendingOrders.isEmpty)
         // Not a dead end: the filter bar (and its New Tranche chip) is hidden
         // while there is nothing to filter, so the way to a first trade is
         // offered right here.
@@ -980,6 +1007,7 @@ class _PositionsTabState extends ConsumerState<PositionsTab> {
                 showRescue: flags.showRescueHedge,
                 enabled: connected,
                 onHedgeAll: (tickets) => notifier.armAllRescues(tickets: tickets),
+                maxLossMoney: state.eaConfig?.effective.maxLossMoney,
               ),
             ]),
           ),

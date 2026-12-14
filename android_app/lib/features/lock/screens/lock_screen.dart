@@ -254,9 +254,14 @@ class _PinPad extends StatelessWidget {
     final tokens = context.tokens;
 
     Widget key({required Widget child, required String label, required VoidCallback? onTap, bool outlined = true}) {
+      // ExcludeSemantics hides the InkWell's own tap action, so the outer
+      // node must carry it -- otherwise a screen reader announces a button
+      // it cannot activate.
       return Semantics(
         button: true,
+        enabled: enabled && onTap != null,
         label: label,
+        onTap: enabled ? onTap : null,
         child: ExcludeSemantics(
           child: SizedBox(
             width: 68,
