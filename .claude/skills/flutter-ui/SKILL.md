@@ -1,6 +1,6 @@
 ---
 name: flutter-ui
-description: Pixel-perfect Flutter UI — smooth animations, GoRouter navigation, back/forth logic, Riverpod + Provider state management. Use when building Flutter screens, navigation flows, animations, or state-connected widgets.
+description: Pixel-perfect Flutter UI — smooth animations, GoRouter navigation, back/forth logic, Riverpod + Provider state management. Use when building Flutter screens, navigation flows, animations, or state-connected widgets. In this repo, read PROJECT_OVERRIDES.md first: the project design system, ui_scan ratchet and test harness win over generic advice.
 allowed-tools: Read, Glob, Grep, Bash
 ---
 

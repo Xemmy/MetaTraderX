@@ -236,3 +236,8 @@ differential. Check in this order:
    and returns. The MT5 Experts log has the answer.
 
 `check_wiring.py --all` catches the first two across every existing type.
+
+## Two audit scripts
+
+- `python scripts/check_wiring.py --all` (repo root) is the CI audit. CI, `CLAUDE.md` and the post-edit hook in `.claude/hooks/post_edit_check.py` run it.
+- `.claude/skills/wire-command/scripts/check_wiring.py` is the deeper per-type and `--carries FIELD` tool described above.

@@ -114,6 +114,23 @@ function Write-Warn {
     Write-Host "!! $Message" -ForegroundColor Yellow
 }
 
+# True when the current folder is inside a git work tree. Run with
+# ErrorActionPreference relaxed: under 'Stop', Windows PowerShell 5.1 turns a
+# native command's redirected stderr ("fatal: not a git repository") into a
+# terminating error, so the not-a-repo branch below could never run.
+function Test-GitWorkTree {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        git rev-parse --is-inside-work-tree 2>&1 | Out-Null
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
 function Test-IsAdmin {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
@@ -133,8 +150,7 @@ if ($Rebuild) {
         Write-Warn "Skipping git pull (-SkipPull) -- rebuilding whatever is already checked out."
     } else {
         Write-Step "Pulling latest changes"
-        git rev-parse --is-inside-work-tree *> $null
-        if ($LASTEXITCODE -ne 0) {
+        if (-not (Test-GitWorkTree)) {
             Write-Warn "$bridgeRoot is not inside a git repository -- skipping git pull."
         } else {
             $status = git status --porcelain
@@ -221,13 +237,30 @@ if ($candidates) {
     Write-Warn "No running bridge process found (dist\index.js or dist\supervisor.js) -- starting fresh."
 }
 
-$npmCmd = Get-Command npm -ErrorAction Stop
+# npm.cmd explicitly: `Get-Command npm` can resolve to npm.ps1, and
+# Start-Process on a .ps1 opens it in Notepad instead of running it.
+$npmCmd = Get-Command npm.cmd -CommandType Application -ErrorAction Stop | Select-Object -First 1
 $useSupervise = $UseSupervisor -or $wasSupervised
 $startupArg = if ($useSupervise) { "run supervise" } else { "start" }
+$entry = if ($useSupervise) { "supervisor.js" } else { "index.js" }
 
 Write-Step "Starting bridge (npm $startupArg) in a new window"
-Start-Process -FilePath $npmCmd.Source -ArgumentList $startupArg -WorkingDirectory $bridgeRoot
-Write-Host "Launched. Check the new window (or its logs) for 'TCP bridge listening' / 'WSS server listening'."
+$launcher = Start-Process -FilePath $npmCmd.Source -ArgumentList $startupArg -WorkingDirectory $bridgeRoot -PassThru
+
+# Do not claim success until node is actually running the bridge.
+$deadline = (Get-Date).AddSeconds(20)
+$running = $null
+while ((Get-Date) -lt $deadline -and -not $running) {
+    Start-Sleep -Seconds 1
+    $running = Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and ($_.CommandLine -like "*dist\$entry*" -or $_.CommandLine -like "*dist/$entry*") }
+    if (-not $running -and $launcher.HasExited) { break }
+}
+if (-not $running) {
+    $code = if ($launcher.HasExited) { " (npm exited with code $($launcher.ExitCode))" } else { "" }
+    throw "The bridge did not start within 20s$code. Run 'npm $startupArg' in $bridgeRoot to see why."
+}
+Write-Host "Started (node PID $(@($running)[0].ProcessId)). Check the new window (or its logs) for 'TCP bridge listening' / 'WSS server listening'."
 # A process started from here gets this window's rights.
 if (Test-IsAdmin) {
     Write-Host "Started with administrator rights (this window has them): MetaTrader 5 installs updates in the terminals the bridge starts without the administrator prompt."

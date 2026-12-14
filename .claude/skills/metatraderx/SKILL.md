@@ -70,3 +70,26 @@ CI (`.github/workflows/`): `vps-bridge-ci.yml` and `mt5-ea-ci.yml` run on PRs an
 - **Changing EA code?** Run the desk-check and tell the user it still needs a MetaEditor compile and a demo or Strategy Tester run. You can't verify compilation here.
 - **Changing Dart?** Add or update tests in `android_app/test/`. Flutter may not be installed in the session, so say so if you couldn't run them.
 - **Risk-guard changes** need boundary tests (see `vps_bridge/test/*Guard*.test.ts`) and must keep "fail open on missing data" vs "fail closed" exactly as documented for that guard.
+
+## Verify commands (Windows; PowerShell)
+
+```
+# bridge
+cd vps_bridge; npm ci; npm run typecheck; npm run lint; npm run build; npm test
+# wire audit (repo root)
+python scripts/test_check_wiring.py; python scripts/check_wiring.py --all
+# EA desk-check (no MetaEditor needed; it is not a compile)
+python -I mt5_ea/scripts/test_deskcheck.py; python -I mt5_ea/scripts/deskcheck.py
+# app (Flutter 3.35.5 at C:\tools\flutter\bin)
+cd android_app; $env:Path = "C:\tools\flutter\bin;" + $env:Path; $env:NO_PROXY = "localhost,127.0.0.1"
+flutter analyze; flutter test
+python tool/ui_scan.py
+```
+
+`HTTP_PROXY` is set on this machine; without `NO_PROXY` every Flutter test fails with "Connection closed before test suite loaded".
+
+Not verifiable without the right setup: anything on a device (no Android SDK here), EA compilation and live behaviour (needs MetaEditor and a demo terminal), GitHub Actions runs. Report these as untested.
+
+Versioning: bump each component you change (CLAUDE.md "Versioning").
+
+UI review findings and open backlog: `docs/UI_REVIEW_2026-12.md`.

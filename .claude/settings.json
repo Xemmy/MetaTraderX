@@ -1,0 +1,38 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python scripts/check_wiring.py:*)",
+      "Bash(python -I scripts/check_wiring.py:*)",
+      "Bash(python scripts/test_check_wiring.py)",
+      "Bash(python -I scripts/test_check_wiring.py)",
+      "Bash(python tool/ui_scan.py)",
+      "Bash(python tool/ui_scan.py --list:*)",
+      "Bash(python tool/test_ui_scan.py)",
+      "Bash(python -I mt5_ea/scripts/deskcheck.py)",
+      "Bash(python -I mt5_ea/scripts/test_deskcheck.py)",
+      "Bash(npm run typecheck)",
+      "Bash(npm run lint)",
+      "Bash(npm run build)",
+      "Bash(npm test)",
+      "Bash(flutter analyze:*)",
+      "Bash(flutter test:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/post_edit_check.py\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}
